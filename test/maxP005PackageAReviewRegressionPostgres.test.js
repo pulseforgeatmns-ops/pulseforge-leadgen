@@ -540,6 +540,44 @@ test('R5-02 [N1 regression] production callers cannot override the trusted autho
   assert.equal((await objectiveTasks('r5-02', o.id)).length, 0);
 });
 
+test('R5-02a [tenant isolation] caller objectiveOpts cannot shadow the verified admission tenant', async () => {
+  const verifiedTenant = 'r5-02a-verified';
+  const callerTenant = 'r5-02a-caller';
+  const foreignObjective = await newObjective(callerTenant, 'Foreign objective must not be admitted through another tenant.');
+  const shadowingOptions = options({ objectiveOpts: { pool, tenantId: callerTenant } });
+
+  await assert.rejects(
+    () => C.admitObjectiveRoot({
+      tenantId: verifiedTenant,
+      objectiveId: foreignObjective.id,
+      contract: contract(),
+      actor: actor(verifiedTenant),
+    }, shadowingOptions),
+    error => error && error.code === 'objective_contract_not_found',
+  );
+  assert.equal((await pool.query(
+    `SELECT count(*)::int AS n FROM max_durable_execution_tasks
+       WHERE objective_id=$1 AND tenant_id = ANY($2::text[])`,
+    [foreignObjective.id, [verifiedTenant, callerTenant]],
+  )).rows[0].n, 0, 'cross-tenant lookup must not create a root for either tenant');
+  assert.equal((await pool.query(
+    `SELECT count(*)::int AS n FROM max_durable_execution_task_events
+       WHERE event='accepted' AND tenant_id = ANY($1::text[])`,
+    [[verifiedTenant, callerTenant]],
+  )).rows[0].n, 0, 'cross-tenant lookup must not write an accepted event for either tenant');
+
+  const localObjective = await newObjective(verifiedTenant, 'Same-tenant admission remains permitted.');
+  const admitted = await C.admitObjectiveRoot({
+    tenantId: verifiedTenant, objectiveId: localObjective.id, contract: contract(), actor: actor(verifiedTenant),
+  }, shadowingOptions);
+  const replay = await C.admitObjectiveRoot({
+    tenantId: verifiedTenant, objectiveId: localObjective.id, contract: contract(), actor: actor(verifiedTenant),
+  }, shadowingOptions);
+  assert.equal(admitted.admitted, true);
+  assert.equal(replay.replay, true);
+  assert.equal((await objectiveTasks(verifiedTenant, localObjective.id)).length, 1);
+});
+
 test('R5-03 a trusted authorization-policy failure fails closed with no root', async () => {
   const o = await newObjective('r5-03');
   let res;

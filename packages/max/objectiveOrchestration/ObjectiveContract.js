@@ -248,7 +248,7 @@ async function admitObjectiveRoot(input = {}, opts = {}) {
   if (!taskStore || typeof taskStore.accept !== 'function') {
     throw new ObjectiveContractError('objective_contract_task_store_required', 'A P0-004 durable task store is required', 503);
   }
-  let objective = await objectiveService.getObjectiveById(input.objectiveId, { tenantId, ...(opts.objectiveOpts || {}) });
+  let objective = await objectiveService.getObjectiveById(input.objectiveId, { ...(opts.objectiveOpts || {}), tenantId });
   if (!objective) throw new ObjectiveContractError('objective_contract_not_found', 'objective not found', 404);
   if (objective.status !== 'active') throw new ObjectiveContractError('objective_contract_inactive', 'only active objectives may be admitted', 409);
   if (!input.contract) throw new ObjectiveContractError('objective_contract_invalid', 'contract is required');
