@@ -331,3 +331,39 @@ Additional permanent tags (assignment items, not plan criteria): `B1-02-PROVIDER
 - `tenantPolicy` is a request field today; the admission adapter must source it from the tenant's real policy, never from the caller.
 - A ranking policy is required before a second specialist can share a capability.
 - Runtime escalation, execution and delegation persistence remain out of scope. D13 (§5) and the three PR-B2 requirements (§9) are unchanged.
+
+## 14. B1-03 — ObjectiveContextAssembler
+
+Module: `packages/max/objectiveOrchestration/ObjectiveContextAssembler.js` (requires only `./ObjectiveContract`; no I/O, clock, env, model or provider). Tests: `packages/max/tests/objectiveContext.test.js` (67). Criteria below are the **actual §5 B1-01..B1-11** of the revised Package B plan.
+
+### 14.1 Criterion → permanent tests (pure-module share) and PR-B2 obligations
+
+| Criterion | Pure-module tests (prefix `B1-xx`) | Remains for PR-B2 (real PostgreSQL) |
+|---|---|---|
+| B1-01 root + contract authority | forged/wider `suppliedContract` yields byte-identical snapshot; no request field can carry authority; persisted contract re-validated by Package A (widened/malformed → `context_reader_contract_violation`); binding incl. contract fingerprint; wrong role/binding root → not found | The real re-read of root task + contract row from PG |
+| B1-02 tenant isolation | colliding ids across tenants → 0 foreign items; foreign vs nonexistent root/objective/evidence ref identical refusal (code, message, status, keys); every reader call carries frozen exact binding; readers that ignore the binding are refused; thrown reader errors never leak | Real tenant-scoped SQL and cross-tenant integration tests. Fixture readers are a **mock**, not proof of isolation |
+| B1-03 exclusions | canaries (session id, token, e-mail, conversation, CIE blob, foreign company) absent from serialized result; free-text ref/source refused; non-allowlisted context values never read; `excluded` categories listed | Real loaders must not select those columns |
+| B1-04 provenance | ref/kind/source/retrievedAt + observedAt-or-null on every row; missing `observedAt` refused (not defaulted); evidence cannot claim authoritative/mutable kind; contradictions and unknowns carried unreconciled; free-text codes refused | — |
+| B1-05 freshness | boundary tests for freshness 0 and 60000 at ages −1, 0, N, N+1; null/invalid/non-ISO observation → `fresh:null`, never sufficient; 0 ≠ unlimited; one instant per assembly; clock injected and strictly validated, `Date.now` never read; registry day-granular flags ignored; authoritative rows exempt | DB clock read once per assembly and injected as `now` |
+| B1-06 sufficiency | each closed reason (`missing, unavailable, stale, contradicted, truncated, below_min_items`) in canonical order; any insufficient required step ⇒ `admissible:false`, `assertAdmissible`/`stepPlanContext` throw; per-step verdicts; duplicates count once; determinism vs source order; `insufficient_context` separate from the closed set | Durable `objective_intervention` event; 0 persisted children/delegations (not implemented here, per assignment) |
+| B1-07 domain allowlist | unsupported domain/capability/malformed request refused with reader call count 0 (including later steps); allowlist ⊂ `TurnFrame.EVIDENCE_DOMAINS`; readers argument snapshotted | — |
+| B1-08 bounds | >32 items/refs, 33 duplicates, >16 KiB snapshot (isolated via two-step case), >10 plan refs at conversion → `context_too_large`; exact-bound acceptance | — |
+| B1-09 prompt-injection inertness | hostile objective text, candidate values, evidence and unknowns: authority part byte-identical; `selectSpecialist` outcomes and `buildScoutPlan` fingerprint unchanged; authority-shaped keys only listed by name; network/fetch trapped | — |
+| B1-10 read-only + idempotent | same inputs+clock ⇒ equal snapshot and fingerprint; frozen result; request/reader data unmutated; only read interfaces called, `evidenceByRef` only when refs requested; accessors refused unread | SELECT-only pool wrapper against PG |
+| B1-11 D10 candidate context | tenant/objective/active; provenance `mutable_context`, `authority:false`, `operator_objectives.context.<key>`; allowlist `geography/segments/exclusions`; ≤20 items, ≤120 chars (code points), ≤2 KiB, boundary == cap accepted, cap+1 refused, raw count before dedupe; exclusions narrow only, `excluded_all`; absent/empty never inferred (objective text ignored) → `insufficient_context`; invalid/oversize → refusal | Real objective row loader |
+
+### 14.2 Reader boundary (design)
+Four read-only functions, injected: `root`, `objective`, `evidence`, `evidenceByRef`. Each receives a frozen `{tenantId, objectiveId, rootTaskId}` (plus `domain`/`limit` or `ref`). A reader is trusted to scope by that binding and to return the same `null` for foreign and nonexistent rows. The assembler re-checks what it can (tenant on every row, id match, role `root`, ref echo, Package A contract validation) and maps every miss, mismatch or throw to the one fixed `context_source_not_found`. Unknown/accessor/non-function readers are refused. Reader responses are whitelist-picked (not redacted), so unlisted fields never reach the snapshot.
+
+### 14.3 Design decisions
+- `ALLOWED_EVIDENCE_DOMAINS` = `crm_pipeline`, `scout_execution` (v1 subset of the TurnFrame enum).
+- Insufficient evidence **returns** a result; `assertAdmissible` is the refusal. `insufficient_context` is `candidateStatus`, outside the closed six reasons.
+- `suppliedContract` is accepted only so it can be ignored and reported in `diagnostics`.
+- Contract expiry vs `now` is not checked here (ObjectivePlan/PR-B2).
+- Step/response accessor violations surface as `context_reader_contract_violation`; request-level accessors as `context_request_invalid`.
+
+### 14.4 Mutation probes
+33 focused mutants (freshness operators/future/null/zero, tenant/role/kind/observedAt checks, contract re-validation, ref echo, domain allowlist, ref/item/snapshot/candidate bounds, each sufficiency reason, fresh-only counting, authority flags, authority-shaped regex, reader binding, diagnostics): all killed. One initial survivor (snapshot bound, masked by the per-step bound) was a test gap; closed with the two-step case.
+
+### 14.5 Unresolved integration obligations (PR-B2, unchanged)
+D13 register (§5) and §9 requirements are preserved: authoritative tenant-policy sourcing (never from the caller), zero meter/provider/network calls during admission, real root/contract re-read, real tenant isolation tests, DB clock once per assembly, SELECT-only wrapper, durable intervention event with 0 persisted children/delegations.
