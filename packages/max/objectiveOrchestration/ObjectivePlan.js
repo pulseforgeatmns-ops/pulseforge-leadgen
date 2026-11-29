@@ -26,10 +26,15 @@
 
 const {
   MAX_STEPS, MAX_CHILDREN, MAX_REPLANS, MAX_RETRIES,
-  APPROVED_PROVIDERS, APPROVED_SPECIALISTS, APPROVED_ACTION_CLASSES,
+  APPROVED_ACTION_CLASSES,
   canonical, fingerprint, validateObjectiveContract,
 } = require('./ObjectiveContract');
-const { AUTHORITY_RANK } = require('../specialistDelegation/Types');
+// B1-02: ONE authoritative capability/provider eligibility policy and evaluator.
+// ObjectivePlan holds no competing table; STEP_CAPABILITY_POLICY below is that same object.
+const {
+  ELIGIBILITY_POLICY, ROOT_SPECIALIST, INTERNAL_VERIFIER_SPECIALIST, SCOUT_POLICY_KEY, VERIFIER_POLICY_KEY,
+  evaluateStepEligibility,
+} = require('./SpecialistSelection');
 
 const PLAN_SCHEMA_VERSION = 1;
 const SCOUT_TEMPLATE = 'scout_acquisition_intelligence_v1';
@@ -37,7 +42,6 @@ const MAX_PLAN_BYTES = 32 * 1024;
 const MAX_STEP_INPUT_BYTES = 4 * 1024;
 const MAX_EVIDENCE_REFS = 10;
 const MAX_EVIDENCE_REF_LENGTH = 128;
-const MAX_AUTHORITY = 'recommend'; // execute is never inferred; B never exceeds recommend
 const STEP_ID = /^[a-z][a-z0-9_]{0,31}$/;
 
 // Package A classifies a task as an objective ROOT when it is mission-less,
@@ -47,25 +51,12 @@ const STEP_ID = /^[a-z][a-z0-9_]{0,31}$/;
 // externalActionLedger.dispatch-marker fence. A derived child must therefore
 // never carry either root marker. The verifier has its OWN identity and role:
 // it is not a registry capability, not contract-allowable and not routable.
-const ROOT_SPECIALIST = 'max_objective';
 const ROOT_SCOPE_ROLE = 'root';
-const INTERNAL_VERIFIER_SPECIALIST = 'max_objective_verifier';
 const VERIFIER_SCOPE_ROLE = 'verifier';
 const STEP_SCOPE_ROLE = 'step';
 
-// Closed, reviewed capability policy. Anything not listed is refused.
-const STEP_CAPABILITY_POLICY = Object.freeze({
-  'scout:acquisition_intelligence': Object.freeze({
-    specialist: 'scout', capability: 'acquisition_intelligence', kind: 'specialist',
-    authorities: Object.freeze(['observe', 'recommend']), providers: Object.freeze(['deterministic_fixture']),
-  }),
-  [`${INTERNAL_VERIFIER_SPECIALIST}:objective_verification`]: Object.freeze({
-    specialist: INTERNAL_VERIFIER_SPECIALIST, capability: 'objective_verification', kind: 'verification',
-    authorities: Object.freeze(['observe']), providers: Object.freeze([null]),
-  }),
-});
-const SCOUT_POLICY_KEY = 'scout:acquisition_intelligence';
-const VERIFIER_POLICY_KEY = `${INTERNAL_VERIFIER_SPECIALIST}:objective_verification`;
+// Closed, reviewed capability policy: the single table owned by SpecialistSelection (B1-02).
+const STEP_CAPABILITY_POLICY = ELIGIBILITY_POLICY;
 
 /**
  * The reviewed shape of `scout_acquisition_intelligence_v1`: the ONLY plan
@@ -219,14 +210,17 @@ function planningBudget(contract, counters, kind = 'initial') {
   for (const k of Object.keys(counters)) {
     if (k !== 'attempts' && k !== 'refusals') throw invalid(`unknown planning counter: ${k}`, 'objective_plan_counter_invalid');
   }
+  // Snapshot each counter exactly ONCE: the value that is validated is the value that is used
+  // (an accessor can never pass validation and then yield a different value).
+  const snapshot = {};
   for (const k of ['attempts', 'refusals']) {
+    if (!Object.prototype.hasOwnProperty.call(counters, k)) throw invalid(`${k} must be supplied as a non-negative safe integer`, 'objective_plan_counter_invalid');
     const v = counters[k];
-    if (!Object.prototype.hasOwnProperty.call(counters, k) || typeof v !== 'number' || !Number.isSafeInteger(v) || v < 0) {
-      throw invalid(`${k} must be supplied as a non-negative safe integer`, 'objective_plan_counter_invalid');
-    }
+    if (typeof v !== 'number' || !Number.isSafeInteger(v) || v < 0) throw invalid(`${k} must be supplied as a non-negative safe integer`, 'objective_plan_counter_invalid');
+    snapshot[k] = v;
   }
   if (typeof kind !== 'string' || !PLANNING_KINDS.includes(kind)) throw invalid('planning kind must be "initial" or "replan"', 'objective_plan_counter_invalid');
-  const { attempts, refusals } = counters;
+  const { attempts, refusals } = snapshot;
   if (refusals >= limits.maxRefusals) return { allowed: false, reason: 'refusal_limit_reached', limits };
   if (kind === 'replan') return { allowed: false, reason: 'replan_unsupported', limits };
   if (attempts >= limits.maxInitialAttempts) return { allowed: false, reason: 'initial_attempt_consumed', limits };
@@ -444,21 +438,20 @@ function checkPlan(input, contract, { admission, now, tenantId, objectiveId }) {
   const stepById = new Map(plan.steps.map(s => [s.stepId, s]));
 
   for (const s of plan.steps) {
-    const policy = STEP_CAPABILITY_POLICY[`${s.specialist}:${s.capability}`];
     if (/anthropic|claude/i.test(JSON.stringify([s.specialist, s.capability, s.provider, s.kind, plan.template]))) {
       throw new ObjectivePlanError('objective_plan_provider_retired', 'Anthropic is retired and cannot appear in a plan');
     }
-    if (!policy || policy.kind !== s.kind) throw invalid(`step ${s.stepId} capability is not reviewed`, 'objective_plan_capability_unapproved');
-    if (policy.specialist !== INTERNAL_VERIFIER_SPECIALIST && (!APPROVED_SPECIALISTS.includes(s.specialist) || !c.allowedSpecialists.includes(s.specialist))) {
-      throw invalid(`step ${s.stepId} specialist is not permitted by the contract`, 'objective_plan_specialist_unapproved');
-    }
-    if (s.provider === null) {
-      if (!policy.providers.includes(null)) throw invalid(`step ${s.stepId} requires a provider`, 'objective_plan_provider_unapproved');
-    } else if (typeof s.provider !== 'string' || !policy.providers.includes(s.provider) || !APPROVED_PROVIDERS.includes(s.provider) || !c.allowedProviders.includes(s.provider)) {
-      throw invalid(`step ${s.stepId} provider is not permitted`, 'objective_plan_provider_unapproved');
-    }
-    if (!policy.authorities.includes(s.authority) || !Object.hasOwn(AUTHORITY_RANK, s.authority) || AUTHORITY_RANK[s.authority] > AUTHORITY_RANK[MAX_AUTHORITY]) {
-      throw invalid(`step ${s.stepId} authority exceeds the approved ceiling`, 'objective_plan_authority_exceeded');
+    // One policy, one evaluator (SpecialistSelection): capability, registry/contract specialist, provider, authority.
+    const eligibility = evaluateStepEligibility(s, c);
+    if (!eligibility.eligible) {
+      const messages = {
+        objective_plan_capability_unapproved: `step ${s.stepId} capability is not reviewed`,
+        objective_plan_specialist_unapproved: `step ${s.stepId} specialist is not permitted by the contract`,
+        objective_plan_provider_retired: 'Anthropic is retired and cannot appear in a plan',
+        objective_plan_provider_unapproved: s.provider === null ? `step ${s.stepId} requires a provider` : `step ${s.stepId} provider is not permitted`,
+        objective_plan_authority_exceeded: `step ${s.stepId} authority exceeds the approved ceiling`,
+      };
+      throw invalid(messages[eligibility.planCode], eligibility.planCode);
     }
     if (APPROVED_ACTION_CLASSES.length === 0 && c.allowedActionClasses.length) throw invalid('action classes are not approved', 'objective_plan_action_unapproved');
 

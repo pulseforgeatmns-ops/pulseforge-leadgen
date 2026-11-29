@@ -534,7 +534,7 @@ test('B3-06 source has no I/O, timer, provider, persistence or environment acces
   const src = fs.readFileSync(path.join(__dirname, '../objectiveOrchestration/ObjectivePlan.js'), 'utf8')
     .replace(/\/\*[\s\S]*?\*\//g, '').replace(/\/\/.*$/gm, '');
   const requires = [...src.matchAll(/require\(\s*['"]([^'"]+)['"]\s*\)/g)].map(m => m[1]);
-  assert.deepEqual(requires.sort(), ['../specialistDelegation/Types', './ObjectiveContract']);
+  assert.deepEqual(requires.sort(), ['./ObjectiveContract', './SpecialistSelection']); // B1-02: eligibility policy is owned by SpecialistSelection
   for (const banned of [/\bDate\.now\b/, /new Date\(\s*\)/, /\bsetTimeout\b/, /\bsetInterval\b/, /\bsetImmediate\b/, /Math\.random/, /process\.env/, /\bfetch\b/, /\bawait\b/, /\basync\b/, /\bpool\b/, /\.query\(/]) {
     assert.equal(banned.test(src), false, `banned construct: ${banned}`);
   }
@@ -934,4 +934,31 @@ test('R2-F4 admission and reconstruction require a contract object (no silent un
     refused('objective_plan_binding_required', () => P.validateObjectivePlan(plan, bad, { now: NOW }));
     refused('objective_plan_binding_required', () => P.reconstructObjectivePlan(plan, bad, { tenantId: 't1', objectiveId: 'o1' }));
   }
+});
+
+/* ---- B1-02 follow-up: planningBudget counter snapshot (accessor regression) ---- */
+
+test('B1-02 planningBudget reads each counter exactly once: a validated value is the used value', () => {
+  const c = contract(); // ceiling 3
+  const reads = { attempts: 0, refusals: 0 };
+  const flaky = (key, first, later) => ({ get [key]() { return reads[key]++ === 0 ? first : later; } });
+  // refusals: 0 on the first read, NaN afterwards. Before the snapshot fix `NaN >= ceiling` was false -> allowed.
+  const counters = Object.defineProperties({ attempts: 0 }, Object.getOwnPropertyDescriptors(flaky('refusals', 0, NaN)));
+  assert.deepEqual(P.planningBudget(c, counters).allowed, true);
+  assert.equal(reads.refusals, 1, 'refusals read exactly once');
+  // The reverse order: the first (validated) read is exhausting; a later benign value must not undo the refusal.
+  reads.refusals = 0;
+  const exhausting = Object.defineProperties({ attempts: 0 }, Object.getOwnPropertyDescriptors(flaky('refusals', 3, 0)));
+  assert.equal(P.planningBudget(c, exhausting).reason, 'refusal_limit_reached');
+  assert.equal(reads.refusals, 1);
+  // attempts accessor: the validated first value (1) decides, never a later 0.
+  reads.attempts = 0;
+  const consumed = Object.defineProperties({ refusals: 0 }, Object.getOwnPropertyDescriptors(flaky('attempts', 1, 0)));
+  assert.equal(P.planningBudget(c, consumed).reason, 'initial_attempt_consumed');
+  assert.equal(reads.attempts, 1);
+  // An accessor whose FIRST value is invalid is refused outright (no second chance).
+  reads.refusals = 0;
+  const invalidFirst = Object.defineProperties({ attempts: 0 }, Object.getOwnPropertyDescriptors(flaky('refusals', NaN, 0)));
+  refused('objective_plan_counter_invalid', () => P.planningBudget(c, invalidFirst));
+  assert.equal(reads.refusals, 1);
 });

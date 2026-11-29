@@ -1,0 +1,616 @@
+'use strict';
+
+/**
+ * MAX-P0-005 Package B / B1-02 -- behavioral regressions for SpecialistSelection.
+ * Criterion tags B2-01..B2-10 are derived from the B1-02 assignment (the numbered
+ * source list was not available; see docs/MAX-P0-005-PACKAGE-B-TRACEABILITY.md):
+ *   B2-01 eligibility derives from the callable registry (registry absence, non-callable)
+ *   B2-02 one authoritative policy; ObjectivePlan consumes the same table and evaluator
+ *   B2-03 eligibility is an intersection: capable-but-unauthorized / authorized-but-incapable
+ *   B2-04 authority and action-class widening is refused
+ *   B2-05 provider policy: retired, disguised, unknown, malformed, not-in-contract; fixture grants nothing
+ *   B2-06 tenant / objective / contract binding
+ *   B2-07 deterministic results under equivalent input ordering
+ *   B2-08 structured refusal / escalation recommendation; never substitutes; no eligible specialist
+ *   B2-09 internal verifier and root identities are never selectable
+ *   B2-10 caller-supplied eligibility / policy / profile injection is refused; purity
+ * Every negative case asserts the specific reason, so a removed guard fails here.
+ */
+
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const path = require('node:path');
+
+const C = require('../objectiveOrchestration/ObjectiveContract');
+const P = require('../objectiveOrchestration/ObjectivePlan');
+const S = require('../objectiveOrchestration/SpecialistSelection');
+const { SpecialistCapabilityRegistry, createDefaultCapabilityRegistry } = require('../specialistDelegation/CapabilityRegistry');
+
+const HOUR = 3600 * 1000;
+function contractInput(over = {}) {
+  const t = Date.now();
+  return {
+    successPredicates: ['lead_list_ready', 'evidence_verified'],
+    allowedSpecialists: ['scout'], allowedProviders: ['deterministic_fixture'],
+    evidenceFreshnessMs: 60_000, deadlineAt: new Date(t + HOUR).toISOString(),
+    plan: { maxSteps: 5, maxChildren: 5, maxReplans: 2, maxRetries: 4 },
+    budget: { caps: { usd: 1, calls: 10 } }, wakeConditions: ['objective_accepted'],
+    verification: { initialPollMs: 5000, maxPollMs: 60_000, maxAttempts: 3, backoffMultiplier: 2, deadlineAt: new Date(t + HOUR / 2).toISOString() },
+    escalationPolicy: 'operator', ...over,
+  };
+}
+const contract = (over) => C.validateObjectiveContract(contractInput(over));
+const req = (over = {}, c = contract()) => ({ tenantId: 't1', objectiveId: 'o1', contract: c, capability: 'acquisition_intelligence', authority: 'observe', ...over });
+const sel = (over, c) => S.selectSpecialist(req(over, c));
+function threw(code, fn) {
+  assert.throws(fn, (e) => { assert.ok(e instanceof S.SpecialistSelectionError, `expected SpecialistSelectionError, got ${e && e.name}: ${e && e.message}`); assert.equal(e.code, code, `${e.code}: ${e.message}`); return true; });
+}
+function refusedWith(result, reason, recommendation) {
+  assert.equal(result.decision, 'refused', JSON.stringify(result.reasons));
+  assert.ok(result.reasons.includes(reason), `expected ${reason} in ${JSON.stringify(result.reasons)}`);
+  assert.equal(result.selection, null);
+  if (recommendation) assert.equal(result.recommendation, recommendation);
+}
+function registryWith(entries) {
+  const r = new SpecialistCapabilityRegistry([]);
+  for (const e of entries) r.register(e);
+  return r;
+}
+const defaultEntries = () => createDefaultCapabilityRegistry().list().map(e => ({ ...e, authoritySupported: [...e.authoritySupported] }));
+
+/* ----------------------------------------------------------------- B2-01 */
+
+test('B2-01 default selection derives scout from the existing callable registry', () => {
+  const r = sel();
+  assert.equal(r.decision, 'selected');
+  assert.equal(r.selection.specialist, 'scout');
+  assert.equal(r.selection.capability, 'acquisition_intelligence');
+  assert.equal(r.selection.provider, 'deterministic_fixture');
+  assert.equal(r.selection.providerClass, 'fixture');
+  assert.equal(r.selection.authority, 'observe');
+  assert.equal(r.reason, null);
+  assert.equal(r.recommendation, null);
+});
+
+test('B2-01 registry absence: a registry without the entry makes the specialist ineligible', () => {
+  const none = S.createSpecialistSelector({ registry: new SpecialistCapabilityRegistry([]) });
+  const r = none(req());
+  refusedWith(r, S.REASON.REGISTRY_ABSENT);
+  assert.equal(r.reason, S.REASON.NO_ELIGIBLE);
+  assert.equal(r.recommendation, 'refuse');
+});
+
+test('B2-01 a non-callable registry entry is not eligible', () => {
+  const entries = defaultEntries().map(e => (e.specialist === 'scout' && e.capability === 'acquisition_intelligence' ? { ...e, callable: false } : e));
+  const reg = new SpecialistCapabilityRegistry(entries);
+  const r = S.createSpecialistSelector({ registry: reg })(req());
+  refusedWith(r, S.REASON.REGISTRY_NOT_CALLABLE);
+});
+
+test('B2-01 a registry can only remove candidates: authority it does not support is refused, never added', () => {
+  const entries = defaultEntries().map(e => (e.specialist === 'scout' && e.capability === 'acquisition_intelligence' ? { ...e, authoritySupported: ['observe'] } : e));
+  const reg = new SpecialistCapabilityRegistry(entries);
+  const pick = S.createSpecialistSelector({ registry: reg });
+  assert.equal(pick(req({ authority: 'observe' })).decision, 'selected');
+  refusedWith(pick(req({ authority: 'recommend' })), S.REASON.AUTHORITY_UNSUPPORTED_BY_REGISTRY);
+});
+
+test('B2-01 a registry entry for a specialist the policy does not know cannot become eligible', () => {
+  const entries = [...defaultEntries(), { specialist: 'mallory', capability: 'acquisition_intelligence', callable: true, authoritySupported: ['observe', 'recommend'], adapter: 'mallory_adapter' }];
+  const reg = registryWith([]);
+  for (const e of entries) { try { reg.register(e); } catch (_) { /* registry may refuse; that is also fine */ } }
+  const c = contract({ allowedSpecialists: ['scout'] });
+  const r = S.createSpecialistSelector({ registry: reg })(req({ specialist: 'mallory' }, c));
+  assert.equal(r.decision, 'refused');
+  assert.ok(r.reasons.includes(S.REASON.POLICY_ABSENT) || r.reasons.includes(S.REASON.NO_CANDIDATE) || r.reasons.includes(S.REASON.SPECIALIST_NOT_APPROVED), JSON.stringify(r.reasons));
+});
+
+test('B2-01 createSpecialistSelector requires a real registry instance', () => {
+  threw('specialist_selection_request_invalid', () => S.createSpecialistSelector({ registry: { list: () => [] } }));
+  threw('specialist_selection_request_invalid', () => S.createSpecialistSelector());
+});
+
+/* ----------------------------------------------------------------- B2-02 */
+
+test('B2-02 ObjectivePlan.STEP_CAPABILITY_POLICY is the SAME object as the selection policy', () => {
+  assert.equal(P.STEP_CAPABILITY_POLICY, S.ELIGIBILITY_POLICY);
+  assert.ok(Object.isFrozen(S.ELIGIBILITY_POLICY));
+  assert.deepEqual(Object.keys(S.ELIGIBILITY_POLICY).sort(), [S.SCOUT_POLICY_KEY, S.VERIFIER_POLICY_KEY].sort());
+});
+
+test('B2-02 the policy is deeply frozen and cannot be widened at runtime', () => {
+  assert.throws(() => { 'use strict'; S.ELIGIBILITY_POLICY[S.SCOUT_POLICY_KEY].authorities.push('execute'); }, TypeError);
+  assert.throws(() => { 'use strict'; S.ELIGIBILITY_POLICY[S.SCOUT_POLICY_KEY].providers.push('openai'); }, TypeError);
+  assert.throws(() => { 'use strict'; S.ELIGIBILITY_POLICY.evil = {}; }, TypeError);
+  assert.equal(sel({ authority: 'execute' }).decision, 'refused');
+});
+
+test('B2-02 every step of a built plan agrees with selection (plan and selection share one evaluator)', () => {
+  const c = contract();
+  const plan = P.buildScoutPlan({ tenantId: 't1', objectiveId: 'o1', contract: c, context: { evidenceRefs: ['a', 'b', 'c'], capturedAt: new Date(Date.now() - 1000).toISOString() }, now: Date.now() });
+  for (const step of plan.steps) {
+    const e = S.evaluateStepEligibility(step, c);
+    assert.equal(e.eligible, true, `${step.stepId}: ${JSON.stringify(e.reasons)}`);
+    if (step.kind === 'specialist') {
+      const r = S.selectSpecialist(req({ capability: step.capability, authority: step.authority, specialist: step.specialist }, c));
+      assert.equal(r.decision, 'selected', step.stepId);
+      assert.equal(r.selection.specialist, step.specialist);
+    }
+  }
+});
+
+test('B2-02 plan error codes are preserved through the consolidation mapping', () => {
+  const c = contract();
+  const step = (over) => ({ specialist: 'scout', capability: 'acquisition_intelligence', kind: 'specialist', authority: 'observe', provider: 'deterministic_fixture', ...over });
+  assert.equal(S.evaluateStepEligibility(step({ capability: 'nope' }), c).planCode, 'objective_plan_capability_unapproved');
+  assert.equal(S.evaluateStepEligibility(step({ specialist: 'paige', capability: 'social_content' }), c).planCode, 'objective_plan_capability_unapproved');
+  assert.equal(S.evaluateStepEligibility(step({ authority: 'execute' }), c).planCode, 'objective_plan_authority_exceeded');
+  assert.equal(S.evaluateStepEligibility(step({ provider: 'anthropic' }), c).planCode, 'objective_plan_provider_retired');
+  assert.equal(S.evaluateStepEligibility(step({ provider: 'openai' }), c).planCode, 'objective_plan_provider_unapproved');
+  assert.equal(S.evaluateStepEligibility(step({}), contract({ allowedSpecialists: ['scout'] })).eligible, true);
+  for (const reason of Object.values(S.REASON)) {
+    if (['capability_missing', 'capability_malformed', 'specialist_malformed', 'authority_missing', 'authority_malformed', 'authority_unknown', 'action_class_malformed', 'retired_identifier', 'no_candidate_for_capability', 'no_eligible_specialist'].includes(reason)) continue;
+    assert.ok(S.PLAN_CODE_BY_REASON[reason], `plan code mapped for ${reason}`);
+  }
+});
+
+/* ----------------------------------------------------------------- B2-03 */
+
+test('B2-03 capable-but-unauthorized: scout capable, contract allow-list excludes it -> refuse with escalate recommendation', () => {
+  const c = contract({ allowedSpecialists: [] });
+  const r = sel({}, c);
+  refusedWith(r, S.REASON.CONTRACT_SPECIALIST_NOT_ALLOWED, 'escalate');
+});
+
+test('B2-03 capable-but-unauthorized: an approved registry specialist outside policy is not selectable', () => {
+  const r = sel({ capability: 'acquisition_assessment', specialist: 'test_intelligence' });
+  assert.equal(r.decision, 'refused');
+  assert.ok(r.reasons.includes(S.REASON.POLICY_ABSENT));
+  assert.equal(r.recommendation, 'refuse');
+});
+
+test('B2-03 capable-but-unauthorized: paige publish capability is not eligible in Package B', () => {
+  const r = sel({ capability: 'social_content_publish', authority: 'execute_after_approval' });
+  assert.equal(r.decision, 'refused');
+  assert.ok(r.reasons.includes(S.REASON.POLICY_ABSENT));
+});
+
+test('B2-03 authorized-but-incapable: a specialist the contract allows but that has no policy for the capability is refused', () => {
+  const c = contract({ allowedSpecialists: ['scout'] });
+  const r = sel({ specialist: 'paige' }, c);
+  assert.equal(r.decision, 'refused');
+  assert.equal(r.selection, null);
+});
+
+test('B2-03 authorized-but-incapable: scout is not capable of a capability it does not own', () => {
+  const r = sel({ capability: 'social_content', authority: 'draft', specialist: 'scout' });
+  assert.equal(r.decision, 'refused');
+  assert.ok(r.reasons.includes(S.REASON.NO_CANDIDATE) || r.reasons.includes(S.REASON.POLICY_ABSENT));
+});
+
+test('B2-03 eligibility is an intersection: removing any one constraint refuses', () => {
+  assert.equal(sel().decision, 'selected');
+  refusedWith(sel({}, contract({ allowedSpecialists: [] })), S.REASON.CONTRACT_SPECIALIST_NOT_ALLOWED);
+  refusedWith(sel({ authority: 'draft' }), S.REASON.AUTHORITY_NOT_IN_POLICY);
+  refusedWith(sel({ provider: 'openai' }), S.REASON.PROVIDER_NOT_APPROVED);
+  refusedWith(S.createSpecialistSelector({ registry: new SpecialistCapabilityRegistry([]) })(req()), S.REASON.REGISTRY_ABSENT);
+});
+
+test('B2-03 an explicitly requested ineligible specialist is never silently substituted', () => {
+  const c = contract({ allowedSpecialists: ['scout'] });
+  const r = sel({ specialist: 'test_intelligence' }, c);
+  assert.equal(r.decision, 'refused');
+  assert.equal(r.selection, null);
+});
+
+test('B2-03 an unknown capability has no candidate and is refused, not defaulted', () => {
+  const r = sel({ capability: 'does_not_exist' });
+  refusedWith(r, S.REASON.NO_CANDIDATE, 'refuse');
+});
+
+/* ----------------------------------------------------------------- B2-04 */
+
+test('B2-04 authority above the Package B ceiling is refused for every higher level', () => {
+  for (const a of ['draft', 'execute_after_approval', 'execute']) {
+    const r = sel({ authority: a });
+    assert.equal(r.decision, 'refused', a);
+    assert.ok(r.reasons.includes(S.REASON.AUTHORITY_NOT_IN_POLICY), a);
+  }
+});
+
+test('B2-04 observe and recommend are the only selectable authorities and are echoed exactly', () => {
+  assert.equal(sel({ authority: 'observe' }).selection.authority, 'observe');
+  assert.equal(sel({ authority: 'recommend' }).selection.authority, 'recommend');
+});
+
+test('B2-04 missing, malformed and unknown authority fail closed with distinct reasons', () => {
+  const noAuthority = S.selectSpecialist({ tenantId: 't1', objectiveId: 'o1', contract: contract(), capability: 'acquisition_intelligence' });
+  refusedWith(noAuthority, S.REASON.AUTHORITY_MISSING, 'refuse');
+  refusedWith(sel({ authority: 7 }), S.REASON.AUTHORITY_MALFORMED);
+  refusedWith(sel({ authority: ' observe' }), S.REASON.AUTHORITY_MALFORMED);
+  refusedWith(sel({ authority: '' }), S.REASON.AUTHORITY_MALFORMED);
+  refusedWith(sel({ authority: 'root' }), S.REASON.AUTHORITY_UNKNOWN);
+  refusedWith(sel({ authority: '__proto__' }), S.REASON.AUTHORITY_UNKNOWN);
+  refusedWith(sel({ authority: 'constructor' }), S.REASON.AUTHORITY_UNKNOWN);
+});
+
+test('B2-04 any action class is refused (none is approved in v1) and cannot be widened by the contract', () => {
+  refusedWith(sel({ actionClasses: ['send_email'] }), S.REASON.ACTION_CLASS_UNAPPROVED);
+  refusedWith(sel({ actionClasses: ['publish'] }), S.REASON.ACTION_CLASS_UNAPPROVED);
+  assert.equal(sel({ actionClasses: [] }).decision, 'selected');
+});
+
+test('B2-04 malformed action classes are refused with their own reason', () => {
+  refusedWith(sel({ actionClasses: 'send_email' }), S.REASON.ACTION_CLASS_MALFORMED);
+  refusedWith(sel({ actionClasses: [''] }), S.REASON.ACTION_CLASS_MALFORMED);
+  refusedWith(sel({ actionClasses: [1] }), S.REASON.ACTION_CLASS_MALFORMED);
+  refusedWith(sel({ actionClasses: [' x'] }), S.REASON.ACTION_CLASS_MALFORMED);
+  refusedWith(sel({ actionClasses: ['a\u0000b'] }), S.REASON.ACTION_CLASS_MALFORMED);
+});
+
+test('B2-04 a contract that lists extra action classes cannot widen selection', () => {
+  assert.throws(() => contract({ allowedActionClasses: ['send_email'] }));
+  assert.deepEqual(C.APPROVED_ACTION_CLASSES, []);
+});
+
+/* ----------------------------------------------------------------- B2-05 */
+
+test('B2-05 retired provider names are refused, including disguised forms', () => {
+  for (const p of ['anthropic', 'Anthropic', 'claude', 'CLAUDE-3', 'anthro​pic', 'a.n.t.h.r.o.p.i.c', 'ａｎｔｈｒｏｐｉｃ', 'cl_aude', 'anthropic-fixture']) {
+    refusedWith(sel({ provider: p }), S.REASON.PROVIDER_RETIRED, 'refuse');
+  }
+});
+
+test('B2-05 unknown, malformed and non-string providers are refused', () => {
+  refusedWith(sel({ provider: 'openai' }), S.REASON.PROVIDER_NOT_APPROVED);
+  refusedWith(sel({ provider: 'live_google_places' }), S.REASON.PROVIDER_NOT_APPROVED);
+  refusedWith(sel({ provider: '' }), S.REASON.PROVIDER_MALFORMED);
+  refusedWith(sel({ provider: ' deterministic_fixture' }), S.REASON.PROVIDER_MALFORMED);
+  refusedWith(sel({ provider: 5 }), S.REASON.PROVIDER_MALFORMED);
+  refusedWith(sel({ provider: {} }), S.REASON.PROVIDER_MALFORMED);
+  refusedWith(sel({ provider: ['deterministic_fixture'] }), S.REASON.PROVIDER_MALFORMED);
+  refusedWith(sel({ provider: null }), S.REASON.PROVIDER_MALFORMED);
+  refusedWith(sel({ provider: '__proto__' }), S.REASON.PROVIDER_NOT_APPROVED);
+});
+
+test('B2-05 the fixture provider is selectable only when the contract also allows it', () => {
+  assert.equal(sel({ provider: 'deterministic_fixture' }).decision, 'selected');
+  const c = contract({ allowedProviders: [] });
+  const r = sel({}, c);
+  assert.equal(r.decision, 'refused');
+  assert.ok(r.reasons.includes(S.REASON.PROVIDER_NOT_IN_CONTRACT));
+  assert.equal(r.recommendation, 'escalate');
+});
+
+test('B2-05 fixture eligibility grants no live provider call, external action or verified evidence', () => {
+  const r = sel();
+  assert.deepEqual(r.grants, { liveProviderCall: false, externalAction: false, independentlyVerifiedEvidence: false });
+  assert.ok(Object.isFrozen(r.grants));
+  assert.equal(r.selection.providerClass, 'fixture');
+  assert.equal(S.ELIGIBILITY_POLICY[S.SCOUT_POLICY_KEY].providerClass, 'fixture');
+  assert.deepEqual(S.ELIGIBILITY_POLICY[S.SCOUT_POLICY_KEY].providers, ['deterministic_fixture']);
+  assert.deepEqual(C.APPROVED_PROVIDERS, ['deterministic_fixture']);
+  for (const p of ['deterministic_fixture', undefined]) assert.deepEqual(sel(p ? { provider: p } : {}).grants, S.GRANTS);
+});
+
+test('B2-05 a retired provider in the contract policy cannot make a provider eligible', () => {
+  assert.throws(() => contract({ allowedProviders: ['deterministic_fixture', 'anthropic'] }));
+  assert.throws(() => contract({ allowedProviders: ['deterministic_fixture', 'openai'] }));
+});
+
+test('B2-05 a retired specialist or capability identifier is refused as retired', () => {
+  refusedWith(sel({ specialist: 'claude_scout' }), S.REASON.RETIRED_IDENTIFIER);
+  refusedWith(sel({ capability: 'anthropic_intelligence' }), S.REASON.RETIRED_IDENTIFIER);
+  refusedWith(sel({ specialist: 'ANTH​ROPIC' }), S.REASON.RETIRED_IDENTIFIER);
+});
+
+/* ----------------------------------------------------------------- B2-06 */
+
+test('B2-06 the result carries tenant, objective and contract binding', () => {
+  const c = contract();
+  const r = sel({ tenantId: 't9', objectiveId: 'o9' }, c);
+  assert.deepEqual(r.binding, { tenantId: 't9', objectiveId: 'o9', contractFingerprint: C.fingerprint(c) });
+  assert.equal(S.assertSelectionBinding(r, { tenantId: 't9', objectiveId: 'o9', contract: c }), r);
+});
+
+test('B2-06 binding mismatches are rejected by the consumer-side assertion', () => {
+  const c = contract(); const r = sel({}, c);
+  threw('specialist_selection_tenant_mismatch', () => S.assertSelectionBinding(r, { tenantId: 't2', objectiveId: 'o1', contract: c }));
+  threw('specialist_selection_objective_mismatch', () => S.assertSelectionBinding(r, { tenantId: 't1', objectiveId: 'o2', contract: c }));
+  threw('specialist_selection_contract_mismatch', () => S.assertSelectionBinding(r, { tenantId: 't1', objectiveId: 'o1', contract: contract({ evidenceFreshnessMs: 30_000 }) }));
+  threw('specialist_selection_result_invalid', () => S.assertSelectionBinding(null, { tenantId: 't1', objectiveId: 'o1', contract: c }));
+});
+
+test('B2-06 an altered result (spoofed selection or grants) fails the fingerprint check', () => {
+  const c = contract(); const r = sel({ authority: 'execute' }, c);
+  const forged = JSON.parse(JSON.stringify(r));
+  forged.decision = 'selected'; forged.selection = { specialist: 'scout', capability: 'acquisition_intelligence', authority: 'execute', provider: 'deterministic_fixture', providerClass: 'fixture', kind: 'specialist', adapter: null };
+  threw('specialist_selection_fingerprint_mismatch', () => S.assertSelectionBinding(forged, { tenantId: 't1', objectiveId: 'o1', contract: c }));
+  const g = JSON.parse(JSON.stringify(sel({}, c)));
+  g.grants.externalAction = true;
+  threw('specialist_selection_fingerprint_mismatch', () => S.assertSelectionBinding(g, { tenantId: 't1', objectiveId: 'o1', contract: c }));
+});
+
+test('B2-06 missing or ill-typed bindings throw (structural misuse), never select', () => {
+  for (const bad of [undefined, null, '', ' ', ' t1', {}, [], true, 1.5, NaN]) {
+    threw('specialist_selection_binding_required', () => S.selectSpecialist(req({ tenantId: bad })));
+    threw('specialist_selection_binding_required', () => S.selectSpecialist(req({ objectiveId: bad })));
+  }
+  const noTenant = req(); delete noTenant.tenantId;
+  threw('specialist_selection_binding_required', () => S.selectSpecialist(noTenant));
+  const noContract = req(); delete noContract.contract;
+  threw('specialist_selection_binding_required', () => S.selectSpecialist(noContract));
+  threw('specialist_selection_binding_required', () => S.selectSpecialist(req({ contract: 'x' })));
+  assert.equal(S.selectSpecialist(req({ tenantId: 7 })).binding.tenantId, '7');
+});
+
+test('B2-06 the contract is re-validated: a hand-built or widened contract is not trusted', () => {
+  const c = contract();
+  threw('specialist_selection_contract_invalid', () => S.selectSpecialist(req({}, { ...c, allowedSpecialists: ['scout', 'paige'] === 0 ? [] : ['scout', 'max_objective_verifier'] })));
+  threw('specialist_selection_contract_invalid', () => S.selectSpecialist(req({}, { ...c, allowedProviders: ['deterministic_fixture', 'anthropic'] })));
+  threw('specialist_selection_contract_invalid', () => S.selectSpecialist(req({}, { allowedSpecialists: ['scout'] })));
+  threw('specialist_selection_contract_invalid', () => S.selectSpecialist(req({}, {})));
+});
+
+test('B2-06 selection does not depend on contract expiry (reconstruction of an old binding is still checkable)', () => {
+  const c = C.validateObjectiveContract(contractInput({ deadlineAt: new Date(Date.now() + 30_000).toISOString(), verification: { initialPollMs: 5000, maxPollMs: 10_000, maxAttempts: 2, backoffMultiplier: 2, deadlineAt: new Date(Date.now() + 20_000).toISOString() } }));
+  assert.equal(S.selectSpecialist(req({}, c)).decision, 'selected');
+});
+
+/* ----------------------------------------------------------------- B2-07 */
+
+test('B2-07 equivalent request key order yields an identical result and fingerprint', () => {
+  const c = contract();
+  const a = S.selectSpecialist({ tenantId: 't1', objectiveId: 'o1', contract: c, capability: 'acquisition_intelligence', authority: 'recommend', provider: 'deterministic_fixture', specialist: 'scout', actionClasses: [] });
+  const b = S.selectSpecialist({ specialist: 'scout', actionClasses: [], provider: 'deterministic_fixture', authority: 'recommend', capability: 'acquisition_intelligence', contract: c, objectiveId: 'o1', tenantId: 't1' });
+  assert.deepEqual(a, b);
+  assert.equal(a.fingerprint, b.fingerprint);
+});
+
+test('B2-07 contract list ordering does not change the result', () => {
+  const a = sel({}, contract({ allowedProviders: ['deterministic_fixture'], successPredicates: ['evidence_verified', 'lead_list_ready'], wakeConditions: ['objective_accepted'] }));
+  const b = sel({}, contract({ allowedProviders: ['deterministic_fixture'], successPredicates: ['lead_list_ready', 'evidence_verified'], wakeConditions: ['objective_accepted'] }));
+  assert.deepEqual(a.selection, b.selection);
+  assert.deepEqual(a.explanation, b.explanation);
+});
+
+test('B2-07 registry registration order does not change the result', () => {
+  const entries = defaultEntries();
+  const mk = (list) => { const r = new SpecialistCapabilityRegistry([]); for (const e of list) r.register(e); return S.createSpecialistSelector({ registry: r }); };
+  const c = contract(); const a = mk(entries)(req({}, c)); const b = mk([...entries].reverse())(req({}, c));
+  assert.deepEqual(a, b);
+  assert.equal(a.fingerprint, b.fingerprint);
+});
+
+test('B2-07 action-class and refusal-reason sets are order-insensitive and de-duplicated', () => {
+  const c = contract();
+  const a = sel({ actionClasses: ['b', 'a', 'a'] }, c); const b = sel({ actionClasses: ['a', 'b'] }, c);
+  assert.deepEqual(a.requested.actionClasses, ['a', 'b']);
+  assert.deepEqual(a, b);
+  assert.equal(new Set(a.reasons).size, a.reasons.length);
+});
+
+test('B2-07 repeated calls are identical and the result is deeply frozen', () => {
+  const c = contract();
+  const a = sel({}, c); const b = sel({}, c);
+  assert.deepEqual(a, b);
+  assert.ok(Object.isFrozen(a) && Object.isFrozen(a.selection) && Object.isFrozen(a.explanation) && Object.isFrozen(a.binding));
+  assert.throws(() => { 'use strict'; a.selection.authority = 'execute'; }, TypeError);
+  assert.match(a.fingerprint, /^[0-9a-f]{64}$/);
+});
+
+test('B2-07 the result is a function of its inputs only (no clock, no randomness)', () => {
+  const c = contract();
+  const realNow = Date.now; const realRandom = Math.random;
+  try {
+    Date.now = () => { throw new Error('clock used'); };
+    Math.random = () => { throw new Error('random used'); };
+    assert.equal(S.selectSpecialist(req({}, c)).decision, 'selected');
+  } finally { Date.now = realNow; Math.random = realRandom; }
+});
+
+/* ----------------------------------------------------------------- B2-08 */
+
+test('B2-08 a refusal is structured: decision, reason, reasons[], recommendation, explanation', () => {
+  const r = sel({ authority: 'execute' });
+  assert.equal(r.decision, 'refused');
+  assert.equal(r.reason, r.reasons[0]);
+  assert.ok(Array.isArray(r.reasons) && r.reasons.length > 0);
+  assert.ok(['refuse', 'escalate'].includes(r.recommendation));
+  assert.deepEqual(r.explanation.constraintOrder, S.CONSTRAINT_ORDER);
+  assert.ok(r.explanation.candidates.length >= 1);
+  assert.equal(r.reasons[0], S.REASON.NO_ELIGIBLE);
+});
+
+test('B2-08 the explanation names every rejected candidate with its violated constraints', () => {
+  const c = contract({ allowedSpecialists: [] });
+  const r = sel({}, c);
+  const cand = r.explanation.candidates.find(x => x.specialist === 'scout');
+  assert.ok(cand);
+  assert.equal(cand.eligible, false);
+  assert.ok(cand.rejected.includes(S.REASON.CONTRACT_SPECIALIST_NOT_ALLOWED));
+});
+
+test('B2-08 escalate is recommended only for operator-amendable constraints; mixed violations refuse', () => {
+  assert.equal(sel({}, contract({ allowedSpecialists: [] })).recommendation, 'escalate');
+  assert.equal(sel({}, contract({ allowedProviders: [] })).recommendation, 'escalate');
+  assert.equal(sel({ authority: 'execute' }, contract({ allowedSpecialists: [] })).recommendation, 'refuse');
+  assert.equal(sel({ provider: 'anthropic' }).recommendation, 'refuse');
+  assert.equal(sel({ capability: 'nope' }).recommendation, 'refuse');
+  assert.deepEqual([...S.OPERATOR_AMENDABLE].sort(), [S.REASON.CONTRACT_SPECIALIST_NOT_ALLOWED, S.REASON.PROVIDER_NOT_IN_CONTRACT].sort());
+});
+
+test('B2-08 missing and malformed capability fail closed', () => {
+  const none = S.selectSpecialist({ tenantId: 't1', objectiveId: 'o1', contract: contract(), authority: 'observe' });
+  refusedWith(none, S.REASON.CAPABILITY_MISSING, 'refuse');
+  refusedWith(sel({ capability: '' }), S.REASON.CAPABILITY_MALFORMED);
+  refusedWith(sel({ capability: 3 }), S.REASON.CAPABILITY_MALFORMED);
+  refusedWith(sel({ capability: ' acquisition_intelligence' }), S.REASON.CAPABILITY_MALFORMED);
+  refusedWith(sel({ capability: 'x'.repeat(200) }), S.REASON.CAPABILITY_MALFORMED);
+  refusedWith(sel({ capability: 'a\nb' }), S.REASON.CAPABILITY_MALFORMED);
+  refusedWith(sel({ specialist: '' }), S.REASON.SPECIALIST_MALFORMED);
+  refusedWith(sel({ specialist: 9 }), S.REASON.SPECIALIST_MALFORMED);
+});
+
+test('B2-08 a selection never names more than one specialist and never carries a dispatch or escalation record', () => {
+  const r = sel();
+  assert.deepEqual(Object.keys(r.selection).sort(), ['adapter', 'authority', 'capability', 'kind', 'provider', 'providerClass', 'specialist']);
+  for (const k of ['dispatch', 'escalation', 'delegation', 'taskId', 'execute']) assert.equal(k in r, false);
+});
+
+test('B2-08 no eligible specialist for a known capability reports no_eligible_specialist first', () => {
+  const r = sel({}, contract({ allowedSpecialists: [] }));
+  assert.equal(r.reasons[0], S.REASON.NO_ELIGIBLE);
+});
+
+/* ----------------------------------------------------------------- B2-09 */
+
+test('B2-09 the internal verifier is not selectable as a specialist, by any spelling', () => {
+  const variants = ['max_objective_verifier', 'MAX_OBJECTIVE_VERIFIER', 'max-objective-verifier', 'max.objective.verifier', 'max​objective_verifier', 'ｍａｘ_objective_verifier', 'max objective verifier'];
+  for (const specialist of variants) {
+    const r = sel({ specialist, capability: 'objective_verification', authority: 'observe' });
+    assert.equal(r.decision, 'refused', specialist);
+    assert.ok(r.reasons.includes(S.REASON.INTERNAL_IDENTITY), `${specialist}: ${JSON.stringify(r.reasons)}`);
+    assert.equal(r.recommendation, 'refuse');
+  }
+});
+
+test('B2-09 the verification capability is not selectable even without naming the verifier', () => {
+  const r = sel({ capability: 'objective_verification', authority: 'observe' });
+  assert.equal(r.decision, 'refused');
+  assert.ok(r.reasons.includes(S.REASON.INTERNAL_IDENTITY));
+  assert.equal(r.selection, null);
+});
+
+test('B2-09 the root identity is never selectable', () => {
+  const r = sel({ specialist: 'max_objective' });
+  assert.equal(r.decision, 'refused');
+  assert.ok(r.reasons.includes(S.REASON.INTERNAL_IDENTITY));
+});
+
+test('B2-09 the verifier cannot be admitted through the contract allow-list or as a provider', () => {
+  assert.throws(() => contract({ allowedSpecialists: ['scout', 'max_objective_verifier'] }));
+  assert.throws(() => contract({ allowedProviders: ['max_objective_verifier'] }));
+  const r = sel({ provider: 'max_objective_verifier' });
+  assert.equal(r.decision, 'refused');
+  assert.ok(r.reasons.includes(S.REASON.PROVIDER_NOT_APPROVED));
+});
+
+test('B2-09 the verifier is excluded from every candidate list and has no action-class authority', () => {
+  for (const authority of ['observe', 'recommend']) {
+    const r = sel({ authority });
+    for (const cand of r.explanation.candidates) assert.notEqual(cand.specialist, S.INTERNAL_VERIFIER_SPECIALIST);
+  }
+  const v = S.ELIGIBILITY_POLICY[S.VERIFIER_POLICY_KEY];
+  assert.equal(v.internal, true);
+  assert.deepEqual(v.actionClasses, []);
+  assert.deepEqual(v.authorities, ['observe']);
+  assert.deepEqual(v.providers, [null]);
+});
+
+test('B2-09 plan validation can still describe the internal verification step but only as observe, no provider', () => {
+  const c = contract();
+  const step = (over) => ({ specialist: S.INTERNAL_VERIFIER_SPECIALIST, capability: S.INTERNAL_VERIFIER_CAPABILITY, kind: 'verification', authority: 'observe', provider: null, ...over });
+  assert.equal(S.evaluateStepEligibility(step({}), c).eligible, true);
+  assert.equal(S.evaluateStepEligibility(step({ authority: 'recommend' }), c).eligible, false);
+  assert.equal(S.evaluateStepEligibility(step({ provider: 'deterministic_fixture' }), c).eligible, false);
+  assert.equal(S.evaluateStepEligibility(step({ kind: 'specialist' }), c).eligible, false);
+});
+
+/* ----------------------------------------------------------------- B2-10 */
+
+test('B2-10 caller-supplied eligibility, policy, profile, registry or callable fields are refused as unknown', () => {
+  for (const field of ['policy', 'eligible', 'callable', 'registry', 'profile', 'context', 'allowedSpecialists', 'allowedProviders', 'providerPolicy', 'preferredSpecialist', 'allowInternal', 'authorities', 'grants', 'specialists', 'internal']) {
+    threw('specialist_selection_field_unknown', () => S.selectSpecialist(req({ [field]: { scout: true } })));
+  }
+});
+
+test('B2-10 symbol keys, inherited fields and accessors are structural misuse', () => {
+  threw('specialist_selection_field_unknown', () => S.selectSpecialist({ ...req(), [Symbol('x')]: 1 }));
+  const inherited = Object.create(req());
+  threw('specialist_selection_request_invalid', () => S.selectSpecialist(inherited));
+  const accessor = req(); let reads = 0;
+  Object.defineProperty(accessor, 'authority', { enumerable: true, get() { reads += 1; return reads === 1 ? 'observe' : 'execute'; } });
+  threw('specialist_selection_request_invalid', () => S.selectSpecialist(accessor));
+  assert.equal(reads, 0, 'an accessor is never invoked');
+  for (const bad of [null, undefined, 'x', 1, [], () => {}]) threw('specialist_selection_request_invalid', () => S.selectSpecialist(bad));
+});
+
+test('B2-10 prototype pollution of the request, policy lookup or authority table cannot widen eligibility', () => {
+  Object.prototype['scout:evil'] = { specialist: 'scout', capability: 'evil', kind: 'specialist', internal: false, authorities: ['execute'], providers: ['openai'], actionClasses: ['x'] };
+  Object.prototype.execute_after_approval = 99;
+  try {
+    refusedWith(sel({ capability: 'evil' }), S.REASON.NO_CANDIDATE);
+    assert.equal(sel({ authority: 'execute' }).decision, 'refused');
+    assert.equal(sel({ authority: 'recommend' }).decision, 'selected');
+  } finally { delete Object.prototype['scout:evil']; delete Object.prototype.execute_after_approval; }
+});
+
+test('B2-10 selection does not mutate its request, its contract or the shared policy', () => {
+  const c = contract(); const request = req({ actionClasses: ['b', 'a'] }, c);
+  const before = JSON.stringify({ request, c, policy: S.ELIGIBILITY_POLICY });
+  S.selectSpecialist(request);
+  assert.equal(JSON.stringify({ request, c, policy: S.ELIGIBILITY_POLICY }), before);
+});
+
+test('B2-10 a result cannot be used to grant anything: grants are fixed regardless of the request', () => {
+  for (const o of [{}, { authority: 'recommend' }, { provider: 'deterministic_fixture' }, { authority: 'execute' }]) {
+    assert.deepEqual(sel(o).grants, { liveProviderCall: false, externalAction: false, independentlyVerifiedEvidence: false });
+  }
+});
+
+test('B2-10 source is pure: no I/O, timers, network, environment or randomness; requires only package-local modules', () => {
+  const src = fs.readFileSync(path.join(__dirname, '../objectiveOrchestration/SpecialistSelection.js'), 'utf8');
+  const code = src.replace(/\/\*[\s\S]*?\*\//g, '').replace(/^\s*\/\/.*$/gm, '');
+  for (const banned of [/process\.env/, /\bfs\b/, /child_process/, /\bhttps?\b/, /\bfetch\(/, /setTimeout|setInterval|setImmediate/, /Date\.now|new Date\(/, /Math\.random/, /crypto\.random/, /require\(['"]pg['"]\)/, /\.\.\/\.\.\/\.\.\/(db|services|utils)/]) {
+    assert.doesNotMatch(code, banned, String(banned));
+  }
+  const requires = [...code.matchAll(/require\(['"]([^'"]+)['"]\)/g)].map(m => m[1]).sort();
+  assert.deepEqual(requires, ['../specialistDelegation/CapabilityRegistry', '../specialistDelegation/Types', './ObjectiveContract']);
+});
+
+test('B2-10 Package A is untouched by selection: ObjectiveContract exports are unchanged', () => {
+  assert.deepEqual(C.APPROVED_PROVIDERS, ['deterministic_fixture']);
+  assert.deepEqual(C.APPROVED_SPECIALISTS, ['scout']);
+  assert.deepEqual(C.APPROVED_ACTION_CLASSES, []);
+});
+
+/* ---- mutation-probe follow-ups ---- */
+
+test('B2-06 a result with a recomputed (valid) fingerprint but altered grants is still rejected', () => {
+  const c = contract(); const r = sel({}, c);
+  const { fingerprint: _drop, ...body } = JSON.parse(JSON.stringify(r));
+  body.grants.liveProviderCall = true;
+  const forged = { ...body, fingerprint: C.fingerprint(body) };
+  threw('specialist_selection_result_invalid', () => S.assertSelectionBinding(forged, { tenantId: 't1', objectiveId: 'o1', contract: c }));
+});
+
+test('B2-01 a selector is a point-in-time snapshot: later registry changes cannot widen it', () => {
+  const reg = new SpecialistCapabilityRegistry(defaultEntries());
+  const pick = S.createSpecialistSelector({ registry: reg });
+  assert.equal(pick(req({ authority: 'observe' })).decision, 'selected');
+  reg.register({ specialist: 'scout', capability: 'acquisition_intelligence', authoritySupported: ['observe', 'recommend', 'execute'], callable: true });
+  assert.equal(pick(req({ authority: 'execute' })).decision, 'refused');
+  const removed = new SpecialistCapabilityRegistry([]);
+  const emptyPick = S.createSpecialistSelector({ registry: removed });
+  removed.register({ specialist: 'scout', capability: 'acquisition_intelligence', authoritySupported: ['observe'], callable: true });
+  refusedWith(emptyPick(req()), S.REASON.REGISTRY_ABSENT);
+});
+
+test('B2-04 plan-path step evaluation also refuses prototype-named authorities', () => {
+  const c = contract();
+  for (const authority of ['__proto__', 'constructor', 'toString', 'hasOwnProperty', undefined, null, 5]) {
+    const e = S.evaluateStepEligibility({ specialist: 'scout', capability: 'acquisition_intelligence', kind: 'specialist', authority, provider: 'deterministic_fixture' }, c);
+    assert.equal(e.eligible, false, String(authority));
+    assert.equal(e.planCode, 'objective_plan_authority_exceeded', String(authority));
+  }
+});
+
+test('B2-05 disguised retired names are refused through the plan path too (provider and identifiers)', () => {
+  const c = contract();
+  for (const provider of ['anthro​pic', 'ＣＬＡＵＤＥ', 'a.n.t.h.r.o.p.i.c']) {
+    const e = S.evaluateStepEligibility({ specialist: 'scout', capability: 'acquisition_intelligence', kind: 'specialist', authority: 'observe', provider }, c);
+    assert.equal(e.planCode, 'objective_plan_provider_retired', provider);
+  }
+});

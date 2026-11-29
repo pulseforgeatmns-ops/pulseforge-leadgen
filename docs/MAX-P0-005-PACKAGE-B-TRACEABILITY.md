@@ -56,7 +56,9 @@ Tests live in `packages/max/tests/objectivePlan.test.js`; names carry the tag.
   7. Budgets are exact BigInt micro-units (1e-6) from shortest round-trip decimal text; finer precision, exponent text and magnitudes above 1e9 units are refused, so float drift can never admit an overrun (superseded the original float tolerance in R2).
   8. Provider text is scanned for Anthropic/Claude in structured fields only (template, specialist, capability, provider, kind). Free-text evidence references are data.
 
-## 4. Verification
+## 4. Verification (historical — B1-01 original counts)
+
+> These counts describe the original B1-01 delivery and are retained as history only. Current counts are in §11.5 (R3) and §12.5 (B1-02).
 
 | Check | Result |
 |---|---|
@@ -211,3 +213,62 @@ R3 probe run: 16/16 killed, none survived (with the 13 R2 probes, 29/29 distinct
 ### 11.6 Remaining obligations (unchanged)
 
 The D13 register (§5) is preserved in full. The three mandatory PR-B2 acceptance requirements in §9 remain open: external-action fencing for mission-less children, PostgreSQL 18 validation, wiring the PostgreSQL test into `test:max:reliability-core`. PR-B2 additionally owns: persisted acceptance and trusted replay authorization, durable refusal identity/deduplication/transactional counting/concurrency, and consistent root/child classification.
+
+## 12. B1-02 — SpecialistSelection
+
+Pure module `packages/max/objectiveOrchestration/SpecialistSelection.js`. No registry, router, execution path, migration, persistence or Package A change.
+
+### 12.1 Policy consolidation approach
+
+- One closed, deeply frozen `ELIGIBILITY_POLICY` lives in `SpecialistSelection.js`: `scout:acquisition_intelligence` (observe/recommend, `deterministic_fixture` only, providerClass `fixture`, no action classes) and the internal `max_objective_verifier:objective_verification` (observe, no provider, `internal: true`).
+- `ObjectivePlan.STEP_CAPABILITY_POLICY` is now the *same object* (`===`), not a copy. ObjectivePlan no longer defines `MAX_AUTHORITY`, `ROOT_SPECIALIST` or `INTERNAL_VERIFIER_SPECIALIST`; it imports them.
+- One evaluator (`evaluateCandidate`) serves both selection and plan step validation (`evaluateStepEligibility`). `PLAN_CODE_BY_REASON` maps each reason to the existing plan error code, and plan reports the first failure in the historical order (capability, specialist, provider, retired, authority, action), so accepted plan behaviour is preserved.
+- Eligibility is the intersection of: identity, policy, registry (callable entry), contract allow-list and approved set, authority (policy ∩ registry support ∩ ceiling `recommend`), provider (policy ∩ approved ∩ contract; retired names refused including disguised forms), action classes (policy ∩ approved ∩ contract; none approved in v1). Nothing a caller supplies can add to this set.
+- Selection results carry fixed `grants` (`liveProviderCall`, `externalAction`, `independentlyVerifiedEvidence` all `false`), tenant/objective/contract-fingerprint binding, an explanation of every candidate, and a fingerprint; `assertSelectionBinding` checks binding, fingerprint and grants.
+- Structural misuse throws `SpecialistSelectionError`; value-level problems return deterministic refusals with `reason`, `reasons[]` and `recommendation` (`escalate` only when every violated constraint is operator-amendable via the contract: `contract_specialist_not_allowed`, `provider_not_in_contract`; otherwise `refuse`). This module recommends only; no escalation, dispatch or delegation persistence is implemented.
+- `createSpecialistSelector({ registry })` exists for registry-absence and non-callable tests. A registry can only remove candidates; it is snapshotted at creation.
+
+### 12.2 B2-01..B2-10 → tests (`packages/max/tests/specialistSelection.test.js`)
+
+The numbered B2 list was not available in the assignment text; the ten criteria below are derived from its enumerated requirements and recorded here as the working numbering.
+
+| ID | Criterion | Tests |
+|---|---|---|
+| B2-01 | Eligibility derives from the existing callable registry (absence, non-callable, authority support, snapshot) | 7 |
+| B2-02 | Single authoritative policy; plan and selection share table and evaluator; plan codes preserved | 4 |
+| B2-03 | Intersection: capable-but-unauthorized, authorized-but-incapable, no substitution, unknown capability | 8 |
+| B2-04 | No authority or action-class widening; missing/malformed/unknown authority fails closed | 7 |
+| B2-05 | Provider policy: retired and disguised names, unknown/malformed, not in contract; fixture grants nothing | 7 |
+| B2-06 | Tenant, objective and contract binding; forged results; contract re-validation | 7 |
+| B2-07 | Determinism under key, list and registry ordering; frozen results; no clock/randomness | 6 |
+| B2-08 | Structured refusal; escalate vs refuse; missing/malformed capability; no eligible specialist | 6 |
+| B2-09 | Internal verifier and root identities never selectable (spelling variants, contract, provider) | 6 |
+| B2-10 | Caller injection (unknown/accessor/inherited/symbol fields, prototype pollution), purity, Package A unchanged | 7 |
+
+Historical failure behaviour pinned: before consolidation, ObjectivePlan carried its own `STEP_CAPABILITY_POLICY`, so a second table could drift from what selection would allow; the identity assertion (`P.STEP_CAPABILITY_POLICY === S.ELIGIBILITY_POLICY`) and the plan-vs-selection agreement test fail if a second table is reintroduced.
+
+### 12.3 B1-01 follow-ups (the only two)
+
+- `planningBudget` snapshots `attempts` and `refusals` once before validating and using them. Regression: accessor counters whose first read is valid and later reads are `NaN`/different (and the reverse) are read exactly once and the validated value decides; an invalid first read is refused.
+- §4 original B1-01 counts are marked historical.
+
+### 12.4 Mutation probes
+
+58 guard-removal/weakening probes across selection and the plan mapping. Initial pass: 47 killed, 6 survivors, 1 mutation that did not apply. Follow-up tests closed the real gaps (recomputed-fingerprint forgery with altered grants; disguised retired-name variants; registry snapshot semantics) and all re-probed mutations were killed. Remaining 4 survivors are equivalent and kept as defence in depth: the authority ceiling (subsumed by policy membership), the policy-record exact field match (key is derived from the same two fields and policy keys contain one colon), `hasOwn` on the authority rank table (the policy and registry checks still refuse prototype names), and reason de-duplication / registry-snapshot freezing (no observable difference). Two of my own tests were initially flaky because two `contract()` calls a millisecond apart have different fingerprints; fixed by sharing one contract.
+
+### 12.5 Results
+
+| Check | Result |
+|---|---|
+| `specialistSelection.test.js` | 65 tests, 65 pass (5 consecutive runs) |
+| `objectivePlan.test.js` | 66 tests, 66 pass (65 + accessor regression; B3-06 purity list updated for the new import) |
+| `objectiveContract.test.js` (Package A) | 8/8 |
+| Unit lane | 3065 tests, 3064 pass, 0 fail, 0 skipped, 1 todo (same pre-existing todo); baseline before B1-02 was 2999 |
+| Plan output vs accepted `7205203` | `buildScoutPlan`, `deriveChildTaskInputs`, `reconstructChildTaskInputs` byte-identical for a fixed input, so the PostgreSQL compatibility suites were not re-run |
+
+### 12.6 Unresolved decisions and deferred obligations
+
+- `providerPolicy` key semantics in the contract remain undefined (Package A); selection does not read it.
+- No tie-break branch exists because the policy has one eligible specialist per capability; one must be designed before a second is added.
+- `createSpecialistSelector` is a test seam; production code uses `selectSpecialist`.
+- Runtime escalation, execution and delegation persistence remain out of scope. D13 (§5) and the three PR-B2 requirements (§9) are unchanged.
