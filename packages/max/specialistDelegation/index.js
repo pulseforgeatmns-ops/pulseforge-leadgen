@@ -192,7 +192,27 @@ function resolveAdapter(capability) {
  * @param {object} input
  * @param {object} [opts]
  */
+/**
+ * MAX-P0-005 PR-B2-R1: capability for objective-step delegations. Only the
+ * objective admission transaction passes it (a structural test pins the single
+ * importer). Without it a caller can neither choose a delegation id (which
+ * would let it pre-plant a deterministic admission id) nor attach the
+ * `objectiveStep` execution-fence marker. The delegation marker trigger in the
+ * database enforces the same rule for rows written outside this function.
+ */
+const OBJECTIVE_ADMISSION = Object.freeze({ purpose: 'objective_step_delegation' });
+
 async function createDelegation(input = {}, opts = {}) {
+  if (opts.objectiveAdmission !== OBJECTIVE_ADMISSION) {
+    const marker = input.businessContext && typeof input.businessContext === 'object' && Object.prototype.hasOwnProperty.call(input.businessContext, 'objectiveStep');
+    if (marker || (input.id !== undefined && input.id !== null && input.id !== '')) {
+      throw new SpecialistDelegationError(
+        'invalid_delegation',
+        'Delegation ids and the objective-step marker are assigned by objective admission only.',
+        400
+      );
+    }
+  }
   const store = resolveStore(opts);
   const registry = opts.registry || createDefaultCapabilityRegistry();
   const authorizedTenantId = input.authorizedTenantId || input.tenantId;
@@ -255,6 +275,49 @@ function buildPolicyResult(delegation, events, status = 'declined_policy') {
   };
 }
 
+
+/**
+ * MAX-P0-005 Package B: a delegation admitted by an objective plan may run only
+ * under the ownership fence of its own step task. The guard is keyed two ways so
+ * neither alone can be removed: the delegation's `objectiveStep` marker, and (with
+ * a pool) an indexed lookup of the task whose immutable input names this
+ * delegation. Ownership is confirmed against PostgreSQL, never trusted from the
+ * fence object. Delegations with neither behave exactly as before.
+ */
+async function assertObjectiveStepFence(delegation, tenantId, opts = {}) {
+  const marker = delegation.businessContext && delegation.businessContext.objectiveStep;
+  let bound = null;
+  if (opts.pool) {
+    const r = await opts.pool.query(
+      `SELECT id FROM max_durable_execution_tasks
+        WHERE tenant_id=$1 AND parent_task_id IS NOT NULL AND immutable_input->>'delegationId'=$2`,
+      [String(tenantId), String(delegation.id)]
+    ).catch((cause) => {
+      // A missing task table means no objective task can exist for this pool.
+      if (cause && cause.code === '42P01') return { rows: [] };
+      throw cause;
+    });
+    bound = r.rows[0] || null;
+  }
+  if (!marker && !bound) return;
+  const refuse = (message) => new SpecialistDelegationError('objective_step_requires_task_fence', message, 409);
+  const { currentTaskFence } = require('../../../services/maxReliability/taskExecutionContext');
+  const fence = currentTaskFence();
+  if (!fence) throw refuse('An objective step delegation can run only under its step task ownership fence.');
+  if (!opts.pool || !bound) throw refuse('The objective step task could not be confirmed for this delegation.');
+  if (String(fence.tenantId) !== String(tenantId) || String(fence.taskId) !== String(bound.id)) {
+    throw refuse('The task fence does not belong to this delegation step.');
+  }
+  const { createDurableExecutionOwnership } = require('../../../services/maxReliability/durableExecutionOwnership');
+  try {
+    await createDurableExecutionOwnership(opts.pool).requireOwner({
+      tenantId: String(tenantId), taskId: String(fence.taskId), ownershipToken: fence.ownershipToken, fenceEpoch: fence.fenceEpoch,
+    });
+  } catch (cause) {
+    throw refuse('The step task ownership fence is stale, expired or cancelled.');
+  }
+}
+
 /**
  * Execute an authorized delegation through its adapter.
  * Does not spawn further delegations from recommendedNextAction.
@@ -278,6 +341,8 @@ async function executeDelegation(input = {}, opts = {}) {
   if (!delegation) {
     throw new SpecialistDelegationError('not_found', 'Delegation not found for tenant.', 404);
   }
+
+  await assertObjectiveStepFence(delegation, tenantId, opts);
 
   if (delegation.status === 'declined_policy' || delegation.status === 'rejected') {
     const result = buildPolicyResult(delegation, delegation.policyEvents || []);
@@ -760,6 +825,7 @@ function createSpecialistDelegationService(options = {}) {
 }
 
 module.exports = {
+  OBJECTIVE_ADMISSION,
   registeredAdapterNames,
   AUTHORITY_LEVELS,
   DELEGATION_STATUSES,

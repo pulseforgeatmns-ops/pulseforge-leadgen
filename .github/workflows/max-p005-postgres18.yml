@@ -1,0 +1,60 @@
+name: MAX P0-005 PostgreSQL 18 Reliability
+
+on:
+  pull_request:
+    paths:
+      - 'migrations/**'
+      - 'packages/max/objectiveOrchestration/**'
+      - 'packages/max/specialistDelegation/**'
+      - 'services/maxReliability/**'
+      - 'scripts/max-reliability/**'
+      - 'test/helpers/**'
+      - 'test/maxP005Package*'
+      - 'test/helpers/maxObjectivePlanWorker.cjs'
+      - 'package.json'
+      - '.github/workflows/max-p005-postgres18.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  reliability-postgres-18:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      # Pins the dedicated lane to PostgreSQL 18. The disposable-PG helper reads
+      # SHOW server_version from the server that actually runs, fails on a
+      # mismatch, and (with REQUIRE) fails when this pin is missing.
+      MAX_P005_EXPECT_PG_MAJOR: '18'
+      MAX_P005_REQUIRE_EXPECTED_PG: '1'
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+      - name: Install dependencies
+        run: npm ci
+      - name: Provision PostgreSQL binaries (shared action)
+        id: postgres
+        uses: ./.github/actions/setup-postgres-environment
+      - name: Put the provisioned PostgreSQL on PATH
+        run: |
+          bindir="${{ steps.postgres.outputs.bindir }}"
+          echo "$bindir" >> "$GITHUB_PATH"
+          sudo ln -sf "$bindir/initdb" /usr/local/bin/initdb
+          sudo ln -sf "$bindir/pg_ctl" /usr/local/bin/pg_ctl
+      - name: Verify the binaries the suites will use are PostgreSQL 18
+        run: |
+          command -v initdb pg_ctl
+          initdb --version
+          initdb --version | grep -q ' 18\.'
+      - name: Require the expected-major pin
+        run: test "$MAX_P005_EXPECT_PG_MAJOR" = "18" && test "$MAX_P005_REQUIRE_EXPECTED_PG" = "1"
+      - name: Prove the RUNNING server is PostgreSQL 18 (annotation + summary + log)
+        run: node scripts/max-reliability/reportPostgresVersion.cjs
+      - name: Guarded-lane regression (version probe under an in-process network guard)
+        run: node --test test/disposablePostgresNetworkGuard.test.js
+      - name: Run complete MAX reliability lane
+        run: npm run test:max:reliability-core

@@ -220,6 +220,9 @@ function normalizeBusinessContext(value) {
     'approvedUnderstanding',
     'campaignLearnings',
     'maxAvailableContext',
+    // MAX-P0-005 Package B: marker binding a delegation to one durable objective
+    // step task. Its presence makes executeDelegation require that task's fence.
+    'objectiveStep',
   ];
   const out = {};
   for (const key of allowed) {

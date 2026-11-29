@@ -5,7 +5,7 @@ const net = require('net');
 const os = require('os');
 const path = require('path');
 const { execFileSync } = require('child_process');
-const { Pool } = require('pg');
+const { Pool, Client } = require('pg');
 
 // Cross-process registry of TCP ports reserved by disposable PostgreSQL
 // instances. An OS-assigned ephemeral port alone is racy: two concurrent
@@ -175,6 +175,57 @@ function portCollisionInLog(logFile) {
   }
 }
 
+// MAX-P0-005 R1-E: the version of the server that actually answers queries is
+// read from the running server (never inferred from the initdb binary or the
+// configured image). MAX_P005_EXPECT_PG_MAJOR pins the expected major version;
+// MAX_P005_REQUIRE_EXPECTED_PG=1 (set by the dedicated PG18 workflow) makes a
+// missing pin a hard failure, so the lane cannot silently degrade to another
+// server. The observed version is logged and, in hosted CI, appended to the
+// job summary.
+// NEW-01: the probe runs in a short-lived CHILD PROCESS, never through this
+// process's `net` module. Hosted suites install in-process network guards that
+// allow only the port of the instance they start (learned after this helper
+// returns) and some record every connect attempt, so any in-process connection
+// made here, TCP or unix socket, is refused or reported as unexpected network.
+// The child connects over the instance's private unix socket to the disposable
+// server that was just started, which is not external traffic, and the answer
+// still comes from the running server (never the initdb binary or the image).
+const VERSION_QUERY = "SELECT current_setting('server_version') AS v, current_setting('server_version_num') AS n";
+
+function readVersionInChild(endpoint) {
+  const script = `const {Client}=require(${JSON.stringify(require.resolve('pg'))});`
+    + `(async()=>{const c=new Client({host:${JSON.stringify(endpoint.socketDirectory)},port:${Number(endpoint.port)},user:'postgres',database:'postgres'});`
+    + `await c.connect();const r=(await c.query(${JSON.stringify(VERSION_QUERY)})).rows[0];await c.end();`
+    + `process.stdout.write(JSON.stringify({version:r.v,versionNum:Number(r.n)}));})().catch(e=>{process.stderr.write(String(e&&e.message));process.exit(1);});`;
+  const out = execFileSync(process.execPath, ['-e', script], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'], env: { ...process.env, NODE_OPTIONS: '' } });
+  return JSON.parse(out);
+}
+
+async function assertRunningServerVersion(endpoint, label) {
+  let observed;
+  try {
+    observed = readVersionInChild(endpoint);
+  } catch (error) {
+    throw new Error(`Could not read server_version from the running PostgreSQL: ${error.stderr ? String(error.stderr).trim() : error.message}`, { cause: error });
+  }
+  const { version, versionNum } = observed;
+  const major = Math.floor(versionNum / 10000);
+  const expected = process.env.MAX_P005_EXPECT_PG_MAJOR;
+  const required = process.env.MAX_P005_REQUIRE_EXPECTED_PG === '1';
+  const line = `disposable-postgres server_version=${version} major=${major} expected=${expected || 'unset'} suite=${label}`;
+  process.stderr.write(`${line}\n`);
+  if (process.env.GITHUB_STEP_SUMMARY) {
+    try { fs.appendFileSync(process.env.GITHUB_STEP_SUMMARY, `- ${line}\n`); } catch { /* summary is best effort */ }
+  }
+  if (required && !expected) {
+    throw new Error('MAX_P005_REQUIRE_EXPECTED_PG=1 but MAX_P005_EXPECT_PG_MAJOR is not set');
+  }
+  if (expected && String(major) !== String(expected)) {
+    throw new Error(`Running PostgreSQL major ${major} (${version}) does not match MAX_P005_EXPECT_PG_MAJOR=${expected}`);
+  }
+  return { version, major, versionNum };
+}
+
 async function startDisposablePostgres(prefix = 'phase16b-pg-', options = {}) {
   const initdb = options.binaries?.initdb || binary('initdb');
   const pgCtl = options.binaries?.pg_ctl || binary('pg_ctl');
@@ -239,8 +290,13 @@ async function startDisposablePostgres(prefix = 'phase16b-pg-', options = {}) {
       throw new Error(`Disposable PostgreSQL failed to start:\n${log}`, { cause: lastStartError });
     }
 
+    const connectionString = `postgresql://postgres@127.0.0.1:${port}/postgres`;
+    const server = await assertRunningServerVersion({ socketDirectory: instance.socketDirectory, port }, prefix);
+
     return {
-      connectionString: `postgresql://postgres@127.0.0.1:${port}/postgres`,
+      connectionString,
+      serverVersion: server.version,
+      serverMajor: server.major,
       port,
       rootDirectory: instance.rootDirectory,
       dataDirectory: instance.dataDirectory,
