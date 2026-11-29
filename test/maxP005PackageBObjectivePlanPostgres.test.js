@@ -12,7 +12,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 
 const { startDisposablePostgres } = require('./helpers/disposablePostgres');
-const { createTrackedPostgresPool, closePostgresFixture } = require('./helpers/closePostgresPool');
+const { createTrackedPostgresPool, closePostgresPool, closePostgresFixture } = require('./helpers/closePostgresPool');
 const { createDurableExecutionOwnership } = require('../services/maxReliability/durableExecutionOwnership');
 const objectives = require('../services/operatorObjectives');
 const C = require('../packages/max/objectiveOrchestration/ObjectiveContract');
@@ -23,7 +23,7 @@ const MIGRATIONS = ['2026-08-13-operator-objectives.sql', '2026-11-25-max-p0-003
   '2026-11-25-max-p0-004-durable-execution-ownership.sql', '2026-11-27-max-p0-005-package-a-contract-roots.sql', '2026-11-29-max-p0-005-package-b-durable-admission.sql'];
 const ROOT_INDEX = 'max_durable_execution_tasks_one_objective_root';
 
-let fixture; let pool; let tasks;
+let fixture; let pool; let tasks; let interventionPools = [];
 before(async () => {
   const instance = await startDisposablePostgres('max-p0-005-b101r1-');
   pool = createTrackedPostgresPool({ connectionString: instance.connectionString, max: 8 });
@@ -32,11 +32,36 @@ before(async () => {
   tasks = createDurableExecutionOwnership(pool);
 });
 
+test('B3-17 stale intervention is rejected after successful admission with no new durable side effects', async () => {
+  const o = await objectives.createOperatorObjective({ tenantId: 'b2-stale', scope: 'operator', title: 'b2 stale', objectiveText: 'x' }, { pool });
+  const root = (await tasks.accept(C.rootTaskInput({ tenantId: 'b2-stale', objective: o, contract: contract() }))).task;
+  await pool.query(`INSERT INTO max_durable_execution_task_events(task_id, tenant_id, fence_epoch, event, detail)
+    VALUES ($1, $2, $3, 'objective_plan_admitted', $4::jsonb)`,
+  [root.id, 'b2-stale', root.fenceEpoch, JSON.stringify({ planIdentity: 'test-admitted-plan' })]);
+
+  await assert.rejects(
+    tasks.recordObjectiveIntervention({ tenantId: 'b2-stale', rootTaskId: root.id, reason: 'insufficient_context', interventionIdentity: 'stale-refusal' }),
+    error => error.code === 'objective_plan_already_admitted'
+  );
+
+  const [interventions, children, admitted] = await Promise.all([
+    pool.query(`SELECT count(*)::int AS n FROM max_durable_execution_task_events WHERE tenant_id=$1 AND task_id=$2 AND event='objective_intervention'`, ['b2-stale', root.id]),
+    pool.query(`SELECT count(*)::int AS n FROM max_durable_execution_tasks WHERE tenant_id=$1 AND parent_task_id=$2`, ['b2-stale', root.id]),
+    pool.query(`SELECT count(*)::int AS n FROM max_durable_execution_task_events WHERE tenant_id=$1 AND task_id=$2 AND event='objective_plan_admitted'`, ['b2-stale', root.id]),
+  ]);
+  assert.equal(interventions.rows[0].n, 0, 'stale refusal writes no intervention event');
+  assert.equal(children.rows[0].n, 0, 'stale refusal creates no child tasks');
+  assert.equal(admitted.rows[0].n, 1, 'stale refusal cannot alter the admitted plan');
+});
+
 test('B3-16 durable interventions replay, serialize, and leave no admission artifacts', async () => {
   const o = await objectives.createOperatorObjective({ tenantId: 'b2i', scope: 'operator', title: 'b2i', objectiveText: 'x' }, { pool });
   const root = (await tasks.accept(C.rootTaskInput({ tenantId: 'b2i', objective: o, contract: contract() }))).task;
-  const a = createDurableExecutionOwnership(createTrackedPostgresPool({ connectionString: fixture.instance.connectionString, max: 2 }));
-  const b = createDurableExecutionOwnership(createTrackedPostgresPool({ connectionString: fixture.instance.connectionString, max: 2 }));
+  const aPool = createTrackedPostgresPool({ connectionString: fixture.instance.connectionString, max: 2 });
+  const bPool = createTrackedPostgresPool({ connectionString: fixture.instance.connectionString, max: 2 });
+  interventionPools.push(aPool, bPool);
+  const a = createDurableExecutionOwnership(aPool);
+  const b = createDurableExecutionOwnership(bPool);
   const input = { tenantId: 'b2i', rootTaskId: root.id, reason: 'insufficient_context', interventionIdentity: 'same' };
   const results = await Promise.all(Array.from({ length: 10 }, () => Promise.resolve().then(() => a.recordObjectiveIntervention(input))));
   assert.equal(results.filter(x => x.recorded).length, 1);
@@ -46,7 +71,21 @@ test('B3-16 durable interventions replay, serialize, and leave no admission arti
   await assert.rejects(a.recordObjectiveIntervention({ ...input, interventionIdentity: 'over' }), e => e.code === 'planning_attempts_exhausted');
   await assert.rejects(a.recordObjectiveIntervention({ ...input, tenantId: 'other' }), e => e.code === 'durable_task_not_found');
 });
-after(async () => { if (fixture) await closePostgresFixture(fixture.pool, fixture.instance); });
+after(async () => {
+  let cleanupError;
+  try {
+    await Promise.all(interventionPools.map(pool => closePostgresPool(pool)));
+  } catch (error) {
+    cleanupError = error;
+  }
+  try {
+    if (fixture) await closePostgresFixture(fixture.pool, fixture.instance);
+  } catch (error) {
+    if (cleanupError) throw new AggregateError([cleanupError, error], 'Intervention pools and fixture cleanup failed');
+    throw error;
+  }
+  if (cleanupError) throw cleanupError;
+});
 
 const NOW = Date.now(); const HOUR = 3600 * 1000;
 const contract = () => C.validateObjectiveContract({
