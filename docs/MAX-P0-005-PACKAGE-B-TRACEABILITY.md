@@ -398,7 +398,7 @@ Of the 21 new tests, 13 fail at b262c1c (the 8 others are guards that already he
 - A selection that explicitly requested `provider: null` re-derives as an absent-provider request; since all consumable results are `selected`, this does not affect consumption.
 - Provenance marks are in-process object identity: they do not survive serialization or copying (by design: they fail closed). Persisted acceptance verification remains PR-B2.
 - **D9 (pre-existing Package A defect, not remediated here):** `ObjectiveContract.js` `providerPolicy` getter/TOCTOU (lines ~93, 98, 158). Package A is frozen in this assignment; D9 **must be remediated before consolidated MAX-P0-005 acceptance**.
-- Out of scope and untouched: D2, D3, D7, D8 (R2 and later). PR-B2 obligations in §9/§14 are unchanged.
+- Out of scope for R1: D2, D3, D7, D8 (remediated in §16). PR-B2 obligations in §9/§14 are unchanged.
 
 ### 15.5 Validation (R1)
 
@@ -408,3 +408,37 @@ Of the 21 new tests, 13 fail at b262c1c (the 8 others are guards that already he
 | New `p005PackageBR1.test.js` | 21 / 21 pass on the corrected code; 13 fail at b262c1c |
 | Full unit lane `npm run test:max:unit` | 3191 tests / 3190 pass / 0 fail / 1 todo (starting SHA: 3170 / 3169 / 0 / 1) |
 | PostgreSQL compatibility (PG 16.15; PG 18 remains a PR-B2 obligation) | 6 + 46 + 5 = 57 pass; child representations are unchanged (byte-identical, pinned by `R1-D6-REPRESENTATION`) |
+
+## 16. PR-B1-R2 — evidence consistency and structured boundary errors (review findings D2, D3, D7, D8)
+
+Starting SHA `872c6b9763ed4f7dab77a3cc5277e2351c175f28` (R1). Note: "D2/D3/D7/D8" here are the **independent-review defect numbers** (report `PR-B1-REVIEW-b262c1c`), not the plan's §5 design decisions of the same numbers. R1 guarantees and permanent regressions (`p005PackageBR1.test.js`) are unchanged and pass. Package A, persistence, migrations and providers are untouched.
+
+### 16.1 Finding → boundary → permanent regression → historical failure → current result
+
+| Finding | Implementation boundary (`ObjectiveContextAssembler.js` unless noted) | Permanent regression (`packages/max/tests/p005PackageBR2.test.js`) | Historical failure at 872c6b9 | Current |
+|---|---|---|---|---|
+| **D2** malformed contradictions dropped (P5) | `readEvidencePage`: `contradictions` and `unknowns` must be lists (absent, `null`, object or string → `context_reader_contract_violation`); each contradiction's `refs` must be a list; list length above 8 → `context_too_large`; nothing is silently emptied or truncated. | `R2-D2-VALID`, `-P5`, `-BOUNDS` | `contradictions: {…}` or `'CONFLICT'` gave `sufficient` | pass |
+| **D3** cross-domain duplicates (X-dup) | A ref seen in several domains (and in explicit refs) must agree on every field except the domain label (`source`, `observedAt`, `retrievedAt`, freshness) or the assembly fails with `context_reader_contract_violation`; an agreeing duplicate is kept once, first sorted domain wins, so the snapshot has one row per ref. | `R2-D3-XDUP`, `-SOURCE`, `-DEDUP`, `-EXPLICIT` | stale-in-one/fresh-in-other counted fresh and snapshot row said stale | pass |
+| **D7** reserved namespaces | Evidence refs (page items, explicit refs) and contradiction refs may not start with `root:` or `objective:` (case-insensitive) → `context_item_invalid` / contract violation. Ordinary refs containing colons (`run:1:ev`, `rootcause-1`) still work. | `R2-D7-RESERVED`, `-ROWS` | evidence `root:R1` produced a second `root:R1` source row | pass |
+| **D8** structured boundary errors | Sparse candidate lists → `context_candidate_invalid`; `plan.completion` and the whole plan are cloned through `plainJsonClone` so circular/BigInt data is an `ObjectivePlanError` (`ObjectivePlan.js`); reader identities match only as the exact string or same safe integer (`idMatches`) instead of `String(x)`, so arrays and `toString()` objects never match. | `R2-D8-SPARSE`, `-PLAN`, `-COERCION`, `R2-R1` (R1 interplay) | raw `TypeError`s; `['T1']` matched tenant `T1` | pass |
+
+8 of the 13 new tests fail at 872c6b9 (the others are valid-path guards, the bounds guard, the explicit-ref guard that already held, the R1-interplay test and the colon-ref guard).
+
+### 16.2 Mutation probes (26 mutants)
+
+25 killed, 1 survived. The survivor, D8-01 (sparse-list check removed), is an equivalent twin: an absent entry reads as `undefined`, which `candidateString` already refuses with the same `context_candidate_invalid`. First-pass survivors that were real gaps were closed: coercion tested only with non-matching values (now each identity field is tested with a value that would match if coerced), whole-plan circularity (now reached through `template`), and an over-broad reserved prefix (now `rootcause-1` / `objectives:1` must pass). A redundant final list-bound check was removed rather than tested.
+
+### 16.3 Validation (R2)
+
+| Check | Result |
+|---|---|
+| Four targeted suites | 244 pass (unchanged) |
+| R1 regression suite | 21 pass; R2 suite 13 pass |
+| Full unit lane | 3204 tests / 3203 pass / 0 fail / 1 todo (R1: 3191 / 3190) |
+| PostgreSQL compatibility (PG 16.15) | 57 pass (child representations unchanged) |
+
+### 16.4 Remaining limitations
+
+- Readers are still a trusted boundary: R2 makes a malformed or inconsistent reader response fail loudly, not trustworthy. Authoritative persisted retrieval, DB clock and tenant-policy sourcing remain PR-B2.
+- Contradictions remain reader-asserted facts; the assembler does not independently detect them.
+- D9 (Package A `providerPolicy` getter TOCTOU) remains a pre-existing issue that must be remediated before consolidated MAX-P0-005 acceptance. PostgreSQL 18 validation remains a PR-B2 obligation.

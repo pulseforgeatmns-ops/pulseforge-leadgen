@@ -112,9 +112,13 @@ function parseInstant(v) {
   return Number.isFinite(ms) ? ms : null;
 }
 const iso = (ms) => new Date(ms).toISOString();
+/** D8: a reader-supplied identity matches only as the exact string or the same safe integer; arrays, objects and `toString()` tricks never coerce into a match. */
+function idMatches(v, want) { return (typeof v === 'string' || (typeof v === 'number' && Number.isSafeInteger(v))) && String(v) === want; }
 
 const REF = /^[A-Za-z0-9][A-Za-z0-9:_.\/-]{0,127}$/;
 const CODE = /^[a-z][a-z0-9_]{0,63}$/;
+/** D7: `root:` and `objective:` source refs are minted by the assembler for authoritative/mutable-context rows; no evidence ref may use them (case-insensitive). */
+const RESERVED_REF = /^(root|objective):/i;
 
 /** Read ONLY the named own data properties of a reader response. Accessors are refused; other fields are never touched. */
 function pick(obj, keys, what) {
@@ -214,6 +218,7 @@ function freshness(observedMs, nowMs, freshnessMs) {
 function evidenceItem(raw, binding, nowMs, freshnessMs, domain) {
   const v = pick(raw, ['ref', 'kind', 'source', 'observedAt', 'retrievedAt', 'tenantId'], 'evidence item');
   if (typeof v.ref !== 'string' || !REF.test(v.ref)) throw fail('context_item_invalid', 'evidence item ref is invalid');
+  if (RESERVED_REF.test(v.ref)) throw fail('context_item_invalid', 'evidence item ref uses a reserved namespace');
   if (typeof v.source !== 'string' || !REF.test(v.source)) throw fail('context_item_invalid', 'evidence item source is invalid');
   if (v.kind !== 'observed') throw fail('context_item_invalid', 'evidence item kind must be observed');
   if (!hasOwn(v, 'observedAt') || v.observedAt === undefined) throw fail('context_item_invalid', 'evidence item must carry observedAt or an explicit null');
@@ -224,7 +229,7 @@ function evidenceItem(raw, binding, nowMs, freshnessMs, domain) {
     observedMs = parseInstant(v.observedAt);
     if (observedMs === null) observedMs = null; // unparseable is an unknown observation, never sufficient
   }
-  if (String(v.tenantId) !== binding.tenantId || typeof v.tenantId === 'undefined') throw notFound();
+  if (idMatches(v.tenantId, binding.tenantId) !== true) throw notFound();
   const f = freshness(observedMs, nowMs, freshnessMs);
   return {
     ref: v.ref, kind: 'observed', source: v.source, domain,
@@ -246,21 +251,25 @@ function readEvidencePage(page, binding, nowMs, freshnessMs, domain) {
     if (prior && canonical(prior) !== canonical(item)) throw fail('context_reader_contract_violation', 'conflicting duplicate evidence reference');
     byRef.set(item.ref, item);
   }
+  // D2: a malformed contradiction/unknown list is a contract violation, never an empty list (a dropped contradiction would turn insufficient into sufficient).
+  if (!Array.isArray(p.contradictions)) throw fail('context_reader_contract_violation', 'evidence response contradictions must be a list');
+  if (!Array.isArray(p.unknowns)) throw fail('context_reader_contract_violation', 'evidence response unknowns must be a list');
+  if (p.contradictions.length > 8 || p.unknowns.length > 8) throw fail('context_too_large', 'too many contradictions or unknowns');
   const contradictions = [];
-  for (const raw of Array.isArray(p.contradictions) ? p.contradictions : []) {
+  for (const raw of p.contradictions) {
     const c = pick(raw, ['code', 'refs'], 'contradiction');
     if (typeof c.code !== 'string' || !CODE.test(c.code)) throw fail('context_reader_contract_violation', 'contradiction code is invalid');
-    const refs = Array.isArray(c.refs) ? c.refs : [];
-    if (refs.length > 8 || refs.some(r => typeof r !== 'string' || !REF.test(r))) throw fail('context_reader_contract_violation', 'contradiction refs are invalid');
+    if (!Array.isArray(c.refs)) throw fail('context_reader_contract_violation', 'contradiction refs must be a list');
+    const refs = c.refs;
+    if (refs.length > 8 || refs.some(r => typeof r !== 'string' || !REF.test(r) || RESERVED_REF.test(r))) throw fail('context_reader_contract_violation', 'contradiction refs are invalid');
     contradictions.push({ domain, code: c.code, refs: [...new Set(refs)].sort() });
   }
   const unknowns = [];
-  for (const raw of Array.isArray(p.unknowns) ? p.unknowns : []) {
+  for (const raw of p.unknowns) {
     const u = pick(raw, ['code'], 'unknown');
     if (typeof u.code !== 'string' || !CODE.test(u.code)) throw fail('context_reader_contract_violation', 'unknown code is invalid');
     unknowns.push({ domain, code: u.code });
   }
-  if (contradictions.length > 8 || unknowns.length > 8) throw fail('context_too_large', 'too many contradictions or unknowns');
   const sort = (a, b) => (canonical(a) < canonical(b) ? -1 : 1);
   return { status: p.status, items: [...byRef.values()].sort((a, b) => (a.ref < b.ref ? -1 : a.ref > b.ref ? 1 : 0)), contradictions: contradictions.sort(sort), unknowns: unknowns.sort(sort) };
 }
@@ -298,7 +307,11 @@ function extractCandidates(capabilityNeed, objective, retrievedMs, objectiveId) 
     const list = d.value;
     if (!Array.isArray(list)) throw fail('context_candidate_invalid', `${key} must be a list`);
     if (list.length > MAX_CANDIDATE_ITEMS) throw fail('context_too_large', `${key} exceeds ${MAX_CANDIDATE_ITEMS} items`);
-    const items = list.map(i => candidateString(i, key));
+    const items = [];
+    for (let i = 0; i < list.length; i += 1) {
+      if (!Object.prototype.hasOwnProperty.call(list, i)) throw fail('context_candidate_invalid', `${key} must not be a sparse list`);
+      items.push(candidateString(list[i], key));
+    }
     fields[key] = [...new Set(items)].sort();
   }
   const sortKey = (a, b) => (canonical(a) < canonical(b) ? -1 : 1);
@@ -369,7 +382,7 @@ async function assembleObjectiveContext(request, readers) {
   try { rootRaw = await callReader(rd.root, binding); } catch (_) { throw notFound(); }
   if (rootRaw === null || rootRaw === undefined) throw notFound();
   const root = pick(rootRaw, ['tenantId', 'objectiveId', 'rootTaskId', 'role', 'contract', 'retrievedAt'], 'root');
-  if (String(root.tenantId) !== binding.tenantId || String(root.objectiveId) !== binding.objectiveId || String(root.rootTaskId) !== binding.rootTaskId || root.role !== 'root') throw notFound();
+  if (!idMatches(root.tenantId, binding.tenantId) || !idMatches(root.objectiveId, binding.objectiveId) || !idMatches(root.rootTaskId, binding.rootTaskId) || root.role !== 'root') throw notFound();
   const rootRetrievedMs = parseInstant(root.retrievedAt);
   if (rootRetrievedMs === null) throw fail('context_reader_contract_violation', 'root retrievedAt is invalid');
   let contract;
@@ -381,7 +394,7 @@ async function assembleObjectiveContext(request, readers) {
   try { objRaw = await callReader(rd.objective, binding); } catch (_) { throw notFound(); }
   if (objRaw === null || objRaw === undefined) throw notFound();
   const objective = pick(objRaw, ['id', 'tenantId', 'status', 'updatedAt', 'context', 'retrievedAt'], 'objective');
-  if (String(objective.id) !== binding.objectiveId || String(objective.tenantId) !== binding.tenantId) throw notFound();
+  if (!idMatches(objective.id, binding.objectiveId) || !idMatches(objective.tenantId, binding.tenantId)) throw notFound();
   if (objective.status !== 'active') throw fail('context_objective_not_active', 'objective is not active', 409);
   const objRetrievedMs = parseInstant(objective.retrievedAt);
   if (objRetrievedMs === null) throw fail('context_reader_contract_violation', 'objective retrievedAt is invalid');
@@ -422,7 +435,16 @@ async function assembleObjectiveContext(request, readers) {
     }
   }
   const evidenceByRef = new Map();
-  for (const r of domainResults.values()) for (const i of r.items) evidenceByRef.set(i.ref, i);
+  // D3: one evidence ref is one fact. The same ref seen in several domains must agree on every field except the
+  // domain label (source, observedAt, retrievedAt, freshness); a disagreement is a reader contract violation, and an
+  // agreeing duplicate is kept once (first domain in sorted order) so the snapshot never shows two rows for one ref.
+  for (const r of domainResults.values()) {
+    for (const i of r.items) {
+      const prior = evidenceByRef.get(i.ref);
+      if (prior && canonical({ ...prior, domain: '' }) !== canonical({ ...i, domain: '' })) throw fail('context_reader_contract_violation', 'conflicting duplicate evidence reference');
+      if (!prior) evidenceByRef.set(i.ref, i);
+    }
+  }
   for (const i of explicit) { const prior = evidenceByRef.get(i.ref); if (prior && canonical({ ...prior, domain: '' }) !== canonical({ ...i, domain: '' })) throw fail('context_reader_contract_violation', 'conflicting duplicate evidence reference'); if (!prior) evidenceByRef.set(i.ref, i); }
   for (const i of [...evidenceByRef.values()].sort((a, b) => (a.ref < b.ref ? -1 : 1))) sources.push({ ...i, authority: false });
 

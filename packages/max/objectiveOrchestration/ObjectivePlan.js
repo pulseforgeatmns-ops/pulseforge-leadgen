@@ -310,8 +310,9 @@ const PLAN_REQUIRED = ['schemaVersion', 'revision', 'template', 'tenantId', 'obj
  * coversPredicates, requiredPredicates. Ordered data (evidenceRefs ranking) is
  * never reordered.
  */
-function plainJsonClone(v) {
-  try { return JSON.parse(JSON.stringify(v)); } catch (_) { throw invalid('plan step must be plain JSON data'); }
+function plainJsonClone(v, what = 'plan step') {
+  // D8: circular, BigInt or otherwise non-JSON data is a structured plan error, never a raw TypeError.
+  try { return JSON.parse(JSON.stringify(v)); } catch (_) { throw invalid(`${what} must be plain JSON data`); }
 }
 
 function canonicalizePlan(plan) {
@@ -350,10 +351,10 @@ function canonicalizePlan(plan) {
   }
   for (const id of [...normalized.keys()].sort()) if (!order.includes(id)) order.push(id); // cyclic remainder, deterministic
   const completion = isObject(plan.completion) ? {
-    ...JSON.parse(JSON.stringify(plan.completion)),
+    ...plainJsonClone(plan.completion, 'plan completion'),
     requiredPredicates: Array.isArray(plan.completion.requiredPredicates) ? [...plan.completion.requiredPredicates].sort() : plan.completion.requiredPredicates,
   } : plan.completion;
-  const { fingerprint: _drop, ...rest } = JSON.parse(JSON.stringify(plan));
+  const { fingerprint: _drop, ...rest } = plainJsonClone(plan, 'plan');
   return { ...rest, steps: order.map(id => normalized.get(id)), completion };
 }
 
