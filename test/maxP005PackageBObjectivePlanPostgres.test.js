@@ -20,7 +20,7 @@ const P = require('../packages/max/objectiveOrchestration/ObjectivePlan');
 
 const MIG = (f) => fs.readFileSync(path.join(__dirname, '../migrations', f), 'utf8');
 const MIGRATIONS = ['2026-08-13-operator-objectives.sql', '2026-11-25-max-p0-003-reliability-core.sql',
-  '2026-11-25-max-p0-004-durable-execution-ownership.sql', '2026-11-27-max-p0-005-package-a-contract-roots.sql'];
+  '2026-11-25-max-p0-004-durable-execution-ownership.sql', '2026-11-27-max-p0-005-package-a-contract-roots.sql', '2026-11-29-max-p0-005-package-b-durable-admission.sql'];
 const ROOT_INDEX = 'max_durable_execution_tasks_one_objective_root';
 
 let fixture; let pool; let tasks;
@@ -30,6 +30,21 @@ before(async () => {
   fixture = { instance, pool };
   for (const f of MIGRATIONS) await pool.query(MIG(f));
   tasks = createDurableExecutionOwnership(pool);
+});
+
+test('B3-16 durable interventions replay, serialize, and leave no admission artifacts', async () => {
+  const o = await objectives.createOperatorObjective({ tenantId: 'b2i', scope: 'operator', title: 'b2i', objectiveText: 'x' }, { pool });
+  const root = (await tasks.accept(C.rootTaskInput({ tenantId: 'b2i', objective: o, contract: contract() }))).task;
+  const a = createDurableExecutionOwnership(createTrackedPostgresPool({ connectionString: fixture.instance.connectionString, max: 2 }));
+  const b = createDurableExecutionOwnership(createTrackedPostgresPool({ connectionString: fixture.instance.connectionString, max: 2 }));
+  const input = { tenantId: 'b2i', rootTaskId: root.id, reason: 'insufficient_context', interventionIdentity: 'same' };
+  const results = await Promise.all(Array.from({ length: 10 }, () => Promise.resolve().then(() => a.recordObjectiveIntervention(input))));
+  assert.equal(results.filter(x => x.recorded).length, 1);
+  assert.equal((await pool.query("SELECT count(*)::int AS n FROM max_durable_execution_task_events WHERE tenant_id='b2i' AND task_id=$1 AND event='objective_intervention'", [root.id])).rows[0].n, 1);
+  assert.equal((await pool.query("SELECT count(*)::int AS n FROM max_durable_execution_tasks WHERE tenant_id='b2i' AND parent_task_id=$1", [root.id])).rows[0].n, 0);
+  for (let n = 1; n <= 7; n += 1) await b.recordObjectiveIntervention({ ...input, interventionIdentity: `distinct-${n}` });
+  await assert.rejects(a.recordObjectiveIntervention({ ...input, interventionIdentity: 'over' }), e => e.code === 'planning_attempts_exhausted');
+  await assert.rejects(a.recordObjectiveIntervention({ ...input, tenantId: 'other' }), e => e.code === 'durable_task_not_found');
 });
 after(async () => { if (fixture) await closePostgresFixture(fixture.pool, fixture.instance); });
 
