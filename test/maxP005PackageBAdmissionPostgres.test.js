@@ -45,7 +45,11 @@ const contract = () => C.validateObjectiveContract({
 });
 const actor = (tenantId) => ({ id: `operator-${tenantId}`, authorizedTenantId: tenantId });
 const COMPLETE = { geography: ['Manchester NH'], segments: ['law_firm'] };
-const opts = (extra = {}) => ({ env: ENV, pool, taskStore: tasks, objectiveService: objectives, ...extra });
+const opts = (extra = {}) => ({ env: ENV, pool, ...extra });
+const FIXTURE_AUTHORIZER = async (p, candidate, tenantId) => (
+  p && candidate && candidate.id && String(candidate.authorizedTenantId) === String(tenantId)
+    ? { authorized: true, policy: 'isolated_postgres_objective_admission_fixture', actorId: String(candidate.id) } : { authorized: false });
+let savedEnv;
 const fp = () => crypto.createHash('sha256').update(crypto.randomUUID()).digest('hex');
 const q = async (sql, params = []) => (await pool.query(sql, params)).rows;
 const n = async (sql, params = []) => Number((await q(sql, params))[0].n);
@@ -57,13 +61,15 @@ before(async () => {
   for (const f of MIGRATIONS) await pool.query(MIG(f));
   tasks = createDurableExecutionOwnership(pool);
   originalAuthorizer = policy.authorizeObjectiveAdmission;
+  // The store itself reads both default-off flags from the process environment (R1-A), so the fixture sets them here.
+  savedEnv = { a: process.env.MAX_AUTONOMOUS_OBJECTIVES, d: process.env.MAX_DURABLE_TASKS };
+  process.env.MAX_AUTONOMOUS_OBJECTIVES = 'true'; process.env.MAX_DURABLE_TASKS = 'true';
   // Positive admission exists only in this isolated fixture (Package A technique).
-  policy.authorizeObjectiveAdmission = async (p, candidate, tenantId) => (
-    p && candidate && candidate.id && String(candidate.authorizedTenantId) === String(tenantId)
-      ? { authorized: true, policy: 'isolated_postgres_objective_admission_fixture', actorId: String(candidate.id) } : { authorized: false });
+  policy.authorizeObjectiveAdmission = FIXTURE_AUTHORIZER;
 });
 after(async () => {
   policy.authorizeObjectiveAdmission = originalAuthorizer;
+  for (const [k, v] of [['MAX_AUTONOMOUS_OBJECTIVES', savedEnv && savedEnv.a], ['MAX_DURABLE_TASKS', savedEnv && savedEnv.d]]) { if (v === undefined) delete process.env[k]; else process.env[k] = v; }
   let cleanupError;
   try { await Promise.all(extraPools.map((p) => closePostgresPool(p))); } catch (e) { cleanupError = e; }
   try { if (fixture) await closePostgresFixture(fixture.pool, fixture.instance); } catch (e) { if (!cleanupError) cleanupError = e; }
@@ -110,14 +116,24 @@ test('X-02 the unpatched production authorizer denies every actor; admission the
     await assert.rejects(A.admitObjectiveTasks({ tenantId: 'x02', rootTaskId: root.id, actor: { id: 'a' } }, opts()), (e) => e.code === 'objective_admission_unauthorized');
     await assert.rejects(A.admitObjectiveTasks({ tenantId: 'x02', rootTaskId: root.id, actor: actor('another') }, opts()), (e) => e.code === 'objective_admission_unauthorized');
   } finally {
-    policy.authorizeObjectiveAdmission = async (p, candidate, tenantId) => (
-      p && candidate && candidate.id && String(candidate.authorizedTenantId) === String(tenantId)
-        ? { authorized: true, policy: 'isolated_postgres_objective_admission_fixture', actorId: String(candidate.id) } : { authorized: false });
+    policy.authorizeObjectiveAdmission = FIXTURE_AUTHORIZER;
   }
   assert.deepEqual(await counts('x02', root.id), ZERO);
   // The store is also fail-closed on its own: it refuses a missing or untrusted decision.
-  await assert.rejects(tasks.admitObjectivePlan({ tenantId: 'x02', rootTaskId: root.id, plan: {}, actor: actor('x02') }), (e) => e.code === 'objective_admission_unauthorized');
-  await assert.rejects(tasks.admitObjectivePlan({ tenantId: 'x02', rootTaskId: root.id, plan: {}, actor: actor('x02'), authorization: { authorized: false, policy: 'p', tenantId: 'x02' } }), (e) => e.code === 'objective_admission_unauthorized');
+  // The store is fail-closed on its own with the production policy in place ...
+  policy.authorizeObjectiveAdmission = originalAuthorizer;
+  try {
+    await assert.rejects(tasks.admitObjectivePlan({ tenantId: 'x02', rootTaskId: root.id, plan: {}, actor: actor('x02') }), (e) => e.code === 'objective_admission_unauthorized');
+    await assert.rejects(tasks.recordObjectiveIntervention({ tenantId: 'x02', rootTaskId: root.id, reason: 'insufficient_context', interventionIdentity: 'i', actor: actor('x02') }), (e) => e.code === 'objective_admission_unauthorized');
+  } finally { policy.authorizeObjectiveAdmission = FIXTURE_AUTHORIZER; }
+  // ... and it rejects every caller-asserted authorization shape, even one that looks verified.
+  for (const forged of [{ authorized: true, policy: 'isolated_postgres_objective_admission_fixture', tenantId: 'x02' }, { verified: true, verifiedBy: 'objectiveAdmissionAuthorization' }, 'allow', true]) {
+    await assert.rejects(tasks.admitObjectivePlan({ tenantId: 'x02', rootTaskId: root.id, plan: {}, actor: actor('x02'), authorization: forged }), (e) => e.code === 'objective_admission_untrusted_input');
+  }
+  for (const extra of ['authorize', 'authorizer', 'policy', 'taskStore', 'evidenceReaders', 'readers', 'now']) {
+    await assert.rejects(tasks.admitObjectivePlan({ tenantId: 'x02', rootTaskId: root.id, plan: {}, actor: actor('x02'), [extra]: () => ({ authorized: true }) }), (e) => e.code === 'objective_admission_untrusted_input', extra);
+  }
+  assert.deepEqual(await counts('x02', root.id), ZERO);
 });
 
 /* ------------------------------------------------------------- admission */
@@ -172,9 +188,8 @@ test('B3-14/B3-17 replay returns the persisted plan without writes; a different 
   assert.equal(again.replay, true); assert.equal(again.planIdentity, first.planIdentity);
   assert.deepEqual(again.children.map((x) => x.taskId), first.children.map((x) => x.taskId));
   assert.deepEqual(await counts('b314', root.id), snapshot);
-  const authorization = { authorized: true, policy: 'isolated_postgres_objective_admission_fixture', tenantId: 'b314' };
   const other = P.buildScoutPlan({ tenantId: 'b314', objectiveId: String(objective.id), contract: c, now: Date.now(), context: { evidenceRefs: ['other-ref'], capturedAt: new Date(Date.now() - 1000).toISOString() } });
-  await assert.rejects(tasks.admitObjectivePlan({ tenantId: 'b314', rootTaskId: root.id, plan: other, actor: actor('b314'), authorization }), (e) => e.code === 'objective_plan_conflict');
+  await assert.rejects(tasks.admitObjectivePlan({ tenantId: 'b314', rootTaskId: root.id, plan: other, actor: actor('b314') }), (e) => e.code === 'objective_plan_conflict');
   assert.deepEqual(await counts('b314', root.id), snapshot);
   await assert.rejects(pool.query(`INSERT INTO max_durable_execution_task_events(task_id,tenant_id,fence_epoch,event,detail) VALUES ($1,'b314',0,'objective_plan_admitted','{"planIdentity":"second"}')`, [root.id]),
     (e) => e.code === '23505');
@@ -223,16 +238,35 @@ test('B1-02 tenant isolation: another tenant cannot reach, plan or refuse this r
   assert.equal(foreign.code, 'objective_admission_not_found'); assert.equal(absent.code, 'objective_admission_not_found');
   assert.equal(foreign.message, absent.message);
   assert.deepEqual(await counts('b102a', root.id), ZERO);
-  await assert.rejects(tasks.recordObjectiveIntervention({ tenantId: 'b102b', rootTaskId: root.id, reason: 'x', interventionIdentity: 'i' }), (e) => e.code === 'durable_task_not_found');
+  await assert.rejects(tasks.recordObjectiveIntervention({ tenantId: 'b102b', rootTaskId: root.id, reason: 'x', interventionIdentity: 'i', actor: actor('b102b') }), (e) => e.code === 'durable_task_not_found');
 });
 
-test('B1-10 context assembly is read-only: the reader pool refuses every write', async () => {
-  const ro = A.readOnlyPool(pool);
-  assert.equal((await ro.query('SELECT 1 AS n')).rows[0].n, 1);
-  for (const sql of ['INSERT INTO operator_objectives DEFAULT VALUES', 'UPDATE max_durable_execution_tasks SET state=state', 'DELETE FROM max_durable_execution_tasks', 'DROP TABLE x',
-    'WITH x AS (DELETE FROM max_durable_execution_tasks RETURNING 1) SELECT 1']) {
-    await assert.rejects(ro.query(sql), (e) => e.code === 'objective_admission_read_only');
+test('B1-10 the read-only runner is genuine PostgreSQL enforcement on the pool path and the transaction-client path', async () => {
+  const { runReadOnly } = require('../services/maxReliability/objectiveReadOnly');
+  const table = 'ro_probe';
+  await pool.query(`CREATE TABLE IF NOT EXISTS ${table}(id int); CREATE SEQUENCE IF NOT EXISTS ro_probe_seq`);
+  const WRITES = [`INSERT INTO ${table} VALUES (1)`, `UPDATE ${table} SET id=2`, `DELETE FROM ${table}`, 'CREATE TABLE ro_probe_new(id int)', 'TRUNCATE ro_probe',
+    `WITH x AS (INSERT INTO ${table} VALUES (3) RETURNING 1) SELECT * FROM x`, `SELECT nextval('ro_probe_seq')`];
+  // Pool path: a REPEATABLE READ READ ONLY transaction; every write form is refused by the server itself.
+  for (const sql of WRITES) {
+    await assert.rejects(runReadOnly(pool, (ro) => ro.query(sql)), (e) => e.code === '25006', sql);
   }
+  await runReadOnly(pool, async (ro) => {
+    assert.equal((await ro.query('SELECT 1 AS n')).rows[0].n, 1);
+    assert.equal((await ro.query('SHOW transaction_read_only')).rows[0].transaction_read_only, 'on');
+  });
+  // Transaction-client path: read-only inside a savepoint, read-write restored afterwards, earlier writes kept.
+  const client = await pool.connect();
+  try {
+    await client.query('BEGIN');
+    await client.query(`INSERT INTO ${table} VALUES (100)`);
+    await assert.rejects(runReadOnly(client, (ro) => ro.query(`INSERT INTO ${table} VALUES (101)`)), (e) => e.code === '25006');
+    assert.equal((await client.query('SHOW transaction_read_only')).rows[0].transaction_read_only, 'off', 'read-write mode is restored');
+    await client.query(`INSERT INTO ${table} VALUES (102)`);
+    await client.query('COMMIT');
+  } finally { client.release(); }
+  assert.deepEqual((await q(`SELECT id FROM ${table} ORDER BY id`)).map((r) => r.id), [100, 102], 'only the legitimate writes persist');
+  await pool.query(`DROP TABLE ${table}; DROP SEQUENCE ro_probe_seq`);
 });
 
 /* ------------------------------------------------------- direct-SQL guards */
@@ -314,6 +348,28 @@ test('B3-13 an objective-step delegation runs only under its own PostgreSQL-conf
   await assert.rejects(runWithTaskFence(fence, () => executeDelegation({ tenantId: 'b313', delegationId: recommend }, { pool, fixtureMode: 'fixture' })), refused, 'a sibling step fence');
 });
 
+test('B3-13 a delegation whose objective marker is missing is still fenced by its task binding', async () => {
+  const { root } = await newRoot('b313x');
+  await A.admitObjectiveTasks(input('b313x', root.id), opts());
+  const delegationId = await observeDelegation('b313x', root.id);
+  // Strip the marker as a superuser would (triggers bypassed); the task's immutable_input still binds the delegation.
+  const c = await pool.connect();
+  try {
+    await c.query("SET session_replication_role = replica");
+    await c.query("UPDATE specialist_delegations SET business_context = business_context - 'objectiveStep' WHERE id=$1", [delegationId]);
+  } finally { await c.query('RESET session_replication_role').catch(() => {}); c.release(); }
+  assert.equal(await n(`SELECT count(*)::int AS n FROM specialist_delegations WHERE id='${delegationId}' AND business_context ? 'objectiveStep'`), 0, 'marker really absent');
+  const refused = (e) => e.code === 'objective_step_requires_task_fence';
+  const before = await n("SELECT count(*)::int AS n FROM specialist_results WHERE tenant_id='b313x'");
+  await assert.rejects(executeDelegation({ tenantId: 'b313x', delegationId }, { pool, fixtureMode: 'fixture' }), refused, 'no fence, marker missing');
+  await assert.rejects(runWithTaskFence({ taskId: String(root.id), tenantId: 'b313x', ownershipToken: 'x', fenceEpoch: 1 },
+    () => executeDelegation({ tenantId: 'b313x', delegationId }, { pool, fixtureMode: 'fixture' })), refused, 'wrong task fence, marker missing');
+  assert.equal(await n("SELECT count(*)::int AS n FROM specialist_results WHERE tenant_id='b313x'"), before, 'no specialist ran');
+  const fence = await claimChild('b313x', root.id, 'observe');
+  const ok = await runWithTaskFence(fence, () => executeDelegation({ tenantId: 'b313x', delegationId }, { pool, fixtureMode: 'fixture' }));
+  assert.ok(ok && ok.delegationId === delegationId, 'the rightful owner still runs it');
+});
+
 test('B3-13 delegations without the objective marker behave exactly as before', async () => {
   const { createDelegation } = require('../packages/max/specialistDelegation');
   const d = await createDelegation({ tenantId: 'b313m', specialist: 'scout', capability: 'acquisition_intelligence', objective: 'plain', reason: 'no objective binding', authority: 'observe' }, { pool });
@@ -360,7 +416,8 @@ test('B3-07 a failure after the children are inserted rolls everything back (no 
 test('B3-07 SIGKILL of the admitting process mid-transaction leaves no orphan; restart replays to the same result', { timeout: 120000 }, async () => {
   const { spawn } = require('node:child_process');
   const { root, objective, contract: c } = await newRoot('b307k');
-  const plan = P.buildScoutPlan({ tenantId: 'b307k', objectiveId: String(objective.id), contract: c, now: Date.now(), context: {} });
+  void objective; void c;
+  const plan = (await A.previewObjectivePlan(input('b307k', root.id), opts())).plan;
   const planFile = path.join(fixture.instance.rootDirectory, 'plan.json');
   fs.writeFileSync(planFile, JSON.stringify(plan));
   // Hold the (still uncommitted) delegation row the worker must insert: the worker blocks inside its transaction.
@@ -393,9 +450,9 @@ test('B3-08 twenty concurrent identical admissions across pools yield one plan a
   const b = createTrackedPostgresPool({ connectionString: fixture.instance.connectionString, max: 6 });
   extraPools.push(a, b);
   const stores = [createDurableExecutionOwnership(a), createDurableExecutionOwnership(b)];
-  const authorization = { authorized: true, policy: 'isolated_postgres_objective_admission_fixture', tenantId: 'b308' };
-  const plan = P.buildScoutPlan({ tenantId: 'b308', objectiveId: String(objective.id), contract: c, now: Date.now(), context: { evidenceRefs: ['same'], capturedAt: new Date(Date.now() - 1000).toISOString() } });
-  const results = await Promise.all(Array.from({ length: 20 }, (_, i) => stores[i % 2].admitObjectivePlan({ tenantId: 'b308', rootTaskId: root.id, plan, actor: actor('b308'), authorization })));
+  void objective; void c;
+  const plan = (await A.previewObjectivePlan(input('b308', root.id), opts())).plan;
+  const results = await Promise.all(Array.from({ length: 20 }, (_, i) => stores[i % 2].admitObjectivePlan({ tenantId: 'b308', rootTaskId: root.id, plan, actor: actor('b308') })));
   assert.equal(results.filter((r) => !r.replay).length, 1);
   assert.equal(results.filter((r) => r.replay).length, 19);
   assert.equal(new Set(results.map((r) => r.planIdentity)).size, 1);
@@ -403,9 +460,13 @@ test('B3-08 twenty concurrent identical admissions across pools yield one plan a
 
   const rival = await newRoot('b308');
   const mk = (ref) => P.buildScoutPlan({ tenantId: 'b308', objectiveId: String(rival.objective.id), contract: rival.contract, now: Date.now(), context: { evidenceRefs: [ref], capturedAt: new Date(Date.now() - 1000).toISOString() } });
-  const outcomes = await Promise.allSettled(['r1', 'r2', 'r3', 'r4', 'r5', 'r6'].map((ref, i) => stores[i % 2].admitObjectivePlan({ tenantId: 'b308', rootTaskId: rival.root.id, plan: mk(ref), actor: actor('b308'), authorization })));
+  // Five caller-invented plans (their evidence differs from what the store itself derives) race the one honest plan.
+  const honest = (await A.previewObjectivePlan(input('b308', rival.root.id), opts())).plan;
+  const offered = [honest, ...['r1', 'r2', 'r3', 'r4', 'r5'].map(mk)];
+  const outcomes = await Promise.allSettled(offered.map((p, i) => stores[i % 2].admitObjectivePlan({ tenantId: 'b308', rootTaskId: rival.root.id, plan: p, actor: actor('b308') })));
   assert.equal(outcomes.filter((o) => o.status === 'fulfilled').length, 1);
-  assert.ok(outcomes.filter((o) => o.status === 'rejected').every((o) => o.reason.code === 'objective_plan_conflict'));
+  assert.equal(outcomes[0].status, 'fulfilled', 'only the store-derived plan can win');
+  assert.ok(outcomes.slice(1).every((o) => o.status === 'rejected' && ['objective_plan_context_mismatch', 'objective_plan_conflict'].includes(o.reason.code)), JSON.stringify(outcomes.slice(1).map((o) => o.reason && o.reason.code)));
   assert.deepEqual(await counts('b308', rival.root.id), { children: 3, edges: 2, planEvents: 1, interventions: 0, delegations: 2 });
 });
 

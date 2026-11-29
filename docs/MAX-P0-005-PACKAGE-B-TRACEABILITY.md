@@ -492,7 +492,7 @@ Each guard was disabled in turn and the admission suite re-run; every probe prod
 | Server-side admit re-validation | `B3-09…`, `B3-14` |
 | Unique index `…_one_objective_plan` | `B3-14/B3-17`, `X-05` |
 | Unique index `…_step_delegation` | `B3-11`, `X-05` |
-| Unique indexes `…_plan_identity`, `…_intervention_identity` | `X-05` only (structural: unique + valid). **No behavioural test**; the one-plan index covers the plan case and intervention idempotency is enforced in code. Candidate for a PR-B2 follow-up. |
+| Unique indexes `…_plan_identity`, `…_intervention_identity` | `X-05` (structural) **and, since R1, behavioural**: identity-index tests in `maxP005PackageBR1SchemaPostgres` (§18.3). The earlier "no behavioural test" statement is superseded. |
 
 ### 17.4 Shared-code edits and the Package A pin
 
@@ -505,19 +505,115 @@ Existing P0-003, P0-004, Package A and B1 suites pass unmodified.
 
 `test/helpers/disposablePostgres.js` starts a local `initdb` cluster; it never reads `DATABASE_URL` or the
 workflow's service container. The earlier "PG18" runs (including run #7) therefore ran (by inspection of the helper; not confirmed from run logs) on whichever
-`initdb` was first on `PATH`. The workflow now installs PostgreSQL 18 from PGDG, puts it first on `PATH`,
-asserts `initdb --version` is 18 (first hosted run: initdb 18.7), and sets `MAX_P005_EXPECT_PG_MAJOR=18`, which the admission suite
-asserts against the live `server_version_num`. Results from runs before this change should not be cited
-as PG18 evidence.
+`initdb` was first on `PATH`. **Correction (R1, F-03):** the statement that the workflow set `MAX_P005_EXPECT_PG_MAJOR=18` was false at
+`e8691e3`; the workflow had no `env:` block and the assertion was conditional. Superseded by §18.1 (E): the
+pin is now a job-level env, the disposable-PG helper asserts the running `server_version_num` for every
+suite under `MAX_P005_REQUIRE_EXPECTED_PG=1`, and `SHOW server_version` is written to the job summary.
+Results from runs before R1 must not be cited as PG18 evidence.
 
 ### 17.6 Deferred (not in PR-B2)
 
-- `schemaReport.cjs` extension for the Package B objects.
-- Production `EvidenceRegistry` reader wiring (readers default to unavailable and are injectable).
-- Persisting the specialist-selection explanation in child `accepted` event detail.
-- Behavioural tests for the plan-identity and intervention-identity indexes (§17.3).
+**All four deferrals were rejected by the independent review and are implemented in R1 (§18)**:
+schema report (both implementations) and migration preflight; tenant-scoped EvidenceRegistry reader (no
+production activation); selection explanation in `accepted` events; identity-index behavioural tests.
 
 ### 17.7 Results
 
-Local (PostgreSQL 16): admission 19/19, structure 7/7, objective-plan 66/66, `test:max:reliability-core`
-195/195, probes 11/11 caught. Hosted PG18 result: recorded after the CI run.
+Superseded by §18.6. (PR-B2 as first delivered, PG16: admission 19/19, reliability-core 195/195; the
+review then found 17 of 30 guard removals surviving.)
+
+## 18. PR-B2-R1 — remediation of the independent review (REQUEST CHANGES at `e8691e3`)
+
+Scope: F-01..F-09 of `MAX-P0-005-PR-B2-REVIEW-e8691e3`. Architecture, transaction shape, lock order and
+recovery behaviour are preserved. Production admission authorization remains default-deny. No merge,
+deployment, migration, worker/provider activation, external send or hold release. D9 and D13 untouched;
+no Package A remediation, no Packages C–G.
+
+### 18.1 Finding → remediation → permanent regression
+
+| Finding | Remediation | Permanent regression (file) |
+|---|---|---|
+| F-01 | The store resolves `authorizeObjectiveAdmission` itself inside its transaction (production default-deny); both flags gated at the store; caller-asserted `authorization` and seam keys rejected (`objective_admission_untrusted_input`); only the verified decision is persisted; actor/tenant checked before a connection is taken | `R1Admission` (flags, actor/tenant mismatch, revoked/throwing/denied/permissive-mismatch/decision-tenant, verified-only persistence, fast-fail); `Admission` X-02 (forged shapes, seam keys) |
+| F-02 | Tenant-scoped `EvidenceRegistry` reader under genuine READ ONLY (pool: `REPEATABLE READ READ ONLY`; tx client: SAVEPOINT + `SET LOCAL transaction_read_only`); closed domains `crm_pipeline`, `scout_execution`; only ids/timestamps/source names copied; bounded (≤16 KiB), redacted, immutable snapshot persisted per child; context fingerprint in the plan event; selection explanation in `accepted` events; not activated in production | `R1Evidence` (9 tests: tenant isolation, colliding ids, redaction incl. injection and canary, snapshot bound + fingerprint, freshness/stale refusal, no cross-tenant borrowing, forged-evidence plan refused, read does not write, closed-domain spy) |
+| F-03 | Job-level `MAX_P005_EXPECT_PG_MAJOR=18` and `MAX_P005_REQUIRE_EXPECTED_PG=1`; helper asserts `server_version_num` for every suite; `SHOW server_version` to `$GITHUB_STEP_SUMMARY`; `CLAUDE.md` and §17.5 corrected | `Structure` workflow/helper pins; hosted evidence §18.6 |
+| F-04 | Store locks the root (FOR UPDATE) and objective (FOR SHARE), re-reads status/tenant/id, verifies context fingerprint and evidence provenance | `R1Admission` (cancelled/paused/completed objective, foreign objective, absent/foreign/non-root ids, cancelled root); `R1Evidence` forged-evidence |
+| F-05 | Store counters feed `planningBudget`/`planningLimits`; admission refused after budget exhaustion; replay consumes no attempts | `R1Admission` (cap 3, cap 8, exhaustion, replay); `R1Concurrency` (cap-3/8 concurrent distinct, 20 identical) |
+| F-06 | Guards classify by parentage (objective root parent, bound delegation) and only for mission-less tasks (mission-owned keep P0-004 semantics); rogue children rejected; dispatch refused for objective-bound children even with altered scope metadata; ledger and SQL guards agree | `R1Schema` (altered-scope dispatch, loose objective-bound task, parentage-alone and delegation-alone with ledger-path asserts, child-guard negatives); `R1Admission` rogue children |
+| F-07 | `inspectObjectivePlanInvariant`/`assertObjectivePlanInvariant` fail closed (indexes, triggers, guard-version `r1` marker, tgtype bits); both schema-report implementations extended; migration preflight aborts loudly instead of silently skipping; forged persisted plans rejected by cross-check against child rows | `R1Schema` (valid schema under both implementations, 10 damage cases each fail-closed then repaired, preflight prerequisites and aborts, clean case); `R1Admission` 8 forged-reconstruction cases |
+| F-08 | B3-14 uses genuine expiry (9 s deadline, 9.5 s real wait); weakened assertions tightened; B3-07/08/12/16 raised to the plan criteria; identity-index behaviour; mutants killed (§18.5) | `R1Admission`, `R1Schema`, `R1Concurrency` |
+| F-09 | `verified` added to the DB dispatch guard; infrastructure (SQLSTATE 08/53/57/58/40/XX, driver errors) vs business errors (`objective_admission_infrastructure_failure`); `acceptOn` internal; delegation pre-planting and marker misuse refused; reader pool uses a real read-only transaction; injection seams rejected; checked-out clients get an `error` listener and `release(err)` | `R1Schema` (prohibited claim states, marker lifecycle); `R1Concurrency` (infrastructure vs business, `pg_terminate_backend`); `R1Admission` (pre-planting, seams absent); `Admission` B3-13 missing-marker fence lookup |
+
+### 18.2 R1 group → implementation
+
+| Group | Implementation |
+|---|---|
+| R1-A | `durableExecutionOwnership.js` (authorization, flags, budget, objective lock), `ObjectiveTaskAdmission.js` |
+| R1-B | `objectiveEvidenceReader.js`, `objectiveAdmissionContext.js`, `objectiveReadOnly.js` |
+| R1-C | migration `2026-11-29-max-p0-005-package-b-durable-admission.sql`, `externalActionLedger.js`, `schemaReport.cjs`, `specialistDelegation/index.js` |
+| R1-D | four R1 suites + `test/helpers/maxObjectivePlanWorker.cjs` + `test/helpers/maxP005MutationChallenge.cjs` |
+| R1-E | `.github/workflows/max-p005-postgres18.yml`, `test/helpers/disposablePostgres.js` |
+
+### 18.3 Original acceptance criteria (plan numbering) — status after R1
+
+| ID | Status | Where proven |
+|---|---|---|
+| B1-01 | MET | `Admission`/`R1Admission` forged-contract and fingerprint cases |
+| B1-02 | MET | `Admission` B1-02; `R1Evidence` colliding ids and tenant isolation |
+| B1-03 | MET (PG) | `R1Evidence` canary exclusion on real rows |
+| B1-04, B1-07, B1-08 | B1 pure suites (unchanged) | PR-B1 |
+| B1-05 | MET | `R1Evidence` freshness, single DB clock |
+| B1-06 | MET | `Admission` B2-08/B1-06 |
+| B1-09 | MET (PG) | `R1Evidence` prompt-injection inertness |
+| B1-10 | MET | `Admission` genuine `runReadOnly` pool and client tests; `R1Evidence` read-does-not-write |
+| B1-11 | MET | `R1Evidence` persisted snapshot + fingerprint |
+| B2-01..07, 09 | B1 pure suites (unchanged) | PR-B1 |
+| B2-08 | MET | `Admission` two PG tests |
+| B2-10 | MET (label drift noted: plan B2-10 is the single registry, PR-B2 test of that name covers migration operator-only) | `Structure` |
+| B3-01..06 | B1 pure suites | PR-B1 |
+| B3-07 | MET | rollback, SIGKILL, `pg_terminate_backend` (`R1Concurrency`) |
+| B3-08 | MET | 20 admissions across 2 pools × 2 OS processes (`R1Concurrency`) |
+| B3-09, B3-10, B3-15, B3-17 | MET | `Admission`, `Structure` |
+| B3-11 | MET | direct-SQL negatives incl. duplicate plan identity (`R1Schema`, `Admission`) |
+| B3-12 | MET | 50 lock-order trials including `recoverExpired`, both outcomes asserted (`R1Concurrency`) |
+| B3-13 | MET | `Admission` B3-13 ×3 incl. missing-marker lookup |
+| B3-14 | MET | genuine deadline expiry (`R1Admission`) |
+| B3-16 | MET | cap-3, cap-8, concurrent distinct, 20 identical (`R1Concurrency`) |
+| X-01 | MET | adapter and store |
+| X-02 | MET | store-level authorization, production default-deny |
+| X-03 | MET | `Structure` |
+| X-04 | MET | §18.6 |
+| X-05 | MET locally on PG16; **PG18 pending hosted evidence** | `R1Schema`; §18.6 |
+| X-06 | MET | this table |
+| X-07 | MET | §18.5 |
+| X-08 | MET | §5 intact; D9/D13 untouched |
+| §9.1 | MET | parentage-based guards (`R1Schema`, `Admission` 9.1) |
+| §9.2 / D14 | Pending hosted PG18 evidence | §18.6 |
+| §9.3 | MET | `package.json` `test:max:reliability-core` includes the 4 R1 suites |
+
+### 18.4 Notable defects found during R1
+
+- Mission-owned child falsely fenced (`durable_task_fenced`) by the first parentage classifier: both ledger and SQL guards gated on mission-less.
+- A terminated backend crashed Node (unhandled `error` on a checked-out client): listener + `release(err)` in `tx()` and `runReadOnly`.
+- A test client left at `session_replication_role = replica` poisoned the shared pool and disabled triggers for later tests; reset before release.
+
+### 18.5 Mutation challenge
+
+`test/helpers/maxP005MutationChallenge.cjs` (manual dev tool, not in CI): 36 mutants (M01–M36). Result: **36/36 killed;
+no equivalent mutants.** Initially 29 of 32 died; M16, M17 and M32 exposed gaps, closed by new tests, and M33–M36
+were added and killed. The review's original challenge was 13 killed / 17 survived of 30.
+
+### 18.6 Results
+
+Local, PostgreSQL 16 (PG18 not runnable locally; sandbox policy forbids executing downloaded binaries): pre-existing 12
+reliability suites 161/161; `test:max:reliability-core` 268/268 (final, includes the missing-marker fence test); `test:max:unit` 3204 tests / 3203 pass / 0 fail / 1 todo (pre-existing); structure 13/13.
+Hosted PG18: see the final report (run, job, step and `server_version` line for the final SHA).
+
+### 18.7 Remaining limitations
+
+- Production authorizer stays default-deny; nothing is activated.
+- `scout_execution` evidence domain has no positive PG fixture (needs a large snapshot schema); only `crm_pipeline` is exercised positively.
+- Any failed read in the registry's single READ ONLY transaction fails closed to `unavailable`.
+- The mutation harness is manual, not in CI.
+- The deadline test costs ~10 s real time.
+- The `tx()`/`runReadOnly` listener change touches shared store code (all suites pass).
+- D9 (Package A `providerPolicy` getter TOCTOU) remains open for consolidated acceptance.

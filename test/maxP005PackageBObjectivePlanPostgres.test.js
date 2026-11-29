@@ -17,10 +17,18 @@ const { createDurableExecutionOwnership } = require('../services/maxReliability/
 const objectives = require('../services/operatorObjectives');
 const C = require('../packages/max/objectiveOrchestration/ObjectiveContract');
 const P = require('../packages/max/objectiveOrchestration/ObjectivePlan');
+const policy = require('../services/maxReliability/objectiveAdmissionAuthorization');
+
+// Interventions are authorized and flag-gated by the store itself (R1-A): fixture-only positive policy and flags.
+const ORIGINAL_AUTHORIZER = policy.authorizeObjectiveAdmission;
+const SAVED_ENV = { a: process.env.MAX_AUTONOMOUS_OBJECTIVES, d: process.env.MAX_DURABLE_TASKS };
+const actor = (tenantId) => ({ id: `operator-${tenantId}`, authorizedTenantId: tenantId });
 
 const MIG = (f) => fs.readFileSync(path.join(__dirname, '../migrations', f), 'utf8');
 const MIGRATIONS = ['2026-08-13-operator-objectives.sql', '2026-11-25-max-p0-003-reliability-core.sql',
-  '2026-11-25-max-p0-004-durable-execution-ownership.sql', '2026-11-27-max-p0-005-package-a-contract-roots.sql', '2026-11-29-max-p0-005-package-b-durable-admission.sql'];
+  '2026-11-25-max-p0-004-durable-execution-ownership.sql', '2026-11-27-max-p0-005-package-a-contract-roots.sql',
+  // The B2 preflight now fails loudly without these prerequisites (R1-C).
+  '2026-08-16-specialist-delegation.sql', '2026-08-17-specialist-result-payload.sql', '2026-11-29-max-p0-005-package-b-durable-admission.sql'];
 const ROOT_INDEX = 'max_durable_execution_tasks_one_objective_root';
 
 let fixture; let pool; let tasks; let interventionPools = [];
@@ -30,6 +38,10 @@ before(async () => {
   fixture = { instance, pool };
   for (const f of MIGRATIONS) await pool.query(MIG(f));
   tasks = createDurableExecutionOwnership(pool);
+  process.env.MAX_AUTONOMOUS_OBJECTIVES = 'true'; process.env.MAX_DURABLE_TASKS = 'true';
+  policy.authorizeObjectiveAdmission = async (p, candidate, tenantId) => (
+    p && candidate && candidate.id && String(candidate.authorizedTenantId) === String(tenantId)
+      ? { authorized: true, policy: 'isolated_postgres_objective_admission_fixture', actorId: String(candidate.id) } : { authorized: false });
 });
 
 test('B3-17 stale intervention is rejected after successful admission with no new durable side effects', async () => {
@@ -40,7 +52,7 @@ test('B3-17 stale intervention is rejected after successful admission with no ne
   [root.id, 'b2-stale', root.fenceEpoch, JSON.stringify({ planIdentity: 'test-admitted-plan' })]);
 
   await assert.rejects(
-    tasks.recordObjectiveIntervention({ tenantId: 'b2-stale', rootTaskId: root.id, reason: 'insufficient_context', interventionIdentity: 'stale-refusal' }),
+    tasks.recordObjectiveIntervention({ tenantId: 'b2-stale', rootTaskId: root.id, reason: 'insufficient_context', interventionIdentity: 'stale-refusal', actor: actor('b2-stale') }),
     error => error.code === 'objective_plan_already_admitted'
   );
 
@@ -62,7 +74,7 @@ test('B3-16 durable interventions replay, serialize, and leave no admission arti
   interventionPools.push(aPool, bPool);
   const a = createDurableExecutionOwnership(aPool);
   const b = createDurableExecutionOwnership(bPool);
-  const input = { tenantId: 'b2i', rootTaskId: root.id, reason: 'insufficient_context', interventionIdentity: 'same' };
+  const input = { tenantId: 'b2i', rootTaskId: root.id, reason: 'insufficient_context', interventionIdentity: 'same', actor: actor('b2i') };
   const results = await Promise.all(Array.from({ length: 10 }, () => Promise.resolve().then(() => a.recordObjectiveIntervention(input))));
   assert.equal(results.filter(x => x.recorded).length, 1);
   assert.equal((await pool.query("SELECT count(*)::int AS n FROM max_durable_execution_task_events WHERE tenant_id='b2i' AND task_id=$1 AND event='objective_intervention'", [root.id])).rows[0].n, 1);
@@ -70,9 +82,11 @@ test('B3-16 durable interventions replay, serialize, and leave no admission arti
   // contract().plan.maxReplans is 2, so refusal capacity is maxReplans + 1 = 3.
   for (let n = 1; n <= 2; n += 1) await b.recordObjectiveIntervention({ ...input, interventionIdentity: `distinct-${n}` });
   await assert.rejects(a.recordObjectiveIntervention({ ...input, interventionIdentity: 'over' }), e => e.code === 'planning_attempts_exhausted');
-  await assert.rejects(a.recordObjectiveIntervention({ ...input, tenantId: 'other' }), e => e.code === 'durable_task_not_found');
+  await assert.rejects(a.recordObjectiveIntervention({ ...input, tenantId: 'other', actor: actor('other') }), e => e.code === 'durable_task_not_found');
 });
 after(async () => {
+  policy.authorizeObjectiveAdmission = ORIGINAL_AUTHORIZER;
+  for (const [k, v] of [['MAX_AUTONOMOUS_OBJECTIVES', SAVED_ENV.a], ['MAX_DURABLE_TASKS', SAVED_ENV.d]]) { if (v === undefined) delete process.env[k]; else process.env[k] = v; }
   let cleanupError;
   try {
     await Promise.all(interventionPools.map(pool => closePostgresPool(pool)));

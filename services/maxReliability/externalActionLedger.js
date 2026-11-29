@@ -339,7 +339,12 @@ function createExternalActionLedger(pool, options = {}) {
     try {
       await client.query('BEGIN');
       const owner = await client.query(
-        `SELECT t.id, t.mission_id AS task_mission_id, t.specialist, t.execution_scope, c.mission_id AS claim_mission_id
+        `SELECT t.id, t.mission_id AS task_mission_id, t.specialist, t.execution_scope, c.mission_id AS claim_mission_id,
+                t.objective_id AS task_objective_id, t.parent_task_id AS task_parent_id,
+                (t.immutable_input ? 'delegationId') AS bound_delegation,
+                EXISTS (SELECT 1 FROM max_durable_execution_tasks p WHERE p.id=t.parent_task_id AND p.tenant_id=t.tenant_id
+                         AND p.mission_id IS NULL AND p.objective_id IS NOT NULL
+                         AND (p.specialist='max_objective' OR p.execution_scope->>'role'='root')) AS parent_objective_root
            FROM max_durable_execution_tasks t
            JOIN max_external_action_claims c ON c.task_id=t.id AND c.tenant_id=t.tenant_id
           WHERE t.id = $1 AND t.tenant_id = $2 AND t.ownership_token = $3 AND t.fence_epoch = $4
@@ -359,8 +364,14 @@ function createExternalActionLedger(pool, options = {}) {
       // Package A predicate (kept byte-identical; pinned by objectivePlan.test.js):
       const rootTask = owner.rows[0].specialist === 'max_objective' || owner.rows[0].execution_scope?.role === 'root';
       // Package B2 widening: step/verifier children are objective-scoped, not root-shaped.
+      // PR-B2-R1: classification comes from authoritative parentage and persisted binding, never only
+      // from a self-declared scope label (the database trigger uses the same predicate).
       const objectiveScoped = owner.rows[0].specialist === 'max_objective_verifier'
-        || owner.rows[0].execution_scope?.kind === 'objective_orchestration';
+        || owner.rows[0].execution_scope?.kind === 'objective_orchestration'
+        || ['step', 'verifier'].includes(owner.rows[0].execution_scope?.role)
+        || (owner.rows[0].task_objective_id != null && !owner.rows[0].task_mission_id)
+        || (owner.rows[0].task_parent_id != null && !owner.rows[0].task_mission_id && owner.rows[0].bound_delegation === true)
+        || (owner.rows[0].parent_objective_root === true && !owner.rows[0].task_mission_id);
       if (rootTask || objectiveScoped || (owner.rows[0].claim_mission_id
           && !owner.rows[0].task_mission_id)
         || (owner.rows[0].claim_mission_id

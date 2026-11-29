@@ -5,7 +5,7 @@ const net = require('net');
 const os = require('os');
 const path = require('path');
 const { execFileSync } = require('child_process');
-const { Pool } = require('pg');
+const { Pool, Client } = require('pg');
 
 // Cross-process registry of TCP ports reserved by disposable PostgreSQL
 // instances. An OS-assigned ephemeral port alone is racy: two concurrent
@@ -175,6 +175,41 @@ function portCollisionInLog(logFile) {
   }
 }
 
+// MAX-P0-005 R1-E: the version of the server that actually answers queries is
+// read from the running server (never inferred from the initdb binary or the
+// configured image). MAX_P005_EXPECT_PG_MAJOR pins the expected major version;
+// MAX_P005_REQUIRE_EXPECTED_PG=1 (set by the dedicated PG18 workflow) makes a
+// missing pin a hard failure, so the lane cannot silently degrade to another
+// server. The observed version is logged and, in hosted CI, appended to the
+// job summary.
+async function assertRunningServerVersion(connectionString, label) {
+  const client = new Client({ connectionString });
+  await client.connect();
+  let version;
+  let versionNum;
+  try {
+    version = (await client.query('SHOW server_version')).rows[0].server_version;
+    versionNum = Number((await client.query('SHOW server_version_num')).rows[0].server_version_num);
+  } finally {
+    await client.end();
+  }
+  const major = Math.floor(versionNum / 10000);
+  const expected = process.env.MAX_P005_EXPECT_PG_MAJOR;
+  const required = process.env.MAX_P005_REQUIRE_EXPECTED_PG === '1';
+  const line = `disposable-postgres server_version=${version} major=${major} expected=${expected || 'unset'} suite=${label}`;
+  process.stderr.write(`${line}\n`);
+  if (process.env.GITHUB_STEP_SUMMARY) {
+    try { fs.appendFileSync(process.env.GITHUB_STEP_SUMMARY, `- ${line}\n`); } catch { /* summary is best effort */ }
+  }
+  if (required && !expected) {
+    throw new Error('MAX_P005_REQUIRE_EXPECTED_PG=1 but MAX_P005_EXPECT_PG_MAJOR is not set');
+  }
+  if (expected && String(major) !== String(expected)) {
+    throw new Error(`Running PostgreSQL major ${major} (${version}) does not match MAX_P005_EXPECT_PG_MAJOR=${expected}`);
+  }
+  return { version, major, versionNum };
+}
+
 async function startDisposablePostgres(prefix = 'phase16b-pg-', options = {}) {
   const initdb = options.binaries?.initdb || binary('initdb');
   const pgCtl = options.binaries?.pg_ctl || binary('pg_ctl');
@@ -239,8 +274,13 @@ async function startDisposablePostgres(prefix = 'phase16b-pg-', options = {}) {
       throw new Error(`Disposable PostgreSQL failed to start:\n${log}`, { cause: lastStartError });
     }
 
+    const connectionString = `postgresql://postgres@127.0.0.1:${port}/postgres`;
+    const server = await assertRunningServerVersion(connectionString, prefix);
+
     return {
-      connectionString: `postgresql://postgres@127.0.0.1:${port}/postgres`,
+      connectionString,
+      serverVersion: server.version,
+      serverMajor: server.major,
       port,
       rootDirectory: instance.rootDirectory,
       dataDirectory: instance.dataDirectory,

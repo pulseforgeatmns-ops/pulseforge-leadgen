@@ -7,6 +7,8 @@ on:
       - 'packages/max/objectiveOrchestration/**'
       - 'packages/max/specialistDelegation/**'
       - 'services/maxReliability/**'
+      - 'scripts/max-reliability/**'
+      - 'test/helpers/**'
       - 'test/maxP005Package*'
       - 'test/helpers/maxObjectivePlanWorker.cjs'
       - 'package.json'
@@ -20,6 +22,12 @@ jobs:
   reliability-postgres-18:
     runs-on: ubuntu-latest
     timeout-minutes: 30
+    env:
+      # Pins the dedicated lane to PostgreSQL 18. The disposable-PG helper reads
+      # SHOW server_version from the server that actually runs, fails on a
+      # mismatch, and (with REQUIRE) fails when this pin is missing.
+      MAX_P005_EXPECT_PG_MAJOR: '18'
+      MAX_P005_REQUIRE_EXPECTED_PG: '1'
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -42,5 +50,7 @@ jobs:
           command -v initdb pg_ctl
           initdb --version
           initdb --version | grep -q ' 18\.'
+      - name: Require the expected-major pin
+        run: test "$MAX_P005_EXPECT_PG_MAJOR" = "18" && test "$MAX_P005_REQUIRE_EXPECTED_PG" = "1"
       - name: Run complete MAX reliability lane
         run: npm run test:max:reliability-core

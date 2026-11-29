@@ -109,6 +109,69 @@ async function main() {
         GROUP BY tenant_id, task_id, detail->>'wakeIdentity' HAVING count(*) > 1) wakes) AS duplicate_objective_wakes`))[0]
       : { duplicate_canonical_roots: null, duplicate_objective_wakes: null };
 
+    // MAX-P0-005 Package B2 invariants, by catalog definition (independent of the runtime
+    // inspectObjectivePlanInvariant in services/maxReliability; both must agree).
+    const canon = (v) => String(v || '').toLowerCase().replace(/::[a-z_ ]+/g, '').replace(/[^a-z0-9_]/g, '');
+    const B_INDEXES = [
+      ['max_durable_execution_task_events_one_objective_plan', 'max_durable_execution_task_events', ['tenant_id', 'task_id'], '', 'eventobjective_plan_admitted'],
+      ['max_durable_execution_task_events_plan_identity', 'max_durable_execution_task_events', ['tenant_id', 'task_id'], 'detailplanidentity', 'eventobjective_plan_admittedanddetailplanidentity'],
+      ['max_durable_execution_task_events_intervention_identity', 'max_durable_execution_task_events', ['tenant_id', 'task_id'], 'detailinterventionidentity', 'eventobjective_interventionanddetailinterventionidentity'],
+      ['max_durable_execution_tasks_objective_step_delegation', 'max_durable_execution_tasks', ['tenant_id'], 'immutable_inputdelegationid', 'parent_task_idisnotnullandimmutable_inputdelegationid'],
+    ];
+    const B_TRIGGERS = [
+      ['max_p005_objective_child_guard', 'max_durable_execution_tasks', 7],
+      ['max_p005_objective_dispatch_guard', 'max_external_action_claims', 23],
+      ['max_p005_delegation_marker_guard', 'specialist_delegations', 23],
+    ];
+    const packageB = { installed: packageATablesPresent, problems: [], indexes: [], triggers: [], migrationPreflight: null };
+    if (!packageATablesPresent) packageB.problems.push('package_a_tables_missing');
+    else {
+      const idx = await q(`SELECT n.name, (SELECT relname FROM pg_class WHERE oid=i.indrelid) AS tbl, i.indisunique, i.indisvalid, i.indisready, i.indnkeyatts::int AS arity,
+          coalesce((SELECT array_agg(a.attname::text ORDER BY k.ord) FROM unnest(i.indkey::int2[]) WITH ORDINALITY k(attnum, ord)
+            JOIN pg_attribute a ON a.attrelid=i.indrelid AND a.attnum=k.attnum WHERE k.attnum > 0), ARRAY[]::text[]) AS cols,
+          pg_get_expr(i.indexprs, i.indrelid) AS exprs, pg_get_expr(i.indpred, i.indrelid) AS pred
+        FROM unnest($1::text[]) AS n(name) LEFT JOIN pg_index i ON i.indexrelid = to_regclass(n.name)`, [B_INDEXES.map((x) => x[0])]);
+      for (const [name, table, cols, expr, pred] of B_INDEXES) {
+        const g = idx.find((r) => r.name === name);
+        const found = Boolean(g && g.tbl);
+        const ok = found && g.indisunique && g.indisvalid && g.indisready && g.tbl === table && Number(g.arity) === cols.length + (expr ? 1 : 0)
+          && JSON.stringify(g.cols) === JSON.stringify(cols) && canon(g.exprs) === expr && canon(g.pred) === pred;
+        packageB.indexes.push({ name, present: found, ok });
+        if (!found) packageB.problems.push(`index_missing:${name}`); else if (!ok) packageB.problems.push(`index_invalid:${name}`);
+      }
+      const trg = await q(`SELECT t.tgname, c.relname AS tbl, t.tgenabled, t.tgtype::int AS tgtype, position('guard-version: r1' in p.prosrc) > 0 AS current_version
+        FROM pg_trigger t JOIN pg_class c ON c.oid=t.tgrelid JOIN pg_proc p ON p.oid=t.tgfoid
+        WHERE NOT t.tgisinternal AND t.tgname = ANY($1::text[])`, [B_TRIGGERS.map((x) => x[0])]);
+      for (const [name, table, type] of B_TRIGGERS) {
+        const g = trg.filter((r) => r.tgname === name && r.tbl === table);
+        const ok = g.length === 1 && g[0].tgenabled === 'O' && Number(g[0].tgtype) === type && g[0].current_version === true;
+        packageB.triggers.push({ name, present: g.length === 1, ok });
+        if (g.length !== 1) packageB.problems.push(`trigger_missing:${name}`);
+        else if (g[0].tgenabled !== 'O') packageB.problems.push(`trigger_disabled:${name}`);
+        else if (!ok) packageB.problems.push(Number(g[0].tgtype) !== type ? `trigger_invalid:${name}` : `trigger_stale:${name}`);
+      }
+      for (const [table, label] of [['max_external_action_claims', 'max_external_action_claims'], ['specialist_delegations', 'specialist_delegations'], ['operator_objectives', 'operator_objectives']]) {
+        if (!present.has(table)) packageB.problems.push(`prerequisite_missing:${label}`);
+      }
+      if (present.has('max_external_action_claims')) {
+        const col = await q("SELECT 1 FROM information_schema.columns WHERE table_name='max_external_action_claims' AND column_name='task_id'");
+        if (!col.length) packageB.problems.push('prerequisite_missing:max_external_action_claims.task_id');
+      }
+      const pf = (await q(`SELECT
+        (SELECT count(*)::int FROM (SELECT 1 FROM max_durable_execution_task_events WHERE event='objective_plan_admitted' GROUP BY tenant_id, task_id HAVING count(*) > 1) x) AS duplicate_plans,
+        (SELECT count(*)::int FROM (SELECT 1 FROM max_durable_execution_task_events WHERE event='objective_intervention' AND detail ? 'interventionIdentity'
+          GROUP BY tenant_id, task_id, detail->>'interventionIdentity' HAVING count(*) > 1) x) AS duplicate_interventions,
+        (SELECT count(*)::int FROM (SELECT 1 FROM max_durable_execution_tasks WHERE parent_task_id IS NOT NULL AND immutable_input ? 'delegationId'
+          GROUP BY tenant_id, immutable_input->>'delegationId' HAVING count(*) > 1) x) AS duplicate_delegation_bindings,
+        (SELECT count(*)::int FROM max_durable_execution_tasks c JOIN max_durable_execution_tasks p ON p.id=c.parent_task_id AND p.tenant_id=c.tenant_id
+          WHERE p.mission_id IS NULL AND p.objective_id IS NOT NULL AND (p.specialist='max_objective' OR p.execution_scope->>'role'='root')
+            AND c.execution_scope->>'kind' IS DISTINCT FROM 'objective_orchestration') AS rogue_children`))[0];
+      packageB.migrationPreflight = { duplicatePlans: pf.duplicate_plans, duplicateInterventions: pf.duplicate_interventions,
+        duplicateDelegationBindings: pf.duplicate_delegation_bindings, rogueChildren: pf.rogue_children,
+        ready: Number(pf.duplicate_plans) === 0 && Number(pf.duplicate_interventions) === 0 && Number(pf.duplicate_delegation_bindings) === 0 && Number(pf.rogue_children) === 0 };
+    }
+    packageB.planInvariantsOk = packageB.installed && packageB.problems.length === 0;
+
     // Tenant and operational continuity (counts and timestamps only).
     const tenants = present.has('clients')
       ? await q(`SELECT c.id, c.name, c.active,
@@ -153,6 +216,7 @@ async function main() {
             && Number(packageAMigrationPreflight.duplicate_objective_wakes) === 0,
         },
       },
+      packageB,
       otherSchemas: otherSchemas.map((r) => r.schema),
       signalTables,
       tenants,

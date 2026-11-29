@@ -192,7 +192,27 @@ function resolveAdapter(capability) {
  * @param {object} input
  * @param {object} [opts]
  */
+/**
+ * MAX-P0-005 PR-B2-R1: capability for objective-step delegations. Only the
+ * objective admission transaction passes it (a structural test pins the single
+ * importer). Without it a caller can neither choose a delegation id (which
+ * would let it pre-plant a deterministic admission id) nor attach the
+ * `objectiveStep` execution-fence marker. The delegation marker trigger in the
+ * database enforces the same rule for rows written outside this function.
+ */
+const OBJECTIVE_ADMISSION = Object.freeze({ purpose: 'objective_step_delegation' });
+
 async function createDelegation(input = {}, opts = {}) {
+  if (opts.objectiveAdmission !== OBJECTIVE_ADMISSION) {
+    const marker = input.businessContext && typeof input.businessContext === 'object' && Object.prototype.hasOwnProperty.call(input.businessContext, 'objectiveStep');
+    if (marker || (input.id !== undefined && input.id !== null && input.id !== '')) {
+      throw new SpecialistDelegationError(
+        'invalid_delegation',
+        'Delegation ids and the objective-step marker are assigned by objective admission only.',
+        400
+      );
+    }
+  }
   const store = resolveStore(opts);
   const registry = opts.registry || createDefaultCapabilityRegistry();
   const authorizedTenantId = input.authorizedTenantId || input.tenantId;
@@ -805,6 +825,7 @@ function createSpecialistDelegationService(options = {}) {
 }
 
 module.exports = {
+  OBJECTIVE_ADMISSION,
   registeredAdapterNames,
   AUTHORITY_LEVELS,
   DELEGATION_STATUSES,
