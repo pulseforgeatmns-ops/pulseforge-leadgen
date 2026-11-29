@@ -251,13 +251,78 @@ test('B3-05 R2 planning limits are objective-specific; refusals, attempts and re
   assert.equal(lim(C.MAX_REPLANS).maxRefusals, C.MAX_REPLANS, 'the global ceiling narrows, never widens');
   assert.equal(lim(2).replansSupported, false);
   const c = contract();
-  assert.equal(P.planningBudget(c, {}).allowed, true);
-  assert.equal(P.planningBudget(c, { refusals: 2 }).allowed, true, 'refusals do not consume the initial attempt');
-  assert.equal(P.planningBudget(c, { refusals: 3 }).reason, 'refusal_limit_reached');
-  assert.equal(P.planningBudget(c, { attempts: 1 }).reason, 'initial_attempt_consumed');
-  assert.equal(P.planningBudget(c, {}, 'replan').reason, 'replan_unsupported');
-  assert.equal(P.planningBudget(contract({ plan: { maxSteps: 5, maxChildren: 5, maxReplans: 0, maxRetries: 0 } }), { refusals: 1 }).allowed, false);
-  for (const bad of [{ refusals: -1 }, { attempts: 1.5 }, { replans: '1' }]) assert.throws(() => P.planningBudget(c, bad), P.ObjectivePlanError);
+  assert.equal(P.planningBudget(c, { attempts: 0, refusals: 0 }).allowed, true);
+  assert.equal(P.planningBudget(c, { attempts: 0, refusals: 2 }).allowed, true, 'refusals do not consume the initial attempt');
+  assert.equal(P.planningBudget(c, { attempts: 0, refusals: 3 }).reason, 'refusal_limit_reached');
+  assert.equal(P.planningBudget(c, { attempts: 1, refusals: 0 }).reason, 'initial_attempt_consumed');
+  assert.equal(P.planningBudget(c, { attempts: 0, refusals: 0 }, 'replan').reason, 'replan_unsupported');
+  assert.equal(P.planningBudget(contract({ plan: { maxSteps: 5, maxChildren: 5, maxReplans: 0, maxRetries: 0 } }), { attempts: 0, refusals: 1 }).allowed, false);
+});
+
+test('R3-F7 the refusal ceiling is exactly min(8, maxReplans + 1) for every approved maxReplans', () => {
+  for (let m = 0; m <= C.MAX_REPLANS; m++) {
+    const c = contract({ plan: { maxSteps: 5, maxChildren: 5, maxReplans: m, maxRetries: 0 } });
+    const ceiling = Math.min(8, m + 1);
+    assert.equal(P.planningLimits(c).maxRefusals, ceiling, `maxReplans ${m}`);
+    assert.equal(P.planningBudget(c, { attempts: 0, refusals: ceiling - 1 }).allowed, true, `${ceiling - 1} refusals still allowed`);
+    assert.equal(P.planningBudget(c, { attempts: 0, refusals: ceiling }).reason, 'refusal_limit_reached', `${ceiling} refusals exhausts`);
+    assert.equal(P.planningBudget(c, { attempts: 0, refusals: ceiling + 5 }).reason, 'refusal_limit_reached');
+  }
+  assert.equal(C.MAX_REPLANS, 8, 'premise: the global ceiling is 8');
+});
+
+test('R3-F7 refusal-versus-attempt precedence is explicit: refusal ceiling > replan unsupported > attempt consumed', () => {
+  const c = contract({ plan: { maxSteps: 5, maxChildren: 5, maxReplans: 1, maxRetries: 0 } }); // ceiling 2
+  const reason = (counters, kind) => P.planningBudget(c, counters, kind).reason;
+  // refusal ceiling wins over a consumed attempt and over a replan request
+  assert.equal(reason({ attempts: 1, refusals: 2 }), 'refusal_limit_reached');
+  assert.equal(reason({ attempts: 1, refusals: 2 }, 'replan'), 'refusal_limit_reached');
+  assert.equal(reason({ attempts: 0, refusals: 2 }, 'replan'), 'refusal_limit_reached');
+  // replan unsupported wins over a consumed attempt
+  assert.equal(reason({ attempts: 1, refusals: 1 }, 'replan'), 'replan_unsupported');
+  assert.equal(reason({ attempts: 0, refusals: 1 }, 'replan'), 'replan_unsupported');
+  // attempt consumed only when nothing earlier applies
+  assert.equal(reason({ attempts: 1, refusals: 1 }), 'initial_attempt_consumed');
+  assert.equal(reason({ attempts: 7, refusals: 0 }), 'initial_attempt_consumed');
+  // a refusal is never an attempt: refusals below the ceiling leave the attempt available
+  assert.equal(P.planningBudget(c, { attempts: 0, refusals: 1 }).allowed, true);
+  // allowed results carry no reason; refused results always do
+  assert.equal(P.planningBudget(c, { attempts: 0, refusals: 0 }).reason, null);
+});
+
+test('R3-F7 planning counters are validated without coercion and unused inputs are refused', () => {
+  const c = contract();
+  const ok = { attempts: 0, refusals: 0 };
+  const refusedCounter = (fn) => refused('objective_plan_counter_invalid', fn);
+  for (const bad of [-1, 1.5, '1', null, undefined, true, false, [], {}, NaN, Infinity, -Infinity, 2 ** 53, 10n, '', ' ']) {
+    refusedCounter(() => P.planningBudget(c, { ...ok, attempts: bad }));
+    refusedCounter(() => P.planningBudget(c, { ...ok, refusals: bad }));
+  }
+  refusedCounter(() => P.planningBudget(c, { refusals: 0 }));            // attempts missing
+  refusedCounter(() => P.planningBudget(c, { attempts: 0 }));            // refusals missing
+  refusedCounter(() => P.planningBudget(c, {}));
+  refusedCounter(() => P.planningBudget(c));
+  for (const bad of [null, 0, 'x', [], true]) refusedCounter(() => P.planningBudget(c, bad));
+  // the former `replans` counter is not read by anything, so it is refused rather than ignored
+  for (const extra of ['replans', 'deduplicated', 'refusalId', 'replay', 'persisted', 'now']) refusedCounter(() => P.planningBudget(c, { ...ok, [extra]: 0 }));
+  for (const kind of ['', 'INITIAL', 'refusal', 'retry', null, 0, true, {}, []]) refusedCounter(() => P.planningBudget(c, ok, kind));
+  assert.equal(P.planningBudget(c, ok, undefined).allowed, true, 'kind defaults to initial only when omitted');
+  // contract plan fields are not coerced either
+  const raw = { plan: { maxSteps: 5, maxChildren: 5, maxReplans: '2', maxRetries: 0 } };
+  assert.throws(() => P.planningLimits(raw), P.ObjectivePlanError);
+  assert.throws(() => P.planningBudget(raw, ok), P.ObjectivePlanError);
+  assert.throws(() => P.planningLimits({}), P.ObjectivePlanError);
+});
+
+test('R3-F7 the pure module holds no refusal state and claims no durable identity or deduplication', () => {
+  const c = contract(); const ok = { attempts: 0, refusals: 0 };
+  const before = JSON.stringify(P.planningBudget(c, ok));
+  for (let i = 0; i < 5; i++) assert.equal(JSON.stringify(P.planningBudget(c, ok)), before, 'pure: repeated identical calls never accumulate');
+  const r = P.planningBudget(c, ok);
+  assert.deepEqual(Object.keys(r).sort(), ['allowed', 'limits', 'reason']);
+  assert.equal(JSON.stringify(r).match(/refusalId|dedup|persist|replay|ledger/i), null);
+  assert.equal(Object.keys(P).some(k => /ledger|refusalStore|recordRefusal|dedup/i.test(k)), false);
+  assert.ok(Object.isFrozen(r.limits));
 });
 
 test('B3-05 serialized size is bounded for the plan and for each step input', () => {

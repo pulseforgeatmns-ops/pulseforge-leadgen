@@ -174,7 +174,10 @@ function microToNumber(micro) {
  */
 function planningLimits(contract) {
   const plan = contract && contract.plan;
-  if (!plan) throw invalid('contract.plan is required');
+  if (!isObject(plan)) throw invalid('contract.plan is required');
+  for (const k of ['maxSteps', 'maxChildren', 'maxReplans', 'maxRetries']) {
+    if (typeof plan[k] !== 'number' || !Number.isSafeInteger(plan[k]) || plan[k] < 0) throw invalid(`contract.plan.${k} must be a non-negative safe integer`);
+  }
   const maxReplans = Math.min(plan.maxReplans, MAX_REPLANS);
   return Object.freeze({
     maxInitialAttempts: 1,
@@ -191,11 +194,39 @@ function planningLimits(contract) {
   });
 }
 
-function planningBudget(contract, { attempts = 0, refusals = 0, replans = 0 } = {}, kind = 'initial') {
+const PLANNING_KINDS = Object.freeze(['initial', 'replan']);
+
+/**
+ * Stateless admission arithmetic over CALLER-SUPPLIED counters. This function
+ * establishes nothing durable: it cannot tell whether the counters are true, has
+ * no refusal identity, does not deduplicate identical replays and does not count
+ * transactionally or under concurrency. PR-B2 owns persisted refusal identities,
+ * replay deduplication, transactional counting and concurrency enforcement, and
+ * must feed this function counters read from that store.
+ *
+ * Refusal ceiling = min(MAX_REPLANS, contract.plan.maxReplans + 1).
+ * Precedence (first match wins; pinned by tests):
+ *   1. refusals >= ceiling   -> refusal_limit_reached  (terminal, whatever else is asked)
+ *   2. kind === 'replan'     -> replan_unsupported     (Package B is revision 1 only)
+ *   3. attempts >= 1         -> initial_attempt_consumed
+ *   4. otherwise             -> allowed
+ * `attempts` and `refusals` are both required, exact keys, safe integers >= 0;
+ * unknown keys (e.g. a `replans` counter that nothing reads) are refused.
+ */
+function planningBudget(contract, counters, kind = 'initial') {
   const limits = planningLimits(contract);
-  for (const [k, v] of Object.entries({ attempts, refusals, replans })) {
-    if (!Number.isSafeInteger(v) || v < 0) throw invalid(`${k} must be a non-negative integer`);
+  if (!isObject(counters)) throw invalid('planning counters must be an object', 'objective_plan_counter_invalid');
+  for (const k of Object.keys(counters)) {
+    if (k !== 'attempts' && k !== 'refusals') throw invalid(`unknown planning counter: ${k}`, 'objective_plan_counter_invalid');
   }
+  for (const k of ['attempts', 'refusals']) {
+    const v = counters[k];
+    if (!Object.prototype.hasOwnProperty.call(counters, k) || typeof v !== 'number' || !Number.isSafeInteger(v) || v < 0) {
+      throw invalid(`${k} must be supplied as a non-negative safe integer`, 'objective_plan_counter_invalid');
+    }
+  }
+  if (typeof kind !== 'string' || !PLANNING_KINDS.includes(kind)) throw invalid('planning kind must be "initial" or "replan"', 'objective_plan_counter_invalid');
+  const { attempts, refusals } = counters;
   if (refusals >= limits.maxRefusals) return { allowed: false, reason: 'refusal_limit_reached', limits };
   if (kind === 'replan') return { allowed: false, reason: 'replan_unsupported', limits };
   if (attempts >= limits.maxInitialAttempts) return { allowed: false, reason: 'initial_attempt_consumed', limits };
