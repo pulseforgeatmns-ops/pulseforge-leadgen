@@ -462,6 +462,8 @@ function assertReviewedTemplateShape(plan, stepById, contract) {
     if (s.authority !== shape.authority) throw mismatch(`step ${shape.stepId} authority must be ${shape.authority}`);
     if (s.provider !== policy.providers[0]) throw mismatch(`step ${shape.stepId} provider`);
     if (canonical(s.dependsOn) !== canonical(shape.dependsOn)) throw mismatch(`step ${shape.stepId} dependencies`);
+    // Only the observe step carries captured context; nothing else may smuggle input.
+    if (shape.stepId !== 'observe' && Object.keys(s.input).length) throw mismatch(`step ${shape.stepId} input must be empty`);
     const expectedCoverage = policy.kind === 'verification' ? contract.successPredicates : [];
     if (canonical(s.coversPredicates) !== canonical(expectedCoverage)) throw mismatch(`step ${shape.stepId} predicate coverage`);
     if (policy.kind === 'verification' && (s.retryBudget !== 0 || !Object.values(s.budget).every(v => v === 0))) {

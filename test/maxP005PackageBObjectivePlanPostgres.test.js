@@ -86,3 +86,66 @@ test('R1-F9 a child key can never equal a root key, including hostile objective 
   assert.notEqual(C.rootLogicalKey('O:plan:r1:step'), P.stepLogicalKey('O', 1, 'root'));
   assert.ok(c);
 });
+
+/* ---- B1-01-R1 reconciliation: real-database negative controls and Package A invariants ---- */
+
+const insert = (tenant, objective, key, specialist, scope = '{}') => pool.query(
+  `INSERT INTO max_durable_execution_tasks (id, tenant_id, objective_id, logical_key, input_fingerprint, specialist, execution_scope, immutable_input, state)
+   VALUES (gen_random_uuid(), $1, $2, $3, repeat('e',64), $4, $5, '{}', 'queued')`, [tenant, objective, key, specialist, scope]);
+async function admitAll(tenantId, objective, c) {
+  const root = (await tasks.accept(C.rootTaskInput({ tenantId, objective, contract: c }))).task;
+  const plan = P.buildScoutPlan({ tenantId, objectiveId: objective.id, contract: c, context: { evidenceRefs: ['a'], capturedAt: new Date(Date.now() - 1000).toISOString() }, now: Date.now() });
+  const ids = {}; const out = [];
+  for (const k of P.deriveChildTaskInputs({ plan, contract: c, tenantId, objectiveId: objective.id, rootTaskId: root.id })) {
+    const r = await tasks.accept({ ...k, dependencyTaskIds: k.dependencyRefs.map(d => ids[d.stepId]) });
+    ids[k.executionScope.stepId] = r.task.id; out.push(r);
+  }
+  return { root, plan, kids: out };
+}
+
+test('R1-F1 Package A invariants survive children: second root refused, wake registers, migration re-runs, index valid', async () => {
+  const c = contract();
+  const o = await objectives.createOperatorObjective({ tenantId: 'b3', scope: 'operator', title: 'b3', objectiveText: 'x' }, { pool });
+  const { root, kids } = await admitAll('b3', o, c);
+  assert.deepEqual(kids.map(k => k.accepted), [true, true, true]);
+  await assert.rejects(insert('b3', o.id, 'second-root', 'x', '{"kind":"objective_orchestration","role":"root"}'), (e) => e.code === '23505' && e.constraint === ROOT_INDEX);
+  await assert.rejects(insert('b3', o.id, 'second-root-2', 'max_objective'), (e) => e.code === '23505' && e.constraint === ROOT_INDEX);
+  const wake = C.wakeIdentity({ objectiveId: String(o.id), rootTaskId: String(root.id), reason: 'objective_accepted', version: c.version });
+  assert.ok(await tasks.registerObjectiveWake({ tenantId: 'b3', taskId: root.id, wakeIdentity: wake, reason: 'objective_accepted' }));
+  await pool.query(MIG(MIGRATIONS[3])); // preflight counts roots with children present; must not raise
+  await pool.query(MIG(MIGRATIONS[3])); // and again: idempotent
+  const idx = await pool.query('SELECT indisunique, indisvalid, indisready FROM pg_index WHERE indexrelid=to_regclass($1)', [ROOT_INDEX]);
+  assert.deepEqual([idx.rows[0].indisunique, idx.rows[0].indisvalid, idx.rows[0].indisready], [true, true, true]);
+  const rows = (await pool.query('SELECT specialist, execution_scope->>\'role\' AS role FROM max_durable_execution_tasks WHERE tenant_id=$1 AND objective_id=$2', ['b3', o.id])).rows;
+  assert.equal(rows.filter(r => r.specialist === 'max_objective' || r.role === 'root').length, 1, 'only the root is root-classified');
+});
+
+test('R1-F9 the legacy key format collides under the real UNIQUE(tenant_id, logical_key); the new format coexists', async () => {
+  const c = contract();
+  const legacy = (id, step) => `objective:${id}:plan:r1:step:${step}`;
+  assert.equal(legacy('A', 'root'), C.rootLogicalKey('A:plan:r1:step'));
+  await insert('b4', 'A', legacy('A', 'root'), 'scout');
+  await assert.rejects(insert('b4', 'A:plan:r1:step', C.rootLogicalKey('A:plan:r1:step'), 'max_objective', '{"kind":"objective_orchestration","role":"root"}'), (e) => e.code === '23505');
+  // Reviewed format: the adversarial root and a full child set for each objective are accepted side by side.
+  const A = await admitAll('b4b', { id: 'A' }, c);
+  const E = await admitAll('b4b', { id: 'A:plan:r1:step' }, c);
+  assert.ok(A.kids.every(k => k.accepted) && E.kids.every(k => k.accepted));
+  const keys = (await pool.query('SELECT logical_key FROM max_durable_execution_tasks WHERE tenant_id=$1', ['b4b'])).rows.map(r => r.logical_key);
+  assert.equal(keys.length, 8);
+  assert.equal(new Set(keys).size, 8);
+});
+
+test('R1-F9 child replay is idempotent; a changed plan under the same keys is refused', async () => {
+  const c = contract();
+  const o = await objectives.createOperatorObjective({ tenantId: 'b5', scope: 'operator', title: 'b5', objectiveText: 'x' }, { pool });
+  const { root, plan, kids } = await admitAll('b5', o, c);
+  const ids = {}; for (const k of kids) ids[k.task.execution_scope ? k.task.execution_scope.stepId : k.task.executionScope.stepId] = k.task.id;
+  for (const k of P.deriveChildTaskInputs({ plan, contract: c, tenantId: 'b5', objectiveId: o.id, rootTaskId: root.id })) {
+    const r = await tasks.accept({ ...k, dependencyTaskIds: k.dependencyRefs.map(d => ids[d.stepId]) });
+    assert.equal(r.replay, true);
+    assert.equal(r.task.id, ids[k.executionScope.stepId]);
+  }
+  const other = P.buildScoutPlan({ tenantId: 'b5', objectiveId: o.id, contract: c, context: { evidenceRefs: ['different'], capturedAt: new Date(Date.now() - 500).toISOString() }, now: Date.now() });
+  const changed = P.deriveChildTaskInputs({ plan: other, contract: c, tenantId: 'b5', objectiveId: o.id, rootTaskId: root.id })[0];
+  await assert.rejects(tasks.accept(changed), (e) => e.code === 'durable_task_key_reused');
+});

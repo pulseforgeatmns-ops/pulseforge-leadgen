@@ -528,6 +528,25 @@ test('R1-F5 a specialist step cannot become the verifier or cover predicates', (
   refused('objective_plan_verification_authority', () => validate(mutate(plan, (p, s) => { s('recommend').coversPredicates = ['lead_list_ready', 'evidence_verified']; p.completion.verifierStepId = 'recommend'; }), c));
 });
 
+test('R1-F5 adversarial coverage claims: partial, relabelled, unknown and verifier-emptied', () => {
+  const c = contract(); const plan = build(c); const all = c.successPredicates;
+  refused('objective_plan_verification_authority', () => validate(mutate(plan, (p, s) => { s('observe').coversPredicates = [all[0]]; }), c));
+  refused('objective_plan_verification_authority', () => validate(mutate(plan, (p, s) => { s('observe').coversPredicates = all; s('verify').coversPredicates = []; }), c));
+  // A specialist step relabelled as a verification step is refused by the capability policy.
+  refused('objective_plan_capability_unapproved', () => validate(mutate(plan, (p, s) => { s('recommend').kind = 'verification'; s('recommend').coversPredicates = all; }), c));
+  // The verifier may not claim a predicate the contract does not require.
+  refused('objective_plan_predicate_unknown', () => validate(mutate(plan, (p, s) => { s('verify').coversPredicates = [...all, 'invented']; }), c));
+  // The Package A root specialist is never a valid plan identity for any step.
+  for (const id of ['observe', 'recommend', 'verify']) {
+    refused('objective_plan_capability_unapproved', () => validate(mutate(plan, (p, s) => { s(id).specialist = 'max_objective'; }), c));
+  }
+});
+
+test('R1-F6 non-observe steps cannot smuggle input into the reviewed template', () => {
+  const c = contract(); const plan = build(c);
+  refused('objective_plan_template_mismatch', () => validate(mutate(plan, (p, s) => { s('recommend').input = { evidenceRefs: ['x'], capturedAt: new Date(NOW - 1).toISOString() }; }), c));
+});
+
 test('R1-F6 the reviewed template structure is enforced, not just its name', () => {
   const c = contract(); const plan = build(c);
   assert.deepEqual(plan.steps.map(s => [s.stepId, `${s.specialist}:${s.capability}`, s.authority, s.dependsOn]),
@@ -593,13 +612,20 @@ test('R1-F9 stepLogicalKey validates its inputs and derivation works for colon-b
 
 test('R1-STEPID a malformed step id is refused for the identifier reason, not a dependency error', () => {
   const c = contract(); const plan = build(c);
-  for (const bad of ['Observe', 'a:b', 'x y', 'a'.repeat(40)]) {
+  for (const bad of ['Observe', 'a:b', 'x y', 'a'.repeat(40), 'observe\n', 'observe ', ' observe', '1observe', '', '_observe', 'ob-serve', 'obsérve', '__proto__', 'observe\u0000', 'a'.repeat(33)]) {
     const renamed = mutate(plan, (p, s) => {
       s('observe').stepId = bad;
       s('recommend').dependsOn = [bad];
     });
     refused('objective_plan_step_id_invalid', () => validate(renamed, c));
   }
+  // Boundary: 32 chars is well-formed (identifier-valid); non-strings are never identifiers.
+  assert.doesNotThrow(() => P.stepLogicalKey('o', 1, 'a'.repeat(32)));
+  for (const bad of ['observe\n', 'a'.repeat(33), 'Observe']) assert.throws(() => P.stepLogicalKey('o', 1, bad), (e) => e.code === 'objective_plan_step_id_invalid', JSON.stringify(bad));
+  for (const nonString of [5, null, {}, [], true]) {
+    assert.throws(() => validate(mutate(plan, (p, s) => { s('observe').stepId = nonString; }), c), P.ObjectivePlanError);
+  }
+  assert.throws(() => validate(mutate(plan, (p) => { p.completion.verifierStepId = 'verify\n'; }), c), P.ObjectivePlanError);
   // A well-formed but unreviewed id passes identifier validation and fails the template.
   refused('objective_plan_template_mismatch', () => validate(mutate(plan, (p, s) => { s('observe').stepId = 'obs'; s('recommend').dependsOn = ['obs']; }), c));
 });
