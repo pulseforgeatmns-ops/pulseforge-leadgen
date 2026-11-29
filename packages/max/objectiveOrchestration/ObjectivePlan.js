@@ -1,0 +1,448 @@
+'use strict';
+
+/**
+ * MAX-P0-005 Package B / B1-01 -- bounded, deterministic objective plan.
+ *
+ * Pure module: no I/O, no clock reads (callers pass `now`), no timers, no
+ * model/provider/specialist calls and no persistence. It builds, validates,
+ * fingerprints and projects an immutable plan *under* an already admitted
+ * Package A contract. A plan never widens the contract: every ceiling,
+ * allow-list and deadline here is an intersection with the contract.
+ *
+ * Package A (`ObjectiveContract.js`) is imported, never modified.
+ */
+
+const {
+  MAX_STEPS, MAX_CHILDREN, MAX_REPLANS, MAX_RETRIES,
+  APPROVED_PROVIDERS, APPROVED_SPECIALISTS, APPROVED_ACTION_CLASSES,
+  canonical, fingerprint, validateObjectiveContract,
+} = require('./ObjectiveContract');
+const { AUTHORITY_RANK } = require('../specialistDelegation/Types');
+
+const PLAN_SCHEMA_VERSION = 1;
+const SCOUT_TEMPLATE = 'scout_acquisition_intelligence_v1';
+const MAX_PLAN_BYTES = 32 * 1024;
+const MAX_STEP_INPUT_BYTES = 4 * 1024;
+const MAX_EVIDENCE_REFS = 10;
+const MAX_EVIDENCE_REF_LENGTH = 128;
+const MAX_AUTHORITY = 'recommend'; // execute is never inferred; B never exceeds recommend
+const BUDGET_SCALE = 1_000_000; // budgets are summed as integer micro-units, never floats
+const STEP_ID = /^[a-z][a-z0-9_]{0,31}$/;
+const INTERNAL_SPECIALIST = 'max_objective';
+
+// Closed, reviewed capability policy. Anything not listed is refused.
+const STEP_CAPABILITY_POLICY = Object.freeze({
+  'scout:acquisition_intelligence': Object.freeze({
+    specialist: 'scout', capability: 'acquisition_intelligence', kind: 'specialist',
+    authorities: Object.freeze(['observe', 'recommend']), providers: Object.freeze(['deterministic_fixture']),
+  }),
+  'max_objective:objective_verification': Object.freeze({
+    specialist: INTERNAL_SPECIALIST, capability: 'objective_verification', kind: 'verification',
+    authorities: Object.freeze(['observe']), providers: Object.freeze([null]),
+  }),
+});
+
+class ObjectivePlanError extends Error {
+  constructor(code, message, status = 400) {
+    super(message);
+    this.name = 'ObjectivePlanError';
+    this.code = code;
+    this.status = status;
+  }
+}
+const invalid = (message, code = 'objective_plan_invalid') => new ObjectivePlanError(code, message);
+
+function isObject(v) { return !!v && typeof v === 'object' && !Array.isArray(v); }
+function exactKeys(obj, required, optional, name) {
+  if (!isObject(obj)) throw invalid(`${name} must be an object`);
+  for (const k of Object.keys(obj)) {
+    if (!required.includes(k) && !optional.includes(k)) throw invalid(`${name} has unknown field: ${k}`, 'objective_plan_unknown_field');
+  }
+  for (const k of required) if (!Object.hasOwn(obj, k)) throw invalid(`${name} requires ${k}`);
+}
+function str(v, name, max = 256) {
+  if (typeof v !== 'string' || !v.trim() || v !== v.trim() || v.length > max) throw invalid(`${name} must be a trimmed non-empty string up to ${max} chars`);
+  return v;
+}
+function stringSet(v, name, { min = 0, max = 64 } = {}) {
+  if (!Array.isArray(v) || v.some(x => typeof x !== 'string' || !x.trim() || x !== x.trim())) throw invalid(`${name} must be an array of trimmed non-empty strings`);
+  if (new Set(v).size !== v.length) throw invalid(`${name} must not contain duplicates`);
+  if (v.length < min || v.length > max) throw invalid(`${name} must hold ${min} to ${max} values`);
+  return [...v].sort(); // semantically unordered collection: canonical order
+}
+function timestamp(v, name) {
+  if (typeof v !== 'string') throw invalid(`${name} must be an ISO timestamp`);
+  const d = new Date(v);
+  if (Number.isNaN(d.getTime()) || d.toISOString() !== v) throw invalid(`${name} must be a canonical ISO-8601 UTC timestamp`);
+  return d.getTime();
+}
+function nowMs(now) {
+  const n = now instanceof Date ? now.getTime() : Number(now);
+  if (!Number.isFinite(n)) throw invalid('now must be supplied by the caller as a finite timestamp');
+  return n;
+}
+function microUnits(value, name) {
+  const n = Number(value);
+  if (typeof value !== 'number' || !Number.isFinite(n) || n < 0) throw invalid(`${name} must be a finite non-negative number`);
+  const micro = Math.round(n * BUDGET_SCALE);
+  if (!Number.isSafeInteger(micro) || Math.abs(n * BUDGET_SCALE - micro) > 1e-7) throw invalid(`${name} must be a multiple of 1e-6`);
+  return micro;
+}
+function capMicro(cap) { return Math.floor(Number(cap) * BUDGET_SCALE + 1e-6); }
+
+/* ------------------------------------------------------------------ limits */
+
+/**
+ * Objective-specific planning limits. Global ceilings only ever *narrow* them.
+ * Initial attempts, refusals and replans are distinct counters: a refusal is
+ * not a replan, and a replan is unsupported in Package B (revision 1 only).
+ */
+function planningLimits(contract) {
+  const plan = contract && contract.plan;
+  if (!plan) throw invalid('contract.plan is required');
+  const maxReplans = Math.min(plan.maxReplans, MAX_REPLANS);
+  return Object.freeze({
+    maxInitialAttempts: 1,
+    maxReplans,
+    replansSupported: false,
+    maxRefusals: Math.min(MAX_REPLANS, maxReplans + 1),
+    maxSteps: Math.min(plan.maxSteps, MAX_STEPS),
+    maxChildren: Math.min(plan.maxChildren, MAX_CHILDREN),
+    maxRetries: Math.min(plan.maxRetries, MAX_RETRIES),
+  });
+}
+
+function planningBudget(contract, { attempts = 0, refusals = 0, replans = 0 } = {}, kind = 'initial') {
+  const limits = planningLimits(contract);
+  for (const [k, v] of Object.entries({ attempts, refusals, replans })) {
+    if (!Number.isSafeInteger(v) || v < 0) throw invalid(`${k} must be a non-negative integer`);
+  }
+  if (refusals >= limits.maxRefusals) return { allowed: false, reason: 'refusal_limit_reached', limits };
+  if (kind === 'replan') return { allowed: false, reason: 'replan_unsupported', limits };
+  if (attempts >= limits.maxInitialAttempts) return { allowed: false, reason: 'initial_attempt_consumed', limits };
+  return { allowed: true, reason: null, limits };
+}
+
+/** Fresh iff 0 <= age <= freshnessMs. 0 means "only age 0", never unlimited. */
+function evidenceFresh(capturedAt, now, freshnessMs) {
+  const age = nowMs(now) - timestamp(capturedAt, 'capturedAt');
+  if (!Number.isSafeInteger(freshnessMs) || freshnessMs < 0) throw invalid('freshnessMs must be a non-negative integer');
+  return age >= 0 && age <= freshnessMs;
+}
+
+/* --------------------------------------------------------------- templates */
+
+function verifiedContract(contract) {
+  // Re-validate so a plan is never built from an unvalidated or mutated shape.
+  return validateObjectiveContract(contract, { allowExpired: true });
+}
+
+/** Deterministic reviewed Scout template: observe -> recommend -> verify. */
+function buildScoutPlan({ tenantId, objectiveId, contract, context, now, revision = 1 } = {}) {
+  const c = verifiedContract(contract);
+  const limits = planningLimits(c);
+  if (revision !== 1) throw invalid('replans are unsupported in Package B (revision 1 only)', 'objective_plan_replan_unsupported');
+  if (limits.maxSteps < 3 || limits.maxChildren < 3) throw invalid('contract ceilings cannot hold the Scout template', 'objective_plan_infeasible');
+  if (!c.allowedSpecialists.includes('scout')) throw invalid('contract does not allow the scout specialist', 'objective_plan_specialist_unapproved');
+  if (!c.allowedProviders.includes('deterministic_fixture')) throw invalid('contract does not allow the fixture provider', 'objective_plan_provider_unapproved');
+  const ctx = isObject(context) ? context : {};
+  exactKeys(ctx, [], ['capturedAt', 'evidenceRefs'], 'context');
+  const input = {};
+  if (ctx.evidenceRefs !== undefined) {
+    input.evidenceRefs = boundedRefs(ctx.evidenceRefs);
+    input.capturedAt = ctx.capturedAt;
+    timestamp(input.capturedAt, 'context.capturedAt');
+    if (now !== undefined && !evidenceFresh(input.capturedAt, now, c.evidenceFreshnessMs)) {
+      throw invalid('captured context is stale or from the future', 'objective_plan_context_stale');
+    }
+  } else if (ctx.capturedAt !== undefined) {
+    throw invalid('context.capturedAt requires evidenceRefs');
+  }
+  const retryEach = Math.floor(limits.maxRetries / 2);
+  // Each specialist step gets a third of every cap (integer micro-units); the
+  // internal verifier consumes none, so the aggregate can never exceed a cap.
+  const share = () => Object.fromEntries(Object.entries(c.budget.caps).map(([d, cap]) => [d, Math.floor(capMicro(cap) / 3) / BUDGET_SCALE]));
+  const step = (stepId, cap, dependsOn, authority, extra) => ({
+    stepId, specialist: cap.specialist, capability: cap.capability, kind: cap.kind, authority,
+    provider: cap.providers[0], dependsOn, deadlineAt: c.deadlineAt, ...extra,
+  });
+  const scout = STEP_CAPABILITY_POLICY['scout:acquisition_intelligence'];
+  const verify = STEP_CAPABILITY_POLICY['max_objective:objective_verification'];
+  return canonicalizePlan({
+    schemaVersion: PLAN_SCHEMA_VERSION, revision, template: SCOUT_TEMPLATE,
+    tenantId: str(tenantId, 'tenantId'), objectiveId: str(String(objectiveId), 'objectiveId'),
+    contractFingerprint: fingerprint(c),
+    steps: [
+      step('observe', scout, [], 'observe', { budget: share(), retryBudget: retryEach, coversPredicates: [], input }),
+      step('recommend', scout, ['observe'], 'recommend', { budget: share(), retryBudget: retryEach, coversPredicates: [], input: {} }),
+      step('verify', verify, ['recommend'], 'observe', {
+        budget: Object.fromEntries(Object.keys(c.budget.caps).map(d => [d, 0])), retryBudget: 0,
+        coversPredicates: c.successPredicates, input: {},
+      }),
+    ],
+    completion: { verifierStepId: 'verify', requiredPredicates: c.successPredicates },
+  });
+}
+
+function boundedRefs(refs) {
+  if (!Array.isArray(refs) || refs.length > MAX_EVIDENCE_REFS) throw invalid(`evidenceRefs must hold at most ${MAX_EVIDENCE_REFS} refs`);
+  const seen = new Set();
+  for (const r of refs) {
+    str(r, 'evidenceRef', MAX_EVIDENCE_REF_LENGTH);
+    if (seen.has(r)) throw invalid('evidenceRefs must not contain duplicates');
+    seen.add(r);
+  }
+  return [...refs]; // ranked/ordered input: order is meaningful and preserved
+}
+
+/* ------------------------------------------------------------ canonicalize */
+
+const STEP_REQUIRED = ['stepId', 'specialist', 'capability', 'kind', 'authority', 'provider', 'dependsOn', 'budget', 'retryBudget', 'deadlineAt', 'coversPredicates', 'input'];
+const PLAN_REQUIRED = ['schemaVersion', 'revision', 'template', 'tenantId', 'objectiveId', 'contractFingerprint', 'steps', 'completion'];
+
+/**
+ * Deterministic order for semantically unordered collections only: steps (an
+ * id-keyed set whose order is expressed by dependsOn), dependsOn,
+ * coversPredicates, requiredPredicates. Ordered data (evidenceRefs ranking) is
+ * never reordered.
+ */
+function canonicalizePlan(plan) {
+  if (!isObject(plan)) throw invalid('plan must be an object');
+  if (!Array.isArray(plan.steps)) throw invalid('steps must be an array');
+  const byId = new Map();
+  for (const s of plan.steps) {
+    if (!isObject(s) || typeof s.stepId !== 'string') throw invalid('every step requires a stepId');
+    if (byId.has(s.stepId)) throw invalid(`duplicate stepId: ${s.stepId}`, 'objective_plan_duplicate_step');
+    byId.set(s.stepId, s);
+  }
+  const normalized = new Map();
+  for (const [id, s] of byId) {
+    normalized.set(id, {
+      ...JSON.parse(JSON.stringify(s)),
+      dependsOn: Array.isArray(s.dependsOn) ? [...s.dependsOn].sort() : s.dependsOn,
+      coversPredicates: Array.isArray(s.coversPredicates) ? [...s.coversPredicates].sort() : s.coversPredicates,
+    });
+  }
+  // Kahn topological order, lexicographic tie-break; cycles/unknown deps stay for validation to reject.
+  const indeg = new Map([...normalized.keys()].map(k => [k, 0]));
+  for (const s of normalized.values()) {
+    for (const d of Array.isArray(s.dependsOn) ? s.dependsOn : []) if (indeg.has(s.stepId) && normalized.has(d)) indeg.set(s.stepId, indeg.get(s.stepId) + 1);
+  }
+  const ready = [...indeg].filter(([, n]) => n === 0).map(([k]) => k).sort();
+  const order = [];
+  while (ready.length) {
+    const id = ready.shift();
+    order.push(id);
+    for (const s of normalized.values()) {
+      if (Array.isArray(s.dependsOn) && s.dependsOn.includes(id)) {
+        indeg.set(s.stepId, indeg.get(s.stepId) - 1);
+        if (indeg.get(s.stepId) === 0) { ready.push(s.stepId); ready.sort(); }
+      }
+    }
+  }
+  for (const id of [...normalized.keys()].sort()) if (!order.includes(id)) order.push(id); // cyclic remainder, deterministic
+  const completion = isObject(plan.completion) ? {
+    ...JSON.parse(JSON.stringify(plan.completion)),
+    requiredPredicates: Array.isArray(plan.completion.requiredPredicates) ? [...plan.completion.requiredPredicates].sort() : plan.completion.requiredPredicates,
+  } : plan.completion;
+  const { fingerprint: _drop, ...rest } = JSON.parse(JSON.stringify(plan));
+  return { ...rest, steps: order.map(id => normalized.get(id)), completion };
+}
+
+function planFingerprint(plan) {
+  const { fingerprint: _drop, ...body } = canonicalizePlan(plan);
+  return fingerprint(body);
+}
+
+/* --------------------------------------------------------------- validation */
+
+/**
+ * Strict validation against the contract. `replay:true` is for an already
+ * admitted immutable plan: deadline-in-future and context freshness are not
+ * re-evaluated (they were evaluated at admission), everything else is.
+ */
+function validateObjectivePlan(input, contract, { now, replay = false, tenantId, objectiveId } = {}) {
+  const c = verifiedContract(contract);
+  const limits = planningLimits(c);
+  exactKeys(input, PLAN_REQUIRED, ['fingerprint'], 'plan');
+  const plan = canonicalizePlan(input);
+  if (/anthropic|claude/i.test(JSON.stringify(plan.template))) throw new ObjectivePlanError('objective_plan_provider_retired', 'Anthropic is retired and cannot appear in a plan');
+  if (plan.schemaVersion !== PLAN_SCHEMA_VERSION) throw invalid('unsupported plan schemaVersion', 'objective_plan_version_unsupported');
+  if (plan.revision !== 1) throw invalid('replans are unsupported in Package B (revision 1 only)', 'objective_plan_replan_unsupported');
+  if (plan.template !== SCOUT_TEMPLATE) throw invalid('plan template is not reviewed', 'objective_plan_template_unapproved');
+  str(plan.tenantId, 'tenantId'); str(plan.objectiveId, 'objectiveId');
+  if (tenantId !== undefined && plan.tenantId !== String(tenantId)) throw invalid('plan tenant does not match', 'objective_plan_tenant_mismatch');
+  if (objectiveId !== undefined && plan.objectiveId !== String(objectiveId)) throw invalid('plan objective does not match', 'objective_plan_objective_mismatch');
+  if (plan.contractFingerprint !== fingerprint(c)) throw invalid('plan is not bound to this contract', 'objective_plan_contract_mismatch');
+  if (Buffer.byteLength(canonical(plan), 'utf8') > MAX_PLAN_BYTES) throw invalid(`plan exceeds ${MAX_PLAN_BYTES} bytes`, 'objective_plan_too_large');
+
+  if (!Array.isArray(plan.steps) || plan.steps.length < 1) throw invalid('plan requires at least one step');
+  if (plan.steps.length > limits.maxSteps) throw invalid(`plan has more than ${limits.maxSteps} steps`, 'objective_plan_step_ceiling');
+  if (plan.steps.length > limits.maxChildren) throw invalid(`plan has more than ${limits.maxChildren} child tasks`, 'objective_plan_child_ceiling');
+
+  const ids = new Set();
+  for (const s of plan.steps) {
+    exactKeys(s, STEP_REQUIRED, [], 'step');
+    if (typeof s.stepId !== 'string' || !STEP_ID.test(s.stepId)) throw invalid('stepId must match ^[a-z][a-z0-9_]{0,31}$');
+    ids.add(s.stepId);
+  }
+  const deadlineMs = new Date(c.deadlineAt).getTime();
+  const at = replay ? null : nowMs(now);
+  const totals = {};
+  let retryTotal = 0;
+  const stepById = new Map(plan.steps.map(s => [s.stepId, s]));
+
+  for (const s of plan.steps) {
+    const policy = STEP_CAPABILITY_POLICY[`${s.specialist}:${s.capability}`];
+    if (/anthropic|claude/i.test(JSON.stringify([s.specialist, s.capability, s.provider, s.kind, plan.template]))) {
+      throw new ObjectivePlanError('objective_plan_provider_retired', 'Anthropic is retired and cannot appear in a plan');
+    }
+    if (!policy || policy.kind !== s.kind) throw invalid(`step ${s.stepId} capability is not reviewed`, 'objective_plan_capability_unapproved');
+    if (policy.specialist !== INTERNAL_SPECIALIST && (!APPROVED_SPECIALISTS.includes(s.specialist) || !c.allowedSpecialists.includes(s.specialist))) {
+      throw invalid(`step ${s.stepId} specialist is not permitted by the contract`, 'objective_plan_specialist_unapproved');
+    }
+    if (s.provider === null) {
+      if (!policy.providers.includes(null)) throw invalid(`step ${s.stepId} requires a provider`, 'objective_plan_provider_unapproved');
+    } else if (typeof s.provider !== 'string' || !policy.providers.includes(s.provider) || !APPROVED_PROVIDERS.includes(s.provider) || !c.allowedProviders.includes(s.provider)) {
+      throw invalid(`step ${s.stepId} provider is not permitted`, 'objective_plan_provider_unapproved');
+    }
+    if (!policy.authorities.includes(s.authority) || !Object.hasOwn(AUTHORITY_RANK, s.authority) || AUTHORITY_RANK[s.authority] > AUTHORITY_RANK[MAX_AUTHORITY]) {
+      throw invalid(`step ${s.stepId} authority exceeds the approved ceiling`, 'objective_plan_authority_exceeded');
+    }
+    if (APPROVED_ACTION_CLASSES.length === 0 && c.allowedActionClasses.length) throw invalid('action classes are not approved', 'objective_plan_action_unapproved');
+
+    stringSet(s.dependsOn, `step ${s.stepId}.dependsOn`, { max: limits.maxSteps });
+    for (const d of s.dependsOn) {
+      if (d === s.stepId) throw invalid(`step ${s.stepId} depends on itself`, 'objective_plan_cycle');
+      if (!ids.has(d)) throw invalid(`step ${s.stepId} depends on unknown step ${d}`, 'objective_plan_unknown_dependency');
+    }
+    if (!Number.isSafeInteger(s.retryBudget) || s.retryBudget < 0 || s.retryBudget > limits.maxRetries) throw invalid(`step ${s.stepId} retryBudget exceeds the contract`, 'objective_plan_retry_exceeded');
+    retryTotal += s.retryBudget;
+
+    if (!isObject(s.budget)) throw invalid(`step ${s.stepId} budget must be an object`);
+    for (const [dim, value] of Object.entries(s.budget)) {
+      if (!Object.hasOwn(c.budget.caps, dim)) throw invalid(`step ${s.stepId} budgets unknown dimension ${dim}`, 'objective_plan_budget_exceeded');
+      totals[dim] = (totals[dim] || 0) + microUnits(value, `step ${s.stepId} budget.${dim}`);
+    }
+
+    const t = timestamp(s.deadlineAt, `step ${s.stepId}.deadlineAt`);
+    if (t > deadlineMs) throw invalid(`step ${s.stepId} deadline exceeds the objective deadline`, 'objective_plan_deadline_exceeded');
+    if (!replay && t <= at) throw invalid(`step ${s.stepId} deadline has passed`, 'objective_plan_deadline_exceeded');
+
+    for (const p of stringSet(s.coversPredicates, `step ${s.stepId}.coversPredicates`, { max: 64 })) {
+      if (!c.successPredicates.includes(p)) throw invalid(`step ${s.stepId} covers an unknown predicate`, 'objective_plan_predicate_unknown');
+    }
+    validateStepInput(s, c, { now: at, replay });
+  }
+
+  for (const [dim, total] of Object.entries(totals)) {
+    if (total > capMicro(c.budget.caps[dim])) throw invalid(`aggregate ${dim} budget exceeds the contract cap`, 'objective_plan_budget_exceeded');
+  }
+  if (retryTotal > limits.maxRetries) throw invalid('aggregate retry budget exceeds the contract', 'objective_plan_retry_exceeded');
+
+  for (const s of plan.steps) { // a dependent may not expire before what it waits on
+    for (const d of s.dependsOn) {
+      if (new Date(s.deadlineAt).getTime() < new Date(stepById.get(d).deadlineAt).getTime()) throw invalid(`step ${s.stepId} expires before dependency ${d}`, 'objective_plan_deadline_exceeded');
+    }
+  }
+  assertAcyclic(plan.steps);
+
+  exactKeys(plan.completion, ['verifierStepId', 'requiredPredicates'], [], 'completion');
+  const required = stringSet(plan.completion.requiredPredicates, 'completion.requiredPredicates', { min: 1, max: 64 });
+  if (canonical(required) !== canonical(c.successPredicates)) throw invalid('completion must require exactly the contract success predicates', 'objective_plan_predicate_uncovered');
+  const verifier = stepById.get(plan.completion.verifierStepId);
+  if (!verifier || verifier.kind !== 'verification') throw invalid('completion requires a verification step', 'objective_plan_predicate_uncovered');
+  for (const p of c.successPredicates) if (!verifier.coversPredicates.includes(p)) throw invalid('the verifier must cover every success predicate', 'objective_plan_predicate_uncovered');
+  const ancestors = ancestorsOf(verifier.stepId, stepById);
+  for (const id of ids) if (id !== verifier.stepId && !ancestors.has(id)) throw invalid(`step ${id} is not required by the completion verifier`, 'objective_plan_orphan_step');
+
+  const expected = planFingerprint(plan);
+  if (input.fingerprint !== undefined && input.fingerprint !== expected) throw invalid('plan fingerprint does not match its content', 'objective_plan_fingerprint_mismatch');
+  return Object.freeze({ ...deepFreeze(plan), fingerprint: expected });
+}
+
+function validateStepInput(step, contract, { now, replay }) {
+  const s = step;
+  if (!isObject(s.input)) throw invalid(`step ${s.stepId}.input must be an object`);
+  if (Buffer.byteLength(canonical(s.input), 'utf8') > MAX_STEP_INPUT_BYTES) throw invalid(`step ${s.stepId} input exceeds ${MAX_STEP_INPUT_BYTES} bytes`, 'objective_plan_too_large');
+  if (s.kind === 'verification') {
+    if (Object.keys(s.input).length) throw invalid('verification step input must be empty', 'objective_plan_unknown_field');
+    return;
+  }
+  exactKeys(s.input, [], ['evidenceRefs', 'capturedAt'], `step ${s.stepId}.input`);
+  if (Object.hasOwn(s.input, 'evidenceRefs')) {
+    boundedRefs(s.input.evidenceRefs);
+    if (!Object.hasOwn(s.input, 'capturedAt')) throw invalid('evidenceRefs require capturedAt provenance', 'objective_plan_context_stale');
+    timestamp(s.input.capturedAt, `step ${s.stepId}.input.capturedAt`);
+    if (!replay && !evidenceFresh(s.input.capturedAt, now, contract.evidenceFreshnessMs)) throw invalid('captured context is stale or from the future', 'objective_plan_context_stale');
+  } else if (Object.hasOwn(s.input, 'capturedAt')) {
+    throw invalid('capturedAt requires evidenceRefs');
+  }
+}
+
+function assertAcyclic(steps) {
+  const state = new Map();
+  const deps = new Map(steps.map(s => [s.stepId, s.dependsOn]));
+  const visit = (id) => {
+    if (state.get(id) === 2) return;
+    if (state.get(id) === 1) throw invalid('plan dependencies contain a cycle', 'objective_plan_cycle');
+    state.set(id, 1);
+    for (const d of deps.get(id) || []) visit(d);
+    state.set(id, 2);
+  };
+  for (const id of deps.keys()) visit(id);
+}
+function ancestorsOf(id, byId, seen = new Set()) {
+  for (const d of byId.get(id).dependsOn) if (!seen.has(d)) { seen.add(d); ancestorsOf(d, byId, seen); }
+  return seen;
+}
+function deepFreeze(v) {
+  if (v && typeof v === 'object' && !Object.isFrozen(v)) { Object.freeze(v); for (const k of Object.keys(v)) deepFreeze(v[k]); }
+  return v;
+}
+
+/* ------------------------------------------------- pure child derivation */
+
+function stepLogicalKey(objectiveId, revision, stepId) {
+  return `objective:${objectiveId}:plan:r${revision}:step:${stepId}`;
+}
+
+/**
+ * Pure derivation of P0-004 `accept` inputs, in dependency order. Dependency
+ * task ids do not exist yet, so edges are expressed as canonical, sorted
+ * `dependencyRefs` (logical keys); the later atomic persistence step resolves
+ * them to ids. Children are mission-less and carry no authority beyond the
+ * validated step. Same inputs always yield identical output.
+ */
+function deriveChildTaskInputs({ plan, contract, tenantId, objectiveId, rootTaskId }) {
+  const valid = validateObjectivePlan(plan, contract, { replay: true, tenantId, objectiveId });
+  const root = str(rootTaskId, 'rootTaskId');
+  return Object.freeze(valid.steps.map(s => deepFreeze({
+    tenantId: valid.tenantId,
+    objectiveId: valid.objectiveId,
+    missionId: null,
+    parentTaskId: root,
+    logicalKey: stepLogicalKey(valid.objectiveId, valid.revision, s.stepId),
+    specialist: s.specialist,
+    executionScope: { kind: 'objective_orchestration', role: 'step', missionOwnership: 'none', stepId: s.stepId, capability: s.capability },
+    immutableInput: {
+      objectiveId: valid.objectiveId, planFingerprint: valid.fingerprint, contractFingerprint: valid.contractFingerprint,
+      planRevision: valid.revision, stepId: s.stepId, kind: s.kind, capability: s.capability, authority: s.authority,
+      provider: s.provider, budget: JSON.parse(JSON.stringify(s.budget)), coversPredicates: [...s.coversPredicates],
+      input: JSON.parse(JSON.stringify(s.input)),
+    },
+    dependencyRefs: s.dependsOn.map(d => ({ kind: 'objective_step', stepId: d, logicalKey: stepLogicalKey(valid.objectiveId, valid.revision, d) })),
+    dependencyTaskIds: [],
+    deadlineAt: s.deadlineAt,
+    retryBudget: s.retryBudget,
+    acceptedEventDetail: { admission: 'objective_plan_step', planFingerprint: valid.fingerprint, stepId: s.stepId },
+  })));
+}
+
+module.exports = {
+  PLAN_SCHEMA_VERSION, SCOUT_TEMPLATE, MAX_PLAN_BYTES, MAX_STEP_INPUT_BYTES, MAX_EVIDENCE_REFS,
+  STEP_CAPABILITY_POLICY, ObjectivePlanError,
+  planningLimits, planningBudget, evidenceFresh,
+  buildScoutPlan, canonicalizePlan, planFingerprint, validateObjectivePlan,
+  deriveChildTaskInputs, stepLogicalKey,
+};

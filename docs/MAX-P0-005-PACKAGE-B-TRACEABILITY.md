@@ -1,0 +1,89 @@
+# MAX-P0-005 Package B — Traceability and Architectural Rulings
+
+Baseline: `314232a71c61179c1903289c041c35b9056fecf3` (Package A accepted and frozen).
+Branch: `max-p0-005-package-b-b1-01`.
+Status: **B1-01 only** (pure bounded plan). B1-02 and later assignments are not started and need approval.
+
+## 1. Scope of B1-01
+
+| In scope | Out of scope (explicitly not done) |
+|---|---|
+| `packages/max/objectiveOrchestration/ObjectivePlan.js` (pure) | SpecialistSelection, context assembler |
+| `packages/max/tests/objectivePlan.test.js` | Migration, persistence, delegation execution |
+| This document | Runtime integration, drivers, provider activation, Package C |
+
+`ObjectiveContract.js` and every other Package A file are unmodified (`git diff 314232a -- packages/max/objectiveOrchestration/ObjectiveContract.js` is empty).
+`ObjectivePlan.js` requires only `./ObjectiveContract` and `../specialistDelegation/Types`; it has no I/O, clock, timer, randomness, environment, `async` or database access (enforced by a source test and by running every entry point with `Date.now`/`Math.random` stubbed to throw).
+
+## 2. Acceptance-criterion → test mapping
+
+Tests live in `packages/max/tests/objectivePlan.test.js`; names carry the tag.
+
+| Criterion | Behaviour | Tests |
+|---|---|---|
+| **B3-01** strict versioned schema | Unknown fields refused at plan, step, completion, step-input level; missing fields/types; `schemaVersion`, template, revision, tenant, objective, contract-binding mismatches | `B3-01 … validates and carries the contract binding`; `B3-01 strict schema…`; `B3-01 missing required fields…` |
+| **B3-02** deterministic reviewed Scout template | observe → recommend → verify; identical inputs give identical plans; infeasible ceilings, missing specialist/provider, replan revision, stale/malformed context refused | `B3-02 the Scout template is deterministic…`; `B3-02 the template refuses…`; `B3-02 a plan built without context…` |
+| **B3-03** canonical fingerprints | Unordered collections (steps, `dependsOn`, `coversPredicates`, `requiredPredicates`) reorder-stable; ranked evidence order preserved and fingerprint-significant; every semantic field changes the fingerprint; embedded fingerprint verified | `B3-03 R6 fingerprints ignore only…`; `B3-03 R6 meaningful ordering…`; `B3-03 R6 the builder preserves ranked evidence order…`; `B3-03 any semantic change…` |
+| **B3-04** dependency validation / cycles; specialist, provider, authority restrictions | Unknown/self/duplicate/cyclic edges, orphan steps, verifier shape; closed capability policy, provider allow-lists (policy ∩ approved ∩ contract), authority ≤ `recommend`, action classes, Anthropic refusal, prototype tricks | `B3-04 dependency validation…`; `B3-04 steps the completion verifier…`; `B3-04 a dependent that expires…`; `B3-04 specialists, providers, authority and action classes…`; `B3-04 Anthropic can never appear…`; `B3-04 a hostile contract or plan…` |
+| **B3-05** aggregate budget/retry limits, step/child ceilings, size, completion coverage | Per-dimension aggregate across all steps, exact-boundary and 1-micro-unit overrun; template never exceeds any cap; retries per step and aggregate; ceilings from contract only; refusal/attempt/replan counters; plan and step-input byte bounds; every success predicate covered | `B3-05 R1 budgets are enforced…`; `B3-05 the template never allocates…`; `B3-05 retry budgets…`; `B3-05 step and child ceilings…`; `B3-05 R2 planning limits…`; `B3-05 serialized size…`; `B3-05 every required completion predicate…` |
+| **B3-06** deadlines, freshness, pure child derivation | Step ≤ objective deadline, passed deadline refused (new) / replayable (admitted), dependent ≥ dependency; freshness `0 ≤ age ≤ freshnessMs` with `0` never unlimited; derivation deterministic, dependency-ordered, tenant-bound, mission-less, validated, frozen, pure | `B3-06 step and objective deadlines…`; `B3-06 evidence freshness boundary…`; `B3-06 child derivation is pure…`; `B3-06 derived children are tenant-bound…`; `B3-06 derivation refuses…`; `B3-06 the same plan under a different contract…`; `B3-06 the module is pure…`; `B3-06 source has no I/O…` |
+
+### Mandatory-refinement coverage in B1-01
+
+| # | Refinement | B1-01 status |
+|---|---|---|
+| 1 | Aggregate per-dimension budget ceilings | **Done** — integer micro-unit aggregate per dimension (`B3-05 R1`) |
+| 2 | Objective-specific limits not widened; initial/refusal/replan distinct | **Done** — `planningLimits`, `planningBudget` (`B3-05 R2`). Per-objective refusal limit `min(8, maxReplans+1)` is a proposal awaiting confirmation |
+| 3 | Delegation guard resists removed/altered markers | **Deferred to PR-B2** (persistence/delegation; prohibited here) |
+| 4 | Canonical replay returns the original admitted plan | **Partly** — `validate…{ replay:true }` never re-judges clock/freshness and `deriveChildTaskInputs` is a pure function of the admitted plan. Storage and retrieval are PR-B2 |
+| 5 | Persistence entry points preserve trusted authorization | **Deferred to PR-B2**; this module accepts no authorizer, policy, context or resolution parameter that could grant authority |
+| 6 | Canonicalization reorders only unordered collections | **Done** (`B3-03 R6`) |
+| 7 | Migration preflight/verification of every invariant | **Deferred to PR-B2** |
+| 8 | Admitted plan event holds the full canonical plan | **Prepared** — plan is a self-contained canonical object ≤ 32 KiB with an embedded verified fingerprint; persistence is PR-B2 |
+| 9 | Preserve reliability suites, zero new failures | **Verified** for the unit lane (see §4); PG reliability lane unchanged and untouched |
+
+## 3. Design rulings recorded
+
+* **[APPROVED]** D1, D5, D7, D8, D9, D11 as proposed. **D14:** explicit PostgreSQL 18 validation is required before PR-B2 acceptance.
+* **[RULED]** D2 (append-only root plan event, one authoritative plan), D3 (non-terminal refusal events, no executable children from refused plans, no unbounded replanning), D4 (fixture-only provider eligibility, explicit policy), D6 (`0` is not unlimited freshness), D10 (allowlisted context is candidate input, never authority), D12, R1 (root→child cancel/escalation propagation belongs to Package C).
+* **B1-01 rulings made in code (for review):**
+  1. A plan is a fully self-contained, canonical, contract-bound object; it contains no mutable context reference.
+  2. Steps are an id-keyed set; their order is derived (topological, lexicographic tie-break), never trusted from input.
+  3. Every plan step becomes one child task (so `maxChildren` bounds `steps.length`), all mission-less.
+  4. The internal verifier (`max_objective:objective_verification`) uses no provider and `observe` authority; it is the single sink that must cover every success predicate and transitively depend on every other step.
+  5. Replans are unsupported: `revision` must be `1`; `planningBudget(…, 'replan')` refuses.
+  6. Child dependency edges are emitted as canonical `dependencyRefs` (logical keys). Task ids do not exist before acceptance; resolving refs to `dependencyTaskIds` is the atomic persistence step (PR-B2).
+  7. Budgets are summed as integer micro-units (1e-6); values that are not multiples of 1e-6 are refused, so float drift can never admit an overrun.
+  8. Provider text is scanned for Anthropic/Claude in structured fields only (template, specialist, capability, provider, kind). Free-text evidence references are data.
+
+## 4. Verification
+
+| Check | Result |
+|---|---|
+| Baseline unit lane at `314232a` (`node scripts/maxTestLanes.cjs unit`) | 2934 tests, 2933 pass, 0 fail, 0 skipped, 1 todo (pre-existing) |
+| `objectivePlan.test.js` | 31 tests, 31 pass |
+| Unit lane after change | 2965 tests (+31), 2964 pass, 0 fail, 0 skipped, 1 todo (same pre-existing todo); `objectiveContract.test.js` 8/8 |
+| Mutation probes (20 guard removals, e.g. aggregate budget, cycle check, freshness-zero, refusal widening, tenant binding, evidence reordering) | 18 killed; 1 equivalent (authority ceiling is subsumed by the closed capability policy, kept as defence in depth); 1 dead check removed; 1 initial survivor (evidence order in the builder) exposed a missing test that was added |
+
+## 5. Deferred findings register (D13) — preserved, not remediated here
+
+* Package A N7: concurrent DDL race during wake registration (stable-schema constraint; quiesce workers during relevant index changes).
+* Concurrent migration application race (serialize migration execution).
+* N8: retained mutation probes P4, P4b, P7, P9, P11, P12 — strengthen permanent coverage before consolidated P0-005 acceptance.
+* PostgreSQL 18 compatibility validation (D14 — required before PR-B2 acceptance).
+* Cancelled-root wake eligibility (the driver must reject ineligible roots).
+* Missing root-uniqueness index — fail-closed readiness before production activation.
+* The deterministic fixture provider never confers live-provider authority and never counts as verified real-world evidence.
+* Trusted policy boundary and test-only authorization isolation.
+* P0-004 mission-lease narrowing.
+* Root-to-child cancellation/escalation propagation (Package C).
+* Existing P0-003/P0-004 known limits and production prerequisites.
+
+## 6. Unresolved architectural issues for the next assignment
+
+1. **Refusal limit derivation** `min(8, maxReplans + 1)` is a proposal; confirm or replace.
+2. **`STEP_CAPABILITY_POLICY` overlaps B2's provider/specialist profile.** B2 SpecialistSelection should become the single source and this table should be derived from it, not duplicated.
+3. **PR-B2 guard** needs an indexed lookup of task-by-delegation-id; `specialist_delegations` has no `task_id` column.
+4. **PR-B2 migration/verification** must cover every new index and the narrow objective-child trigger (refinement 7).
+5. **PostgreSQL 18 validation** (D14) before PR-B2 acceptance.
+6. The verifier step (`max_objective`) is not a registry capability; how it is executed (Package C driver) is undecided and must not be satisfied by a model or provider call.

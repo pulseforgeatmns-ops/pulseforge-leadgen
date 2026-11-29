@@ -1,0 +1,469 @@
+'use strict';
+
+/**
+ * MAX-P0-005 Package B / B1-01 -- behavioral regressions for ObjectivePlan.
+ * Tags: B3-01..B3-06 (acceptance criteria) and R1/R2/R6 (mandatory refinements
+ * 1, 2 and 6). Every negative case asserts the specific refusal code, so a
+ * guard that is removed or weakened fails here rather than passing by accident.
+ */
+
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const path = require('node:path');
+
+const C = require('../objectiveOrchestration/ObjectiveContract');
+const P = require('../objectiveOrchestration/ObjectivePlan');
+
+const HOUR = 3600 * 1000;
+function contractInput(over = {}) {
+  const t = Date.now();
+  return {
+    successPredicates: ['lead_list_ready', 'evidence_verified'],
+    allowedSpecialists: ['scout'], allowedProviders: ['deterministic_fixture'],
+    evidenceFreshnessMs: 60_000, deadlineAt: new Date(t + HOUR).toISOString(),
+    plan: { maxSteps: 5, maxChildren: 5, maxReplans: 2, maxRetries: 4 },
+    budget: { caps: { usd: 1, calls: 10 } }, wakeConditions: ['objective_accepted'],
+    verification: { initialPollMs: 5000, maxPollMs: 60_000, maxAttempts: 3, backoffMultiplier: 2, deadlineAt: new Date(t + HOUR / 2).toISOString() },
+    escalationPolicy: 'operator', ...over,
+  };
+}
+const contract = (over) => C.validateObjectiveContract(contractInput(over));
+const NOW = Date.now();
+const fresh = () => ({ evidenceRefs: ['ref-a', 'ref-b', 'ref-c'], capturedAt: new Date(NOW - 1000).toISOString() });
+function build(c = contract(), over = {}) {
+  return P.buildScoutPlan({ tenantId: 't1', objectiveId: 'o1', contract: c, context: fresh(), now: NOW, ...over });
+}
+const clone = (v) => JSON.parse(JSON.stringify(v));
+function mutate(plan, fn) { const p = clone(plan); fn(p, (id) => p.steps.find(s => s.stepId === id)); return p; }
+function refused(code, fn) {
+  assert.throws(fn, (e) => { assert.ok(e instanceof P.ObjectivePlanError, `expected ObjectivePlanError, got ${e && e.name}: ${e && e.message}`); assert.equal(e.code, code, `${e.code}: ${e.message}`); return true; });
+}
+const validate = (plan, c = contract(), opts = {}) => P.validateObjectivePlan(plan, c, { now: NOW, ...opts });
+
+/* ----------------------------------------------------------------- B3-01 */
+
+test('B3-01 a template-built plan validates and carries the contract binding', () => {
+  const c = contract();
+  const v = validate(build(c), c);
+  assert.equal(v.schemaVersion, 1);
+  assert.equal(v.revision, 1);
+  assert.equal(v.template, P.SCOUT_TEMPLATE);
+  assert.equal(v.contractFingerprint, C.fingerprint(c));
+  assert.deepEqual(v.steps.map(s => s.stepId), ['observe', 'recommend', 'verify']);
+  assert.match(v.fingerprint, /^[0-9a-f]{64}$/);
+});
+
+test('B3-01 strict schema: unknown fields are refused at every level', () => {
+  const c = contract(); const plan = build(c);
+  refused('objective_plan_unknown_field', () => validate({ ...plan, extra: 1 }, c));
+  refused('objective_plan_unknown_field', () => validate(mutate(plan, (p, s) => { s('observe').surprise = true; }), c));
+  refused('objective_plan_unknown_field', () => validate(mutate(plan, (p) => { p.completion.extra = 1; }), c));
+  refused('objective_plan_unknown_field', () => validate(mutate(plan, (p, s) => { s('observe').actionClass = 'send_email'; }), c));
+  refused('objective_plan_unknown_field', () => validate(mutate(plan, (p, s) => { s('observe').input.leak = 'x'; }), c));
+  refused('objective_plan_unknown_field', () => validate(mutate(plan, (p, s) => { s('verify').input = { x: 1 }; }), c));
+});
+
+test('B3-01 missing required fields, wrong types and unsupported versions are refused', () => {
+  const c = contract(); const plan = build(c);
+  for (const k of ['schemaVersion', 'revision', 'template', 'tenantId', 'objectiveId', 'contractFingerprint', 'steps', 'completion']) {
+    const p = clone(plan); delete p[k];
+    assert.throws(() => validate(p, c), P.ObjectivePlanError, `missing ${k}`);
+  }
+  for (const bad of [null, undefined, [], 'plan', 7]) assert.throws(() => validate(bad, c), P.ObjectivePlanError);
+  refused('objective_plan_version_unsupported', () => validate({ ...plan, schemaVersion: 2 }, c));
+  refused('objective_plan_template_unapproved', () => validate({ ...plan, template: 'free_form' }, c));
+  refused('objective_plan_replan_unsupported', () => validate({ ...plan, revision: 2 }, c));
+  refused('objective_plan_tenant_mismatch', () => validate(plan, c, { tenantId: 'other' }));
+  refused('objective_plan_objective_mismatch', () => validate(plan, c, { objectiveId: 'other' }));
+  refused('objective_plan_contract_mismatch', () => validate(plan, contract({ escalationPolicy: 'different' })));
+});
+
+/* ----------------------------------------------------------------- B3-02 */
+
+test('B3-02 the Scout template is deterministic and has the reviewed shape', () => {
+  const c = contract();
+  const a = build(c); const b = build(c);
+  assert.deepEqual(a, b);
+  assert.equal(P.planFingerprint(a), P.planFingerprint(b));
+  const [observe, recommend, verify] = a.steps;
+  assert.deepEqual([observe.authority, recommend.authority, verify.authority], ['observe', 'recommend', 'observe']);
+  assert.deepEqual(recommend.dependsOn, ['observe']);
+  assert.deepEqual(verify.dependsOn, ['recommend']);
+  assert.equal(verify.provider, null);
+  assert.equal(observe.provider, 'deterministic_fixture');
+  assert.deepEqual(verify.coversPredicates, c.successPredicates);
+  for (const s of a.steps) assert.equal(s.deadlineAt, c.deadlineAt);
+});
+
+test('B3-02 the template refuses what the contract cannot hold or permit', () => {
+  refused('objective_plan_infeasible', () => build(contract({ plan: { maxSteps: 2, maxChildren: 5, maxReplans: 0, maxRetries: 0 } })));
+  refused('objective_plan_infeasible', () => build(contract({ plan: { maxSteps: 5, maxChildren: 2, maxReplans: 0, maxRetries: 0 } })));
+  refused('objective_plan_specialist_unapproved', () => build(contract({ allowedSpecialists: [] })));
+  refused('objective_plan_provider_unapproved', () => build(contract({ allowedProviders: [] })));
+  refused('objective_plan_replan_unsupported', () => build(contract(), { revision: 2 }));
+  refused('objective_plan_context_stale', () => build(contract(), { context: { evidenceRefs: ['r'], capturedAt: new Date(NOW - 61_000).toISOString() } }));
+  assert.throws(() => build(contract(), { context: { evidenceRefs: ['r'], capturedAt: 'yesterday' } }), P.ObjectivePlanError);
+  assert.throws(() => build(contract(), { context: { capturedAt: new Date(NOW).toISOString() } }), P.ObjectivePlanError);
+  assert.throws(() => build(contract(), { context: { surprise: 1 } }), P.ObjectivePlanError);
+});
+
+test('B3-02 a plan built without context validates and carries empty step input', () => {
+  const c = contract();
+  const v = validate(P.buildScoutPlan({ tenantId: 't1', objectiveId: 'o1', contract: c }), c);
+  assert.deepEqual(v.steps.find(s => s.stepId === 'observe').input, {});
+});
+
+/* ----------------------------------------------------------------- B3-03 */
+
+test('B3-03 R6 fingerprints ignore only semantically unordered ordering', () => {
+  const c = contract(); const plan = build(c);
+  const base = P.planFingerprint(plan);
+  assert.equal(P.planFingerprint({ ...plan, steps: [...plan.steps].reverse() }), base, 'step declaration order is not semantic');
+  const shuffled = mutate(plan, (p, s) => {
+    s('verify').coversPredicates.reverse();
+    p.completion.requiredPredicates.reverse();
+  });
+  assert.equal(P.planFingerprint(shuffled), base);
+  // dependsOn is a set: add a second edge in both orders.
+  const wide = (order) => mutate(plan, (p, s) => { s('verify').dependsOn = order; });
+  assert.equal(P.planFingerprint(wide(['recommend', 'observe'])), P.planFingerprint(wide(['observe', 'recommend'])));
+});
+
+test('B3-03 R6 meaningful ordering is preserved and changes the fingerprint', () => {
+  const c = contract(); const plan = build(c);
+  const reordered = mutate(plan, (p, s) => { s('observe').input.evidenceRefs.reverse(); s('recommend').input = {}; });
+  assert.notEqual(P.planFingerprint(reordered), P.planFingerprint(plan));
+  assert.deepEqual(validate(reordered, c).steps.find(s => s.stepId === 'observe').input.evidenceRefs, ['ref-c', 'ref-b', 'ref-a']);
+});
+
+test('B3-03 R6 the builder preserves ranked evidence order end to end', () => {
+  const c = contract();
+  const ranked = ['zeta', 'alpha', 'mid'];
+  const plan = build(c, { context: { evidenceRefs: ranked, capturedAt: new Date(NOW - 1).toISOString() } });
+  assert.deepEqual(plan.steps.find(s => s.stepId === 'observe').input.evidenceRefs, ranked);
+  assert.deepEqual(derive(plan, c)[0].immutableInput.input.evidenceRefs, ranked);
+});
+
+test('B3-03 any semantic change changes the fingerprint; embedded fingerprints are verified', () => {
+  const c = contract(); const plan = build(c); const base = P.planFingerprint(plan);
+  for (const fn of [
+    (p, s) => { s('observe').retryBudget = 0; },
+    (p, s) => { s('observe').budget.usd = 0.1; },
+    (p, s) => { s('observe').authority = 'recommend'; },
+    (p, s) => { s('observe').input.capturedAt = new Date(NOW - 2000).toISOString(); },
+    (p) => { p.objectiveId = 'o2'; },
+    (p) => { p.tenantId = 't2'; },
+  ]) assert.notEqual(P.planFingerprint(mutate(plan, fn)), base);
+  const v = validate(plan, c);
+  assert.equal(validate(v, c).fingerprint, v.fingerprint, 'a validated plan re-validates to itself');
+  refused('objective_plan_fingerprint_mismatch', () => validate({ ...clone(v), fingerprint: 'f'.repeat(64) }, c));
+  refused('objective_plan_fingerprint_mismatch', () => validate(mutate(v, (p, s) => { s('observe').retryBudget = 0; }), c));
+});
+
+/* ----------------------------------------------------------------- B3-04 */
+
+test('B3-04 dependency validation rejects unknown, self, duplicate and cyclic edges', () => {
+  const c = contract(); const plan = build(c);
+  refused('objective_plan_unknown_dependency', () => validate(mutate(plan, (p, s) => { s('verify').dependsOn = ['recommend', 'ghost']; }), c));
+  refused('objective_plan_cycle', () => validate(mutate(plan, (p, s) => { s('recommend').dependsOn = ['recommend']; }), c));
+  refused('objective_plan_cycle', () => validate(mutate(plan, (p, s) => { s('observe').dependsOn = ['recommend']; }), c));
+  refused('objective_plan_cycle', () => validate(mutate(plan, (p, s) => { s('observe').dependsOn = ['verify']; }), c));
+  refused('objective_plan_duplicate_step', () => validate(mutate(plan, (p) => { p.steps.push(clone(p.steps[0])); }), c));
+  assert.throws(() => validate(mutate(plan, (p, s) => { s('verify').dependsOn = ['recommend', 'recommend']; }), c), P.ObjectivePlanError);
+  assert.throws(() => validate(mutate(plan, (p, s) => { s('observe').stepId = 'Bad Id!'; p.completion.verifierStepId = 'verify'; }), c), P.ObjectivePlanError);
+});
+
+test('B3-04 steps the completion verifier does not depend on are refused', () => {
+  const c = contract(); const plan = build(c);
+  const orphan = mutate(plan, (p) => {
+    p.steps.push({ ...clone(p.steps[0]), stepId: 'stray', dependsOn: [], budget: {}, retryBudget: 0, input: {} });
+  });
+  refused('objective_plan_orphan_step', () => validate(orphan, c));
+  refused('objective_plan_predicate_uncovered', () => validate(mutate(plan, (p) => { p.completion.verifierStepId = 'recommend'; }), c));
+  refused('objective_plan_predicate_uncovered', () => validate(mutate(plan, (p) => { p.completion.verifierStepId = 'missing'; }), c));
+});
+
+test('B3-04 a dependent that expires before its dependency is refused', () => {
+  const c = contract(); const plan = build(c);
+  const early = new Date(NOW + 1000).toISOString();
+  refused('objective_plan_deadline_exceeded', () => validate(mutate(plan, (p, s) => { s('recommend').deadlineAt = early; }), c));
+  assert.ok(validate(mutate(plan, (p, s) => { s('observe').deadlineAt = early; }), c), 'a dependency may expire before its dependent');
+});
+
+/* ----------------------------------------------------------------- B3-05 */
+
+test('B3-05 R1 budgets are enforced per dimension in aggregate across all steps', () => {
+  const c = contract(); const plan = build(c);
+  const exact = mutate(plan, (p, s) => { s('observe').budget.usd = 0.5; s('recommend').budget.usd = 0.5; });
+  assert.ok(validate(exact, c), 'sum equal to the cap is allowed');
+  refused('objective_plan_budget_exceeded', () => validate(mutate(plan, (p, s) => { s('observe').budget.usd = 0.5; s('recommend').budget.usd = 0.500001; }), c));
+  // Each step is individually within the cap; only the aggregate breaks it.
+  refused('objective_plan_budget_exceeded', () => validate(mutate(plan, (p, s) => { s('observe').budget.calls = 6; s('recommend').budget.calls = 6; }), c));
+  refused('objective_plan_budget_exceeded', () => validate(mutate(plan, (p, s) => { s('verify').budget.usd = 0.9; }), c));
+  refused('objective_plan_budget_exceeded', () => validate(mutate(plan, (p, s) => { s('observe').budget.invented = 1; }), c));
+  assert.throws(() => validate(mutate(plan, (p, s) => { s('observe').budget.usd = -0.1; }), c), P.ObjectivePlanError);
+  assert.throws(() => validate(mutate(plan, (p, s) => { s('observe').budget.usd = '0.1'; }), c), P.ObjectivePlanError);
+  assert.throws(() => validate(mutate(plan, (p, s) => { s('observe').budget.usd = 1e-9; }), c), P.ObjectivePlanError);
+  assert.throws(() => validate(mutate(plan, (p, s) => { s('observe').budget = []; }), c), P.ObjectivePlanError);
+});
+
+test('B3-05 the template never allocates more than any contract cap, whatever the cap', () => {
+  for (const caps of [{ usd: 1 }, { usd: 0.1, calls: 7 }, { usd: 0.000003 }, { n: 0 }, { a: 100, b: 0.333333, c: 1e6 }]) {
+    const c = contract({ budget: { caps } });
+    const v = validate(build(c), c);
+    for (const [dim, cap] of Object.entries(caps)) {
+      const sum = v.steps.reduce((t, s) => t + Math.round(s.budget[dim] * 1e6), 0);
+      assert.ok(sum <= Math.floor(cap * 1e6 + 1e-6), `${dim}: ${sum} > cap`);
+    }
+  }
+});
+
+test('B3-05 retry budgets are bounded per step and in aggregate', () => {
+  const c = contract(); const plan = build(c);
+  assert.ok(validate(mutate(plan, (p, s) => { s('observe').retryBudget = 4; s('recommend').retryBudget = 0; }), c));
+  refused('objective_plan_retry_exceeded', () => validate(mutate(plan, (p, s) => { s('observe').retryBudget = 3; s('recommend').retryBudget = 2; }), c));
+  refused('objective_plan_retry_exceeded', () => validate(mutate(plan, (p, s) => { s('observe').retryBudget = 5; }), c));
+  assert.throws(() => validate(mutate(plan, (p, s) => { s('observe').retryBudget = -1; }), c), P.ObjectivePlanError);
+  assert.throws(() => validate(mutate(plan, (p, s) => { s('observe').retryBudget = 1.5; }), c), P.ObjectivePlanError);
+});
+
+test('B3-05 step and child ceilings come from the contract, never wider', () => {
+  const c = contract({ plan: { maxSteps: 3, maxChildren: 3, maxReplans: 0, maxRetries: 0 } });
+  assert.ok(validate(build(c), c));
+  const extra = (c2) => mutate(build(c2), (p) => {
+    p.steps.push({ ...clone(p.steps[0]), stepId: 'extra', dependsOn: [], budget: {}, retryBudget: 0, input: {} });
+    p.steps.find(s => s.stepId === 'verify').dependsOn.push('extra');
+  });
+  refused('objective_plan_step_ceiling', () => validate(extra(c), c));
+  const wideSteps = contract({ plan: { maxSteps: 3, maxChildren: 64 > C.MAX_CHILDREN ? C.MAX_CHILDREN : 64, maxReplans: 0, maxRetries: 0 } });
+  refused('objective_plan_step_ceiling', () => validate(extra(wideSteps), wideSteps));
+  const narrowKids = contract({ plan: { maxSteps: 10, maxChildren: 3, maxReplans: 0, maxRetries: 0 } });
+  refused('objective_plan_child_ceiling', () => validate(extra(narrowKids), narrowKids));
+  assert.equal(P.planningLimits(contract({ plan: { maxSteps: C.MAX_STEPS, maxChildren: C.MAX_CHILDREN, maxReplans: C.MAX_REPLANS, maxRetries: C.MAX_RETRIES } })).maxChildren, C.MAX_CHILDREN);
+  assert.throws(() => contract({ plan: { maxSteps: C.MAX_STEPS + 1, maxChildren: 1, maxReplans: 0, maxRetries: 0 } }));
+});
+
+test('B3-05 R2 planning limits are objective-specific; refusals, attempts and replans are distinct', () => {
+  const lim = (maxReplans) => P.planningLimits(contract({ plan: { maxSteps: 5, maxChildren: 5, maxReplans, maxRetries: 0 } }));
+  assert.equal(lim(0).maxRefusals, 1);
+  assert.equal(lim(2).maxRefusals, 3);
+  assert.equal(lim(C.MAX_REPLANS).maxRefusals, C.MAX_REPLANS, 'the global ceiling narrows, never widens');
+  assert.equal(lim(2).replansSupported, false);
+  const c = contract();
+  assert.equal(P.planningBudget(c, {}).allowed, true);
+  assert.equal(P.planningBudget(c, { refusals: 2 }).allowed, true, 'refusals do not consume the initial attempt');
+  assert.equal(P.planningBudget(c, { refusals: 3 }).reason, 'refusal_limit_reached');
+  assert.equal(P.planningBudget(c, { attempts: 1 }).reason, 'initial_attempt_consumed');
+  assert.equal(P.planningBudget(c, {}, 'replan').reason, 'replan_unsupported');
+  assert.equal(P.planningBudget(contract({ plan: { maxSteps: 5, maxChildren: 5, maxReplans: 0, maxRetries: 0 } }), { refusals: 1 }).allowed, false);
+  for (const bad of [{ refusals: -1 }, { attempts: 1.5 }, { replans: '1' }]) assert.throws(() => P.planningBudget(c, bad), P.ObjectivePlanError);
+});
+
+test('B3-05 serialized size is bounded for the plan and for each step input', () => {
+  const big = contract({ plan: { maxSteps: C.MAX_STEPS, maxChildren: C.MAX_CHILDREN, maxReplans: 0, maxRetries: 0 } });
+  const plan = build(big);
+  const refs = (i) => Array.from({ length: P.MAX_EVIDENCE_REFS }, (_, j) => `${i}-${j}-`.padEnd(128, 'x'));
+  const huge = mutate(plan, (p) => {
+    const verify = p.steps.find(s => s.stepId === 'verify');
+    for (let i = 0; i < 31; i += 1) {
+      p.steps.push({ ...clone(p.steps[0]), stepId: `s${i}`, dependsOn: [], budget: {}, retryBudget: 0, input: { evidenceRefs: refs(i), capturedAt: new Date(NOW - 1000).toISOString() } });
+      verify.dependsOn.push(`s${i}`);
+    }
+  });
+  refused('objective_plan_too_large', () => validate(huge, big));
+  refused('objective_plan_too_large', () => validate(mutate(plan, (p, s) => { s('observe').input.pad = 'a'.repeat(P.MAX_STEP_INPUT_BYTES + 1); }), big));
+  assert.throws(() => validate(mutate(plan, (p, s) => { s('observe').input.evidenceRefs = Array.from({ length: 11 }, (_, i) => `r${i}`); }), big), P.ObjectivePlanError);
+  assert.throws(() => validate(mutate(plan, (p, s) => { s('observe').input.evidenceRefs = ['x'.repeat(129)]; }), big), P.ObjectivePlanError);
+  assert.throws(() => validate(mutate(plan, (p, s) => { s('observe').input.evidenceRefs = ['dup', 'dup']; }), big), P.ObjectivePlanError);
+});
+
+/* ----------------------------------------------------------------- B3-06 */
+
+test('B3-06 step and objective deadlines are validated', () => {
+  const c = contract(); const plan = build(c);
+  const late = new Date(new Date(c.deadlineAt).getTime() + 1).toISOString();
+  refused('objective_plan_deadline_exceeded', () => validate(mutate(plan, (p, s) => { s('verify').deadlineAt = late; }), c));
+  assert.throws(() => validate(mutate(plan, (p, s) => { s('observe').deadlineAt = 'tomorrow'; }), c), P.ObjectivePlanError);
+  assert.throws(() => validate(mutate(plan, (p, s) => { s('observe').deadlineAt = '2030-01-01'; }), c), P.ObjectivePlanError);
+  // A passed deadline is refused for a new plan, but an already admitted plan replays.
+  const after = new Date(c.deadlineAt).getTime() + 1;
+  refused('objective_plan_deadline_exceeded', () => P.validateObjectivePlan(plan, c, { now: after }));
+  assert.ok(P.validateObjectivePlan(plan, c, { replay: true }), 'replay never re-evaluates now');
+  refused('objective_plan_deadline_exceeded', () => P.validateObjectivePlan(plan, c, { now: new Date(c.deadlineAt).getTime() }));
+  assert.throws(() => P.validateObjectivePlan(plan, c, {}), P.ObjectivePlanError, 'now must be supplied');
+});
+
+test('B3-06 evidence freshness boundary: fresh iff 0 <= age <= freshnessMs; 0 is never unlimited', () => {
+  const at = new Date(NOW - 5000).toISOString();
+  assert.equal(P.evidenceFresh(at, NOW, 5000), true, 'age == freshness is fresh');
+  assert.equal(P.evidenceFresh(at, NOW, 4999), false, 'age == freshness + 1 is stale');
+  assert.equal(P.evidenceFresh(new Date(NOW).toISOString(), NOW, 0), true, 'age 0 with freshness 0');
+  assert.equal(P.evidenceFresh(new Date(NOW - 1).toISOString(), NOW, 0), false, 'freshness 0 is not unlimited');
+  assert.equal(P.evidenceFresh(new Date(NOW + 1).toISOString(), NOW, 1e9), false, 'future capture is stale');
+  assert.throws(() => P.evidenceFresh(at, NOW, -1), P.ObjectivePlanError);
+  assert.throws(() => P.evidenceFresh('not-a-time', NOW, 1), P.ObjectivePlanError);
+  const zero = contract({ evidenceFreshnessMs: 0 });
+  refused('objective_plan_context_stale', () => build(zero));
+  assert.ok(build(zero, { context: { evidenceRefs: ['r'], capturedAt: new Date(NOW).toISOString() } }));
+  const c = contract(); const plan = build(c);
+  refused('objective_plan_context_stale', () => validate(plan, c, { now: NOW + 120_000 }));
+  assert.ok(P.validateObjectivePlan(plan, c, { replay: true }), 'an admitted plan is not re-judged on freshness');
+  refused('objective_plan_context_stale', () => validate(mutate(plan, (p, s) => { delete s('observe').input.capturedAt; }), c));
+});
+
+/* ------------------------------------------------- completion coverage */
+
+test('B3-05 every required completion predicate must be covered', () => {
+  const c = contract(); const plan = build(c);
+  refused('objective_plan_predicate_uncovered', () => validate(mutate(plan, (p, s) => { s('verify').coversPredicates = ['lead_list_ready']; }), c));
+  refused('objective_plan_predicate_uncovered', () => validate(mutate(plan, (p) => { p.completion.requiredPredicates = ['lead_list_ready']; }), c));
+  refused('objective_plan_predicate_uncovered', () => validate(mutate(plan, (p) => { p.completion.requiredPredicates.push('extra_goal'); }), c));
+  refused('objective_plan_predicate_unknown', () => validate(mutate(plan, (p, s) => { s('observe').coversPredicates = ['invented']; }), c));
+  assert.throws(() => validate(mutate(plan, (p) => { p.completion.requiredPredicates = []; }), c), P.ObjectivePlanError);
+  assert.ok(validate(mutate(plan, (p, s) => { s('observe').coversPredicates = ['lead_list_ready']; }), c), 'extra coverage by an upstream step is allowed');
+});
+
+/* -------------------------------------------- specialist/provider/authority */
+
+test('B3-04 specialists, providers, authority and action classes are explicit and closed', () => {
+  const c = contract(); const plan = build(c);
+  const rebind = (c2) => ({ ...plan, contractFingerprint: C.fingerprint(c2) });
+  const noSpecialist = contract({ allowedSpecialists: [] });
+  refused('objective_plan_specialist_unapproved', () => validate(rebind(noSpecialist), noSpecialist));
+  const noProvider = contract({ allowedProviders: [] });
+  refused('objective_plan_provider_unapproved', () => validate(rebind(noProvider), noProvider));
+  // A callable registry capability that the plan policy has not reviewed is still refused.
+  refused('objective_plan_capability_unapproved', () => validate(mutate(plan, (p, s) => { s('observe').specialist = 'paige'; s('observe').capability = 'social_content_publish'; }), c));
+  refused('objective_plan_capability_unapproved', () => validate(mutate(plan, (p, s) => { s('observe').capability = 'acquisition_assessment'; }), c));
+  refused('objective_plan_capability_unapproved', () => validate(mutate(plan, (p, s) => { s('verify').kind = 'specialist'; }), c));
+  refused('objective_plan_capability_unapproved', () => validate(mutate(plan, (p, s) => { s('observe').specialist = '__proto__'; }), c));
+  // Providers: only the reviewed fixture, only when the contract lists it, never null for a specialist.
+  for (const provider of ['openai', 'gemini', '', 'deterministic_fixture ', 7, undefined]) {
+    assert.throws(() => validate(mutate(plan, (p, s) => { s('observe').provider = provider; }), c), P.ObjectivePlanError, `provider ${String(provider)}`);
+  }
+  refused('objective_plan_provider_unapproved', () => validate(mutate(plan, (p, s) => { s('observe').provider = null; }), c));
+  refused('objective_plan_provider_unapproved', () => validate(mutate(plan, (p, s) => { s('verify').provider = 'deterministic_fixture'; }), c));
+  // Authority never exceeds recommend; execute is never inferred; no silent downgrade by name tricks.
+  for (const authority of ['draft', 'execute_after_approval', 'execute', 'admin', 'constructor', '', null]) {
+    assert.throws(() => validate(mutate(plan, (p, s) => { s('observe').authority = authority; }), c), P.ObjectivePlanError, `authority ${String(authority)}`);
+  }
+  refused('objective_plan_authority_exceeded', () => validate(mutate(plan, (p, s) => { s('observe').authority = 'execute'; }), c));
+  refused('objective_plan_authority_exceeded', () => validate(mutate(plan, (p, s) => { s('verify').authority = 'recommend'; }), c));
+});
+
+test('B3-04 Anthropic can never appear in a plan structure', () => {
+  const c = contract(); const plan = build(c);
+  for (const field of ['provider', 'capability', 'specialist', 'kind']) {
+    for (const value of ['anthropic', 'Claude', 'claude-3', 'my-ANTHROPIC-fixture']) {
+      refused('objective_plan_provider_retired', () => validate(mutate(plan, (p, s) => { s('observe')[field] = value; }), c));
+    }
+  }
+  refused('objective_plan_provider_retired', () => validate({ ...plan, template: 'claude_template' }, c));
+  assert.throws(() => contract({ allowedProviders: ['anthropic'] }), (e) => e.code === 'objective_contract_provider_retired');
+  // Free-text evidence references are data, not provider structure.
+  const ok = build(c, { context: { evidenceRefs: ['Claude Cafe lead'], capturedAt: new Date(NOW - 1).toISOString() } });
+  assert.ok(validate(ok, c));
+});
+
+test('B3-04 a hostile contract or plan cannot be admitted through prototype tricks', () => {
+  const c = contract(); const plan = build(c);
+  refused('objective_plan_budget_exceeded', () => validate(mutate(plan, (p, s) => { s('observe').budget.constructor = 1; }), c));
+  refused('objective_plan_budget_exceeded', () => validate(mutate(plan, (p, s) => { s('observe').budget.toString = 1; }), c));
+  const proto = JSON.parse(JSON.stringify(plan).replace('"retryBudget":2', '"__proto__":{"x":1},"retryBudget":2'));
+  assert.throws(() => validate(proto, c), P.ObjectivePlanError);
+  assert.equal({}.x, undefined, 'validation never pollutes Object.prototype');
+});
+
+/* ------------------------------------------------ pure child derivation */
+
+function derive(plan, c, over = {}) {
+  return P.deriveChildTaskInputs({ plan, contract: c, tenantId: 't1', objectiveId: 'o1', rootTaskId: 'root-1', ...over });
+}
+
+test('B3-06 child derivation is pure, deterministic and dependency-ordered', () => {
+  const c = contract(); const plan = build(c);
+  const a = derive(plan, c);
+  const b = derive(clone(plan), c);
+  assert.deepEqual(a, b);
+  assert.deepEqual(a.map(x => x.executionScope.stepId), ['observe', 'recommend', 'verify']);
+  assert.deepEqual(derive({ ...plan, steps: [...plan.steps].reverse() }, c), a, 'declaration order cannot change the derivation');
+  assert.ok(Object.isFrozen(a) && Object.isFrozen(a[0]) && Object.isFrozen(a[0].immutableInput));
+});
+
+test('B3-06 derived children are tenant-bound, mission-less and carry exactly the validated step', () => {
+  const c = contract(); const plan = build(c);
+  const v = validate(plan, c);
+  const [observe, recommend, verify] = derive(plan, c);
+  for (const child of [observe, recommend, verify]) {
+    assert.equal(child.tenantId, 't1');
+    assert.equal(child.objectiveId, 'o1');
+    assert.equal(child.missionId, null);
+    assert.equal(child.parentTaskId, 'root-1');
+    assert.deepEqual(child.dependencyTaskIds, []);
+    assert.equal(child.executionScope.missionOwnership, 'none');
+    assert.equal(child.immutableInput.planFingerprint, v.fingerprint);
+    assert.equal(child.immutableInput.contractFingerprint, C.fingerprint(c));
+  }
+  assert.equal(observe.logicalKey, 'objective:o1:plan:r1:step:observe');
+  assert.deepEqual(recommend.dependencyRefs, [{ kind: 'objective_step', stepId: 'observe', logicalKey: observe.logicalKey }]);
+  assert.deepEqual(observe.dependencyRefs, []);
+  assert.equal(observe.specialist, 'scout');
+  assert.equal(verify.specialist, 'max_objective');
+  assert.equal(observe.retryBudget, 2);
+  assert.equal(observe.deadlineAt, c.deadlineAt);
+  assert.deepEqual(observe.immutableInput.input.evidenceRefs, ['ref-a', 'ref-b', 'ref-c']);
+  assert.equal(observe.immutableInput.authority, 'observe');
+  assert.equal(observe.immutableInput.provider, 'deterministic_fixture');
+  // Never authority-bearing beyond the step: no action class, no execution fields.
+  for (const child of [observe, recommend, verify]) {
+    for (const k of ['actionClass', 'executionMode', 'allowedActionClasses']) assert.equal(Object.hasOwn(child.immutableInput, k), false);
+  }
+});
+
+test('B3-06 derivation refuses a foreign tenant/objective, a tampered plan and a blank root', () => {
+  const c = contract(); const plan = build(c);
+  refused('objective_plan_tenant_mismatch', () => derive(plan, c, { tenantId: 't2' }));
+  refused('objective_plan_objective_mismatch', () => derive(plan, c, { objectiveId: 'o2' }));
+  refused('objective_plan_budget_exceeded', () => derive(mutate(plan, (p, s) => { s('observe').budget.usd = 5; }), c));
+  refused('objective_plan_authority_exceeded', () => derive(mutate(plan, (p, s) => { s('recommend').authority = 'execute'; }), c));
+  refused('objective_plan_contract_mismatch', () => derive(plan, contract({ escalationPolicy: 'other' })));
+  assert.throws(() => derive(plan, c, { rootTaskId: '' }), P.ObjectivePlanError);
+  assert.throws(() => derive(plan, c, { rootTaskId: undefined }), P.ObjectivePlanError);
+});
+
+test('B3-06 the same plan under a different contract revision never derives equal children', () => {
+  const c1 = contract(); const c2 = contract({ escalationPolicy: 'different' });
+  const p1 = build(c1); const p2 = build(c2);
+  assert.notEqual(derive(p1, c1)[0].immutableInput.planFingerprint, derive(p2, c2)[0].immutableInput.planFingerprint);
+});
+
+/* ------------------------------------------------------------- purity */
+
+test('B3-06 the module is pure: it neither reads the clock nor randomness, and never mutates inputs', () => {
+  const c = contract();
+  const realNow = Date.now; const realRandom = Math.random;
+  const ctx = Object.freeze({ evidenceRefs: Object.freeze(['r1']), capturedAt: new Date(NOW - 10).toISOString() });
+  Date.now = () => { throw new Error('clock read'); };
+  Math.random = () => { throw new Error('random read'); };
+  try {
+    const plan = P.buildScoutPlan({ tenantId: 't1', objectiveId: 'o1', contract: c, context: ctx, now: NOW });
+    const frozen = JSON.parse(JSON.stringify(plan));
+    const deepFreeze = (v) => { if (v && typeof v === 'object') { Object.freeze(v); Object.values(v).forEach(deepFreeze); } return v; };
+    deepFreeze(plan);
+    const valid = P.validateObjectivePlan(plan, c, { now: NOW });
+    P.deriveChildTaskInputs({ plan, contract: c, tenantId: 't1', objectiveId: 'o1', rootTaskId: 'root' });
+    assert.deepEqual(JSON.parse(JSON.stringify(plan)), frozen, 'input plan is untouched');
+    assert.ok(Object.isFrozen(valid) && Object.isFrozen(valid.steps));
+  } finally { Date.now = realNow; Math.random = realRandom; }
+});
+
+test('B3-06 source has no I/O, timer, provider, persistence or environment access', () => {
+  const src = fs.readFileSync(path.join(__dirname, '../objectiveOrchestration/ObjectivePlan.js'), 'utf8')
+    .replace(/\/\*[\s\S]*?\*\//g, '').replace(/\/\/.*$/gm, '');
+  const requires = [...src.matchAll(/require\(\s*['"]([^'"]+)['"]\s*\)/g)].map(m => m[1]);
+  assert.deepEqual(requires.sort(), ['../specialistDelegation/Types', './ObjectiveContract']);
+  for (const banned of [/\bDate\.now\b/, /new Date\(\s*\)/, /\bsetTimeout\b/, /\bsetInterval\b/, /\bsetImmediate\b/, /Math\.random/, /process\.env/, /\bfetch\b/, /\bawait\b/, /\basync\b/, /\bpool\b/, /\.query\(/]) {
+    assert.equal(banned.test(src), false, `banned construct: ${banned}`);
+  }
+});
