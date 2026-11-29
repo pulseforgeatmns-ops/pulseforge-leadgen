@@ -86,4 +86,24 @@ Tests live in `packages/max/tests/objectivePlan.test.js`; names carry the tag.
 3. **PR-B2 guard** needs an indexed lookup of task-by-delegation-id; `specialist_delegations` has no `task_id` column.
 4. **PR-B2 migration/verification** must cover every new index and the narrow objective-child trigger (refinement 7).
 5. **PostgreSQL 18 validation** (D14) before PR-B2 acceptance.
-6. The verifier step (`max_objective`) is not a registry capability; how it is executed (Package C driver) is undecided and must not be satisfied by a model or provider call.
+6. The internal verifier (`max_objective_verifier`, scope role `verifier`) is a declaration only and not a registry capability; how it is executed (Package C progression, Package D independent evidence verification, Package E driver) is undecided and must not be satisfied by a model or provider call. No synthetic verification result may constitute independently verified real-world evidence.
+7. **Durable refusal identity/dedup** belongs to PR-B2; the refusal ceiling stays `min(8, maxReplans + 1)`.
+8. **B1-02 must consolidate** capability/provider eligibility into one authoritative policy (see item 2).
+9. The Postgres compatibility test `test/maxP005PackageBObjectivePlanPostgres.test.js` is not wired into a lane (package.json is out of R1 scope); wiring belongs to PR-B2.
+
+
+## 7. B1-01-R1 remediation (F1, F5, F6, F9)
+
+Starting commit `184604ba0f4060312f7bdfdf450e1d30ace5ce49`. Package A files and migrations are untouched. F2, F3, F4, F7 and F8 are intentionally not addressed here.
+
+**Standing v1 rulings.** The template is all-required (optional-branch semantics deferred). `maxChildren` keeps its meaning of "maximum active children"; until Package C implements progression/concurrency, Package B v1 conservatively caps *total* materialized children at that limit (`planningLimits().childCeilingSemantics = 'total_materialized_children_v1_temporary'`). The refusal ceiling is unchanged.
+
+| Finding | Change | Permanent tests |
+|---|---|---|
+| F1 verifier collides with Package A root predicate | Verifier child is `specialist='max_objective_verifier'`, `executionScope.role='verifier'`; other children use role `step`. `isRootShaped()` mirrors the Package A predicate; not in the capability registry, not approved by the contract, no provider/action authority. | `R1-F1` (3 unit tests); PG: `R1-F1 root, Scout children and verifier coexist`, `R1-F1 original representation still collides` |
+| F5 completion coverage by specialist step | Only `kind='verification'` steps may declare coverage (`objective_plan_verification_authority`); verifier must be a verification step (`objective_plan_verifier_invalid`). Distinct codes make each guard independently testable. | `R1-F5`, updated `B3-05` |
+| F6 template name not structure | `assertReviewedTemplateShape` enforces exactly observe -> recommend -> verify: capability, authority, provider, dependencies, coverage, zero verifier budget/retry, verifier binding (`objective_plan_template_mismatch`). | `R1-F6` (2 tests) |
+| F9 root/child logical-key collisions | Child key `objective-step:v1:<len>:<objectiveId>:r<rev>:<stepId>`: disjoint from `objective:<id>:root`, length-prefixed (injective). Package A root key unchanged. | `R1-F9` (2 unit tests), PG key-level test |
+| STEP_ID mutation gap | Dedicated code `objective_plan_step_id_invalid`; consistently renamed ids so only the identifier is invalid. | `R1-STEPID` |
+
+**Verification.** The permanent plan suite is 41 tests, all passing. The disposable-PostgreSQL test (real OBJECTIVES/P003/P004/P005 migrations) is 3/3. The mutation harness (the review's 87 mutants plus 21 new R1 mutants) killed 108/108 applicable mutants, including "verifier kind check removed" and "stepId regex loosened". One legacy mutant pattern no longer applies after refactor, and its equivalent is covered by a new mutant.

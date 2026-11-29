@@ -171,7 +171,7 @@ test('B3-04 dependency validation rejects unknown, self, duplicate and cyclic ed
   refused('objective_plan_cycle', () => validate(mutate(plan, (p, s) => { s('observe').dependsOn = ['verify']; }), c));
   refused('objective_plan_duplicate_step', () => validate(mutate(plan, (p) => { p.steps.push(clone(p.steps[0])); }), c));
   assert.throws(() => validate(mutate(plan, (p, s) => { s('verify').dependsOn = ['recommend', 'recommend']; }), c), P.ObjectivePlanError);
-  assert.throws(() => validate(mutate(plan, (p, s) => { s('observe').stepId = 'Bad Id!'; p.completion.verifierStepId = 'verify'; }), c), P.ObjectivePlanError);
+  // stepId grammar is pinned for the intended reason by the dedicated F-STEPID test below.
 });
 
 test('B3-04 steps the completion verifier does not depend on are refused', () => {
@@ -180,8 +180,8 @@ test('B3-04 steps the completion verifier does not depend on are refused', () =>
     p.steps.push({ ...clone(p.steps[0]), stepId: 'stray', dependsOn: [], budget: {}, retryBudget: 0, input: {} });
   });
   refused('objective_plan_orphan_step', () => validate(orphan, c));
-  refused('objective_plan_predicate_uncovered', () => validate(mutate(plan, (p) => { p.completion.verifierStepId = 'recommend'; }), c));
-  refused('objective_plan_predicate_uncovered', () => validate(mutate(plan, (p) => { p.completion.verifierStepId = 'missing'; }), c));
+  refused('objective_plan_verifier_invalid', () => validate(mutate(plan, (p) => { p.completion.verifierStepId = 'recommend'; }), c));
+  refused('objective_plan_verifier_invalid', () => validate(mutate(plan, (p) => { p.completion.verifierStepId = 'missing'; }), c));
 });
 
 test('B3-04 a dependent that expires before its dependency is refused', () => {
@@ -319,9 +319,10 @@ test('B3-05 every required completion predicate must be covered', () => {
   refused('objective_plan_predicate_uncovered', () => validate(mutate(plan, (p, s) => { s('verify').coversPredicates = ['lead_list_ready']; }), c));
   refused('objective_plan_predicate_uncovered', () => validate(mutate(plan, (p) => { p.completion.requiredPredicates = ['lead_list_ready']; }), c));
   refused('objective_plan_predicate_uncovered', () => validate(mutate(plan, (p) => { p.completion.requiredPredicates.push('extra_goal'); }), c));
-  refused('objective_plan_predicate_unknown', () => validate(mutate(plan, (p, s) => { s('observe').coversPredicates = ['invented']; }), c));
+  refused('objective_plan_predicate_unknown', () => validate(mutate(plan, (p, s) => { s('verify').coversPredicates = ['lead_list_ready', 'evidence_verified', 'invented']; }), c));
   assert.throws(() => validate(mutate(plan, (p) => { p.completion.requiredPredicates = []; }), c), P.ObjectivePlanError);
-  assert.ok(validate(mutate(plan, (p, s) => { s('observe').coversPredicates = ['lead_list_ready']; }), c), 'extra coverage by an upstream step is allowed');
+  // Coverage is verification authority: no upstream specialist step may claim any of it (F5).
+  refused('objective_plan_verification_authority', () => validate(mutate(plan, (p, s) => { s('observe').coversPredicates = ['lead_list_ready']; }), c));
 });
 
 /* -------------------------------------------- specialist/provider/authority */
@@ -405,11 +406,13 @@ test('B3-06 derived children are tenant-bound, mission-less and carry exactly th
     assert.equal(child.immutableInput.planFingerprint, v.fingerprint);
     assert.equal(child.immutableInput.contractFingerprint, C.fingerprint(c));
   }
-  assert.equal(observe.logicalKey, 'objective:o1:plan:r1:step:observe');
+  assert.equal(observe.logicalKey, 'objective-step:v1:2:o1:r1:observe');
   assert.deepEqual(recommend.dependencyRefs, [{ kind: 'objective_step', stepId: 'observe', logicalKey: observe.logicalKey }]);
   assert.deepEqual(observe.dependencyRefs, []);
   assert.equal(observe.specialist, 'scout');
-  assert.equal(verify.specialist, 'max_objective');
+  assert.equal(verify.specialist, P.INTERNAL_VERIFIER_SPECIALIST);
+  assert.equal(verify.executionScope.role, P.VERIFIER_SCOPE_ROLE);
+  assert.equal(observe.executionScope.role, P.STEP_SCOPE_ROLE);
   assert.equal(observe.retryBudget, 2);
   assert.equal(observe.deadlineAt, c.deadlineAt);
   assert.deepEqual(observe.immutableInput.input.evidenceRefs, ['ref-a', 'ref-b', 'ref-c']);
@@ -466,4 +469,141 @@ test('B3-06 source has no I/O, timer, provider, persistence or environment acces
   for (const banned of [/\bDate\.now\b/, /new Date\(\s*\)/, /\bsetTimeout\b/, /\bsetInterval\b/, /\bsetImmediate\b/, /Math\.random/, /process\.env/, /\bfetch\b/, /\bawait\b/, /\basync\b/, /\bpool\b/, /\.query\(/]) {
     assert.equal(banned.test(src), false, `banned construct: ${banned}`);
   }
+});
+
+/* ====================================================== B1-01-R1 (F1/F5/F6/F9) */
+
+const { createDefaultCapabilityRegistry } = require('../specialistDelegation/CapabilityRegistry');
+
+test('R1-F1 derived children are never root-shaped and the verifier has a distinct, non-routable identity', () => {
+  const c = contract(); const kids = derive(build(c), c);
+  for (const k of kids) assert.equal(P.isRootShaped(k), false, `${k.executionScope.stepId} must not be root-shaped`);
+  const verify = kids.find(k => k.executionScope.stepId === 'verify');
+  assert.equal(verify.specialist, P.INTERNAL_VERIFIER_SPECIALIST);
+  assert.equal(verify.executionScope.role, P.VERIFIER_SCOPE_ROLE);
+  assert.notEqual(verify.specialist, 'max_objective');
+  assert.notEqual(verify.executionScope.role, 'root');
+  assert.equal(kids.find(k => k.executionScope.stepId === 'observe').executionScope.role, P.STEP_SCOPE_ROLE);
+  // The root itself is still root-shaped (mirror is faithful both ways).
+  assert.equal(P.isRootShaped(C.rootTaskInput({ tenantId: 't1', objective: { id: 'o1' }, contract: c })), true);
+});
+
+test('R1-F1 isRootShaped mirrors the Package A predicate text (migration, ownership, ledger)', () => {
+  const root = path.join(__dirname, '..', '..', '..');
+  const mig = fs.readFileSync(path.join(root, 'migrations', '2026-11-27-max-p0-005-package-a-contract-roots.sql'), 'utf8');
+  assert.match(mig, /mission_id IS NULL/);
+  assert.match(mig, /specialist\s*=\s*'max_objective'/);
+  assert.match(mig, /execution_scope\s*->>\s*'role'\s*=\s*'root'/);
+  const ledger = fs.readFileSync(path.join(root, 'services', 'maxReliability', 'externalActionLedger.js'), 'utf8');
+  assert.match(ledger, /specialist === 'max_objective'\s*\|\|\s*owner\.rows\[0\]\.execution_scope\?\.role === 'root'/);
+  const own = fs.readFileSync(path.join(root, 'services', 'maxReliability', 'durableExecutionOwnership.js'), 'utf8');
+  assert.match(own, /max_objective/); assert.match(own, /'root'/);
+  const mk = (specialist, role, mission = null) => ({ missionId: mission, objectiveId: 'o', specialist, executionScope: { role } });
+  assert.equal(P.isRootShaped(mk('max_objective', 'x')), true);
+  assert.equal(P.isRootShaped(mk('scout', 'root')), true);
+  assert.equal(P.isRootShaped(mk('scout', 'step')), false);
+  assert.equal(P.isRootShaped(mk('max_objective', 'root', 'm1')), false);
+});
+
+test('R1-F1 the internal verifier is not routable and confers no authority', () => {
+  const V = P.INTERNAL_VERIFIER_SPECIALIST;
+  assert.ok(!createDefaultCapabilityRegistry().list().some(e => e.specialist === V), 'not in capability registry');
+  assert.ok(!C.APPROVED_SPECIALISTS.includes(V));
+  refused('objective_contract_specialist_unapproved', () => { throw (() => { try { contract({ allowedSpecialists: [V] }); } catch (e) { const x = new P.ObjectivePlanError(e.code, e.message); return x; } })(); }) ;
+  const c = contract(); const v = build(c).steps.find(s => s.stepId === 'verify');
+  assert.equal(v.provider, null); assert.equal(v.authority, 'observe');
+  assert.equal(v.actionClass == null, true);
+  // A plan can never carry a synthetic verification result.
+  for (const f of ['verified', 'result', 'outcome', 'evidence']) {
+    refused('objective_plan_unknown_field', () => validate(mutate(build(c), (p, s) => { s('verify')[f] = true; }), c));
+  }
+});
+
+test('R1-F5 a specialist step cannot become the verifier or cover predicates', () => {
+  const c = contract(); const plan = build(c);
+  refused('objective_plan_verification_authority', () => validate(mutate(plan, (p, s) => { s('recommend').coversPredicates = ['lead_list_ready', 'evidence_verified']; }), c));
+  refused('objective_plan_verifier_invalid', () => validate(mutate(plan, (p) => { p.completion.verifierStepId = 'recommend'; }), c));
+  refused('objective_plan_verifier_invalid', () => validate(mutate(plan, (p, s) => { s('recommend').coversPredicates = []; p.completion.verifierStepId = 'recommend'; s('verify').coversPredicates = []; }), c));
+  // Both at once: specialist verifies everything and is named verifier -> still refused.
+  refused('objective_plan_verification_authority', () => validate(mutate(plan, (p, s) => { s('recommend').coversPredicates = ['lead_list_ready', 'evidence_verified']; p.completion.verifierStepId = 'recommend'; }), c));
+});
+
+test('R1-F6 the reviewed template structure is enforced, not just its name', () => {
+  const c = contract(); const plan = build(c);
+  assert.deepEqual(plan.steps.map(s => [s.stepId, `${s.specialist}:${s.capability}`, s.authority, s.dependsOn]),
+    P.SCOUT_TEMPLATE_SHAPE.map(t => [t.stepId, t.policy, t.authority, t.dependsOn]));
+  const M = 'objective_plan_template_mismatch';
+  // verify-only plan (no observation or recommendation) must not pass as the template
+  refused(M, () => validate(mutate(plan, (p) => { p.steps = p.steps.filter(s => s.stepId === 'verify'); p.steps[0].dependsOn = []; }), c));
+  refused(M, () => validate(mutate(plan, (p, s) => { p.steps = p.steps.filter(x => x.stepId !== 'recommend'); s('verify').dependsOn = ['observe']; }), c));
+  // swapped authorities / capabilities on otherwise valid, reachable steps
+  refused(M, () => validate(mutate(plan, (p, s) => { s('observe').authority = 'recommend'; }), c));
+  refused(M, () => validate(mutate(plan, (p, s) => { s('recommend').authority = 'observe'; }), c));
+  // reachable but unreviewed dependency shapes
+  refused(M, () => validate(mutate(plan, (p, s) => { s('verify').dependsOn = ['recommend', 'observe']; }), c));
+  // a larger contract retry ceiling does not let the verifier take retries
+  const big = contract({ plan: { maxSteps: 5, maxChildren: 5, maxReplans: 2, maxRetries: 9 } });
+  refused(M, () => validate(mutate(build(big), (p, s) => { s('verify').retryBudget = 1; }), big));
+  // verifier completion binding
+  refused('objective_plan_verifier_invalid', () => validate(mutate(plan, (p) => { p.completion.verifierStepId = 'observe'; }), c));
+  refused('objective_plan_predicate_uncovered', () => validate(mutate(plan, (p, s) => { s('verify').coversPredicates = ['lead_list_ready']; }), c));
+});
+
+test('R1-F6 extra steps cannot masquerade as the template', () => {
+  const c = contract(); const plan = build(c);
+  // Reachable extra step in the chain (not an orphan) -> template mismatch.
+  const chained = mutate(plan, (p, s) => {
+    p.steps.push({ ...clone(s('observe')), stepId: 'extra', dependsOn: ['observe'], retryBudget: 0 });
+    s('verify').dependsOn = ['recommend', 'extra'];
+  });
+  refused('objective_plan_template_mismatch', () => validate(chained, c));
+  // Unreachable extras are refused as orphans before the template check.
+  for (const dep of [['verify'], ['observe']]) {
+    refused('objective_plan_orphan_step', () => validate(mutate(plan, (p, s) => { p.steps.push({ ...clone(s('observe')), stepId: 'extra', dependsOn: dep, retryBudget: 0 }); }), c));
+  }
+});
+
+test('R1-F9 child logical keys cannot collide with roots or each other, even for hostile objective ids', () => {
+  const ids = ['o1', 'O', 'O:plan:r1:step', 'a:b', 'root', ':root', 'x:root', 'objective:o1:root', '1:a', '3:abc', 'a:r1:observe', 'a'.repeat(256), 'é:ü', '10:aaaaaaaaaa'];
+  const seen = new Map();
+  for (const id of ids) {
+    const root = C.rootLogicalKey(id);
+    assert.ok(!seen.has(root), `root collision ${id}`); seen.set(root, `root:${id}`);
+    for (const rev of [1, 2, 10]) for (const sid of ['observe', 'recommend', 'verify', 'root', 'step']) {
+      const k = P.stepLogicalKey(id, rev, sid);
+      assert.ok(!seen.has(k), `${seen.get(k)} collides with child ${id}/${rev}/${sid}`);
+      seen.set(k, `child:${id}/${rev}/${sid}`);
+      assert.ok(!k.startsWith('objective:'), 'child namespace is disjoint from the root key format');
+    }
+  }
+  // Review R10: root key of objective 'O:plan:r1:step' vs child of 'O' step 'root'.
+  assert.notEqual(C.rootLogicalKey('O:plan:r1:step'), P.stepLogicalKey('O', 1, 'root'));
+});
+
+test('R1-F9 stepLogicalKey validates its inputs and derivation works for colon-bearing ids', () => {
+  refused('objective_plan_step_id_invalid', () => P.stepLogicalKey('o1', 1, 'Bad:Id'));
+  assert.throws(() => P.stepLogicalKey('', 1, 'observe'), P.ObjectivePlanError);
+  assert.throws(() => P.stepLogicalKey('o1', 0, 'observe'), P.ObjectivePlanError);
+  assert.throws(() => P.stepLogicalKey('o1', 1.5, 'observe'), P.ObjectivePlanError);
+  const c = contract(); const plan = build(c, { objectiveId: 'a:b:root' });
+  const kids = derive(plan, c, { objectiveId: 'a:b:root' });
+  assert.equal(new Set(kids.map(k => k.logicalKey)).size, 3);
+  assert.ok(kids.every(k => k.logicalKey !== C.rootLogicalKey('a:b:root')));
+});
+
+test('R1-STEPID a malformed step id is refused for the identifier reason, not a dependency error', () => {
+  const c = contract(); const plan = build(c);
+  for (const bad of ['Observe', 'a:b', 'x y', 'a'.repeat(40)]) {
+    const renamed = mutate(plan, (p, s) => {
+      s('observe').stepId = bad;
+      s('recommend').dependsOn = [bad];
+    });
+    refused('objective_plan_step_id_invalid', () => validate(renamed, c));
+  }
+  // A well-formed but unreviewed id passes identifier validation and fails the template.
+  refused('objective_plan_template_mismatch', () => validate(mutate(plan, (p, s) => { s('observe').stepId = 'obs'; s('recommend').dependsOn = ['obs']; }), c));
+});
+
+test('R1 maxChildren is documented as a temporary total-children cap', () => {
+  assert.equal(P.planningLimits(contract()).childCeilingSemantics, 'total_materialized_children_v1_temporary');
 });

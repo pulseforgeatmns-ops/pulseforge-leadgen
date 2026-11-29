@@ -10,6 +10,18 @@
  * allow-list and deadline here is an intersection with the contract.
  *
  * Package A (`ObjectiveContract.js`) is imported, never modified.
+ *
+ * Standing v1 rulings (see docs/MAX-P0-005-PACKAGE-B-TRACEABILITY.md):
+ *  - A plan is ALL-REQUIRED: every step is an ancestor of the one internal
+ *    verification step. Optional-branch semantics are deferred to Package C.
+ *  - `maxChildren` means "maximum ACTIVE children". Until Package C implements
+ *    progression and concurrency enforcement, v1 conservatively caps TOTAL
+ *    materialized children (== plan steps) at that same limit. Temporary.
+ *  - The internal verification step is a *declaration of what must be verified*.
+ *    It is not evidence, not a verification result and not a specialist. Only
+ *    Package D's independent read path can produce verification evidence, and a
+ *    synthetic/fixture result is never independently verified real-world
+ *    evidence.
  */
 
 const {
@@ -28,7 +40,19 @@ const MAX_EVIDENCE_REF_LENGTH = 128;
 const MAX_AUTHORITY = 'recommend'; // execute is never inferred; B never exceeds recommend
 const BUDGET_SCALE = 1_000_000; // budgets are summed as integer micro-units, never floats
 const STEP_ID = /^[a-z][a-z0-9_]{0,31}$/;
-const INTERNAL_SPECIALIST = 'max_objective';
+
+// Package A classifies a task as an objective ROOT when it is mission-less,
+// objective-bound and (specialist === 'max_objective' OR scope.role === 'root'):
+// migrations/2026-11-27-max-p0-005-package-a-contract-roots.sql (unique index),
+// durableExecutionOwnership.assertCanonicalObjectiveWake and
+// externalActionLedger.dispatch-marker fence. A derived child must therefore
+// never carry either root marker. The verifier has its OWN identity and role:
+// it is not a registry capability, not contract-allowable and not routable.
+const ROOT_SPECIALIST = 'max_objective';
+const ROOT_SCOPE_ROLE = 'root';
+const INTERNAL_VERIFIER_SPECIALIST = 'max_objective_verifier';
+const VERIFIER_SCOPE_ROLE = 'verifier';
+const STEP_SCOPE_ROLE = 'step';
 
 // Closed, reviewed capability policy. Anything not listed is refused.
 const STEP_CAPABILITY_POLICY = Object.freeze({
@@ -36,11 +60,37 @@ const STEP_CAPABILITY_POLICY = Object.freeze({
     specialist: 'scout', capability: 'acquisition_intelligence', kind: 'specialist',
     authorities: Object.freeze(['observe', 'recommend']), providers: Object.freeze(['deterministic_fixture']),
   }),
-  'max_objective:objective_verification': Object.freeze({
-    specialist: INTERNAL_SPECIALIST, capability: 'objective_verification', kind: 'verification',
+  [`${INTERNAL_VERIFIER_SPECIALIST}:objective_verification`]: Object.freeze({
+    specialist: INTERNAL_VERIFIER_SPECIALIST, capability: 'objective_verification', kind: 'verification',
     authorities: Object.freeze(['observe']), providers: Object.freeze([null]),
   }),
 });
+const SCOUT_POLICY_KEY = 'scout:acquisition_intelligence';
+const VERIFIER_POLICY_KEY = `${INTERNAL_VERIFIER_SPECIALIST}:objective_verification`;
+
+/**
+ * The reviewed shape of `scout_acquisition_intelligence_v1`: the ONLY plan
+ * structure admitted under that template name. Used by the builder and
+ * enforced by the validator, so the two can never drift apart.
+ */
+const SCOUT_TEMPLATE_SHAPE = Object.freeze([
+  Object.freeze({ stepId: 'observe', policy: SCOUT_POLICY_KEY, authority: 'observe', dependsOn: Object.freeze([]) }),
+  Object.freeze({ stepId: 'recommend', policy: SCOUT_POLICY_KEY, authority: 'recommend', dependsOn: Object.freeze(['observe']) }),
+  Object.freeze({ stepId: 'verify', policy: VERIFIER_POLICY_KEY, authority: 'observe', dependsOn: Object.freeze(['recommend']) }),
+]);
+const SCOUT_TEMPLATE_VERIFIER_STEP = 'verify';
+
+/**
+ * Mirror of the Package A root classification (SQL index predicate and the
+ * external-action ledger fence). Pure; used to prove a derived child can never
+ * be mistaken for, or collide with, an objective root.
+ */
+function isRootShaped(task) {
+  const scope = (task && task.executionScope) || {};
+  return !!task && (task.missionId === null || task.missionId === undefined)
+    && !!task.objectiveId
+    && (task.specialist === ROOT_SPECIALIST || scope.role === ROOT_SCOPE_ROLE);
+}
 
 class ObjectivePlanError extends Error {
   constructor(code, message, status = 400) {
@@ -107,7 +157,11 @@ function planningLimits(contract) {
     replansSupported: false,
     maxRefusals: Math.min(MAX_REPLANS, maxReplans + 1),
     maxSteps: Math.min(plan.maxSteps, MAX_STEPS),
+    // TEMPORARY (v1): the contract's maxChildren is "maximum ACTIVE children".
+    // Package C owns progression and concurrency; until then the plan
+    // conservatively caps TOTAL materialized children (== steps) at that limit.
     maxChildren: Math.min(plan.maxChildren, MAX_CHILDREN),
+    childCeilingSemantics: 'total_materialized_children_v1_temporary',
     maxRetries: Math.min(plan.maxRetries, MAX_RETRIES),
   });
 }
@@ -162,25 +216,27 @@ function buildScoutPlan({ tenantId, objectiveId, contract, context, now, revisio
   // Each specialist step gets a third of every cap (integer micro-units); the
   // internal verifier consumes none, so the aggregate can never exceed a cap.
   const share = () => Object.fromEntries(Object.entries(c.budget.caps).map(([d, cap]) => [d, Math.floor(capMicro(cap) / 3) / BUDGET_SCALE]));
-  const step = (stepId, cap, dependsOn, authority, extra) => ({
-    stepId, specialist: cap.specialist, capability: cap.capability, kind: cap.kind, authority,
-    provider: cap.providers[0], dependsOn, deadlineAt: c.deadlineAt, ...extra,
-  });
-  const scout = STEP_CAPABILITY_POLICY['scout:acquisition_intelligence'];
-  const verify = STEP_CAPABILITY_POLICY['max_objective:objective_verification'];
+  const step = (shape, extra) => {
+    const cap = STEP_CAPABILITY_POLICY[shape.policy];
+    return {
+      stepId: shape.stepId, specialist: cap.specialist, capability: cap.capability, kind: cap.kind, authority: shape.authority,
+      provider: cap.providers[0], dependsOn: [...shape.dependsOn], deadlineAt: c.deadlineAt, ...extra,
+    };
+  };
+  const [observeShape, recommendShape, verifyShape] = SCOUT_TEMPLATE_SHAPE;
   return canonicalizePlan({
     schemaVersion: PLAN_SCHEMA_VERSION, revision, template: SCOUT_TEMPLATE,
     tenantId: str(tenantId, 'tenantId'), objectiveId: str(String(objectiveId), 'objectiveId'),
     contractFingerprint: fingerprint(c),
     steps: [
-      step('observe', scout, [], 'observe', { budget: share(), retryBudget: retryEach, coversPredicates: [], input }),
-      step('recommend', scout, ['observe'], 'recommend', { budget: share(), retryBudget: retryEach, coversPredicates: [], input: {} }),
-      step('verify', verify, ['recommend'], 'observe', {
+      step(observeShape, { budget: share(), retryBudget: retryEach, coversPredicates: [], input }),
+      step(recommendShape, { budget: share(), retryBudget: retryEach, coversPredicates: [], input: {} }),
+      step(verifyShape, {
         budget: Object.fromEntries(Object.keys(c.budget.caps).map(d => [d, 0])), retryBudget: 0,
         coversPredicates: c.successPredicates, input: {},
       }),
     ],
-    completion: { verifierStepId: 'verify', requiredPredicates: c.successPredicates },
+    completion: { verifierStepId: SCOUT_TEMPLATE_VERIFIER_STEP, requiredPredicates: c.successPredicates },
   });
 }
 
@@ -283,7 +339,7 @@ function validateObjectivePlan(input, contract, { now, replay = false, tenantId,
   const ids = new Set();
   for (const s of plan.steps) {
     exactKeys(s, STEP_REQUIRED, [], 'step');
-    if (typeof s.stepId !== 'string' || !STEP_ID.test(s.stepId)) throw invalid('stepId must match ^[a-z][a-z0-9_]{0,31}$');
+    if (typeof s.stepId !== 'string' || !STEP_ID.test(s.stepId)) throw invalid('stepId must match ^[a-z][a-z0-9_]{0,31}$', 'objective_plan_step_id_invalid');
     ids.add(s.stepId);
   }
   const deadlineMs = new Date(c.deadlineAt).getTime();
@@ -298,7 +354,7 @@ function validateObjectivePlan(input, contract, { now, replay = false, tenantId,
       throw new ObjectivePlanError('objective_plan_provider_retired', 'Anthropic is retired and cannot appear in a plan');
     }
     if (!policy || policy.kind !== s.kind) throw invalid(`step ${s.stepId} capability is not reviewed`, 'objective_plan_capability_unapproved');
-    if (policy.specialist !== INTERNAL_SPECIALIST && (!APPROVED_SPECIALISTS.includes(s.specialist) || !c.allowedSpecialists.includes(s.specialist))) {
+    if (policy.specialist !== INTERNAL_VERIFIER_SPECIALIST && (!APPROVED_SPECIALISTS.includes(s.specialist) || !c.allowedSpecialists.includes(s.specialist))) {
       throw invalid(`step ${s.stepId} specialist is not permitted by the contract`, 'objective_plan_specialist_unapproved');
     }
     if (s.provider === null) {
@@ -329,7 +385,13 @@ function validateObjectivePlan(input, contract, { now, replay = false, tenantId,
     if (t > deadlineMs) throw invalid(`step ${s.stepId} deadline exceeds the objective deadline`, 'objective_plan_deadline_exceeded');
     if (!replay && t <= at) throw invalid(`step ${s.stepId} deadline has passed`, 'objective_plan_deadline_exceeded');
 
-    for (const p of stringSet(s.coversPredicates, `step ${s.stepId}.coversPredicates`, { max: 64 })) {
+    const covered = stringSet(s.coversPredicates, `step ${s.stepId}.coversPredicates`, { max: 64 });
+    // Only the internal verification declaration may claim predicate coverage.
+    // A specialist step can never assert that a success predicate is covered.
+    if (covered.length && s.kind !== 'verification') {
+      throw invalid(`step ${s.stepId} is not a verification step and cannot declare predicate coverage`, 'objective_plan_verification_authority');
+    }
+    for (const p of covered) {
       if (!c.successPredicates.includes(p)) throw invalid(`step ${s.stepId} covers an unknown predicate`, 'objective_plan_predicate_unknown');
     }
     validateStepInput(s, c, { now: at, replay });
@@ -351,10 +413,11 @@ function validateObjectivePlan(input, contract, { now, replay = false, tenantId,
   const required = stringSet(plan.completion.requiredPredicates, 'completion.requiredPredicates', { min: 1, max: 64 });
   if (canonical(required) !== canonical(c.successPredicates)) throw invalid('completion must require exactly the contract success predicates', 'objective_plan_predicate_uncovered');
   const verifier = stepById.get(plan.completion.verifierStepId);
-  if (!verifier || verifier.kind !== 'verification') throw invalid('completion requires a verification step', 'objective_plan_predicate_uncovered');
+  if (!verifier || verifier.kind !== 'verification') throw invalid('completion requires an internal verification step as its verifier', 'objective_plan_verifier_invalid');
   for (const p of c.successPredicates) if (!verifier.coversPredicates.includes(p)) throw invalid('the verifier must cover every success predicate', 'objective_plan_predicate_uncovered');
   const ancestors = ancestorsOf(verifier.stepId, stepById);
   for (const id of ids) if (id !== verifier.stepId && !ancestors.has(id)) throw invalid(`step ${id} is not required by the completion verifier`, 'objective_plan_orphan_step');
+  assertReviewedTemplateShape(plan, stepById, c);
 
   const expected = planFingerprint(plan);
   if (input.fingerprint !== undefined && input.fingerprint !== expected) throw invalid('plan fingerprint does not match its content', 'objective_plan_fingerprint_mismatch');
@@ -380,6 +443,34 @@ function validateStepInput(step, contract, { now, replay }) {
   }
 }
 
+/**
+ * `scout_acquisition_intelligence_v1` is a STRUCTURE, not a label. Whatever
+ * the envelope checks admit, a plan carrying this template name must be exactly
+ * observe -> recommend -> verify with the reviewed capability, authority,
+ * provider and dependency of each step, and an internal verifier that spends
+ * nothing. Verify-only plans, authority substitutions and extra steps are
+ * refused here. (v1 is all-required: there are no optional steps.)
+ */
+function assertReviewedTemplateShape(plan, stepById, contract) {
+  const mismatch = (why) => invalid(`plan does not match the reviewed ${SCOUT_TEMPLATE} structure: ${why}`, 'objective_plan_template_mismatch');
+  if (plan.steps.length !== SCOUT_TEMPLATE_SHAPE.length) throw mismatch(`expected exactly ${SCOUT_TEMPLATE_SHAPE.length} steps`);
+  for (const shape of SCOUT_TEMPLATE_SHAPE) {
+    const s = stepById.get(shape.stepId);
+    if (!s) throw mismatch(`missing step ${shape.stepId}`);
+    const policy = STEP_CAPABILITY_POLICY[shape.policy];
+    if (s.specialist !== policy.specialist || s.capability !== policy.capability || s.kind !== policy.kind) throw mismatch(`step ${shape.stepId} capability`);
+    if (s.authority !== shape.authority) throw mismatch(`step ${shape.stepId} authority must be ${shape.authority}`);
+    if (s.provider !== policy.providers[0]) throw mismatch(`step ${shape.stepId} provider`);
+    if (canonical(s.dependsOn) !== canonical(shape.dependsOn)) throw mismatch(`step ${shape.stepId} dependencies`);
+    const expectedCoverage = policy.kind === 'verification' ? contract.successPredicates : [];
+    if (canonical(s.coversPredicates) !== canonical(expectedCoverage)) throw mismatch(`step ${shape.stepId} predicate coverage`);
+    if (policy.kind === 'verification' && (s.retryBudget !== 0 || !Object.values(s.budget).every(v => v === 0))) {
+      throw mismatch('the internal verifier must not hold retry or spend budget');
+    }
+  }
+  if (plan.completion.verifierStepId !== SCOUT_TEMPLATE_VERIFIER_STEP) throw mismatch('completion verifier must be the verify step');
+}
+
 function assertAcyclic(steps) {
   const state = new Map();
   const deps = new Map(steps.map(s => [s.stepId, s.dependsOn]));
@@ -403,8 +494,20 @@ function deepFreeze(v) {
 
 /* ------------------------------------------------- pure child derivation */
 
+/**
+ * Child logical key. Package A's root key `objective:<id>:root` is frozen and
+ * the objective id grammar is unrestricted, so a child key must be (a) in a
+ * namespace no root key can occupy and (b) injective for hostile ids:
+ *   - prefix `objective-step:` differs from `objective:` at index 9, so a child
+ *     key can never equal any root key whatever the objective id contains;
+ *   - the objective id is LENGTH-PREFIXED, and the step id (`^[a-z]...$`) holds
+ *     no delimiter, so (objectiveId, revision, stepId) parses back uniquely.
+ */
 function stepLogicalKey(objectiveId, revision, stepId) {
-  return `objective:${objectiveId}:plan:r${revision}:step:${stepId}`;
+  if (typeof objectiveId !== 'string' || !objectiveId.length) throw invalid('objectiveId must be a non-empty string', 'objective_plan_invalid');
+  if (!Number.isSafeInteger(revision) || revision < 1) throw invalid('revision must be a positive integer', 'objective_plan_invalid');
+  if (typeof stepId !== 'string' || !STEP_ID.test(stepId)) throw invalid('stepId must match ^[a-z][a-z0-9_]{0,31}$', 'objective_plan_step_id_invalid');
+  return `objective-step:v1:${objectiveId.length}:${objectiveId}:r${revision}:${stepId}`;
 }
 
 /**
@@ -417,14 +520,17 @@ function stepLogicalKey(objectiveId, revision, stepId) {
 function deriveChildTaskInputs({ plan, contract, tenantId, objectiveId, rootTaskId }) {
   const valid = validateObjectivePlan(plan, contract, { replay: true, tenantId, objectiveId });
   const root = str(rootTaskId, 'rootTaskId');
-  return Object.freeze(valid.steps.map(s => deepFreeze({
+  const children = valid.steps.map(s => ({
     tenantId: valid.tenantId,
     objectiveId: valid.objectiveId,
     missionId: null,
     parentTaskId: root,
     logicalKey: stepLogicalKey(valid.objectiveId, valid.revision, s.stepId),
     specialist: s.specialist,
-    executionScope: { kind: 'objective_orchestration', role: 'step', missionOwnership: 'none', stepId: s.stepId, capability: s.capability },
+    executionScope: {
+      kind: 'objective_orchestration', role: s.kind === 'verification' ? VERIFIER_SCOPE_ROLE : STEP_SCOPE_ROLE,
+      missionOwnership: 'none', stepId: s.stepId, capability: s.capability,
+    },
     immutableInput: {
       objectiveId: valid.objectiveId, planFingerprint: valid.fingerprint, contractFingerprint: valid.contractFingerprint,
       planRevision: valid.revision, stepId: s.stepId, kind: s.kind, capability: s.capability, authority: s.authority,
@@ -436,12 +542,16 @@ function deriveChildTaskInputs({ plan, contract, tenantId, objectiveId, rootTask
     deadlineAt: s.deadlineAt,
     retryBudget: s.retryBudget,
     acceptedEventDetail: { admission: 'objective_plan_step', planFingerprint: valid.fingerprint, stepId: s.stepId },
-  })));
+  }));
+  // Invariant (pinned by tests, not re-checked at runtime): no child is ever
+  // root-shaped, because no policy entry uses the root specialist or role.
+  return Object.freeze(children.map(deepFreeze));
 }
 
 module.exports = {
   PLAN_SCHEMA_VERSION, SCOUT_TEMPLATE, MAX_PLAN_BYTES, MAX_STEP_INPUT_BYTES, MAX_EVIDENCE_REFS,
-  STEP_CAPABILITY_POLICY, ObjectivePlanError,
+  STEP_CAPABILITY_POLICY, SCOUT_TEMPLATE_SHAPE, ObjectivePlanError,
+  INTERNAL_VERIFIER_SPECIALIST, VERIFIER_SCOPE_ROLE, STEP_SCOPE_ROLE, isRootShaped,
   planningLimits, planningBudget, evidenceFresh,
   buildScoutPlan, canonicalizePlan, planFingerprint, validateObjectivePlan,
   deriveChildTaskInputs, stepLogicalKey,
