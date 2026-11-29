@@ -285,7 +285,7 @@ function buildScoutPlan({ tenantId, objectiveId, contract, context, now, revisio
     completion: { verifierStepId: SCOUT_TEMPLATE_VERIFIER_STEP, requiredPredicates: c.successPredicates },
   });
   // The builder never returns something the validator would refuse.
-  return validateObjectivePlan(built, c, { now });
+  return validateObjectivePlan(built, c, { now, tenantId, objectiveId });
 }
 
 function boundedRefs(refs) {
@@ -372,7 +372,27 @@ function planFingerprint(plan) {
  */
 function validateObjectivePlan(input, contract, options = {}) {
   assertOptions(options, ['now', 'tenantId', 'objectiveId'], 'validateObjectivePlan');
-  return checkPlan(input, contract, { admission: true, ...options });
+  requireBindings(options); // D5: omitted tenant/objective binding fails closed at admission
+  return markProvenance(checkPlan(input, contract, { admission: true, ...options }), ADMISSION_VALIDATED);
+}
+
+/**
+ * D6: provenance of a plan or child list. Held in a module-private WeakMap keyed by object identity, so it
+ * adds no field to the plan or to any persisted child representation, cannot be set by a caller, and is
+ * lost by any copy (a copy is unmarked and therefore never mistaken for an admission result).
+ */
+const ADMISSION_VALIDATED = 'admission_validated';
+const RECONSTRUCTED = 'reconstructed';
+const PROVENANCE = new WeakMap();
+function markProvenance(artifact, kind) { PROVENANCE.set(artifact, kind); return artifact; }
+/** 'admission_validated' | 'reconstructed' | null (unmarked: a copy, a literal, or anything not produced here). */
+function planProvenance(artifact) { return artifact !== null && typeof artifact === 'object' ? (PROVENANCE.get(artifact) || null) : null; }
+/** Admission consumers call this: only a result of a fresh, clock-checked admission validation passes. */
+function assertAdmissionValidated(artifact) {
+  if (planProvenance(artifact) !== ADMISSION_VALIDATED) {
+    throw new ObjectivePlanError('objective_plan_not_admission_validated', 'artifact is not the result of a fresh admission validation (reconstructed or unmarked artifacts imply no eligibility, authorization, freshness or persisted acceptance)');
+  }
+  return artifact;
 }
 
 /**
@@ -386,7 +406,7 @@ function validateObjectivePlan(input, contract, options = {}) {
 function reconstructObjectivePlan(input, contract, options = {}) {
   assertOptions(options, ['tenantId', 'objectiveId'], 'reconstructObjectivePlan');
   requireBindings(options);
-  return checkPlan(input, contract, { admission: false, ...options });
+  return markProvenance(checkPlan(input, contract, { admission: false, ...options }), RECONSTRUCTED);
 }
 
 function assertOptions(options, allowed, fn) {
@@ -409,8 +429,9 @@ function checkPlan(input, contract, { admission, now, tenantId, objectiveId }) {
   if (plan.revision !== 1) throw invalid('replans are unsupported in Package B (revision 1 only)', 'objective_plan_replan_unsupported');
   if (plan.template !== SCOUT_TEMPLATE) throw invalid('plan template is not reviewed', 'objective_plan_template_unapproved');
   str(plan.tenantId, 'tenantId'); str(plan.objectiveId, 'objectiveId');
-  if (tenantId !== undefined && plan.tenantId !== idText(tenantId, 'tenantId')) throw invalid('plan tenant does not match', 'objective_plan_tenant_mismatch');
-  if (objectiveId !== undefined && plan.objectiveId !== idText(objectiveId, 'objectiveId')) throw invalid('plan objective does not match', 'objective_plan_objective_mismatch');
+  // D5: both bindings are mandatory on every path into checkPlan; an omitted binding is never "unchecked".
+  if (plan.tenantId !== idText(tenantId, 'tenantId')) throw invalid('plan tenant does not match', 'objective_plan_tenant_mismatch');
+  if (plan.objectiveId !== idText(objectiveId, 'objectiveId')) throw invalid('plan objective does not match', 'objective_plan_objective_mismatch');
   if (plan.contractFingerprint !== fingerprint(c)) throw invalid('plan is not bound to this contract', 'objective_plan_contract_mismatch');
   if (Buffer.byteLength(canonical(plan), 'utf8') > MAX_PLAN_BYTES) throw invalid(`plan exceeds ${MAX_PLAN_BYTES} bytes`, 'objective_plan_too_large');
 
@@ -619,7 +640,7 @@ function bindingsOf(args, allowed) {
  */
 function deriveChildTaskInputs(args = {}) {
   const { plan, contract, tenantId, objectiveId, root } = bindingsOf(args, ['plan', 'contract', 'tenantId', 'objectiveId', 'rootTaskId', 'now']);
-  return childrenOf(validateObjectivePlan(plan, contract, { now: args.now, tenantId, objectiveId }), root);
+  return markProvenance(childrenOf(validateObjectivePlan(plan, contract, { now: args.now, tenantId, objectiveId }), root), ADMISSION_VALIDATED);
 }
 
 /**
@@ -629,7 +650,7 @@ function deriveChildTaskInputs(args = {}) {
  */
 function reconstructChildTaskInputs(args = {}) {
   const { plan, contract, tenantId, objectiveId, root } = bindingsOf(args, ['plan', 'contract', 'tenantId', 'objectiveId', 'rootTaskId']);
-  return childrenOf(reconstructObjectivePlan(plan, contract, { tenantId, objectiveId }), root);
+  return markProvenance(childrenOf(reconstructObjectivePlan(plan, contract, { tenantId, objectiveId }), root), RECONSTRUCTED);
 }
 
 function childrenOf(valid, root) {
@@ -668,4 +689,5 @@ module.exports = {
   planningLimits, planningBudget, evidenceFresh,
   buildScoutPlan, canonicalizePlan, planFingerprint, validateObjectivePlan, reconstructObjectivePlan,
   deriveChildTaskInputs, reconstructChildTaskInputs, stepLogicalKey,
+  planProvenance, assertAdmissionValidated, ADMISSION_VALIDATED, RECONSTRUCTED,
 };

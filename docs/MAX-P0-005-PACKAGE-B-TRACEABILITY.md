@@ -367,3 +367,44 @@ Four read-only functions, injected: `root`, `objective`, `evidence`, `evidenceBy
 
 ### 14.5 Unresolved integration obligations (PR-B2, unchanged)
 D13 register (§5) and §9 requirements are preserved: authoritative tenant-policy sourcing (never from the caller), zero meter/provider/network calls during admission, real root/contract re-read, real tenant isolation tests, DB clock once per assembly, SELECT-only wrapper, durable intervention event with 0 persisted children/delegations.
+
+## 15. PR-B1-R1 — trusted composition boundary remediation (D1, D4, D5, D6)
+
+Starting SHA `b262c1c6c61a5262acd86bedaeaa04edb74e5a0c` (independent review: REQUEST CHANGES). Scope: D1, D4, D5, D6 only. Package A, persistence, migrations, runtime execution, providers and permissions are untouched. Fingerprints remain **unkeyed integrity digests**; no signing infrastructure, authorization service or competing policy registry was introduced. The shared `ELIGIBILITY_POLICY` / `evaluateCandidate` is the only evaluator.
+
+### 15.1 Finding → boundary → permanent regression → historical failure → current result
+
+| Finding | Implementation boundary | Permanent regression (`packages/max/tests/p005PackageBR1.test.js`) | Historical failure at b262c1c | Current |
+|---|---|---|---|---|
+| **D1** forged selection accepted (recomputable fingerprint ≠ authorization) | `assertSelectionBinding` now requires an explicit `tenantPolicy` (`null` = none), compares it with the recorded one, then **re-derives** the result from the recorded request under the authoritative tenant/objective/validated contract/tenant policy through the shared evaluator; any difference → `specialist_selection_result_forged`. `decideAmongEligible` is no longer exported (internal only); `resolveSingleEligible` mints nothing. | `R1-D1-GENUINE`, `-P1`, `-P2`, `-TENANT-POLICY`, `-EXPORT`, `-ROUNDTRIP` | forged `selected` with valid fingerprint accepted; export present; tenant policy ignored | pass |
+| **D4** context snapshot unbound / integrity unchecked / verdict trusted | `assertAdmissible(result, expected)` and `stepPlanContext(result, stepId, expected)` require `{tenantId, objectiveId, rootTaskId, contract}` (`context_binding_required`), verify canonical integrity (`context_integrity_mismatch`), reject tenant/objective/root/contract mismatch (`context_*_mismatch`), validate structure (`context_result_invalid`) and **re-derive** every step verdict and the result verdict from the snapshot's own facts (`context_verdict_mismatch`): a step is sufficient only with no reasons, a complete candidate and cited refs that are observed, fresh sources carried by the snapshot, in the required quantity. New export `verifyContextResult`. | `R1-D4-GENUINE`, `-BINDING`, `-P3`, `-P4`, `-INTEGRITY`, `-FOREIGN`, `-STEP`, `-STALE-CITE` | any snapshot, any tenant/root/contract, any forged `sufficient` accepted | pass |
+| **D5** omitted plan bindings skipped | `validateObjectivePlan` requires `tenantId` and `objectiveId` (`objective_plan_binding_required`); `checkPlan` compares unconditionally; `buildScoutPlan` passes its bindings; child derivation already required all three and still does; reconstruction API unchanged (still binding-mandatory, clock-free). | `R1-D5-F4` (original F4 + D5 reproduction), `-TENANT-SWAP`, `-CHILDREN`, `-RECONSTRUCT` | `validateObjectivePlan(plan, c, {now})` admitted any tenant's plan | pass |
+| **D6** reconstruction indistinguishable from admission | Module-private `WeakMap` provenance (`admission_validated` / `reconstructed`) over the returned plan and child list; `planProvenance()` and `assertAdmissionValidated()` exported. No field is added to any plan or child, so persisted representations and fingerprints are byte-identical; copies/literals are unmarked and refused by `assertAdmissionValidated`. | `R1-D6-P19`, `-UNMARKED`, `-REPRESENTATION` | reconstructed output indistinguishable | pass |
+
+Of the 21 new tests, 13 fail at b262c1c (the 8 others are guards that already held: genuine-path acceptance, child-derivation bindings, reconstruction bindings, representation equality, and the follow-up tests written after mutation probing).
+
+### 15.2 Mutation probes (41 mutants over the four corrected boundaries)
+
+32 killed, 9 survived; every survivor was analysed and is equivalent or defence-in-depth, none is a missing assertion: D1-05 (dropping `actionClasses` from re-derivation: the closed policy permits only `[]`, and any non-empty forged value is still caught by the record comparison), D1-07/D1-08 (the two record comparisons — fingerprint and canonical form — are redundant twins), D1-10 (swallowing a re-derivation exception: unreachable, the selector cannot throw after contract verification), D1-11 (the mutant is a no-op), D4-07 (contract-binding presence check is shadowed by contract validation), D5-01/D5-02/D5-08 (validate/reconstruct `requireBindings` and the `checkPlan` comparison are two layers of one rule; removing both, D5-03, is killed). First-pass survivors that were real gaps (per-step forged sufficiency, citing a source the snapshot records as stale, genuine round-trip of `specialist`) were closed with `R1-D4-STEP`, `R1-D4-STALE-CITE` and `R1-D1-ROUNDTRIP`.
+
+### 15.3 Consumer contract changes
+
+`assertSelectionBinding(result, { tenantId, objectiveId, contract, tenantPolicy })`; `assertAdmissible(result, { tenantId, objectiveId, rootTaskId, contract })`; `stepPlanContext(result, stepId, { tenantId, objectiveId, rootTaskId, contract })`; `validateObjectivePlan(plan, contract, { now, tenantId, objectiveId })`. Existing tests were updated for these signatures only; no expectation was weakened. §13 text naming `decideAmongEligible` as an exported helper is superseded by this section.
+
+### 15.4 Limitations and obligations that remain
+
+- Re-derivation proves a selection is what the **shared evaluator** yields for its recorded request; it does not prove the request was the one the orchestrator intended, nor that the tenant policy the consumer supplies is authoritative — sourcing tenant policy from the database is PR-B2.
+- A context snapshot that is internally consistent, correctly bound and carries a recomputed fingerprint is indistinguishable from a genuine one in a pure module; **trusted provenance requires PR-B2's authoritative persisted retrieval**. R1 guarantees only that binding, integrity, structure and verdict derivation hold.
+- A selection that explicitly requested `provider: null` re-derives as an absent-provider request; since all consumable results are `selected`, this does not affect consumption.
+- Provenance marks are in-process object identity: they do not survive serialization or copying (by design: they fail closed). Persisted acceptance verification remains PR-B2.
+- **D9 (pre-existing Package A defect, not remediated here):** `ObjectiveContract.js` `providerPolicy` getter/TOCTOU (lines ~93, 98, 158). Package A is frozen in this assignment; D9 **must be remediated before consolidated MAX-P0-005 acceptance**.
+- Out of scope and untouched: D2, D3, D7, D8 (R2 and later). PR-B2 obligations in §9/§14 are unchanged.
+
+### 15.5 Validation (R1)
+
+| Check | Result |
+|---|---|
+| Four targeted suites (objectiveContext / specialistSelection / objectivePlan / objectiveContract) | 67 / 103 / 66 / 8 = 244, all pass (unchanged counts; only call signatures updated) |
+| New `p005PackageBR1.test.js` | 21 / 21 pass on the corrected code; 13 fail at b262c1c |
+| Full unit lane `npm run test:max:unit` | 3191 tests / 3190 pass / 0 fail / 1 todo (starting SHA: 3170 / 3169 / 0 / 1) |
+| PostgreSQL compatibility (PG 16.15; PG 18 remains a PR-B2 obligation) | 6 + 46 + 5 = 57 pass; child representations are unchanged (byte-identical, pinned by `R1-D6-REPRESENTATION`) |

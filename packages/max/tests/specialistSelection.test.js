@@ -313,25 +313,25 @@ test('B1-02-BIND the result carries tenant, objective and contract binding', () 
   const c = contract();
   const r = sel({ tenantId: 't9', objectiveId: 'o9' }, c);
   assert.deepEqual(r.binding, { tenantId: 't9', objectiveId: 'o9', contractFingerprint: C.fingerprint(c) });
-  assert.equal(S.assertSelectionBinding(r, { tenantId: 't9', objectiveId: 'o9', contract: c }), r);
+  assert.equal(S.assertSelectionBinding(r, { tenantId: 't9', objectiveId: 'o9', contract: c, tenantPolicy: null }), r);
 });
 
 test('B1-02-BIND binding mismatches are rejected by the consumer-side assertion', () => {
   const c = contract(); const r = sel({}, c);
-  threw('specialist_selection_tenant_mismatch', () => S.assertSelectionBinding(r, { tenantId: 't2', objectiveId: 'o1', contract: c }));
-  threw('specialist_selection_objective_mismatch', () => S.assertSelectionBinding(r, { tenantId: 't1', objectiveId: 'o2', contract: c }));
-  threw('specialist_selection_contract_mismatch', () => S.assertSelectionBinding(r, { tenantId: 't1', objectiveId: 'o1', contract: contract({ evidenceFreshnessMs: 30_000 }) }));
-  threw('specialist_selection_result_invalid', () => S.assertSelectionBinding(null, { tenantId: 't1', objectiveId: 'o1', contract: c }));
+  threw('specialist_selection_tenant_mismatch', () => S.assertSelectionBinding(r, { tenantId: 't2', objectiveId: 'o1', contract: c, tenantPolicy: null }));
+  threw('specialist_selection_objective_mismatch', () => S.assertSelectionBinding(r, { tenantId: 't1', objectiveId: 'o2', contract: c, tenantPolicy: null }));
+  threw('specialist_selection_contract_mismatch', () => S.assertSelectionBinding(r, { tenantId: 't1', objectiveId: 'o1', contract: contract({ evidenceFreshnessMs: 30_000 }), tenantPolicy: null }));
+  threw('specialist_selection_result_invalid', () => S.assertSelectionBinding(null, { tenantId: 't1', objectiveId: 'o1', contract: c, tenantPolicy: null }));
 });
 
 test('B1-02-BIND an altered result (spoofed selection or grants) fails the fingerprint check', () => {
   const c = contract(); const r = sel({ authority: 'execute' }, c);
   const forged = JSON.parse(JSON.stringify(r));
   forged.decision = 'selected'; forged.selection = { specialist: 'scout', capability: 'acquisition_intelligence', authority: 'execute', provider: 'deterministic_fixture', providerClass: 'fixture', kind: 'specialist', adapter: null };
-  threw('specialist_selection_fingerprint_mismatch', () => S.assertSelectionBinding(forged, { tenantId: 't1', objectiveId: 'o1', contract: c }));
+  threw('specialist_selection_fingerprint_mismatch', () => S.assertSelectionBinding(forged, { tenantId: 't1', objectiveId: 'o1', contract: c, tenantPolicy: null }));
   const g = JSON.parse(JSON.stringify(sel({}, c)));
   g.grants.externalAction = true;
-  threw('specialist_selection_fingerprint_mismatch', () => S.assertSelectionBinding(g, { tenantId: 't1', objectiveId: 'o1', contract: c }));
+  threw('specialist_selection_fingerprint_mismatch', () => S.assertSelectionBinding(g, { tenantId: 't1', objectiveId: 'o1', contract: c, tenantPolicy: null }));
 });
 
 test('B1-02-BIND missing or ill-typed bindings throw (structural misuse), never select', () => {
@@ -585,7 +585,7 @@ test('B1-02-BIND a result with a recomputed (valid) fingerprint but altered gran
   const { fingerprint: _drop, ...body } = JSON.parse(JSON.stringify(r));
   body.grants.liveProviderCall = true;
   const forged = { ...body, fingerprint: C.fingerprint(body) };
-  threw('specialist_selection_result_invalid', () => S.assertSelectionBinding(forged, { tenantId: 't1', objectiveId: 'o1', contract: c }));
+  threw('specialist_selection_result_invalid', () => S.assertSelectionBinding(forged, { tenantId: 't1', objectiveId: 'o1', contract: c, tenantPolicy: null }));
 });
 
 test('B2-10 a selector is a point-in-time snapshot: later registry changes cannot widen it', () => {
@@ -994,21 +994,12 @@ test('B1-02-SEAM a registry that lists a capability twice or returns malformed e
   threw('specialist_selection_registry_invalid', () => S.createSpecialistSelector({ registry: new Junk2([]) }));
 });
 
-test('B1-02-AMBIGUITY decideAmongEligible refuses two eligible candidates with the explicit reason and selects nothing', () => {
-  const c = contract();
-  const base = sel({}, c);
-  const one = base.explanation.candidates.find(x => x.verdict === 'eligible');
-  const eligible = [{ specialist: 'scout', capability: 'acquisition_intelligence', provider: 'deterministic_fixture' }, { specialist: 'other', capability: 'acquisition_intelligence', provider: 'deterministic_fixture' }];
-  const ctx = { binding: base.binding, requested: base.requested, norm: { authority: 'observe' }, registryEntries: defaultEntries(), explanationCandidates: base.explanation.candidates,
-    refuse: (reasons, candidates) => ({ decision: 'refused', reason: reasons[0], reasons, selection: null, candidates }) };
-  const r = S.decideAmongEligible(ctx, eligible);
-  assert.equal(r.decision, 'refused');
-  assert.equal(r.reason, 'ambiguous_eligible_candidates');
-  assert.equal(r.selection, null);
-  assert.ok(one);
-  const single = S.decideAmongEligible(ctx, [eligible[0]]);
-  assert.equal(single.decision, 'selected');
-  assert.equal(single.selection.specialist, 'scout');
+test('B1-02-AMBIGUITY two eligible candidates resolve as ambiguous and select nothing; the minting helper is not exported (D1)', () => {
+  const a = { specialist: 'scout', capability: 'acquisition_intelligence', provider: 'deterministic_fixture' };
+  const b = { specialist: 'other', capability: 'acquisition_intelligence', provider: 'deterministic_fixture' };
+  assert.deepEqual(S.resolveSingleEligible([a, b]), { chosen: null, ambiguous: true });
+  assert.deepEqual(S.resolveSingleEligible([a]), { chosen: a, ambiguous: false });
+  assert.equal(S.decideAmongEligible, undefined, 'no exported helper may mint a selected record from caller-supplied candidates');
 });
 
 for (const [label, behaviour] of [['cannot be read', "throw new Error('unavailable')"], ['returns a non-list', "return { registeredAdapterNames: () => 'scout' }"], ['returns an empty list', "return { registeredAdapterNames: () => [] }"]]) {

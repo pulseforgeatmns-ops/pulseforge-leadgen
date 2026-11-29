@@ -447,10 +447,66 @@ async function assembleObjectiveContext(request, readers) {
   });
 }
 
-/** Convert an insufficient result into a refusal for callers that must not proceed (no intervention event is written here). */
-function assertAdmissible(result) {
-  if (!result || result.admissible !== true || result.status !== 'sufficient') {
-    const reasons = result && result.snapshot ? [...new Set(result.snapshot.steps.flatMap(s => (s.reasons.length ? s.reasons : (s.candidateStatus !== 'complete' ? ['insufficient_context'] : []))))] : [];
+/**
+ * Consumption-boundary verification (D4, MAX-P0-005 PR-B1-R1).
+ *
+ * A snapshot fingerprint is an UNKEYED digest: a caller can recompute it over any content, so it proves
+ * canonical integrity only -- never trusted provenance. Provenance of a snapshot is PR-B2's authoritative
+ * persisted retrieval; this pure module can only (a) require the consumer to state the exact binding it
+ * expects, (b) reject any snapshot bound elsewhere, (c) verify canonical integrity and required
+ * structure, and (d) re-derive every verdict from the snapshot's own facts so a forged `sufficient` /
+ * `admissible` flag cannot independently establish eligibility.
+ */
+function requireExpected(expected) {
+  if (!isPlain(expected)) throw fail('context_binding_required', 'tenant, objective, root and contract binding is required');
+  for (const k of ['tenantId', 'objectiveId', 'rootTaskId']) {
+    if (!hasOwn(expected, k) || typeof expected[k] !== 'string' || expected[k] === '') throw fail('context_binding_required', `${k} binding is required`);
+  }
+  if (!hasOwn(expected, 'contract') || !isPlain(expected.contract)) throw fail('context_binding_required', 'contract binding is required');
+  let contract;
+  try { contract = validateObjectiveContract(expected.contract, { allowExpired: true }); } catch (_) { throw fail('context_binding_required', 'contract binding failed validation'); }
+  return { tenantId: expected.tenantId, objectiveId: expected.objectiveId, rootTaskId: expected.rootTaskId, contractFingerprint: fingerprint(contract) };
+}
+
+function verifyContextResult(result, expected) {
+  const want = requireExpected(expected);
+  const invalid = (m) => fail('context_result_invalid', m);
+  if (!isPlain(result) || !isPlain(result.snapshot)) throw invalid('not a context result');
+  const snap = result.snapshot;
+  if (snap.schemaVersion !== SNAPSHOT_SCHEMA_VERSION || typeof snap.fingerprint !== 'string' || !isPlain(snap.binding)) throw invalid('not a context snapshot');
+  const { fingerprint: claimed, ...body } = snap;
+  let canon;
+  try { canon = JSON.parse(JSON.stringify(body)); } catch (_) { throw invalid('snapshot is not canonical data'); }
+  if (fingerprint(canon) !== claimed) throw fail('context_integrity_mismatch', 'snapshot was altered');
+  const b = snap.binding;
+  if (b.tenantId !== want.tenantId) throw fail('context_tenant_mismatch', 'snapshot belongs to another tenant');
+  if (b.objectiveId !== want.objectiveId) throw fail('context_objective_mismatch', 'snapshot belongs to another objective');
+  if (b.rootTaskId !== want.rootTaskId) throw fail('context_root_mismatch', 'snapshot belongs to another root');
+  if (b.contractFingerprint !== want.contractFingerprint) throw fail('context_contract_mismatch', 'snapshot was assembled under another contract');
+  if (!Array.isArray(snap.steps) || !Array.isArray(snap.sources)) throw invalid('snapshot structure is incomplete');
+  const refs = new Map();
+  for (const src of snap.sources) { if (!isPlain(src) || typeof src.ref !== 'string') throw invalid('snapshot source is malformed'); refs.set(src.ref, src); }
+  let derived = true;
+  for (const st of snap.steps) {
+    if (!isPlain(st) || typeof st.stepId !== 'string' || typeof st.sufficient !== 'boolean' || !Array.isArray(st.reasons) || !Array.isArray(st.evidenceRefs)
+      || !Number.isInteger(st.minItems) || st.minItems < 0 || typeof st.candidateStatus !== 'string') throw invalid('snapshot step is malformed');
+    // A step is sufficient only when it says nothing is missing, its candidate is complete, and every cited
+    // reference is an observed, fresh source carried by this very snapshot, in the required quantity.
+    const grounded = st.evidenceRefs.length >= st.minItems && st.evidenceRefs.length <= MAX_REFS_PER_STEP
+      && st.evidenceRefs.every(r => { const src = refs.get(r); return !!src && src.kind === 'observed' && src.fresh === true && typeof src.observedAt === 'string'; });
+    const sufficient = st.reasons.length === 0 && st.candidateStatus === 'complete' && grounded;
+    if (st.sufficient !== sufficient) throw fail('context_verdict_mismatch', 'step sufficiency does not follow from the snapshot');
+    if (!sufficient) derived = false;
+  }
+  if (result.status !== (derived ? 'sufficient' : 'insufficient') || result.admissible !== derived) throw fail('context_verdict_mismatch', 'result verdict does not follow from the snapshot');
+  return result;
+}
+
+/** Verify the result against the consumer's stated binding, then refuse an insufficient one (no intervention event is written here). */
+function assertAdmissible(result, expected) {
+  verifyContextResult(result, expected);
+  if (result.admissible !== true || result.status !== 'sufficient') {
+    const reasons = [...new Set(result.snapshot.steps.flatMap(s => (s.reasons.length ? s.reasons : (s.candidateStatus !== 'complete' ? ['insufficient_context'] : []))))];
     const err = fail('context_insufficient', 'required context is insufficient', 409);
     err.reasons = reasons;
     throw err;
@@ -459,8 +515,9 @@ function assertAdmissible(result) {
 }
 
 /** Plan-input context for one step (what ObjectivePlan accepts): fresh refs and the oldest observation. Never truncates. */
-function stepPlanContext(result, stepId) {
-  const step = result && result.snapshot && result.snapshot.steps.find(s => s.stepId === stepId);
+function stepPlanContext(result, stepId, expected) {
+  verifyContextResult(result, expected);
+  const step = result.snapshot.steps.find(s => s.stepId === stepId);
   if (!step || !step.sufficient) throw fail('context_insufficient', 'step context is not sufficient', 409);
   if (step.evidenceRefs.length === 0) return {};
   if (step.evidenceRefs.length > MAX_PLAN_EVIDENCE_REFS) throw fail('context_too_large', 'step has more evidence references than a plan input can hold');
@@ -471,5 +528,5 @@ function stepPlanContext(result, stepId) {
 module.exports = {
   SNAPSHOT_SCHEMA_VERSION, MAX_SNAPSHOT_BYTES, MAX_REFS_PER_STEP, MAX_PLAN_EVIDENCE_REFS, ALLOWED_EVIDENCE_DOMAINS, SUPPORTED_CAPABILITY_NEEDS,
   SUFFICIENCY_REASONS, CANDIDATE_POLICY, MAX_CANDIDATE_ITEMS, MAX_CANDIDATE_ITEM_CHARS, MAX_CANDIDATE_BYTES, READER_NAMES,
-  ObjectiveContextError, assembleObjectiveContext, assertAdmissible, stepPlanContext,
+  ObjectiveContextError, assembleObjectiveContext, verifyContextResult, assertAdmissible, stepPlanContext,
 };

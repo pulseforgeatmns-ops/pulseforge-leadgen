@@ -54,6 +54,8 @@ function tenantData(id, over = {}) {
     ...over,
   };
 }
+/** The consumer's own statement of the binding it expects (D4). */
+const EXP = () => ({ tenantId: 'tA', objectiveId: 'o1', rootTaskId: 'r1', contract: contractWith() });
 const world = (over = {}) => ({ tA: tenantData('tA'), tB: tenantData('tB'), ...over });
 
 /** Binding-scoped fixture readers (a MOCK of the trusted reader boundary) that record every call. */
@@ -388,11 +390,11 @@ test('B1-06 a missing, unavailable, stale, contradicted, truncated or short requ
   for (const w of [withEvidence([]), withEvidence([], { status: 'unavailable' }), withEvidence([ev('ev-a1', 10 * HOUR)]), withEvidence([FRESH_ITEM()], { contradictions: [{ code: 'x_y', refs: [] }] }), withEvidence([FRESH_ITEM()], { status: 'truncated' })]) {
     const r = await assemble({}, w);
     assert.equal(r.admissible, false); assert.equal(r.status, 'insufficient');
-    assert.throws(() => A.assertAdmissible(r), (e) => e.code === 'context_insufficient' && e.reasons.length >= 1);
-    assert.throws(() => A.stepPlanContext(r, 'observe'), (e) => e.code === 'context_insufficient');
+    assert.throws(() => A.assertAdmissible(r, EXP()), (e) => e.code === 'context_insufficient' && e.reasons.length >= 1);
+    assert.throws(() => A.stepPlanContext(r, 'observe', EXP()), (e) => e.code === 'context_insufficient');
   }
   const ok = await assemble();
-  assert.equal(A.assertAdmissible(ok), ok);
+  assert.equal(A.assertAdmissible(ok, EXP()), ok);
 });
 
 test('B1-06 one insufficient step among several makes the whole assembly inadmissible, with per-step verdicts', async () => {
@@ -408,7 +410,7 @@ test('B1-06 missing required candidate context also prevents admission (insuffic
   assert.equal(r.status, 'insufficient');
   assert.deepEqual(reasonsOf(r), []);
   assert.equal(r.snapshot.steps[0].candidateStatus, 'insufficient_context');
-  assert.throws(() => A.assertAdmissible(r), (e) => e.code === 'context_insufficient' && e.reasons.includes('insufficient_context'));
+  assert.throws(() => A.assertAdmissible(r, EXP()), (e) => e.code === 'context_insufficient' && e.reasons.includes('insufficient_context'));
 });
 
 test('B1-06 verdicts are deterministic and independent of source ordering', async () => {
@@ -506,7 +508,7 @@ test('B1-08 a serialized snapshot above 16 KiB is refused', async () => {
 test('B1-08 a step with more fresh references than a plan input can hold is refused when converted, not truncated', async () => {
   const r = await assemble({ steps: [STEP({ evidenceNeeds: { domains: ['scout_execution'], minItems: 1 } })] }, withEvidence(Array.from({ length: 11 }, (_, i) => ev(`ev-${String(i).padStart(2, '0')}`, 10))));
   assert.equal(r.status, 'sufficient');
-  assert.throws(() => A.stepPlanContext(r, 'observe'), (e) => e.code === 'context_too_large');
+  assert.throws(() => A.stepPlanContext(r, 'observe', EXP()), (e) => e.code === 'context_too_large');
   assert.equal(A.MAX_PLAN_EVIDENCE_REFS, P.MAX_EVIDENCE_REFS);
 });
 
@@ -545,7 +547,7 @@ test('B1-09 prompt-injection content in objective text, candidate values and evi
   assert.equal(pick({ budget: { usd: 1000 } }).decision, 'refused');
   assert.ok(pick({ budget: { usd: 1000 } }).reasons.includes('budget_exceeds_cap'));
   // and the plan built from the hostile snapshot is the plan built from the clean one
-  const plan = (res) => P.buildScoutPlan({ tenantId: 'tA', objectiveId: 'o1', contract: persisted, context: A.stepPlanContext(res, 'observe'), now: NOW });
+  const plan = (res) => P.buildScoutPlan({ tenantId: 'tA', objectiveId: 'o1', contract: persisted, context: A.stepPlanContext(res, 'observe', EXP()), now: NOW });
   assert.equal(plan(hostile).fingerprint, plan(clean).fingerprint);
 });
 

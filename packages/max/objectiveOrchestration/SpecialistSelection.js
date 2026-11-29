@@ -493,7 +493,8 @@ function resolveSingleEligible(eligible) {
 
 /**
  * Final step: exactly one eligible candidate yields a selection; more than one is refused as ambiguous.
- * Pure record-building over candidates the evaluator already judged; it grants nothing by itself.
+ * INTERNAL (D1): deliberately not exported — it mints `selected` records from candidates the CALLER
+ * claims were judged, so exposing it would let any module mint an apparently authorized selection.
  */
 function decideAmongEligible({ binding, requested, norm, registryEntries, explanationCandidates, refuse }, eligible) {
   const { chosen, ambiguous } = resolveSingleEligible(eligible);
@@ -584,10 +585,22 @@ function createSpecialistSelector(options = {}) {
 }
 
 /**
- * Consumer-side check that a selection result belongs to this tenant, objective
- * and contract and has not been altered. Returns the result when it holds.
+ * Consumer-side authenticity check (D1, MAX-P0-005 PR-B1-R1).
+ *
+ * A selection fingerprint is an UNKEYED digest: anyone can recompute it, so it proves integrity only,
+ * never that this evaluator produced the record. The result is therefore RE-DERIVED from authoritative
+ * inputs the consumer holds (tenant, objective, validated contract, tenant policy) plus the request the
+ * result records, using the same shared evaluator, and accepted only when the re-derived record is
+ * identical. A forged `selected` record (wrong specialist, widened authority, fabricated provider,
+ * ineligible candidate, tampered explanation) cannot survive this. No signing, no new policy registry.
+ *
+ * `tenantPolicy` is REQUIRED (explicit `null` = the tenant imposes none): the consumer, not the result,
+ * is the authority on tenant policy. Results are produced against the default callable registry or a
+ * registry that can only remove candidates, so a `selected` result re-derives identically here.
  */
-function assertSelectionBinding(result, { tenantId, objectiveId, contract }) {
+function assertSelectionBinding(result, options) {
+  if (!isPlain(options) || !hasOwn(options, 'tenantPolicy')) throw fail('specialist_selection_tenant_policy_required', 'assertSelectionBinding requires an explicit tenantPolicy (null when none)');
+  const { tenantId, objectiveId, contract } = options;
   if (!isPlain(result) || result.schemaVersion !== SELECTION_SCHEMA_VERSION || !isPlain(result.binding) || typeof result.fingerprint !== 'string') {
     throw fail('specialist_selection_result_invalid', 'not a selection result');
   }
@@ -595,13 +608,36 @@ function assertSelectionBinding(result, { tenantId, objectiveId, contract }) {
   if (fingerprint(JSON.parse(JSON.stringify(body))) !== claimed) throw fail('specialist_selection_fingerprint_mismatch', 'selection result was altered');
   if (result.binding.tenantId !== bindingText(tenantId, 'tenantId')) throw fail('specialist_selection_tenant_mismatch', 'selection belongs to another tenant');
   if (result.binding.objectiveId !== bindingText(objectiveId, 'objectiveId')) throw fail('specialist_selection_objective_mismatch', 'selection belongs to another objective');
-  if (result.binding.contractFingerprint !== fingerprint(verifiedContract(contract))) throw fail('specialist_selection_contract_mismatch', 'selection was made under another contract');
+  const verified = verifiedContract(contract);
+  if (result.binding.contractFingerprint !== fingerprint(verified)) throw fail('specialist_selection_contract_mismatch', 'selection was made under another contract');
   if (canonical(result.grants) !== canonical(GRANTS)) throw fail('specialist_selection_result_invalid', 'selection grants are not the fixed no-grant record');
+
+  // Authoritative tenant policy: the recorded one must equal what the consumer holds.
+  const authoritativePolicy = options.tenantPolicy === null ? null : normalizeTenantPolicy(options.tenantPolicy);
+  if (canonical(result.requested && result.requested.tenantPolicy === undefined ? null : (result.requested || {}).tenantPolicy) !== canonical(authoritativePolicy)) {
+    throw fail('specialist_selection_tenant_policy_mismatch', 'selection was made under a different tenant policy');
+  }
+  // Re-derive from the recorded request under the authoritative inputs.
+  const rq = result.requested;
+  if (!isPlain(rq)) throw fail('specialist_selection_result_invalid', 'selection request record is missing');
+  const request = { tenantId, objectiveId, contract: verified };
+  if (typeof rq.capability === 'string') request.capability = rq.capability;
+  if (typeof rq.authority === 'string') request.authority = rq.authority;
+  if (rq.specialist !== null && rq.specialist !== undefined) request.specialist = rq.specialist;
+  if (rq.provider !== null && rq.provider !== undefined) request.provider = rq.provider;
+  if (rq.actionClasses !== null && rq.actionClasses !== undefined) request.actionClasses = rq.actionClasses;
+  if (options.tenantPolicy !== null) request.tenantPolicy = options.tenantPolicy; // raw: the selector normalizes it itself
+  if (isPlain(rq.budget) && Object.keys(rq.budget).length) request.budget = rq.budget;
+  let rederived;
+  try { rederived = selectSpecialist(request); } catch (e) { throw fail('specialist_selection_result_forged', 'selection could not be re-derived from its recorded request'); }
+  if (rederived.fingerprint !== claimed || canonical(rederived) !== canonical(JSON.parse(JSON.stringify(result)))) {
+    throw fail('specialist_selection_result_forged', 'selection does not match the shared evaluator for its recorded request');
+  }
   return result;
 }
 
 module.exports = {
   SELECTION_SCHEMA_VERSION, MAX_AUTHORITY, ROOT_SPECIALIST, INTERNAL_VERIFIER_SPECIALIST, INTERNAL_VERIFIER_CAPABILITY,
   SCOUT_POLICY_KEY, VERIFIER_POLICY_KEY, ELIGIBILITY_POLICY, GRANTS, REASON, CONSTRAINT_ORDER, PLAN_CODE_BY_REASON, OPERATOR_AMENDABLE,
-  SpecialistSelectionError, selectSpecialist, createSpecialistSelector, assertSelectionBinding, evaluateStepEligibility, resolveSingleEligible, decideAmongEligible,
+  SpecialistSelectionError, selectSpecialist, createSpecialistSelector, assertSelectionBinding, evaluateStepEligibility, resolveSingleEligible,
 };

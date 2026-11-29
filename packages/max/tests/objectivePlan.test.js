@@ -39,7 +39,8 @@ function mutate(plan, fn, { keepFingerprint = false } = {}) { const p = clone(pl
 function refused(code, fn) {
   assert.throws(fn, (e) => { assert.ok(e instanceof P.ObjectivePlanError, `expected ObjectivePlanError, got ${e && e.name}: ${e && e.message}`); assert.equal(e.code, code, `${e.code}: ${e.message}`); return true; });
 }
-const validate = (plan, c = contract(), opts = {}) => P.validateObjectivePlan(plan, c, { now: NOW, ...opts });
+const validate = (plan, c = contract(), opts = {}) => P.validateObjectivePlan(plan, c, { ...BIND, now: NOW, tenantId: 't1', objectiveId: 'o1', ...opts });
+const BIND = { tenantId: 't1', objectiveId: 'o1' };
 
 /* ----------------------------------------------------------------- B3-01 */
 
@@ -353,10 +354,10 @@ test('B3-06 step and objective deadlines are validated', () => {
   assert.throws(() => validate(mutate(plan, (p, s) => { s('observe').deadlineAt = '2030-01-01'; }), c), P.ObjectivePlanError);
   // A passed deadline is refused for a new plan, but an already admitted plan replays.
   const after = new Date(c.deadlineAt).getTime() + 1;
-  refused('objective_plan_deadline_exceeded', () => P.validateObjectivePlan(plan, c, { now: after }));
+  refused('objective_plan_deadline_exceeded', () => P.validateObjectivePlan(plan, c, { ...BIND, now: after }));
   assert.ok(P.reconstructObjectivePlan(plan, c, { tenantId: 't1', objectiveId: 'o1' }), 'reconstruction never reads a clock');
-  refused('objective_plan_deadline_exceeded', () => P.validateObjectivePlan(plan, c, { now: new Date(c.deadlineAt).getTime() }));
-  assert.throws(() => P.validateObjectivePlan(plan, c, {}), P.ObjectivePlanError, 'now must be supplied');
+  refused('objective_plan_deadline_exceeded', () => P.validateObjectivePlan(plan, c, { ...BIND, now: new Date(c.deadlineAt).getTime() }));
+  assert.throws(() => P.validateObjectivePlan(plan, c, { ...BIND }), P.ObjectivePlanError, 'now must be supplied');
 });
 
 test('B3-06 evidence freshness boundary: fresh iff 0 <= age <= freshnessMs; 0 is never unlimited', () => {
@@ -522,7 +523,7 @@ test('B3-06 the module is pure: it neither reads the clock nor randomness, and n
     const frozen = JSON.parse(JSON.stringify(plan));
     const deepFreeze = (v) => { if (v && typeof v === 'object') { Object.freeze(v); Object.values(v).forEach(deepFreeze); } return v; };
     deepFreeze(plan);
-    const valid = P.validateObjectivePlan(plan, c, { now: NOW });
+    const valid = P.validateObjectivePlan(plan, c, { ...BIND, now: NOW });
     P.deriveChildTaskInputs({ plan, contract: c, tenantId: 't1', objectiveId: 'o1', rootTaskId: 'root', now: NOW });
     P.reconstructChildTaskInputs({ plan, contract: c, tenantId: 't1', objectiveId: 'o1', rootTaskId: 'root' });
     assert.deepEqual(JSON.parse(JSON.stringify(plan)), frozen, 'input plan is untouched');
@@ -822,20 +823,20 @@ test('R2-F3 `now` is never coerced: every malformed clock is refused by every ad
   const c = contract(); const plan = build(c);
   for (const bad of BAD_NOW) {
     const label = typeof bad === 'bigint' ? 'bigint' : (typeof bad === 'symbol' || typeof bad === 'function' ? typeof bad : String(JSON.stringify(bad)));
-    refused('objective_plan_now_invalid', () => P.validateObjectivePlan(plan, c, { now: bad })); // label: label
+    refused('objective_plan_now_invalid', () => P.validateObjectivePlan(plan, c, { ...BIND, now: bad })); // label: label
     refused('objective_plan_now_invalid', () => P.buildScoutPlan({ tenantId: 't1', objectiveId: 'o1', contract: c, now: bad }));
     refused('objective_plan_now_invalid', () => derive(plan, c, { now: bad }));
     assert.throws(() => P.evidenceFresh(new Date(NOW - 1).toISOString(), bad, 60_000), (e) => e.code === 'objective_plan_now_invalid', label);
   }
-  assert.ok(P.validateObjectivePlan(plan, c, { now: new Date(NOW) }), 'a valid Date is accepted');
-  assert.ok(P.validateObjectivePlan(plan, c, { now: NOW }), 'a finite number is accepted');
+  assert.ok(P.validateObjectivePlan(plan, c, { ...BIND, now: new Date(NOW) }), 'a valid Date is accepted');
+  assert.ok(P.validateObjectivePlan(plan, c, { ...BIND, now: NOW }), 'a finite number is accepted');
 });
 
 test('R2-F3 malformed `now` can neither admit an expired plan nor make stale evidence fresh', () => {
   const c = contract(); const plan = build(c);
   const expired = new Date(c.deadlineAt).getTime() + 1;
-  refused('objective_plan_deadline_exceeded', () => P.validateObjectivePlan(plan, c, { now: expired }));
-  for (const bad of [null, '', false, [], 0 === 1 ? 0 : '0']) refused('objective_plan_now_invalid', () => P.validateObjectivePlan(plan, c, { now: bad }));
+  refused('objective_plan_deadline_exceeded', () => P.validateObjectivePlan(plan, c, { ...BIND, now: expired }));
+  for (const bad of [null, '', false, [], 0 === 1 ? 0 : '0']) refused('objective_plan_now_invalid', () => P.validateObjectivePlan(plan, c, { ...BIND, now: bad }));
   // Previously Number(null) === 0 let a clock of "0" pass the deadline test and make any capture look fresh.
   for (const bad of [null, '', false, []]) assert.throws(() => P.evidenceFresh(new Date(NOW).toISOString(), bad, 0), P.ObjectivePlanError);
 });
@@ -896,14 +897,14 @@ test('R2-F4 there is no replay bypass: the option is removed and unknown options
   const c = contract(); const plan = build(c);
   const expired = new Date(c.deadlineAt).getTime() + 1;
   for (const opt of [{ replay: true }, { replay: false }, { admission: false }, { trusted: true }, { allowExpired: true }, { persisted: true }]) {
-    refused('objective_plan_option_unknown', () => P.validateObjectivePlan(plan, c, { now: NOW, ...opt }));
+    refused('objective_plan_option_unknown', () => P.validateObjectivePlan(plan, c, { ...BIND, now: NOW, ...opt }));
     refused('objective_plan_option_unknown', () => P.reconstructObjectivePlan(plan, c, { tenantId: 't1', objectiveId: 'o1', ...opt }));
     refused('objective_plan_option_unknown', () => derive(plan, c, opt));
     refused('objective_plan_option_unknown', () => reconstruct(plan, c, opt));
   }
   // A caller-supplied boolean cannot relax admission: an expired plan stays refused whatever is passed.
-  refused('objective_plan_option_unknown', () => P.validateObjectivePlan(plan, c, { now: expired, replay: true }));
-  refused('objective_plan_deadline_exceeded', () => P.validateObjectivePlan(plan, c, { now: expired }));
+  refused('objective_plan_option_unknown', () => P.validateObjectivePlan(plan, c, { ...BIND, now: expired, replay: true }));
+  refused('objective_plan_deadline_exceeded', () => P.validateObjectivePlan(plan, c, { ...BIND, now: expired }));
   refused('objective_plan_deadline_exceeded', () => derive(plan, c, { now: expired }));
   // reconstruction takes no clock at all
   refused('objective_plan_option_unknown', () => P.reconstructObjectivePlan(plan, c, { tenantId: 't1', objectiveId: 'o1', now: NOW }));
@@ -931,7 +932,7 @@ test('R2-F4 admission and reconstruction are separate: reconstruction skips only
 test('R2-F4 admission and reconstruction require a contract object (no silent unbound validation)', () => {
   const plan = build();
   for (const bad of [undefined, null, '', 'x', 0, true, []]) {
-    refused('objective_plan_binding_required', () => P.validateObjectivePlan(plan, bad, { now: NOW }));
+    refused('objective_plan_binding_required', () => P.validateObjectivePlan(plan, bad, { ...BIND, now: NOW }));
     refused('objective_plan_binding_required', () => P.reconstructObjectivePlan(plan, bad, { tenantId: 't1', objectiveId: 'o1' }));
   }
 });
