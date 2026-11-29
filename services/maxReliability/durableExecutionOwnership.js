@@ -95,6 +95,11 @@ function retryBudgetOf(value) {
   if (!Number.isSafeInteger(value) || value < 0 || value > MAX_RETRY_BUDGET) throw error('durable_task_invalid', `retryBudget must be an integer 0–${MAX_RETRY_BUDGET}.`);
   return value;
 }
+/** Deterministic RFC-4122-shaped id (for specialist_delegations.id, a UUID column) from ordered text parts. */
+function deterministicUuid(...parts) {
+  const h = require('crypto').createHash('sha256').update(parts.map((p) => `${String(p).length}:${p}`).join('|')).digest('hex');
+  return `${h.slice(0, 8)}-${h.slice(8, 12)}-5${h.slice(13, 16)}-${((parseInt(h.slice(16, 18), 16) & 0x3f) | 0x80).toString(16)}${h.slice(18, 20)}-${h.slice(20, 32)}`;
+}
 function canonicalCatalogExpression(value) {
   return String(value || '').toLowerCase().replace(/::text/g, '').replace(/[^a-z0-9_]/g, '');
 }
@@ -608,9 +613,118 @@ function createDurableExecutionOwnership(pool, options = {}) {
       return { recorded: true, replay: false, event: inserted.rows[0] };
     });
   }
-  return { accept, acceptOn, claim, claimTask, fail, planRecovery, requireOwner, start, heartbeat, checkpoint, reportCompletion, verify, recoverExpired, revalidateDependencies, cancel, cancelIfQueued, get, getByLogicalKey, latestAttempt, list, listEvents, registerObjectiveWake, getObjectivePlan, recordObjectiveIntervention };
+  /**
+   * MAX-P0-005 Package B2: admit the one revision-one plan of an objective root.
+   *
+   * One transaction: lock the root, re-derive everything from the locked row
+   * (contract, fingerprint, DB clock) and from the plan alone, then insert the
+   * child tasks, their dependency edges, one authorized delegation per
+   * specialist step and the append-only `objective_plan_admitted` root event.
+   * Nothing is claimed, started or executed, and the root row is never changed.
+   * The caller's validation is not trusted: the plan is re-validated here.
+   */
+  async function admitObjectivePlan(input = {}) {
+    const tenantId = text(input.tenantId, 'tenantId'); const rootTaskId = text(input.rootTaskId, 'rootTaskId');
+    const actor = input.actor; const authorization = input.authorization;
+    if (!actor || !actor.id || String(actor.authorizedTenantId) !== tenantId) {
+      throw error('objective_admission_unauthorized', 'A tenant-bound actor is required to admit an objective plan.');
+    }
+    if (!authorization || authorization.authorized !== true || typeof authorization.policy !== 'string' || !authorization.policy.trim()
+      || String(authorization.tenantId) !== tenantId) {
+      throw error('objective_admission_unauthorized', 'A trusted admission authorization decision is required.');
+    }
+    const C = require('../../packages/max/objectiveOrchestration/ObjectiveContract');
+    const P = require('../../packages/max/objectiveOrchestration/ObjectivePlan');
+    return tx(async (db) => {
+      const root = await lockTask(db, tenantId, rootTaskId);
+      if (!root) throw error('durable_task_not_found', 'Objective root not found.');
+      const scope = root.execution_scope || {};
+      if (root.mission_id !== null || !root.objective_id || root.specialist !== 'max_objective'
+        || scope.kind !== 'objective_orchestration' || scope.role !== 'root' || scope.missionOwnership !== 'none'
+        || !root.immutable_input || String(root.immutable_input.objectiveId) !== String(root.objective_id) || !root.immutable_input.contract) {
+        throw error('objective_plan_root_invalid', 'Plans are admitted only onto a canonical objective root.');
+      }
+      let contract;
+      try { contract = C.validateObjectiveContract(root.immutable_input.contract, { allowExpired: true }); }
+      catch (cause) { throw error('objective_plan_root_invalid', 'The persisted root contract failed validation.', { cause }); }
+      const contractFingerprint = C.fingerprint(contract);
+      const objectiveId = String(root.objective_id);
+
+      const stored = await db.query(`SELECT detail FROM max_durable_execution_task_events
+        WHERE tenant_id=$1 AND task_id=$2 AND event='objective_plan_admitted' ORDER BY id`, [tenantId, rootTaskId]);
+      if (stored.rows.length > 1) throw error('objective_plan_schema_invalid', 'More than one admitted plan exists for this root.');
+      if (stored.rows[0]) {
+        // Truthful replay: the persisted acceptance stays authoritative even after the contract deadline.
+        let offered;
+        try { offered = P.reconstructObjectivePlan(input.plan, contract, { tenantId, objectiveId }); }
+        catch (cause) { throw error('objective_plan_conflict', 'The offered plan is not the admitted plan.', { cause }); }
+        const detail = stored.rows[0].detail;
+        if (offered.fingerprint !== detail.planFingerprint || contractFingerprint !== detail.contractFingerprint) {
+          throw error('objective_plan_conflict', 'A different plan is already admitted for this objective root.');
+        }
+        return { admitted: true, replay: true, rootTaskId, planIdentity: detail.planIdentity, planFingerprint: detail.planFingerprint, children: detail.children };
+      }
+      if (root.state !== STATES.QUEUED || root.ownership_token !== null) {
+        throw error('objective_plan_root_not_queued', 'Plans are admitted only onto an unowned queued root.');
+      }
+      const now = (await db.query('SELECT clock_timestamp() AS now')).rows[0].now;
+      // Fresh admission: server-side re-validation against the locked contract and the database clock.
+      const derived = P.deriveChildTaskInputs({ plan: input.plan, contract, tenantId, objectiveId, rootTaskId, now });
+      P.assertAdmissionValidated(derived);
+      const validated = P.validateObjectivePlan(input.plan, contract, { now, tenantId, objectiveId });
+      if (validated.contractFingerprint !== contractFingerprint) {
+        throw error('objective_plan_conflict', 'The plan is bound to a different contract than the locked root.');
+      }
+      const planIdentity = validated.fingerprint;
+      const { createDelegation } = require('../../packages/max/specialistDelegation');
+      const { createPostgresStore } = require('../../packages/max/specialistDelegation/Store');
+      const delegationStore = createPostgresStore(db);
+      const taskIdByKey = new Map(); const children = [];
+      for (const child of derived) {
+        const isVerifier = child.executionScope.role === P.VERIFIER_SCOPE_ROLE;
+        const delegationId = isVerifier ? null : deterministicUuid('objective-step-delegation:v1', tenantId, rootTaskId, String(validated.revision), child.executionScope.stepId);
+        const dependencyTaskIds = child.dependencyRefs.map((ref) => {
+          const id = taskIdByKey.get(ref.logicalKey);
+          if (!id) throw error('objective_plan_conflict', 'A step dependency was not admitted before its dependent.');
+          return id;
+        });
+        const accepted = await acceptOn(db, {
+          ...child,
+          immutableInput: delegationId ? { ...child.immutableInput, delegationId,
+            delegationFingerprint: requestFingerprint({ tenantId, rootTaskId, planIdentity, stepId: child.executionScope.stepId,
+              specialist: child.specialist, capability: child.executionScope.capability, authority: child.immutableInput.authority }) } : child.immutableInput,
+          dependencyTaskIds,
+          acceptedEventDetail: { ...child.acceptedEventDetail, rootTaskId, planIdentity, ...(delegationId ? { delegationId } : {}) },
+        });
+        if (accepted.replay) throw error('objective_plan_conflict', 'A step task already exists for this plan.');
+        taskIdByKey.set(child.logicalKey, accepted.task.id);
+        if (delegationId) {
+          try {
+            await createDelegation({
+              id: delegationId, tenantId, authorizedTenantId: tenantId, specialist: child.specialist, capability: child.executionScope.capability,
+              objective: `Objective ${objectiveId} step ${child.executionScope.stepId}`,
+              reason: 'Admitted objective plan step; execution requires the step task ownership fence.',
+              authority: child.immutableInput.authority, requestedBy: 'max_objective',
+              businessContext: { objectiveStep: { rootTaskId, stepId: child.executionScope.stepId, planIdentity, taskLogicalKey: child.logicalKey } },
+            }, { store: delegationStore });
+          } catch (cause) {
+            throw error('objective_plan_delegation_refused', 'A step delegation was refused; the plan was not admitted.', { cause });
+          }
+        }
+        children.push({ stepId: child.executionScope.stepId, taskId: accepted.task.id, logicalKey: child.logicalKey, delegationId });
+      }
+      await db.query(`INSERT INTO max_durable_execution_task_events(task_id,tenant_id,fence_epoch,event,detail)
+        VALUES($1,$2,$3,'objective_plan_admitted',$4::jsonb)`, [rootTaskId, tenantId, root.fence_epoch, JSON.stringify({
+        planIdentity, planFingerprint: validated.fingerprint, contractFingerprint, revision: validated.revision, plan: validated,
+        children, childTaskIds: children.map((c) => c.taskId), actor: { id: String(actor.id), tenantId },
+        authorization: { policy: authorization.policy, actorId: String(authorization.actorId || actor.id) },
+      })]);
+      return { admitted: true, replay: false, rootTaskId, planIdentity, planFingerprint: validated.fingerprint, children };
+    });
+  }
+  return { accept, acceptOn, claim, claimTask, fail, planRecovery, requireOwner, start, heartbeat, checkpoint, reportCompletion, verify, recoverExpired, revalidateDependencies, cancel, cancelIfQueued, get, getByLogicalKey, latestAttempt, list, listEvents, registerObjectiveWake, getObjectivePlan, recordObjectiveIntervention, admitObjectivePlan };
 }
 module.exports = {
   STATES, REQUIRED_TABLES, UNRESOLVED_ACTION_STATES, DISPATCHED_ACTION_STATES,
-  assertDurableExecutionSchema: assertSchema, inspectObjectiveWakeInvariant, createDurableExecutionOwnership,
+  assertDurableExecutionSchema: assertSchema, inspectObjectiveWakeInvariant, createDurableExecutionOwnership, deterministicUuid,
 };

@@ -20,21 +20,6 @@ jobs:
   reliability-postgres-18:
     runs-on: ubuntu-latest
     timeout-minutes: 30
-    services:
-      postgres:
-        image: postgres:18.4
-        env:
-          POSTGRES_USER: postgres
-          POSTGRES_PASSWORD: max-p005-ci-only
-          POSTGRES_DB: postgres
-        ports: ['5432:5432']
-        options: >-
-          --health-cmd "pg_isready -U postgres -d postgres"
-          --health-interval 5s --health-timeout 5s --health-retries 12
-    env:
-      DATABASE_URL: postgresql://postgres:max-p005-ci-only@127.0.0.1:5432/postgres
-      DATABASE_SSL: 'false'
-      MAX_DISPOSABLE_POSTGRES: 'true'
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -43,7 +28,19 @@ jobs:
           cache: npm
       - name: Install dependencies
         run: npm ci
-      - name: Report PostgreSQL version
-        run: psql "$DATABASE_URL" -c 'SHOW server_version'
+      - name: Install PostgreSQL 18 server binaries (PGDG)
+        run: |
+          sudo install -d /usr/share/postgresql-common/pgdg
+          sudo curl -fsSL -o /usr/share/postgresql-common/pgdg/apt.postgresql.org.asc https://www.postgresql.org/media/keys/ACCC4CF8.asc
+          . /etc/os-release
+          echo "deb [signed-by=/usr/share/postgresql-common/pgdg/apt.postgresql.org.asc] https://apt.postgresql.org/pub/repos/apt ${VERSION_CODENAME}-pgdg main" | sudo tee /etc/apt/sources.list.d/pgdg.list
+          sudo apt-get update
+          sudo DEBIAN_FRONTEND=noninteractive apt-get install -y postgresql-18
+          echo "/usr/lib/postgresql/18/bin" >> "$GITHUB_PATH"
+      - name: Verify the binaries the suites will use are PostgreSQL 18
+        run: |
+          command -v initdb pg_ctl
+          initdb --version
+          initdb --version | grep -q ' 18\.'
       - name: Run complete MAX reliability lane
         run: npm run test:max:reliability-core

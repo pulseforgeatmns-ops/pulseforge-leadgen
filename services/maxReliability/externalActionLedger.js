@@ -352,9 +352,16 @@ function createExternalActionLedger(pool, options = {}) {
       if (!owner.rows[0]) {
         throw ledgerError('durable_task_fenced', 'Task ownership is stale, expired, cancelled or past its deadline; nothing was dispatched.');
       }
-      const rootTask = owner.rows[0].specialist === 'max_objective'
-        || owner.rows[0].execution_scope?.role === 'root';
-      if (rootTask || (owner.rows[0].claim_mission_id
+      // MAX-P0-005: any objective-scoped task (root, Scout step, or the internal
+      // verifier) is mission-less and Package B approves no external action
+      // class, so none of them can ever pass the dispatch fence. The database
+      // trigger max_p005_objective_dispatch_guard is the twin of this check.
+      // Package A predicate (kept byte-identical; pinned by objectivePlan.test.js):
+      const rootTask = owner.rows[0].specialist === 'max_objective' || owner.rows[0].execution_scope?.role === 'root';
+      // Package B2 widening: step/verifier children are objective-scoped, not root-shaped.
+      const objectiveScoped = owner.rows[0].specialist === 'max_objective_verifier'
+        || owner.rows[0].execution_scope?.kind === 'objective_orchestration';
+      if (rootTask || objectiveScoped || (owner.rows[0].claim_mission_id
           && !owner.rows[0].task_mission_id)
         || (owner.rows[0].claim_mission_id
           && String(owner.rows[0].task_mission_id) !== String(owner.rows[0].claim_mission_id))) {

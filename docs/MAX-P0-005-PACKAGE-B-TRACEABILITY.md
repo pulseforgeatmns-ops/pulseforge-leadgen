@@ -442,3 +442,82 @@ Starting SHA `872c6b9763ed4f7dab77a3cc5277e2351c175f28` (R1). Note: "D2/D3/D7/D8
 - Readers are still a trusted boundary: R2 makes a malformed or inconsistent reader response fail loudly, not trustworthy. Authoritative persisted retrieval, DB clock and tenant-policy sourcing remain PR-B2.
 - Contradictions remain reader-asserted facts; the assembler does not independently detect them.
 - D9 (Package A `providerPolicy` getter TOCTOU) remains a pre-existing issue that must be remediated before consolidated MAX-P0-005 acceptance. PostgreSQL 18 validation remains a PR-B2 obligation.
+
+## 17. PR-B2 — durable admission core, atomic task/delegation persistence, execution fencing
+
+Scope: `ObjectiveTaskAdmission`, `admitObjectivePlan` (durable ownership store), migration
+`2026-11-29-max-p0-005-package-b-durable-admission.sql`, the objective-step delegation fence, and the
+ledger/trigger dispatch fence. Production admission authorization stays default-deny (D12); tests patch
+the module export and restore it. No claim, start, schedule, provider call, model call or external action
+is added by this package.
+
+### 17.1 Requirement → permanent tests
+
+| ID | Requirement | Test (file) |
+|---|---|---|
+| X-01 | Default-off: flags off → no query reaches the DB | `X-01` (`maxP005PackageBAdmissionPostgres`) |
+| X-02 | Unpatched production authorizer denies every actor; nothing written; no caller-supplied authorizer | `X-02` (admission PG), `X-02` (structure) |
+| X-03 | No model/provider/network client reachable from admission | `X-03` (structure) |
+| X-05 | Migration idempotent; every invariant index valid, unique, ready | `X-05` (admission PG) |
+| B1-02 | Tenant isolation; absent and foreign roots indistinguishable | `B1-02` (admission PG) |
+| B1-06 / B2-08 | Insufficient context → one bounded intervention, no child/edge/delegation; no eligible specialist refused with no persisted work | `B2-08/B1-06`, `B2-08` (admission PG) |
+| B1-10 | Context assembly is read-only (reader pool refuses writes) | `B1-10` (admission PG) |
+| B2-10 | Migration is operator-applied only, never startup DDL | `B2-10` (structure) |
+| B3-07 | Failure mid-transaction and SIGKILL of the admitting process leave no orphan task/edge/delegation/event; restart replays | two `B3-07` tests (admission PG) |
+| B3-08 | 20 concurrent identical admissions across pools → 1 plan + 19 replays; conflicting plans have one winner | `B3-08` (admission PG) |
+| B3-09 / B3-15 / B3-10 | Admission creates exactly the graph, delegations and one plan event; root untouched; nothing runs; single production caller | `B3-09/B3-15/B3-10` (admission PG), `B3-09`, `B3-10` (structure) |
+| B3-11 | Direct SQL cannot exceed maxChildren, cross tenants, mismatch objective, edit a child input; one delegation ↔ at most one task; marker cannot be removed | two `B3-11` tests (admission PG) |
+| B3-12 | Admission racing wake registration and root cancellation: no deadlock, no ambiguous state | `B3-12` (admission PG) |
+| B3-13 | An objective-step delegation runs only under its own PostgreSQL-confirmed task fence; unmarked delegations behave as before; call sites pinned | `B3-13` ×2 (admission PG), `B3-13` (structure) |
+| B3-14 / B3-17 | Replay returns the persisted plan without writes, including after the contract deadline; different plan conflicts; second plan event impossible | `B3-14/B3-17`, `B3-14` (admission PG) |
+| §9.1 | Mission-less objective children cannot dispatch an external action (ledger fence + DB trigger) | `9.1` (admission PG, structure) |
+
+### 17.2 Defect found and fixed in the migration
+
+The first draft of the child trigger matched scope kind `objective_step`, while the store writes
+`objective_orchestration` (roles `step` / `verifier`). The guard would have matched nothing. Corrected
+and covered by the `B3-11` direct-SQL test.
+
+### 17.3 Guard probes (X-07)
+
+Each guard was disabled in turn and the admission suite re-run; every probe produced a failing test.
+
+| Guard disabled | Caught by |
+|---|---|
+| `assertObjectiveStepFence` call in `executeDelegation` | `B3-13` |
+| Ledger `objectiveScoped` fence | `9.1` |
+| `max_p005_objective_child_guard` trigger | `B3-11`, `X-05` |
+| `max_p005_objective_dispatch_guard` trigger (alone, and with the ledger fence) | `9.1`, `X-05` |
+| `max_p005_delegation_marker_guard` trigger | `B3-11`, `X-05` |
+| Server-side admit re-validation | `B3-09…`, `B3-14` |
+| Unique index `…_one_objective_plan` | `B3-14/B3-17`, `X-05` |
+| Unique index `…_step_delegation` | `B3-11`, `X-05` |
+| Unique indexes `…_plan_identity`, `…_intervention_identity` | `X-05` only (structural: unique + valid). **No behavioural test**; the one-plan index covers the plan case and intervention idempotency is enforced in code. Candidate for a PR-B2 follow-up. |
+
+### 17.4 Shared-code edits and the Package A pin
+
+`externalActionLedger.js`: the Package A root predicate line is kept byte-identical (pinned by
+`objectivePlan.test.js` R1-F1); the objective-scope widening is a separate `objectiveScoped` condition.
+`specialistDelegation/Types.js`: `objectiveStep` added to the business-context allowlist.
+Existing P0-003, P0-004, Package A and B1 suites pass unmodified.
+
+### 17.5 CI finding: PostgreSQL 18 was not actually exercised
+
+`test/helpers/disposablePostgres.js` starts a local `initdb` cluster; it never reads `DATABASE_URL` or the
+workflow's service container. The earlier "PG18" runs (including run #7) therefore ran (by inspection of the helper; not confirmed from run logs) on whichever
+`initdb` was first on `PATH`. The workflow now installs PostgreSQL 18 from PGDG, puts it first on `PATH`,
+asserts `initdb --version` is 18, and sets `MAX_P005_EXPECT_PG_MAJOR=18`, which the admission suite
+asserts against the live `server_version_num`. Results from runs before this change should not be cited
+as PG18 evidence.
+
+### 17.6 Deferred (not in PR-B2)
+
+- `schemaReport.cjs` extension for the Package B objects.
+- Production `EvidenceRegistry` reader wiring (readers default to unavailable and are injectable).
+- Persisting the specialist-selection explanation in child `accepted` event detail.
+- Behavioural tests for the plan-identity and intervention-identity indexes (§17.3).
+
+### 17.7 Results
+
+Local (PostgreSQL 16): admission 19/19, structure 7/7, objective-plan 66/66, `test:max:reliability-core`
+195/195, probes 11/11 caught. Hosted PG18 result: recorded after the CI run.
