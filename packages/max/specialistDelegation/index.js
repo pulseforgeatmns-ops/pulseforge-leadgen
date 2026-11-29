@@ -175,6 +175,11 @@ function buildDelegationRecord(authorizedTenantId, input) {
   };
 }
 
+/** Names of the adapters actually wired into this module (read-only; used to pre-check resolvability). */
+function registeredAdapterNames() {
+  return Object.freeze(Object.keys(ADAPTERS));
+}
+
 function resolveAdapter(capability) {
   if (!capability || !capability.callable || !capability.adapter) return null;
   return ADAPTERS[capability.adapter] || null;
@@ -755,6 +760,7 @@ function createSpecialistDelegationService(options = {}) {
 }
 
 module.exports = {
+  registeredAdapterNames,
   AUTHORITY_LEVELS,
   DELEGATION_STATUSES,
   RESULT_STATUSES,

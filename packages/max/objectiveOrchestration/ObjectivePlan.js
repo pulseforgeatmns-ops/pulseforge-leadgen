@@ -35,6 +35,7 @@ const {
   ELIGIBILITY_POLICY, ROOT_SPECIALIST, INTERNAL_VERIFIER_SPECIALIST, SCOUT_POLICY_KEY, VERIFIER_POLICY_KEY,
   evaluateStepEligibility,
 } = require('./SpecialistSelection');
+const { BudgetValueError, toMicro } = require('./ObjectiveBudget');
 
 const PLAN_SCHEMA_VERSION = 1;
 const SCOUT_TEMPLATE = 'scout_acquisition_intelligence_v1';
@@ -138,17 +139,11 @@ function idText(v, name) {
  * admits). Magnitude <= 1e9 keeps every value within 15 significant digits, so
  * microToNumber/decimalToMicro round-trip exactly.
  */
-const MAX_BUDGET_MICRO = 10n ** 15n;
 function decimalToMicro(value, name) {
-  const bad = (m) => invalid(`${name} ${m}`, 'objective_plan_budget_unrepresentable');
-  if (typeof value !== 'number' || !Number.isFinite(value) || value < 0) throw bad('must be a finite non-negative number');
-  const text = String(value); // shortest decimal that round-trips this exact double
-  if (/e/i.test(text)) throw bad(value >= 1 ? 'exceeds the supported magnitude' : 'has more than 6 decimal places');
-  const [whole, frac = ''] = text.split('.');
-  if (frac.length > 6) throw bad('has more than 6 decimal places');
-  const micro = BigInt(whole) * 1_000_000n + BigInt(frac.padEnd(6, '0'));
-  if (micro > MAX_BUDGET_MICRO) throw bad('exceeds the supported magnitude (1e9 units)');
-  return micro;
+  try { return toMicro(value); } catch (e) {
+    if (e instanceof BudgetValueError) throw invalid(`${name} ${e.message}`, 'objective_plan_budget_unrepresentable');
+    throw e;
+  }
 }
 function microToNumber(micro) {
   const n = Number(`${micro / 1_000_000n}.${(micro % 1_000_000n).toString().padStart(6, '0')}`);

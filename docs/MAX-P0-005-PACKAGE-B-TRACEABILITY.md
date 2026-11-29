@@ -228,9 +228,9 @@ Pure module `packages/max/objectiveOrchestration/SpecialistSelection.js`. No reg
 - Structural misuse throws `SpecialistSelectionError`; value-level problems return deterministic refusals with `reason`, `reasons[]` and `recommendation` (`escalate` only when every violated constraint is operator-amendable via the contract: `contract_specialist_not_allowed`, `provider_not_in_contract`; otherwise `refuse`). This module recommends only; no escalation, dispatch or delegation persistence is implemented.
 - `createSpecialistSelector({ registry })` exists for registry-absence and non-callable tests. A registry can only remove candidates; it is snapshotted at creation.
 
-### 12.2 B2-01..B2-10 → tests (`packages/max/tests/specialistSelection.test.js`)
+### 12.2 B2-01..B2-10 → tests (SUPERSEDED by §13.2)
 
-The numbered B2 list was not available in the assignment text; the ten criteria below are derived from its enumerated requirements and recorded here as the working numbering.
+> Superseded. The numbering below was derived from the assignment text because the original criteria were not at hand; it is **not** authoritative. The authoritative criteria are those of §5 of the revised `MAX-P0-005-PACKAGE-B-PLAN.md`, mapped in §13.2. Retained only as history.
 
 | ID | Criterion | Tests |
 |---|---|---|
@@ -268,7 +268,66 @@ Historical failure behaviour pinned: before consolidation, ObjectivePlan carried
 
 ### 12.6 Unresolved decisions and deferred obligations
 
-- `providerPolicy` key semantics in the contract remain undefined (Package A); selection does not read it.
+- ~~`providerPolicy` key semantics remain undefined; selection does not read it.~~ Resolved in §13.1.
 - No tie-break branch exists because the policy has one eligible specialist per capability; one must be designed before a second is added.
 - `createSpecialistSelector` is a test seam; production code uses `selectSpecialist`.
+- Runtime escalation, execution and delegation persistence remain out of scope. D13 (§5) and the three PR-B2 requirements (§9) are unchanged.
+
+## 13. B1-02-R1 — acceptance corrections
+
+### 13.1 `providerPolicy` ruling and implementation
+
+Inspection: Package A (`ObjectiveContract.js`) accepts `providerPolicy` as an optional plain object, rejects any value that is not an approved provider (today only `deterministic_fixture`) or that names a retired provider, and stores a frozen copy. Its **keys have no defined meaning** in Package A or in the approved specification; the revised Package B plan defines only a closed provider *profile* `scout:acquisition_intelligence → deterministic_fixture`.
+
+Ruling (no new permission semantics, Package A untouched): `providerPolicy` is read through the shared evaluator with exactly one restrictive reading, everything else fails closed.
+- `{}` / absent constrains nothing (the fixture-only path is preserved).
+- An entry `"<specialist>:<capability>": "<provider>"` is a **pin**, honoured only when the key is a non-internal entry of the closed eligibility policy and the value is already one of that entry's policy providers and approved. A pin can only narrow (the candidate's provider must equal it); it adds nothing to `allowedProviders`, the closed policy or the approved set.
+- Any other entry (unknown key, internal key, provider outside the policy, non-string, prototype-named key) makes **every** specialist candidate ineligible with `provider_policy_unsupported`. One valid entry cannot launder an invalid one. The internal verifier has no provider and is unaffected.
+- The same evaluator serves ObjectivePlan step validation (`provider_policy_unsupported` → `objective_plan_provider_unapproved`), so a plan cannot be built under an unsupported policy. This is a deliberate fail-closed tightening: before R1 the plan ignored `providerPolicy` entirely.
+
+Tests: `B1-02-PROVIDER-POLICY` (6).
+
+### 13.2 Authoritative criteria (plan §5) → permanent tests
+
+Tests live in `packages/max/tests/specialistSelection.test.js`. Counts are runtime tests.
+
+| ID | Criterion (plan §5) | Implementation / correction | Tests |
+|---|---|---|---|
+| B2-01 | Positive Scout selection at observe/recommend; explanation lists every considered candidate with verdict and reason | Candidate universe is now **every registry entry** plus non-internal policy entries; each carries `verdict` and `reason` (was: same-capability only) | 3 |
+| B2-02 | Unavailable capability, unknown capability, unresolvable adapter rejected | **New** `adapter_unresolvable`: callable entry's adapter must be wired in `specialistDelegation` (new read-only `registeredAdapterNames()` export); unreadable or non-list ⇒ nothing resolvable. Tested in fresh processes | 10 |
+| B2-03 | Callable paige / test_intelligence rejected as `specialist_not_in_contract` regardless of tenant policy | Reason renamed to the specified `specialist_not_in_contract`; **new** `tenantPolicy` request field so the claim is testable | 7 |
+| B2-04 | Unsupported authority, no silent downgrade, unmapped action classes | Reason renamed `action_class_unmapped`; downgrade test added | 10 |
+| B2-05 | Provider outside contract/profile, retired variants, malformed; zero network or meter calls | Network primitives trapped across 16 provider variants; zero calls. (Meter modules are not trapped: selection imports no meter and calls none) | 9 |
+| B2-06 | Tenant policy can only narrow | **New** `tenantPolicy` `{blockedSpecialists, blockedCapabilities, allowedSpecialists, allowedCapabilities}`: block lists remove, allow lists intersect, wider lists have no effect; malformed ⇒ structural throw | 5 |
+| B2-07 | Determinism; selection + explanation fingerprint invariant under registry permutation | Every rotation and the reversal checked on selection, explanation and fingerprint; registry duplicates now refused (a duplicate made `find` order-dependent) | 7 |
+| B2-08 | Explicit `no_eligible_specialist` with rejected candidates and reasons | Reason is first on every refusal; no-candidate path now lists candidates | 5 |
+| B2-09 | Static budget validation | **New** optional `budget` request field, exact BigInt micro-unit comparison against contract caps via new shared `ObjectiveBudget.js` (ObjectivePlan delegates to it, behaviour unchanged): unknown dimension or above cap ⇒ `budget_exceeds_cap`; equal accepted; unrepresentable ⇒ `budget_malformed`; no write | 4 |
+| B2-10 | Authoritative callable registry; no competing table; every profile entry maps to a registry entry | Every non-internal policy key must exist, be callable and adapter-resolvable and be supported by the registry; only one module declares eligibility authorities | 9 |
+
+Additional permanent tags (assignment items, not plan criteria): `B1-02-PROVIDER-POLICY` 6, `B1-02-AMBIGUITY` 2, `B1-02-SEAM` 3, `B1-02-BIND` 7, `B1-02-INTERNAL` 6, `B1-02-INJECT` 5, `B1-02-PURITY` 2, `B1-02-RECOMMEND` 2, `B1-02-REQUEST` 1. Total 103.
+
+### 13.3 Additional rulings implemented
+
+- **Multiple eligible candidates fail closed** (`ambiguous_eligible_candidates`) in `decideAmongEligible`. The closed policy has one specialist per capability, so the selector cannot reach it; the branch is tested directly and by mutation. No ranking policy exists or is invented.
+- **`createSpecialistSelector`** accepts only `{ registry }` (extra keys, accessors, non-registry throw). A registry can only remove candidates: a hostile subclass listing extra specialists, extra authority or duplicate/malformed entries cannot widen eligibility (extra authority is still refused by the closed policy; duplicates/malformed throw `specialist_selection_registry_invalid`).
+- Refusal recommendations are computed from candidates relevant to the request (same capability, requested specialist), so irrelevant registry entries listed in the explanation do not turn `escalate` into `refuse`.
+- Reason codes now follow the plan: `specialist_not_in_contract`, `action_class_unmapped`, `budget_exceeds_cap`, `no_eligible_specialist`.
+
+### 13.4 Results
+
+| Check | Result |
+|---|---|
+| `specialistSelection.test.js` | 103 tests, 103 pass |
+| `objectivePlan.test.js` | 66/66 |
+| `objectiveContract.test.js` (Package A) | 8/8 |
+| Unit lane | 3103 tests, 3102 pass, 0 fail, 0 skipped, 1 pre-existing todo |
+| Plan / `deriveChildTaskInputs` / `reconstructChildTaskInputs` vs `a1903f6` | byte-identical for a fixed input ⇒ PostgreSQL suites not re-run |
+| Mutation probes on new/corrected guards | 46 distinct mutations: 37 killed on the first pass, 9 survived. Three were real gaps (adapter-load failure path, non-list adapter names, the ambiguity refusal, unreachable through the closed policy) and were closed with tests (fresh-process tests and a direct `decideAmongEligible` test); all re-probed mutations were then killed. The other 6 survivors are equivalent (shadowed by an earlier guard or by Package A's approved-provider set): adapter `callable` re-check, providerPolicy internal-key and value-in-policy checks (each shadowed by the other), tenant/budget accessor guards (an accessor yields `undefined` and fails the next check), float-vs-micro budget compare (representable amounts differ by ≥1e-6) |
+
+### 13.5 Remaining integration obligations (PR-B2 and later)
+
+- B2-08: durable intervention event, unchanged root still `queued`, and **zero** persisted children/delegations are integration obligations of `ObjectiveTaskAdmission`; selection is pure and only refuses.
+- B2-05 meter assertion: when a meter exists in the admission path, add a counter check there.
+- `tenantPolicy` is a request field today; the admission adapter must source it from the tenant's real policy, never from the caller.
+- A ranking policy is required before a second specialist can share a capability.
 - Runtime escalation, execution and delegation persistence remain out of scope. D13 (§5) and the three PR-B2 requirements (§9) are unchanged.

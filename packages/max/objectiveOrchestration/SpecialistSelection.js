@@ -49,6 +49,7 @@ const {
 } = require('./ObjectiveContract');
 const { AUTHORITY_LEVELS, AUTHORITY_RANK } = require('../specialistDelegation/Types');
 const { SpecialistCapabilityRegistry, createDefaultCapabilityRegistry, capabilityKey } = require('../specialistDelegation/CapabilityRegistry');
+const { toMicro, BudgetValueError } = require('./ObjectiveBudget');
 
 const SELECTION_SCHEMA_VERSION = 1;
 const MAX_AUTHORITY = 'recommend'; // execute is never inferred; Package B never exceeds recommend
@@ -108,14 +109,14 @@ const REASON = deepFreeze({
   AUTHORITY_MALFORMED: 'authority_malformed',
   AUTHORITY_UNKNOWN: 'authority_unknown',
   ACTION_CLASS_MALFORMED: 'action_class_malformed',
-  ACTION_CLASS_UNAPPROVED: 'action_class_unapproved',
+  ACTION_CLASS_UNAPPROVED: 'action_class_unmapped',
   RETIRED_IDENTIFIER: 'retired_identifier',
   POLICY_ABSENT: 'policy_absent',
   KIND_MISMATCH: 'kind_mismatch',
   REGISTRY_ABSENT: 'registry_absent',
   REGISTRY_NOT_CALLABLE: 'registry_not_callable',
   SPECIALIST_NOT_APPROVED: 'specialist_not_approved',
-  CONTRACT_SPECIALIST_NOT_ALLOWED: 'contract_specialist_not_allowed',
+  CONTRACT_SPECIALIST_NOT_ALLOWED: 'specialist_not_in_contract',
   AUTHORITY_NOT_IN_POLICY: 'authority_not_in_policy',
   AUTHORITY_UNSUPPORTED_BY_REGISTRY: 'authority_unsupported_by_registry',
   AUTHORITY_EXCEEDS_CEILING: 'authority_exceeds_ceiling',
@@ -125,6 +126,14 @@ const REASON = deepFreeze({
   PROVIDER_NOT_IN_POLICY: 'provider_not_in_policy',
   PROVIDER_NOT_IN_CONTRACT: 'provider_not_in_contract',
   NO_CANDIDATE: 'no_candidate_for_capability',
+  CAPABILITY_MISMATCH: 'capability_mismatch',
+  SPECIALIST_NOT_REQUESTED: 'specialist_not_requested',
+  ADAPTER_UNRESOLVABLE: 'adapter_unresolvable',
+  TENANT_POLICY_BLOCKED: 'tenant_policy_blocked',
+  PROVIDER_POLICY_UNSUPPORTED: 'provider_policy_unsupported',
+  BUDGET_EXCEEDS_CAP: 'budget_exceeds_cap',
+  BUDGET_MALFORMED: 'budget_malformed',
+  AMBIGUOUS: 'ambiguous_eligible_candidates',
   NO_ELIGIBLE: 'no_eligible_specialist',
 });
 
@@ -154,10 +163,36 @@ function identifier(v) {
   return v;
 }
 
-/** Point-in-time deep-frozen copy of the callable registry the package already ships. */
+/** Point-in-time deep-frozen copy of the callable registry the package already ships. Malformed or duplicate entries fail closed. */
 function registryEntriesOf(registry) {
-  return deepFreeze(registry.list().map(e => ({ ...e, authoritySupported: [...e.authoritySupported] })));
+  const seen = new Set();
+  const out = registry.list().map((e) => {
+    if (!isPlain(e) || identifier(e.specialist) === null || identifier(e.capability) === null || !Array.isArray(e.authoritySupported)) {
+      throw fail('specialist_selection_registry_invalid', 'registry entry is malformed');
+    }
+    const key = capabilityKey(e.specialist, e.capability);
+    if (seen.has(key)) throw fail('specialist_selection_registry_invalid', 'registry lists the same capability twice');
+    seen.add(key);
+    return { ...e, authoritySupported: [...e.authoritySupported] };
+  });
+  return deepFreeze(out);
 }
+
+let ADAPTER_NAMES = null;
+/**
+ * Adapter names actually wired in the existing delegation module (read lazily, once).
+ * If they cannot be read, nothing is resolvable (fail closed) and nothing is cached.
+ */
+function registeredAdapters() {
+  if (ADAPTER_NAMES) return ADAPTER_NAMES;
+  try {
+    const names = require('../specialistDelegation').registeredAdapterNames();
+    if (!Array.isArray(names)) return new Set();
+    ADAPTER_NAMES = new Set(names.filter(n => typeof n === 'string' && n));
+    return ADAPTER_NAMES;
+  } catch (_) { return new Set(); }
+}
+const adapterResolvable = (entry) => !!entry && entry.callable === true && typeof entry.adapter === 'string' && entry.adapter !== '' && registeredAdapters().has(entry.adapter);
 
 function internalIdentity(specialist, capability) {
   const norm = (t) => (typeof t === 'string' ? disguiseResistant(t).toLowerCase() : '');
@@ -174,7 +209,7 @@ function internalIdentity(specialist, capability) {
  * `allowInternal` is used ONLY by plan validation to describe the internal
  * verification step; selection never sets it.
  */
-function evaluateCandidate({ specialist, capability, kind, authority, provider, actionClasses = [], allowInternal = false }, contract, registryEntries) {
+function evaluateCandidate({ specialist, capability, kind, authority, provider, actionClasses = [], allowInternal = false, tenantPolicy = null }, contract, registryEntries) {
   const reasons = [];
   const found = typeof specialist === 'string' && typeof capability === 'string' && hasOwn(ELIGIBILITY_POLICY, `${specialist}:${capability}`) ? ELIGIBILITY_POLICY[`${specialist}:${capability}`] : null;
   const policy = found && found.specialist === specialist && found.capability === capability ? found : null;
@@ -188,6 +223,7 @@ function evaluateCandidate({ specialist, capability, kind, authority, provider, 
     const entry = registryEntries.find(e => e.specialist === specialist && e.capability === capability) || null;
     if (!entry) reasons.push(REASON.REGISTRY_ABSENT);
     else if (entry.callable !== true) reasons.push(REASON.REGISTRY_NOT_CALLABLE);
+    else if (!adapterResolvable(entry)) reasons.push(REASON.ADAPTER_UNRESOLVABLE);
     if (!APPROVED_SPECIALISTS.includes(specialist)) reasons.push(REASON.SPECIALIST_NOT_APPROVED);
     if (!contract.allowedSpecialists.includes(specialist)) reasons.push(REASON.CONTRACT_SPECIALIST_NOT_ALLOWED);
     if (!knownAuthority) reasons.push(REASON.AUTHORITY_NOT_IN_POLICY); // malformed or unknown is never permitted
@@ -202,11 +238,49 @@ function evaluateCandidate({ specialist, capability, kind, authority, provider, 
 
   const providerSet = providerReasons(provider, policy, contract);
   reasons.push(...providerSet.reasons);
+  if (!internal) reasons.push(...providerPolicyReasons(policy, contract, providerSet.provider));
+  if (tenantPolicy && tenantBlocks(tenantPolicy, specialist, capability)) reasons.push(REASON.TENANT_POLICY_BLOCKED);
 
   const allowedActions = policy ? policy.actionClasses.filter(a => APPROVED_ACTION_CLASSES.includes(a) && contract.allowedActionClasses.includes(a)) : [];
   if (actionClasses.some(a => !allowedActions.includes(a))) reasons.push(REASON.ACTION_CLASS_UNAPPROVED);
 
-  return { reasons, policy, provider: providerSet.provider };
+  const finalProvider = reasons.length ? null : providerSet.provider;
+  return { reasons, policy, provider: finalProvider };
+}
+
+/**
+ * Package A's `providerPolicy` is an object whose VALUES must be approved providers; its KEYS have no
+ * defined meaning there or in the approved specification. Package B therefore gives it exactly one
+ * restrictive reading and refuses everything else:
+ *   - `{}` (the default) constrains nothing;
+ *   - an entry `"<specialist>:<capability>": "<provider>"` is a PIN, honoured only when the key is a
+ *     non-internal entry of the closed eligibility policy and the value is already one of that entry's
+ *     policy providers (and approved). A pin can only narrow: the candidate's provider must equal it.
+ *   - any other entry (unknown key, internal key, provider outside the policy, non-string) makes EVERY
+ *     specialist candidate ineligible (`provider_policy_unsupported`); it is never silently ignored.
+ * It never adds a provider to `allowedProviders`, the closed policy or the approved set.
+ */
+function providerPolicyReasons(policy, contract, chosenProvider) {
+  if (!policy) return [];
+  const entries = Object.entries(contract.providerPolicy || {});
+  const reasons = [];
+  let pinned = null;
+  for (const [key, value] of entries) {
+    const target = hasOwn(ELIGIBILITY_POLICY, key) ? ELIGIBILITY_POLICY[key] : null;
+    const supported = !!target && !target.internal && typeof value === 'string' && APPROVED_PROVIDERS.includes(value) && target.providers.includes(value);
+    if (!supported) { reasons.push(REASON.PROVIDER_POLICY_UNSUPPORTED); continue; }
+    if (key === `${policy.specialist}:${policy.capability}`) pinned = value;
+  }
+  if (!reasons.length && pinned !== null && chosenProvider !== null && chosenProvider !== pinned) reasons.push(REASON.PROVIDER_NOT_IN_CONTRACT);
+  return [...new Set(reasons)];
+}
+
+/** A tenant policy can only remove candidates: blocked lists remove, allow lists intersect. It never adds. */
+function tenantBlocks(tp, specialist, capability) {
+  if (tp.blockedSpecialists.includes(specialist) || tp.blockedCapabilities.includes(capability)) return true;
+  if (tp.allowedSpecialists !== null && !tp.allowedSpecialists.includes(specialist)) return true;
+  if (tp.allowedCapabilities !== null && !tp.allowedCapabilities.includes(capability)) return true;
+  return false;
 }
 
 function providerReasons(provider, policy, contract) {
@@ -243,6 +317,9 @@ const PLAN_CODE_BY_REASON = deepFreeze({
   [REASON.REGISTRY_NOT_CALLABLE]: 'objective_plan_specialist_unapproved',
   [REASON.SPECIALIST_NOT_APPROVED]: 'objective_plan_specialist_unapproved',
   [REASON.CONTRACT_SPECIALIST_NOT_ALLOWED]: 'objective_plan_specialist_unapproved',
+  [REASON.ADAPTER_UNRESOLVABLE]: 'objective_plan_specialist_unapproved',
+  [REASON.TENANT_POLICY_BLOCKED]: 'objective_plan_specialist_unapproved',
+  [REASON.PROVIDER_POLICY_UNSUPPORTED]: 'objective_plan_provider_unapproved',
   [REASON.PROVIDER_MALFORMED]: 'objective_plan_provider_unapproved',
   [REASON.PROVIDER_RETIRED]: 'objective_plan_provider_retired',
   [REASON.PROVIDER_NOT_APPROVED]: 'objective_plan_provider_unapproved',
@@ -276,7 +353,8 @@ function evaluateStepEligibility(step, contract) {
 /* -------------------------------------------------------------- selection */
 
 const REQUEST_REQUIRED = Object.freeze(['tenantId', 'objectiveId', 'contract']);
-const REQUEST_OPTIONAL = Object.freeze(['capability', 'authority', 'provider', 'specialist', 'actionClasses']);
+const REQUEST_OPTIONAL = Object.freeze(['capability', 'authority', 'provider', 'specialist', 'actionClasses', 'tenantPolicy', 'budget']);
+const TENANT_POLICY_FIELDS = Object.freeze(['blockedSpecialists', 'blockedCapabilities', 'allowedSpecialists', 'allowedCapabilities']);
 
 /** Read each own data property exactly once. Accessors, inherited and unknown fields are structural misuse. */
 function snapshotRequest(request) {
@@ -306,7 +384,48 @@ function verifiedContract(contract) {
   }
 }
 
-function normalizeRequest(snap) {
+/** Structural: a tenant policy is a closed plain object of identifier lists. Anything else throws. */
+function normalizeTenantPolicy(raw) {
+  const bad = (m) => fail('specialist_selection_tenant_policy_invalid', m);
+  if (!isPlain(raw)) throw bad('tenantPolicy must be a plain object');
+  const proto = Object.getPrototypeOf(raw);
+  if (proto !== Object.prototype && proto !== null) throw bad('tenantPolicy must be a plain object');
+  const out = { blockedSpecialists: [], blockedCapabilities: [], allowedSpecialists: null, allowedCapabilities: null };
+  for (const key of Reflect.ownKeys(raw)) {
+    if (typeof key !== 'string' || !TENANT_POLICY_FIELDS.includes(key)) throw bad(`tenantPolicy does not accept field: ${String(key)}`);
+    const desc = Object.getOwnPropertyDescriptor(raw, key);
+    if (!desc || !('value' in desc)) throw bad(`tenantPolicy.${key} must be a plain data property`);
+    const v = desc.value;
+    if (!Array.isArray(v) || v.length > 64 || v.some(x => identifier(x) === null)) throw bad(`tenantPolicy.${key} must be a list of identifiers`);
+    out[key] = [...new Set(v)].sort();
+  }
+  return out;
+}
+
+/**
+ * Static budget check against the contract caps only (no reservation, no write).
+ * Unknown dimension or amount above cap => budget_exceeds_cap; equal to cap is accepted.
+ */
+function budgetReasons(raw, contract) {
+  const reasons = []; const normalized = {};
+  if (!isPlain(raw)) return { reasons: [REASON.BUDGET_MALFORMED], normalized };
+  const proto = Object.getPrototypeOf(raw);
+  if (proto !== Object.prototype && proto !== null) return { reasons: [REASON.BUDGET_MALFORMED], normalized };
+  for (const dim of Reflect.ownKeys(raw).sort((a, b) => String(a).localeCompare(String(b)))) {
+    const desc = typeof dim === 'string' ? Object.getOwnPropertyDescriptor(raw, dim) : null;
+    if (!desc || !('value' in desc) || identifier(dim) === null) { reasons.push(REASON.BUDGET_MALFORMED); continue; }
+    let amount;
+    try { amount = toMicro(desc.value); } catch (e) { if (e instanceof BudgetValueError) { reasons.push(REASON.BUDGET_MALFORMED); continue; } throw e; }
+    normalized[dim] = desc.value;
+    if (!hasOwn(contract.budget.caps, dim)) { reasons.push(REASON.BUDGET_EXCEEDS_CAP); continue; }
+    let cap;
+    try { cap = toMicro(contract.budget.caps[dim]); } catch (e) { if (e instanceof BudgetValueError) { reasons.push(REASON.BUDGET_MALFORMED); continue; } throw e; }
+    if (amount > cap) reasons.push(REASON.BUDGET_EXCEEDS_CAP);
+  }
+  return { reasons: [...new Set(reasons)], normalized };
+}
+
+function normalizeRequest(snap, contract) {
   const reasons = [];
   const norm = { capability: null, authority: null, provider: undefined, specialist: undefined, actionClasses: [] };
 
@@ -331,6 +450,16 @@ function normalizeRequest(snap) {
     else norm.actionClasses = [...new Set(snap.actionClasses)].sort();
   }
 
+  norm.tenantPolicy = null;
+  if (hasOwn(snap, 'tenantPolicy') && snap.tenantPolicy !== undefined) norm.tenantPolicy = normalizeTenantPolicy(snap.tenantPolicy);
+
+  norm.budget = {};
+  if (hasOwn(snap, 'budget') && snap.budget !== undefined) {
+    const b = budgetReasons(snap.budget, contract);
+    reasons.push(...b.reasons);
+    norm.budget = b.normalized;
+  }
+
   if (isRetiredName(snap.specialist) || isRetiredName(snap.capability)) reasons.push(REASON.RETIRED_IDENTIFIER);
   if (internalIdentity(snap.specialist, snap.capability)) reasons.push(REASON.INTERNAL_IDENTITY);
   return { norm, reasons };
@@ -353,6 +482,33 @@ function build(body) {
   return deepFreeze({ ...withGrants, fingerprint: fingerprint(withGrants) });
 }
 
+/**
+ * Exactly one eligible candidate may be selected. More than one is unexpected under the closed policy
+ * (one specialist per capability) and has no approved ranking policy, so it fails closed.
+ */
+function resolveSingleEligible(eligible) {
+  if (eligible.length === 1) return { chosen: eligible[0], ambiguous: false };
+  return { chosen: null, ambiguous: eligible.length > 1 };
+}
+
+/**
+ * Final step: exactly one eligible candidate yields a selection; more than one is refused as ambiguous.
+ * Pure record-building over candidates the evaluator already judged; it grants nothing by itself.
+ */
+function decideAmongEligible({ binding, requested, norm, registryEntries, explanationCandidates, refuse }, eligible) {
+  const { chosen, ambiguous } = resolveSingleEligible(eligible);
+  if (ambiguous) return refuse([REASON.AMBIGUOUS], explanationCandidates);
+  return build({
+    decision: 'selected', binding, requested, reason: null, reasons: [], recommendation: null,
+    selection: {
+      specialist: chosen.specialist, capability: chosen.capability, authority: norm.authority,
+      provider: chosen.provider, providerClass: ELIGIBILITY_POLICY[capabilityKey(chosen.specialist, chosen.capability)].providerClass,
+      kind: 'specialist', adapter: (registryEntries.find(e => e.specialist === chosen.specialist && e.capability === chosen.capability) || {}).adapter || null,
+    },
+    explanation: { constraintOrder: CONSTRAINT_ORDER, candidates: explanationCandidates },
+  });
+}
+
 function makeSelector(registryEntries) {
   return function selectSpecialist(request) {
     const snap = snapshotRequest(request);
@@ -362,8 +518,11 @@ function makeSelector(registryEntries) {
     };
     const contract = verifiedContract(snap.contract);
     binding.contractFingerprint = fingerprint(contract);
-    const { norm, reasons: requestReasons } = normalizeRequest(snap);
-    const requested = { capability: norm.capability, authority: norm.authority, specialist: norm.specialist === undefined ? null : norm.specialist, provider: norm.provider === undefined ? null : norm.provider, actionClasses: norm.actionClasses };
+    const { norm, reasons: requestReasons } = normalizeRequest(snap, contract);
+    const requested = {
+      capability: norm.capability, authority: norm.authority, specialist: norm.specialist === undefined ? null : norm.specialist,
+      provider: norm.provider === undefined ? null : norm.provider, actionClasses: norm.actionClasses, tenantPolicy: norm.tenantPolicy, budget: norm.budget,
+    };
 
     const refuse = (reasons, candidates = []) => build({
       decision: 'refused', binding, requested, reason: reasons[0], reasons: [...new Set(reasons)],
@@ -372,34 +531,33 @@ function makeSelector(registryEntries) {
 
     if (requestReasons.length) return refuse(requestReasons);
 
-    // Candidate universe: registry entries and policy entries for the requested capability (never internal ones).
+    // Candidate universe: EVERY registry entry plus every non-internal policy entry. Each is judged and listed.
     const keys = new Map();
-    for (const e of registryEntries) if (e.capability === norm.capability) keys.set(capabilityKey(e.specialist, e.capability), { specialist: e.specialist, capability: e.capability });
-    for (const p of Object.values(ELIGIBILITY_POLICY)) if (!p.internal && p.capability === norm.capability) keys.set(capabilityKey(p.specialist, p.capability), { specialist: p.specialist, capability: p.capability });
-    let candidates = [...keys.entries()].sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0)).map(([, v]) => v);
-    if (norm.specialist !== undefined) candidates = candidates.filter(c => c.specialist === norm.specialist);
-    if (!candidates.length) return refuse([REASON.NO_CANDIDATE, REASON.NO_ELIGIBLE]);
+    for (const e of registryEntries) keys.set(capabilityKey(e.specialist, e.capability), { specialist: e.specialist, capability: e.capability });
+    for (const p of Object.values(ELIGIBILITY_POLICY)) if (!p.internal) keys.set(capabilityKey(p.specialist, p.capability), { specialist: p.specialist, capability: p.capability });
+    const candidates = [...keys.entries()].sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0)).map(([, v]) => v);
 
     const evaluated = candidates.map((c) => {
-      const r = evaluateCandidate({ ...c, authority: norm.authority, provider: norm.provider, actionClasses: norm.actionClasses }, contract, registryEntries);
-      return { specialist: c.specialist, capability: c.capability, eligible: r.reasons.length === 0, rejected: [...new Set(r.reasons)], provider: r.provider };
+      const r = evaluateCandidate({ ...c, authority: norm.authority, provider: norm.provider, actionClasses: norm.actionClasses, tenantPolicy: norm.tenantPolicy }, contract, registryEntries);
+      const relevant = c.capability === norm.capability && (norm.specialist === undefined || c.specialist === norm.specialist);
+      const rejected = [...new Set([
+        ...(c.capability !== norm.capability ? [REASON.CAPABILITY_MISMATCH] : []),
+        ...(c.capability === norm.capability && norm.specialist !== undefined && c.specialist !== norm.specialist ? [REASON.SPECIALIST_NOT_REQUESTED] : []),
+        ...r.reasons,
+      ])];
+      return { specialist: c.specialist, capability: c.capability, relevant, eligible: rejected.length === 0, rejected, provider: r.provider };
     });
-    const explanationCandidates = evaluated.map(({ provider, ...rest }) => rest);
+    const explanationCandidates = evaluated.map(({ provider, relevant, eligible, rejected, ...rest }) => ({
+      ...rest, eligible, verdict: eligible ? 'eligible' : 'rejected', reason: eligible ? 'eligible' : rejected[0], rejected,
+    }));
     const eligible = evaluated.filter(e => e.eligible);
+    const relevant = evaluated.filter(e => e.relevant);
+
     if (!eligible.length) {
-      const all = [...new Set(evaluated.flatMap(e => e.rejected))];
-      return refuse([REASON.NO_ELIGIBLE, ...all], explanationCandidates);
+      const all = [...new Set(relevant.flatMap(e => e.rejected))];
+      return refuse([REASON.NO_ELIGIBLE, ...(relevant.length ? all : [REASON.NO_CANDIDATE])], explanationCandidates);
     }
-    const chosen = eligible[0];
-    return build({
-      decision: 'selected', binding, requested, reason: null, reasons: [], recommendation: null,
-      selection: {
-        specialist: chosen.specialist, capability: chosen.capability, authority: norm.authority,
-        provider: chosen.provider, providerClass: ELIGIBILITY_POLICY[capabilityKey(chosen.specialist, chosen.capability)].providerClass,
-        kind: 'specialist', adapter: (registryEntries.find(e => e.specialist === chosen.specialist && e.capability === chosen.capability) || {}).adapter || null,
-      },
-      explanation: { constraintOrder: CONSTRAINT_ORDER, candidates: explanationCandidates },
-    });
+    return decideAmongEligible({ binding, requested, norm, registryEntries, explanationCandidates, refuse }, eligible);
   };
 }
 
@@ -417,7 +575,10 @@ const selectSpecialist = makeSelector(DEFAULT_REGISTRY_ENTRIES);
  * it can never add one. Exposed for tests of registry absence and non-callable entries;
  * production code uses `selectSpecialist`.
  */
-function createSpecialistSelector({ registry } = {}) {
+function createSpecialistSelector(options = {}) {
+  if (!isPlain(options) || Reflect.ownKeys(options).some(k => k !== 'registry')) throw fail('specialist_selection_request_invalid', 'createSpecialistSelector accepts only { registry }');
+  const desc = Object.getOwnPropertyDescriptor(options, 'registry');
+  const registry = desc && 'value' in desc ? desc.value : undefined;
   if (!(registry instanceof SpecialistCapabilityRegistry)) throw fail('specialist_selection_request_invalid', 'a SpecialistCapabilityRegistry is required');
   return makeSelector(registryEntriesOf(registry));
 }
@@ -442,5 +603,5 @@ function assertSelectionBinding(result, { tenantId, objectiveId, contract }) {
 module.exports = {
   SELECTION_SCHEMA_VERSION, MAX_AUTHORITY, ROOT_SPECIALIST, INTERNAL_VERIFIER_SPECIALIST, INTERNAL_VERIFIER_CAPABILITY,
   SCOUT_POLICY_KEY, VERIFIER_POLICY_KEY, ELIGIBILITY_POLICY, GRANTS, REASON, CONSTRAINT_ORDER, PLAN_CODE_BY_REASON, OPERATOR_AMENDABLE,
-  SpecialistSelectionError, selectSpecialist, createSpecialistSelector, assertSelectionBinding, evaluateStepEligibility,
+  SpecialistSelectionError, selectSpecialist, createSpecialistSelector, assertSelectionBinding, evaluateStepEligibility, resolveSingleEligible, decideAmongEligible,
 };

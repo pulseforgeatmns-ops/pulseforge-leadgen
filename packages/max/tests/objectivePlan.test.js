@@ -534,7 +534,7 @@ test('B3-06 source has no I/O, timer, provider, persistence or environment acces
   const src = fs.readFileSync(path.join(__dirname, '../objectiveOrchestration/ObjectivePlan.js'), 'utf8')
     .replace(/\/\*[\s\S]*?\*\//g, '').replace(/\/\/.*$/gm, '');
   const requires = [...src.matchAll(/require\(\s*['"]([^'"]+)['"]\s*\)/g)].map(m => m[1]);
-  assert.deepEqual(requires.sort(), ['./ObjectiveContract', './SpecialistSelection']); // B1-02: eligibility policy is owned by SpecialistSelection
+  assert.deepEqual(requires.sort(), ['./ObjectiveBudget', './ObjectiveContract', './SpecialistSelection']); // B1-02: eligibility policy is owned by SpecialistSelection
   for (const banned of [/\bDate\.now\b/, /new Date\(\s*\)/, /\bsetTimeout\b/, /\bsetInterval\b/, /\bsetImmediate\b/, /Math\.random/, /process\.env/, /\bfetch\b/, /\bawait\b/, /\basync\b/, /\bpool\b/, /\.query\(/]) {
     assert.equal(banned.test(src), false, `banned construct: ${banned}`);
   }
