@@ -368,3 +368,131 @@ test('R1-C zero delegation execution, provider, meter or external-action activit
   const metering = await q(`SELECT c.relname FROM pg_class c JOIN pg_namespace ns ON ns.oid=c.relnamespace WHERE ns.nspname='public' AND c.relkind='r' AND c.relname ~* '(meter|usage|provider|invoice)'`);
   for (const { relname } of metering) assert.equal(await n(`SELECT count(*)::int AS n FROM "${relname}"`), 0, `${relname} has no rows`);
 });
+
+/* ============================================================================
+ * PR-B2-R2 permanent behavioral coverage of the surviving reviewer mutants
+ * N11, N12, N18, N20, N23 (N04 lives in the Schema suite). Each test forges
+ * persisted state exactly the way a direct-SQL writer with trigger-bypass could,
+ * asserts the specific guard (error code AND `problem`), asserts nothing was
+ * written, and keeps a positive control so a rejection is never vacuous.
+ * ========================================================================== */
+
+async function replayRefuses(t, rootId, plan, problem) {
+  const before = await counts(t, rootId);
+  const expect = (e) => { assert.equal(e && e.code, 'objective_plan_inconsistent', `expected objective_plan_inconsistent, got ${e && e.code}: ${e && e.message}`); assert.equal(e.problem, problem, `expected problem ${problem}, got ${e.problem}`); return true; };
+  await assert.rejects(tasks.getObjectivePlan({ tenantId: t, rootTaskId: rootId }), expect);
+  await assert.rejects(A.admitObjectiveTasks(input(t, rootId), opts()), expect);
+  await assert.rejects(tasks.admitObjectivePlan({ tenantId: t, rootTaskId: rootId, plan, actor: actor(t) }), expect);
+  assert.deepEqual(await counts(t, rootId), before, 'a refused replay writes nothing');
+}
+async function admittedRoot(t) {
+  const { root } = await newRoot(t);
+  const first = await A.admitObjectiveTasks(input(t, root.id), opts());
+  assert.equal(first.admitted, true);
+  assert.equal((await tasks.getObjectivePlan({ tenantId: t, rootTaskId: root.id })).planIdentity, first.planIdentity, 'untampered state verifies');
+  return { root, first };
+}
+
+test('R2-N11 plan admission refuses a root whose scope does not declare missionOwnership "none" (every other value, and absence)', async () => {
+  // positive control: an untouched root admits
+  const ok = await newRoot('n11-ok');
+  assert.equal((await A.admitObjectiveTasks(input('n11-ok', ok.root.id), opts())).admitted, true);
+  const forgeries = [
+    ['shared', "jsonb_set(execution_scope,'{missionOwnership}','\"shared\"')"],
+    ['mission', "jsonb_set(execution_scope,'{missionOwnership}','\"mission\"')"],
+    ['absent', "execution_scope - 'missionOwnership'"],
+  ];
+  for (const [label, expr] of forgeries) {
+    const t = `n11-${label}`;
+    const { root } = await newRoot(t);
+    const plan = await preview(t, root.id);
+    await tamper('max_durable_execution_tasks', () => pool.query(`UPDATE max_durable_execution_tasks SET execution_scope=${expr} WHERE tenant_id=$1 AND id=$2`, [t, root.id]));
+    await assert.rejects(tasks.admitObjectivePlan({ tenantId: t, rootTaskId: root.id, plan, actor: actor(t) }), withCode('objective_plan_root_invalid'), label);
+    await assert.rejects(A.admitObjectiveTasks(input(t, root.id), opts()), (e) => e && e.code !== undefined, `${label}: the adapter also refuses`);
+    assert.deepEqual(await counts(t, root.id), ZERO, `${label}: zero children, zero plan events, zero interventions`);
+  }
+});
+
+test('R2-N12 an intervention is refused unless the root is a canonical, queued, unowned, mission-less max_objective root (each clause alone)', async () => {
+  const record = (t, rootId, id) => tasks.recordObjectiveIntervention({ tenantId: t, rootTaskId: rootId, reason: 'insufficient_context', interventionIdentity: id, actor: actor(t) });
+  // positive control
+  const ok = await newRoot('n12-ok');
+  assert.equal((await record('n12-ok', ok.root.id, 'i-ok')).recorded, true);
+  assert.equal((await counts('n12-ok', ok.root.id)).interventions, 1);
+
+  const cases = [
+    ['cancelled', async (t, id) => { await tasks.cancel({ tenantId: t, taskId: id, reason: 'n12' }); }],
+    ['claimed', async (t, id) => {
+      await tasks.claimTask({ tenantId: t, taskId: id, ownerToken: 'owner-n12', leaseMs: 60000 });
+      assert.equal(await n("SELECT count(*)::int AS n FROM max_durable_execution_tasks WHERE id=$1 AND state='claimed'", [id]), 1, 'the fixture really claimed the root');
+    }],
+    ['wrong specialist', (t, id) => tamper('max_durable_execution_tasks', () => pool.query("UPDATE max_durable_execution_tasks SET specialist='scout' WHERE tenant_id=$1 AND id=$2", [t, id]))],
+    ['non-root scope role', (t, id) => tamper('max_durable_execution_tasks', () => pool.query("UPDATE max_durable_execution_tasks SET execution_scope=jsonb_set(execution_scope,'{role}','\"step\"') WHERE tenant_id=$1 AND id=$2", [t, id]))],
+    ['mission-owned', (t, id) => tamper('max_durable_execution_tasks', () => pool.query("UPDATE max_durable_execution_tasks SET mission_id='mission-forged' WHERE tenant_id=$1 AND id=$2", [t, id]))],
+  ];
+  for (const [label, forge] of cases) {
+    const t = `n12-${label.replace(/[^a-z]/g, '')}`;
+    const { root } = await newRoot(t);
+    await forge(t, root.id);
+    await assert.rejects(record(t, root.id, `i-${t}`), withCode('objective_intervention_invalid'), label);
+    assert.equal((await counts(t, root.id)).interventions, 0, `${label}: no intervention event was written`);
+  }
+});
+
+test('R2-N18 replay rejects a verifier whose recorded selection is not internal, on every reconstruction path', async () => {
+  const t = 'n18-verifier';
+  const { root, first } = await admittedRoot(t);
+  const verifier = (await q("SELECT id FROM max_durable_execution_tasks WHERE tenant_id=$1 AND parent_task_id=$2 AND execution_scope->>'role'='verifier'", [t, root.id]))[0];
+  assert.ok(verifier, 'the template has exactly one verifier');
+  const stored = (await q("SELECT detail->'selection'->'internal' AS i FROM max_durable_execution_task_events WHERE tenant_id=$1 AND task_id=$2 AND event='accepted' ORDER BY id LIMIT 1", [t, verifier.id]))[0];
+  assert.equal(stored.i, true, 'an honest verifier records selection.internal = true');
+  await tamper('max_durable_execution_task_events', () => pool.query(
+    "UPDATE max_durable_execution_task_events SET detail=jsonb_set(detail,'{selection,internal}','false'::jsonb) WHERE tenant_id=$1 AND task_id=$2 AND event='accepted'", [t, verifier.id]));
+  await replayRefuses(t, root.id, first.plan, 'child_selection');
+});
+
+test('R2-N20 replay rejects child context-snapshot CONTENT edits even when the stored fingerprint is left intact', async () => {
+  const t = 'n20-ctx';
+  const { root, first } = await admittedRoot(t);
+  const child = (await q("SELECT id, immutable_input->'contextSnapshot' AS snap FROM max_durable_execution_tasks WHERE tenant_id=$1 AND parent_task_id=$2 ORDER BY logical_key LIMIT 1", [t, root.id]))[0];
+  const snap = child.snap;
+  assert.ok(snap && typeof snap.fingerprint === 'string');
+  // Every top-level section except the fingerprint itself must be covered by the integrity re-check: edit each one in turn.
+  const sections = Object.keys(snap).filter((k) => k !== 'fingerprint');
+  assert.ok(sections.length >= 2, `snapshot has sections to forge (${sections.join(',')})`);
+  const mutate = (v) => (typeof v === 'string' ? `${v}-forged` : typeof v === 'number' ? v + 1 : Array.isArray(v) ? [...v, 'forged'] : v && typeof v === 'object' ? { ...v, forged: true } : !v);
+  const forged = [];
+  for (const section of sections) {
+    const copy = JSON.parse(JSON.stringify(snap));
+    copy[section] = mutate(copy[section]);
+    assert.notDeepEqual(copy, snap, `${section}: the fixture really changes content`);
+    assert.equal(copy.fingerprint, snap.fingerprint);
+    forged.push([section, copy]);
+  }
+  for (const [section, copy] of forged) {
+    await tamper('max_durable_execution_tasks', () => pool.query("UPDATE max_durable_execution_tasks SET immutable_input=jsonb_set(immutable_input,'{contextSnapshot}',$3::jsonb) WHERE tenant_id=$1 AND id=$2", [t, child.id, JSON.stringify(copy)]));
+    await replayRefuses(t, root.id, first.plan, 'child_context_integrity');
+    await tamper('max_durable_execution_tasks', () => pool.query("UPDATE max_durable_execution_tasks SET immutable_input=jsonb_set(immutable_input,'{contextSnapshot}',$3::jsonb) WHERE tenant_id=$1 AND id=$2", [t, child.id, JSON.stringify(snap)]));
+    assert.equal((await tasks.getObjectivePlan({ tenantId: t, rootTaskId: root.id })).planIdentity, first.planIdentity, `${section}: restoring the original verifies again`);
+  }
+});
+
+test('R2-N23 replay rejects a child whose persisted execution_scope drifts from the derived scope (stepId, role, kind, extra key)', async () => {
+  const t = 'n23-scope';
+  const { root, first } = await admittedRoot(t);
+  const child = (await q("SELECT id, execution_scope AS scope FROM max_durable_execution_tasks WHERE tenant_id=$1 AND parent_task_id=$2 AND execution_scope->>'role'='step' ORDER BY logical_key LIMIT 1", [t, root.id]))[0];
+  const drifts = [
+    ['stepId', (s) => ({ ...s, stepId: 'zzz' })],
+    ['role', (s) => ({ ...s, role: 'verifier' })],
+    ['capability', (s) => ({ ...s, capability: 'forged_capability' })],
+    ['extra key', (s) => ({ ...s, forged: true })],
+  ];
+  for (const [label, drift] of drifts) {
+    const forged = drift(child.scope);
+    assert.notDeepEqual(forged, child.scope, label);
+    await tamper('max_durable_execution_tasks', () => pool.query('UPDATE max_durable_execution_tasks SET execution_scope=$3::jsonb WHERE tenant_id=$1 AND id=$2', [t, child.id, JSON.stringify(forged)]));
+    await replayRefuses(t, root.id, first.plan, 'child_scope');
+    await tamper('max_durable_execution_tasks', () => pool.query('UPDATE max_durable_execution_tasks SET execution_scope=$3::jsonb WHERE tenant_id=$1 AND id=$2', [t, child.id, JSON.stringify(child.scope)]));
+  }
+  assert.equal((await tasks.getObjectivePlan({ tenantId: t, rootTaskId: root.id })).planIdentity, first.planIdentity, 'restored state verifies');
+});

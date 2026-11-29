@@ -2,7 +2,7 @@
 'use strict';
 
 /**
- * MAX-P0-005 PR-B2-R1 guard-removal mutation challenge (developer tool, NOT part of
+ * MAX-P0-005 PR-B2-R1 guard-removal mutation challenge (R2: 41 applicable mutants M01-M02, M04-M42; M03 retired as equivalent) (developer tool, NOT part of
  * any CI lane: it rewrites production files temporarily and takes minutes).
  *
  *   node test/helpers/maxP005MutationChallenge.cjs [--only M01,M07] [--json out.json]
@@ -45,7 +45,6 @@ const READER = 'services/maxReliability/objectiveEvidenceReader.js';
 const MUTANTS = [
   ['M01', STORE, "if (!C.enabled(process.env)) throw error('objective_admission_disabled'", "if (false) throw error('objective_admission_disabled'", ['r1', 'admission'], 'store flag check'],
   ['M02', STORE, "decision.authorized !== true || typeof decision.policy", "false || typeof decision.policy", ['r1'], 'denied decision with a policy string'],
-  ['M03', STORE, "if (!actor || !actor.id || !actor.authorizedTenantId || String(actor.authorizedTenantId) !== tenantId) {\n    throw error('objective_admission_unauthorized', 'A tenant-bound actor is required.');", "if (!actor || !actor.id || !actor.authorizedTenantId) {\n    throw error('objective_admission_unauthorized', 'A tenant-bound actor is required.');", ['r1'], 'trustedAuthorization actor-tenant binding'],
   ['M04', STORE, "if (decision.tenantId !== undefined && String(decision.tenantId) !== tenantId) throw", "if (false) throw", ['r1'], 'decision tenant binding'],
   ['M05', STORE, "if (objectiveRow.status !== 'active') throw", "if (false) throw", ['r1'], 'objective active check'],
   ['M06', STORE, "if (!budget.allowed) throw error('planning_attempts_exhausted'", "if (false) throw error('planning_attempts_exhausted'", ['r1', 'conc'], 'admission budget check'],
@@ -79,6 +78,23 @@ const MUTANTS = [
   ['M34', STORE, "const root = await lockTask(db, tenantId, rootTaskId);\n        if (!root) throw error('durable_task_not_found', 'Objective root not found.');\n        const scope = root.execution_scope || {};", "const root = (await db.query('SELECT * FROM max_durable_execution_tasks WHERE id=$1 AND tenant_id=$2', [rootTaskId, tenantId])).rows[0] || null;\n        if (!root) throw error('durable_task_not_found', 'Objective root not found.');\n        const scope = root.execution_scope || {};", ['conc'], 'root row lock held for the admission transaction'],
   ['M35', STORE, "if (!actor || !actor.id || String(actor.authorizedTenantId) !== tenantId) {\n      throw error('objective_admission_unauthorized', 'A tenant-bound actor is required to admit an objective plan.');", "if (false) {\n      throw error('objective_admission_unauthorized', 'A tenant-bound actor is required to admit an objective plan.');", ['r1'], 'admit: fast-fail actor binding before any connection'],
   ['M36', STORE, "if (!input.actor || !input.actor.id || String(input.actor.authorizedTenantId) !== tenantId) {", "if (false) {", ['r1'], 'intervention: fast-fail actor binding before any connection'],
+  ["M37", MIGRATION, "    IF NEW.execution_scope->>'kind' = 'objective_orchestration' AND NEW.execution_scope->>'role' IN ('step','verifier') THEN", "    IF false THEN", ["schema"], "R2 reviewer mutant N04: child trigger: orphan objective child"],
+  ["M38", STORE, "scope.role !== 'root' || scope.missionOwnership !== 'none'\n          || !root.immutable_input || String(root.immutable_input.objectiveId) !== String(root.objective_id) || !root.immutable_input.contract) {\n          throw error('objective_plan_root_invalid', 'Plans are admitted", "scope.role !== 'root'\n          || !root.immutable_input || String(root.immutable_input.objectiveId) !== String(root.objective_id) || !root.immutable_input.contract) {\n          throw error('objective_plan_root_invalid', 'Plans are admitted", ["r1"], "R2 reviewer mutant N11: root missionOwnership none"],
+  ["M39", STORE, "        if (root.state !== STATES.QUEUED || root.mission_id !== null || !root.objective_id\n          || root.specialist !== 'max_objective' || !root.execution_scope || root.execution_scope.role !== 'root') {", "        if (false) {", ["r1"], "R2 reviewer mutant N12: intervention: canonical queued root"],
+  ["M40", STORE, "      if (isVerifier) { if (selection.internal !== true) bad('child_selection'); }", "      if (isVerifier) { }", ["r1"], "R2 reviewer mutant N18: verify: verifier internal selection"],
+  ["M41", STORE, "      try { X.verifyContextResult({ status: 'sufficient', admissible: true, snapshot: input.contextSnapshot }, { tenantId, objectiveId, rootTaskId, contract }); } catch (_) { bad('child_context_integrity'); }", "", ["r1"], "R2 reviewer mutant N20: verify: context snapshot integrity"],
+  ["M42", STORE, "      if (C.canonical(row.execution_scope) !== C.canonical(child.executionScope)) bad('child_scope');", "", ["r1"], "R2 reviewer mutant N23: verify: child scope"],
+];
+
+// Mutants proven EQUIVALENT on the public surface and therefore not counted as
+// kills or survivors. M03 (R1) removed the tenant comparison inside
+// trustedAuthorization, but trustedAuthorization is internal and both public
+// callers (admitObjectivePlan, recordObjectiveIntervention) perform the identical
+// actor-tenant check, with the same `tenantId`, before calling it; M35/M36 remove
+// those callers' checks and are killed. test/maxP005PackageBStructure.test.js pins
+// that both caller pre-checks exist and precede the call.
+const EQUIVALENT = [
+  { id: 'M03', guard: 'trustedAuthorization actor-tenant binding (redundant with both callers\' identical pre-check)' },
 ];
 
 const args = process.argv.slice(2);
@@ -121,6 +137,7 @@ try {
   }
 } finally { restoreAll(); }
 const survivors = results.filter((r) => r.outcome !== 'KILLED');
-console.log(`\n${results.length - survivors.length}/${results.length} killed; survivors/invalid: ${survivors.map((s) => `${s.id}:${s.outcome}`).join(', ') || 'none'}`);
+console.log(`\n${results.length - survivors.length}/${results.length} applicable mutants killed; survivors/invalid: ${survivors.map((s) => `${s.id}:${s.outcome}`).join(', ') || 'none'}`);
+console.log(`equivalent mutants retired (not counted): ${EQUIVALENT.map((e) => e.id).join(', ') || 'none'}`);
 if (jsonOut) fs.writeFileSync(jsonOut, JSON.stringify(results, null, 2));
 process.exit(survivors.length ? 1 : 0);

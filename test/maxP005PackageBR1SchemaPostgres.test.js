@@ -400,3 +400,21 @@ test('R1-D child guard negatives are isolated: each rejection comes from the gua
   await assert.rejects(ins('cg1', root.id, objectiveId, 'k4', { kind: 'objective_orchestration', role: 'root', missionOwnership: 'none' }), /role step or verifier/, 'root role beneath a root');
   await assert.rejects(ins('cg1', root.id, objectiveId, 'k5', {}), /only objective children may hang off an objective root/, 'no scope at all');
 });
+
+test('R2-N04 an objective-scoped step or verifier with NO parent is refused by the database, while ordinary parentless tasks and the root itself are untouched', async () => {
+  const insert = (tenant, key, scope, objective = null) => pool.query(
+    `INSERT INTO max_durable_execution_tasks(id,tenant_id,objective_id,mission_id,parent_task_id,logical_key,input_fingerprint,specialist,execution_scope,immutable_input,dependency_refs,state)
+     VALUES (gen_random_uuid(),$1,$5,NULL,NULL,$2,$3,'scout',$4::jsonb,'{}'::jsonb,'[]'::jsonb,'queued')`, [tenant, key, fp(), JSON.stringify(scope), objective]);
+  const T = 'n04-orphan';
+  // the guard itself speaks (its own message), whatever other columns say
+  for (const role of ['step', 'verifier']) {
+    await assert.rejects(insert(T, `orphan-${role}`, { kind: 'objective_orchestration', role }), /objective child requires canonical same-tenant root/, `${role} without a parent`);
+    await assert.rejects(insert(T, `orphan-${role}-complete`, { kind: 'objective_orchestration', role, missionOwnership: 'none', stepId: 'observe' }, 'obj-n04'), /objective child requires canonical same-tenant root/, `${role} with a complete-looking scope and objective`);
+  }
+  assert.equal(await n("SELECT count(*)::int AS n FROM max_durable_execution_tasks WHERE tenant_id=$1", [T]), 0, 'no orphan row exists');
+  // controls: the guard is not over-broad
+  await insert(T, 'ordinary-parentless', {});
+  await insert(T, 'ordinary-other-kind', { kind: 'mission', role: 'step' });
+  await insert(T, 'objective-role-root-parentless', { kind: 'objective_orchestration', role: 'root', missionOwnership: 'none' });
+  assert.equal(await n("SELECT count(*)::int AS n FROM max_durable_execution_tasks WHERE tenant_id=$1", [T]), 3, 'parentless non-child rows are still accepted');
+});

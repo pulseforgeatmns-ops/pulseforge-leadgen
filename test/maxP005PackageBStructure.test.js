@@ -125,9 +125,12 @@ test('R1 the dedicated PG18 workflow pins and verifies the running server versio
   assert.ok(wf.includes('uses: ./.github/actions/setup-postgres-environment'));
   assert.ok(/npm run test:max:reliability-core/.test(wf));
   const helper = read('test/helpers/disposablePostgres.js');
-  assert.ok(/SHOW server_version_num/.test(helper) && /MAX_P005_REQUIRE_EXPECTED_PG/.test(helper) && /GITHUB_STEP_SUMMARY/.test(helper));
+  assert.ok(/current_setting\('server_version_num'\)/.test(helper) && /MAX_P005_REQUIRE_EXPECTED_PG/.test(helper) && /GITHUB_STEP_SUMMARY/.test(helper));
+  // R2/NEW-01: the version is read from the running server in a CHILD process, never through this process's guarded net module.
+  assert.ok(/readVersionInChild/.test(helper) && !/new Client\(\{ connectionString \}\)/.test(helper));
+  assert.ok(/reportPostgresVersion\.cjs/.test(wf) && /disposablePostgresNetworkGuard\.test\.js/.test(wf), 'the PG18 job prints readable version evidence and runs the guarded-lane regression');
   const pkg = JSON.parse(read('package.json'));
-  for (const f of ['maxP005PackageBR1EvidencePostgres', 'maxP005PackageBR1AdmissionPostgres', 'maxP005PackageBR1SchemaPostgres', 'maxP005PackageBR1ConcurrencyPostgres']) {
+  for (const f of ['maxP005PackageBR1EvidencePostgres', 'maxP005PackageBR1AdmissionPostgres', 'maxP005PackageBR1SchemaPostgres', 'maxP005PackageBR1ConcurrencyPostgres', 'maxP005PackageBR2ScoutExecutionPostgres', 'disposablePostgresNetworkGuard']) {
     assert.ok(pkg.scripts['test:max:reliability-core'].includes(`${f}.test.js`), `${f} runs in the reliability lane`);
   }
 });
@@ -138,4 +141,17 @@ test('R1 the evidence reader and the read-only runner are the only evidence path
     'services/maxReliability/objectiveEvidenceReader.js', 'packages/max/objectiveOrchestration/ObjectiveTaskAdmission.js'].sort());
   const src = strip(read('services/maxReliability/objectiveEvidenceReader.js'));
   assert.ok(!/\b(INSERT|UPDATE|DELETE|TRUNCATE)\b/i.test(src.replace(/Date|UPDATE-free/g, '')), 'the reader contains no write statement');
+});
+
+test('R2 M03 is an equivalent mutant: both public entry points perform the identical actor-tenant check before the internal trustedAuthorization', () => {
+  const src = strip(read('services/maxReliability/durableExecutionOwnership.js'));
+  const exported = src.slice(src.lastIndexOf('module.exports'));
+  assert.ok(!/trustedAuthorization/.test(exported), 'trustedAuthorization is internal (not exported)');
+  const calls = [...src.matchAll(/await trustedAuthorization\(/g)].map((m) => m.index);
+  assert.equal(calls.length, 2, 'exactly the two public entry points call it');
+  const precheck = /String\((?:input\.)?actor\.authorizedTenantId\) !== tenantId/;
+  for (const at of calls) {
+    const before = src.slice(Math.max(0, at - 1600), at);
+    assert.ok(precheck.test(before), 'the caller compares the actor tenant to the tenantId before calling trustedAuthorization');
+  }
 });

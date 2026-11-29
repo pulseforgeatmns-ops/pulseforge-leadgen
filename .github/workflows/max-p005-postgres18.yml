@@ -52,5 +52,9 @@ jobs:
           initdb --version | grep -q ' 18\.'
       - name: Require the expected-major pin
         run: test "$MAX_P005_EXPECT_PG_MAJOR" = "18" && test "$MAX_P005_REQUIRE_EXPECTED_PG" = "1"
+      - name: Prove the RUNNING server is PostgreSQL 18 (annotation + summary + log)
+        run: node scripts/max-reliability/reportPostgresVersion.cjs
+      - name: Guarded-lane regression (version probe under an in-process network guard)
+        run: node --test test/disposablePostgresNetworkGuard.test.js
       - name: Run complete MAX reliability lane
         run: npm run test:max:reliability-core

@@ -8,8 +8,10 @@
  * boundary is the server's own transaction access mode:
  *   - given a pool, the read runs in `BEGIN ISOLATION LEVEL REPEATABLE READ READ
  *     ONLY` on a dedicated connection, so every read sees one snapshot and any
- *     write, DDL, advisory-lock side effect or sequence use is rejected by
- *     PostgreSQL itself (SQLSTATE 25006);
+ *     table write, DDL or sequence use is rejected by PostgreSQL itself
+ *     (SQLSTATE 25006). Advisory locks are NOT rejected by READ ONLY mode (they
+ *     are not data writes), so this boundary does not claim to prevent them; the
+ *     callers are the fixed SELECT-only evidence readers;
  *   - given a transaction client (the admission transaction), the read runs
  *     between a savepoint and `SET LOCAL transaction_read_only = on`; rolling
  *     back to the savepoint restores read-write mode for the writes that follow,

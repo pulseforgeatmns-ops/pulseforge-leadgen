@@ -598,9 +598,10 @@ no Package A remediation, no Packages C–G.
 
 ### 18.5 Mutation challenge
 
-`test/helpers/maxP005MutationChallenge.cjs` (manual dev tool, not in CI): 36 mutants (M01–M36). Result: **36/36 killed;
-no equivalent mutants.** Initially 29 of 32 died; M16, M17 and M32 exposed gaps, closed by new tests, and M33–M36
-were added and killed. The review's original challenge was 13 killed / 17 survived of 30.
+`test/helpers/maxP005MutationChallenge.cjs` (manual dev tool, not in CI). At R1 it held 36 mutants (M01–M36) and the
+R1 report claimed 36/36 killed with no equivalents. **That statistic was wrong:** M03 (dropping the second
+`trustedAuthorization` check) is an *equivalent* mutant, and six real survivors (N04, N11, N12, N18, N20, N23) were
+found by the independent review. The corrected figures are in §19.3.
 
 ### 18.6 Results
 
@@ -611,9 +612,57 @@ Hosted PG18: see the final report (run, job, step and `server_version` line for 
 ### 18.7 Remaining limitations
 
 - Production authorizer stays default-deny; nothing is activated.
-- `scout_execution` evidence domain has no positive PG fixture (needs a large snapshot schema); only `crm_pipeline` is exercised positively.
+- (closed in R2, §19.4) `scout_execution` now has a positive PostgreSQL test.
 - Any failed read in the registry's single READ ONLY transaction fails closed to `unavailable`.
 - The mutation harness is manual, not in CI.
 - The deadline test costs ~10 s real time.
 - The `tx()`/`runReadOnly` listener change touches shared store code (all suites pass).
 - D9 (Package A `providerPolicy` getter TOCTOU) remains open for consolidated acceptance.
+
+## 19. PR-B2-R2 — closure of the independent R1 acceptance review (candidate `364e5ae`)
+
+Scope: the nine original findings were confirmed closed and are not reopened; no architecture change. R2 adds
+permanent coverage and corrects evidence and statistics. Nothing is merged, deployed, migrated or activated.
+
+### 19.1 NEW-01 — PostgreSQL version probe violated the hosted network guards
+`assertRunningServerVersion` opened an in-process `pg` connection, which the guarded lanes record as unexpected network
+(`net.connect`). The probe now runs in a **child process** over the instance's unix socket
+(`readVersionInChild`, `NODE_OPTIONS` cleared), so the guarded process opens no socket. Permanent regression:
+`test/disposablePostgresNetworkGuard.test.js` (3 tests; fails on the R1 helper, passes now) — no in-process connection
+attempt, a wrong `MAX_P005_EXPECT_PG_MAJOR` pin is rejected, and `MAX_P005_REQUIRE_EXPECTED_PG` without a pin is rejected.
+
+### 19.2 Six permanent behavioral regressions
+| Mutant | Invariant | Permanent test |
+|---|---|---|
+| N04 | an objective-scoped child cannot exist without a canonical same-tenant root (DB trigger) | `R2-N04` (schema suite) |
+| N11 | plan admission requires root `missionOwnership: "none"` (every other value and absence refused, zero rows) | `R2-N11` |
+| N12 | intervention only on a canonical, queued, unowned, mission-less root | `R2-N12` |
+| N18 | replay rejects a verifier whose recorded selection is not internal (`child_selection`) | `R2-N18` |
+| N20 | replay rejects child context-snapshot content edits with the fingerprint left intact (`child_context_integrity`) | `R2-N20` |
+| N23 | replay rejects a child whose persisted `execution_scope` drifted (`child_scope`) | `R2-N23` |
+Where the invariant concerns persisted state, the test forges it with the table's user triggers disabled (modelling direct SQL); each asserts the refusal code,
+the exact replay problem code and unchanged row counts, and has a positive control that proves the guard is the cause.
+
+### 19.3 Corrected mutation statistics
+Harness now has 42 defined mutants (M01–M42). **M03 is retired as equivalent**: `trustedAuthorization` is not exported
+and has exactly two call sites, each preceded by the tenant/actor binding, so the removed check is unreachable; this is
+pinned structurally in `maxP005PackageBStructure` rather than by weakening production code. **41/41 applicable
+mutants killed, 0 survivors, 0 invalid** (full run, PostgreSQL 16 locally); M37–M42 are the six above. The harness remains
+a manual developer tool, not a CI gate.
+
+### 19.4 Positive `scout_execution` coverage
+`test/maxP005PackageBR2ScoutExecutionPostgres.test.js` (3 tests): the production reader returns tenant-scoped, observed
+`agent_log` and `prospects` evidence for two tenants with differing observation times; admission that *requires*
+`scout_execution` evidence commits and its persisted event cites the scout refs, names no foreign tenant, and replays;
+a tenant with no scout rows cannot satisfy the requirement and persists nothing. `clients`, `missions`, `touchpoints`,
+`agent_log` and `prospects` are minimal stubs of the application schema (the real snapshot schema is not in the
+migration set); the acquisition-mission migration is the repository's own.
+
+### 19.5 PostgreSQL 18 evidence
+The dedicated workflow now runs `scripts/max-reliability/reportPostgresVersion.cjs`, which starts a disposable instance
+and prints the running server's `server_version` as a `::notice` annotation, a log line and a job-summary row, and runs
+the network-guard regression before the full lane. Local runs are PostgreSQL 16; the PG18 value is read from the
+hosted run for the final SHA (see the final report).
+
+### 19.6 Other
+`objectiveReadOnly.js` no longer claims READ ONLY rejects advisory locks (it does not).
