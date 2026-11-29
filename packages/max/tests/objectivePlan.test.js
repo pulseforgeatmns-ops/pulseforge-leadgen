@@ -35,7 +35,7 @@ function build(c = contract(), over = {}) {
   return P.buildScoutPlan({ tenantId: 't1', objectiveId: 'o1', contract: c, context: fresh(), now: NOW, ...over });
 }
 const clone = (v) => JSON.parse(JSON.stringify(v));
-function mutate(plan, fn) { const p = clone(plan); fn(p, (id) => p.steps.find(s => s.stepId === id)); return p; }
+function mutate(plan, fn, { keepFingerprint = false } = {}) { const p = clone(plan); if (!keepFingerprint) delete p.fingerprint; fn(p, (id) => p.steps.find(s => s.stepId === id)); return p; }
 function refused(code, fn) {
   assert.throws(fn, (e) => { assert.ok(e instanceof P.ObjectivePlanError, `expected ObjectivePlanError, got ${e && e.name}: ${e && e.message}`); assert.equal(e.code, code, `${e.code}: ${e.message}`); return true; });
 }
@@ -110,7 +110,7 @@ test('B3-02 the template refuses what the contract cannot hold or permit', () =>
 
 test('B3-02 a plan built without context validates and carries empty step input', () => {
   const c = contract();
-  const v = validate(P.buildScoutPlan({ tenantId: 't1', objectiveId: 'o1', contract: c }), c);
+  const v = validate(P.buildScoutPlan({ tenantId: 't1', objectiveId: 'o1', contract: c, now: NOW }), c);
   assert.deepEqual(v.steps.find(s => s.stepId === 'observe').input, {});
 });
 
@@ -158,7 +158,7 @@ test('B3-03 any semantic change changes the fingerprint; embedded fingerprints a
   const v = validate(plan, c);
   assert.equal(validate(v, c).fingerprint, v.fingerprint, 'a validated plan re-validates to itself');
   refused('objective_plan_fingerprint_mismatch', () => validate({ ...clone(v), fingerprint: 'f'.repeat(64) }, c));
-  refused('objective_plan_fingerprint_mismatch', () => validate(mutate(v, (p, s) => { s('observe').retryBudget = 0; }), c));
+  refused('objective_plan_fingerprint_mismatch', () => validate(mutate(v, (p, s) => { s('observe').retryBudget = 0; }, { keepFingerprint: true }), c));
 });
 
 /* ----------------------------------------------------------------- B3-04 */
@@ -289,7 +289,7 @@ test('B3-06 step and objective deadlines are validated', () => {
   // A passed deadline is refused for a new plan, but an already admitted plan replays.
   const after = new Date(c.deadlineAt).getTime() + 1;
   refused('objective_plan_deadline_exceeded', () => P.validateObjectivePlan(plan, c, { now: after }));
-  assert.ok(P.validateObjectivePlan(plan, c, { replay: true }), 'replay never re-evaluates now');
+  assert.ok(P.reconstructObjectivePlan(plan, c, { tenantId: 't1', objectiveId: 'o1' }), 'reconstruction never reads a clock');
   refused('objective_plan_deadline_exceeded', () => P.validateObjectivePlan(plan, c, { now: new Date(c.deadlineAt).getTime() }));
   assert.throws(() => P.validateObjectivePlan(plan, c, {}), P.ObjectivePlanError, 'now must be supplied');
 });
@@ -308,7 +308,7 @@ test('B3-06 evidence freshness boundary: fresh iff 0 <= age <= freshnessMs; 0 is
   assert.ok(build(zero, { context: { evidenceRefs: ['r'], capturedAt: new Date(NOW).toISOString() } }));
   const c = contract(); const plan = build(c);
   refused('objective_plan_context_stale', () => validate(plan, c, { now: NOW + 120_000 }));
-  assert.ok(P.validateObjectivePlan(plan, c, { replay: true }), 'an admitted plan is not re-judged on freshness');
+  assert.ok(P.reconstructObjectivePlan(plan, c, { tenantId: 't1', objectiveId: 'o1' }), 'reconstruction is not re-judged on freshness');
   refused('objective_plan_context_stale', () => validate(mutate(plan, (p, s) => { delete s('observe').input.capturedAt; }), c));
 });
 
@@ -379,7 +379,10 @@ test('B3-04 a hostile contract or plan cannot be admitted through prototype tric
 /* ------------------------------------------------ pure child derivation */
 
 function derive(plan, c, over = {}) {
-  return P.deriveChildTaskInputs({ plan, contract: c, tenantId: 't1', objectiveId: 'o1', rootTaskId: 'root-1', ...over });
+  return P.deriveChildTaskInputs({ plan, contract: c, tenantId: 't1', objectiveId: 'o1', rootTaskId: 'root-1', now: NOW, ...over });
+}
+function reconstruct(plan, c, over = {}) {
+  return P.reconstructChildTaskInputs({ plan, contract: c, tenantId: 't1', objectiveId: 'o1', rootTaskId: 'root-1', ...over });
 }
 
 test('B3-06 child derivation is pure, deterministic and dependency-ordered', () => {
@@ -455,7 +458,8 @@ test('B3-06 the module is pure: it neither reads the clock nor randomness, and n
     const deepFreeze = (v) => { if (v && typeof v === 'object') { Object.freeze(v); Object.values(v).forEach(deepFreeze); } return v; };
     deepFreeze(plan);
     const valid = P.validateObjectivePlan(plan, c, { now: NOW });
-    P.deriveChildTaskInputs({ plan, contract: c, tenantId: 't1', objectiveId: 'o1', rootTaskId: 'root' });
+    P.deriveChildTaskInputs({ plan, contract: c, tenantId: 't1', objectiveId: 'o1', rootTaskId: 'root', now: NOW });
+    P.reconstructChildTaskInputs({ plan, contract: c, tenantId: 't1', objectiveId: 'o1', rootTaskId: 'root' });
     assert.deepEqual(JSON.parse(JSON.stringify(plan)), frozen, 'input plan is untouched');
     assert.ok(Object.isFrozen(valid) && Object.isFrozen(valid.steps));
   } finally { Date.now = realNow; Math.random = realRandom; }
@@ -632,4 +636,237 @@ test('R1-STEPID a malformed step id is refused for the identifier reason, not a 
 
 test('R1 maxChildren is documented as a temporary total-children cap', () => {
   assert.equal(P.planningLimits(contract()).childCeilingSemantics, 'total_materialized_children_v1_temporary');
+});
+
+/* ======================= B1-01-R2 (F2, F3, F4, F8, odd retries) ======================= */
+
+// Independent oracle: decimal text via toFixed(6), never the module's arithmetic.
+const toMicro = (n) => { const [w, f] = n.toFixed(6).split('.'); return BigInt(w) * 1_000_000n + BigInt(f); };
+const fromMicro = (m) => Number(`${m / 1_000_000n}.${(m % 1_000_000n).toString().padStart(6, '0')}`);
+const REPRESENTATIVE_CAPS = [0, 1, 2, 10, 100, 3074, 25000, 50000, 100000, 0.5, 0.1, 0.3, 0.7, 0.000001, 0.000002, 0.000003,
+  0.333333, 0.999999, 1.000001, 7.000001, 1024.666666, 12345.678901, 99999.999999, 123456789.123456, 999999999.999999, 1e9];
+
+test('R2-F2 the builder allocates exactly floor(cap/3) micro-units per specialist step for every representative cap', () => {
+  for (const cap of REPRESENTATIVE_CAPS) {
+    const c = contract({ budget: { caps: { usd: cap } } });
+    const plan = build(c); // builder self-validates; this is the F2 false-rejection regression (e.g. 3074)
+    const m = toMicro(cap);
+    const share = m / 3n;
+    const byId = Object.fromEntries(plan.steps.map(s => [s.stepId, s]));
+    assert.equal(toMicro(byId.observe.budget.usd), share, `cap ${cap}: observe share`);
+    assert.equal(toMicro(byId.recommend.budget.usd), share, `cap ${cap}: recommend share`);
+    assert.equal(byId.verify.budget.usd, 0);
+    assert.ok(share * 2n <= m, `cap ${cap}: aggregate within cap`);
+    assert.ok(validate(plan, c), `cap ${cap}: validates`);
+  }
+});
+
+test('R2-F2 floor-to-ceil and wrong-share allocations are pinned (mutation guards)', () => {
+  // cap 3074 has 3074000000 micro; 3074000000 % 3 == 2 so floor != ceil != round.
+  const c = contract({ budget: { caps: { usd: 3074 } } });
+  const s = build(c).steps.find(x => x.stepId === 'observe');
+  assert.equal(s.budget.usd, 1024.666666, 'floor(3074e6/3) micro, not ceil (1024.666667) and not a half');
+  assert.notEqual(s.budget.usd, 1024.666667);
+  const c2 = contract({ budget: { caps: { usd: 0.000003, calls: 100000 } } });
+  const p2 = build(c2).steps.find(x => x.stepId === 'recommend');
+  assert.deepEqual(p2.budget, { usd: 0.000001, calls: 33333.333333 });
+  // cap 1 -> 333333 micro each (not 333334, not 500000)
+  assert.equal(build(contract({ budget: { caps: { usd: 1 } } })).steps[0].budget.usd, 0.333333);
+});
+
+test('R2-F2 builder output is already validated (frozen, fingerprinted) and never invalid', () => {
+  const c = contract(); const plan = build(c);
+  assert.ok(Object.isFrozen(plan) && Object.isFrozen(plan.steps));
+  assert.equal(plan.fingerprint, P.planFingerprint(plan));
+  assert.deepEqual(validate(plan, c), plan);
+});
+
+test('R2-F2 one-micro-unit boundary: aggregate == cap passes, +1 micro fails, for every representative cap', () => {
+  for (const cap of REPRESENTATIVE_CAPS.filter(x => x > 0)) {
+    const c = contract({ budget: { caps: { usd: cap } } });
+    const plan = build(c); const m = toMicro(cap);
+    const split = (a, b) => mutate(plan, (p, s) => { s('observe').budget.usd = fromMicro(a); s('recommend').budget.usd = fromMicro(b); });
+    const half = m / 2n;
+    assert.ok(validate(split(half, m - half), c), `cap ${cap}: exactly at cap`);
+    refused('objective_plan_budget_exceeded', () => validate(split(half, m - half + 1n), c));       // +1 micro
+    refused('objective_plan_budget_exceeded', () => validate(split(half + 1n, m - half + 1n), c));  // +2 micro (reviewer's two-micro overrun)
+    refused('objective_plan_budget_exceeded', () => validate(mutate(plan, (p, s) => { s('verify').budget.usd = 0.000001; s('observe').budget.usd = fromMicro(m); }), c));
+  }
+});
+
+test('R2-F2 floating-point sums that are exact in decimal are accepted (no false rejection)', () => {
+  const c = contract({ budget: { caps: { usd: 0.3 } } });
+  const plan = build(c);
+  assert.equal(0.1 + 0.2 === 0.3, false, 'premise: float addition is inexact');
+  assert.ok(validate(mutate(plan, (p, s) => { s('observe').budget.usd = 0.1; s('recommend').budget.usd = 0.2; }), c));
+  refused('objective_plan_budget_exceeded', () => validate(mutate(plan, (p, s) => { s('observe').budget.usd = 0.1; s('recommend').budget.usd = 0.200001; }), c));
+});
+
+test('R2-F8 excess precision and near-multiples are refused, never rounded (precision bypass)', () => {
+  const c = contract({ budget: { caps: { usd: 100000 } } }); const plan = build(c);
+  for (const bad of [1e-7, 4e-7, 4.9999999e-7, 0.1 + 0.2, 0.5000004, 100000.00000000001, 50000.0000001, 0.0000005, 1 / 3, 2 / 3 * 1000]) {
+    refused('objective_plan_budget_unrepresentable', () => validate(mutate(plan, (p, s) => { s('observe').budget.usd = bad; }), c));
+  }
+  // The reviewer's near-multiple bypass: two steps each a hair over half the cap in float-noise.
+  refused('objective_plan_budget_unrepresentable', () => validate(mutate(plan, (p, s) => { s('observe').budget.usd = 50000.00000000001; s('recommend').budget.usd = 50000; }), c));
+});
+
+test('R2-F8 unsupported magnitudes and non-finite values are refused for steps and for contract caps', () => {
+  const c = contract({ budget: { caps: { usd: 1e9 } } }); const plan = build(c);
+  for (const bad of [1e9 + 1, 1e10, 1e21, 1e300, Number.MAX_SAFE_INTEGER, Number.MAX_VALUE, Infinity, -Infinity, NaN, -1, -1e-6, '1', null, true, [], {}]) {
+    assert.throws(() => validate(mutate(plan, (p, s) => { s('observe').budget.usd = bad; }), c), (e) => e instanceof P.ObjectivePlanError, String(JSON.stringify(bad)));
+  }
+  { const raw = { ...plan, steps: plan.steps.map(x => ({ ...x, budget: { ...x.budget } })) }; delete raw.fingerprint; raw.steps[0].budget.usd = 10n; assert.throws(() => validate(raw, c), P.ObjectivePlanError); }
+  refused('objective_plan_budget_unrepresentable', () => validate(mutate(plan, (p, s) => { s('observe').budget.usd = 1e9 + 1; }), c));
+  // Package A still admits these caps; Package B refuses to plan under them.
+  for (const cap of [1e9 + 1, 1e12, 0.1234567, 1e-9, 1e21]) {
+    const big = contract({ budget: { caps: { usd: cap } } });
+    refused('objective_plan_budget_unrepresentable', () => build(big));
+  }
+  assert.ok(build(contract({ budget: { caps: { usd: 1e9 } } })));
+  assert.ok(build(contract({ budget: { caps: { usd: 999999999.999999 } } })));
+  assert.ok(build(contract({ budget: { caps: { usd: 0.000001 } } })));
+});
+
+test('R2-F8 aggregate enforcement holds at maximum magnitude (no unsafe-integer wrap)', () => {
+  const c = contract({ budget: { caps: { usd: 1e9, calls: 999999999.999999 } } }); const plan = build(c);
+  const maxed = mutate(plan, (p, s) => { s('observe').budget.usd = 1e9; s('recommend').budget.usd = 0.000001; });
+  refused('objective_plan_budget_exceeded', () => validate(maxed, c));
+  refused('objective_plan_budget_exceeded', () => validate(mutate(plan, (p, s) => { s('observe').budget.calls = 999999999.999999; s('recommend').budget.calls = 999999999.999999; }), c));
+  assert.ok(validate(mutate(plan, (p, s) => { s('observe').budget.usd = 1e9; s('recommend').budget.usd = 0; }), c));
+});
+
+test('R2-odd-retries odd maxRetries splits to floor(n/2) per specialist step and never exceeds the contract', () => {
+  for (const n of [0, 1, 2, 3, 5, 7, 19, 20]) {
+    const c = contract({ plan: { maxSteps: 5, maxChildren: 5, maxReplans: 0, maxRetries: n } });
+    const plan = build(c);
+    const r = Object.fromEntries(plan.steps.map(s => [s.stepId, s.retryBudget]));
+    assert.deepEqual(r, { observe: Math.floor(n / 2), recommend: Math.floor(n / 2), verify: 0 }, `maxRetries ${n}`);
+    assert.ok(r.observe + r.recommend <= n);
+    if (n > 0) refused('objective_plan_retry_exceeded', () => validate(mutate(plan, (p, s) => { s('observe').retryBudget = Math.ceil(n / 2); s('recommend').retryBudget = Math.ceil(n / 2) + (n % 2 ? 0 : 1); }), c));
+  }
+});
+
+/* ---- F3: strict timestamps -------------------------------------------------- */
+
+const BAD_NOW = [null, undefined, '', ' ', true, false, [], {}, NaN, Infinity, -Infinity, '5', '1700000000000', '2030-01-01T00:00:00.000Z', 10n, new Date(NaN), () => 1, Symbol.iterator];
+const BAD_TS = [null, undefined, '', ' ', true, false, 0, 1e12, [], {}, NaN, Infinity, -Infinity, '2030-01-01', '2030-01-01T00:00:00Z',
+  '2030-01-01T00:00:00.000+00:00', ' 2030-01-01T00:00:00.000Z', '2030-01-01T00:00:00.000Z ', '2030-13-01T00:00:00.000Z', '2030-02-30T00:00:00.000Z', 'tomorrow', '+275760-09-13T00:00:00.001Z'];
+
+test('R2-F3 `now` is never coerced: every malformed clock is refused by every admission entry point', () => {
+  const c = contract(); const plan = build(c);
+  for (const bad of BAD_NOW) {
+    const label = typeof bad === 'bigint' ? 'bigint' : (typeof bad === 'symbol' || typeof bad === 'function' ? typeof bad : String(JSON.stringify(bad)));
+    refused('objective_plan_now_invalid', () => P.validateObjectivePlan(plan, c, { now: bad })); // label: label
+    refused('objective_plan_now_invalid', () => P.buildScoutPlan({ tenantId: 't1', objectiveId: 'o1', contract: c, now: bad }));
+    refused('objective_plan_now_invalid', () => derive(plan, c, { now: bad }));
+    assert.throws(() => P.evidenceFresh(new Date(NOW - 1).toISOString(), bad, 60_000), (e) => e.code === 'objective_plan_now_invalid', label);
+  }
+  assert.ok(P.validateObjectivePlan(plan, c, { now: new Date(NOW) }), 'a valid Date is accepted');
+  assert.ok(P.validateObjectivePlan(plan, c, { now: NOW }), 'a finite number is accepted');
+});
+
+test('R2-F3 malformed `now` can neither admit an expired plan nor make stale evidence fresh', () => {
+  const c = contract(); const plan = build(c);
+  const expired = new Date(c.deadlineAt).getTime() + 1;
+  refused('objective_plan_deadline_exceeded', () => P.validateObjectivePlan(plan, c, { now: expired }));
+  for (const bad of [null, '', false, [], 0 === 1 ? 0 : '0']) refused('objective_plan_now_invalid', () => P.validateObjectivePlan(plan, c, { now: bad }));
+  // Previously Number(null) === 0 let a clock of "0" pass the deadline test and make any capture look fresh.
+  for (const bad of [null, '', false, []]) assert.throws(() => P.evidenceFresh(new Date(NOW).toISOString(), bad, 0), P.ObjectivePlanError);
+});
+
+test('R2-F3 malformed timestamps in context, step deadlines and step input are refused (no coercion)', () => {
+  const c = contract(); const plan = build(c);
+  for (const bad of BAD_TS) {
+    assert.throws(() => validate(mutate(plan, (p, s) => { s('observe').deadlineAt = bad; }), c), P.ObjectivePlanError, `deadline ${String(typeof bad === 'object' ? JSON.stringify(bad) : bad)}`);
+    assert.throws(() => validate(mutate(plan, (p, s) => { s('observe').input.capturedAt = bad; }), c), P.ObjectivePlanError, `capturedAt ${String(typeof bad === 'object' ? JSON.stringify(bad) : bad)}`);
+    assert.throws(() => build(c, { context: { evidenceRefs: ['r'], capturedAt: bad } }), P.ObjectivePlanError, `context ${String(typeof bad === 'object' ? JSON.stringify(bad) : bad)}`);
+    assert.throws(() => P.evidenceFresh(bad, NOW, 60_000), P.ObjectivePlanError);
+    assert.throws(() => P.reconstructObjectivePlan(mutate(plan, (p, s) => { s('observe').deadlineAt = bad; }), c, { tenantId: 't1', objectiveId: 'o1' }), P.ObjectivePlanError);
+  }
+});
+
+test('R2-F3 zero-freshness semantics are preserved under strict parsing', () => {
+  const z = contract({ evidenceFreshnessMs: 0 });
+  assert.ok(build(z, { context: { evidenceRefs: ['r'], capturedAt: new Date(NOW).toISOString() } }));
+  refused('objective_plan_context_stale', () => build(z, { context: { evidenceRefs: ['r'], capturedAt: new Date(NOW - 1).toISOString() } }));
+  refused('objective_plan_context_stale', () => build(z, { context: { evidenceRefs: ['r'], capturedAt: new Date(NOW + 1).toISOString() } }));
+  assert.equal(P.evidenceFresh(new Date(NOW).toISOString(), new Date(NOW), 0), true);
+  assert.equal(P.evidenceFresh(new Date(NOW - 1).toISOString(), NOW, 0), false);
+});
+
+/* ---- F4: explicit bindings; admission vs reconstruction ---------------------- */
+
+test('R2-F4 derivation requires every binding explicitly; missing bindings are refused', () => {
+  const c = contract(); const plan = build(c);
+  const full = { plan, contract: c, tenantId: 't1', objectiveId: 'o1', rootTaskId: 'root-1', now: NOW };
+  for (const [fn, name] of [[P.deriveChildTaskInputs, 'admission'], [P.reconstructChildTaskInputs, 'reconstruction']]) {
+    for (const key of ['plan', 'contract', 'tenantId', 'objectiveId', 'rootTaskId']) {
+      for (const bad of [undefined, null, '', ' ', true, {}, []]) {
+        const args = { ...full, [key]: bad }; if (name === 'reconstruction') delete args.now;
+        assert.throws(() => fn(args), (e) => (e instanceof P.ObjectivePlanError && /^objective_plan_/.test(e.code)) || (key === 'contract' && e instanceof C.ObjectiveContractError), `${name} ${key}=${JSON.stringify(bad)}`);
+      }
+      const missing = { ...full }; delete missing[key]; if (name === 'reconstruction') delete missing.now;
+      refused('objective_plan_binding_required', () => fn(missing));
+    }
+  }
+  assert.throws(() => P.deriveChildTaskInputs(), P.ObjectivePlanError);
+  assert.throws(() => P.reconstructChildTaskInputs(), P.ObjectivePlanError);
+  assert.throws(() => P.reconstructObjectivePlan(plan, c), P.ObjectivePlanError);
+  assert.throws(() => P.reconstructObjectivePlan(plan, c, { tenantId: 't1' }), P.ObjectivePlanError);
+  assert.throws(() => P.reconstructObjectivePlan(plan, c, { objectiveId: 'o1' }), P.ObjectivePlanError);
+});
+
+test('R2-F4 conflicting bindings are refused with specific codes in both modes', () => {
+  const c = contract(); const plan = build(c);
+  for (const fn of [derive, reconstruct]) {
+    refused('objective_plan_tenant_mismatch', () => fn(plan, c, { tenantId: 't2' }));
+    refused('objective_plan_objective_mismatch', () => fn(plan, c, { objectiveId: 'o2' }));
+    refused('objective_plan_contract_mismatch', () => fn(plan, contract({ escalationPolicy: 'other' })));
+    refused('objective_plan_template_unapproved', () => fn({ ...plan, template: 'x' }, c));
+  }
+});
+
+test('R2-F4 there is no replay bypass: the option is removed and unknown options are refused', () => {
+  const c = contract(); const plan = build(c);
+  const expired = new Date(c.deadlineAt).getTime() + 1;
+  for (const opt of [{ replay: true }, { replay: false }, { admission: false }, { trusted: true }, { allowExpired: true }, { persisted: true }]) {
+    refused('objective_plan_option_unknown', () => P.validateObjectivePlan(plan, c, { now: NOW, ...opt }));
+    refused('objective_plan_option_unknown', () => P.reconstructObjectivePlan(plan, c, { tenantId: 't1', objectiveId: 'o1', ...opt }));
+    refused('objective_plan_option_unknown', () => derive(plan, c, opt));
+    refused('objective_plan_option_unknown', () => reconstruct(plan, c, opt));
+  }
+  // A caller-supplied boolean cannot relax admission: an expired plan stays refused whatever is passed.
+  refused('objective_plan_option_unknown', () => P.validateObjectivePlan(plan, c, { now: expired, replay: true }));
+  refused('objective_plan_deadline_exceeded', () => P.validateObjectivePlan(plan, c, { now: expired }));
+  refused('objective_plan_deadline_exceeded', () => derive(plan, c, { now: expired }));
+  // reconstruction takes no clock at all
+  refused('objective_plan_option_unknown', () => P.reconstructObjectivePlan(plan, c, { tenantId: 't1', objectiveId: 'o1', now: NOW }));
+  refused('objective_plan_option_unknown', () => reconstruct(plan, c, { now: NOW }));
+  assert.equal(Object.keys(P).some(k => /replay/i.test(k)), false);
+});
+
+test('R2-F4 admission and reconstruction are separate: reconstruction skips only the clock, never the structure', () => {
+  const c = contract(); const plan = build(c);
+  const expired = new Date(c.deadlineAt).getTime() + 1;
+  refused('objective_plan_deadline_exceeded', () => derive(plan, c, { now: expired }));
+  refused('objective_plan_context_stale', () => derive(plan, c, { now: NOW + 120_000 }));
+  assert.deepEqual(reconstruct(plan, c), derive(plan, c), 'same plan, same children');
+  assert.equal(P.reconstructObjectivePlan(plan, c, { tenantId: 't1', objectiveId: 'o1' }).fingerprint, plan.fingerprint);
+  // Structure is still enforced during reconstruction.
+  refused('objective_plan_budget_exceeded', () => reconstruct(mutate(plan, (p, s) => { s('observe').budget.usd = 5; }), c));
+  refused('objective_plan_template_mismatch', () => reconstruct(mutate(plan, (p, s) => { s('observe').authority = 'recommend'; }), c));
+  refused('objective_plan_fingerprint_mismatch', () => reconstruct(mutate(plan, (p, s) => { s('observe').retryBudget = 0; }, { keepFingerprint: true }), c));
+  refused('objective_plan_budget_unrepresentable', () => reconstruct(mutate(plan, (p, s) => { s('observe').budget.usd = 1e-7; }), c));
+  // Reconstruction output claims no persisted acceptance.
+  assert.equal(Object.keys(reconstruct(plan, c)[0]).some(k => /persisted|replay|trusted/i.test(k)), false);
+  assert.equal(JSON.stringify(reconstruct(plan, c)).match(/persisted|replay|trusted/i), null);
+});
+
+test('R2-F4 admission and reconstruction require a contract object (no silent unbound validation)', () => {
+  const plan = build();
+  for (const bad of [undefined, null, '', 'x', 0, true, []]) {
+    refused('objective_plan_binding_required', () => P.validateObjectivePlan(plan, bad, { now: NOW }));
+    refused('objective_plan_binding_required', () => P.reconstructObjectivePlan(plan, bad, { tenantId: 't1', objectiveId: 'o1' }));
+  }
 });

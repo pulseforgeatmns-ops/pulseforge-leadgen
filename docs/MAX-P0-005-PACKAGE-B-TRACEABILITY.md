@@ -123,3 +123,37 @@ Observation (not changed): children keep `executionScope.kind = 'objective_orche
 1. **External-action fencing for mission-less objective children (blocking).** `externalActionLedger` fences only `specialist='max_objective'` / `role='root'` tasks and tasks whose claim carries a mission. Derived children (`scout` steps and the `max_objective_verifier`) are mission-less, non-root tasks and are **not** covered by that fence. PR-B2 must not be accepted until mission-less objective children are demonstrated, against real PostgreSQL, to be unable to bypass durable ownership (`taskFence`, lease, deadline, fence epoch) or external-action authorization — including: a child cannot claim or dispatch an external action without an owned fence and an explicit authorization; the verifier child can never dispatch anything; and a child cannot use a null-mission claim to reach a provider. This is **not** implemented in B1-01-R1.
 2. **PostgreSQL 18 validation (D14)** of the plan persistence, child acceptance and Package A invariants is required before PR-B2 acceptance. Only PostgreSQL 16.15 was available for B1-01-R1 evidence.
 3. The PostgreSQL compatibility test is not wired into `test:max:reliability-core` (outside the R1 change boundary); PR-B2 must wire it.
+
+## 10. B1-01-R2 remediation (F2, F3, F4, F8 + odd `maxRetries`)
+
+Starting SHA `90f020f`. Scope: `ObjectivePlan.js`, its tests, the PostgreSQL compatibility test (interface fix only: `now` passed to admission derivation) and this document. Package A, migrations and services untouched.
+
+### 10.1 Design
+
+- **Budgets are exact micro-units.** A budget is a JS number converted from its shortest round-trip decimal text (`String(value)`) to a BigInt of micro-units; never `value * 1e6`. Refused (`objective_plan_budget_unrepresentable`): exponent-form text, more than 6 fractional digits, values above 1e9 units, negatives, non-finite, non-numbers. The 1e9 ceiling keeps every accepted value within 15 significant digits, so number↔micro conversion round-trips exactly. Aggregate totals and cap comparisons are BigInt; no float tolerance remains. Package A still admits larger/finer caps; Package B refuses to plan under them.
+- **Allocation.** Each specialist step gets `floor(capMicro / 3)` (BigInt); the verifier gets 0; `retryEach = floor(maxRetries / 2)` for observe and recommend. The builder returns `validateObjectivePlan(built, c, { now })`, so builder output is always a validated, frozen, fingerprinted plan.
+- **Clock.** `now` is a Date or finite number only; null, '', booleans, arrays, objects, numeric strings, NaN, ±Infinity, BigInt are refused (`objective_plan_now_invalid`). Timestamps must be canonical ISO strings. Zero-freshness semantics unchanged (only `capturedAt === now` is fresh).
+- **Admission vs reconstruction.** `validateObjectivePlan` / `deriveChildTaskInputs` are admission and require `now`; the `replay` option is removed (unknown options throw `objective_plan_option_unknown`). `reconstructObjectivePlan` / `reconstructChildTaskInputs` take no clock, require explicit `tenantId`, `objectiveId` (and `rootTaskId`, contract), and still enforce all structure, budget, template and fingerprint rules. They are **not** proof of persisted acceptance; trusted replay authorization is PR-B2.
+- Non-object contract → `objective_plan_binding_required`; non-JSON step data (e.g. BigInt) → `objective_plan_invalid` instead of a raw TypeError.
+
+### 10.2 Finding → regression
+
+| Finding | Regressions (`packages/max/tests/objectivePlan.test.js`) |
+|---|---|
+| F2 | `R2-F2` allocation for 26 representative caps (3074, 25000, 50000, 100000, fractions, 1e9, 999999999.999999, 1 micro); floor/ceil/wrong-share pins; builder output validated; ±1/+2 micro boundaries per cap; exact-decimal float sums |
+| odd retries | `R2-odd-retries` for maxRetries 0,1,2,3,5,7,19,20 |
+| F3 | `R2-F3` 18 malformed clocks × 4 entry points; expired plan / stale evidence cannot be admitted with a bad clock; 23 malformed timestamps in context, step deadline, capturedAt, reconstruction; zero-freshness preserved |
+| F4 | `R2-F4` missing/blank/ill-typed binding matrix for both derivations; conflicting tenant/objective/contract codes; no replay bypass (6 option names); admission vs reconstruction separation; contract-object requirement |
+| F8 | `R2-F8` excess precision and near-multiples (incl. 1e-7, 0.1+0.2, 50000.00000000001); magnitude and non-finite refusals for steps and caps; aggregate at maximum magnitude |
+
+### 10.3 Results
+
+- Mutation probes (`/tmp/mut.py`, original restored after each): floor→ceil share, divisor 3→2, aggregate check removed, aggregate `>=`, 7 fractional digits allowed, magnitude cap removed, retry floor→ceil, `now` coercion, builder self-validation removed, `replay` option re-allowed, reconstruction accepting `now`, binding requirement removed, contract null check removed: **13/13 killed**. (One initial survivor — the contract null check — led to a dedicated regression.)
+- `objectivePlan.test.js` 43 → 61 tests, all pass. Package A `objectiveContract.test.js` 8/8. PostgreSQL (postgres user): `maxObjectiveContractPostgres` 5, `maxP005PackageAReviewRegressionPostgres` 46, `maxP005PackageBObjectivePlanPostgres` 6 — 57/57. Unit lane: 2995 tests, 2994 pass, 0 fail, 0 skipped, 1 todo (baseline 2977 / 2976; +18 = new plan tests).
+
+### 10.4 Limitations and deferred obligations
+
+- Persisted acceptance and trusted replay authorization, durable refusal identity, replay deduplication and transactional refusal counting (ceiling `min(8, maxReplans + 1)`) → PR-B2.
+- `executionScope.kind` remains `objective_orchestration`; PR-B2 must establish consistent root/child classification at every integration boundary.
+- Budgets above 1e9 units or finer than 6 decimals are unplannable by Package B (by design).
+- The three mandatory PR-B2 acceptance requirements in §9 (external-action fencing for mission-less children, PostgreSQL 18 validation, wiring the PostgreSQL test into `test:max:reliability-core`) are unchanged and still open.

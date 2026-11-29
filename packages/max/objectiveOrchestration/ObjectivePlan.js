@@ -38,7 +38,6 @@ const MAX_STEP_INPUT_BYTES = 4 * 1024;
 const MAX_EVIDENCE_REFS = 10;
 const MAX_EVIDENCE_REF_LENGTH = 128;
 const MAX_AUTHORITY = 'recommend'; // execute is never inferred; B never exceeds recommend
-const BUDGET_SCALE = 1_000_000; // budgets are summed as integer micro-units, never floats
 const STEP_ID = /^[a-z][a-z0-9_]{0,31}$/;
 
 // Package A classifies a task as an objective ROOT when it is mission-less,
@@ -126,19 +125,45 @@ function timestamp(v, name) {
   if (Number.isNaN(d.getTime()) || d.toISOString() !== v) throw invalid(`${name} must be a canonical ISO-8601 UTC timestamp`);
   return d.getTime();
 }
+/** `now` is a Date or a finite number of epoch ms. No coercion: null, '', true, [], '5' are all refused. */
 function nowMs(now) {
-  const n = now instanceof Date ? now.getTime() : Number(now);
-  if (!Number.isFinite(n)) throw invalid('now must be supplied by the caller as a finite timestamp');
+  const n = now instanceof Date ? now.getTime() : (typeof now === 'number' ? now : NaN);
+  if (!Number.isFinite(n)) throw invalid('now must be supplied by the caller as a Date or finite epoch-ms number', 'objective_plan_now_invalid');
   return n;
 }
-function microUnits(value, name) {
-  const n = Number(value);
-  if (typeof value !== 'number' || !Number.isFinite(n) || n < 0) throw invalid(`${name} must be a finite non-negative number`);
-  const micro = Math.round(n * BUDGET_SCALE);
-  if (!Number.isSafeInteger(micro) || Math.abs(n * BUDGET_SCALE - micro) > 1e-7) throw invalid(`${name} must be a multiple of 1e-6`);
+/** Identifier binding: a non-empty trimmed string, or a safe integer (rendered as text). Nothing else is coerced. */
+function idText(v, name) {
+  if (typeof v === 'number' && Number.isSafeInteger(v)) return String(v);
+  if (typeof v !== 'string') throw new ObjectivePlanError('objective_plan_binding_required', `${name} binding is required`);
+  return str(v, name);
+}
+/**
+ * Exact budget arithmetic. Budgets are decimal numbers with at most six
+ * fractional digits and a magnitude of at most 1e9 units, converted through
+ * the shortest round-trip decimal text (never `value * 1e6`) into BigInt
+ * micro-units. Sums and comparisons are BigInt, so no rounding, tolerance or
+ * unsafe-integer arithmetic exists anywhere in the budget path. Anything that
+ * cannot be represented exactly is refused (Package B may refuse what Package A
+ * admits). Magnitude <= 1e9 keeps every value within 15 significant digits, so
+ * microToNumber/decimalToMicro round-trip exactly.
+ */
+const MAX_BUDGET_MICRO = 10n ** 15n;
+function decimalToMicro(value, name) {
+  const bad = (m) => invalid(`${name} ${m}`, 'objective_plan_budget_unrepresentable');
+  if (typeof value !== 'number' || !Number.isFinite(value) || value < 0) throw bad('must be a finite non-negative number');
+  const text = String(value); // shortest decimal that round-trips this exact double
+  if (/e/i.test(text)) throw bad(value >= 1 ? 'exceeds the supported magnitude' : 'has more than 6 decimal places');
+  const [whole, frac = ''] = text.split('.');
+  if (frac.length > 6) throw bad('has more than 6 decimal places');
+  const micro = BigInt(whole) * 1_000_000n + BigInt(frac.padEnd(6, '0'));
+  if (micro > MAX_BUDGET_MICRO) throw bad('exceeds the supported magnitude (1e9 units)');
   return micro;
 }
-function capMicro(cap) { return Math.floor(Number(cap) * BUDGET_SCALE + 1e-6); }
+function microToNumber(micro) {
+  const n = Number(`${micro / 1_000_000n}.${(micro % 1_000_000n).toString().padStart(6, '0')}`);
+  if (decimalToMicro(n, 'allocation') !== micro) throw invalid('allocation is not exactly representable', 'objective_plan_budget_unrepresentable');
+  return n;
+}
 
 /* ------------------------------------------------------------------ limits */
 
@@ -193,6 +218,7 @@ function verifiedContract(contract) {
 
 /** Deterministic reviewed Scout template: observe -> recommend -> verify. */
 function buildScoutPlan({ tenantId, objectiveId, contract, context, now, revision = 1 } = {}) {
+  nowMs(now); // admission needs an explicit, valid clock
   const c = verifiedContract(contract);
   const limits = planningLimits(c);
   if (revision !== 1) throw invalid('replans are unsupported in Package B (revision 1 only)', 'objective_plan_replan_unsupported');
@@ -206,7 +232,7 @@ function buildScoutPlan({ tenantId, objectiveId, contract, context, now, revisio
     input.evidenceRefs = boundedRefs(ctx.evidenceRefs);
     input.capturedAt = ctx.capturedAt;
     timestamp(input.capturedAt, 'context.capturedAt');
-    if (now !== undefined && !evidenceFresh(input.capturedAt, now, c.evidenceFreshnessMs)) {
+    if (!evidenceFresh(input.capturedAt, now, c.evidenceFreshnessMs)) {
       throw invalid('captured context is stale or from the future', 'objective_plan_context_stale');
     }
   } else if (ctx.capturedAt !== undefined) {
@@ -215,7 +241,7 @@ function buildScoutPlan({ tenantId, objectiveId, contract, context, now, revisio
   const retryEach = Math.floor(limits.maxRetries / 2);
   // Each specialist step gets a third of every cap (integer micro-units); the
   // internal verifier consumes none, so the aggregate can never exceed a cap.
-  const share = () => Object.fromEntries(Object.entries(c.budget.caps).map(([d, cap]) => [d, Math.floor(capMicro(cap) / 3) / BUDGET_SCALE]));
+  const share = () => Object.fromEntries(Object.entries(c.budget.caps).map(([d, cap]) => [d, microToNumber(decimalToMicro(cap, `contract cap ${d}`) / 3n)]));
   const step = (shape, extra) => {
     const cap = STEP_CAPABILITY_POLICY[shape.policy];
     return {
@@ -224,9 +250,9 @@ function buildScoutPlan({ tenantId, objectiveId, contract, context, now, revisio
     };
   };
   const [observeShape, recommendShape, verifyShape] = SCOUT_TEMPLATE_SHAPE;
-  return canonicalizePlan({
+  const built = canonicalizePlan({
     schemaVersion: PLAN_SCHEMA_VERSION, revision, template: SCOUT_TEMPLATE,
-    tenantId: str(tenantId, 'tenantId'), objectiveId: str(String(objectiveId), 'objectiveId'),
+    tenantId: idText(tenantId, 'tenantId'), objectiveId: idText(objectiveId, 'objectiveId'),
     contractFingerprint: fingerprint(c),
     steps: [
       step(observeShape, { budget: share(), retryBudget: retryEach, coversPredicates: [], input }),
@@ -238,6 +264,8 @@ function buildScoutPlan({ tenantId, objectiveId, contract, context, now, revisio
     ],
     completion: { verifierStepId: SCOUT_TEMPLATE_VERIFIER_STEP, requiredPredicates: c.successPredicates },
   });
+  // The builder never returns something the validator would refuse.
+  return validateObjectivePlan(built, c, { now });
 }
 
 function boundedRefs(refs) {
@@ -262,6 +290,10 @@ const PLAN_REQUIRED = ['schemaVersion', 'revision', 'template', 'tenantId', 'obj
  * coversPredicates, requiredPredicates. Ordered data (evidenceRefs ranking) is
  * never reordered.
  */
+function plainJsonClone(v) {
+  try { return JSON.parse(JSON.stringify(v)); } catch (_) { throw invalid('plan step must be plain JSON data'); }
+}
+
 function canonicalizePlan(plan) {
   if (!isObject(plan)) throw invalid('plan must be an object');
   if (!Array.isArray(plan.steps)) throw invalid('steps must be an array');
@@ -274,7 +306,7 @@ function canonicalizePlan(plan) {
   const normalized = new Map();
   for (const [id, s] of byId) {
     normalized.set(id, {
-      ...JSON.parse(JSON.stringify(s)),
+      ...plainJsonClone(s),
       dependsOn: Array.isArray(s.dependsOn) ? [...s.dependsOn].sort() : s.dependsOn,
       coversPredicates: Array.isArray(s.coversPredicates) ? [...s.coversPredicates].sort() : s.coversPredicates,
     });
@@ -313,11 +345,41 @@ function planFingerprint(plan) {
 /* --------------------------------------------------------------- validation */
 
 /**
- * Strict validation against the contract. `replay:true` is for an already
- * admitted immutable plan: deadline-in-future and context freshness are not
- * re-evaluated (they were evaluated at admission), everything else is.
+ * Fresh ADMISSION validation: every structural rule plus the clock-relative
+ * ones (step deadlines not passed, captured context fresh) evaluated against
+ * the caller's explicit `now`. There is deliberately no flag that relaxes this;
+ * unknown options (including the removed `replay`) are refused.
  */
-function validateObjectivePlan(input, contract, { now, replay = false, tenantId, objectiveId } = {}) {
+function validateObjectivePlan(input, contract, options = {}) {
+  assertOptions(options, ['now', 'tenantId', 'objectiveId'], 'validateObjectivePlan');
+  return checkPlan(input, contract, { admission: true, ...options });
+}
+
+/**
+ * Deterministic RECONSTRUCTION of a previously accepted immutable plan:
+ * identical structural validation, but no clock. This is NOT proof that the
+ * plan was ever accepted -- a pure module cannot establish that. Trusted
+ * persisted-acceptance verification (stored admitted event, root, contract)
+ * belongs to PR-B2 and must precede any reliance on this result. Tenant and
+ * objective bindings are mandatory.
+ */
+function reconstructObjectivePlan(input, contract, options = {}) {
+  assertOptions(options, ['tenantId', 'objectiveId'], 'reconstructObjectivePlan');
+  requireBindings(options);
+  return checkPlan(input, contract, { admission: false, ...options });
+}
+
+function assertOptions(options, allowed, fn) {
+  if (!isObject(options)) throw invalid(`${fn} options must be an object`, 'objective_plan_option_unknown');
+  for (const k of Object.keys(options)) if (!allowed.includes(k)) throw invalid(`${fn} does not accept option: ${k}`, 'objective_plan_option_unknown');
+}
+function requireBindings({ tenantId, objectiveId }) {
+  idText(tenantId, 'tenantId'); idText(objectiveId, 'objectiveId');
+}
+
+function checkPlan(input, contract, { admission, now, tenantId, objectiveId }) {
+  if (contract === null || typeof contract !== 'object' || Array.isArray(contract)) throw new ObjectivePlanError('objective_plan_binding_required', 'contract binding is required');
+  const replay = !admission;
   const c = verifiedContract(contract);
   const limits = planningLimits(c);
   exactKeys(input, PLAN_REQUIRED, ['fingerprint'], 'plan');
@@ -327,8 +389,8 @@ function validateObjectivePlan(input, contract, { now, replay = false, tenantId,
   if (plan.revision !== 1) throw invalid('replans are unsupported in Package B (revision 1 only)', 'objective_plan_replan_unsupported');
   if (plan.template !== SCOUT_TEMPLATE) throw invalid('plan template is not reviewed', 'objective_plan_template_unapproved');
   str(plan.tenantId, 'tenantId'); str(plan.objectiveId, 'objectiveId');
-  if (tenantId !== undefined && plan.tenantId !== String(tenantId)) throw invalid('plan tenant does not match', 'objective_plan_tenant_mismatch');
-  if (objectiveId !== undefined && plan.objectiveId !== String(objectiveId)) throw invalid('plan objective does not match', 'objective_plan_objective_mismatch');
+  if (tenantId !== undefined && plan.tenantId !== idText(tenantId, 'tenantId')) throw invalid('plan tenant does not match', 'objective_plan_tenant_mismatch');
+  if (objectiveId !== undefined && plan.objectiveId !== idText(objectiveId, 'objectiveId')) throw invalid('plan objective does not match', 'objective_plan_objective_mismatch');
   if (plan.contractFingerprint !== fingerprint(c)) throw invalid('plan is not bound to this contract', 'objective_plan_contract_mismatch');
   if (Buffer.byteLength(canonical(plan), 'utf8') > MAX_PLAN_BYTES) throw invalid(`plan exceeds ${MAX_PLAN_BYTES} bytes`, 'objective_plan_too_large');
 
@@ -343,7 +405,9 @@ function validateObjectivePlan(input, contract, { now, replay = false, tenantId,
     ids.add(s.stepId);
   }
   const deadlineMs = new Date(c.deadlineAt).getTime();
-  const at = replay ? null : nowMs(now);
+  const at = admission ? nowMs(now) : null;
+  const caps = {};
+  for (const [dim, cap] of Object.entries(c.budget.caps)) caps[dim] = decimalToMicro(cap, `contract cap ${dim}`);
   const totals = {};
   let retryTotal = 0;
   const stepById = new Map(plan.steps.map(s => [s.stepId, s]));
@@ -378,7 +442,7 @@ function validateObjectivePlan(input, contract, { now, replay = false, tenantId,
     if (!isObject(s.budget)) throw invalid(`step ${s.stepId} budget must be an object`);
     for (const [dim, value] of Object.entries(s.budget)) {
       if (!Object.hasOwn(c.budget.caps, dim)) throw invalid(`step ${s.stepId} budgets unknown dimension ${dim}`, 'objective_plan_budget_exceeded');
-      totals[dim] = (totals[dim] || 0) + microUnits(value, `step ${s.stepId} budget.${dim}`);
+      totals[dim] = (totals[dim] || 0n) + decimalToMicro(value, `step ${s.stepId} budget.${dim}`);
     }
 
     const t = timestamp(s.deadlineAt, `step ${s.stepId}.deadlineAt`);
@@ -398,7 +462,7 @@ function validateObjectivePlan(input, contract, { now, replay = false, tenantId,
   }
 
   for (const [dim, total] of Object.entries(totals)) {
-    if (total > capMicro(c.budget.caps[dim])) throw invalid(`aggregate ${dim} budget exceeds the contract cap`, 'objective_plan_budget_exceeded');
+    if (total > caps[dim]) throw invalid(`aggregate ${dim} budget exceeds the contract cap`, 'objective_plan_budget_exceeded');
   }
   if (retryTotal > limits.maxRetries) throw invalid('aggregate retry budget exceeds the contract', 'objective_plan_retry_exceeded');
 
@@ -519,9 +583,37 @@ function stepLogicalKey(objectiveId, revision, stepId) {
  * them to ids. Children are mission-less and carry no authority beyond the
  * validated step. Same inputs always yield identical output.
  */
-function deriveChildTaskInputs({ plan, contract, tenantId, objectiveId, rootTaskId }) {
-  const valid = validateObjectivePlan(plan, contract, { replay: true, tenantId, objectiveId });
-  const root = str(rootTaskId, 'rootTaskId');
+/** All four bindings are mandatory; a missing one is refused, a conflicting one is a mismatch code. */
+function bindingsOf(args, allowed) {
+  assertOptions(args, allowed, 'child derivation');
+  const { plan, contract, tenantId, objectiveId, rootTaskId } = args;
+  if (!isObject(plan)) throw new ObjectivePlanError('objective_plan_binding_required', 'plan binding is required');
+  if (contract === null || typeof contract !== 'object' || Array.isArray(contract)) throw new ObjectivePlanError('objective_plan_binding_required', 'contract binding is required');
+  requireBindings({ tenantId, objectiveId });
+  if (typeof rootTaskId !== 'string') throw new ObjectivePlanError('objective_plan_binding_required', 'rootTaskId binding is required');
+  return { plan, contract, tenantId, objectiveId, root: str(rootTaskId, 'rootTaskId') };
+}
+
+/**
+ * Child inputs for a FRESH admission: validated against the explicit `now`.
+ * Pure; derives only from the validated plan.
+ */
+function deriveChildTaskInputs(args = {}) {
+  const { plan, contract, tenantId, objectiveId, root } = bindingsOf(args, ['plan', 'contract', 'tenantId', 'objectiveId', 'rootTaskId', 'now']);
+  return childrenOf(validateObjectivePlan(plan, contract, { now: args.now, tenantId, objectiveId }), root);
+}
+
+/**
+ * Deterministic reconstruction of children of a previously accepted plan
+ * (no clock). Reconstruction is NOT evidence of persisted acceptance; PR-B2
+ * must verify the stored admitted plan/root before relying on it.
+ */
+function reconstructChildTaskInputs(args = {}) {
+  const { plan, contract, tenantId, objectiveId, root } = bindingsOf(args, ['plan', 'contract', 'tenantId', 'objectiveId', 'rootTaskId']);
+  return childrenOf(reconstructObjectivePlan(plan, contract, { tenantId, objectiveId }), root);
+}
+
+function childrenOf(valid, root) {
   const children = valid.steps.map(s => ({
     tenantId: valid.tenantId,
     objectiveId: valid.objectiveId,
@@ -555,6 +647,6 @@ module.exports = {
   STEP_CAPABILITY_POLICY, SCOUT_TEMPLATE_SHAPE, ObjectivePlanError,
   INTERNAL_VERIFIER_SPECIALIST, VERIFIER_SCOPE_ROLE, STEP_SCOPE_ROLE, isRootShaped,
   planningLimits, planningBudget, evidenceFresh,
-  buildScoutPlan, canonicalizePlan, planFingerprint, validateObjectivePlan,
-  deriveChildTaskInputs, stepLogicalKey,
+  buildScoutPlan, canonicalizePlan, planFingerprint, validateObjectivePlan, reconstructObjectivePlan,
+  deriveChildTaskInputs, reconstructChildTaskInputs, stepLogicalKey,
 };

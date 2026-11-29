@@ -48,7 +48,7 @@ test('R1-F1 root, Scout children and the internal verification child coexist und
   const c = contract();
   const root = (await tasks.accept(C.rootTaskInput({ tenantId: 'b1', objective: o, contract: c }))).task;
   const plan = P.buildScoutPlan({ tenantId: 'b1', objectiveId: o.id, contract: c, context: { evidenceRefs: ['a', 'b', 'c'], capturedAt: new Date(NOW - 1000).toISOString() }, now: NOW });
-  const kids = P.deriveChildTaskInputs({ plan, contract: c, tenantId: 'b1', objectiveId: o.id, rootTaskId: root.id });
+  const kids = P.deriveChildTaskInputs({ plan, contract: c, tenantId: 'b1', objectiveId: o.id, rootTaskId: root.id, now: Date.now() });
   assert.equal(kids.length, 3);
   const ids = {};
   for (const k of kids) {
@@ -96,7 +96,7 @@ async function admitAll(tenantId, objective, c) {
   const root = (await tasks.accept(C.rootTaskInput({ tenantId, objective, contract: c }))).task;
   const plan = P.buildScoutPlan({ tenantId, objectiveId: objective.id, contract: c, context: { evidenceRefs: ['a'], capturedAt: new Date(Date.now() - 1000).toISOString() }, now: Date.now() });
   const ids = {}; const out = [];
-  for (const k of P.deriveChildTaskInputs({ plan, contract: c, tenantId, objectiveId: objective.id, rootTaskId: root.id })) {
+  for (const k of P.deriveChildTaskInputs({ plan, contract: c, tenantId, objectiveId: objective.id, rootTaskId: root.id, now: Date.now() })) {
     const r = await tasks.accept({ ...k, dependencyTaskIds: k.dependencyRefs.map(d => ids[d.stepId]) });
     ids[k.executionScope.stepId] = r.task.id; out.push(r);
   }
@@ -140,12 +140,12 @@ test('R1-F9 child replay is idempotent; a changed plan under the same keys is re
   const o = await objectives.createOperatorObjective({ tenantId: 'b5', scope: 'operator', title: 'b5', objectiveText: 'x' }, { pool });
   const { root, plan, kids } = await admitAll('b5', o, c);
   const ids = {}; for (const k of kids) ids[k.task.execution_scope ? k.task.execution_scope.stepId : k.task.executionScope.stepId] = k.task.id;
-  for (const k of P.deriveChildTaskInputs({ plan, contract: c, tenantId: 'b5', objectiveId: o.id, rootTaskId: root.id })) {
+  for (const k of P.deriveChildTaskInputs({ plan, contract: c, tenantId: 'b5', objectiveId: o.id, rootTaskId: root.id, now: Date.now() })) {
     const r = await tasks.accept({ ...k, dependencyTaskIds: k.dependencyRefs.map(d => ids[d.stepId]) });
     assert.equal(r.replay, true);
     assert.equal(r.task.id, ids[k.executionScope.stepId]);
   }
   const other = P.buildScoutPlan({ tenantId: 'b5', objectiveId: o.id, contract: c, context: { evidenceRefs: ['different'], capturedAt: new Date(Date.now() - 500).toISOString() }, now: Date.now() });
-  const changed = P.deriveChildTaskInputs({ plan: other, contract: c, tenantId: 'b5', objectiveId: o.id, rootTaskId: root.id })[0];
+  const changed = P.deriveChildTaskInputs({ plan: other, contract: c, tenantId: 'b5', objectiveId: o.id, rootTaskId: root.id, now: Date.now() })[0];
   await assert.rejects(tasks.accept(changed), (e) => e.code === 'durable_task_key_reused');
 });
