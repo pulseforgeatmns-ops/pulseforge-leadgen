@@ -212,7 +212,11 @@ function createDurableExecutionOwnership(pool, options = {}) {
   }
   const anyIn = (states, set) => set.some(s => states[s] > 0);
 
-  async function accept(input = {}) {
+  // Internal form deliberately takes the caller's transaction client.  B2
+  // admission uses it to ensure children, edges, delegation rows and the root
+  // event are one atomic durable operation; the public API below remains the
+  // P0-004 transaction boundary.
+  async function acceptOn(db, input = {}) {
     const tenantId = text(input.tenantId, 'tenantId'); const logicalKey = text(input.logicalKey, 'logicalKey'); const specialist = text(input.specialist, 'specialist');
     const executionScope = json(input.executionScope, {}); const immutableInput = json(input.immutableInput, {}); const dependencyRefs = json(input.dependencyRefs, []);
     if (!Array.isArray(dependencyRefs)) throw error('durable_task_invalid', 'dependencyRefs must be an array.');
@@ -226,7 +230,7 @@ function createDurableExecutionOwnership(pool, options = {}) {
       specialist, executionScope, immutableInput, dependencyRefs, dependencyTaskIds, deadlineAt, retryBudget });
     const taskId = input.taskId || uuid();
     if (parentTaskId && String(parentTaskId) === String(taskId)) throw error('durable_task_invalid', 'A task cannot be its own parent.');
-    return tx(async (db) => {
+    {
       if (dependencyTaskIds.includes(String(taskId))) throw error('durable_task_invalid', 'A task cannot depend on itself.');
       if (dependencyTaskIds.length) {
         const dependencies = await db.query('SELECT id,state FROM max_durable_execution_tasks WHERE tenant_id=$1 AND id=ANY($2::uuid[]) FOR UPDATE', [tenantId, dependencyTaskIds]);
@@ -249,7 +253,11 @@ function createDurableExecutionOwnership(pool, options = {}) {
       if (!existing) throw error('durable_task_conflict', 'Task could not be accepted with this identity; retry with the same key or without a taskId.');
       if (existing.input_fingerprint !== fingerprint) throw error('durable_task_key_reused', 'logicalKey was already accepted with different immutable input.');
       return { accepted: true, replay: true, task: row(existing) };
-    });
+    }
+  }
+
+  async function accept(input = {}) {
+    return tx((db) => acceptOn(db, input));
   }
 
   async function claim(input = {}) {
