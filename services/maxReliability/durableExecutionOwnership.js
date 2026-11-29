@@ -574,7 +574,41 @@ function createDurableExecutionOwnership(pool, options = {}) {
       return { registered: Boolean(r.rows[0]), replay: !r.rows[0], wakeIdentity: canonicalWake.wakeIdentity, event: r.rows[0] || null };
     });
   }
-  return { accept, claim, claimTask, fail, planRecovery, requireOwner, start, heartbeat, checkpoint, reportCompletion, verify, recoverExpired, revalidateDependencies, cancel, cancelIfQueued, get, getByLogicalKey, latestAttempt, list, listEvents, registerObjectiveWake };
+  async function getObjectivePlan(input = {}) {
+    await assertSchema(pool);
+    const tenantId = text(input.tenantId, 'tenantId'); const taskId = text(input.rootTaskId, 'rootTaskId');
+    const r = await pool.query(`SELECT detail, at FROM max_durable_execution_task_events
+      WHERE tenant_id=$1 AND task_id=$2 AND event='objective_plan_admitted' ORDER BY id`, [tenantId, taskId]);
+    if (r.rows.length > 1) throw error('objective_plan_schema_invalid', 'More than one admitted plan exists for this root.');
+    return r.rows[0] ? { ...r.rows[0].detail, admittedAt: iso(r.rows[0].at) } : null;
+  }
+  async function recordObjectiveIntervention(input = {}) {
+    const tenantId = text(input.tenantId, 'tenantId'); const taskId = text(input.rootTaskId, 'rootTaskId');
+    const reason = text(input.reason, 'reason'); const identity = text(input.interventionIdentity, 'interventionIdentity');
+    return tx(async (db) => {
+      const root = await lockTask(db, tenantId, taskId);
+      if (!root) throw error('durable_task_not_found', 'Objective root not found.');
+      if (root.state !== STATES.QUEUED || root.mission_id !== null || !root.objective_id
+        || root.specialist !== 'max_objective' || !root.execution_scope || root.execution_scope.role !== 'root') {
+        throw error('objective_intervention_invalid', 'Interventions require an unowned queued canonical root.');
+      }
+      const admitted = await db.query(`SELECT 1 FROM max_durable_execution_task_events
+        WHERE tenant_id=$1 AND task_id=$2 AND event='objective_plan_admitted'`, [tenantId, taskId]);
+      if (admitted.rows[0]) throw error('objective_plan_already_admitted', 'A successful admission cannot receive a stale refusal.');
+      const max = Math.min(8, Number(root.immutable_input && root.immutable_input.contract && root.immutable_input.contract.plan && root.immutable_input.contract.plan.maxReplans) + 1);
+      const count = await db.query(`SELECT count(*)::int AS n FROM max_durable_execution_task_events
+        WHERE tenant_id=$1 AND task_id=$2 AND event='objective_intervention'`, [tenantId, taskId]);
+      const existing = await db.query(`SELECT id, at FROM max_durable_execution_task_events
+        WHERE tenant_id=$1 AND task_id=$2 AND event='objective_intervention' AND detail->>'interventionIdentity'=$3`, [tenantId, taskId, identity]);
+      if (existing.rows[0]) return { recorded: false, replay: true, event: existing.rows[0] };
+      if (!Number.isSafeInteger(max) || max < 1 || count.rows[0].n >= max) throw error('planning_attempts_exhausted', 'Objective refusal limit is exhausted.');
+      const inserted = await db.query(`INSERT INTO max_durable_execution_task_events(task_id,tenant_id,fence_epoch,event,detail)
+        VALUES($1,$2,$3,'objective_intervention',$4::jsonb) RETURNING id, at`, [taskId, tenantId, root.fence_epoch,
+        JSON.stringify({ interventionIdentity: identity, reason, ...(input.detail || {}) })]);
+      return { recorded: true, replay: false, event: inserted.rows[0] };
+    });
+  }
+  return { accept, acceptOn, claim, claimTask, fail, planRecovery, requireOwner, start, heartbeat, checkpoint, reportCompletion, verify, recoverExpired, revalidateDependencies, cancel, cancelIfQueued, get, getByLogicalKey, latestAttempt, list, listEvents, registerObjectiveWake, getObjectivePlan, recordObjectiveIntervention };
 }
 module.exports = {
   STATES, REQUIRED_TABLES, UNRESOLVED_ACTION_STATES, DISPATCHED_ACTION_STATES,
