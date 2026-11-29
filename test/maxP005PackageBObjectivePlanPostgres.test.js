@@ -67,7 +67,8 @@ test('B3-16 durable interventions replay, serialize, and leave no admission arti
   assert.equal(results.filter(x => x.recorded).length, 1);
   assert.equal((await pool.query("SELECT count(*)::int AS n FROM max_durable_execution_task_events WHERE tenant_id='b2i' AND task_id=$1 AND event='objective_intervention'", [root.id])).rows[0].n, 1);
   assert.equal((await pool.query("SELECT count(*)::int AS n FROM max_durable_execution_tasks WHERE tenant_id='b2i' AND parent_task_id=$1", [root.id])).rows[0].n, 0);
-  // contract().plan.maxReplans is 2, so refusal capacity is maxReplans + 1 = 3.\n  for (let n = 1; n <= 2; n += 1) await b.recordObjectiveIntervention({ ...input, interventionIdentity: `distinct-${n}` });
+  // contract().plan.maxReplans is 2, so refusal capacity is maxReplans + 1 = 3.
+  for (let n = 1; n <= 2; n += 1) await b.recordObjectiveIntervention({ ...input, interventionIdentity: `distinct-${n}` });
   await assert.rejects(a.recordObjectiveIntervention({ ...input, interventionIdentity: 'over' }), e => e.code === 'planning_attempts_exhausted');
   await assert.rejects(a.recordObjectiveIntervention({ ...input, tenantId: 'other' }), e => e.code === 'durable_task_not_found');
 });
