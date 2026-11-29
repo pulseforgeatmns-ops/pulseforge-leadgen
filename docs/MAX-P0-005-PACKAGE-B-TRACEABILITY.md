@@ -506,7 +506,7 @@ Existing P0-003, P0-004, Package A and B1 suites pass unmodified.
 `test/helpers/disposablePostgres.js` starts a local `initdb` cluster; it never reads `DATABASE_URL` or the
 workflow's service container. The earlier "PG18" runs (including run #7) therefore ran (by inspection of the helper; not confirmed from run logs) on whichever
 `initdb` was first on `PATH`. The workflow now installs PostgreSQL 18 from PGDG, puts it first on `PATH`,
-asserts `initdb --version` is 18, and sets `MAX_P005_EXPECT_PG_MAJOR=18`, which the admission suite
+asserts `initdb --version` is 18 (first hosted run: initdb 18.7), and sets `MAX_P005_EXPECT_PG_MAJOR=18`, which the admission suite
 asserts against the live `server_version_num`. Results from runs before this change should not be cited
 as PG18 evidence.
 

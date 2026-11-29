@@ -28,15 +28,15 @@ jobs:
           cache: npm
       - name: Install dependencies
         run: npm ci
-      - name: Install PostgreSQL 18 server binaries (PGDG)
+      - name: Provision PostgreSQL binaries (shared action)
+        id: postgres
+        uses: ./.github/actions/setup-postgres-environment
+      - name: Put the provisioned PostgreSQL on PATH
         run: |
-          sudo install -d /usr/share/postgresql-common/pgdg
-          sudo curl -fsSL -o /usr/share/postgresql-common/pgdg/apt.postgresql.org.asc https://www.postgresql.org/media/keys/ACCC4CF8.asc
-          . /etc/os-release
-          echo "deb [signed-by=/usr/share/postgresql-common/pgdg/apt.postgresql.org.asc] https://apt.postgresql.org/pub/repos/apt ${VERSION_CODENAME}-pgdg main" | sudo tee /etc/apt/sources.list.d/pgdg.list
-          sudo apt-get update
-          sudo DEBIAN_FRONTEND=noninteractive apt-get install -y postgresql-18
-          echo "/usr/lib/postgresql/18/bin" >> "$GITHUB_PATH"
+          bindir="${{ steps.postgres.outputs.bindir }}"
+          echo "$bindir" >> "$GITHUB_PATH"
+          sudo ln -sf "$bindir/initdb" /usr/local/bin/initdb
+          sudo ln -sf "$bindir/pg_ctl" /usr/local/bin/pg_ctl
       - name: Verify the binaries the suites will use are PostgreSQL 18
         run: |
           command -v initdb pg_ctl
