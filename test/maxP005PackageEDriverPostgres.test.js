@@ -62,7 +62,7 @@ const terminal = async (o) => ['completed', 'failed', 'cancelled', 'escalated'].
 test('E-1 Anchor Cleaning objective: accepted, planned, delegated to Scout, continued by a NEW driver after the initiating session is gone, verified and persisted', async () => {
   const o = await fx.admitted(ANCHOR, F.contract({ successPredicates: ['lead_list_ready', 'evidence_verified'] })); // the initiating session ends here
   const calls = { n: 0 };
-  const executors = scoutExecutors({ discover: providerFor(ANCHOR, ['harbor-law.test', 'granite-cpa.test', 'harbor-law.test']) });
+  const executors = scoutExecutors({ discover: providerFor(ANCHOR, ['harbor-law.test', 'granite-cpa.test', 'harbor-law.test'], calls) });
   assert.equal((await fx.n("SELECT count(*) AS n FROM max_durable_execution_tasks WHERE parent_task_id=$1 AND state='queued'", [o.rootId])) >= 1, true);
 
   const first = await driverFor(executors, { options: { maxTasksPerTick: 1 } });          // a first process does some work...
@@ -80,7 +80,7 @@ test('E-1 Anchor Cleaning objective: accepted, planned, delegated to Scout, cont
   assert.equal(rec.recommendations.length, 2);
   assert.ok((await events(o, 'objective_driver_decision')).length >= 6, 'every driver decision is a persisted event');
   assert.equal(await fx.n('SELECT count(*) AS n FROM max_external_action_claims'), 0, 'no external dispatch of any kind');
-  assert.equal(calls.n, 0);
+  assert.equal(calls.n, 1, 'Scout discovery ran exactly once: the replacement driver continued from durable state and never re-discovered');
 });
 
 test('E-2 interruption and recovery: a transient pre-effect failure is recovered by the store within the retry budget, then the objective completes', async () => {
@@ -195,4 +195,66 @@ test('E-7 fairness and caps: one global cap per tick, least-recently-served tena
   await d.tick(); await d.tick();
   const failedA = await fx.state(a.observe); const failedB = await fx.state(b.observe);
   assert.deepEqual([failedA, failedB].sort(), ['failed', 'failed'], 'the second tick served the other tenant instead of the same one again');
+});
+
+test('E-8 discovery freshness is per qualifying record: a stale record never rides on a fresh one, and a stale-only claim is pending, not contradicted', async () => {
+  currentTenant = '30';
+  const run = async (claimCount) => {
+    const o = await fx.admitted('30', F.contract({ evidenceFreshnessMs: 60_000 }));
+    await fx.withReplica((c) => c.query("UPDATE max_durable_execution_tasks SET created_at = now() - interval '2 hours' WHERE id=$1", [o.rootId]));
+    const stale = await insertProspect('30', { site: `stale-${claimCount}.test`, createdAt: new Date(Date.now() - 30 * 60_000) });
+    const fresh = await insertProspect('30', { site: `fresh-${claimCount}.test` });
+    const d = await driverFor({ scout: { observe: async () => ({ resultRef: { prospectIds: [stale, fresh], ...(claimCount ? { count: claimCount } : {}), provenance: 'controlled' }, evidenceRefs: [] }) } });
+    await d.tick(); return { o, stale, fresh };
+  };
+  const a = await run(0);
+  assert.equal(await fx.state(a.o.observe), 'completed', 'the fresh record qualifies on its own');
+  const refs = (await fx.q("SELECT detail FROM max_durable_execution_task_events WHERE task_id=$1 AND event='objective_verdict_applied'", [a.o.observe]))[0].detail.evidenceRefs;
+  assert.deepEqual(refs, [`prospect:${a.fresh}`], 'the stale record is not in the verified set');
+  const b = await run(2); // claims two qualified but only one is fresh: pending (refreshable), never verified, never contradicted
+  assert.equal(await fx.state(b.o.observe), 'awaiting_verification');
+  assert.match(JSON.stringify((await fx.q("SELECT detail FROM max_durable_execution_task_events WHERE task_id=$1 AND event='objective_verification_pending'", [b.o.observe]))[0].detail), /evidence_stale/);
+});
+
+test('E-9 tenantIds fails closed and out-of-scope tenants are untouched; wake scheduling only reflects actionable, in-scope work', async () => {
+  const { pool, reader } = await pools();
+  for (const bad of [[], null, '31', ['31', ''], ['31', { $ne: 1 }], [' '], ['a b']]) {
+    assert.throws(() => createMaxObjectiveDriver({ pool, verificationReaderPool: reader, executors: {}, options: { tenantIds: bad } }), (e) => e.code === 'driver_tenant_scope_invalid', JSON.stringify(bad));
+  }
+  const inScope = await fx.admitted('31', F.contract()); const outScope = await fx.admitted('32', F.contract());
+  const exec = scoutExecutors({ discover: providerFor('31', ['scoped-firm.test']) });
+  currentTenant = '31';
+  const none = await driverFor({}); // no executor registered: queued work is not actionable
+  const idle = await none.nextWakeAt(); // only the persisted objective deadline (far away) may remain; nothing is due
+  assert.ok(idle === null || Date.parse(idle) > Date.now() + 30 * 60_000, 'blocked / non-actionable work never wakes the driver');
+  const d = await driverFor({ scout: { observe: exec.scout.observe, recommend: exec.scout.recommend } });
+  assert.ok(await d.nextWakeAt(), 'registered executor + ready step: due now');
+  await d.tick();
+  assert.equal(await fx.state(outScope.observe), 'queued', 'an out-of-scope tenant is never claimed');
+  assert.equal(await fx.n('SELECT count(*) AS n FROM max_durable_execution_task_events WHERE tenant_id=$1 AND event LIKE $2', ['32', 'objective_driver%']), 0);
+  assert.ok(['completed', 'awaiting_verification', 'queued'].includes(await fx.state(inScope.recommend)));
+  // a persisted verification due time (not "now") drives the wake; a lease drives it for a running step
+  currentTenant = '33';
+  const o = await fx.admitted('33', F.contract({ evidenceFreshnessMs: 60_000 }));
+  await fx.withReplica((c) => c.query("UPDATE max_durable_execution_tasks SET created_at = now() - interval '2 hours' WHERE id=$1", [o.rootId]));
+  const old = await insertProspect('33', { site: 'later-firm.test', createdAt: new Date(Date.now() - 30 * 60_000) });
+  const w = await driverFor({ scout: { observe: async () => ({ resultRef: { prospectIds: [old], provenance: 'controlled' }, evidenceRefs: [] }) } });
+  await w.tick();
+  const due = (await fx.q("SELECT max((detail->>'nextCheckAt')::timestamptz) AS t FROM max_durable_execution_task_events WHERE task_id=$1 AND event='objective_verification_pending'", [o.observe]))[0].t;
+  const wake = await w.nextWakeAt();
+  assert.ok(due && Date.parse(wake) === new Date(due).getTime() && Date.parse(wake) > Date.now(), 'wake is the persisted nextCheckAt, not now');
+});
+
+test('E-10 single-flight survives a tick timeout: the lock is held until the tick settles; a second driver is skipped meanwhile', async () => {
+  currentTenant = '34';
+  const o = await fx.admitted('34', F.contract()); let release; const gate = new Promise((r) => { release = r; }); let entered;
+  const inside = new Promise((r) => { entered = r; });
+  const slow = await driverFor({ scout: { observe: async () => { entered(); await gate; return { resultRef: { prospectIds: [await insertProspect('34', { site: 'slow-firm.test' })], provenance: 'controlled' }, evidenceRefs: [] }; } } }, { options: { tickTimeoutMs: 400 } });
+  const other = await driverFor({ scout: { observe: async () => { throw new Error('must not run'); } } });
+  const first = slow.tick(); await inside; await new Promise((r) => setTimeout(r, 700)); // well past the tick timeout; the work is still running
+  assert.deepEqual(await other.tick(), { skipped: 'worker_already_running' });
+  release(); const done = await first;
+  assert.equal(done.reported.length, 1, 'the timed-out tick finished its own work and did not throw');
+  assert.notEqual(await fx.state(o.observe), 'failed');
+  assert.notDeepEqual(await other.tick(), { skipped: 'worker_already_running' }, 'released only after the work settled');
 });

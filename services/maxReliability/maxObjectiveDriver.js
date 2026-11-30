@@ -74,7 +74,13 @@ function createMaxObjectiveDriver(deps = {}) {
   const note = (tenantId, taskId, event, detail, dedupeKey) => tasks.recordDriverEvent({ tenantId, taskId, event, detail, dedupeKey }).catch(() => null);
   const decide = (root, taskId, decision, detail = {}) => note(root.tenantId, taskId, 'objective_driver_decision', { decision, ...detail });
 
-  const scope = Array.isArray(o.tenantIds) && o.tenantIds.length ? o.tenantIds.map(String) : null; // optional operator scoping to named tenants
+  // Operator scoping to named tenants. FAIL CLOSED: a supplied scope that is not a non-empty array of valid ids is refused, never read as "all tenants".
+  let scope = null;
+  if (o.tenantIds !== undefined) {
+    const ok = Array.isArray(o.tenantIds) && o.tenantIds.length > 0 && o.tenantIds.length <= 100 && o.tenantIds.every((t) => (typeof t === 'string' || Number.isSafeInteger(t)) && /^[A-Za-z0-9_-]{1,64}$/.test(String(t)));
+    if (!ok) throw Object.assign(new Error('tenantIds must be a non-empty array of valid tenant ids.'), { code: 'driver_tenant_scope_invalid' });
+    scope = [...new Set(o.tenantIds.map(String))];
+  }
   async function activeRoots(limit) {
     const r = await pool.query(`SELECT tenant_id, id::text AS id, objective_id FROM max_durable_execution_tasks
        WHERE execution_scope->>'kind'='objective_orchestration' AND execution_scope->>'role'='root' AND NOT (state = ANY($1::text[])) AND ($3::text[] IS NULL OR tenant_id::text = ANY($3::text[]))
@@ -177,8 +183,9 @@ function createMaxObjectiveDriver(deps = {}) {
   }
 
   /** Independent verification of every awaiting step of one objective (steps in plan order, the verifier last). */
-  async function verifyAwaiting(root, summary) {
+  async function verifyAwaiting(root, summary, deadline) {
     for (const taskId of await children(root, ['awaiting_verification'])) {
+      if (Date.now() >= deadline) { summary.waiting.push({ taskId, reason: 'tick_deadline' }); break; }
       if (Date.now() < readerBlockedUntil) { summary.waiting.push({ taskId, reason: 'reader_backoff', untilMs: readerBlockedUntil }); continue; }
       let refreshes = 0;
       for (let pass = 0; pass < 3; pass += 1) {
@@ -210,14 +217,14 @@ function createMaxObjectiveDriver(deps = {}) {
     }
   }
 
-  async function serveObjective(root, budget, summary) {
+  async function serveObjective(root, budget, summary, deadline) {
     const progressed = await tasks.progressObjective({ tenantId: root.tenantId, rootTaskId: root.id });
     if (progressed.terminal) { summary.terminal.push({ rootTaskId: root.id, state: progressed.rootState }); return; }
     const rootTask = await tasks.get({ tenantId: root.tenantId, taskId: root.id });
     const contract = rootTask.immutableInput.contract;
     const claimedNow = [];
     for (const taskId of await children(root, ['queued'])) {
-      if (budget.left <= 0 || budget.perTenant <= 0) break;
+      if (budget.left <= 0 || budget.perTenant <= 0 || Date.now() >= deadline) break;
       const task = await tasks.get({ tenantId: root.tenantId, taskId });
       if (!task || !task.executionScope || !executorFor(task)) continue; // default-deny: no registered executor, never claimed
       const claimed = await tasks.claimTask({ tenantId: root.tenantId, taskId, ownerToken, leaseMs: o.leaseMs });
@@ -229,7 +236,7 @@ function createMaxObjectiveDriver(deps = {}) {
       const results = await Promise.all(claimedNow.slice(i, i + o.concurrency).map(({ task, claimed }) => execute(root, task, claimed, contract)));
       results.forEach((r, k) => { const id = claimedNow[i + k].task.id; if (r.reported) summary.reported.push(id); else if (r.failed) summary.failed.push(id); else summary.abandoned.push({ taskId: id, why: r.abandoned }); });
     }
-    await verifyAwaiting(root, summary);
+    await verifyAwaiting(root, summary, deadline);
     await tasks.progressObjective({ tenantId: root.tenantId, rootTaskId: root.id }).catch((err) => { if (HALT_CODES.has(err && err.code)) throw err; });
   }
 
@@ -249,7 +256,7 @@ function createMaxObjectiveDriver(deps = {}) {
         for (const root of byTenant.get(tenantId)) {
           if (Date.now() >= deadline) break;
           await wake(root);
-          await serveObjective(root, tb, summary);
+          await serveObjective(root, tb, summary, deadline);
         }
       }
       summary.claimed = summary.reported.length + summary.failed.length + summary.abandoned.length;
@@ -267,19 +274,38 @@ function createMaxObjectiveDriver(deps = {}) {
     if (running) return { skipped: 'tick_in_progress' };
     running = true;
     try {
-      const out = await withWorkerAdvisoryLock(pool, LOCK_KEY, () => withTimeout(runTick, o.tickTimeoutMs + o.executeTimeoutMs, 'driver_tick_timeout'), { label: 'max-objective-driver' });
+      // The lock is held until the tick's own work has settled: the tick deadline stops NEW work cooperatively, it never abandons running work.
+      const out = await withWorkerAdvisoryLock(pool, LOCK_KEY, runTick, { label: 'max-objective-driver' });
       return out && out.skipped ? { skipped: out.reason } : out;
     } finally { running = false; }
   }
 
-  /** Earliest persisted moment something becomes due (queued work now, verification nextCheckAt, lease expiry); null when idle. No model involved. */
+  /**
+   * Earliest persisted moment ACTIONABLE work becomes due, or null when nothing is. Respects the tenant scope, executor availability,
+   * dependency readiness, persisted verification due times (`nextCheckAt`), reader backoff, lease expirations and deadlines. Work that is
+   * blocked or has no registered executor never wakes the driver. No model involved.
+   */
   async function nextWakeAt() {
-    const r = await pool.query(`SELECT least(
-        (SELECT min(lease_expires_at) FROM max_durable_execution_tasks WHERE execution_scope->>'kind'='objective_orchestration' AND state IN ('claimed','running')),
-        (SELECT min((e.detail->>'nextCheckAt')::timestamptz) FROM max_durable_execution_task_events e JOIN max_durable_execution_tasks t ON t.tenant_id=e.tenant_id AND t.id=e.task_id
-           WHERE t.state='awaiting_verification' AND e.event IN ('objective_verification_error','objective_verification_pending','objective_verifier_refresh') AND e.detail->>'nextCheckAt' IS NOT NULL),
-        (SELECT now() FROM max_durable_execution_tasks WHERE execution_scope->>'kind'='objective_orchestration' AND state IN ('queued','awaiting_verification','recovery_required') LIMIT 1)) AS at`);
-    return r.rows[0].at ? new Date(r.rows[0].at).toISOString() : null;
+    const r = await pool.query(`SELECT t.id::text AS id, t.state, t.specialist, t.execution_scope->>'stepId' AS step, t.execution_scope->>'role' AS role,
+         t.lease_expires_at, t.deadline_at,
+         NOT EXISTS (SELECT 1 FROM max_durable_execution_task_dependencies d JOIN max_durable_execution_tasks dep ON dep.tenant_id=d.tenant_id AND dep.id=d.depends_on_task_id
+                      WHERE d.tenant_id=t.tenant_id AND d.task_id=t.id AND dep.state <> 'completed') AS ready,
+         (SELECT max((e.detail->>'nextCheckAt')::timestamptz) FROM max_durable_execution_task_events e WHERE e.tenant_id=t.tenant_id AND e.task_id=t.id
+            AND e.event IN ('objective_verification_error','objective_verification_pending','objective_verifier_refresh') AND e.detail->>'nextCheckAt' IS NOT NULL) AS next_check, now() AS db_now
+       FROM max_durable_execution_tasks t JOIN max_durable_execution_tasks p ON p.tenant_id=t.tenant_id AND p.id=t.parent_task_id
+      WHERE t.execution_scope->>'kind'='objective_orchestration' AND NOT (t.state = ANY($1::text[])) AND NOT (p.state = ANY($1::text[]))
+        AND ($2::text[] IS NULL OR t.tenant_id::text = ANY($2::text[])) LIMIT 1000`, [TERMINAL, scope]);
+    let best = null; const dbNow = r.rows[0] ? new Date(r.rows[0].db_now).getTime() : Date.now();
+    const offer = (ms) => { if (Number.isFinite(ms) && (best === null || ms < best)) best = ms; };
+    for (const t of r.rows) {
+      if (t.deadline_at) offer(new Date(t.deadline_at).getTime());
+      if (t.state === 'claimed' || t.state === 'running') { if (t.lease_expires_at) offer(new Date(t.lease_expires_at).getTime()); continue; }
+      if (t.state === 'recovery_required') { offer(dbNow); continue; }
+      const task = { specialist: t.specialist, executionScope: { role: t.role, stepId: t.step } };
+      if (t.state === 'queued' && t.ready && executorFor(task)) offer(dbNow);
+      if (t.state === 'awaiting_verification' && t.ready) offer(Math.max(dbNow, t.next_check ? new Date(t.next_check).getTime() : 0, readerBlockedUntil));
+    }
+    return best === null ? null : new Date(best).toISOString();
   }
 
   /** Operator-process loop (never started by server.js). Sleeps until the persisted next wake, capped; stops cleanly. */
