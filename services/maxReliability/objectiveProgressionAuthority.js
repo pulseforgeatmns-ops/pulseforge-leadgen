@@ -26,4 +26,13 @@ async function authorizeCorrection(ctx) { // eslint-disable-line no-unused-vars
   return { allowed: false, reason: 'correction_budget_gate_absent' };
 }
 
-module.exports = { REGISTRY, resolveVerdictSource, classifyFailure, authorizeCorrection };
+/**
+ * Package D: the trusted predicate catalog port. Returns { kind, requiredLevel } for a success predicate, or null. DEFAULT-DENY:
+ * with no entry the predicate is `unverifiable` and nothing can verify it. Registering a verdict SOURCE never creates an entry here;
+ * a source is authorized per kind and per predicate (source.authority) and the requirement itself is the store's, not the source's.
+ */
+function resolvePredicateRequirement(predicateId) { // eslint-disable-line no-unused-vars
+  return null;
+}
+
+module.exports = { REGISTRY, resolveVerdictSource, classifyFailure, authorizeCorrection, resolvePredicateRequirement };

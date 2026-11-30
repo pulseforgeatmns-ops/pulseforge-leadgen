@@ -244,6 +244,37 @@ async function main() {
     }
     packageC.graphInvariantsOk = packageC.installed && packageC.problems.length === 0;
 
+    // Package D (D1): verification lifecycle indexes + deadline guard trigger (read-only report; the operator applies the migration).
+    const packageD = { installed: false, problems: [], indexes: [], trigger: null, migrationPreflight: null };
+    {
+      const dIdx = await q(`SELECT n.name, (SELECT relname FROM pg_class WHERE oid=i.indrelid) AS tbl, i.indisunique, i.indisvalid, i.indisready, pg_get_expr(i.indpred, i.indrelid) AS pred
+        FROM unnest($1::text[]) AS n(name) LEFT JOIN pg_index i ON i.indexrelid = to_regclass(n.name)`, [['max_p005_d_one_attempt_key', 'max_p005_d_one_deadline_decision', 'max_p005_d_one_exhaustion_decision']]);
+      const frag = { max_p005_d_one_attempt_key: ['objective_verification_pending', 'attemptKey'], max_p005_d_one_deadline_decision: ['objective_verification_deadline_exceeded'], max_p005_d_one_exhaustion_decision: ['objective_verification_exhausted'] };
+      for (const r of dIdx) {
+        const found = r.tbl !== null && r.tbl !== undefined;
+        const ok = found && r.indisunique === true && r.indisvalid === true && r.indisready === true && r.tbl === 'max_durable_execution_task_events' && frag[r.name].every((f) => String(r.pred || '').includes(f));
+        packageD.indexes.push({ name: r.name, present: found, ok });
+        if (!found) packageD.problems.push(`index_missing:${r.name}`); else if (!ok) packageD.problems.push(`index_invalid:${r.name}`);
+      }
+      const dTrg = await q(`SELECT t.tgenabled, t.tgtype::int AS tgtype, p.prosrc FROM pg_trigger t JOIN pg_class c ON c.oid=t.tgrelid JOIN pg_proc p ON p.oid=t.tgfoid
+        WHERE NOT t.tgisinternal AND t.tgname='max_p005_objective_verification_guard' AND c.relname='max_durable_execution_tasks'`);
+      const tOk = dTrg.length === 1 && dTrg[0].tgenabled === 'O' && (Number(dTrg[0].tgtype) & 18) === 18 && String(dTrg[0].prosrc).includes('guard-version: d1');
+      packageD.trigger = { present: dTrg.length === 1, ok: tOk };
+      if (dTrg.length !== 1) packageD.problems.push('trigger_missing:max_p005_objective_verification_guard');
+      else if (!tOk) packageD.problems.push('trigger_invalid_or_stale:max_p005_objective_verification_guard');
+      const cg = await q("SELECT prosrc FROM pg_proc WHERE proname='max_p005_objective_child_guard'");
+      if (cg.length !== 1) packageD.problems.push('child_guard_missing:max_p005_objective_child_guard');
+      else if (!String(cg[0].prosrc).includes('guard-version: r3')) packageD.problems.push('child_guard_not_r3:max_p005_objective_child_guard');
+      packageD.installed = packageD.indexes.every((i) => i.present) && packageD.trigger.present;
+      if (present.has('max_durable_execution_task_events')) {
+        const dpf = (await q(`SELECT
+          (SELECT count(*)::int FROM (SELECT 1 FROM max_durable_execution_task_events WHERE event IN ('objective_verification_error','objective_verification_pending','objective_verifier_refresh') AND (detail->>'attemptKey') IS NOT NULL GROUP BY tenant_id, task_id, (detail->>'attemptKey') HAVING count(*) > 1) x) AS duplicate_attempt_keys,
+          (SELECT count(*)::int FROM (SELECT 1 FROM max_durable_execution_task_events WHERE event IN ('objective_verification_deadline_exceeded','objective_verification_exhausted') GROUP BY tenant_id, task_id, event HAVING count(*) > 1) x) AS duplicate_decisions`))[0];
+        packageD.migrationPreflight = { duplicateAttemptKeys: dpf.duplicate_attempt_keys, duplicateDecisions: dpf.duplicate_decisions, ready: Number(dpf.duplicate_attempt_keys) === 0 && Number(dpf.duplicate_decisions) === 0 };
+      }
+    }
+    packageD.verificationInvariantsOk = packageD.installed && packageD.problems.length === 0;
+
     // Tenant and operational continuity (counts and timestamps only).
     const tenants = present.has('clients')
       ? await q(`SELECT c.id, c.name, c.active,
@@ -290,6 +321,7 @@ async function main() {
       },
       packageB,
       packageC,
+      packageD,
       otherSchemas: otherSchemas.map((r) => r.schema),
       signalTables,
       tenants,

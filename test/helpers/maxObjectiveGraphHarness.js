@@ -67,8 +67,11 @@ async function checkInvariants(fxq, o, contract, context = '') {
   const ev = await fxq(`SELECT task_id, event, count(*)::int AS n FROM max_durable_execution_task_events WHERE tenant_id=$1 AND task_id = ANY($2::uuid[]) AND event IN ('objective_verdict_applied','objective_verification_error','objective_verification_exhausted') GROUP BY 1,2`, [t, kids.map((k) => k.id)]);
   for (const e of ev) {
     if (e.event === 'objective_verdict_applied') assert.ok(e.n <= 1, `${where}: verdict applied ${e.n}x`);
-    if (e.event === 'objective_verification_error') assert.ok(e.n <= maxAttempts, `${where}: ${e.n} verification attempts > maxAttempts ${maxAttempts}`);
   }
+  // Package D: error, pending and verifier-refresh observations are ONE cumulative attempt count per task.
+  const att = await fxq(`SELECT task_id, count(*)::int AS n FROM max_durable_execution_task_events WHERE tenant_id=$1 AND task_id = ANY($2::uuid[])
+    AND event IN ('objective_verification_error','objective_verification_pending','objective_verifier_refresh') GROUP BY 1`, [t, kids.map((k) => k.id)]);
+  for (const a of att) assert.ok(a.n <= maxAttempts, `${where}: ${a.n} verification attempts > maxAttempts ${maxAttempts}`);
   // an applied verdict and the task state agree (no half-applied verdict)
   const applied = await fxq(`SELECT e.task_id, e.to_state, t.state FROM max_durable_execution_task_events e JOIN max_durable_execution_tasks t ON t.id=e.task_id AND t.tenant_id=e.tenant_id
     WHERE e.tenant_id=$1 AND e.event='objective_verdict_applied' AND t.parent_task_id=$2`, [t, r]);
@@ -82,8 +85,12 @@ async function checkInvariants(fxq, o, contract, context = '') {
     const superseded = new Set(sup.map((s) => s.superseded_task_id));
     for (const k of kids) assert.ok(k.state === 'completed' || superseded.has(k.id), `${where}: root completed with an unverified effective child (${k.state})`);
   }
-  const locks = Number((await fxq("SELECT count(*) n FROM pg_locks l JOIN pg_stat_activity a ON a.pid=l.pid WHERE a.datname=current_database() AND a.state='idle in transaction' AND a.pid<>pg_backend_pid()"))[0].n);
-  assert.equal(locks, 0, `${where}: a transaction is left open (leaked lock)`);
+  // N-5: a SIGKILLed or terminated backend is reaped by the server asynchronously, so under load the first read can still see its
+  // connection `idle in transaction`. The property is that no lock LEAKS: poll (bounded) for the server to reap it, then assert zero.
+  const countLocks = async () => Number((await fxq("SELECT count(*) n FROM pg_locks l JOIN pg_stat_activity a ON a.pid=l.pid WHERE a.datname=current_database() AND a.state LIKE 'idle in transaction%' AND a.pid<>pg_backend_pid()"))[0].n);
+  let locks = await countLocks();
+  for (let i = 0; locks !== 0 && i < 100; i += 1) { await new Promise((r) => setTimeout(r, 100)); locks = await countLocks(); }
+  assert.equal(locks, 0, `${where}: a transaction is left open (leaked lock) after the 10s reap window`);
 }
 
 module.exports = { rng, spawnWorker, snapshot, checkInvariants, BAD_CODE, TERMINAL };

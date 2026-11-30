@@ -26,6 +26,7 @@ const BASE = ['2026-08-13-operator-objectives.sql', '2026-08-16-specialist-deleg
   '2026-11-25-max-p0-004-durable-execution-ownership.sql', '2026-11-27-max-p0-005-package-a-contract-roots.sql', '2026-11-29-max-p0-005-package-b-durable-admission.sql'];
 const C1 = '2026-12-02-max-p0-005-package-c-graph-progression.sql';
 const C2 = '2026-12-03-max-p0-005-package-c-corrections.sql';
+const D1 = '2026-12-05-max-p0-005-package-d-verification.sql';
 const HOUR = 3600 * 1000;
 const COMPLETE = { geography: ['Manchester NH'], segments: ['law_firm'] };
 const FIXTURE_AUTH = async (p, c, t) => (p && c && c.id && String(c.authorizedTenantId) === String(t)
@@ -42,19 +43,27 @@ const actor = (t) => ({ id: `operator-${t}`, authorizedTenantId: t });
 
 
 /** A trusted verdict source whose verdict is computed from the locked rows it is handed (shared with the multi-process workers). */
-const makeSource = (id, outcome = 'verified', tamper = {}) => ({ id, trusted: true, verify: async (ctx) => {
-  const rows = await ctx.db.query('SELECT result_ref, evidence_refs FROM max_durable_execution_tasks WHERE id=$1 AND tenant_id=$2', [ctx.taskId, ctx.tenantId]);
-  return { outcome, observedAt: new Date().toISOString(), evidenceRefs: [`ev:${ctx.taskId.slice(0, 8)}`],
+const makeSource = (id, outcome = 'verified', tamper = {}, { kind = 'discovery_evidence', level = 'observed', authorityOver = null } = {}) => ({ id, trusted: true,
+  authority: authorityOver || { kinds: [kind], predicates: ['lead_list_ready', 'evidence_verified'] },
+  verify: async (ctx) => ({
+    observedAt: new Date().toISOString(),
     binding: { tenantId: ctx.tenantId, objectiveId: ctx.objectiveId, rootTaskId: ctx.rootTaskId, taskId: ctx.taskId, sourceId: id,
-      resultFingerprint: PV.resultFingerprint(rows.rows[0].result_ref, rows.rows[0].evidence_refs), ...tamper } };
-} });
+      resultFingerprint: PV.resultFingerprint(ctx.task.resultRef, ctx.task.evidenceRefs), contractFingerprint: ctx.contractFingerprint, effectiveFingerprint: ctx.effectiveFingerprint, ...tamper },
+    predicateResults: ctx.requiredPredicates.map((p) => ({ predicateId: p, kind, outcome, level,
+      evidenceRefs: outcome === 'verified' || outcome === 'contradicted' ? [`ev:${ctx.taskId.slice(0, 8)}:${p}`.slice(0, 120)] : [] })),
+  }) });
+/** Trusted predicate catalog used by the Package D fixtures (patched/restored like the other authority ports). */
+const FIXTURE_CATALOG = { lead_list_ready: { kind: 'discovery_evidence', requiredLevel: 'observed' }, evidence_verified: { kind: 'discovery_evidence', requiredLevel: 'observed' } };
 
 async function setup(prefix, { c2 = true, migrations = null } = {}) {
   const instance = await startDisposablePostgres(prefix);
   const pool = createTrackedPostgresPool({ connectionString: instance.connectionString, max: 16 });
-  for (const f of migrations || [...BASE, C1, ...(c2 ? [C2] : [])]) await pool.query(MIG(f));
-  const tasks = createDurableExecutionOwnership(pool);
-  const saved = { auth: policy.authorizeObjectiveAdmission, verdict: authority.resolveVerdictSource, classify: authority.classifyFailure, budget: authority.authorizeCorrection,
+  for (const f of migrations || [...BASE, C1, ...(c2 ? [C2, D1] : [])]) await pool.query(MIG(f));
+  // Package D: a test clock seam for verification scheduling (production uses the database clock). Every clock READ advances 2 minutes, so
+  // consecutive verification calls are always due; it only moves nextCheckAt gating, never a deadline.
+  let skewMs = 0; let keySeq = 0;
+  const tasks = createDurableExecutionOwnership(pool, { verificationClock: () => { skewMs += 120_000; return Date.now() + skewMs; } });
+  const saved = { pred: authority.resolvePredicateRequirement, auth: policy.authorizeObjectiveAdmission, verdict: authority.resolveVerdictSource, classify: authority.classifyFailure, budget: authority.authorizeCorrection,
     a: process.env.MAX_AUTONOMOUS_OBJECTIVES, d: process.env.MAX_DURABLE_TASKS };
   process.env.MAX_AUTONOMOUS_OBJECTIVES = 'true'; process.env.MAX_DURABLE_TASKS = 'true';
   policy.authorizeObjectiveAdmission = FIXTURE_AUTH;
@@ -62,6 +71,7 @@ async function setup(prefix, { c2 = true, migrations = null } = {}) {
   const n = async (sql, params = []) => Number((await q(sql, params))[0].n);
   const sources = new Map(); let classification = null; let budget = null;
   authority.resolveVerdictSource = (id) => sources.get(id) || null;
+  authority.resolvePredicateRequirement = (p) => FIXTURE_CATALOG[p] || null;
   authority.classifyFailure = async (ctx) => (typeof classification === 'function' ? classification(ctx) : (classification || { trusted: false }));
   authority.authorizeCorrection = async (ctx) => (typeof budget === 'function' ? budget(ctx) : (budget || { allowed: false }));
   const fx = {
@@ -102,11 +112,13 @@ async function setup(prefix, { c2 = true, migrations = null } = {}) {
       await tasks.start(o); return o;
     },
     /** Verify one reported task through the trusted verdict path. */
-    verdict: (o, taskId, sourceId = 'src', extra = {}) => tasks.applyVerdict({ tenantId: o.tenantId, rootTaskId: o.rootId, taskId, sourceId, ...extra }),
+    /** Verify one reported task. Auto-generates a unique attemptKey and moves the verification clock past any `nextCheckAt` (pass attemptKey/noAdvance to control either). */
+    verdict: (o, taskId, sourceId = 'src', extra = {}) => { const { noAdvance, ...rest } = extra; return tasks.applyVerdict({ tenantId: o.tenantId, rootTaskId: o.rootId, taskId, sourceId, attemptKey: `auto-${(keySeq += 1)}`, ...rest }); },
+    advanceClock: (ms) => { skewMs += ms; },
     progress: (o) => tasks.progressObjective({ tenantId: o.tenantId, rootTaskId: o.rootId }),
     async withReplica(fn) { const c = await pool.connect(); try { await c.query("SET session_replication_role = 'replica'"); await fn(c); } finally { await c.query("SET session_replication_role = 'origin'").catch(() => {}); c.release(); } },
     async close() {
-      policy.authorizeObjectiveAdmission = saved.auth; authority.resolveVerdictSource = saved.verdict; authority.classifyFailure = saved.classify; authority.authorizeCorrection = saved.budget;
+      policy.authorizeObjectiveAdmission = saved.auth; authority.resolvePredicateRequirement = saved.pred; authority.resolveVerdictSource = saved.verdict; authority.classifyFailure = saved.classify; authority.authorizeCorrection = saved.budget;
       for (const [k, v] of [['MAX_AUTONOMOUS_OBJECTIVES', saved.a], ['MAX_DURABLE_TASKS', saved.d]]) { if (v === undefined) delete process.env[k]; else process.env[k] = v; }
       await closePostgresFixture(pool, instance);
     },
@@ -114,4 +126,4 @@ async function setup(prefix, { c2 = true, migrations = null } = {}) {
   return fx;
 }
 const code = (c) => (e) => { require('node:assert/strict').equal(e && e.code, c, `expected ${c} got ${e && e.code}: ${e && e.message}`); return true; };
-module.exports = { setup, makeSource, contract, actor, code, MIG, BASE, C1, C2, HOUR };
+module.exports = { setup, makeSource, FIXTURE_CATALOG, contract, actor, code, MIG, BASE, C1, C2, D1, HOUR };

@@ -15,13 +15,18 @@ const path = require('node:path');
 const R = (p) => require(path.join(__dirname, '..', '..', p));
 const { createDurableExecutionOwnership } = R('services/maxReliability/durableExecutionOwnership');
 const authority = R('services/maxReliability/objectiveProgressionAuthority');
-const { makeSource } = require('./maxObjectiveGraphFixtures');
+const { makeSource, FIXTURE_CATALOG } = require('./maxObjectiveGraphFixtures');
 
 process.env.MAX_AUTONOMOUS_OBJECTIVES = 'true';
 process.env.MAX_DURABLE_TASKS = 'true';
 
-const sources = new Map([['src', makeSource('src', 'verified')], ['err', makeSource('err', 'error')], ['contra', makeSource('contra', 'contradicted')]]);
+const sources = new Map([['src', makeSource('src', 'verified')], ['err', makeSource('err', 'error')], ['contra', makeSource('contra', 'contradicted')], ['pend', makeSource('pend', 'pending')]]);
+// F1/F6: a source that throws, and one that outlives a short task deadline (crash matrix boundaries).
+const withAuthority = (id, verify) => ({ id, trusted: true, authority: makeSource('src', 'verified').authority, verify });
+sources.set('boom', withAuthority('boom', async () => { throw new Error('provider exploded'); }));
+sources.set('crossing', withAuthority('crossing', async (ctx) => { await new Promise((r) => setTimeout(r, 2700)); return makeSource('src', 'verified').verify(ctx); }));
 authority.resolveVerdictSource = (id) => sources.get(id) || null;
+authority.resolvePredicateRequirement = (p) => FIXTURE_CATALOG[p] || null;
 authority.classifyFailure = async () => ({ trusted: true, sourceId: 'cls', failureClass: 'transient_provider_error', correctable: true });
 authority.authorizeCorrection = async () => ({ allowed: true });
 
@@ -49,11 +54,13 @@ const facade = new Proxy(pool, {
     return typeof v === 'function' ? v.bind(target) : v;
   },
 });
-const store = createDurableExecutionOwnership(facade);
+// Package D: every worker call is due (the fixture's earlier attempt scheduled its next check a few minutes ahead); deadlines still use the database clock.
+const store = createDurableExecutionOwnership(facade, { verificationClock: () => Date.now() + 3600_000 });
 
 const OPS = {
   progress: (a) => store.progressObjective({ tenantId: a.tenantId, rootTaskId: a.rootId }),
-  verdict: (a) => store.applyVerdict({ tenantId: a.tenantId, rootTaskId: a.rootId, taskId: a.taskId, sourceId: a.sourceId || 'src', ...(a.attemptKey ? { attemptKey: a.attemptKey } : {}) }),
+  verdict: (a) => store.applyVerdict({ tenantId: a.tenantId, rootTaskId: a.rootId, taskId: a.taskId, sourceId: a.sourceId || 'src', attemptKey: a.attemptKey || require('node:crypto').randomUUID() }),
+  refresh: (a) => store.refreshVerifierReport({ tenantId: a.tenantId, rootTaskId: a.rootId, taskId: a.taskId, refreshKey: a.attemptKey || 'rk' }),
   correct: (a) => store.requestCorrection({ tenantId: a.tenantId, rootTaskId: a.rootId, taskId: a.taskId }),
   cancel: (a) => store.cancel({ tenantId: a.tenantId, taskId: a.rootId, reason: 'r1-c-cancel' }),
   recover: (a) => store.recoverExpired({ tenantId: a.tenantId }),

@@ -28,7 +28,7 @@ after(async () => { for (const w of workers) await w.close(); await fx.close(); 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const PARENT_OPS = {
   progress: (a) => fx.tasks.progressObjective({ tenantId: a.tenantId, rootTaskId: a.rootId }),
-  verdict: (a) => fx.tasks.applyVerdict({ tenantId: a.tenantId, rootTaskId: a.rootId, taskId: a.taskId, sourceId: a.sourceId || 'src', ...(a.attemptKey ? { attemptKey: a.attemptKey } : {}) }),
+  verdict: (a) => fx.tasks.applyVerdict({ tenantId: a.tenantId, rootTaskId: a.rootId, taskId: a.taskId, sourceId: a.sourceId || 'src', attemptKey: a.attemptKey || require('node:crypto').randomUUID() }),
   correct: (a) => fx.tasks.requestCorrection({ tenantId: a.tenantId, rootTaskId: a.rootId, taskId: a.taskId }),
   cancel: (a) => fx.tasks.cancel({ tenantId: a.tenantId, taskId: a.rootId, reason: 'r1-c-cancel' }),
   recover: (a) => fx.tasks.recoverExpired({ tenantId: a.tenantId }),
