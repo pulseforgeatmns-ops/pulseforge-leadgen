@@ -71,8 +71,8 @@ test('Package A root is durable and does not consume P0-004 mission ownership', 
     assert.equal(replay.task.id, admitted.task.id);
     assert.equal(admitted.task.missionId, null);
 
-    const root = await tasks.claimTask({ tenantId: 'p005-a', taskId: admitted.task.id, ownerToken: 'root', leaseMs: 1000 });
-    assert.ok(root, 'root can be active');
+    // U1 (Package C): the objective root is administered, never leased; it cannot consume mission ownership by construction.
+    assert.equal(await tasks.claimTask({ tenantId: 'p005-a', taskId: admitted.task.id, ownerToken: 'root', leaseMs: 1000 }), null, 'an objective root cannot be claimed');
     const child = (await tasks.accept({ tenantId: 'p005-a', objectiveId: objective.id, parentTaskId: admitted.task.id, missionId: 'mission-1', logicalKey: `child:${objective.id}`, specialist: 'fixture', immutableInput: { fixture: true }, dependencyRefs: [], retryBudget: 0 })).task;
     const childOwner = await tasks.claimTask({ tenantId: 'p005-a', taskId: child.id, ownerToken: 'child', leaseMs: 1000 });
     assert.ok(childOwner, 'root active with no mission leaves mission child claimable');

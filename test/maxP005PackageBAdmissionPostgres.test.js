@@ -29,8 +29,10 @@ const { executeDelegation } = require('../packages/max/specialistDelegation');
 
 const MIG = (f) => fs.readFileSync(path.join(__dirname, '../migrations', f), 'utf8');
 const B2 = '2026-11-29-max-p0-005-package-b-durable-admission.sql';
+const C1 = '2026-12-02-max-p0-005-package-c-graph-progression.sql';
+const C2 = '2026-12-03-max-p0-005-package-c-corrections.sql';
 const MIGRATIONS = ['2026-08-13-operator-objectives.sql', '2026-08-16-specialist-delegation.sql', '2026-08-17-specialist-result-payload.sql', '2026-11-25-max-p0-003-reliability-core.sql',
-  '2026-11-25-max-p0-004-durable-execution-ownership.sql', '2026-11-27-max-p0-005-package-a-contract-roots.sql', B2];
+  '2026-11-25-max-p0-004-durable-execution-ownership.sql', '2026-11-27-max-p0-005-package-a-contract-roots.sql', B2, C1, C2];
 const ENV = { MAX_AUTONOMOUS_OBJECTIVES: 'true', MAX_DURABLE_TASKS: 'true' };
 const HOUR = 3600 * 1000;
 
@@ -293,14 +295,28 @@ test('B3-11 one delegation can be bound to at most one task; the objective-step 
   const dup = (await q("SELECT * FROM max_durable_execution_tasks WHERE tenant_id='b311d' AND immutable_input ? 'delegationId' LIMIT 1"))[0];
   await assert.rejects(pool.query(`INSERT INTO max_durable_execution_tasks(id,tenant_id,objective_id,mission_id,parent_task_id,logical_key,input_fingerprint,specialist,execution_scope,immutable_input,state)
     VALUES ($6,'b311d',$1,NULL,$2,'dup-delegation',$3,'scout',$4::jsonb,$5::jsonb,'queued')`, [dup.objective_id, root.id, fp(), JSON.stringify(dup.execution_scope), JSON.stringify(dup.immutable_input), crypto.randomUUID()]),
-  (e) => e.code === '23505' || /child limit exceeded/.test(e.message));
+  (e) => e.code === '23505' || /child limit exceeded|authorized correction/.test(e.message));
   const d = (await q("SELECT id FROM specialist_delegations WHERE tenant_id='b311d' LIMIT 1"))[0];
   await assert.rejects(pool.query("UPDATE specialist_delegations SET business_context='{}'::jsonb WHERE id=$1", [d.id]), /marker is immutable/);
   await pool.query("UPDATE specialist_delegations SET status='running' WHERE id=$1", [d.id]); // ordinary status updates stay legal
 });
 
+test('B3-11b (R1-D) the unique delegation-binding INDEX itself refuses a second task bound to one delegation (triggers disabled so the index is what answers)', async () => {
+  const { root } = await newRoot('b311x');
+  await A.admitObjectiveTasks(input('b311x', root.id), opts());
+  const dup = (await q("SELECT * FROM max_durable_execution_tasks WHERE tenant_id='b311x' AND immutable_input ? 'delegationId' LIMIT 1"))[0];
+  const c = await pool.connect();
+  try {
+    await c.query("SET session_replication_role = 'replica'"); // BEFORE triggers off: only constraints and indexes remain
+    await assert.rejects(c.query(`INSERT INTO max_durable_execution_tasks(id,tenant_id,objective_id,mission_id,parent_task_id,logical_key,input_fingerprint,specialist,execution_scope,immutable_input,state)
+      VALUES ($6,'b311x',$1,NULL,$2,'dup-delegation-index',$3,'scout',$4::jsonb,$5::jsonb,'queued')`, [dup.objective_id, root.id, fp(), JSON.stringify(dup.execution_scope), JSON.stringify(dup.immutable_input), crypto.randomUUID()]),
+    (e) => { assert.equal(e.code, '23505'); assert.equal(e.constraint, 'max_durable_execution_tasks_objective_step_delegation'); return true; });
+  } finally { await c.query("SET session_replication_role = 'origin'").catch(() => {}); c.release(); }
+  assert.equal(await n("SELECT count(*)::int AS n FROM max_durable_execution_tasks WHERE tenant_id='b311x' AND logical_key='dup-delegation-index'"), 0);
+});
+
 test('X-05 the Package B migration is idempotent and every invariant index is valid, unique and ready', async () => {
-  await pool.query(MIG(B2)); await pool.query(MIG(B2));
+  await pool.query(MIG(B2)); await pool.query(MIG(B2)); await pool.query(MIG(C2));
   const idx = await q(`SELECT c.relname, i.indisunique, i.indisvalid, i.indisready FROM pg_index i JOIN pg_class c ON c.oid=i.indexrelid
     WHERE c.relname = ANY($1::text[]) ORDER BY 1`, [['max_durable_execution_task_events_one_objective_plan', 'max_durable_execution_task_events_plan_identity',
     'max_durable_execution_task_events_intervention_identity', 'max_durable_execution_tasks_objective_step_delegation']]);

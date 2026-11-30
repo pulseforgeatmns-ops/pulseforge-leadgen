@@ -119,9 +119,9 @@ async function main() {
       ['max_durable_execution_tasks_objective_step_delegation', 'max_durable_execution_tasks', ['tenant_id'], 'immutable_inputdelegationid', 'parent_task_idisnotnullandimmutable_inputdelegationid'],
     ];
     const B_TRIGGERS = [
-      ['max_p005_objective_child_guard', 'max_durable_execution_tasks', 7],
-      ['max_p005_objective_dispatch_guard', 'max_external_action_claims', 23],
-      ['max_p005_delegation_marker_guard', 'specialist_delegations', 23],
+      ['max_p005_objective_child_guard', 'max_durable_execution_tasks', 7, 'r3'],
+      ['max_p005_objective_dispatch_guard', 'max_external_action_claims', 23, 'r1'],
+      ['max_p005_delegation_marker_guard', 'specialist_delegations', 23, 'r1'],
     ];
     const packageB = { installed: packageATablesPresent, problems: [], indexes: [], triggers: [], migrationPreflight: null };
     if (!packageATablesPresent) packageB.problems.push('package_a_tables_missing');
@@ -139,12 +139,12 @@ async function main() {
         packageB.indexes.push({ name, present: found, ok });
         if (!found) packageB.problems.push(`index_missing:${name}`); else if (!ok) packageB.problems.push(`index_invalid:${name}`);
       }
-      const trg = await q(`SELECT t.tgname, c.relname AS tbl, t.tgenabled, t.tgtype::int AS tgtype, position('guard-version: r1' in p.prosrc) > 0 AS current_version
+      const trg = await q(`SELECT t.tgname, c.relname AS tbl, t.tgenabled, t.tgtype::int AS tgtype, p.prosrc AS prosrc
         FROM pg_trigger t JOIN pg_class c ON c.oid=t.tgrelid JOIN pg_proc p ON p.oid=t.tgfoid
         WHERE NOT t.tgisinternal AND t.tgname = ANY($1::text[])`, [B_TRIGGERS.map((x) => x[0])]);
-      for (const [name, table, type] of B_TRIGGERS) {
+      for (const [name, table, type, version] of B_TRIGGERS) {
         const g = trg.filter((r) => r.tgname === name && r.tbl === table);
-        const ok = g.length === 1 && g[0].tgenabled === 'O' && Number(g[0].tgtype) === type && g[0].current_version === true;
+        const ok = g.length === 1 && g[0].tgenabled === 'O' && Number(g[0].tgtype) === type && String(g[0].prosrc).includes(`guard-version: ${version}`);
         packageB.triggers.push({ name, present: g.length === 1, ok });
         if (g.length !== 1) packageB.problems.push(`trigger_missing:${name}`);
         else if (g[0].tgenabled !== 'O') packageB.problems.push(`trigger_disabled:${name}`);
@@ -171,6 +171,78 @@ async function main() {
         ready: Number(pf.duplicate_plans) === 0 && Number(pf.duplicate_interventions) === 0 && Number(pf.duplicate_delegation_bindings) === 0 && Number(pf.rogue_children) === 0 };
     }
     packageB.planInvariantsOk = packageB.installed && packageB.problems.length === 0;
+
+    // MAX-P0-005 Package C invariants (graph progression), by catalog definition.
+    const C_INDEXES = [
+      ['max_durable_execution_task_events_one_correction_decision', 'max_durable_execution_task_events', ['tenant_id', 'task_id'], 'eventobjective_correction_decision'],
+      ['max_durable_execution_task_events_one_verdict', 'max_durable_execution_task_events', ['tenant_id', 'task_id'], 'eventobjective_verdict_applied'],
+    ];
+    const C_TRIGGERS = [
+      ['max_p005_objective_progression_guard', 'max_durable_execution_tasks', 23, 'c1'],
+      ['max_p005_supersession_guard', 'max_p005_objective_supersessions', 7, 'c1'],
+      ['max_p005_edge_requirement_guard', 'max_p005_objective_edge_requirements', 7, 'c1'],
+      ['max_p005_edge_requirements_no_update', 'max_p005_objective_edge_requirements', 27, null],
+      ['max_p005_edge_requirements_no_truncate', 'max_p005_objective_edge_requirements', 34, null],
+      ['max_p005_supersessions_no_update', 'max_p005_objective_supersessions', 27, null],
+      ['max_p005_supersessions_no_truncate', 'max_p005_objective_supersessions', 34, null],
+    ];
+    const packageC = { installed: false, problems: [], indexes: [], triggers: [], migrationPreflight: null };
+    const cTables = packageATablesPresent ? (await q(`SELECT to_regclass('max_p005_objective_supersessions') IS NOT NULL AS sup,
+        to_regclass('max_p005_objective_edge_requirements') IS NOT NULL AS req, to_regprocedure('max_p005_effective_task_id(text,uuid)') IS NOT NULL AS fn`))[0] : { sup: false, req: false, fn: false };
+    packageC.installed = Boolean(cTables.sup && cTables.req && cTables.fn);
+    if (!packageATablesPresent) packageC.problems.push('package_a_tables_missing');
+    else {
+      if (!cTables.sup) packageC.problems.push('table_missing:max_p005_objective_supersessions');
+      if (!cTables.req) packageC.problems.push('table_missing:max_p005_objective_edge_requirements');
+      if (!cTables.fn) packageC.problems.push('function_missing:max_p005_effective_task_id');
+      else {
+        const f = (await q(`SELECT position('guard-version: c1' in prosrc) > 0 AS cur FROM pg_proc WHERE oid = to_regprocedure('max_p005_effective_task_id(text,uuid)')`))[0];
+        if (f.cur !== true) packageC.problems.push('function_stale:max_p005_effective_task_id');
+      }
+      const cidx = await q(`SELECT n.name, (SELECT relname FROM pg_class WHERE oid=i.indrelid) AS tbl, i.indisunique, i.indisvalid, i.indisready,
+          coalesce((SELECT array_agg(a.attname::text ORDER BY k.ord) FROM unnest(i.indkey::int2[]) WITH ORDINALITY k(attnum, ord)
+            JOIN pg_attribute a ON a.attrelid=i.indrelid AND a.attnum=k.attnum WHERE k.attnum > 0), ARRAY[]::text[]) AS cols,
+          pg_get_expr(i.indpred, i.indrelid) AS pred
+        FROM unnest($1::text[]) AS n(name) LEFT JOIN pg_index i ON i.indexrelid = to_regclass(n.name)`, [C_INDEXES.map((x) => x[0])]);
+      for (const [name, table, cols, pred] of C_INDEXES) {
+        const g = cidx.find((r) => r.name === name);
+        const found = Boolean(g && g.tbl);
+        const ok = found && g.indisunique && g.indisvalid && g.indisready && g.tbl === table && JSON.stringify(g.cols) === JSON.stringify(cols) && canon(g.pred) === pred;
+        packageC.indexes.push({ name, present: found, ok });
+        if (!found) packageC.problems.push(`index_missing:${name}`); else if (!ok) packageC.problems.push(`index_invalid:${name}`);
+      }
+      if (cTables.sup && cTables.req) {
+        const cons = await q(`SELECT c.conrelid::regclass::text AS tbl, c.contype,
+            (SELECT array_agg(a.attname::text ORDER BY k.ord) FROM unnest(c.conkey) WITH ORDINALITY k(attnum, ord) JOIN pg_attribute a ON a.attrelid=c.conrelid AND a.attnum=k.attnum) AS cols
+          FROM pg_constraint c WHERE c.conrelid = ANY(ARRAY['max_p005_objective_supersessions'::regclass, 'max_p005_objective_edge_requirements'::regclass]) AND c.contype IN ('p','u','f')`);
+        for (const [table, type, cols] of [
+          ['max_p005_objective_supersessions', 'p', ['tenant_id', 'replacement_task_id']],
+          ['max_p005_objective_supersessions', 'u', ['tenant_id', 'superseded_task_id']],
+          ['max_p005_objective_supersessions', 'u', ['tenant_id', 'root_task_id', 'step_id', 'ordinal']],
+          ['max_p005_objective_edge_requirements', 'p', ['tenant_id', 'task_id', 'depends_on_task_id']],
+          ['max_p005_objective_edge_requirements', 'f', ['tenant_id', 'task_id', 'depends_on_task_id']],
+        ]) {
+          if (!cons.some((r) => r.tbl === table && r.contype === type && JSON.stringify(r.cols) === JSON.stringify(cols))) packageC.problems.push(`constraint_missing:${table}:${type}:${cols.join('+')}`);
+        }
+      }
+      const ctrg = await q(`SELECT t.tgname, c.relname AS tbl, t.tgenabled, t.tgtype::int AS tgtype, p.prosrc
+        FROM pg_trigger t JOIN pg_class c ON c.oid=t.tgrelid JOIN pg_proc p ON p.oid=t.tgfoid
+        WHERE NOT t.tgisinternal AND t.tgname = ANY($1::text[])`, [C_TRIGGERS.map((x) => x[0])]);
+      for (const [name, table, type, version] of C_TRIGGERS) {
+        const g = ctrg.filter((r) => r.tgname === name && r.tbl === table);
+        const ok = g.length === 1 && g[0].tgenabled === 'O' && Number(g[0].tgtype) === type && (!version || String(g[0].prosrc).includes(`guard-version: ${version}`));
+        packageC.triggers.push({ name, present: g.length === 1, ok });
+        if (g.length !== 1) packageC.problems.push(`trigger_missing:${name}`);
+        else if (g[0].tgenabled !== 'O') packageC.problems.push(`trigger_disabled:${name}`);
+        else if (!ok) packageC.problems.push(Number(g[0].tgtype) !== type ? `trigger_invalid:${name}` : `trigger_stale:${name}`);
+      }
+      const cpf = (await q(`SELECT
+        (SELECT count(*)::int FROM (SELECT 1 FROM max_durable_execution_task_events WHERE event='objective_verdict_applied' GROUP BY tenant_id, task_id HAVING count(*) > 1) x) AS duplicate_verdicts,
+        (SELECT count(*)::int FROM (SELECT 1 FROM max_durable_execution_task_events WHERE event='objective_correction_decision' GROUP BY tenant_id, task_id HAVING count(*) > 1) x) AS duplicate_correction_decisions`))[0];
+      packageC.migrationPreflight = { duplicateVerdicts: cpf.duplicate_verdicts, duplicateCorrectionDecisions: cpf.duplicate_correction_decisions,
+        ready: Number(cpf.duplicate_verdicts) === 0 && Number(cpf.duplicate_correction_decisions) === 0 };
+    }
+    packageC.graphInvariantsOk = packageC.installed && packageC.problems.length === 0;
 
     // Tenant and operational continuity (counts and timestamps only).
     const tenants = present.has('clients')
@@ -217,6 +289,7 @@ async function main() {
         },
       },
       packageB,
+      packageC,
       otherSchemas: otherSchemas.map((r) => r.schema),
       signalTables,
       tenants,

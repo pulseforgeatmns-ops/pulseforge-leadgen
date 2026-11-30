@@ -28,7 +28,7 @@ const { createDelegation } = require('../packages/max/specialistDelegation');
 
 const MIG = (f) => fs.readFileSync(path.join(__dirname, '../migrations', f), 'utf8');
 const MIGRATIONS = ['2026-08-13-operator-objectives.sql', '2026-08-16-specialist-delegation.sql', '2026-08-17-specialist-result-payload.sql', '2026-11-25-max-p0-003-reliability-core.sql',
-  '2026-11-25-max-p0-004-durable-execution-ownership.sql', '2026-11-27-max-p0-005-package-a-contract-roots.sql', '2026-11-29-max-p0-005-package-b-durable-admission.sql'];
+  '2026-11-25-max-p0-004-durable-execution-ownership.sql', '2026-11-27-max-p0-005-package-a-contract-roots.sql', '2026-11-29-max-p0-005-package-b-durable-admission.sql', '2026-12-02-max-p0-005-package-c-graph-progression.sql', '2026-12-03-max-p0-005-package-c-corrections.sql'];
 const HOUR = 3600 * 1000;
 const COMPLETE = { geography: ['Manchester NH'], segments: ['law_firm'] };
 
@@ -423,7 +423,8 @@ test('R2-N12 an intervention is refused unless the root is a canonical, queued, 
   const cases = [
     ['cancelled', async (t, id) => { await tasks.cancel({ tenantId: t, taskId: id, reason: 'n12' }); }],
     ['claimed', async (t, id) => {
-      await tasks.claimTask({ tenantId: t, taskId: id, ownerToken: 'owner-n12', leaseMs: 60000 });
+      // U1: the store never claims a root, so a claimed root can only be a tampered row (guards disabled).
+      await tamper('max_durable_execution_tasks', () => pool.query("UPDATE max_durable_execution_tasks SET state='claimed', ownership_token='owner-n12', fence_epoch=1, lease_expires_at=clock_timestamp()+interval '1 minute' WHERE tenant_id=$1 AND id=$2", [t, id]));
       assert.equal(await n("SELECT count(*)::int AS n FROM max_durable_execution_tasks WHERE id=$1 AND state='claimed'", [id]), 1, 'the fixture really claimed the root');
     }],
     ['wrong specialist', (t, id) => tamper('max_durable_execution_tasks', () => pool.query("UPDATE max_durable_execution_tasks SET specialist='scout' WHERE tenant_id=$1 AND id=$2", [t, id]))],
