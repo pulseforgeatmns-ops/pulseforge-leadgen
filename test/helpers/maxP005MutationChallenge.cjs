@@ -41,6 +41,9 @@ const SUITES = {
   cC1: T('maxP005PackageCC1LegacyStatementLogPostgres.test.js'),
   cR2: T('maxP005PackageCR2ReviewRegressionPostgres.test.js'),
   cSurv: T('maxP005PackageCR2SurvivorsPostgres.test.js'),
+  dVer: T('maxP005PackageDVerificationPostgres.test.js'),
+  dSchema: T('maxP005PackageDSchemaPostgres.test.js'),
+  dStruct: T('maxP005PackageDStructure.test.js'),
   unit: 'packages/max/tests/objectiveProgression.test.js',
 };
 const ALL = Object.values(SUITES);
@@ -53,6 +56,9 @@ const C1M = 'migrations/2026-12-02-max-p0-005-package-c-graph-progression.sql';
 const C2M = 'migrations/2026-12-03-max-p0-005-package-c-corrections.sql';
 const PROG = 'packages/max/objectiveOrchestration/ObjectiveProgression.js';
 const CORR = 'packages/max/objectiveOrchestration/ObjectiveCorrection.js';
+const VERIF = 'packages/max/objectiveOrchestration/ObjectiveVerification.js';
+const RDR = 'services/maxReliability/objectiveVerificationReader.js';
+const D1M = 'migrations/2026-12-05-max-p0-005-package-d-verification.sql';
 const DELEGATION = 'packages/max/specialistDelegation/index.js';
 const ADAPTER = 'packages/max/objectiveOrchestration/ObjectiveTaskAdmission.js';
 const READER = 'services/maxReliability/objectiveEvidenceReader.js';
@@ -155,6 +161,26 @@ const MUTANTS = [
   ["M93", STORE, "const MAX_RETRY_BUDGET = 100;", "const MAX_RETRY_BUDGET = 7;", ["cSurv"], "C-R2 V03: legacy retry ceiling"],
   ["M94", STORE, "await propagateDependencyFailure(db, o.tenantId, o.taskId, escalationReason || 'dependency_failed');", "await propagateDependencyFailure(db, o.tenantId, o.taskId, 'dependency_cancelled');", ["cSurv"], "C-R2 V02: legacy dependent reason after an upstream failure"],
   ["M95", STORE, "else if (task.state === STATES.AWAITING_VERIFICATION) reason = 'verification_deadline_exceeded';", "else if (task.state === STATES.AWAITING_VERIFICATION) reason = 'deadline_exceeded';", ["cSurv"], "C-R2 X20: recoverExpired verification-deadline reason"],
+  // ---- Package D (D-A) verification lifecycle: M96+ (inherited M43-M95 are unchanged) ----
+  ["M96", D1M, "AND OLD.deadline_at IS NOT NULL AND OLD.deadline_at <= clock_timestamp() THEN", "AND false THEN", ["dVer"], "D-9/N-1: DB trigger refuses a late completion or failure"],
+  ["M97", STORE, "if (lateFirst) return lateFirst;", "", ["dVer", "cR2"], "D-2: a passed deadline is decided before any source runs"],
+  ["M98", STORE, "if (!auth.ok && auth.code === 'source_not_authorized') throw error(", "if (false) throw error(", ["dVer"], "refinement 2: a registered source must be authorized per kind and predicate"],
+  ["M99", STORE, "if (lastNext && gateMs < lastNext)", "if (false)", ["dVer"], "refinement 3: an early call is not_due and consumes no attempt"],
+  ["M100", STORE, "if (sameKey) { // the same attempt identity", "if (false) { // the same attempt identity", ["dVer"], "refinement 3: the same attempt identity never consumes a second attempt"],
+  ["M101", VERIF, "if (r.kind !== req.kind) {", "if (false) {", ["dVer"], "refinement 2: kind mismatch is demoted by the store"],
+  ["M102", VERIF, "else if (outcome === 'verified' && rank(r.level) < rank(req.requiredLevel)) {", "else if (false) {", ["dVer"], "refinement 4: observed evidence cannot satisfy a higher level"],
+  ["M103", VERIF, "const PRECEDENCE = Object.freeze(['contradicted', 'unverifiable', 'error', 'pending', 'verified']);", "const PRECEDENCE = Object.freeze(['contradicted', 'unverifiable', 'pending', 'error', 'verified']);", ["dVer"], "aggregation precedence"],
+  ["M104", RDR, "return Math.min(Math.floor(n), HARD_MAX_TIMEOUT_MS);", "return Math.floor(n);", ["dVer"], "D-11: source runtime hard maximum"],
+  ["M105", RDR, "(t.id = $2::uuid OR t.parent_task_id = $2::uuid) LIMIT 1`,", "LIMIT 1`,", ["dVer"], "refinement 5: reads are family-scoped"],
+  ["M106", STORE, "if (input.attemptKey == null) throw error('objective_attempt_key_required'", "if (false) throw error('objective_attempt_key_required'", ["dVer"], "refinement 3: stable attempt identity is required"],
+  ["M107", STORE, "const evName = agg.outcome === 'pending' ? 'objective_verification_pending' : 'objective_verification_error';", "const evName = 'objective_verification_error';", ["dVer"], "pending is its own durable observation"],
+  ["M108", STORE, "if (!sched.window) { // D-6", "if (false) { // D-6", ["dVer"], "D-6: no pending without a meaningful re-observation window"],
+  ["M109", STORE, "if (JSON.stringify(got) === JSON.stringify(want)) return null;", "return null;", ["dVer"], "refinement 6: a refresh is bound to the exact current predecessors"],
+  ["M110", STORE, "if (!ev || !ev.detail || ev.detail.attemptKey !== attemptKey) continue;", "if (!ev) continue;", ["dVer"], "N-2: only the same call replays a decided deadline/exhaustion"],
+  ["M111", STORE, "contractFingerprint: cFp, effectiveFingerprint: eFp };\n        let agg;", "};\n        let agg;", ["dVer"], "D-7: verdict is bound to the contract and the effective predecessors"],
+  ["M112", STORE, "            V.validateSourceOutput(out);\n", "", ["dVer"], "refinement 2: a source supplies observations only"],
+  ["M113", STORE, "        const lateAfter = await escalateIfLate(db, fam, task, { sourceId, rootTaskId, phase: 'after_source', attemptKey });\n        if (lateAfter) return lateAfter;", "", ["dVer"], "D-2: every late outcome loses to the deadline"],
+  ["M114", STORE, "AND state='awaiting_verification' AND (deadline_at IS NULL OR deadline_at > clock_timestamp()) RETURNING *`, [taskId, tenantId, JSON.stringify(agg.evidenceRefs)])).rows[0];", "AND state='awaiting_verification' RETURNING *`, [taskId, tenantId, JSON.stringify(agg.evidenceRefs)])).rows[0];", ["dVer", "dSchema"], "N-1: in-statement deadline predicate (defence in depth with the trigger)"],
 ];
 
 // Mutants proven EQUIVALENT on the public surface and therefore not counted as

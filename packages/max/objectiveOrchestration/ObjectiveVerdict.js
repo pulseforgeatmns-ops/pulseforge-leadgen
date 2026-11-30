@@ -13,11 +13,13 @@
  */
 const crypto = require('crypto');
 
-const OUTCOMES = Object.freeze(['verified', 'contradicted', 'unverifiable', 'error']);
+const OUTCOMES = Object.freeze(['verified', 'pending', 'contradicted', 'unverifiable', 'error']);
 const MAX_EVIDENCE = 10;
 const MAX_EVIDENCE_LENGTH = 128;
-const KEYS = Object.freeze(['outcome', 'binding', 'evidenceRefs', 'observedAt']);
+const KEYS = Object.freeze(['outcome', 'binding', 'evidenceRefs', 'observedAt', 'predicateResults']);
 const BINDING_KEYS = Object.freeze(['tenantId', 'objectiveId', 'rootTaskId', 'taskId', 'resultFingerprint', 'sourceId']);
+// Package D: bound only when the store supplies them (the contract identity and the effective predecessor set).
+const OPTIONAL_BINDING_KEYS = Object.freeze(['contractFingerprint', 'effectiveFingerprint']);
 
 class ObjectiveVerdictError extends Error {
   constructor(code, message, extra = {}) { super(message); this.name = 'ObjectiveVerdictError'; this.code = code; Object.assign(this, extra); }
@@ -41,10 +43,12 @@ function validateVerdict(verdict) {
   for (const k of Object.keys(verdict)) if (!KEYS.includes(k)) throw bad('objective_verdict_invalid', `Unknown verdict field: ${k}.`);
   if (!OUTCOMES.includes(verdict.outcome)) throw bad('objective_verdict_invalid', 'Unknown verdict outcome.');
   if (!plain(verdict.binding)) throw bad('objective_verdict_invalid', 'A verdict requires a binding.');
-  for (const k of Object.keys(verdict.binding)) if (!BINDING_KEYS.includes(k)) throw bad('objective_verdict_invalid', `Unknown binding field: ${k}.`);
+  for (const k of Object.keys(verdict.binding)) if (!BINDING_KEYS.includes(k) && !OPTIONAL_BINDING_KEYS.includes(k)) throw bad('objective_verdict_invalid', `Unknown binding field: ${k}.`);
   for (const k of BINDING_KEYS) if (typeof verdict.binding[k] !== 'string' || !verdict.binding[k]) throw bad('objective_verdict_invalid', `Binding ${k} is required.`);
   const refs = verdict.evidenceRefs;
-  if (!Array.isArray(refs) || refs.length < 1 || refs.length > MAX_EVIDENCE) throw bad('objective_verdict_invalid', 'A verdict requires 1-10 evidence refs.');
+  // A verified or contradicted verdict must cite evidence; a pending, unverifiable or error verdict may have none to cite.
+  const minRefs = verdict.outcome === 'verified' || verdict.outcome === 'contradicted' ? 1 : 0;
+  if (!Array.isArray(refs) || refs.length < minRefs || refs.length > MAX_EVIDENCE) throw bad('objective_verdict_invalid', 'A verdict requires 1-10 evidence refs.');
   const seen = new Set();
   for (const r of refs) {
     if (typeof r !== 'string' || !r || r.length > MAX_EVIDENCE_LENGTH || seen.has(r)) throw bad('objective_verdict_invalid', 'Invalid or duplicate evidence ref.');
@@ -57,8 +61,8 @@ function validateVerdict(verdict) {
 /** The verdict must name EXACTLY what the store locked; any difference refuses it. */
 function assertBinding(verdict, expected) {
   validateVerdict(verdict);
-  for (const k of ['tenantId', 'objectiveId', 'rootTaskId', 'taskId', 'resultFingerprint', 'sourceId']) {
-    if (String(verdict.binding[k]) !== String(expected[k])) throw bad('objective_verdict_binding_mismatch', `The verdict is not bound to this ${k}.`);
+  for (const k of [...BINDING_KEYS, ...OPTIONAL_BINDING_KEYS.filter((o) => expected[o] !== undefined)]) {
+    if (verdict.binding[k] === undefined || String(verdict.binding[k]) !== String(expected[k])) throw bad('objective_verdict_binding_mismatch', `The verdict is not bound to this ${k}.`);
   }
 }
 
@@ -68,6 +72,7 @@ function assertBinding(verdict, expected) {
  *   contradicted -> failed      (failure the trusted classifier may judge)
  *   unverifiable -> escalated   (nobody can establish success; a human decides)
  *   error        -> no change   (the source failed; retry later; never a success)
+ *   pending      -> no change   (Package D: evidence not yet observable; re-check at a bounded next time; never a success)
  */
 function transitionFor(outcome) {
   switch (outcome) {
@@ -75,6 +80,7 @@ function transitionFor(outcome) {
     case 'contradicted': return { to: 'failed', event: 'verification_contradicted' };
     case 'unverifiable': return { to: 'escalated', event: 'verification_unverifiable' };
     case 'error': return { to: null, event: 'verification_error' };
+    case 'pending': return { to: null, event: 'verification_pending' };
     default: throw bad('objective_verdict_invalid', 'Unknown verdict outcome.');
   }
 }

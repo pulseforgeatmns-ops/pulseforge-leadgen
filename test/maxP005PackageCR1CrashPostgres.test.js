@@ -19,15 +19,37 @@ let fx;
 before(async () => {
   fx = await F.setup('max-p005-c-r1-crash-');
   fx.setClassification(TRUSTED); fx.setBudget({ allowed: true });
-  fx.source('src', 'verified'); fx.source('err', 'error'); fx.source('contra', 'contradicted');
+  fx.source('src', 'verified'); fx.source('err', 'error'); fx.source('contra', 'contradicted'); fx.source('pend', 'pending');
 });
 after(async () => { await fx.close(); });
 
 const failObserve = async (o) => { const c = await fx.claimRun(o.tenantId, o.observe); await fx.tasks.fail({ tenantId: o.tenantId, taskId: o.observe, ownershipToken: c.ownershipToken, fenceEpoch: c.fenceEpoch, reason: 'x', retryable: false }); };
+/** observe and recommend verified, the canonical verifier reported (ready to be verified). */
+async function verifierReady(o) {
+  await fx.report(o.tenantId, o.observe); await fx.verdict(o, o.observe, 'src'); await fx.progress(o);
+  await fx.report(o.tenantId, o.recommend); await fx.verdict(o, o.recommend, 'src'); await fx.progress(o);
+  const c = await fx.claimRun(o.tenantId, o.verify);
+  await fx.tasks.reportCompletion({ ...c, resultRef: { verifierSaw: 'recommend' }, evidenceRefs: ['verifier:ref'] });
+}
+/** The verifier reported, then its predecessor was contradicted, corrected and re-verified: its report is stale. */
+async function staleVerifier(o) {
+  await fx.report(o.tenantId, o.observe); await fx.verdict(o, o.observe, 'src'); await fx.progress(o);
+  await fx.report(o.tenantId, o.recommend); await fx.progress(o);
+  const c = await fx.claimRun(o.tenantId, o.verify);
+  await fx.tasks.reportCompletion({ ...c, resultRef: { verifierSaw: 'recommend' }, evidenceRefs: ['verifier:ref'] });
+  await fx.verdict(o, o.recommend, 'contra');
+  const cor = await fx.tasks.requestCorrection({ tenantId: o.tenantId, rootTaskId: o.rootId, taskId: o.recommend });
+  await fx.report(o.tenantId, cor.replacementTaskId); await fx.verdict(o, cor.replacementTaskId, 'src');
+}
 const SCENARIOS = {
   'verdict-verified': { contract: CONTRACT(), prepare: async (o) => { await fx.report(o.tenantId, o.observe); }, op: 'verdict', args: (o) => ({ taskId: o.observe, sourceId: 'src' }) },
   'verdict-attempts-exhausted': { contract: CONTRACT(), prepare: async (o) => { await fx.report(o.tenantId, o.observe); await fx.verdict(o, o.observe, 'err', { attemptKey: 'first' }); }, op: 'verdict', args: (o) => ({ taskId: o.observe, sourceId: 'err', attemptKey: 'second' }) },
   'verdict-contradicted-terminal': { contract: CONTRACT({ plan: { maxReplans: 0 } }), prepare: async (o) => { await fx.report(o.tenantId, o.observe); }, op: 'verdict', args: (o) => ({ taskId: o.observe, sourceId: 'contra' }) },
+  // Package D (N-4, permanent): deadline decision, canonical-verifier verdict, pending observation, stale-verifier refresh.
+  'verdict-deadline': { contract: CONTRACT(), prepare: async (o) => { await fx.report(o.tenantId, o.observe); await fx.withReplica((c) => c.query("UPDATE max_durable_execution_tasks SET deadline_at=clock_timestamp()-interval '1 second' WHERE id=$1", [o.observe])); }, op: 'verdict', args: (o) => ({ taskId: o.observe, sourceId: 'src', attemptKey: 'dk' }) },
+  'verdict-verifier': { contract: CONTRACT(), prepare: async (o) => { await verifierReady(o); }, op: 'verdict', args: (o) => ({ taskId: o.verify, sourceId: 'src', attemptKey: 'vk' }) },
+  'verdict-pending': { contract: CONTRACT(), prepare: async (o) => { await fx.report(o.tenantId, o.observe); }, op: 'verdict', args: (o) => ({ taskId: o.observe, sourceId: 'pend', attemptKey: 'pk' }) },
+  'refresh': { contract: CONTRACT({ plan: { maxReplans: 1 } }), prepare: async (o) => { await staleVerifier(o); }, op: 'refresh', args: (o) => ({ taskId: o.verify, attemptKey: 'rk1' }) },
   'correction': { contract: CONTRACT(), prepare: async (o) => { await failObserve(o); }, op: 'correct', args: (o) => ({ taskId: o.observe }) },
   'cancel-root': { contract: CONTRACT(), prepare: async (o) => { await fx.report(o.tenantId, o.observe); }, op: 'cancel', args: () => ({}) },
 };
@@ -41,7 +63,8 @@ async function fresh(name) {
 const snap = (o) => H.snapshot(fx.q, o.tenantId, o.rootId);
 const parentRun = async (op, args) => {
   try {
-    if (op === 'verdict') return await fx.tasks.applyVerdict({ tenantId: args.tenantId, rootTaskId: args.rootId, taskId: args.taskId, sourceId: args.sourceId, ...(args.attemptKey ? { attemptKey: args.attemptKey } : {}) });
+    if (op === 'verdict') return await fx.tasks.applyVerdict({ tenantId: args.tenantId, rootTaskId: args.rootId, taskId: args.taskId, sourceId: args.sourceId, attemptKey: args.attemptKey || require('node:crypto').randomUUID() });
+    if (op === 'refresh') return await fx.tasks.refreshVerifierReport({ tenantId: args.tenantId, rootTaskId: args.rootId, taskId: args.taskId, refreshKey: args.attemptKey });
     if (op === 'correct') return await fx.tasks.requestCorrection({ tenantId: args.tenantId, rootTaskId: args.rootId, taskId: args.taskId });
     return await fx.tasks.cancel({ tenantId: args.tenantId, taskId: args.rootId, reason: 'r1-c-cancel' });
   } catch (e) { return { error: e.code }; }

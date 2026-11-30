@@ -88,7 +88,7 @@ test('P-8 verdict application is idempotent and a different source cannot rewrit
 
 test('P-9 a verdict from another tenant context is refused', async () => {
   const a = await fx.admitted('c-p9a'); const b = await fx.admitted('c-p9b'); fx.source('src'); await RUN(a, 'observe');
-  await assert.rejects(fx.tasks.applyVerdict({ tenantId: b.tenantId, rootTaskId: b.rootId, taskId: a.observe, sourceId: 'src' }), (e) => /invalid|not a child/.test(e.message));
+  await assert.rejects(fx.tasks.applyVerdict({ tenantId: b.tenantId, rootTaskId: b.rootId, taskId: a.observe, sourceId: 'src', attemptKey: 'x' }), (e) => /invalid|not a child/.test(e.message));
   assert.equal(await fx.state(a.observe), 'awaiting_verification');
 });
 

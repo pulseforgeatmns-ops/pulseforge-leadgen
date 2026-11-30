@@ -179,7 +179,7 @@ test('D-C12b cross-tenant supersessions and requirements are refused; every publ
   } finally { await cl.query('ROLLBACK').catch(() => {}); cl.release(); }
   await assert.rejects(fx.tasks.requestCorrection({ tenantId: b.tenantId, rootTaskId: a.rootId, taskId: a.observe }));
   await assert.rejects(fx.tasks.progressObjective({ tenantId: b.tenantId, rootTaskId: a.rootId }));
-  await assert.rejects(fx.tasks.applyVerdict({ tenantId: b.tenantId, rootTaskId: a.rootId, taskId: a.observe, sourceId: 'src' }));
+  await assert.rejects(fx.tasks.applyVerdict({ tenantId: b.tenantId, rootTaskId: a.rootId, taskId: a.observe, sourceId: 'src', attemptKey: 'x' }));
   await assert.rejects(fx.tasks.requestCorrection({ tenantId: a.tenantId, rootTaskId: a.rootId, taskId: b.observe }));
   assert.equal(await fx.n('SELECT count(*) n FROM max_p005_objective_supersessions WHERE tenant_id = ANY($1)', [[a.tenantId, b.tenantId]]), 0);
 });
