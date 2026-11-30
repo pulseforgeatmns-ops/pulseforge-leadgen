@@ -64,7 +64,12 @@ async function evaluate(shared, stepTask) {
   // whatever source, provenance or do_not_contact say.
   const real = found.filter((r) => r.is_synthetic === false && !E.isSyntheticMarker(r.source));
   if (!real.length) return fail(E.unverifiable(KIND, 'synthetic_evidence'));
-  const seen = new Set(); const qualified = [];
+  // Freshness is per qualifying record, against the DATABASE clock. A missing bound/clock fails closed; a future-dated record fails the step
+  // closed; a stale record is excluded (it never rides on another record's freshness) and, if that leaves the claim unsupported, the step is
+  // pending `evidence_stale` (refreshable) rather than contradicted.
+  const nowMs = E.toMs(real[0] && real[0].db_now); const bound = ctx.evidenceFreshnessMs;
+  if (!Number.isSafeInteger(bound) || bound < 0 || nowMs === null) return fail(E.unverifiable(KIND, 'freshness_unavailable'));
+  const seen = new Set(); const qualified = []; let staleExcluded = 0;
   for (const r of real.sort((a, b) => (a.id < b.id ? -1 : 1))) {
     const created = E.toMs(r.created_at);
     const score = E.toNum(r.icp_score);
@@ -75,12 +80,17 @@ async function evaluate(shared, stepTask) {
     if (isHardExcluded(gate) || !passesSoftGate(gate)) continue; // same qualification authority as setter visibility
     if (!(r.email || r.phone)) continue; // unreachable
     if (!r.ident) continue; // no established business identity: cannot be shown unique
+    if (created > nowMs) return fail(E.unverifiable(KIND, 'evidence_future_dated'));
+    if (nowMs - created > bound) { staleExcluded += 1; continue; } // stale: never contributes, and never claims the business identity
     if (seen.has(r.ident)) continue; // duplicate of another claimed business
     seen.add(r.ident); qualified.push({ id: r.id, ident: r.ident });
   }
   const claimed = reported.resultRef && E.toNum(reported.resultRef.count);
-  if (!qualified.length) return fail(E.contradicted(KIND, 'no_qualified_unique_prospects', real.slice(0, 3).map((r) => E.ref('prospect', r.id))));
-  if (claimed !== null && claimed !== undefined && claimed > qualified.length) return { observation: E.contradicted(KIND, 'claimed_count_unsupported', qualified.slice(0, 5).map((q) => E.ref('prospect', q.id))), qualified };
+  if (!qualified.length) return fail(staleExcluded ? E.pending(KIND, 'evidence_stale') : E.contradicted(KIND, 'no_qualified_unique_prospects', real.slice(0, 3).map((r) => E.ref('prospect', r.id))));
+  if (claimed !== null && claimed !== undefined && claimed > qualified.length) {
+    if (staleExcluded) return { observation: E.pending(KIND, 'evidence_stale'), qualified: [] };
+    return { observation: E.contradicted(KIND, 'claimed_count_unsupported', qualified.slice(0, 5).map((q) => E.ref('prospect', q.id))), qualified };
+  }
   if (qualified.length < MIN_QUALIFIED) return fail(E.pending(KIND, 'below_minimum'));
   return { observation: E.observation(KIND, 'verified', 'observed', qualified.slice(0, 8).map((q) => E.ref('prospect', q.id))), qualified };
 }
