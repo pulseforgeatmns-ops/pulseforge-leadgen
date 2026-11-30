@@ -301,6 +301,20 @@ test('B3-11 one delegation can be bound to at most one task; the objective-step 
   await pool.query("UPDATE specialist_delegations SET status='running' WHERE id=$1", [d.id]); // ordinary status updates stay legal
 });
 
+test('B3-11b (R1-D) the unique delegation-binding INDEX itself refuses a second task bound to one delegation (triggers disabled so the index is what answers)', async () => {
+  const { root } = await newRoot('b311x');
+  await A.admitObjectiveTasks(input('b311x', root.id), opts());
+  const dup = (await q("SELECT * FROM max_durable_execution_tasks WHERE tenant_id='b311x' AND immutable_input ? 'delegationId' LIMIT 1"))[0];
+  const c = await pool.connect();
+  try {
+    await c.query("SET session_replication_role = 'replica'"); // BEFORE triggers off: only constraints and indexes remain
+    await assert.rejects(c.query(`INSERT INTO max_durable_execution_tasks(id,tenant_id,objective_id,mission_id,parent_task_id,logical_key,input_fingerprint,specialist,execution_scope,immutable_input,state)
+      VALUES ($6,'b311x',$1,NULL,$2,'dup-delegation-index',$3,'scout',$4::jsonb,$5::jsonb,'queued')`, [dup.objective_id, root.id, fp(), JSON.stringify(dup.execution_scope), JSON.stringify(dup.immutable_input), crypto.randomUUID()]),
+    (e) => { assert.equal(e.code, '23505'); assert.equal(e.constraint, 'max_durable_execution_tasks_objective_step_delegation'); return true; });
+  } finally { await c.query("SET session_replication_role = 'origin'").catch(() => {}); c.release(); }
+  assert.equal(await n("SELECT count(*)::int AS n FROM max_durable_execution_tasks WHERE tenant_id='b311x' AND logical_key='dup-delegation-index'"), 0);
+});
+
 test('X-05 the Package B migration is idempotent and every invariant index is valid, unique and ready', async () => {
   await pool.query(MIG(B2)); await pool.query(MIG(B2)); await pool.query(MIG(C2));
   const idx = await q(`SELECT c.relname, i.indisunique, i.indisvalid, i.indisready FROM pg_index i JOIN pg_class c ON c.oid=i.indexrelid

@@ -40,6 +40,15 @@ const contract = (over = {}) => C.validateObjectiveContract({
 });
 const actor = (t) => ({ id: `operator-${t}`, authorizedTenantId: t });
 
+
+/** A trusted verdict source whose verdict is computed from the locked rows it is handed (shared with the multi-process workers). */
+const makeSource = (id, outcome = 'verified', tamper = {}) => ({ id, trusted: true, verify: async (ctx) => {
+  const rows = await ctx.db.query('SELECT result_ref, evidence_refs FROM max_durable_execution_tasks WHERE id=$1 AND tenant_id=$2', [ctx.taskId, ctx.tenantId]);
+  return { outcome, observedAt: new Date().toISOString(), evidenceRefs: [`ev:${ctx.taskId.slice(0, 8)}`],
+    binding: { tenantId: ctx.tenantId, objectiveId: ctx.objectiveId, rootTaskId: ctx.rootTaskId, taskId: ctx.taskId, sourceId: id,
+      resultFingerprint: PV.resultFingerprint(rows.rows[0].result_ref, rows.rows[0].evidence_refs), ...tamper } };
+} });
+
 async function setup(prefix, { c2 = true, migrations = null } = {}) {
   const instance = await startDisposablePostgres(prefix);
   const pool = createTrackedPostgresPool({ connectionString: instance.connectionString, max: 16 });
@@ -60,12 +69,7 @@ async function setup(prefix, { c2 = true, migrations = null } = {}) {
     setClassification: (c) => { classification = c; }, setBudget: (b) => { budget = b; },
     /** A trusted verdict source whose result is computed from the locked rows it is handed. */
     source: (id, outcome = 'verified', tamper = {}) => {
-      const s = { id, trusted: true, verify: async (ctx) => {
-        const rows = await ctx.db.query('SELECT result_ref, evidence_refs FROM max_durable_execution_tasks WHERE id=$1 AND tenant_id=$2', [ctx.taskId, ctx.tenantId]);
-        return { outcome, observedAt: new Date().toISOString(), evidenceRefs: [`ev:${ctx.taskId.slice(0, 8)}`],
-          binding: { tenantId: ctx.tenantId, objectiveId: ctx.objectiveId, rootTaskId: ctx.rootTaskId, taskId: ctx.taskId, sourceId: id,
-            resultFingerprint: PV.resultFingerprint(rows.rows[0].result_ref, rows.rows[0].evidence_refs), ...tamper } };
-      } };
+      const s = makeSource(id, outcome, tamper);
       sources.set(id, s); return s;
     },
     async newObjective(tenantId, c = contract(), context = COMPLETE) {
@@ -98,7 +102,7 @@ async function setup(prefix, { c2 = true, migrations = null } = {}) {
       await tasks.start(o); return o;
     },
     /** Verify one reported task through the trusted verdict path. */
-    verdict: (o, taskId, sourceId = 'src') => tasks.applyVerdict({ tenantId: o.tenantId, rootTaskId: o.rootId, taskId, sourceId }),
+    verdict: (o, taskId, sourceId = 'src', extra = {}) => tasks.applyVerdict({ tenantId: o.tenantId, rootTaskId: o.rootId, taskId, sourceId, ...extra }),
     progress: (o) => tasks.progressObjective({ tenantId: o.tenantId, rootTaskId: o.rootId }),
     async withReplica(fn) { const c = await pool.connect(); try { await c.query("SET session_replication_role = 'replica'"); await fn(c); } finally { await c.query("SET session_replication_role = 'origin'").catch(() => {}); c.release(); } },
     async close() {
@@ -110,4 +114,4 @@ async function setup(prefix, { c2 = true, migrations = null } = {}) {
   return fx;
 }
 const code = (c) => (e) => { require('node:assert/strict').equal(e && e.code, c, `expected ${c} got ${e && e.code}: ${e && e.message}`); return true; };
-module.exports = { setup, contract, actor, code, MIG, BASE, C1, C2, HOUR };
+module.exports = { setup, makeSource, contract, actor, code, MIG, BASE, C1, C2, HOUR };

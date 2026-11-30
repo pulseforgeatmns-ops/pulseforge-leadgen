@@ -1,0 +1,443 @@
+{
+ "meta": {
+  "baselineSha": "cfe874a46513578bb3ad475744adbeb1e400b952",
+  "capturedWith": "node test/helpers/c1Capture.cjs --tree <git worktree of the baseline SHA> --schema base",
+  "scenario": "test/helpers/c1LegacyScenario.cjs"
+ },
+ "finalStates": [
+  {
+   "logical_key": "a",
+   "state": "completed"
+  },
+  {
+   "logical_key": "b",
+   "state": "failed"
+  },
+  {
+   "logical_key": "c",
+   "state": "cancelled"
+  },
+  {
+   "logical_key": "d",
+   "state": "cancelled"
+  },
+  {
+   "logical_key": "e",
+   "state": "escalated"
+  }
+ ],
+ "log": [
+  {
+   "sql": "SELECT t AS name, to_regclass(t) IS NOT NULL AS installed FROM unnest($1::text[]) AS t",
+   "params": 1
+  },
+  {
+   "sql": "BEGIN",
+   "params": 0
+  },
+  {
+   "sql": "INSERT INTO max_durable_execution_tasks(id,tenant_id,objective_id,mission_id,parent_task_id,logical_key,input_fingerprint,specialist,execution_scope,immutable_input,dependency_refs,state,deadline_at,retry_budget) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9::jsonb,$10::jsonb,$11::jsonb,'queued',$12,$13) ON CONFLICT DO NOTHING RETURNING *",
+   "params": 13
+  },
+  {
+   "sql": "SELECT d.depends_on_task_id, t.state FROM max_durable_execution_task_dependencies d JOIN max_durable_execution_tasks t ON t.id=d.depends_on_task_id AND t.tenant_id=d.tenant_id WHERE d.tenant_id=$1 AND d.task_id=$2 FOR UPDATE",
+   "params": 2
+  },
+  {
+   "sql": "INSERT INTO max_durable_execution_task_events(task_id,tenant_id,fence_epoch,event,from_state,to_state,detail) VALUES($1,$2,$3,$4,$5,$6,$7::jsonb)",
+   "params": 7
+  },
+  {
+   "sql": "COMMIT",
+   "params": 0
+  },
+  {
+   "sql": "BEGIN",
+   "params": 0
+  },
+  {
+   "sql": "INSERT INTO max_durable_execution_tasks(id,tenant_id,objective_id,mission_id,parent_task_id,logical_key,input_fingerprint,specialist,execution_scope,immutable_input,dependency_refs,state,deadline_at,retry_budget) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9::jsonb,$10::jsonb,$11::jsonb,'queued',$12,$13) ON CONFLICT DO NOTHING RETURNING *",
+   "params": 13
+  },
+  {
+   "sql": "SELECT d.depends_on_task_id, t.state FROM max_durable_execution_task_dependencies d JOIN max_durable_execution_tasks t ON t.id=d.depends_on_task_id AND t.tenant_id=d.tenant_id WHERE d.tenant_id=$1 AND d.task_id=$2 FOR UPDATE",
+   "params": 2
+  },
+  {
+   "sql": "INSERT INTO max_durable_execution_task_events(task_id,tenant_id,fence_epoch,event,from_state,to_state,detail) VALUES($1,$2,$3,$4,$5,$6,$7::jsonb)",
+   "params": 7
+  },
+  {
+   "sql": "COMMIT",
+   "params": 0
+  },
+  {
+   "sql": "BEGIN",
+   "params": 0
+  },
+  {
+   "sql": "INSERT INTO max_durable_execution_tasks(id,tenant_id,objective_id,mission_id,parent_task_id,logical_key,input_fingerprint,specialist,execution_scope,immutable_input,dependency_refs,state,deadline_at,retry_budget) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9::jsonb,$10::jsonb,$11::jsonb,'queued',$12,$13) ON CONFLICT DO NOTHING RETURNING *",
+   "params": 13
+  },
+  {
+   "sql": "SELECT d.depends_on_task_id, t.state FROM max_durable_execution_task_dependencies d JOIN max_durable_execution_tasks t ON t.id=d.depends_on_task_id AND t.tenant_id=d.tenant_id WHERE d.tenant_id=$1 AND d.task_id=$2 FOR UPDATE",
+   "params": 2
+  },
+  {
+   "sql": "INSERT INTO max_durable_execution_task_events(task_id,tenant_id,fence_epoch,event,from_state,to_state,detail) VALUES($1,$2,$3,$4,$5,$6,$7::jsonb)",
+   "params": 7
+  },
+  {
+   "sql": "COMMIT",
+   "params": 0
+  },
+  {
+   "sql": "BEGIN",
+   "params": 0
+  },
+  {
+   "sql": "INSERT INTO max_durable_execution_tasks(id,tenant_id,objective_id,mission_id,parent_task_id,logical_key,input_fingerprint,specialist,execution_scope,immutable_input,dependency_refs,state,deadline_at,retry_budget) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9::jsonb,$10::jsonb,$11::jsonb,'queued',$12,$13) ON CONFLICT DO NOTHING RETURNING *",
+   "params": 13
+  },
+  {
+   "sql": "SELECT d.depends_on_task_id, t.state FROM max_durable_execution_task_dependencies d JOIN max_durable_execution_tasks t ON t.id=d.depends_on_task_id AND t.tenant_id=d.tenant_id WHERE d.tenant_id=$1 AND d.task_id=$2 FOR UPDATE",
+   "params": 2
+  },
+  {
+   "sql": "INSERT INTO max_durable_execution_task_events(task_id,tenant_id,fence_epoch,event,from_state,to_state,detail) VALUES($1,$2,$3,$4,$5,$6,$7::jsonb)",
+   "params": 7
+  },
+  {
+   "sql": "COMMIT",
+   "params": 0
+  },
+  {
+   "sql": "BEGIN",
+   "params": 0
+  },
+  {
+   "sql": "INSERT INTO max_durable_execution_tasks(id,tenant_id,objective_id,mission_id,parent_task_id,logical_key,input_fingerprint,specialist,execution_scope,immutable_input,dependency_refs,state,deadline_at,retry_budget) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9::jsonb,$10::jsonb,$11::jsonb,'queued',$12,$13) ON CONFLICT DO NOTHING RETURNING *",
+   "params": 13
+  },
+  {
+   "sql": "SELECT * FROM max_durable_execution_tasks WHERE tenant_id=$1 AND logical_key=$2",
+   "params": 2
+  },
+  {
+   "sql": "COMMIT",
+   "params": 0
+  },
+  {
+   "sql": "BEGIN",
+   "params": 0
+  },
+  {
+   "sql": "WITH candidate AS ( SELECT id, state AS prior_state FROM max_durable_execution_tasks WHERE tenant_id=$1 AND state=ANY($2::text[]) AND (deadline_at IS NULL OR deadline_at>clock_timestamp()) AND NOT EXISTS (SELECT 1 FROM max_durable_execution_task_dependencies d JOIN max_durable_execution_tasks dep ON dep.id=d.depends_on_task_id AND dep.tenant_id=d.tenant_id WHERE d.tenant_id=max_durable_execution_tasks.tenant_id AND d.task_id=max_durable_execution_tasks.id AND dep.state <> 'completed') AND (mission_id IS NULL OR NOT EXISTS (SELECT 1 FROM max_durable_execution_tasks active WHERE active.tenant_id=max_durable_execution_tasks.tenant_id AND active.mission_id=max_durable_execution_tasks.mission_id AND active.state IN ('claimed','running'))) ORDER BY accepted_at, id FOR UPDATE SKIP LOCKED LIMIT 1) UPDATE max_durable_execution_tasks t SET state='claimed', ownership_token=$3, fence_epoch=t.fence_epoch+1, lease_expires_at=clock_timestamp()+($4 * interval '1 millisecond'), heartbeat_at=clock_timestamp(), updated_at=clock_timestamp() FROM candidate WHERE t.id=candidate.id RETURNING t.*, candidate.prior_state",
+   "params": 4
+  },
+  {
+   "sql": "INSERT INTO max_durable_execution_task_events(task_id,tenant_id,fence_epoch,event,from_state,to_state,detail) VALUES($1,$2,$3,$4,$5,$6,$7::jsonb)",
+   "params": 7
+  },
+  {
+   "sql": "COMMIT",
+   "params": 0
+  },
+  {
+   "sql": "BEGIN",
+   "params": 0
+  },
+  {
+   "sql": "WITH prior AS (SELECT id, state AS prior_state FROM max_durable_execution_tasks WHERE id=$1 AND tenant_id=$2 AND ownership_token=$3 AND fence_epoch=$4 AND state IN ('claimed','running') AND lease_expires_at > clock_timestamp() AND (deadline_at IS NULL OR deadline_at > clock_timestamp()) AND state=ANY($5::text[]) FOR UPDATE) UPDATE max_durable_execution_tasks t SET state='running', updated_at=clock_timestamp() FROM prior WHERE t.id=prior.id RETURNING t.*, prior.prior_state",
+   "params": 5
+  },
+  {
+   "sql": "INSERT INTO max_durable_execution_task_events(task_id,tenant_id,fence_epoch,event,from_state,to_state,detail) VALUES($1,$2,$3,$4,$5,$6,$7::jsonb)",
+   "params": 7
+  },
+  {
+   "sql": "COMMIT",
+   "params": 0
+  },
+  {
+   "sql": "BEGIN",
+   "params": 0
+  },
+  {
+   "sql": "WITH prior AS (SELECT id, state AS prior_state FROM max_durable_execution_tasks WHERE id=$1 AND tenant_id=$2 AND ownership_token=$3 AND fence_epoch=$4 AND state IN ('claimed','running') AND lease_expires_at > clock_timestamp() AND (deadline_at IS NULL OR deadline_at > clock_timestamp()) AND state=ANY($5::text[]) FOR UPDATE) UPDATE max_durable_execution_tasks t SET heartbeat_at=clock_timestamp(), lease_expires_at=clock_timestamp()+($6 * interval '1 millisecond'), updated_at=clock_timestamp() FROM prior WHERE t.id=prior.id RETURNING t.*, prior.prior_state",
+   "params": 6
+  },
+  {
+   "sql": "COMMIT",
+   "params": 0
+  },
+  {
+   "sql": "BEGIN",
+   "params": 0
+  },
+  {
+   "sql": "WITH prior AS (SELECT id, state AS prior_state FROM max_durable_execution_tasks WHERE id=$1 AND tenant_id=$2 AND ownership_token=$3 AND fence_epoch=$4 AND state IN ('claimed','running') AND lease_expires_at > clock_timestamp() AND (deadline_at IS NULL OR deadline_at > clock_timestamp()) AND state=ANY($5::text[]) FOR UPDATE) UPDATE max_durable_execution_tasks t SET progress_checkpoint=$6::jsonb, updated_at=clock_timestamp() FROM prior WHERE t.id=prior.id RETURNING t.*, prior.prior_state",
+   "params": 6
+  },
+  {
+   "sql": "INSERT INTO max_durable_execution_task_events(task_id,tenant_id,fence_epoch,event,from_state,to_state,detail) VALUES($1,$2,$3,$4,$5,$6,$7::jsonb)",
+   "params": 7
+  },
+  {
+   "sql": "COMMIT",
+   "params": 0
+  },
+  {
+   "sql": "BEGIN",
+   "params": 0
+  },
+  {
+   "sql": "WITH prior AS (SELECT id FROM max_durable_execution_tasks WHERE id=$1 AND tenant_id=$2 AND ownership_token=$3 AND fence_epoch=$4 AND state IN ('claimed','running') AND lease_expires_at > clock_timestamp() AND (deadline_at IS NULL OR deadline_at > clock_timestamp()) AND state='running' FOR UPDATE) UPDATE max_durable_execution_tasks t SET state='awaiting_verification', result_ref=$5::jsonb, evidence_refs=$6::jsonb, ownership_token=NULL, lease_expires_at=NULL, updated_at=clock_timestamp() FROM prior WHERE t.id=prior.id RETURNING t.*",
+   "params": 6
+  },
+  {
+   "sql": "INSERT INTO max_durable_execution_task_events(task_id,tenant_id,fence_epoch,event,from_state,to_state,detail) VALUES($1,$2,$3,$4,$5,$6,$7::jsonb)",
+   "params": 7
+  },
+  {
+   "sql": "SELECT state, count(*)::int AS n FROM max_external_action_claims WHERE tenant_id=$1 AND task_id=$2 GROUP BY state ORDER BY state",
+   "params": 2
+  },
+  {
+   "sql": "COMMIT",
+   "params": 0
+  },
+  {
+   "sql": "BEGIN",
+   "params": 0
+  },
+  {
+   "sql": "SELECT * FROM max_durable_execution_tasks WHERE id=$1 AND tenant_id=$2 FOR UPDATE",
+   "params": 2
+  },
+  {
+   "sql": "SELECT state, count(*)::int AS n FROM max_external_action_claims WHERE tenant_id=$1 AND task_id=$2 GROUP BY state ORDER BY state",
+   "params": 2
+  },
+  {
+   "sql": "UPDATE max_durable_execution_tasks SET state='completed', evidence_refs=$3::jsonb, completed_at=clock_timestamp(), updated_at=clock_timestamp() WHERE id=$1 AND tenant_id=$2 RETURNING *",
+   "params": 3
+  },
+  {
+   "sql": "INSERT INTO max_durable_execution_task_events(task_id,tenant_id,fence_epoch,event,from_state,to_state,detail) VALUES($1,$2,$3,$4,$5,$6,$7::jsonb)",
+   "params": 7
+  },
+  {
+   "sql": "COMMIT",
+   "params": 0
+  },
+  {
+   "sql": "BEGIN",
+   "params": 0
+  },
+  {
+   "sql": "WITH candidate AS ( SELECT id, state AS prior_state FROM max_durable_execution_tasks WHERE id=$1 AND tenant_id=$2 AND state=ANY($3::text[]) AND (deadline_at IS NULL OR deadline_at>clock_timestamp()) AND NOT EXISTS (SELECT 1 FROM max_durable_execution_task_dependencies d JOIN max_durable_execution_tasks dep ON dep.id=d.depends_on_task_id AND dep.tenant_id=d.tenant_id WHERE d.tenant_id=max_durable_execution_tasks.tenant_id AND d.task_id=max_durable_execution_tasks.id AND dep.state <> 'completed') AND (mission_id IS NULL OR NOT EXISTS (SELECT 1 FROM max_durable_execution_tasks active WHERE active.tenant_id=max_durable_execution_tasks.tenant_id AND active.mission_id=max_durable_execution_tasks.mission_id AND active.state IN ('claimed','running'))) FOR UPDATE) UPDATE max_durable_execution_tasks t SET state='claimed', ownership_token=$4, fence_epoch=t.fence_epoch+1, lease_expires_at=clock_timestamp()+($5 * interval '1 millisecond'), heartbeat_at=clock_timestamp(), updated_at=clock_timestamp() FROM candidate WHERE t.id=candidate.id RETURNING t.*, candidate.prior_state",
+   "params": 5
+  },
+  {
+   "sql": "INSERT INTO max_durable_execution_task_events(task_id,tenant_id,fence_epoch,event,from_state,to_state,detail) VALUES($1,$2,$3,$4,$5,$6,$7::jsonb)",
+   "params": 7
+  },
+  {
+   "sql": "COMMIT",
+   "params": 0
+  },
+  {
+   "sql": "BEGIN",
+   "params": 0
+  },
+  {
+   "sql": "WITH prior AS (SELECT id, state AS prior_state FROM max_durable_execution_tasks WHERE id=$1 AND tenant_id=$2 AND ownership_token=$3 AND fence_epoch=$4 AND state IN ('claimed','running') AND lease_expires_at > clock_timestamp() AND (deadline_at IS NULL OR deadline_at > clock_timestamp()) AND state=ANY($5::text[]) FOR UPDATE) UPDATE max_durable_execution_tasks t SET state='running', updated_at=clock_timestamp() FROM prior WHERE t.id=prior.id RETURNING t.*, prior.prior_state",
+   "params": 5
+  },
+  {
+   "sql": "INSERT INTO max_durable_execution_task_events(task_id,tenant_id,fence_epoch,event,from_state,to_state,detail) VALUES($1,$2,$3,$4,$5,$6,$7::jsonb)",
+   "params": 7
+  },
+  {
+   "sql": "COMMIT",
+   "params": 0
+  },
+  {
+   "sql": "BEGIN",
+   "params": 0
+  },
+  {
+   "sql": "SELECT * FROM max_durable_execution_tasks WHERE id=$1 AND tenant_id=$2 AND ownership_token=$3 AND fence_epoch=$4 AND state IN ('claimed','running') AND lease_expires_at > clock_timestamp() AND (deadline_at IS NULL OR deadline_at > clock_timestamp()) FOR UPDATE",
+   "params": 4
+  },
+  {
+   "sql": "SELECT state, count(*)::int AS n FROM max_external_action_claims WHERE tenant_id=$1 AND task_id=$2 GROUP BY state ORDER BY state",
+   "params": 2
+  },
+  {
+   "sql": "UPDATE max_durable_execution_tasks SET state=$3, recovery_reason=$4, escalation_reason=$5, result_ref=$6::jsonb, ownership_token=NULL, lease_expires_at=NULL, updated_at=clock_timestamp() WHERE id=$1 AND tenant_id=$2 RETURNING *",
+   "params": 6
+  },
+  {
+   "sql": "INSERT INTO max_durable_execution_task_events(task_id,tenant_id,fence_epoch,event,from_state,to_state,detail) VALUES($1,$2,$3,$4,$5,$6,$7::jsonb)",
+   "params": 7
+  },
+  {
+   "sql": "WITH RECURSIVE descendants(id) AS ( SELECT task_id FROM max_durable_execution_task_dependencies WHERE tenant_id=$1 AND depends_on_task_id=$2 UNION SELECT d.task_id FROM max_durable_execution_task_dependencies d JOIN descendants x ON x.id=d.depends_on_task_id WHERE d.tenant_id=$1 ), changed AS ( UPDATE max_durable_execution_tasks t SET state='blocked_dependency', recovery_reason=$3, ownership_token=NULL, lease_expires_at=NULL, updated_at=clock_timestamp() FROM (SELECT id, state AS prior_state FROM max_durable_execution_tasks WHERE tenant_id=$1 AND id IN (SELECT id FROM descendants) AND state NOT IN ('completed','failed','cancelled','escalated') AND (state <> 'blocked_dependency' OR recovery_reason IS DISTINCT FROM $3)) prior WHERE t.id=prior.id RETURNING t.*, prior.prior_state) SELECT * FROM changed",
+   "params": 3
+  },
+  {
+   "sql": "COMMIT",
+   "params": 0
+  },
+  {
+   "sql": "BEGIN",
+   "params": 0
+  },
+  {
+   "sql": "WITH candidate AS ( SELECT id, state AS prior_state FROM max_durable_execution_tasks WHERE id=$1 AND tenant_id=$2 AND state=ANY($3::text[]) AND (deadline_at IS NULL OR deadline_at>clock_timestamp()) AND NOT EXISTS (SELECT 1 FROM max_durable_execution_task_dependencies d JOIN max_durable_execution_tasks dep ON dep.id=d.depends_on_task_id AND dep.tenant_id=d.tenant_id WHERE d.tenant_id=max_durable_execution_tasks.tenant_id AND d.task_id=max_durable_execution_tasks.id AND dep.state <> 'completed') AND (mission_id IS NULL OR NOT EXISTS (SELECT 1 FROM max_durable_execution_tasks active WHERE active.tenant_id=max_durable_execution_tasks.tenant_id AND active.mission_id=max_durable_execution_tasks.mission_id AND active.state IN ('claimed','running'))) FOR UPDATE) UPDATE max_durable_execution_tasks t SET state='claimed', ownership_token=$4, fence_epoch=t.fence_epoch+1, lease_expires_at=clock_timestamp()+($5 * interval '1 millisecond'), heartbeat_at=clock_timestamp(), updated_at=clock_timestamp() FROM candidate WHERE t.id=candidate.id RETURNING t.*, candidate.prior_state",
+   "params": 5
+  },
+  {
+   "sql": "INSERT INTO max_durable_execution_task_events(task_id,tenant_id,fence_epoch,event,from_state,to_state,detail) VALUES($1,$2,$3,$4,$5,$6,$7::jsonb)",
+   "params": 7
+  },
+  {
+   "sql": "COMMIT",
+   "params": 0
+  },
+  {
+   "sql": "BEGIN",
+   "params": 0
+  },
+  {
+   "sql": "SELECT * FROM max_durable_execution_tasks WHERE id=$1 AND tenant_id=$2 FOR UPDATE",
+   "params": 2
+  },
+  {
+   "sql": "SELECT state, count(*)::int AS n FROM max_external_action_claims WHERE tenant_id=$1 AND task_id=$2 GROUP BY state ORDER BY state",
+   "params": 2
+  },
+  {
+   "sql": "UPDATE max_durable_execution_tasks SET state=$3, cancellation_reason=$4, escalation_reason=$5, ownership_token=NULL, lease_expires_at=NULL, updated_at=clock_timestamp() WHERE id=$1 AND tenant_id=$2 RETURNING *",
+   "params": 5
+  },
+  {
+   "sql": "INSERT INTO max_durable_execution_task_events(task_id,tenant_id,fence_epoch,event,from_state,to_state,detail) VALUES($1,$2,$3,$4,$5,$6,$7::jsonb)",
+   "params": 7
+  },
+  {
+   "sql": "WITH RECURSIVE descendants(id) AS ( SELECT task_id FROM max_durable_execution_task_dependencies WHERE tenant_id=$1 AND depends_on_task_id=$2 UNION SELECT d.task_id FROM max_durable_execution_task_dependencies d JOIN descendants x ON x.id=d.depends_on_task_id WHERE d.tenant_id=$1 ), changed AS ( UPDATE max_durable_execution_tasks t SET state='blocked_dependency', recovery_reason=$3, ownership_token=NULL, lease_expires_at=NULL, updated_at=clock_timestamp() FROM (SELECT id, state AS prior_state FROM max_durable_execution_tasks WHERE tenant_id=$1 AND id IN (SELECT id FROM descendants) AND state NOT IN ('completed','failed','cancelled','escalated') AND (state <> 'blocked_dependency' OR recovery_reason IS DISTINCT FROM $3)) prior WHERE t.id=prior.id RETURNING t.*, prior.prior_state) SELECT * FROM changed",
+   "params": 3
+  },
+  {
+   "sql": "COMMIT",
+   "params": 0
+  },
+  {
+   "sql": "BEGIN",
+   "params": 0
+  },
+  {
+   "sql": "UPDATE max_durable_execution_tasks SET state='cancelled', cancellation_reason=$3, updated_at=clock_timestamp() WHERE id=$1 AND tenant_id=$2 AND state='queued' RETURNING *",
+   "params": 3
+  },
+  {
+   "sql": "INSERT INTO max_durable_execution_task_events(task_id,tenant_id,fence_epoch,event,from_state,to_state,detail) VALUES($1,$2,$3,$4,$5,$6,$7::jsonb)",
+   "params": 7
+  },
+  {
+   "sql": "WITH RECURSIVE descendants(id) AS ( SELECT task_id FROM max_durable_execution_task_dependencies WHERE tenant_id=$1 AND depends_on_task_id=$2 UNION SELECT d.task_id FROM max_durable_execution_task_dependencies d JOIN descendants x ON x.id=d.depends_on_task_id WHERE d.tenant_id=$1 ), changed AS ( UPDATE max_durable_execution_tasks t SET state='blocked_dependency', recovery_reason=$3, ownership_token=NULL, lease_expires_at=NULL, updated_at=clock_timestamp() FROM (SELECT id, state AS prior_state FROM max_durable_execution_tasks WHERE tenant_id=$1 AND id IN (SELECT id FROM descendants) AND state NOT IN ('completed','failed','cancelled','escalated') AND (state <> 'blocked_dependency' OR recovery_reason IS DISTINCT FROM $3)) prior WHERE t.id=prior.id RETURNING t.*, prior.prior_state) SELECT * FROM changed",
+   "params": 3
+  },
+  {
+   "sql": "COMMIT",
+   "params": 0
+  },
+  {
+   "sql": "SELECT * FROM max_durable_execution_tasks WHERE id=$1 AND tenant_id=$2",
+   "params": 2
+  },
+  {
+   "sql": "SELECT * FROM max_durable_execution_tasks WHERE tenant_id=$1 AND logical_key=$2",
+   "params": 2
+  },
+  {
+   "sql": "SELECT * FROM max_durable_execution_tasks WHERE tenant_id=$1 ORDER BY updated_at DESC, id LIMIT $2",
+   "params": 2
+  },
+  {
+   "sql": "SELECT id,fence_epoch,event,from_state,to_state,detail,at FROM max_durable_execution_task_events WHERE tenant_id=$1 AND task_id=$2 ORDER BY id",
+   "params": 2
+  },
+  {
+   "sql": "BEGIN",
+   "params": 0
+  },
+  {
+   "sql": "INSERT INTO max_durable_execution_tasks(id,tenant_id,objective_id,mission_id,parent_task_id,logical_key,input_fingerprint,specialist,execution_scope,immutable_input,dependency_refs,state,deadline_at,retry_budget) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9::jsonb,$10::jsonb,$11::jsonb,'queued',$12,$13) ON CONFLICT DO NOTHING RETURNING *",
+   "params": 13
+  },
+  {
+   "sql": "SELECT d.depends_on_task_id, t.state FROM max_durable_execution_task_dependencies d JOIN max_durable_execution_tasks t ON t.id=d.depends_on_task_id AND t.tenant_id=d.tenant_id WHERE d.tenant_id=$1 AND d.task_id=$2 FOR UPDATE",
+   "params": 2
+  },
+  {
+   "sql": "INSERT INTO max_durable_execution_task_events(task_id,tenant_id,fence_epoch,event,from_state,to_state,detail) VALUES($1,$2,$3,$4,$5,$6,$7::jsonb)",
+   "params": 7
+  },
+  {
+   "sql": "COMMIT",
+   "params": 0
+  },
+  {
+   "sql": "BEGIN",
+   "params": 0
+  },
+  {
+   "sql": "WITH candidate AS ( SELECT id, state AS prior_state FROM max_durable_execution_tasks WHERE id=$1 AND tenant_id=$2 AND state=ANY($3::text[]) AND (deadline_at IS NULL OR deadline_at>clock_timestamp()) AND NOT EXISTS (SELECT 1 FROM max_durable_execution_task_dependencies d JOIN max_durable_execution_tasks dep ON dep.id=d.depends_on_task_id AND dep.tenant_id=d.tenant_id WHERE d.tenant_id=max_durable_execution_tasks.tenant_id AND d.task_id=max_durable_execution_tasks.id AND dep.state <> 'completed') AND (mission_id IS NULL OR NOT EXISTS (SELECT 1 FROM max_durable_execution_tasks active WHERE active.tenant_id=max_durable_execution_tasks.tenant_id AND active.mission_id=max_durable_execution_tasks.mission_id AND active.state IN ('claimed','running'))) FOR UPDATE) UPDATE max_durable_execution_tasks t SET state='claimed', ownership_token=$4, fence_epoch=t.fence_epoch+1, lease_expires_at=clock_timestamp()+($5 * interval '1 millisecond'), heartbeat_at=clock_timestamp(), updated_at=clock_timestamp() FROM candidate WHERE t.id=candidate.id RETURNING t.*, candidate.prior_state",
+   "params": 5
+  },
+  {
+   "sql": "INSERT INTO max_durable_execution_task_events(task_id,tenant_id,fence_epoch,event,from_state,to_state,detail) VALUES($1,$2,$3,$4,$5,$6,$7::jsonb)",
+   "params": 7
+  },
+  {
+   "sql": "COMMIT",
+   "params": 0
+  },
+  {
+   "sql": "SELECT t.*, (t.deadline_at IS NOT NULL AND t.deadline_at<=clock_timestamp()) AS deadline_passed, EXISTS (SELECT 1 FROM max_external_action_claims c WHERE c.tenant_id=t.tenant_id AND c.task_id=t.id AND c.state = ANY($4::text[])) AS action_unresolved FROM max_durable_execution_tasks t WHERE t.tenant_id=$1 AND ((t.state=ANY($2::text[]) AND t.lease_expires_at<=clock_timestamp()) OR (t.state=ANY($3::text[]) AND t.deadline_at IS NOT NULL AND t.deadline_at<=clock_timestamp())) ORDER BY t.updated_at, t.id LIMIT $5",
+   "params": 5
+  },
+  {
+   "sql": "BEGIN",
+   "params": 0
+  },
+  {
+   "sql": "SELECT *, (deadline_at IS NOT NULL AND deadline_at<=clock_timestamp()) AS deadline_passed FROM max_durable_execution_tasks WHERE tenant_id=$1 AND ((state=ANY($2::text[]) AND lease_expires_at<=clock_timestamp()) OR (state=ANY($3::text[]) AND deadline_at IS NOT NULL AND deadline_at<=clock_timestamp())) ORDER BY updated_at, id FOR UPDATE SKIP LOCKED LIMIT $4",
+   "params": 4
+  },
+  {
+   "sql": "SELECT state, count(*)::int AS n FROM max_external_action_claims WHERE tenant_id=$1 AND task_id=$2 GROUP BY state ORDER BY state",
+   "params": 2
+  },
+  {
+   "sql": "UPDATE max_durable_execution_tasks SET state=$3, recovery_reason=$4, escalation_reason=$5, recovery_attempts=recovery_attempts+$6, ownership_token=NULL, lease_expires_at=NULL, updated_at=clock_timestamp() WHERE id=$1 AND tenant_id=$2 RETURNING *",
+   "params": 6
+  },
+  {
+   "sql": "INSERT INTO max_durable_execution_task_events(task_id,tenant_id,fence_epoch,event,from_state,to_state,detail) VALUES($1,$2,$3,$4,$5,$6,$7::jsonb)",
+   "params": 7
+  },
+  {
+   "sql": "WITH RECURSIVE descendants(id) AS ( SELECT task_id FROM max_durable_execution_task_dependencies WHERE tenant_id=$1 AND depends_on_task_id=$2 UNION SELECT d.task_id FROM max_durable_execution_task_dependencies d JOIN descendants x ON x.id=d.depends_on_task_id WHERE d.tenant_id=$1 ), changed AS ( UPDATE max_durable_execution_tasks t SET state='blocked_dependency', recovery_reason=$3, ownership_token=NULL, lease_expires_at=NULL, updated_at=clock_timestamp() FROM (SELECT id, state AS prior_state FROM max_durable_execution_tasks WHERE tenant_id=$1 AND id IN (SELECT id FROM descendants) AND state NOT IN ('completed','failed','cancelled','escalated') AND (state <> 'blocked_dependency' OR recovery_reason IS DISTINCT FROM $3)) prior WHERE t.id=prior.id RETURNING t.*, prior.prior_state) SELECT * FROM changed",
+   "params": 3
+  },
+  {
+   "sql": "COMMIT",
+   "params": 0
+  }
+ ]
+}

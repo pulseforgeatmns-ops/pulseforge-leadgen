@@ -560,7 +560,7 @@ function createDurableExecutionOwnership(pool, options = {}) {
       const norm = PC.normalizeClassification(classification);
       const head = (() => { let cur = String(task.id); for (const [a, b] of family.next) if (b === cur) { cur = a; } return cur; })();
       const chain = PC.chainOrdinalOf({ headId: head, supersessions: [...family.next].map(([a, b]) => ({ supersededTaskId: a, replacementTaskId: b })) });
-      const limits = { lifetimeChildren: fam.children.length, maxChildren: Number(contract.plan.maxChildren), maxRetries: Number(contract.plan.maxRetries) };
+      const limits = { lifetimeChildren: fam.children.length, maxChildren: Number(contract.plan.maxChildren), maxRetries: Number(contract.plan.maxRetries), maxSteps: Number(contract.plan.maxSteps), maxReplans: Number(contract.plan.maxReplans), replansUsed: family.next.size };
       if (norm.trusted && norm.correctable) {
         try { budget = await authority.authorizeCorrection({ tenantId: fam.tenantId, rootTaskId: fam.rootId, taskId: String(task.id), stepId: task.execution_scope.stepId, ordinal: chain.ordinal + 1, classification: norm }); }
         catch (_) { budget = { allowed: false }; }
@@ -1497,18 +1497,50 @@ function createDurableExecutionOwnership(pool, options = {}) {
     const { runReadOnly } = require('./objectiveReadOnly');
     try {
       return await familyTx(async (db) => {
-        const { fam } = await admittedFamily(db, tenantId, rootTaskId);
+        const { fam, contract } = await admittedFamily(db, tenantId, rootTaskId);
         const task = fam.children.find((c) => String(c.id) === taskId);
         if (!task) throw error('objective_verdict_task_invalid', 'The task is not a child of this objective root.');
-        const prior = (await db.query("SELECT detail FROM max_durable_execution_task_events WHERE tenant_id=$1 AND task_id=$2 AND event='objective_verdict_applied'", [tenantId, taskId])).rows[0];
+        const maxAttempts = Number(contract.verification && contract.verification.maxAttempts);
+        if (!Number.isSafeInteger(maxAttempts) || maxAttempts < 1) throw error('objective_family_inconsistent', 'The objective contract has no valid verification.maxAttempts.');
+        const prior = (await db.query("SELECT from_state, to_state, detail FROM max_durable_execution_task_events WHERE tenant_id=$1 AND task_id=$2 AND event='objective_verdict_applied'", [tenantId, taskId])).rows[0];
         if (prior) {
-          if (prior.detail.sourceId !== sourceId) throw error('objective_verdict_conflict', 'A verdict from a different source was already applied.');
-          return { applied: true, replay: true, outcome: prior.detail.outcome, taskState: task.state };
+          // R1-A: a replay is validated against the persisted task, never trusted from the event alone.
+          const d = prior.detail || {};
+          if (d.sourceId !== sourceId) throw error('objective_verdict_conflict', 'A verdict from a different source was already applied.');
+          let expectTo = null;
+          try { expectTo = PV.transitionFor(d.outcome).to; } catch (_) { expectTo = null; }
+          const inconsistent = (why) => error('objective_verdict_inconsistent', `The recorded verdict does not match the persisted task (${why}).`, { reason: why });
+          if (!expectTo) throw inconsistent('outcome_invalid');
+          if (d.rootTaskId !== rootTaskId) throw inconsistent('root_mismatch');
+          if (prior.from_state !== STATES.AWAITING_VERIFICATION || prior.to_state !== expectTo) throw inconsistent('transition_mismatch');
+          if (task.state !== expectTo) throw inconsistent('task_state_mismatch');
+          if (expectTo === STATES.COMPLETED) {
+            if (JSON.stringify(task.evidence_refs) !== JSON.stringify(d.evidenceRefs)) throw inconsistent('evidence_mismatch');
+          } else if (d.resultFingerprint !== PV.resultFingerprint(task.result_ref, task.evidence_refs)) throw inconsistent('result_mismatch');
+          const src = authority.resolveVerdictSource(sourceId);
+          if (!src || src.trusted !== true || String(src.id) !== sourceId) throw error('objective_verdict_source_untrusted', 'No trusted verdict source is registered under that id.');
+          return { applied: true, replay: true, outcome: d.outcome, taskState: task.state };
+        }
+        const attemptKey = input.attemptKey == null ? null : text(input.attemptKey, 'attemptKey');
+        if (attemptKey && attemptKey.length > 128) throw error('objective_verdict_invalid', 'attemptKey is too long.');
+        const attemptRows = (await db.query("SELECT detail FROM max_durable_execution_task_events WHERE tenant_id=$1 AND task_id=$2 AND event='objective_verification_error' ORDER BY id", [tenantId, taskId])).rows;
+        // Attempt identity = attemptKey when given (same key never consumes a second attempt); otherwise each source run is an attempt.
+        if (attemptKey && attemptRows.some((r) => r.detail && r.detail.attemptKey === attemptKey)) {
+          return { applied: false, replay: true, outcome: 'error', taskState: task.state, attempts: attemptRows.length, maxAttempts };
         }
         if (task.state !== STATES.AWAITING_VERIFICATION) throw error('durable_task_state_conflict', 'Task is not awaiting verification.');
         if (TERMINAL.includes(fam.root.state)) throw error('durable_task_state_conflict', 'The objective is terminal.');
         const actions = await actionStates(db, tenantId, taskId);
         if (anyIn(actions, UNRESOLVED_ACTION_STATES)) throw error('durable_task_external_action_unresolved', 'Task has an external action requiring reconciliation.', { actionStates: actions });
+        if (attemptRows.length >= maxAttempts) {
+          // Recorded attempts already reach the bound (e.g. an interrupted exhaustion): no further source run, escalate.
+          const esc = (await db.query(`UPDATE max_durable_execution_tasks SET state='escalated', recovery_reason='verification_attempts_exhausted', escalation_reason='verification_attempts_exhausted', updated_at=clock_timestamp()
+            WHERE id=$1 AND tenant_id=$2 AND state='awaiting_verification' RETURNING *`, [taskId, tenantId])).rows[0];
+          await event(db, esc, 'objective_verification_exhausted', STATES.AWAITING_VERIFICATION, STATES.ESCALATED, { sourceId, rootTaskId, attempts: attemptRows.length, maxAttempts });
+          Object.assign(task, esc);
+          const settledP = await settle(db, fam, { mode: 'full', origin: taskId });
+          return { applied: false, outcome: 'error', exhausted: true, attempts: attemptRows.length, maxAttempts, taskState: esc.state, rootState: fam.root.state, actions: settledP.actions };
+        }
         const source = authority.resolveVerdictSource(sourceId);
         if (!source || source.trusted !== true || String(source.id) !== sourceId || typeof source.verify !== 'function') {
           throw error('objective_verdict_source_untrusted', 'No trusted verdict source is registered under that id.');
@@ -1525,7 +1557,21 @@ function createDurableExecutionOwnership(pool, options = {}) {
         catch (cause) { throw error(cause.code || 'objective_verdict_invalid', cause.message, { cause }); }
         const t = PV.transitionFor(verdict.outcome);
         const detail = { outcome: verdict.outcome, sourceId, evidenceRefs: verdict.evidenceRefs, resultFingerprint: expected.resultFingerprint, observedAt: verdict.observedAt };
-        if (t.to === null) { await event(db, task, 'objective_verification_error', task.state, task.state, { sourceId, rootTaskId }); return { applied: false, outcome: 'error', taskState: task.state }; }
+        const exhaust = async (attempt) => {
+          const esc = (await db.query(`UPDATE max_durable_execution_tasks SET state='escalated', recovery_reason='verification_attempts_exhausted', escalation_reason='verification_attempts_exhausted', updated_at=clock_timestamp()
+            WHERE id=$1 AND tenant_id=$2 AND state='awaiting_verification' RETURNING *`, [taskId, tenantId])).rows[0];
+          if (!esc) throw error('objective_family_inconsistent', 'The task changed state underneath its verification exhaustion.');
+          await event(db, esc, 'objective_verification_exhausted', STATES.AWAITING_VERIFICATION, STATES.ESCALATED, { sourceId, rootTaskId, attempts: attempt, maxAttempts });
+          Object.assign(task, esc);
+          const settledX = await settle(db, fam, { mode: 'full', origin: taskId });
+          return { applied: false, outcome: 'error', exhausted: true, attempts: attempt, maxAttempts, taskState: esc.state, rootState: fam.root.state, actions: settledX.actions };
+        };
+        if (t.to === null) {
+          const attempt = attemptRows.length + 1;
+          await event(db, task, 'objective_verification_error', task.state, task.state, { sourceId, rootTaskId, attempt, attemptKey, maxAttempts });
+          if (attempt >= maxAttempts) return exhaust(attempt);
+          return { applied: false, outcome: 'error', taskState: task.state, attempts: attempt, maxAttempts };
+        }
         let updated;
         if (t.to === STATES.COMPLETED) {
           await db.query("SELECT set_config('max_p005.objective_verdict', $1, true)", [taskId]);
@@ -1577,7 +1623,7 @@ function createDurableExecutionOwnership(pool, options = {}) {
           try { budget = await authority.authorizeCorrection({ tenantId, rootTaskId, taskId, stepId: tail.execution_scope.stepId, ordinal: chain.ordinal + 1, classification: norm }); } catch (_) { budget = { allowed: false }; }
         }
         const verdict = PC.evaluateEligibility({ task: { state: tail.state }, classification: norm, budget, chain: { ordinal: chain.ordinal },
-          family: { lifetimeChildren: fam.children.length, maxChildren: Number(contract.plan.maxChildren), maxRetries: Number(contract.plan.maxRetries) }, actions });
+          family: { lifetimeChildren: fam.children.length, maxChildren: Number(contract.plan.maxChildren), maxRetries: Number(contract.plan.maxRetries), maxSteps: Number(contract.plan.maxSteps), maxReplans: Number(contract.plan.maxReplans), replansUsed: family.next.size }, actions });
         if (!verdict.eligible) throw error('objective_correction_ineligible', `The step is not eligible for correction: ${verdict.reason}.`, { reason: verdict.reason, decision: verdict.decision });
         const head = fam.children.find((c) => String(c.id) === headId);
         const ordinal = chain.ordinal + 1; const stepId = head.execution_scope.stepId; const isVerifier = head.execution_scope.role === 'verifier';

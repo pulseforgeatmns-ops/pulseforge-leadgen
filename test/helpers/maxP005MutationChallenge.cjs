@@ -34,6 +34,12 @@ const SUITES = {
   cCorr: T('maxP005PackageCCorrectionPostgres.test.js'),
   cConc: T('maxP005PackageCConcurrencyPostgres.test.js'),
   cSchema: T('maxP005PackageCSchemaPostgres.test.js'),
+  cLimits: T('maxP005PackageCR1LimitsPostgres.test.js'),
+  cAcc: T('maxP005PackageCR1AcceptancePostgres.test.js'),
+  cSeeded: T('maxP005PackageCR1SeededConcurrencyPostgres.test.js'),
+  cCrash: T('maxP005PackageCR1CrashPostgres.test.js'),
+  cC1: T('maxP005PackageCC1LegacyStatementLogPostgres.test.js'),
+  unit: 'packages/max/tests/objectiveProgression.test.js',
 };
 const ALL = Object.values(SUITES);
 
@@ -101,6 +107,22 @@ const MUTANTS = [
   ["M50", C1M, "IF live_children > 0 THEN RAISE EXCEPTION 'MAX-P0-005 C: a terminal objective root requires terminal children'; END IF;", "", ["cProg"], "C: terminal root requires terminal children"],
   ["M51", C1M, "IF sup.state <> 'failed' THEN RAISE EXCEPTION", "IF false THEN RAISE EXCEPTION", ["cProg"], "C: only a failed step can be superseded"],
   ["M52", STORE, "if (rep.specialist !== head.specialist || rep.mission_id !== null", "if (rep.mission_id !== null", ["cCorr"], "C: replay validation of correction specialist binding"],
+  // ---- Package C-R1 (R1-A attempts/replay, R1-B limits, R1-C atomicity, R1-D legacy statement log)
+  ["M53", STORE, "if (attempt >= maxAttempts) return exhaust(attempt);", "if (false) return exhaust(attempt);", ["cLimits", "cSeeded"], "C-R1: the Nth failed verification attempt escalates (verification.maxAttempts)"],
+  ["M54", STORE, "if (attemptKey && attemptRows.some((r) => r.detail && r.detail.attemptKey === attemptKey)) {", "if (false) {", ["cLimits"], "C-R1: an identical attemptKey never consumes a second attempt"],
+  ["M55", STORE, "if (task.state !== expectTo) throw inconsistent('task_state_mismatch');", "", ["cLimits"], "C-R1: verdict replay validates the persisted task state"],
+  ["M56", STORE, "if (d.rootTaskId !== rootTaskId) throw inconsistent('root_mismatch');", "", ["cLimits"], "C-R1: verdict replay validates the root binding"],
+  ["M57", STORE, "if (prior.from_state !== STATES.AWAITING_VERIFICATION || prior.to_state !== expectTo) throw inconsistent('transition_mismatch');", "", ["cLimits"], "C-R1: verdict replay validates the recorded transition"],
+  ["M58", STORE, "if (JSON.stringify(task.evidence_refs) !== JSON.stringify(d.evidenceRefs)) throw inconsistent('evidence_mismatch');", "", ["cLimits"], "C-R1: verdict replay validates the recorded evidence"],
+  ["M59", STORE, "} else if (d.resultFingerprint !== PV.resultFingerprint(task.result_ref, task.evidence_refs)) throw inconsistent('result_mismatch');", "}", ["cLimits"], "C-R1: verdict replay validates the result fingerprint"],
+  ["M60", STORE, "if (!src || src.trusted !== true || String(src.id) !== sourceId) throw error('objective_verdict_source_untrusted'", "if (false) throw error('objective_verdict_source_untrusted'", ["cLimits"], "C-R1: verdict replay re-checks the source is still trusted"],
+  ["M61", CORR, "|| family.replansUsed >= family.maxReplans) return { eligible: false, decision: 'ineligible', reason: 'replan_limit_reached'", ") return { eligible: false, decision: 'ineligible', reason: 'replan_limit_reached'", ["cLimits", "unit"], "C-R1: maxReplans is enforced (including zero)"],
+  ["M62", CORR, "family.lifetimeChildren >= family.maxSteps + family.maxReplans) return", "false) return", ["unit"], "C-R1: lifetime tasks <= maxSteps + maxReplans (defence in depth; unreachable through the store while the replan bound holds)"],
+  ["M63", CORR, "if (!Number.isSafeInteger(family.maxReplans) || ", "if (", ["unit"], "C-R1: a missing maxReplans fails closed"],
+  ["M64", STORE, "maxReplans: Number(contract.plan.maxReplans), replansUsed: family.next.size }, actions });", "maxReplans: Number(contract.plan.maxReplans), replansUsed: 0 }, actions });", ["cLimits"], "C-R1: replans are counted from durable supersession rows under the root lock (requestCorrection)"],
+  ["M65", STORE, "AND dep.state <> 'completed')`;", "AND dep.state NOT IN ('completed','failed'))`;", ["cC1"], "C-R1/C-1: legacy readiness SQL is statement-identical to the baseline"],
+  ["M66", STORE, "await db.query(\"SELECT set_config('max_p005.objective_verdict', '', true)\");", "await db.query(\"SELECT set_config('max_p005.objective_verdict', '', true)\"); await db.query('COMMIT'); await db.query('BEGIN');", ["cCrash"], "C-R1: verdict application is one atomic transaction (an interior COMMIT leaves a partial state)"],
+  ["M67", STORE, "if (attemptRows.length >= maxAttempts) {", "if (false) {", ["cLimits"], "C-R1: recorded attempts at the bound escalate without consulting the source"],
 ];
 
 // Mutants proven EQUIVALENT on the public surface and therefore not counted as
@@ -124,7 +146,7 @@ process.on('SIGINT', () => { restoreAll(); process.exit(130); });
 process.on('SIGTERM', () => { restoreAll(); process.exit(143); });
 
 function run(files) {
-  const r = spawnSync(process.execPath, ['--test', ...files], { cwd: ROOT, encoding: 'utf8', timeout: 540_000, maxBuffer: 256 * 1024 * 1024, env: { ...process.env, MAX_P005_MUTATION_RUN: '1' } });
+  const r = spawnSync(process.execPath, ['--test', ...files], { cwd: ROOT, encoding: 'utf8', timeout: 1_700_000, maxBuffer: 256 * 1024 * 1024, env: { ...process.env, MAX_P005_MUTATION_RUN: '1', R1C_SEEDS: process.env.R1C_SEEDS || '60' } });
   const failed = (r.stdout.match(/^not ok .*/gm) || []).slice(0, 3).map((l) => l.slice(0, 140));
   return { status: r.status, signal: r.signal, failed };
 }

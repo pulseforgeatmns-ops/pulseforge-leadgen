@@ -45,6 +45,10 @@ function evaluateEligibility({ task, classification, budget, chain, family, acti
   if (!c.trusted) return { eligible: false, decision: 'ineligible_untrusted', reason: 'classification_untrusted', classification: c };
   if (!c.correctable) return { eligible: false, decision: 'ineligible', reason: 'failure_class_not_correctable', classification: c };
   if (chain.ordinal >= MAX_CORRECTIONS_PER_STEP || chain.ordinal >= family.maxRetries) return { eligible: false, decision: 'ineligible', reason: 'correction_limit_reached', classification: c };
+  // R1-B (C-8): replans are counted from the durable supersession rows, never from caller input. maxReplans = 0 forbids any correction.
+  if (!Number.isSafeInteger(family.maxReplans) || !Number.isSafeInteger(family.replansUsed) || family.replansUsed >= family.maxReplans) return { eligible: false, decision: 'ineligible', reason: 'replan_limit_reached', classification: c };
+  // Lifetime task bound: maxSteps (which counts the verifier child) + maxReplans.
+  if (!Number.isSafeInteger(family.maxSteps) || family.lifetimeChildren >= family.maxSteps + family.maxReplans) return { eligible: false, decision: 'ineligible', reason: 'task_limit_reached', classification: c };
   if (family.lifetimeChildren >= family.maxChildren) return { eligible: false, decision: 'ineligible', reason: 'child_limit_reached', classification: c };
   if (!plain(budget) || budget.allowed !== true) return { eligible: false, decision: 'ineligible', reason: 'correction_budget_denied', classification: c };
   return { eligible: true, decision: 'eligible', reason: 'eligible', classification: c };
