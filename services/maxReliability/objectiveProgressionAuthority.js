@@ -16,8 +16,9 @@
  */
 const REGISTRY = Object.freeze({}); // production: no verdict source is registered
 
-function resolveVerdictSource(sourceId) { // eslint-disable-line no-unused-vars
-  return null;
+function resolveVerdictSource(sourceId) {
+  // Package D-B: delegates to the closed verifier registry, which is itself default-deny (MAX_OBJECTIVE_VERIFIERS off by default).
+  return require('./outcomeVerifiers/registry').resolveVerdictSource(sourceId);
 }
 async function classifyFailure(ctx) { // eslint-disable-line no-unused-vars
   return { trusted: false, failureClass: null, correctable: false, sourceId: null };
@@ -31,8 +32,8 @@ async function authorizeCorrection(ctx) { // eslint-disable-line no-unused-vars
  * with no entry the predicate is `unverifiable` and nothing can verify it. Registering a verdict SOURCE never creates an entry here;
  * a source is authorized per kind and per predicate (source.authority) and the requirement itself is the store's, not the source's.
  */
-function resolvePredicateRequirement(predicateId) { // eslint-disable-line no-unused-vars
-  return null;
+function resolvePredicateRequirement(predicateId) {
+  return require('./outcomeVerifiers/registry').resolvePredicateRequirement(predicateId);
 }
 
 module.exports = { REGISTRY, resolveVerdictSource, classifyFailure, authorizeCorrection, resolvePredicateRequirement };

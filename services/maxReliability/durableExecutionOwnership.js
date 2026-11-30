@@ -508,6 +508,7 @@ function createDurableExecutionOwnership(pool, options = {}) {
   const PR = require('../../packages/max/objectiveOrchestration/ObjectiveProgression');
   const PV = require('../../packages/max/objectiveOrchestration/ObjectiveVerdict');
   const PC = require('../../packages/max/objectiveOrchestration/ObjectiveCorrection');
+  const { VERIFIER_SCOPE_ROLE } = require('../../packages/max/objectiveOrchestration/ObjectivePlan');
   const authority = require('./objectiveProgressionAuthority');
   const TERMINAL_STATES = TERMINAL;
 
@@ -1588,6 +1589,12 @@ function createDurableExecutionOwnership(pool, options = {}) {
     const ids = (family.deps.get(String(task.id)) || []).filter((d) => (family.requirement.get(`${task.id}>${d}`) || 'required') === 'required').map((d) => PR.effectiveTaskId(family, d));
     return [...new Set(ids)].map((id) => { const r = fam.children.find((c) => String(c.id) === id); return { stepId: r.execution_scope.stepId, taskId: id, resultFingerprint: PV.resultFingerprint(r.result_ref, r.evidence_refs) }; });
   }
+  /** D-B: every EFFECTIVE (non-superseded) objective step of the family, as the store sees it under the family locks. Identity and fingerprints only. */
+  async function effectiveFamily(db, fam) {
+    const family = await loadFamily(db, fam);
+    return fam.children.filter((c) => PR.effectiveTaskId(family, String(c.id)) === String(c.id))
+      .map((c) => ({ stepId: c.execution_scope.stepId, taskId: String(c.id), role: c.execution_scope.role, state: c.state, resultFingerprint: PV.resultFingerprint(c.result_ref, c.evidence_refs) }));
+  }
   /** The database clock, in epoch ms. Scheduling (nextCheckAt, windows) always uses it. */
   const verificationNowMs = async (db) => Number((await db.query('SELECT (extract(epoch from clock_timestamp())*1000)::float8 AS ms')).rows[0].ms);
   /** Test seam ONLY for the "is this check due yet" gate; it can never move a deadline or a schedule. Production: the database clock. */
@@ -1752,8 +1759,13 @@ function createDurableExecutionOwnership(pool, options = {}) {
         if (lastNext && gateMs < lastNext) return { applied: false, outcome: 'not_due', notDue: true, nextCheckAt: new Date(lastNext).toISOString(), taskState: task.state, attempts: attemptRows.length, maxAttempts };
 
         const source = trustedSource();
-        const required = [...contract.successPredicates];
         const requirementOf = (p) => { try { return authority.resolvePredicateRequirement(p) || null; } catch (_) { return null; } };
+        // D-B: a specialist step is verified against the predicates whose trusted catalog entry names THAT step as the subject; the canonical
+        // verifier re-verifies every contract predicate. A catalog entry without `subjectStep` applies to every task (D-A behavior, unchanged).
+        // An unknown predicate stays required everywhere, so it can only ever resolve to `unverifiable`.
+        const isVerifierTask = task.execution_scope.role === VERIFIER_SCOPE_ROLE;
+        const required = contract.successPredicates.filter((p) => { const r = requirementOf(p); return isVerifierTask || !r || r.subjectStep === undefined || r.subjectStep === task.execution_scope.stepId; });
+        if (!required.length) throw error('objective_verdict_no_applicable_predicate', 'No contract predicate names this step as its subject.');
         const auth = V.checkAuthority(source, required, requirementOf);
         if (!auth.ok && auth.code === 'source_not_authorized') throw error('objective_verdict_source_unauthorized', 'The source is not authorized for this task\'s verification kind and predicates.', { predicateId: auth.predicateId });
         if (auth.ok && Array.isArray(source.authority.roles) && !source.authority.roles.includes(task.execution_scope.role)) throw error('objective_verdict_source_unauthorized', 'The source is not authorized for this task\'s role.');
@@ -1761,6 +1773,7 @@ function createDurableExecutionOwnership(pool, options = {}) {
         const resultFingerprint = PV.resultFingerprint(task.result_ref, task.evidence_refs);
         const inputs = await effectiveInputs(db, fam, task);
         const eFp = V.effectiveFingerprint(inputs);
+        const familyEff = await effectiveFamily(db, fam);
         const expected = { tenantId, objectiveId: String(fam.root.objective_id), rootTaskId, taskId, sourceId, resultFingerprint, contractFingerprint: cFp, effectiveFingerprint: eFp };
         let agg; let fault = null;
         // F1: an observed source fault (throw, timeout, malformed output, binding mismatch, stale inputs) is a durable `error` attempt, never a rolled-back
@@ -1771,14 +1784,14 @@ function createDurableExecutionOwnership(pool, options = {}) {
         } else {
           let out; let opened = null; let timedOut = false;
           try {
-            opened = await openVerificationReader(readerPool, { tenantId, rootTaskId, timeoutMs: options.verificationTimeoutMs, acquireMs: options.verificationAcquireMs });
+            opened = await openVerificationReader(readerPool, { tenantId, rootTaskId, timeoutMs: options.verificationTimeoutMs, acquireMs: options.verificationAcquireMs, extraReads: source.reads || null });
           } catch (cause) { // infrastructure, not a source observation: nothing ran, nothing is consumed, the caller may retry
             throw error('objective_verification_reader_unavailable', 'A read-only verification connection was not available; nothing was changed.', { cause, retryable: true });
           }
           try {
             const ctx = Object.freeze({
               tenantId, objectiveId: expected.objectiveId, rootTaskId, taskId, requiredPredicates: Object.freeze([...required]),
-              contractFingerprint: cFp, effectiveFingerprint: eFp, effective: frozenCopy(inputs),
+              contractFingerprint: cFp, effectiveFingerprint: eFp, effective: frozenCopy(inputs), effectiveFamily: frozenCopy(familyEff),
               task: frozenCopy({ id: String(task.id), stepId: task.execution_scope.stepId, role: task.execution_scope.role, resultRef: task.result_ref, evidenceRefs: task.evidence_refs }),
               read: opened.reader.read, deadlineMs: opened.deadlineMs,
             });
