@@ -22,7 +22,7 @@ const A = require('../packages/max/objectiveOrchestration/ObjectiveTaskAdmission
 
 const MIG = (f) => fs.readFileSync(path.join(__dirname, '../migrations', f), 'utf8');
 const MIGRATIONS = ['2026-08-13-operator-objectives.sql', '2026-08-16-specialist-delegation.sql', '2026-08-17-specialist-result-payload.sql', '2026-11-25-max-p0-003-reliability-core.sql',
-  '2026-11-25-max-p0-004-durable-execution-ownership.sql', '2026-11-27-max-p0-005-package-a-contract-roots.sql', '2026-11-29-max-p0-005-package-b-durable-admission.sql'];
+  '2026-11-25-max-p0-004-durable-execution-ownership.sql', '2026-11-27-max-p0-005-package-a-contract-roots.sql', '2026-11-29-max-p0-005-package-b-durable-admission.sql', '2026-12-02-max-p0-005-package-c-graph-progression.sql', '2026-12-03-max-p0-005-package-c-corrections.sql'];
 const HOUR = 3600 * 1000;
 const WORKER = path.join(__dirname, 'helpers/maxObjectivePlanWorker.cjs');
 

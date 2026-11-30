@@ -41,6 +41,7 @@ const DISPATCHED_ACTION_STATES = ['dispatch_attempted', 'outcome_unknown', 'prov
 const REQUIRED_TABLES = Object.freeze(['max_durable_execution_tasks', 'max_durable_execution_task_events', 'max_durable_execution_task_dependencies']);
 const MAX_RETRY_BUDGET = 100;
 const verifiedPools = new WeakSet();
+const packageCPools = new WeakSet();
 const OBJECTIVE_WAKE_INDEX = 'max_durable_execution_task_events_one_objective_wake';
 
 /** The single ownership predicate. $1 id, $2 tenant, $3 token, $4 epoch. */
@@ -73,6 +74,31 @@ async function assertSchema(pool) {
   if (missing.length) throw error('durable_task_schema_missing', `Durable task schema missing: ${missing.join(', ')}.`, { missing });
   verifiedPools.add(pool);
 }
+/** Package C objects present? Cached once true; re-checked while false (a migration may be applied later). */
+async function hasPackageC(db, cacheKey = db) {
+  if (cacheKey && packageCPools.has(cacheKey)) return true;
+  const r = await db.query(`SELECT to_regclass('max_p005_objective_supersessions') IS NOT NULL
+      AND to_regclass('max_p005_objective_edge_requirements') IS NOT NULL
+      AND to_regprocedure('max_p005_effective_task_id(text,uuid)') IS NOT NULL AS ok`);
+  const ok = r.rows[0].ok === true;
+  if (ok && cacheKey && typeof cacheKey.connect === 'function') packageCPools.add(cacheKey);
+  return ok;
+}
+const isObjectiveScoped = (task) => !!task && !!task.execution_scope && task.execution_scope.kind === 'objective_orchestration';
+const isObjectiveRoot = (task) => isObjectiveScoped(task) && task.execution_scope.role === 'root';
+/** The canonical Package A root predicate, as SQL on alias `t`. Roots are administered: never claimable. */
+const NOT_ROOT_SQL = (t) => `NOT (${t}.mission_id IS NULL AND ${t}.objective_id IS NOT NULL AND (${t}.specialist='max_objective' OR coalesce(${t}.execution_scope->>'role','')='root'))`;
+const NOT_UNDER_TERMINAL_ROOT_SQL = (t) => `NOT (coalesce(${t}.execution_scope->>'kind','')='objective_orchestration' AND EXISTS (SELECT 1 FROM max_durable_execution_tasks r WHERE r.tenant_id=${t}.tenant_id AND r.id=${t}.parent_task_id AND r.state IN ('completed','failed','cancelled','escalated')))`;
+/** Dependency readiness for a claim: legacy (all completed) or Package C (effective, requirement- and role-aware). */
+const READY_LEGACY_SQL = (t) => `NOT EXISTS (SELECT 1 FROM max_durable_execution_task_dependencies d JOIN max_durable_execution_tasks dep ON dep.id=d.depends_on_task_id AND dep.tenant_id=d.tenant_id WHERE d.tenant_id=${t}.tenant_id AND d.task_id=${t}.id AND dep.state <> 'completed')`;
+const READY_C_SQL = (t) => `NOT EXISTS (SELECT 1 FROM max_durable_execution_task_dependencies d
+  JOIN max_durable_execution_tasks dep ON dep.tenant_id=d.tenant_id AND dep.id=max_p005_effective_task_id(d.tenant_id, d.depends_on_task_id)
+  LEFT JOIN max_p005_objective_edge_requirements q ON q.tenant_id=d.tenant_id AND q.task_id=d.task_id AND q.depends_on_task_id=d.depends_on_task_id
+  WHERE d.tenant_id=${t}.tenant_id AND d.task_id=${t}.id
+    AND (dep.state='completed'
+      OR (coalesce(${t}.execution_scope->>'role','')='verifier' AND dep.state='awaiting_verification' AND coalesce(q.requirement,'required')='required')
+      OR (coalesce(q.requirement,'required')='optional' AND dep.state IN ('failed','cancelled','escalated'))) IS NOT TRUE)`;
+
 function validOwner(input = {}) {
   const o = { tenantId: text(input.tenantId, 'tenantId'), taskId: text(input.taskId, 'taskId'),
     ownershipToken: text(input.ownershipToken, 'ownershipToken'), fenceEpoch: Number(input.fenceEpoch) };
@@ -175,9 +201,9 @@ const PLAN_INDEXES = Object.freeze([
 ]);
 // BEFORE (2) | ROW (1) | INSERT (4) | UPDATE (16)
 const PLAN_TRIGGERS = Object.freeze([
-  { name: 'max_p005_objective_child_guard', table: 'max_durable_execution_tasks', fn: 'max_p005_objective_child_guard', type: 7 },
-  { name: 'max_p005_objective_dispatch_guard', table: 'max_external_action_claims', fn: 'max_p005_objective_dispatch_guard', type: 23 },
-  { name: 'max_p005_delegation_marker_guard', table: 'specialist_delegations', fn: 'max_p005_delegation_marker_guard', type: 23 },
+  { name: 'max_p005_objective_child_guard', table: 'max_durable_execution_tasks', fn: 'max_p005_objective_child_guard', type: 7, version: 'r2' },
+  { name: 'max_p005_objective_dispatch_guard', table: 'max_external_action_claims', fn: 'max_p005_objective_dispatch_guard', type: 23, version: 'r1' },
+  { name: 'max_p005_delegation_marker_guard', table: 'specialist_delegations', fn: 'max_p005_delegation_marker_guard', type: 23, version: 'r1' },
 ]);
 
 function canonicalPlanExpression(value) {
@@ -209,17 +235,16 @@ async function inspectObjectivePlanInvariant(db) {
       && canonicalPlanExpression(got.exprs) === expected.expr && canonicalPlanExpression(got.pred) === expected.pred;
     if (!ok) problems.push(`index_invalid:${expected.name}`);
   }
-  const triggers = await db.query(`SELECT t.tgname, c.relname AS tbl, t.tgenabled, t.tgtype::int AS tgtype, p.proname,
-      position($2 in p.prosrc) > 0 AS current_version
+  const triggers = await db.query(`SELECT t.tgname, c.relname AS tbl, t.tgenabled, t.tgtype::int AS tgtype, p.proname, p.prosrc
     FROM pg_trigger t JOIN pg_class c ON c.oid=t.tgrelid JOIN pg_proc p ON p.oid=t.tgfoid
-    WHERE NOT t.tgisinternal AND t.tgname = ANY($1::text[])`, [PLAN_TRIGGERS.map((x) => x.name), `guard-version: ${PLAN_INVARIANT_VERSION}`]);
+    WHERE NOT t.tgisinternal AND t.tgname = ANY($1::text[])`, [PLAN_TRIGGERS.map((x) => x.name)]);
   for (const expected of PLAN_TRIGGERS) {
     const got = triggers.rows.filter((r) => r.tgname === expected.name && r.tbl === expected.table);
     if (got.length !== 1) { problems.push(`trigger_missing:${expected.name}`); continue; }
     const t = got[0];
     if (t.tgenabled !== 'O') problems.push(`trigger_disabled:${expected.name}`);
     else if (t.proname !== expected.fn || Number(t.tgtype) !== expected.type) problems.push(`trigger_invalid:${expected.name}`);
-    else if (t.current_version !== true) problems.push(`trigger_stale:${expected.name}`);
+    else if (!String(t.prosrc).includes(`guard-version: ${expected.version}`)) problems.push(`trigger_stale:${expected.name}`);
   }
   const pre = (await db.query(`SELECT to_regclass('max_external_action_claims') IS NOT NULL AS claims,
       EXISTS (SELECT 1 FROM pg_attribute WHERE attrelid=to_regclass('max_external_action_claims') AND attname='task_id' AND NOT attisdropped) AS claim_task,
@@ -236,6 +261,85 @@ async function assertObjectivePlanInvariant(db) {
     throw error('objective_plan_schema_invalid', 'Objective plan invariants could not be verified.', { cause, retryable: true });
   }
   if (!report.ok) throw error('objective_plan_schema_invalid', `Objective plan invariants are missing or invalid: ${report.problems.join(', ')}.`, { problems: report.problems });
+}
+
+
+/* ------------------------------------------------------------------------
+ * MAX-P0-005 Package C catalog invariant (graph progression + corrections).
+ * Same discipline as the Package B2 inspector: a name alone is not evidence.
+ * --------------------------------------------------------------------- */
+const GRAPH_INVARIANT_VERSION = 'c1';
+const GRAPH_INDEXES = Object.freeze([
+  { name: 'max_durable_execution_task_events_one_correction_decision', table: 'max_durable_execution_task_events', cols: ['tenant_id', 'task_id'], pred: 'eventobjective_correction_decision' },
+  { name: 'max_durable_execution_task_events_one_verdict', table: 'max_durable_execution_task_events', cols: ['tenant_id', 'task_id'], pred: 'eventobjective_verdict_applied' },
+]);
+const GRAPH_CONSTRAINTS = Object.freeze([
+  { table: 'max_p005_objective_supersessions', type: 'p', cols: ['tenant_id', 'replacement_task_id'] },
+  { table: 'max_p005_objective_supersessions', type: 'u', cols: ['tenant_id', 'superseded_task_id'] },
+  { table: 'max_p005_objective_supersessions', type: 'u', cols: ['tenant_id', 'root_task_id', 'step_id', 'ordinal'] },
+  { table: 'max_p005_objective_edge_requirements', type: 'p', cols: ['tenant_id', 'task_id', 'depends_on_task_id'] },
+  { table: 'max_p005_objective_edge_requirements', type: 'f', cols: ['tenant_id', 'task_id', 'depends_on_task_id'] },
+]);
+// BEFORE(2)|ROW(1)|INSERT(4)|DELETE(8)|UPDATE(16)|TRUNCATE(32)
+const GRAPH_TRIGGERS = Object.freeze([
+  { name: 'max_p005_objective_progression_guard', table: 'max_durable_execution_tasks', fn: 'max_p005_objective_progression_guard', type: 23, version: 'c1' },
+  { name: 'max_p005_supersession_guard', table: 'max_p005_objective_supersessions', fn: 'max_p005_supersession_guard', type: 7, version: 'c1' },
+  { name: 'max_p005_edge_requirement_guard', table: 'max_p005_objective_edge_requirements', fn: 'max_p005_edge_requirement_guard', type: 7, version: 'c1' },
+  { name: 'max_p005_edge_requirements_no_update', table: 'max_p005_objective_edge_requirements', fn: 'max_p005_objective_evidence_immutable', type: 27 },
+  { name: 'max_p005_edge_requirements_no_truncate', table: 'max_p005_objective_edge_requirements', fn: 'max_reliability_forbid_delete', type: 34 },
+  { name: 'max_p005_supersessions_no_update', table: 'max_p005_objective_supersessions', fn: 'max_p005_objective_evidence_immutable', type: 27 },
+  { name: 'max_p005_supersessions_no_truncate', table: 'max_p005_objective_supersessions', fn: 'max_reliability_forbid_delete', type: 34 },
+]);
+async function inspectObjectiveGraphInvariant(db) {
+  const problems = [];
+  const tables = (await db.query(`SELECT to_regclass('max_p005_objective_supersessions') IS NOT NULL AS sup, to_regclass('max_p005_objective_edge_requirements') IS NOT NULL AS req,
+      to_regprocedure('max_p005_effective_task_id(text,uuid)') IS NOT NULL AS fn`)).rows[0];
+  if (!tables.sup) problems.push('table_missing:max_p005_objective_supersessions');
+  if (!tables.req) problems.push('table_missing:max_p005_objective_edge_requirements');
+  if (!tables.fn) problems.push('function_missing:max_p005_effective_task_id');
+  else {
+    const f = (await db.query(`SELECT p.provolatile, position('guard-version: ${GRAPH_INVARIANT_VERSION}' in p.prosrc) > 0 AS cur FROM pg_proc p WHERE p.oid = to_regprocedure('max_p005_effective_task_id(text,uuid)')`)).rows[0];
+    if (f.cur !== true) problems.push('function_stale:max_p005_effective_task_id');
+  }
+  const idx = await db.query(`SELECT n.name, (SELECT relname FROM pg_class WHERE oid=i.indrelid) AS tbl, i.indisunique, i.indisvalid, i.indisready,
+      coalesce((SELECT array_agg(a.attname::text ORDER BY k.ord) FROM unnest(i.indkey::int2[]) WITH ORDINALITY k(attnum, ord) JOIN pg_attribute a ON a.attrelid=i.indrelid AND a.attnum=k.attnum WHERE k.attnum > 0), ARRAY[]::text[]) AS cols,
+      pg_get_expr(i.indpred, i.indrelid) AS pred
+    FROM unnest($1::text[]) AS n(name) LEFT JOIN pg_index i ON i.indexrelid = to_regclass(n.name)`, [GRAPH_INDEXES.map((x) => x.name)]);
+  for (const e of GRAPH_INDEXES) {
+    const g = idx.rows.find((r) => r.name === e.name);
+    if (!g || g.tbl === null) { problems.push(`index_missing:${e.name}`); continue; }
+    const ok = g.indisunique === true && g.indisvalid === true && g.indisready === true && g.tbl === e.table
+      && JSON.stringify(g.cols) === JSON.stringify(e.cols) && canonicalPlanExpression(g.pred) === e.pred;
+    if (!ok) problems.push(`index_invalid:${e.name}`);
+  }
+  if (tables.sup && tables.req) {
+    const cons = await db.query(`SELECT c.conrelid::regclass::text AS tbl, c.contype,
+        (SELECT array_agg(a.attname::text ORDER BY k.ord) FROM unnest(c.conkey) WITH ORDINALITY k(attnum, ord) JOIN pg_attribute a ON a.attrelid=c.conrelid AND a.attnum=k.attnum) AS cols
+      FROM pg_constraint c WHERE c.conrelid = ANY(ARRAY['max_p005_objective_supersessions'::regclass, 'max_p005_objective_edge_requirements'::regclass]) AND c.contype IN ('p','u','f')`);
+    for (const e of GRAPH_CONSTRAINTS) {
+      if (!cons.rows.some((r) => r.tbl === e.table && r.contype === e.type && JSON.stringify(r.cols) === JSON.stringify(e.cols))) problems.push(`constraint_missing:${e.table}:${e.type}:${e.cols.join('+')}`);
+    }
+  }
+  const trg = await db.query(`SELECT t.tgname, c.relname AS tbl, t.tgenabled, t.tgtype::int AS tgtype, p.proname, p.prosrc
+    FROM pg_trigger t JOIN pg_class c ON c.oid=t.tgrelid JOIN pg_proc p ON p.oid=t.tgfoid WHERE NOT t.tgisinternal AND t.tgname = ANY($1::text[])`, [GRAPH_TRIGGERS.map((x) => x.name)]);
+  for (const e of GRAPH_TRIGGERS) {
+    const got = trg.rows.filter((r) => r.tgname === e.name && r.tbl === e.table);
+    if (got.length !== 1) { problems.push(`trigger_missing:${e.name}`); continue; }
+    const t = got[0];
+    if (t.tgenabled !== 'O') problems.push(`trigger_disabled:${e.name}`);
+    else if (t.proname !== e.fn || Number(t.tgtype) !== e.type) problems.push(`trigger_invalid:${e.name}`);
+    else if (e.version && !String(t.prosrc).includes(`guard-version: ${e.version}`)) problems.push(`trigger_stale:${e.name}`);
+  }
+  // The B2 child guard must be at the r2 level (corrections-only after admission).
+  try { const plan = await inspectObjectivePlanInvariant(db); for (const pr of plan.problems) if (!problems.includes(pr)) problems.push(pr); } catch (_) { problems.push('plan_invariant_unreadable'); }
+  return { ok: problems.length === 0, problems };
+}
+async function assertObjectiveGraphInvariant(db) {
+  let report;
+  try { report = await inspectObjectiveGraphInvariant(db); } catch (cause) {
+    throw error('objective_graph_schema_invalid', 'Objective graph invariants could not be verified.', { cause, retryable: true });
+  }
+  if (!report.ok) throw error('objective_graph_schema_invalid', `Objective graph invariants are missing or invalid: ${report.problems.join(', ')}.`, { problems: report.problems });
 }
 
 /** SQLSTATE classes and driver errors that mean the infrastructure failed, not that the request was refused. */
@@ -346,6 +450,174 @@ function createDurableExecutionOwnership(pool, options = {}) {
   }
   const anyIn = (states, set) => set.some(s => states[s] > 0);
 
+  /* ----------------------------------------------------------------------
+   * MAX-P0-005 Package C: objective family locking and progression.
+   * Lock order, everywhere: objective root -> its children by id. A path that
+   * starts from a child resolves the (immutable) parent first and locks the
+   * root before the child, so no two family operations can deadlock.
+   * Safety rules (cascade, terminal invariants, dead-branch terminalization)
+   * are keyed on the objective scope, never on the feature flags.
+   * -------------------------------------------------------------------- */
+  const PR = require('../../packages/max/objectiveOrchestration/ObjectiveProgression');
+  const PV = require('../../packages/max/objectiveOrchestration/ObjectiveVerdict');
+  const PC = require('../../packages/max/objectiveOrchestration/ObjectiveCorrection');
+  const authority = require('./objectiveProgressionAuthority');
+  const TERMINAL_STATES = TERMINAL;
+
+  function requireProgressionFlags() {
+    const C = require('../../packages/max/objectiveOrchestration/ObjectiveContract');
+    if (!C.enabled(process.env)) throw error('objective_progression_disabled', 'Objective progression is disabled (MAX_AUTONOMOUS_OBJECTIVES and MAX_DURABLE_TASKS must both be enabled).');
+  }
+  /** A family transaction: bounded lock wait; lock/deadlock failures are retryable, never a silent partial result. */
+  async function familyTx(work) {
+    try {
+      return await tx(async (db) => { await db.query("SET LOCAL lock_timeout = '5000ms'"); return work(db); });
+    } catch (err) {
+      if (err && (err.code === '55P03' || err.code === '40P01')) {
+        throw error('objective_progression_busy', 'The objective is busy; nothing was changed. Retry.', { cause: err, retryable: true });
+      }
+      throw err;
+    }
+  }
+  /**
+   * Resolve and lock the family of an objective-scoped task (null for any other task).
+   * skipLocked: do not wait for the root; { busy: true } when somebody holds it.
+   */
+  async function enterFamily(db, tenantId, taskId, { skipLocked = false } = {}) {
+    const pre = (await db.query('SELECT id, parent_task_id, execution_scope FROM max_durable_execution_tasks WHERE id=$1 AND tenant_id=$2', [taskId, tenantId])).rows[0];
+    if (!pre || !isObjectiveScoped(pre)) return null;
+    if (!(await hasPackageC(db, pool))) throw error('objective_progression_schema_missing', 'Objective graph progression requires the Package C migrations.');
+    const rootId = pre.execution_scope.role === 'root' ? String(pre.id) : (pre.parent_task_id ? String(pre.parent_task_id) : null);
+    if (!rootId) throw error('objective_family_inconsistent', 'An objective child has no root.');
+    await db.query("SET LOCAL lock_timeout = '5000ms'");
+    const root = (await db.query(`SELECT * FROM max_durable_execution_tasks WHERE id=$1 AND tenant_id=$2 FOR UPDATE ${skipLocked ? 'SKIP LOCKED' : ''}`, [rootId, tenantId])).rows[0];
+    if (!root) { if (skipLocked) return { busy: true }; throw error('objective_family_inconsistent', 'The objective root is missing.'); }
+    if (!isObjectiveRoot(root)) throw error('objective_family_inconsistent', 'The parent of an objective child is not an objective root.');
+    const children = (await db.query('SELECT * FROM max_durable_execution_tasks WHERE tenant_id=$1 AND parent_task_id=$2 ORDER BY id FOR UPDATE', [tenantId, rootId])).rows;
+    return { rootId, root, children, tenantId };
+  }
+  async function loadFamily(db, fam) {
+    const ids = fam.children.map((c) => c.id);
+    const edges = await db.query('SELECT task_id, depends_on_task_id FROM max_durable_execution_task_dependencies WHERE tenant_id=$1 AND task_id = ANY($2::uuid[])', [fam.tenantId, ids]);
+    const reqs = await db.query('SELECT task_id, depends_on_task_id, requirement FROM max_p005_objective_edge_requirements WHERE tenant_id=$1 AND task_id = ANY($2::uuid[])', [fam.tenantId, ids]);
+    const sups = await db.query('SELECT superseded_task_id, replacement_task_id, step_id, ordinal FROM max_p005_objective_supersessions WHERE tenant_id=$1 AND root_task_id=$2', [fam.tenantId, fam.rootId]);
+    const decisions = await db.query("SELECT task_id, detail->>'decision' AS decision FROM max_durable_execution_task_events WHERE tenant_id=$1 AND event='objective_correction_decision' AND task_id = ANY($2::uuid[])", [fam.tenantId, ids]);
+    return PR.buildFamily({
+      root: { id: String(fam.root.id), state: fam.root.state },
+      children: fam.children.map((r) => ({ id: String(r.id), logicalKey: r.logical_key, state: r.state, executionScope: r.execution_scope, parentTaskId: String(r.parent_task_id) })),
+      edges: edges.rows.map((e) => ({ taskId: String(e.task_id), dependsOnTaskId: String(e.depends_on_task_id) })),
+      requirements: reqs.rows.map((e) => ({ taskId: String(e.task_id), dependsOnTaskId: String(e.depends_on_task_id), requirement: e.requirement })),
+      supersessions: sups.rows.map((s) => ({ supersededTaskId: String(s.superseded_task_id), replacementTaskId: String(s.replacement_task_id), stepId: s.step_id, ordinal: Number(s.ordinal) })),
+      decisions: decisions.rows.map((d) => ({ taskId: String(d.task_id), decision: d.decision })),
+    });
+  }
+  const rowOf = (fam, id) => (String(fam.root.id) === String(id) ? fam.root : fam.children.find((c) => String(c.id) === String(id)));
+
+  /** End one locked task (cancellation semantics of cancel()): after a possible dispatch it is escalated, never `cancelled`. */
+  async function endLockedTask(db, tenantId, task, { to = STATES.CANCELLED, reason, eventName, detail = {} }) {
+    const actions = await actionStates(db, tenantId, task.id);
+    const afterDispatch = anyIn(actions, DISPATCHED_ACTION_STATES);
+    const finalState = afterDispatch ? STATES.ESCALATED : to;
+    const r = await db.query(`UPDATE max_durable_execution_tasks SET state=$3, cancellation_reason=$4, escalation_reason=$5,
+         ownership_token=NULL, lease_expires_at=NULL, updated_at=clock_timestamp() WHERE id=$1 AND tenant_id=$2 AND state=$6 RETURNING *`,
+    [task.id, tenantId, finalState, finalState === STATES.CANCELLED ? reason : null, afterDispatch ? 'cancelled_after_dispatch' : (finalState === STATES.ESCALATED ? reason : null), task.state]);
+    if (!r.rows[0]) throw error('objective_family_inconsistent', 'A locked task changed state underneath its family transaction.');
+    await event(db, r.rows[0], eventName, task.state, finalState, { reason, actionStates: actions, ...detail });
+    return r.rows[0];
+  }
+
+  /** Terminal root => terminal children: cancel every live child, then end the root. */
+  async function terminateObjective(db, fam, { to, reason, eventName, detail = {} }) {
+    for (const child of fam.children) {
+      if (TERMINAL_STATES.includes(child.state)) continue;
+      const ended = await endLockedTask(db, fam.tenantId, child, { reason: `root_${to}`, eventName: 'objective_cascade_cancelled', detail: { rootTaskId: fam.rootId, rootReason: reason } });
+      Object.assign(child, ended);
+    }
+    const root = fam.root;
+    const r = await db.query(`UPDATE max_durable_execution_tasks SET state=$3, cancellation_reason=$4, escalation_reason=$5, recovery_reason=$6,
+         ownership_token=NULL, lease_expires_at=NULL, updated_at=clock_timestamp() WHERE id=$1 AND tenant_id=$2 AND state=$7 RETURNING *`,
+    [root.id, fam.tenantId, to, to === STATES.CANCELLED ? reason : null, to === STATES.ESCALATED ? reason : null, to === STATES.FAILED ? reason : null, root.state]);
+    if (!r.rows[0]) throw error('objective_family_inconsistent', 'The objective root changed state underneath its family transaction.');
+    await event(db, r.rows[0], eventName || 'objective_root_terminal', root.state, to, { reason, ...detail });
+    Object.assign(fam.root, r.rows[0]);
+    return r.rows[0];
+  }
+
+  /**
+   * Resolve correction eligibility for every failed effective step that has no
+   * persisted decision, BEFORE any downstream terminalization. Only an
+   * INELIGIBLE decision is persisted (irreversible and idempotent); an eligible
+   * step simply holds its branch. Authority errors fail closed.
+   */
+  async function resolveCorrectionDecisions(db, fam, family, contract) {
+    const correctable = new Set();
+    for (const id of PR.needsDecision(family)) {
+      const task = rowOf(fam, id);
+      const actions = await actionStates(db, fam.tenantId, task.id);
+      let classification; let budget = { allowed: false };
+      try { classification = await authority.classifyFailure({ tenantId: fam.tenantId, rootTaskId: fam.rootId, taskId: String(task.id), stepId: task.execution_scope.stepId, state: task.state, reason: task.recovery_reason || null }); }
+      catch (_) { classification = null; }
+      const norm = PC.normalizeClassification(classification);
+      const head = (() => { let cur = String(task.id); for (const [a, b] of family.next) if (b === cur) { cur = a; } return cur; })();
+      const chain = PC.chainOrdinalOf({ headId: head, supersessions: [...family.next].map(([a, b]) => ({ supersededTaskId: a, replacementTaskId: b })) });
+      const limits = { lifetimeChildren: fam.children.length, maxChildren: Number(contract.plan.maxChildren), maxRetries: Number(contract.plan.maxRetries) };
+      if (norm.trusted && norm.correctable) {
+        try { budget = await authority.authorizeCorrection({ tenantId: fam.tenantId, rootTaskId: fam.rootId, taskId: String(task.id), stepId: task.execution_scope.stepId, ordinal: chain.ordinal + 1, classification: norm }); }
+        catch (_) { budget = { allowed: false }; }
+      }
+      const verdict = PC.evaluateEligibility({ task: { state: task.state }, classification: norm, budget, chain: { ordinal: chain.ordinal }, family: limits, actions });
+      if (verdict.eligible) { correctable.add(String(task.id)); continue; }
+      await event(db, task, 'objective_correction_decision', task.state, task.state,
+        { decision: verdict.decision, reason: verdict.reason, rootTaskId: fam.rootId, classification: { trusted: norm.trusted, failureClass: norm.failureClass, sourceId: norm.sourceId } });
+      family.decided.set(String(task.id), verdict.decision);
+    }
+    return correctable;
+  }
+
+  /**
+   * One deterministic progression pass over a locked family. mode 'safety' only
+   * ever ends things; 'full' also promotes ready work and completes the root.
+   * Idempotent: a settled family yields no actions and writes nothing.
+   */
+  async function settle(db, fam, { mode = 'safety', origin = null } = {}) {
+    let family;
+    try { family = await loadFamily(db, fam); }
+    catch (cause) {
+      // A structurally inconsistent family never blocks a safety action: fall back to the P0-004 propagation.
+      if (origin) await propagateDependencyFailure(db, fam.tenantId, origin, 'dependency_failed');
+      return { settled: false, inconsistent: true, cause: cause && cause.code };
+    }
+    let contract = null;
+    try { contract = require('../../packages/max/objectiveOrchestration/ObjectiveContract').validateObjectiveContract(fam.root.immutable_input && fam.root.immutable_input.contract, { allowExpired: true }); } catch (_) { contract = null; }
+    const correctable = contract && !TERMINAL_STATES.includes(fam.root.state) ? await resolveCorrectionDecisions(db, fam, family, contract) : new Set();
+    const plan = PR.computeProgression(family, { mode, correctable: (t) => correctable.has(String(t.id)) });
+    const applied = [];
+    for (const a of plan.actions) {
+      if (a.kind === 'terminalize' || a.kind === 'cascade_cancel') {
+        const task = rowOf(fam, a.taskId);
+        if (TERMINAL_STATES.includes(task.state)) continue;
+        const ended = await endLockedTask(db, fam.tenantId, task, { reason: a.reason, eventName: a.kind === 'terminalize' ? 'objective_branch_terminalized' : 'objective_cascade_cancelled', detail: { rootTaskId: fam.rootId, ...a.detail } });
+        Object.assign(task, ended);
+      } else if (a.kind === 'promote') {
+        const task = rowOf(fam, a.taskId);
+        const r = await db.query(`UPDATE max_durable_execution_tasks SET state='queued', recovery_reason=NULL, updated_at=clock_timestamp() WHERE id=$1 AND tenant_id=$2 AND state=$3 RETURNING *`, [task.id, fam.tenantId, task.state]);
+        if (!r.rows[0]) throw error('objective_family_inconsistent', 'A locked task changed state underneath its family transaction.');
+        await event(db, r.rows[0], 'objective_promoted', task.state, STATES.QUEUED, { rootTaskId: fam.rootId, reason: a.reason });
+        Object.assign(task, r.rows[0]);
+      } else if (a.kind === 'root_terminal') {
+        await terminateObjective(db, fam, { to: a.to, reason: a.reason, eventName: 'objective_root_terminal', detail: { rootTaskId: fam.rootId, steps: a.detail.steps } });
+      } else if (a.kind === 'root_complete') {
+        await db.query("SELECT set_config('max_p005.objective_root_aggregation', $1, true)", [String(fam.root.id)]);
+        const r = await db.query(`UPDATE max_durable_execution_tasks SET state='completed', completed_at=clock_timestamp(), updated_at=clock_timestamp() WHERE id=$1 AND tenant_id=$2 AND state=$3 RETURNING *`, [fam.root.id, fam.tenantId, fam.root.state]);
+        if (!r.rows[0]) throw error('objective_family_inconsistent', 'The objective root changed state underneath its family transaction.');
+        await event(db, r.rows[0], 'objective_root_completed', fam.root.state, STATES.COMPLETED, { rootTaskId: fam.rootId, steps: a.detail.steps });
+        Object.assign(fam.root, r.rows[0]);
+      }
+      applied.push({ kind: a.kind, taskId: a.taskId, to: a.to, reason: a.reason });
+    }
+    return { settled: true, mode, actions: applied, rootState: fam.root.state, held: [...correctable] };
+  }
+
   // Internal form deliberately takes the caller's transaction client.  B2
   // admission uses it to ensure children, edges, delegation rows and the root
   // event are one atomic durable operation; the public API below remains the
@@ -396,6 +668,8 @@ function createDurableExecutionOwnership(pool, options = {}) {
 
   async function claim(input = {}) {
     const tenantId = text(input.tenantId, 'tenantId'); const ownerToken = text(input.ownerToken, 'ownerToken'); const leaseMs = leaseOf(input);
+    await assertSchema(pool);
+    const ready = (await hasPackageC(pool)) ? READY_C_SQL('max_durable_execution_tasks') : READY_LEGACY_SQL('max_durable_execution_tasks');
     return tx(async (db) => {
       // A concurrent claimer may activate another task of the same mission
       // between our check and update; the unique index decides, and the loser
@@ -403,7 +677,7 @@ function createDurableExecutionOwnership(pool, options = {}) {
       const claimed = await db.query(`WITH candidate AS (
           SELECT id, state AS prior_state FROM max_durable_execution_tasks
            WHERE tenant_id=$1 AND state=ANY($2::text[]) AND (deadline_at IS NULL OR deadline_at>clock_timestamp())
-             AND NOT EXISTS (SELECT 1 FROM max_durable_execution_task_dependencies d JOIN max_durable_execution_tasks dep ON dep.id=d.depends_on_task_id AND dep.tenant_id=d.tenant_id WHERE d.tenant_id=max_durable_execution_tasks.tenant_id AND d.task_id=max_durable_execution_tasks.id AND dep.state <> 'completed')
+             AND ${ready} AND ${NOT_ROOT_SQL('max_durable_execution_tasks')} AND ${NOT_UNDER_TERMINAL_ROOT_SQL('max_durable_execution_tasks')}
              AND (mission_id IS NULL OR NOT EXISTS (SELECT 1 FROM max_durable_execution_tasks active
                    WHERE active.tenant_id=max_durable_execution_tasks.tenant_id AND active.mission_id=max_durable_execution_tasks.mission_id
                      AND active.state IN ('claimed','running')))
@@ -427,11 +701,13 @@ function createDurableExecutionOwnership(pool, options = {}) {
   async function claimTask(input = {}) {
     const tenantId = text(input.tenantId, 'tenantId'); const taskId = text(input.taskId, 'taskId');
     const ownerToken = text(input.ownerToken, 'ownerToken'); const leaseMs = leaseOf(input);
+    await assertSchema(pool);
+    const ready = (await hasPackageC(pool)) ? READY_C_SQL('max_durable_execution_tasks') : READY_LEGACY_SQL('max_durable_execution_tasks');
     return tx(async (db) => {
       const claimed = await db.query(`WITH candidate AS (
           SELECT id, state AS prior_state FROM max_durable_execution_tasks
            WHERE id=$1 AND tenant_id=$2 AND state=ANY($3::text[]) AND (deadline_at IS NULL OR deadline_at>clock_timestamp())
-             AND NOT EXISTS (SELECT 1 FROM max_durable_execution_task_dependencies d JOIN max_durable_execution_tasks dep ON dep.id=d.depends_on_task_id AND dep.tenant_id=d.tenant_id WHERE d.tenant_id=max_durable_execution_tasks.tenant_id AND d.task_id=max_durable_execution_tasks.id AND dep.state <> 'completed')
+             AND ${ready} AND ${NOT_ROOT_SQL('max_durable_execution_tasks')} AND ${NOT_UNDER_TERMINAL_ROOT_SQL('max_durable_execution_tasks')}
              AND (mission_id IS NULL OR NOT EXISTS (SELECT 1 FROM max_durable_execution_tasks active
                    WHERE active.tenant_id=max_durable_execution_tasks.tenant_id AND active.mission_id=max_durable_execution_tasks.mission_id
                      AND active.state IN ('claimed','running')))
@@ -454,7 +730,8 @@ function createDurableExecutionOwnership(pool, options = {}) {
    */
   async function fail(input = {}) {
     const o = validOwner(input); const reason = String(input.reason || 'failed').slice(0, 200);
-    return tx(async (db) => {
+    return familyTx(async (db) => {
+      const fam = await enterFamily(db, o.tenantId, o.taskId);
       const task = (await db.query(`SELECT * FROM max_durable_execution_tasks WHERE ${OWNER_PREDICATE} FOR UPDATE`,
         [o.taskId, o.tenantId, o.ownershipToken, o.fenceEpoch])).rows[0];
       if (!task) throw error('durable_task_fenced', 'Failure rejected for stale owner.');
@@ -471,7 +748,8 @@ function createDurableExecutionOwnership(pool, options = {}) {
       [o.taskId, o.tenantId, escalationReason ? STATES.ESCALATED : STATES.FAILED, reason,
         escalationReason, JSON.stringify(json(input.resultRef, {}))]);
       await event(db, r.rows[0], escalationReason ? 'failure_escalated' : 'failed', task.state, r.rows[0].state, { reason, actionStates: actions });
-      if (escalationReason || r.rows[0].state === STATES.FAILED) await propagateDependencyFailure(db, o.tenantId, o.taskId, escalationReason || 'dependency_failed');
+      if (fam) { Object.assign(rowOf(fam, o.taskId), r.rows[0]); await settle(db, fam, { mode: 'safety', origin: o.taskId }); }
+      else if (escalationReason || r.rows[0].state === STATES.FAILED) await propagateDependencyFailure(db, o.tenantId, o.taskId, escalationReason || 'dependency_failed');
       return row(r.rows[0]);
     });
   }
@@ -488,11 +766,13 @@ function createDurableExecutionOwnership(pool, options = {}) {
                   AND c.state = ANY($4::text[])) AS action_unresolved
        FROM max_durable_execution_tasks t
       WHERE t.tenant_id=$1 AND ((t.state=ANY($2::text[]) AND t.lease_expires_at<=clock_timestamp())
-         OR (t.state=ANY($3::text[]) AND t.deadline_at IS NOT NULL AND t.deadline_at<=clock_timestamp()))
+         OR (t.state=ANY($3::text[]) AND t.deadline_at IS NOT NULL AND t.deadline_at<=clock_timestamp())
+         OR (t.state='awaiting_verification' AND t.execution_scope->>'kind'='objective_orchestration' AND t.deadline_at IS NOT NULL AND t.deadline_at<=clock_timestamp()))
       ORDER BY t.updated_at, t.id LIMIT $5`, [tenantId, ACTIVE, WAITING, UNRESOLVED_ACTION_STATES, limit]);
     return r.rows.map((task) => {
       let decision = 'recovery_required'; let reason = 'lease_expired';
       if (task.action_unresolved) { decision = 'escalated'; reason = 'external_action_unresolved'; }
+      else if (task.state === STATES.AWAITING_VERIFICATION) { decision = 'escalated'; reason = 'verification_deadline_exceeded'; }
       else if (task.deadline_passed) { decision = 'escalated'; reason = 'deadline_exceeded'; }
       else if (Number(task.recovery_attempts) >= Number(task.retry_budget)) { decision = 'escalated'; reason = 'retry_budget_exhausted'; }
       const { action_unresolved: _a, ...rest } = task;
@@ -538,7 +818,8 @@ function createDurableExecutionOwnership(pool, options = {}) {
    */
   async function reportCompletion(input = {}) {
     const o = validOwner(input);
-    return tx(async (db) => {
+    return familyTx(async (db) => {
+      const fam = await enterFamily(db, o.tenantId, o.taskId);
       const r = await db.query(`WITH prior AS (SELECT id FROM max_durable_execution_tasks WHERE ${OWNER_PREDICATE} AND state='running' FOR UPDATE)
         UPDATE max_durable_execution_tasks t SET state='awaiting_verification', result_ref=$5::jsonb, evidence_refs=$6::jsonb,
                ownership_token=NULL, lease_expires_at=NULL, updated_at=clock_timestamp() FROM prior WHERE t.id=prior.id RETURNING t.*`,
@@ -551,7 +832,8 @@ function createDurableExecutionOwnership(pool, options = {}) {
         task = (await db.query(`UPDATE max_durable_execution_tasks SET state='escalated', escalation_reason='external_action_unresolved', updated_at=clock_timestamp()
           WHERE id=$1 AND tenant_id=$2 RETURNING *`, [o.taskId, o.tenantId])).rows[0];
         await event(db, task, 'completion_escalated', STATES.AWAITING_VERIFICATION, STATES.ESCALATED, { reason: 'external_action_unresolved', actionStates: actions });
-        await propagateDependencyFailure(db, o.tenantId, o.taskId, 'dependency_escalated');
+        if (fam) { Object.assign(rowOf(fam, o.taskId), task); await settle(db, fam, { mode: 'safety', origin: o.taskId }); }
+        else await propagateDependencyFailure(db, o.tenantId, o.taskId, 'dependency_escalated');
       }
       return row(task);
     });
@@ -561,6 +843,8 @@ function createDurableExecutionOwnership(pool, options = {}) {
     const tenantId = text(input.tenantId, 'tenantId'); const taskId = text(input.taskId, 'taskId');
     if (!Array.isArray(input.evidenceRefs) || !input.evidenceRefs.length) throw error('durable_task_invalid', 'Verification requires evidenceRefs.');
     return tx(async (db) => {
+      const scoped = (await db.query('SELECT execution_scope FROM max_durable_execution_tasks WHERE id=$1 AND tenant_id=$2', [taskId, tenantId])).rows[0];
+      if (scoped && isObjectiveScoped(scoped)) throw error('objective_verification_requires_verdict', 'Objective tasks are verified only through a trusted verdict (applyVerdict).');
       const task = await lockTask(db, tenantId, taskId);
       if (!task || task.state !== STATES.AWAITING_VERIFICATION) throw error('durable_task_state_conflict', 'Task is not awaiting verification.');
       const actions = await actionStates(db, tenantId, taskId);
@@ -584,28 +868,73 @@ function createDurableExecutionOwnership(pool, options = {}) {
    */
   async function recoverExpired(input = {}) {
     const tenantId = text(input.tenantId, 'tenantId'); const limit = Math.min(100, Math.max(1, Number(input.limit) || 100));
-    return tx(async (db) => {
-      const due = await db.query(`SELECT *, (deadline_at IS NOT NULL AND deadline_at<=clock_timestamp()) AS deadline_passed FROM max_durable_execution_tasks
-         WHERE tenant_id=$1 AND ((state=ANY($2::text[]) AND lease_expires_at<=clock_timestamp())
-            OR (state=ANY($3::text[]) AND deadline_at IS NOT NULL AND deadline_at<=clock_timestamp()))
-         ORDER BY updated_at, id FOR UPDATE SKIP LOCKED LIMIT $4`, [tenantId, ACTIVE, WAITING, limit]);
-      const out = [];
-      for (const task of due.rows) {
+    return familyTx(async (db) => {
+      const NOT_OBJ = "execution_scope->>'kind' IS DISTINCT FROM 'objective_orchestration'";
+      const decide = async (task) => {
         const actions = await actionStates(db, tenantId, task.id);
         const wasActive = ACTIVE.includes(task.state);
         let reason; let escalate = true;
         if (anyIn(actions, UNRESOLVED_ACTION_STATES)) reason = 'external_action_unresolved';
+        else if (task.state === STATES.AWAITING_VERIFICATION) reason = 'verification_deadline_exceeded';
         else if (task.deadline_passed) reason = 'deadline_exceeded';
         else if (Number(task.recovery_attempts) >= Number(task.retry_budget)) reason = 'retry_budget_exhausted';
         else { reason = 'lease_expired'; escalate = false; }
+        return { actions, wasActive, reason, escalate };
+      };
+      const finish = async (task, d) => {
         const r = await db.query(`UPDATE max_durable_execution_tasks SET state=$3, recovery_reason=$4, escalation_reason=$5,
              recovery_attempts=recovery_attempts+$6, ownership_token=NULL, lease_expires_at=NULL, updated_at=clock_timestamp()
            WHERE id=$1 AND tenant_id=$2 RETURNING *`,
-        [task.id, tenantId, escalate ? STATES.ESCALATED : STATES.RECOVERY_REQUIRED, reason, escalate ? reason : null, escalate ? 0 : 1]);
-        await event(db, r.rows[0], wasActive ? 'lease_expired' : 'deadline_expired', task.state, r.rows[0].state,
-          { reason, actionStates: actions, ...(input.actor ? { actor: String(input.actor).slice(0, 120) } : {}) });
-        if (escalate) await propagateDependencyFailure(db, tenantId, task.id, 'dependency_escalated');
-        out.push(row(r.rows[0]));
+        [task.id, tenantId, d.escalate ? STATES.ESCALATED : STATES.RECOVERY_REQUIRED, d.reason, d.escalate ? d.reason : null, d.escalate ? 0 : 1]);
+        await event(db, r.rows[0], d.wasActive ? 'lease_expired' : 'deadline_expired', task.state, r.rows[0].state,
+          { reason: d.reason, actionStates: d.actions, ...(input.actor ? { actor: String(input.actor).slice(0, 120) } : {}) });
+        return r.rows[0];
+      };
+      const out = [];
+      // 1. Everything that is not objective-scoped: unchanged P0-004 semantics (row locks, SKIP LOCKED).
+      const due = await db.query(`SELECT *, (deadline_at IS NOT NULL AND deadline_at<=clock_timestamp()) AS deadline_passed FROM max_durable_execution_tasks
+         WHERE tenant_id=$1 AND ${NOT_OBJ} AND ((state=ANY($2::text[]) AND lease_expires_at<=clock_timestamp())
+            OR (state=ANY($3::text[]) AND deadline_at IS NOT NULL AND deadline_at<=clock_timestamp()))
+         ORDER BY updated_at, id FOR UPDATE SKIP LOCKED LIMIT $4`, [tenantId, ACTIVE, WAITING, limit]);
+      for (const task of due.rows) {
+        const d = await decide(task);
+        const updated = await finish(task, d);
+        if (d.escalate) await propagateDependencyFailure(db, tenantId, task.id, 'dependency_escalated');
+        out.push(row(updated));
+      }
+      if (out.length >= limit) return out;
+      // 2. Objective-scoped: candidates are read WITHOUT locks, then each family is locked root-first (skipping a busy
+      // one) and the candidate re-validated under the lock. Awaiting-verification tasks have a deadline path too.
+      const cand = await db.query(`SELECT id FROM max_durable_execution_tasks
+         WHERE tenant_id=$1 AND execution_scope->>'kind'='objective_orchestration' AND deadline_at IS NOT NULL AND deadline_at<=clock_timestamp()
+           AND state = ANY($2::text[]) ORDER BY updated_at, id LIMIT $3`, [tenantId, [...WAITING, STATES.AWAITING_VERIFICATION], limit - out.length]);
+      const cand2 = await db.query(`SELECT id FROM max_durable_execution_tasks
+         WHERE tenant_id=$1 AND execution_scope->>'kind'='objective_orchestration' AND state=ANY($2::text[]) AND lease_expires_at<=clock_timestamp()
+         ORDER BY updated_at, id LIMIT $3`, [tenantId, ACTIVE, limit - out.length]);
+      const seen = new Set();
+      for (const c of [...cand.rows, ...cand2.rows]) {
+        if (seen.has(String(c.id)) || out.length >= limit) continue; seen.add(String(c.id));
+        await db.query('SAVEPOINT recover_family');
+        try {
+          const fam = await enterFamily(db, tenantId, c.id, { skipLocked: true });
+          if (!fam || fam.busy) { await db.query('RELEASE SAVEPOINT recover_family'); continue; }
+          const task = (await db.query(`SELECT *, (deadline_at IS NOT NULL AND deadline_at<=clock_timestamp()) AS deadline_passed FROM max_durable_execution_tasks
+             WHERE id=$1 AND tenant_id=$2 AND ((state=ANY($3::text[]) AND lease_expires_at<=clock_timestamp())
+               OR (state=ANY($4::text[]) AND deadline_at IS NOT NULL AND deadline_at<=clock_timestamp()))`, [c.id, tenantId, ACTIVE, [...WAITING, STATES.AWAITING_VERIFICATION]])).rows[0];
+          if (!task) { await db.query('RELEASE SAVEPOINT recover_family'); continue; }
+          const d = await decide(task);
+          if (String(task.id) === fam.rootId) {
+            // The administered root has no lease; a passed objective deadline ends the whole objective (children first).
+            const ended = await terminateObjective(db, fam, { to: STATES.ESCALATED, reason: d.reason, eventName: 'deadline_expired', detail: { actionStates: d.actions } });
+            out.push(row(ended));
+          } else {
+            const updated = await finish(task, d);
+            Object.assign(rowOf(fam, task.id), updated);
+            if (d.escalate) await settle(db, fam, { mode: 'safety', origin: String(task.id) });
+            out.push(row(updated));
+          }
+          await db.query('RELEASE SAVEPOINT recover_family');
+        } catch (err) { await db.query('ROLLBACK TO SAVEPOINT recover_family'); throw err; }
       }
       return out;
     });
@@ -615,10 +944,17 @@ function createDurableExecutionOwnership(pool, options = {}) {
     const tenantId = text(input.tenantId, 'tenantId'); const taskId = text(input.taskId, 'taskId');
     const current = json(input.dependencyRefs, []);
     if (!Array.isArray(current)) throw error('durable_task_invalid', 'dependencyRefs must be an array.');
-    return tx(async (db) => {
-      const task = await lockTask(db, tenantId, taskId);
+    return familyTx(async (db) => {
+      const fam = await enterFamily(db, tenantId, taskId);
+      const task = fam ? rowOf(fam, taskId) : await lockTask(db, tenantId, taskId);
       if (!task || ![STATES.RECOVERY_REQUIRED, STATES.BLOCKED_DEPENDENCY].includes(task.state)) throw error('durable_task_state_conflict', 'Task cannot be revalidated in its current state.');
-      const status = await dependencyStatus(db, tenantId, taskId);
+      let status;
+      if (fam) {
+        // Objective graphs use the shared effective, requirement-aware evaluation (never the raw edge states).
+        const family = await loadFamily(db, fam);
+        const ev = PR.evaluateDependencies(family, family.byId.get(String(taskId)), (t) => t.state, () => false);
+        status = { pending: ev.status !== 'eligible', failed: ev.status === 'dead' ? ev.dead.dependency : null };
+      } else status = await dependencyStatus(db, tenantId, taskId);
       const ready = !status.pending && JSON.stringify(task.dependency_refs) === JSON.stringify(current);
       const reason = ready ? null : (status.failed ? 'dependency_failed' : status.pending ? 'dependency_pending' : 'dependency_drift');
       const r = await db.query(`UPDATE max_durable_execution_tasks SET state=$3, recovery_reason=$4, updated_at=clock_timestamp()
@@ -638,9 +974,15 @@ function createDurableExecutionOwnership(pool, options = {}) {
   async function cancel(input = {}) {
     const tenantId = text(input.tenantId, 'tenantId'); const taskId = text(input.taskId, 'taskId');
     const reason = String(input.reason || 'operator_cancelled').slice(0, 200);
-    return tx(async (db) => {
-      const task = await lockTask(db, tenantId, taskId);
+    return familyTx(async (db) => {
+      const fam = await enterFamily(db, tenantId, taskId);
+      const task = fam ? rowOf(fam, taskId) : await lockTask(db, tenantId, taskId);
       if (!task || TERMINAL.includes(task.state)) throw error('durable_task_state_conflict', 'Task is terminal or unavailable.');
+      if (fam && String(task.id) === fam.rootId) {
+        // Safety, not autonomy: works with the flags off. Children end first, then the root.
+        const ended = await terminateObjective(db, fam, { to: STATES.CANCELLED, reason, eventName: 'cancelled', detail: input.actor ? { actor: String(input.actor).slice(0, 120) } : {} });
+        return row(ended);
+      }
       const actions = await actionStates(db, tenantId, taskId);
       const afterDispatch = anyIn(actions, DISPATCHED_ACTION_STATES);
       const r = await db.query(`UPDATE max_durable_execution_tasks SET state=$3, cancellation_reason=$4, escalation_reason=$5,
@@ -648,7 +990,8 @@ function createDurableExecutionOwnership(pool, options = {}) {
       [taskId, tenantId, afterDispatch ? STATES.ESCALATED : STATES.CANCELLED, reason, afterDispatch ? 'cancelled_after_dispatch' : null]);
       await event(db, r.rows[0], afterDispatch ? 'cancel_escalated' : 'cancelled', task.state, r.rows[0].state,
         { reason, actionStates: actions, ...(input.actor ? { actor: String(input.actor).slice(0, 120) } : {}) });
-      await propagateDependencyFailure(db, tenantId, taskId, afterDispatch ? 'dependency_escalated' : 'dependency_cancelled');
+      if (fam) { Object.assign(task, r.rows[0]); await settle(db, fam, { mode: 'safety', origin: taskId }); }
+      else await propagateDependencyFailure(db, tenantId, taskId, afterDispatch ? 'dependency_escalated' : 'dependency_cancelled');
       return row(r.rows[0]);
     });
   }
@@ -662,12 +1005,18 @@ function createDurableExecutionOwnership(pool, options = {}) {
   async function cancelIfQueued(input = {}) {
     const tenantId = text(input.tenantId, 'tenantId'); const taskId = text(input.taskId, 'taskId');
     const reason = String(input.reason || 'cancelled_before_claim').slice(0, 200);
-    return tx(async (db) => {
+    return familyTx(async (db) => {
+      const fam = await enterFamily(db, tenantId, taskId);
+      if (fam && String(rowOf(fam, taskId).id) === fam.rootId) {
+        if (fam.root.state !== STATES.QUEUED) return null;
+        return row(await terminateObjective(db, fam, { to: STATES.CANCELLED, reason, eventName: 'cancelled' }));
+      }
       const r = await db.query(`UPDATE max_durable_execution_tasks SET state='cancelled', cancellation_reason=$3, updated_at=clock_timestamp()
          WHERE id=$1 AND tenant_id=$2 AND state='queued' RETURNING *`, [taskId, tenantId, reason]);
       if (!r.rows[0]) return null;
       await event(db, r.rows[0], 'cancelled', STATES.QUEUED, STATES.CANCELLED, { reason });
-      await propagateDependencyFailure(db, tenantId, taskId, 'dependency_cancelled');
+      if (fam) { Object.assign(rowOf(fam, taskId), r.rows[0]); await settle(db, fam, { mode: 'safety', origin: taskId }); }
+      else await propagateDependencyFailure(db, tenantId, taskId, 'dependency_cancelled');
       return row(r.rows[0]);
     });
   }
@@ -731,7 +1080,13 @@ function createDurableExecutionOwnership(pool, options = {}) {
     if (typeof detail.contextFingerprint !== 'string' || !detail.contextFingerprint) bad('context_fingerprint_missing');
     if (!plain(detail.authorization) || detail.authorization.verified !== true || typeof detail.authorization.policy !== 'string') bad('authorization_unverified');
     const derived = P.reconstructChildTaskInputs({ plan: detail.plan, contract, tenantId, objectiveId, rootTaskId });
-    const rows = (await db.query('SELECT * FROM max_durable_execution_tasks WHERE tenant_id=$1 AND parent_task_id=$2 ORDER BY logical_key', [tenantId, rootTaskId])).rows;
+    const allRows = (await db.query('SELECT * FROM max_durable_execution_tasks WHERE tenant_id=$1 AND parent_task_id=$2 ORDER BY logical_key', [tenantId, rootTaskId])).rows;
+    const packageC = await hasPackageC(db, pool);
+    const sups = packageC ? (await db.query('SELECT * FROM max_p005_objective_supersessions WHERE tenant_id=$1 AND root_task_id=$2 ORDER BY step_id, ordinal', [tenantId, rootTaskId])).rows : [];
+    const replacementIds = new Set(sups.map((x) => String(x.replacement_task_id)));
+    // Correction children are NOT merely excluded: they are validated independently below.
+    const rows = allRows.filter((r) => !replacementIds.has(String(r.id)));
+    if (allRows.some((r) => r.immutable_input && r.immutable_input.correction !== undefined && !replacementIds.has(String(r.id)))) bad('correction_without_supersession');
     if (!Array.isArray(detail.children) || !Array.isArray(detail.childTaskIds) || rows.length !== derived.length
       || detail.children.length !== derived.length || detail.childTaskIds.length !== derived.length) bad('child_count');
     if (JSON.stringify([...detail.childTaskIds].map(String).sort()) !== JSON.stringify(rows.map((r) => String(r.id)).sort())) bad('child_ids');
@@ -767,7 +1122,7 @@ function createDurableExecutionOwnership(pool, options = {}) {
     }
     const edgeRows = (await db.query(`SELECT t.logical_key AS task, d.logical_key AS depends FROM max_durable_execution_task_dependencies e
       JOIN max_durable_execution_tasks t ON t.id=e.task_id AND t.tenant_id=e.tenant_id JOIN max_durable_execution_tasks d ON d.id=e.depends_on_task_id AND d.tenant_id=e.tenant_id
-      WHERE e.tenant_id=$1 AND t.parent_task_id=$2`, [tenantId, rootTaskId])).rows;
+      WHERE e.tenant_id=$1 AND t.parent_task_id=$2 AND NOT (t.id = ANY($3::uuid[]))`, [tenantId, rootTaskId, [...replacementIds]])).rows;
     const wantEdges = derived.flatMap((c) => c.dependencyRefs.map((r) => `${c.logicalKey}>${r.logicalKey}`)).sort();
     if (JSON.stringify(edgeRows.map((e) => `${e.task}>${e.depends}`).sort()) !== JSON.stringify(wantEdges)) bad('dependency_edges');
     if (expectedDelegations.length) {
@@ -780,7 +1135,79 @@ function createDurableExecutionOwnership(pool, options = {}) {
           || !marker || marker.rootTaskId !== rootTaskId || marker.stepId !== want.stepId || marker.planIdentity !== detail.planIdentity || marker.taskLogicalKey !== want.child.logicalKey) bad('delegation_binding');
       }
     }
+    if (packageC) {
+      const optional = (await db.query(`SELECT 1 FROM max_p005_objective_edge_requirements q JOIN max_durable_execution_tasks t ON t.id=q.task_id AND t.tenant_id=q.tenant_id
+        WHERE q.tenant_id=$1 AND t.parent_task_id=$2 AND q.requirement='optional' AND NOT (t.id = ANY($3::uuid[])) LIMIT 1`, [tenantId, rootTaskId, [...replacementIds]])).rows[0];
+      // The reviewed plan schema expresses only required edges; an optional edge on an admitted plan edge is not part of the plan.
+      if (optional) bad('edge_requirement');
+      await verifyCorrections(db, tenantId, root, contract, detail, derived, rows, allRows.filter((r) => replacementIds.has(String(r.id))), sups, bad);
+    }
     return plan;
+  }
+
+  /**
+   * Package C: every correction child is validated independently against the admitted head of its step: complete
+   * immutable binding, same root and tenant, linear acyclic chain with contiguous ordinals, deterministic identity,
+   * unchanged authority/scope/specialist/edges/budget, and explicit active and lifetime child limits (the verifier included).
+   */
+  async function verifyCorrections(db, tenantId, root, contract, detail, derived, planRows, correctionRows, sups, bad) {
+    const C = require('../../packages/max/objectiveOrchestration/ObjectiveContract');
+    const S = require('../../packages/max/objectiveOrchestration/SpecialistSelection');
+    const rootTaskId = String(root.id); const objectiveId = String(root.objective_id);
+    if (planRows.length + correctionRows.length > Number(contract.plan.maxChildren)) bad('child_lifetime_limit');
+    if (planRows.length !== derived.length) bad('child_active_count');
+    const byId = new Map([...planRows, ...correctionRows].map((r) => [String(r.id), r]));
+    const headByStep = new Map(planRows.map((r) => [r.execution_scope.stepId, r]));
+    const edgesOf = async (id) => (await db.query('SELECT depends_on_task_id::text AS d FROM max_durable_execution_task_dependencies WHERE tenant_id=$1 AND task_id=$2 ORDER BY 1', [tenantId, id])).rows.map((x) => x.d);
+    const reqsOf = async (id) => (await db.query('SELECT depends_on_task_id::text AS d, requirement FROM max_p005_objective_edge_requirements WHERE tenant_id=$1 AND task_id=$2 ORDER BY 1', [tenantId, id])).rows;
+    const seen = new Set();
+    const byStep = new Map();
+    for (const sp of sups) { if (!byStep.has(sp.step_id)) byStep.set(sp.step_id, []); byStep.get(sp.step_id).push(sp); }
+    for (const [stepId, chain] of byStep) {
+      const head = headByStep.get(stepId);
+      if (!head) bad('correction_step_unknown');
+      let prev = head; let n = 0;
+      for (const sp of chain.sort((a, b) => Number(a.ordinal) - Number(b.ordinal))) {
+        n += 1;
+        const rep = byId.get(String(sp.replacement_task_id));
+        if (String(sp.root_task_id) !== rootTaskId || Number(sp.ordinal) !== n || String(sp.superseded_task_id) !== String(prev.id) || !rep || seen.has(String(rep.id))) bad('correction_chain');
+        seen.add(String(rep.id));
+        if (prev.state !== 'failed') bad('correction_superseded_not_failed');
+        if (n > Math.min(PC.MAX_CORRECTIONS_PER_STEP, Number(contract.plan.maxRetries))) bad('correction_limit');
+        if (rep.logical_key !== PC.correctionIdentity({ originalLogicalKey: head.logical_key, ordinal: n }).logicalKey) bad('correction_identity');
+        if (rep.specialist !== head.specialist || rep.mission_id !== null || String(rep.objective_id) !== objectiveId || String(rep.parent_task_id) !== rootTaskId) bad('correction_binding');
+        if (C.canonical(rep.execution_scope) !== C.canonical(head.execution_scope)) bad('correction_scope');
+        if (String(rep.deadline_at && new Date(rep.deadline_at).toISOString()) !== String(head.deadline_at && new Date(head.deadline_at).toISOString()) || Number(rep.retry_budget) !== Number(head.retry_budget)) bad('correction_budget');
+        const hi = head.immutable_input || {}; const ri = rep.immutable_input || {};
+        const IGN = new Set(['delegationId', 'delegationFingerprint', 'correction']);
+        const keys = new Set([...Object.keys(hi), ...Object.keys(ri)].filter((k) => !IGN.has(k)));
+        for (const k of keys) if (C.canonical(hi[k]) !== C.canonical(ri[k])) bad(`correction_input_${k}`);
+        const marker = ri.correction;
+        if (!marker || Number(marker.ordinal) !== n || String(marker.supersedesTaskId) !== String(prev.id) || marker.supersedesLogicalKey !== prev.logical_key
+          || String(marker.rootTaskId) !== rootTaskId || marker.planIdentity !== detail.planIdentity) bad('correction_marker');
+        const isVerifier = head.execution_scope.role === 'verifier';
+        const wantDelegation = isVerifier ? null : PC.correctionDelegationId({ deterministicUuid, tenantId, rootTaskId, planRevision: detail.revision, stepId, ordinal: n });
+        if ((ri.delegationId || null) !== wantDelegation) bad('correction_delegation_binding');
+        if (wantDelegation) {
+          const d = (await db.query('SELECT specialist, capability, authority, business_context FROM specialist_delegations WHERE tenant_id=$1 AND id=$2', [tenantId, wantDelegation])).rows[0];
+          const m = d && d.business_context && d.business_context.objectiveStep;
+          if (!d || d.specialist !== head.specialist || d.capability !== head.execution_scope.capability || d.authority !== hi.authority
+            || !m || m.rootTaskId !== rootTaskId || m.stepId !== stepId || m.planIdentity !== detail.planIdentity || m.taskLogicalKey !== rep.logical_key) bad('correction_delegation');
+        }
+        if (JSON.stringify(await edgesOf(rep.id)) !== JSON.stringify(await edgesOf(head.id))) bad('correction_edges');
+        if (JSON.stringify(await reqsOf(rep.id)) !== JSON.stringify(await reqsOf(head.id).then((x) => x))) bad('correction_edge_requirements');
+        const accepted = (await db.query("SELECT detail FROM max_durable_execution_task_events WHERE tenant_id=$1 AND task_id=$2 AND event='accepted' ORDER BY id LIMIT 1", [tenantId, rep.id])).rows[0];
+        const selection = accepted && accepted.detail && accepted.detail.selection;
+        if (!selection || accepted.detail.planIdentity !== detail.planIdentity) bad('correction_acceptance_event');
+        if (isVerifier) { if (selection.internal !== true) bad('correction_selection'); }
+        else {
+          const again = S.selectSpecialist({ tenantId, objectiveId, contract, capability: head.execution_scope.capability, authority: hi.authority, provider: hi.provider });
+          if (again.decision !== 'selected' || selection.fingerprint !== again.fingerprint || again.selection.specialist !== head.specialist) bad('correction_selection');
+        }
+        prev = rep;
+      }
+    }
+    if (seen.size !== correctionRows.length) bad('correction_orphan');
   }
 
   async function readRootForVerification(db, tenantId, taskId) {
@@ -1022,10 +1449,208 @@ function createDurableExecutionOwnership(pool, options = {}) {
       });
     } catch (err) { throw classifyFailure(err); }
   }
+  /* ----------------------------------------------------------------------
+   * Package C public operations (autonomous activity: flag-gated).
+   * -------------------------------------------------------------------- */
+  async function admittedFamily(db, tenantId, rootTaskId) {
+    await assertObjectiveGraphInvariant(db);
+    const fam = await enterFamily(db, tenantId, rootTaskId);
+    if (!fam || String(fam.rootId) !== String(rootTaskId)) throw error('objective_progress_root_invalid', 'The task is not a canonical objective root.');
+    let contract;
+    try { contract = require('../../packages/max/objectiveOrchestration/ObjectiveContract').validateObjectiveContract(fam.root.immutable_input && fam.root.immutable_input.contract, { allowExpired: true }); }
+    catch (cause) { throw error('objective_progress_root_invalid', 'The persisted root contract failed validation.', { cause }); }
+    const stored = await db.query(`SELECT detail FROM max_durable_execution_task_events WHERE tenant_id=$1 AND task_id=$2 AND event='objective_plan_admitted' ORDER BY id`, [tenantId, rootTaskId]);
+    if (stored.rows.length !== 1) throw error('objective_progress_no_plan', 'The objective has no admitted plan to progress.');
+    // Progression trusts only a plan verified end to end against the rows behind it (Package B integrity + correction children).
+    await verifyAdmittedPlan(db, tenantId, fam.root, contract, stored.rows[0].detail);
+    return { fam, contract, detail: stored.rows[0].detail };
+  }
+
+  /** Advance one objective by one deterministic, idempotent, transactional pass. Never dispatches, claims or runs anything. */
+  async function progressObjective(input = {}) {
+    requireProgressionFlags();
+    const tenantId = text(input.tenantId, 'tenantId'); const rootTaskId = text(input.rootTaskId, 'rootTaskId');
+    try {
+      return await familyTx(async (db) => {
+        const { fam } = await admittedFamily(db, tenantId, rootTaskId);
+        if (TERMINAL.includes(fam.root.state)) return { progressed: false, terminal: true, rootState: fam.root.state, actions: [] };
+        const overdue = (await db.query('SELECT (deadline_at IS NOT NULL AND deadline_at<=clock_timestamp()) AS d FROM max_durable_execution_tasks WHERE id=$1 AND tenant_id=$2', [rootTaskId, tenantId])).rows[0].d;
+        if (overdue) {
+          await terminateObjective(db, fam, { to: STATES.ESCALATED, reason: 'deadline_exceeded', eventName: 'objective_root_terminal', detail: { rootTaskId } });
+          return { progressed: true, terminal: true, rootState: STATES.ESCALATED, actions: [{ kind: 'root_terminal', reason: 'deadline_exceeded' }] };
+        }
+        const result = await settle(db, fam, { mode: 'full' });
+        return { progressed: result.actions.length > 0, terminal: TERMINAL.includes(fam.root.state), rootState: fam.root.state, actions: result.actions };
+      });
+    } catch (err) { throw classifyFailure(err); }
+  }
+
+  /**
+   * Apply a verdict from a TRUSTED source. The caller names a source id only; the store resolves the source itself,
+   * runs it inside this transaction over a read-only reread, and refuses any verdict not bound to exactly this tenant,
+   * objective, root, task, reported result and source. A fabricated event, evidence class or verifier name is never authority.
+   */
+  async function applyVerdict(input = {}) {
+    requireProgressionFlags();
+    const tenantId = text(input.tenantId, 'tenantId'); const rootTaskId = text(input.rootTaskId, 'rootTaskId');
+    const taskId = text(input.taskId, 'taskId'); const sourceId = text(input.sourceId, 'sourceId');
+    const { runReadOnly } = require('./objectiveReadOnly');
+    try {
+      return await familyTx(async (db) => {
+        const { fam } = await admittedFamily(db, tenantId, rootTaskId);
+        const task = fam.children.find((c) => String(c.id) === taskId);
+        if (!task) throw error('objective_verdict_task_invalid', 'The task is not a child of this objective root.');
+        const prior = (await db.query("SELECT detail FROM max_durable_execution_task_events WHERE tenant_id=$1 AND task_id=$2 AND event='objective_verdict_applied'", [tenantId, taskId])).rows[0];
+        if (prior) {
+          if (prior.detail.sourceId !== sourceId) throw error('objective_verdict_conflict', 'A verdict from a different source was already applied.');
+          return { applied: true, replay: true, outcome: prior.detail.outcome, taskState: task.state };
+        }
+        if (task.state !== STATES.AWAITING_VERIFICATION) throw error('durable_task_state_conflict', 'Task is not awaiting verification.');
+        if (TERMINAL.includes(fam.root.state)) throw error('durable_task_state_conflict', 'The objective is terminal.');
+        const actions = await actionStates(db, tenantId, taskId);
+        if (anyIn(actions, UNRESOLVED_ACTION_STATES)) throw error('durable_task_external_action_unresolved', 'Task has an external action requiring reconciliation.', { actionStates: actions });
+        const source = authority.resolveVerdictSource(sourceId);
+        if (!source || source.trusted !== true || String(source.id) !== sourceId || typeof source.verify !== 'function') {
+          throw error('objective_verdict_source_untrusted', 'No trusted verdict source is registered under that id.');
+        }
+        const expected = { tenantId, objectiveId: String(fam.root.objective_id), rootTaskId, taskId, sourceId, resultFingerprint: PV.resultFingerprint(task.result_ref, task.evidence_refs) };
+        let verdict;
+        try {
+          verdict = await runReadOnly(db, (ro) => source.verify(Object.freeze({
+            db: ro, tenantId, objectiveId: expected.objectiveId, rootTaskId, taskId,
+            task: Object.freeze({ id: String(task.id), stepId: task.execution_scope.stepId, role: task.execution_scope.role, resultRef: task.result_ref, evidenceRefs: task.evidence_refs }),
+          })));
+        } catch (cause) { throw error('objective_verdict_source_failed', 'The verdict source failed; nothing was changed.', { cause, retryable: true }); }
+        try { PV.assertBinding(verdict, expected); }
+        catch (cause) { throw error(cause.code || 'objective_verdict_invalid', cause.message, { cause }); }
+        const t = PV.transitionFor(verdict.outcome);
+        const detail = { outcome: verdict.outcome, sourceId, evidenceRefs: verdict.evidenceRefs, resultFingerprint: expected.resultFingerprint, observedAt: verdict.observedAt };
+        if (t.to === null) { await event(db, task, 'objective_verification_error', task.state, task.state, { sourceId, rootTaskId }); return { applied: false, outcome: 'error', taskState: task.state }; }
+        let updated;
+        if (t.to === STATES.COMPLETED) {
+          await db.query("SELECT set_config('max_p005.objective_verdict', $1, true)", [taskId]);
+          updated = (await db.query(`UPDATE max_durable_execution_tasks SET state='completed', evidence_refs=$3::jsonb, completed_at=clock_timestamp(), updated_at=clock_timestamp()
+            WHERE id=$1 AND tenant_id=$2 AND state='awaiting_verification' RETURNING *`, [taskId, tenantId, JSON.stringify(verdict.evidenceRefs)])).rows[0];
+          await db.query("SELECT set_config('max_p005.objective_verdict', '', true)");
+        } else {
+          updated = (await db.query(`UPDATE max_durable_execution_tasks SET state=$3, recovery_reason=$4, escalation_reason=$5, updated_at=clock_timestamp()
+            WHERE id=$1 AND tenant_id=$2 AND state='awaiting_verification' RETURNING *`, [taskId, tenantId, t.to, t.event, t.to === STATES.ESCALATED ? t.event : null])).rows[0];
+        }
+        if (!updated) throw error('objective_family_inconsistent', 'The task changed state underneath its verdict.');
+        await event(db, updated, 'objective_verdict_applied', STATES.AWAITING_VERIFICATION, updated.state, { ...detail, rootTaskId, transition: t.event });
+        Object.assign(task, updated);
+        const settled = await settle(db, fam, { mode: 'full', origin: taskId });
+        return { applied: true, replay: false, outcome: verdict.outcome, taskState: updated.state, rootState: fam.root.state, actions: settled.actions };
+      });
+    } catch (err) { throw classifyFailure(err); }
+  }
+
+  /**
+   * Create the replacement for a failed effective step. Eligibility is re-derived HERE under the family lock from a
+   * trusted classification and a trusted budget gate (both default-deny); the replacement carries the same authority,
+   * scope, specialist, budget and edges as the admitted head, with a deterministic identity, and supersedes the failure
+   * append-only. The dependents' edges are untouched: the shared effective resolution reroutes them.
+   */
+  async function requestCorrection(input = {}) {
+    requireProgressionFlags();
+    const tenantId = text(input.tenantId, 'tenantId'); const rootTaskId = text(input.rootTaskId, 'rootTaskId'); const taskId = text(input.taskId, 'taskId');
+    const S = require('../../packages/max/objectiveOrchestration/SpecialistSelection');
+    try {
+      return await familyTx(async (db) => {
+        const { fam, contract, detail } = await admittedFamily(db, tenantId, rootTaskId);
+        const family = await loadFamily(db, fam);
+        const tail = fam.children.find((c) => String(c.id) === taskId);
+        if (!tail) throw error('objective_correction_task_invalid', 'The task is not a child of this objective root.');
+        const already = family.next.get(taskId);
+        if (already) return { created: false, replay: true, replacementTaskId: already };
+        if (TERMINAL.includes(fam.root.state)) throw error('objective_correction_ineligible', 'The objective is terminal.', { reason: 'objective_terminal' });
+        if (family.decided.has(taskId)) throw error('objective_correction_ineligible', 'An irreversible ineligible decision exists for this step.', { reason: family.decided.get(taskId) });
+        const actions = await actionStates(db, tenantId, taskId);
+        let classification; let budget = { allowed: false };
+        try { classification = await authority.classifyFailure({ tenantId, rootTaskId, taskId, stepId: tail.execution_scope.stepId, state: tail.state, reason: tail.recovery_reason || null }); } catch (_) { classification = null; }
+        const norm = PC.normalizeClassification(classification);
+        const supList = [...family.next].map(([a, b]) => ({ supersededTaskId: a, replacementTaskId: b }));
+        let headId = taskId; for (let i = 0; i < 64; i += 1) { const prev = [...family.next].find(([, b]) => b === headId); if (!prev) break; headId = prev[0]; }
+        const chain = PC.chainOrdinalOf({ headId, supersessions: supList });
+        if (chain.tailId !== taskId) throw error('objective_correction_ineligible', 'Only the effective step can be corrected.', { reason: 'not_effective' });
+        if (norm.trusted && norm.correctable) {
+          try { budget = await authority.authorizeCorrection({ tenantId, rootTaskId, taskId, stepId: tail.execution_scope.stepId, ordinal: chain.ordinal + 1, classification: norm }); } catch (_) { budget = { allowed: false }; }
+        }
+        const verdict = PC.evaluateEligibility({ task: { state: tail.state }, classification: norm, budget, chain: { ordinal: chain.ordinal },
+          family: { lifetimeChildren: fam.children.length, maxChildren: Number(contract.plan.maxChildren), maxRetries: Number(contract.plan.maxRetries) }, actions });
+        if (!verdict.eligible) throw error('objective_correction_ineligible', `The step is not eligible for correction: ${verdict.reason}.`, { reason: verdict.reason, decision: verdict.decision });
+        const head = fam.children.find((c) => String(c.id) === headId);
+        const ordinal = chain.ordinal + 1; const stepId = head.execution_scope.stepId; const isVerifier = head.execution_scope.role === 'verifier';
+        const planIdentity = detail.planIdentity;
+        const headEdges = (await db.query('SELECT depends_on_task_id::text AS d FROM max_durable_execution_task_dependencies WHERE tenant_id=$1 AND task_id=$2 ORDER BY 1', [tenantId, headId])).rows.map((x) => x.d);
+        const derived = PC.deriveCorrectionInput({ original: { id: head.id, logicalKey: head.logical_key, specialist: head.specialist, executionScope: head.execution_scope, immutableInput: head.immutable_input,
+          deadlineAt: head.deadline_at && new Date(head.deadline_at).toISOString(), retryBudget: head.retry_budget }, tail: { id: tail.id, logicalKey: tail.logical_key },
+        rootTaskId, planIdentity, ordinal, deterministicUuid, tenantId, planRevision: detail.revision });
+        const headAccepted = (await db.query("SELECT detail FROM max_durable_execution_task_events WHERE tenant_id=$1 AND task_id=$2 AND event='accepted' ORDER BY id LIMIT 1", [tenantId, headId])).rows[0];
+        let selection = headAccepted && headAccepted.detail && headAccepted.detail.selection;
+        if (!isVerifier) {
+          const picked = S.selectSpecialist({ tenantId, objectiveId: String(fam.root.objective_id), contract, capability: head.execution_scope.capability, authority: head.immutable_input.authority, provider: head.immutable_input.provider });
+          if (picked.decision !== 'selected' || picked.selection.specialist !== head.specialist) throw error('objective_correction_ineligible', 'The step specialist is no longer eligible.', { reason: 'specialist_ineligible' });
+          selection = { fingerprint: picked.fingerprint, decision: picked.decision, selection: picked.selection, constraintOrder: picked.explanation.constraintOrder, candidates: picked.explanation.candidates };
+        }
+        await db.query("SELECT set_config('max_p005.objective_admission', $1, true)", [rootTaskId]);
+        await db.query("SELECT set_config('max_p005.objective_correction', $1, true)", [rootTaskId]);
+        const accepted = await acceptOn(db, {
+          tenantId, objectiveId: String(fam.root.objective_id), missionId: null, parentTaskId: rootTaskId, logicalKey: derived.logicalKey, specialist: derived.specialist,
+          executionScope: derived.executionScope,
+          immutableInput: { ...derived.immutableInput, ...(derived.delegationId ? { delegationFingerprint: requestFingerprint({ tenantId, rootTaskId, planIdentity, stepId, specialist: head.specialist, capability: head.execution_scope.capability, authority: head.immutable_input.authority, ordinal }) } : {}) },
+          dependencyRefs: head.dependency_refs, dependencyTaskIds: headEdges, deadlineAt: derived.deadlineAt, retryBudget: derived.retryBudget,
+          acceptedEventDetail: { admission: 'objective_plan_step', planFingerprint: head.immutable_input.planFingerprint, stepId, rootTaskId, planIdentity, contextFingerprint: head.immutable_input.contextFingerprint,
+            selection, correction: { ordinal, supersedes: taskId }, ...(derived.delegationId ? { delegationId: derived.delegationId } : {}) },
+        });
+        if (accepted.replay) throw error('objective_plan_conflict', 'A correction task already exists for this step.');
+        if (derived.delegationId) {
+          const { createDelegation, OBJECTIVE_ADMISSION } = require('../../packages/max/specialistDelegation');
+          const { createPostgresStore } = require('../../packages/max/specialistDelegation/Store');
+          try {
+            await createDelegation({ id: derived.delegationId, tenantId, authorizedTenantId: tenantId, specialist: head.specialist, capability: head.execution_scope.capability,
+              objective: `Objective ${fam.root.objective_id} step ${stepId} correction ${ordinal}`, reason: 'Admitted objective plan step correction; execution requires the step task ownership fence.',
+              authority: head.immutable_input.authority, requestedBy: 'max_objective',
+              businessContext: { objectiveStep: { rootTaskId, stepId, planIdentity, taskLogicalKey: derived.logicalKey } } }, { store: createPostgresStore(db), objectiveAdmission: OBJECTIVE_ADMISSION });
+          } catch (cause) {
+            if (cause && cause.name === 'SpecialistDelegationError') throw error('objective_plan_delegation_refused', 'A correction delegation was refused.', { cause });
+            if (cause && cause.code === '23505') throw error('objective_plan_delegation_conflict', 'A delegation with this correction identity already exists.', { cause });
+            throw cause;
+          }
+        }
+        await db.query(`INSERT INTO max_p005_objective_edge_requirements(tenant_id, task_id, depends_on_task_id, requirement)
+          SELECT tenant_id, $3::uuid, depends_on_task_id, requirement FROM max_p005_objective_edge_requirements WHERE tenant_id=$1 AND task_id=$2`, [tenantId, headId, accepted.task.id]);
+        await db.query(`INSERT INTO max_p005_objective_supersessions(tenant_id, root_task_id, step_id, ordinal, superseded_task_id, replacement_task_id, reason) VALUES($1,$2,$3,$4,$5,$6,$7)`,
+          [tenantId, rootTaskId, stepId, ordinal, taskId, accepted.task.id, verdict.classification.failureClass || 'correctable']);
+        await event(db, tail, 'objective_superseded', tail.state, tail.state, { rootTaskId, replacementTaskId: accepted.task.id, ordinal, failureClass: verdict.classification.failureClass });
+        fam.children.push((await db.query('SELECT * FROM max_durable_execution_tasks WHERE id=$1 AND tenant_id=$2', [accepted.task.id, tenantId])).rows[0]);
+        const settled = await settle(db, fam, { mode: 'full', origin: taskId });
+        return { created: true, replay: false, replacementTaskId: accepted.task.id, ordinal, actions: settled.actions };
+      });
+    } catch (err) { throw classifyFailure(err); }
+  }
+
+  /** Read-only progress snapshot: effective steps, per-step dependency evaluation and what a full pass would do. */
+  async function getObjectiveProgress(input = {}) {
+    await assertSchema(pool);
+    const tenantId = text(input.tenantId, 'tenantId'); const rootTaskId = text(input.rootTaskId, 'rootTaskId');
+    const client = await pool.connect();
+    try {
+      await client.query('BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY');
+      const pre = (await client.query('SELECT * FROM max_durable_execution_tasks WHERE id=$1 AND tenant_id=$2', [rootTaskId, tenantId])).rows[0];
+      if (!pre || !isObjectiveRoot(pre)) return null;
+      const children = (await client.query('SELECT * FROM max_durable_execution_tasks WHERE tenant_id=$1 AND parent_task_id=$2 ORDER BY id', [tenantId, rootTaskId])).rows;
+      const family = await loadFamily(client, { tenantId, rootId: rootTaskId, root: pre, children });
+      const plan = PR.computeProgression(family, { mode: 'full' });
+      return { rootTaskId, rootState: pre.state, effectiveStepIds: plan.effectiveStepIds, pendingActions: plan.actions, outcome: plan.outcome,
+        steps: PR.effectiveSteps(family).map((t) => ({ taskId: t.id, stepId: t.executionScope.stepId, state: t.state, dependencies: PR.evaluateDependencies(family, t, (x) => x.state, () => false).status })) };
+    } finally { await client.query('ROLLBACK').catch(() => {}); client.release(); }
+  }
+
   /** Frozen public surface. `acceptOn` stays internal: it bypasses the public transaction boundary and must not be reachable by callers. */
-  return { accept, claim, claimTask, fail, planRecovery, requireOwner, start, heartbeat, checkpoint, reportCompletion, verify, recoverExpired, revalidateDependencies, cancel, cancelIfQueued, get, getByLogicalKey, latestAttempt, list, listEvents, registerObjectiveWake, getObjectivePlan, recordObjectiveIntervention, admitObjectivePlan };
+  return { accept, claim, claimTask, fail, planRecovery, requireOwner, start, heartbeat, checkpoint, reportCompletion, verify, recoverExpired, revalidateDependencies, cancel, cancelIfQueued, get, getByLogicalKey, latestAttempt, list, listEvents, registerObjectiveWake, getObjectivePlan, recordObjectiveIntervention, admitObjectivePlan, progressObjective, applyVerdict, requestCorrection, getObjectiveProgress };
 }
 module.exports = {
   STATES, REQUIRED_TABLES, UNRESOLVED_ACTION_STATES, DISPATCHED_ACTION_STATES,
-  assertDurableExecutionSchema: assertSchema, inspectObjectiveWakeInvariant, inspectObjectivePlanInvariant, assertObjectivePlanInvariant, PLAN_INVARIANT_VERSION, createDurableExecutionOwnership, deterministicUuid,
+  assertDurableExecutionSchema: assertSchema, inspectObjectiveWakeInvariant, inspectObjectivePlanInvariant, assertObjectivePlanInvariant, PLAN_INVARIANT_VERSION, inspectObjectiveGraphInvariant, assertObjectiveGraphInvariant, GRAPH_INVARIANT_VERSION, createDurableExecutionOwnership, deterministicUuid,
 };

@@ -30,6 +30,10 @@ const SUITES = {
   schema: T('maxP005PackageBR1SchemaPostgres.test.js'),
   conc: T('maxP005PackageBR1ConcurrencyPostgres.test.js'),
   pkgA: T('maxP005PackageAReviewRegressionPostgres.test.js'),
+  cProg: T('maxP005PackageCProgressionPostgres.test.js'),
+  cCorr: T('maxP005PackageCCorrectionPostgres.test.js'),
+  cConc: T('maxP005PackageCConcurrencyPostgres.test.js'),
+  cSchema: T('maxP005PackageCSchemaPostgres.test.js'),
 };
 const ALL = Object.values(SUITES);
 
@@ -37,6 +41,8 @@ const STORE = 'services/maxReliability/durableExecutionOwnership.js';
 const LEDGER = 'services/maxReliability/externalActionLedger.js';
 const MIGRATION = 'migrations/2026-11-29-max-p0-005-package-b-durable-admission.sql';
 const READONLY = 'services/maxReliability/objectiveReadOnly.js';
+const C1M = 'migrations/2026-12-02-max-p0-005-package-c-graph-progression.sql';
+const CORR = 'packages/max/objectiveOrchestration/ObjectiveCorrection.js';
 const DELEGATION = 'packages/max/specialistDelegation/index.js';
 const ADAPTER = 'packages/max/objectiveOrchestration/ObjectiveTaskAdmission.js';
 const READER = 'services/maxReliability/objectiveEvidenceReader.js';
@@ -84,6 +90,17 @@ const MUTANTS = [
   ["M40", STORE, "      if (isVerifier) { if (selection.internal !== true) bad('child_selection'); }", "      if (isVerifier) { }", ["r1"], "R2 reviewer mutant N18: verify: verifier internal selection"],
   ["M41", STORE, "      try { X.verifyContextResult({ status: 'sufficient', admissible: true, snapshot: input.contextSnapshot }, { tenantId, objectiveId, rootTaskId, contract }); } catch (_) { bad('child_context_integrity'); }", "", ["r1"], "R2 reviewer mutant N20: verify: context snapshot integrity"],
   ["M42", STORE, "      if (C.canonical(row.execution_scope) !== C.canonical(child.executionScope)) bad('child_scope');", "", ["r1"], "R2 reviewer mutant N23: verify: child scope"],
+  // ---- Package C (graph progression) ----
+  ["M43", C1M, "IF current_setting('max_p005.objective_verdict', true) IS DISTINCT FROM NEW.id::text OR OLD.state <> 'awaiting_verification' THEN", "IF false THEN", ["cProg"], "C: reported is not verified (completion needs the verdict capability)"],
+  ["M44", STORE, "if (!source || source.trusted !== true || String(source.id) !== sourceId || typeof source.verify !== 'function') {", "if (!source) {", ["cProg"], "C: verdict source must be a registered, trusted source"],
+  ["M45", STORE, "        try { PV.assertBinding(verdict, expected); }", "        try { void expected; }", ["cProg"], "C: verdict binding to tenant/objective/root/task/result/source"],
+  ["M46", CORR, "if (!plain(budget) || budget.allowed !== true) return", "if (false) return", ["cCorr"], "C: correction budget gate is default-deny"],
+  ["M47", CORR, "if (!c.trusted) return { eligible: false, decision: 'ineligible_untrusted'", "if (false) return { eligible: false, decision: 'ineligible_untrusted'", ["cProg", "cCorr"], "C: untrusted failure classification escalates"],
+  ["M48", C1M, "IF current_setting('max_p005.objective_root_aggregation', true) IS DISTINCT FROM NEW.id::text THEN", "IF false THEN", ["cProg"], "C: root completes only through verified aggregation"],
+  ["M49", C1M, "IF NEW.ownership_token IS NOT NULL OR NEW.lease_expires_at IS NOT NULL OR NEW.state IN ('claimed','running','awaiting_verification') THEN", "IF false THEN", ["cProg"], "C: objective root is administered, never leased (U1)"],
+  ["M50", C1M, "IF live_children > 0 THEN RAISE EXCEPTION 'MAX-P0-005 C: a terminal objective root requires terminal children'; END IF;", "", ["cProg"], "C: terminal root requires terminal children"],
+  ["M51", C1M, "IF sup.state <> 'failed' THEN RAISE EXCEPTION", "IF false THEN RAISE EXCEPTION", ["cProg"], "C: only a failed step can be superseded"],
+  ["M52", STORE, "if (rep.specialist !== head.specialist || rep.mission_id !== null", "if (rep.mission_id !== null", ["cCorr"], "C: replay validation of correction specialist binding"],
 ];
 
 // Mutants proven EQUIVALENT on the public surface and therefore not counted as

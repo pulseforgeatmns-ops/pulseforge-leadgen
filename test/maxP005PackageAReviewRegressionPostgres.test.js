@@ -420,6 +420,15 @@ async function claimAndStart(taskId, token) {
   await tasks.start({ tenantId: '10', taskId, ownershipToken: token, fenceEpoch: claimed.fenceEpoch });
   return claimed.fenceEpoch;
 }
+async function forceRootFence(taskId, token) {
+  const c = await pool.connect();
+  try {
+    await c.query("SET session_replication_role = 'replica'");
+    const r = await c.query(`UPDATE max_durable_execution_tasks SET state='running', ownership_token=$3, fence_epoch=fence_epoch+1,
+      lease_expires_at=clock_timestamp()+interval '60 seconds', heartbeat_at=clock_timestamp() WHERE id=$1 AND tenant_id=$2 RETURNING fence_epoch`, [taskId, '10', token]);
+    return Number(r.rows[0].fence_epoch);
+  } finally { await c.query("SET session_replication_role = 'origin'").catch(() => {}); c.release(); }
+}
 /** Root (mission_id NULL) active alongside a mission-bound child — the P0-005 topology. */
 async function rootAndChild() {
   const o = await newObjective('10');
@@ -428,7 +437,10 @@ async function rootAndChild() {
   const child = (await tasks.accept({ tenantId: '10', objectiveId: o.id, parentTaskId: root.id, missionId: a.mission.id,
     logicalKey: `review-child-${missionSeq}`, specialist: 'fixture', immutableInput: { fixture: true }, retryBudget: 0 })).task;
   const childEpoch = await claimAndStart(child.id, `child-${missionSeq}`);
-  const rootEpoch = await claimAndStart(root.id, `root-${missionSeq}`);
+  // U1 (Package C): the store no longer lets anyone claim an objective root. These tests prove the LOWER layers
+  // (ledger fence, persistence, routing) still refuse a root-shaped fence even if one existed, so it is installed
+  // by direct SQL (guards bypassed), exactly as a corrupted or legacy row would appear.
+  const rootEpoch = await forceRootFence(root.id, `root-${missionSeq}`);
   return {
     a, root, child,
     rootOwner: { tenantId: '10', taskId: root.id, ownershipToken: `root-${missionSeq}`, fenceEpoch: rootEpoch, missionId: null },

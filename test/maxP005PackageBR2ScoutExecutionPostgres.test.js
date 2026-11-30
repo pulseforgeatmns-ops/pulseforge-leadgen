@@ -26,6 +26,8 @@ const MIG = (f) => fs.readFileSync(path.join(__dirname, '..', 'migrations', f), 
 const BASE = ['2026-08-13-operator-objectives.sql', '2026-08-16-specialist-delegation.sql', '2026-08-17-specialist-result-payload.sql', '2026-11-25-max-p0-003-reliability-core.sql',
   '2026-11-25-max-p0-004-durable-execution-ownership.sql', '2026-11-27-max-p0-005-package-a-contract-roots.sql'];
 const B2 = '2026-11-29-max-p0-005-package-b-durable-admission.sql';
+const C1 = '2026-12-02-max-p0-005-package-c-graph-progression.sql';
+const C2 = '2026-12-03-max-p0-005-package-c-corrections.sql';
 const HOUR = 3600 * 1000;
 const COMPLETE = { geography: ['Manchester NH'], segments: ['law_firm'] };
 
@@ -57,7 +59,7 @@ before(async () => {
   const instance = await startDisposablePostgres('max-p0-005-r2-scout-');
   pool = createTrackedPostgresPool({ connectionString: instance.connectionString, max: 12 });
   fixture = { instance, pool };
-  for (const f of [...BASE, B2]) await pool.query(MIG(f));
+  for (const f of [...BASE, B2, C1, C2]) await pool.query(MIG(f));
   await pool.query(`CREATE TABLE prospects(id uuid PRIMARY KEY DEFAULT gen_random_uuid(), client_id int NOT NULL, first_name text, last_name text, company text,
     company_id int, source text, status text, acquisition_metadata jsonb, icp_score int, setter_visible boolean, do_not_contact boolean, last_contacted_at timestamptz,
     created_at timestamptz DEFAULT now(), updated_at timestamptz DEFAULT now())`);

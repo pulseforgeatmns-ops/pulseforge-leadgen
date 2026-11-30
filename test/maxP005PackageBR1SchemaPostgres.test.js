@@ -27,6 +27,8 @@ const A = require('../packages/max/objectiveOrchestration/ObjectiveTaskAdmission
 const exec = promisify(execFile);
 const MIG = (f) => fs.readFileSync(path.join(__dirname, '../migrations', f), 'utf8');
 const B2 = '2026-11-29-max-p0-005-package-b-durable-admission.sql';
+const C1 = '2026-12-02-max-p0-005-package-c-graph-progression.sql';
+const C2 = '2026-12-03-max-p0-005-package-c-corrections.sql';
 const BASE = ['2026-08-13-operator-objectives.sql', '2026-08-16-specialist-delegation.sql', '2026-08-17-specialist-result-payload.sql', '2026-11-25-max-p0-003-reliability-core.sql',
   '2026-11-25-max-p0-004-durable-execution-ownership.sql', '2026-11-27-max-p0-005-package-a-contract-roots.sql'];
 const HOUR = 3600 * 1000;
@@ -68,14 +70,14 @@ async function freshDatabase(label, migrations) {
 async function repair() {
   for (const i of INDEXES) await pool.query(`DROP INDEX IF EXISTS ${i}`);
   for (const [t, table] of TRIGGERS) await pool.query(`DROP TRIGGER IF EXISTS ${t} ON ${table}`);
-  await pool.query(MIG(B2));
+  await pool.query(MIG(B2)); await pool.query(MIG(C2));
 }
 
 before(async () => {
   const instance = await startDisposablePostgres('max-p0-005-r1-schema-');
   pool = createTrackedPostgresPool({ connectionString: instance.connectionString, max: 10 });
   fixture = { instance, pool };
-  for (const f of [...BASE, B2]) await pool.query(MIG(f));
+  for (const f of [...BASE, B2, C1, C2]) await pool.query(MIG(f));
   tasks = createDurableExecutionOwnership(pool);
   original = policy.authorizeObjectiveAdmission;
   saved = { a: process.env.MAX_AUTONOMOUS_OBJECTIVES, d: process.env.MAX_DURABLE_TASKS };
@@ -197,7 +199,13 @@ test('R1-C the migration preflight aborts on pre-existing violations: duplicate/
   { // a clean pre-B2 database installs, and the report agrees
     const db = await preB2(); await rootOn(db, 'pf5');
     await db.pool.query(MIG(B2));
-    assert.equal((await schemaReport(db.connectionString)).packageB.planInvariantsOk, true);
+    // Package C bumps the child guard to r2: a B2-only schema is correctly reported stale until C1/C2 are applied.
+    const b2only = await schemaReport(db.connectionString);
+    assert.deepEqual(b2only.packageB.problems, ['trigger_stale:max_p005_objective_child_guard']);
+    await db.pool.query(MIG(C1)); await db.pool.query(MIG(C2));
+    const full = await schemaReport(db.connectionString);
+    assert.equal(full.packageB.planInvariantsOk, true, JSON.stringify(full.packageB.problems));
+    assert.equal(full.packageC.graphInvariantsOk, true, JSON.stringify(full.packageC.problems));
   }
 });
 
