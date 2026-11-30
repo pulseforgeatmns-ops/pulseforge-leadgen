@@ -1,9 +1,9 @@
 # MAX-P0-005 Package C — Graph Progression: Traceability, Rulings and R1 Remediation
 
-Authoritative baseline: `cfe874a46513578bb3ad475744adbeb1e400b952` (Package B2 accepted). Reviewed candidate for R1: `3a71771873fce48c4e2908a11647fcde55f02004` (REQUEST CHANGES).
-Status: **candidate for independent acceptance review (R1).** Not merged, not deployed, no migration applied to any environment, no worker, provider or external effect activated. Package D (verifier production) is not started. The R1 self-review is a remediation assignment, **not** independent acceptance.
+Authoritative baseline: `cfe874a46513578bb3ad475744adbeb1e400b952` (Package B2 accepted). Approved implementation: `20ca29a4cfd623a1b7f5307c069cd44a891cb4c0` (independent C-R2 acceptance review: **APPROVE**; the earlier R1 candidates `3a71771` and `00f07f5` were REQUEST CHANGES).
+Status: **independently approved; closeout recorded in `docs/MAX-P0-005-PACKAGE-C-CLOSEOUT.md`.** The original plan is retained unmodified as `docs/MAX-P0-005-PACKAGE-C-IMPLEMENTATION-PLAN-ORIGINAL.pdf`; its section 7 (C-1…C-16), section 8 (test matrix) and section 10 (U1–U10) are authoritative where this file does not record an approved later change. No migration is applied to any environment, and no worker, provider or external effect is activated. Package D (verifier production) is not started.
 
-The exact final candidate SHA and its hosted workflow run ids (including the PostgreSQL 18 running-server evidence) are reported in the pull-request comment and the hand-off message, **not in this file**: recording a run id for the commit that contains it would require a further unvalidated documentation commit.
+The merge commit, the final head's hosted workflow run ids (including the PostgreSQL 18 running-server evidence) and the run ids for `20ca29a` are reported in the pull-request comment, **not in this file**: recording a run id for the commit that contains it would require a further unvalidated documentation commit. (Plan C-15 asks for the run id in this file; recording it in the PR comment instead is an approved change, see the closeout §4.)
 
 ## 1. Rulings recorded (operator approval of the Package C plan)
 
@@ -45,9 +45,11 @@ Design notes a reviewer should confirm:
 | **V1** (additional finding, reviewer probe 3) | A verdict arriving after the task's deadline but before recovery no longer completes the task: it escalates with `verification_deadline_exceeded` before any source runs (`deadlineExceeded:true`). Not in the original R2 authorization text I was given; flagged for the reviewer. | R2-C1; mutant M79 |
 | **Survivors** | Dedicated assertions for X05, X07, X08, X10 (maxRetries 1 and 2), X11 (retargeted to lifetime/replan replay), X12, X13, X14, X15 (re-anchored: `IF max_retries IS NULL OR NEW.ordinal > LEAST(3, max_retries) THEN`), X17, X20, X22, V01–V03; X01/X02/X04 boundaries are asserted by R2-B5/B7/B8 and U-11. | `maxP005PackageCR2SurvivorsPostgres`; mutants M81–M94 |
 
-## 3. Acceptance matrix (R1 labels C-1 … C-16 — these are NOT the approved plan's identifiers)
+## 3. Acceptance matrix C-1 … C-16 (original identifiers, plan section 7)
 
-> **Identifier provenance (C-R2 R2-D).** The approved Package C implementation plan is not in the repository or in any source available to this session, so its acceptance identifiers could not be restored verbatim. What is verifiably original and committed is: rulings **U1–U10** and **refinements 1–5** (§1, from the d3dea3a baseline), the test-id families **P-/R-/K-/S-** (§5), and the specification's **§5 criteria 1–15** (below). The `C-1…C-16` labels are the R1 rewrite's own numbering and are kept only as a secondary index into the same evidence.
+> **Identifier provenance (N-6, resolved in the closeout).** C-1…C-16 below are the original acceptance identifiers of the approved Package C implementation plan, section 7, retained unmodified in `docs/MAX-P0-005-PACKAGE-C-IMPLEMENTATION-PLAN-ORIGINAL.pdf`; the plan's section 8 test matrix (U-, S-, P-, V-, X-, R-, K-, T-, H- ids) and section 10 rulings (U1–U10) are likewise original. The earlier statement in this file that these labels were an R1 rewrite and not the plan's identifiers was written without the plan in hand and is withdrawn: the identifiers and criteria titles match the plan. Where a row records an approved later change to a plan criterion, the closeout §4 separates it from the original requirement.
+>
+> Auxiliary index to the original *specification* §5 criteria (not the C-ids):
 >
 > | Spec §5 criterion | Package C evidence |
 > |---|---|
@@ -59,7 +61,7 @@ Design notes a reviewer should confirm:
 > | 15 (fixed lock order, no deadlock, no fence bypass) | K-1…K-6, seeded concurrency, M-series mutants |
 > | 1, 2, 4, 6, 8, 9, 11, 13, 14 | owned by Packages A/B/D/E/F, not Package C |
 
-Legend: **Met** = demonstrated by committed tests on the final tree; **Met (revised)** = approved, documented deviation with equivalent or stronger evidence.
+Legend: **Met** = demonstrated by committed tests on the final tree; **Met (revised)** = approved, documented deviation with equivalent or stronger evidence. Open findings that do not block acceptance (N-1…N-6, stale-verifier recovery) are registered in the closeout §7–§8.
 
 | # | Criterion | Status | Evidence (committed tests) |
 |---|---|---|---|
@@ -77,7 +79,7 @@ Legend: **Met** = demonstrated by committed tests on the final tree; **Met (revi
 | C-12 | Tenant isolation, composite-FK negatives | **Met** | `D-C12a` (catalog: composite tenant-scoped FKs), `D-C12b` (cross-tenant supersession refused; every public Package C call tenant-scoped), P-9, S-1. |
 | C-13 | Ownership preserved: no second queue/worker/timer | **Met** | `maxP005PackageCStructure` C-S3, C-S6; the R1 workers are test-only processes; no production worker/timer added. |
 | C-14 | Preservation: D9 byte-identical, D13, default-deny, no startup migration, flags default off | **Met** | C-S1 (empty registry), C-S3 (D9 contract file untouched), C-S7; operator-only migrations C1/C2, no migration added in R1; R1 adds no schema. |
-| C-15 | Hosted PostgreSQL 18 on the exact final SHA with `server_version` annotation | **Reported at hand-off** | Workflow `reliability-postgres-18` (`MAX_P005_EXPECT_PG_MAJOR=18`, `MAX_P005_REQUIRE_EXPECTED_PG=1`) on the final SHA; run id and annotated `server_version` are in the PR comment / hand-off (not in this file, §top). Local runs are PostgreSQL 16. |
+| C-15 | Hosted PostgreSQL 18 on the exact final SHA with `server_version` annotation | **Reported at hand-off** | Workflow `reliability-postgres-18` (`MAX_P005_EXPECT_PG_MAJOR=18`, `MAX_P005_REQUIRE_EXPECTED_PG=1`) on the final SHA; run id and annotated `server_version` are in the PR comment (an approved change to the plan's "in the traceability file"; see the closeout §4). Local runs are PostgreSQL 16. |
 | C-16 | Mutation challenge with computed statistic | **Met** | §6: M43–M67 **25/25 killed** (R1) and, after C-R2, M43–M95 **52/52 applicable killed** against a green 20-suite baseline; retired equivalents: M03 and M80 (replay active-child limit: unreachable once every correction supersedes a failed terminal step, so active children never exceed the plan's, which plan admission bounds by `maxChildren`; kept as defence in depth). |
 
 ## 4. R1-D test inventory
