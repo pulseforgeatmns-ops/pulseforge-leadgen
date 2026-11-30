@@ -132,3 +132,25 @@ Finding ids (F1…F6) are the reviewer's; they are distinct from PD-A/PD-R/PD-F 
 - M118 is killed by a *hang* in the pool-starvation test when mutated (leaked connection); F2-1 now bounds its own teardown so the kill is a fast assertion failure.
 - D9 and the D13 register remain neither addressed nor waived.
 - PostgreSQL 18 evidence for this head is the hosted workflow on the exact SHA (PR comment).
+
+## 8. Package D-B — verifier registry, predicate catalog, composite and adapters
+
+Base: main `04f2de30` (D-A merged at the independently approved head `80c498eb`). Lean methodology: representative behavior tests, no mutation campaign, no new crash matrix; the existing regression lane runs once in hosted CI.
+
+**Delivered** (`services/maxReliability/outcomeVerifiers/`): closed versioned `catalog.js` (production: `lead_list_ready` → discovery, `evidence_verified` → deliverable, `objective_state_committed` → internal mutation; test-only: provider acceptance/delivery, inbound response), frozen `registry.js` (no registration API; resolves only with `MAX_OBJECTIVE_VERIFIERS=true`, default off, and an allowlisted id), `composite.js` (`ovr:composite:v1`), adapters `discovery.js`, `deliverable.js`, `internalMutation.js` and test-only `provider.js` (provider acceptance + inbound effect), shared `evidence.js` (ISO-date and numeric normalization, synthetic markers, bounded refs) and the closed `reads.js`. The production authority ports delegate to the registry and stay default-deny.
+
+**Discovery qualifies, it does not count.** A claimed prospect counts only if the tenant's record, re-read now, is: not fixture/synthetic; created after the objective began and not a business the tenant already had (same canonical website/business-email domain or company, created earlier); qualified by the same gates as setter visibility (`isHardExcluded` + `passesSoftGate`, plus the tenant outreach-review hold); reachable (email or phone); and carrying an established business identity. Rows sharing an identity count once. A claimed id not in the tenant is `contradicted` (absent), an inflated claimed `count` is `contradicted`, zero qualified is `contradicted`, missing/oversized locator or synthetic evidence is `unverifiable`. The specialist's report is only a locator of claimed ids.
+
+**Store/reader delta (D-A code touched, deliberately small):** (1) a specialist step is verified against the predicates whose catalog entry names that step as `subjectStep`; the canonical verifier re-verifies all; an entry without `subjectStep` applies to every task (D-A behavior unchanged); a step with no applicable predicate is refused `objective_verdict_no_applicable_predicate`, consuming nothing. Needed because the Scout plan completes `observe` and `recommend` through verdicts before the verifier can run. (2) `source.reads` (static, module-load) are merged into the reader's closed catalog; the reader gained optional per-parameter bounded patterns. (3) the source context gains `effectiveFamily` (store-computed effective steps).
+
+**Tests:** `maxP005PackageDBVerifiersPostgres.test.js` (13: end-to-end Scout flow; qualified-vs-counted; known/pre-objective rows; synthetic; tenant isolation; insufficient evidence; deliverable contradiction; unauthorized/default-off; internal mutation; no-applicable-predicate; provider level model; inbound correlation; date/numeric normalization) and `maxP005PackageDBStructure.test.js` (4: read-only/inert modules, closed reads, frozen registry, default-deny).
+
+**Limits (not hidden):**
+- Freshness of discovery evidence is satisfied by re-observation (`observedAt` is the snapshot's database instant) plus net-new-since-objective-start; rows do not carry an age bound of their own.
+- Minimum qualified prospects is 1 (constant); the contract has no target-count field.
+- The Scout `result_ref` locator shape (`prospectIds`, `count`, `provenance`) and the `recommend` deliverable shape are defined here; no production Scout step executor exists yet to emit them.
+- Inbound adapter matches touchpoints `action_type LIKE 'inbound\_%'` with `external_ref` equal to the claim's correlation id or provider ref; that column convention is assumed, not confirmed against Riley/Brevo writers, and the adapter is test-only.
+- A same-company sibling hold is honored through `anchorOutreachReviewSql`; no other tenant-specific review logic is added.
+- Unresolved claims (`dispatch_attempted`, `outcome_unknown`) are escalated by the store before any verifier runs; the adapter's `unverifiable` mapping is defence in depth.
+
+**Carried to Package E (not implemented here):** a separate reader pool, bounded infrastructure-retry backoff, and reader-unavailability alerts. D9 and the D13 register remain neither addressed nor waived. No deployment, migration, activation, worker enablement, provider authorization or external dispatch is introduced; `MAX_OBJECTIVE_VERIFIERS` is off by default.

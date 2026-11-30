@@ -17,6 +17,7 @@ const DEFAULT_TIMEOUT_MS = 5_000;
 const HARD_MAX_TIMEOUT_MS = 15_000;
 const MAX_READS = 64;
 const MAX_ROWS = 200;
+const HARD_MAX_PARAM = 1024;
 /** F2: acquiring the reader connection is bounded and never waits on the pool longer than this (the family transaction already holds one). */
 const DEFAULT_ACQUIRE_MS = 1_000;
 const HARD_MAX_ACQUIRE_MS = 5_000;
@@ -104,7 +105,10 @@ async function openVerificationReader(pool, { tenantId, rootTaskId, timeoutMs, a
     const values = [];
     for (const p of def.params) {
       const v = params && params[p];
-      if (typeof v !== 'string' || !v || v.length > 128) throw fail('verification_read_invalid', `Parameter ${p} is required.`);
+      // D-B: a closed read may declare a bounded, pattern-checked parameter (e.g. a short id list); otherwise the default 128-char string.
+      const rule = def.rules && def.rules[p];
+      const max = rule ? Math.min(rule.max, HARD_MAX_PARAM) : 128;
+      if (typeof v !== 'string' || !v || v.length > max || (rule && !rule.pattern.test(v))) throw fail('verification_read_invalid', `Parameter ${p} is required.`);
       values.push(v);
     }
     if (def.params.includes('taskId') && !UUID.test(values[def.params.indexOf('taskId')])) throw fail('verification_read_invalid', 'taskId must be a task id.');
