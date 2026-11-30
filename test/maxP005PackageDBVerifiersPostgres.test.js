@@ -37,7 +37,7 @@ const prospect = async (client, f = {}) => (await fx.q(
   `INSERT INTO prospects (client_id, email, phone, website, source, icp_score, status, service_area_match, do_not_contact, company_id, created_at, is_synthetic)
    VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12) RETURNING id::text AS id`,
   [client, 'email' in f ? f.email : `x${Math.random().toString(36).slice(2)}@acme-${Math.random().toString(36).slice(2)}.test`, f.phone || null, f.website || null, f.source || 'places', f.icp ?? 82, f.status || 'cold',
-    'area' in f ? f.area : 'manchester', f.dnc || false, f.company ?? null, f.createdAt || new Date(Date.now() + 5000), f.synthetic === true]))[0].id;
+    'area' in f ? f.area : 'manchester', f.dnc || false, f.company ?? null, f.createdAt || new Date(), f.synthetic === true]))[0].id;
 const HOUR = F.HOUR;
 const contractFor = (predicates) => F.contract({ successPredicates: predicates });
 const state = (id) => fx.state(id);

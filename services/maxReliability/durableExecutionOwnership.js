@@ -1105,6 +1105,26 @@ function createDurableExecutionOwnership(pool, options = {}) {
     return r.rows.map(row);
   }
   async function listEvents(input = {}) { await assertSchema(pool); const tenantId = text(input.tenantId, 'tenantId'); const taskId = text(input.taskId, 'taskId'); const r = await pool.query('SELECT id,fence_epoch,event,from_state,to_state,detail,at FROM max_durable_execution_task_events WHERE tenant_id=$1 AND task_id=$2 ORDER BY id', [tenantId, taskId]); return r.rows; }
+  /**
+   * MAX-P0-005 Package E: the Max objective driver records every decision it takes as an append-only task event. Closed event names,
+   * objective-scoped tasks of this tenant only, bounded detail, one insert (no row lock, no state change); a repeated `dedupeKey` is a no-op.
+   */
+  const DRIVER_EVENTS = Object.freeze(['objective_driver_decision', 'objective_driver_alert', 'objective_driver_backoff']);
+  async function recordDriverEvent(input = {}) {
+    const tenantId = text(input.tenantId, 'tenantId'); const taskId = text(input.taskId, 'taskId'); const name = text(input.event, 'event');
+    if (!DRIVER_EVENTS.includes(name)) throw error('durable_task_invalid', 'Unknown driver event.');
+    const detail = json(input.detail, {}); const encoded = JSON.stringify(detail);
+    if (encoded.length > 2048) throw error('durable_task_invalid', 'Driver event detail is too large.');
+    const dedupeKey = input.dedupeKey == null ? null : text(input.dedupeKey, 'dedupeKey').slice(0, 160);
+    await assertSchema(pool);
+    const r = await pool.query(`INSERT INTO max_durable_execution_task_events(task_id,tenant_id,fence_epoch,event,detail)
+      SELECT t.id, t.tenant_id, t.fence_epoch, $3, $4::jsonb FROM max_durable_execution_tasks t
+       WHERE t.tenant_id=$1 AND t.id=$2 AND t.execution_scope->>'kind'='objective_orchestration'
+         AND ($5::text IS NULL OR NOT EXISTS (SELECT 1 FROM max_durable_execution_task_events e WHERE e.tenant_id=t.tenant_id AND e.task_id=t.id AND e.event=$3 AND e.detail->>'dedupeKey'=$5))
+      RETURNING id`, [tenantId, taskId, name, JSON.stringify({ ...detail, ...(dedupeKey ? { dedupeKey } : {}) }), dedupeKey]);
+    return { recorded: Boolean(r.rows[0]) };
+  }
+
   async function registerObjectiveWake(input = {}) {
     const tenantId = text(input.tenantId, 'tenantId'); const taskId = text(input.taskId, 'taskId'); const wakeIdentity = text(input.wakeIdentity, 'wakeIdentity');
     return tx(async db => {
@@ -1791,7 +1811,7 @@ function createDurableExecutionOwnership(pool, options = {}) {
           try {
             const ctx = Object.freeze({
               tenantId, objectiveId: expected.objectiveId, rootTaskId, taskId, requiredPredicates: Object.freeze([...required]),
-              contractFingerprint: cFp, effectiveFingerprint: eFp, effective: frozenCopy(inputs), effectiveFamily: frozenCopy(familyEff),
+              contractFingerprint: cFp, effectiveFingerprint: eFp, evidenceFreshnessMs: contract.evidenceFreshnessMs, effective: frozenCopy(inputs), effectiveFamily: frozenCopy(familyEff),
               task: frozenCopy({ id: String(task.id), stepId: task.execution_scope.stepId, role: task.execution_scope.role, resultRef: task.result_ref, evidenceRefs: task.evidence_refs }),
               read: opened.reader.read, deadlineMs: opened.deadlineMs,
             });
@@ -2023,7 +2043,7 @@ function createDurableExecutionOwnership(pool, options = {}) {
   }
 
   /** Frozen public surface. `acceptOn` stays internal: it bypasses the public transaction boundary and must not be reachable by callers. */
-  return { accept, claim, claimTask, fail, planRecovery, requireOwner, start, heartbeat, checkpoint, reportCompletion, verify, recoverExpired, revalidateDependencies, cancel, cancelIfQueued, get, getByLogicalKey, latestAttempt, list, listEvents, registerObjectiveWake, getObjectivePlan, recordObjectiveIntervention, admitObjectivePlan, progressObjective, applyVerdict, refreshVerifierReport, requestCorrection, getObjectiveProgress };
+  return { accept, claim, claimTask, fail, planRecovery, requireOwner, start, heartbeat, checkpoint, reportCompletion, verify, recoverExpired, revalidateDependencies, cancel, cancelIfQueued, get, getByLogicalKey, latestAttempt, list, listEvents, registerObjectiveWake, recordDriverEvent, getObjectivePlan, recordObjectiveIntervention, admitObjectivePlan, progressObjective, applyVerdict, refreshVerifierReport, requestCorrection, getObjectiveProgress };
 }
 module.exports = {
   STATES, REQUIRED_TABLES, UNRESOLVED_ACTION_STATES, DISPATCHED_ACTION_STATES,

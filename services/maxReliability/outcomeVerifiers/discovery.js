@@ -76,8 +76,16 @@ async function evaluate(shared, stepTask) {
     if (!(r.email || r.phone)) continue; // unreachable
     if (!r.ident) continue; // no established business identity: cannot be shown unique
     if (seen.has(r.ident)) continue; // duplicate of another claimed business
-    seen.add(r.ident); qualified.push({ id: r.id, ident: r.ident });
+    seen.add(r.ident); qualified.push({ id: r.id, ident: r.ident, createdMs: created });
   }
+  // Freshness (Package E): the newest qualified record's own timestamp must be within `evidenceFreshnessMs` of the DATABASE clock.
+  // Missing/unparseable timestamps, a missing contract bound, or future-dated evidence fail closed; stale-but-readable is pending (refreshable).
+  const nowMs = E.toMs(real[0] && real[0].db_now); const bound = ctx.evidenceFreshnessMs;
+  if (!Number.isSafeInteger(bound) || bound < 0 || nowMs === null) return fail(E.unverifiable(KIND, 'freshness_unavailable'));
+  const newest = Math.max(...qualified.map((q) => q.createdMs));
+  if (qualified.length && (!Number.isFinite(newest))) return fail(E.unverifiable(KIND, 'freshness_unavailable'));
+  if (qualified.length && newest > nowMs) return fail(E.unverifiable(KIND, 'evidence_future_dated'));
+  if (qualified.length && nowMs - newest > bound) return fail(E.pending(KIND, 'evidence_stale'));
   const claimed = reported.resultRef && E.toNum(reported.resultRef.count);
   if (!qualified.length) return fail(E.contradicted(KIND, 'no_qualified_unique_prospects', real.slice(0, 3).map((r) => E.ref('prospect', r.id))));
   if (claimed !== null && claimed !== undefined && claimed > qualified.length) return { observation: E.contradicted(KIND, 'claimed_count_unsupported', qualified.slice(0, 5).map((q) => E.ref('prospect', q.id))), qualified };
