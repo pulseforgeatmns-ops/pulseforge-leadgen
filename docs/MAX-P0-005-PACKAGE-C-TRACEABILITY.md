@@ -78,7 +78,7 @@ Legend: **Met** = demonstrated by committed tests on the final tree; **Met (revi
 | C-13 | Ownership preserved: no second queue/worker/timer | **Met** | `maxP005PackageCStructure` C-S3, C-S6; the R1 workers are test-only processes; no production worker/timer added. |
 | C-14 | Preservation: D9 byte-identical, D13, default-deny, no startup migration, flags default off | **Met** | C-S1 (empty registry), C-S3 (D9 contract file untouched), C-S7; operator-only migrations C1/C2, no migration added in R1; R1 adds no schema. |
 | C-15 | Hosted PostgreSQL 18 on the exact final SHA with `server_version` annotation | **Reported at hand-off** | Workflow `reliability-postgres-18` (`MAX_P005_EXPECT_PG_MAJOR=18`, `MAX_P005_REQUIRE_EXPECTED_PG=1`) on the final SHA; run id and annotated `server_version` are in the PR comment / hand-off (not in this file, §top). Local runs are PostgreSQL 16. |
-| C-16 | Mutation challenge with computed statistic | **Met** | §6: M43–M67 **25/25 killed** against a green 18-suite baseline; M03 remains the only retired equivalent. |
+| C-16 | Mutation challenge with computed statistic | **Met** | §6: M43–M67 **25/25 killed** (R1) and, after C-R2, M43–M95 **52/52 applicable killed** against a green 20-suite baseline; retired equivalents: M03 and M80 (replay active-child limit: unreachable once every correction supersedes a failed terminal step, so active children never exceed the plan's, which plan admission bounds by `maxChildren`; kept as defence in depth). |
 
 ## 4. R1-D test inventory
 
@@ -106,6 +106,7 @@ Harness `test/helpers/maxP005MutationChallenge.cjs`: baseline of 18 suites must 
 | M43–M52 (Package C guards) re-run against the green R1 baseline | **10/10 killed** |
 | M53–M67 (R1: attempt cap, attemptKey, replay validation ×6, replan limit, task limit, fail-closed maxReplans, durable replan count, legacy statement log, atomicity, interrupted exhaustion) | **15/15 killed** |
 | **Total M43–M67** | **25/25 killed**; infrastructure failures: none; invalid anchors: none |
+| **C-R2 M68–M95** | 27 applicable (M80 retired as equivalent), **27/27 killed**; M64 re-anchored to `correctionLimits`. Whole sweep M43–M95: **52/52 applicable killed**, run on a scratch copy of the tree as a non-root user. |
 
 First-run survivors, both investigated and fixed by strengthening tests (not by relaxing mutants): **M55** (replay task-state check) — redundant behind the evidence check, so A-7b forges events whose evidence and fingerprint *match* the task; **M64** (replan count inside `requestCorrection`) — shadowed by the settle-time decision, so B-6 removes that shadow under replica role and requires the store's own bound to answer. **M62** is killed only at the pure level (defence in depth, see §2). Equivalent mutants retired: M03 only (unchanged).
 
