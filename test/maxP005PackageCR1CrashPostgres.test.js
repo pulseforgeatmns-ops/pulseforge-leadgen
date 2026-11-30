@@ -49,6 +49,10 @@ const SCENARIOS = {
   'verdict-deadline': { contract: CONTRACT(), prepare: async (o) => { await fx.report(o.tenantId, o.observe); await fx.withReplica((c) => c.query("UPDATE max_durable_execution_tasks SET deadline_at=clock_timestamp()-interval '1 second' WHERE id=$1", [o.observe])); }, op: 'verdict', args: (o) => ({ taskId: o.observe, sourceId: 'src', attemptKey: 'dk' }) },
   'verdict-verifier': { contract: CONTRACT(), prepare: async (o) => { await verifierReady(o); }, op: 'verdict', args: (o) => ({ taskId: o.verify, sourceId: 'src', attemptKey: 'vk' }) },
   'verdict-pending': { contract: CONTRACT(), prepare: async (o) => { await fx.report(o.tenantId, o.observe); }, op: 'verdict', args: (o) => ({ taskId: o.observe, sourceId: 'pend', attemptKey: 'pk' }) },
+  // D-A remediation (F1/F5/F6): a throwing source is a durable attempt; a deadline crossed WHILE the source runs; recoverExpired at the deadline.
+  'verdict-fault': { contract: CONTRACT(), prepare: async (o) => { await fx.report(o.tenantId, o.observe); }, op: 'verdict', args: (o) => ({ taskId: o.observe, sourceId: 'boom', attemptKey: 'fk' }) },
+  'verdict-post-source-deadline': { contract: CONTRACT(), prepare: async (o) => { await fx.report(o.tenantId, o.observe); await fx.withReplica((c) => c.query("UPDATE max_durable_execution_tasks SET deadline_at=clock_timestamp()+interval '2500 milliseconds' WHERE id=$1", [o.observe])); }, op: 'verdict', args: (o) => ({ taskId: o.observe, sourceId: 'crossing', attemptKey: 'xk' }) },
+  'recover-deadline': { contract: CONTRACT(), prepare: async (o) => { await fx.report(o.tenantId, o.observe); await fx.withReplica((c) => c.query("UPDATE max_durable_execution_tasks SET deadline_at=clock_timestamp()-interval '1 second' WHERE id=$1", [o.observe])); }, op: 'recover', args: () => ({}) },
   'refresh': { contract: CONTRACT({ plan: { maxReplans: 1 } }), prepare: async (o) => { await staleVerifier(o); }, op: 'refresh', args: (o) => ({ taskId: o.verify, attemptKey: 'rk1' }) },
   'correction': { contract: CONTRACT(), prepare: async (o) => { await failObserve(o); }, op: 'correct', args: (o) => ({ taskId: o.observe }) },
   'cancel-root': { contract: CONTRACT(), prepare: async (o) => { await fx.report(o.tenantId, o.observe); }, op: 'cancel', args: () => ({}) },
@@ -65,6 +69,7 @@ const parentRun = async (op, args) => {
   try {
     if (op === 'verdict') return await fx.tasks.applyVerdict({ tenantId: args.tenantId, rootTaskId: args.rootId, taskId: args.taskId, sourceId: args.sourceId, attemptKey: args.attemptKey || require('node:crypto').randomUUID() });
     if (op === 'refresh') return await fx.tasks.refreshVerifierReport({ tenantId: args.tenantId, rootTaskId: args.rootId, taskId: args.taskId, refreshKey: args.attemptKey });
+    if (op === 'recover') return await fx.tasks.recoverExpired({ tenantId: args.tenantId });
     if (op === 'correct') return await fx.tasks.requestCorrection({ tenantId: args.tenantId, rootTaskId: args.rootId, taskId: args.taskId });
     return await fx.tasks.cancel({ tenantId: args.tenantId, taskId: args.rootId, reason: 'r1-c-cancel' });
   } catch (e) { return { error: e.code }; }

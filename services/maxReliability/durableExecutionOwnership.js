@@ -368,6 +368,10 @@ async function inspectObjectiveVerificationInvariant(db) {
   else if (trg.rows[0].tgenabled !== 'O') problems.push('trigger_disabled:max_p005_objective_verification_guard');
   else if (trg.rows[0].proname !== 'max_p005_objective_verification_guard' || (Number(trg.rows[0].tgtype) & 2) !== 2 || (Number(trg.rows[0].tgtype) & 16) !== 16) problems.push('trigger_invalid:max_p005_objective_verification_guard');
   else if (!String(trg.rows[0].prosrc).includes(`guard-version: ${VERIFICATION_INVARIANT_VERSION}`)) problems.push('trigger_stale:max_p005_objective_verification_guard');
+  // C2 r3 readiness: Package D relies on the r3 child guard (active-child limit, corrections-only after admission).
+  const cg = await db.query("SELECT prosrc FROM pg_proc WHERE proname='max_p005_objective_child_guard'");
+  if (cg.rows.length !== 1) problems.push('child_guard_missing:max_p005_objective_child_guard');
+  else if (!String(cg.rows[0].prosrc).includes('guard-version: r3')) problems.push('child_guard_not_r3:max_p005_objective_child_guard');
   return { ok: problems.length === 0, problems };
 }
 async function assertObjectiveVerificationInvariant(db) {
@@ -1590,7 +1594,7 @@ function createDurableExecutionOwnership(pool, options = {}) {
   const verificationGateMs = async (db, dbNowMs) => (typeof options.verificationClock === 'function' ? Number(options.verificationClock()) : dbNowMs);
   const ATTEMPT_EVENTS = ['objective_verification_error', 'objective_verification_pending', 'objective_verifier_refresh'];
   const loadAttempts = async (db, tenantId, taskId) => (await db.query(
-    'SELECT id, event, detail FROM max_durable_execution_task_events WHERE tenant_id=$1 AND task_id=$2 AND event = ANY($3::text[]) ORDER BY id', [tenantId, taskId, ATTEMPT_EVENTS])).rows;
+    'SELECT id, event, from_state, to_state, detail FROM max_durable_execution_task_events WHERE tenant_id=$1 AND task_id=$2 AND event = ANY($3::text[]) ORDER BY id', [tenantId, taskId, ATTEMPT_EVENTS])).rows;
   /** The task's own deadline and the contract's verification deadline, as epoch ms (earliest wins). */
   const verificationDeadlineMs = (task, contract) => {
     const c = [Date.parse(contract.verification.deadlineAt)];
@@ -1616,6 +1620,56 @@ function createDurableExecutionOwnership(pool, options = {}) {
     return settle(db, fam, { mode: 'full', origin: String(task.id) });
   }
 
+  const compactDetail = (detail) => V.boundDetail(detail);
+  const inconsistentReplay = (why) => error('objective_verdict_inconsistent', `The recorded verification event does not match the persisted task (${why}).`, { reason: why });
+  /**
+   * D-11/N-2/F3: a decision already taken for this task is replayed, never re-decided.
+   *   deadline: task-wide and path-independent (this module's decision event OR recoverExpired's), so any later call replays it;
+   *   exhaustion / no-window: key-specific (only the call that took the decision replays it; any other call is a state conflict).
+   * A decision event that disagrees with the persisted task is `objective_verdict_inconsistent`, never an apparently valid replay.
+   */
+  async function decisionReplay(db, fam, task, attemptKey) {
+    const tenantId = fam.tenantId;
+    const evs = (await db.query("SELECT event, from_state, to_state, detail FROM max_durable_execution_task_events WHERE tenant_id=$1 AND task_id=$2 AND event = ANY($3::text[]) ORDER BY id",
+      [tenantId, task.id, ['objective_verification_deadline_exceeded', 'deadline_expired', 'objective_verification_exhausted', 'objective_verification_no_window']])).rows;
+    const own = evs.filter((e) => e.event === 'objective_verification_deadline_exceeded');
+    const recovered = evs.filter((e) => e.event === 'deadline_expired' && e.from_state === STATES.AWAITING_VERIFICATION);
+    const deadlineState = task.state === STATES.ESCALATED && task.escalation_reason === 'verification_deadline_exceeded';
+    if (own.length && !(deadlineState && own.every((e) => e.from_state === STATES.AWAITING_VERIFICATION && e.to_state === STATES.ESCALATED))) throw inconsistentReplay('decision_state_mismatch');
+    if (deadlineState) {
+      if (!own.length && !recovered.some((e) => e.to_state === STATES.ESCALATED)) throw inconsistentReplay('decision_event_missing');
+      return { applied: false, replay: true, deadlineExceeded: true, outcome: 'deadline_exceeded', taskState: task.state, rootState: fam.root.state };
+    }
+    for (const [evName, reason, shape] of [['objective_verification_exhausted', 'verification_attempts_exhausted', { exhausted: true, outcome: 'error' }], ['objective_verification_no_window', 'verification_no_reobservation_window', { noWindow: true, outcome: 'error' }]]) {
+      for (const ev of evs.filter((e) => e.event === evName)) {
+        if (!ev.detail || ev.detail.attemptKey !== attemptKey) continue;
+        if (ev.to_state !== STATES.ESCALATED || ev.from_state !== STATES.AWAITING_VERIFICATION || task.state !== STATES.ESCALATED || task.escalation_reason !== reason) throw inconsistentReplay('decision_state_mismatch');
+        return { applied: false, replay: true, ...shape, taskState: task.state, rootState: fam.root.state };
+      }
+    }
+    return null;
+  }
+  /** F4: a same-key replay of an attempt event is validated against the persisted task, contract and sequence; a forged event is refused. */
+  function validateAttemptReplay(rows, row, { sourceId, rootTaskId, maxAttempts, task, cFp, refresh }) {
+    const d = row.detail || {};
+    const isRefresh = row.event === 'objective_verifier_refresh';
+    if (isRefresh !== !!refresh) throw error('objective_attempt_key_conflict', 'That attempt key was used by a different kind of verification call.');
+    if (!refresh && d.sourceId !== sourceId) throw error('objective_verdict_conflict', 'That attempt key was used with a different source.');
+    if (row.from_state !== STATES.AWAITING_VERIFICATION || row.to_state !== STATES.AWAITING_VERIFICATION) throw inconsistentReplay('transition_mismatch');
+    if (d.rootTaskId !== rootTaskId) throw inconsistentReplay('root_mismatch');
+    if (Number(d.attempt) !== rows.indexOf(row) + 1) throw inconsistentReplay('attempt_sequence_mismatch');
+    if (Number(d.maxAttempts) !== maxAttempts) throw inconsistentReplay('max_attempts_mismatch');
+    if (d.nextCheckAt != null && Number.isNaN(Date.parse(d.nextCheckAt))) throw inconsistentReplay('next_check_invalid');
+    if (isRefresh) {
+      if (!Array.isArray(d.predecessors) || typeof d.effectiveFingerprint !== 'string' || d.sourceId != null) throw inconsistentReplay('refresh_shape_invalid');
+    } else {
+      if (row.event === 'objective_verification_pending' ? d.outcome !== 'pending' : d.outcome !== 'error') throw inconsistentReplay('outcome_mismatch');
+      if (d.resultFingerprint !== PV.resultFingerprint(task.result_ref, task.evidence_refs)) throw inconsistentReplay('result_mismatch');
+      if (d.contractFingerprint !== cFp) throw inconsistentReplay('contract_mismatch');
+      if (typeof d.effectiveFingerprint !== 'string') throw inconsistentReplay('effective_missing');
+    }
+  }
+
   /**
    * Apply an independent verification outcome. The caller names a SOURCE id and a stable attemptKey only.
    *   - the store resolves the trusted source, checks it is authorized for every required predicate's kind and for the predicate itself
@@ -1632,7 +1686,8 @@ function createDurableExecutionOwnership(pool, options = {}) {
     if (input.attemptKey == null) throw error('objective_attempt_key_required', 'A stable attemptKey is required for every verification call.');
     const attemptKey = text(input.attemptKey, 'attemptKey');
     if (attemptKey.length > 128) throw error('objective_verdict_invalid', 'attemptKey is too long.');
-    const { openVerificationReader, runWithDeadline } = require('./objectiveVerificationReader');
+    const { openVerificationReader, runWithDeadline, frozenCopy } = require('./objectiveVerificationReader');
+    const readerPool = options.verificationReaderPool || pool;
     try {
       return await familyTx(async (db) => {
         const { fam, contract } = await admittedFamily(db, tenantId, rootTaskId);
@@ -1666,20 +1721,16 @@ function createDurableExecutionOwnership(pool, options = {}) {
           trustedSource();
           return { applied: true, replay: true, outcome: d.outcome, taskState: task.state };
         }
-        // N-2: a replay of an already-decided deadline or exhaustion decision is consistent, never `state conflict`.
-        for (const [evName, reason, shape] of [['objective_verification_deadline_exceeded', 'verification_deadline_exceeded', { deadlineExceeded: true, outcome: 'deadline_exceeded' }], ['objective_verification_exhausted', 'verification_attempts_exhausted', { exhausted: true, outcome: 'error' }]]) {
-          const ev = (await db.query('SELECT from_state, to_state, detail FROM max_durable_execution_task_events WHERE tenant_id=$1 AND task_id=$2 AND event=$3', [tenantId, taskId, evName])).rows[0];
-          if (!ev || !ev.detail || ev.detail.attemptKey !== attemptKey) continue; // only the SAME call replays; a new call on a decided task is a state conflict
-          if (ev.to_state !== STATES.ESCALATED || ev.from_state !== STATES.AWAITING_VERIFICATION || task.state !== STATES.ESCALATED || task.escalation_reason !== reason) {
-            throw error('objective_verdict_inconsistent', 'The recorded verification decision does not match the persisted task.', { reason: 'decision_state_mismatch' });
-          }
-          return { applied: false, replay: true, ...shape, taskState: task.state, rootState: fam.root.state };
-        }
+        // N-2/F3: replay of a decision already taken (deadline from any path; exhaustion / no-window for the same call).
+        const decided = await decisionReplay(db, fam, task, attemptKey);
+        if (decided) return decided;
+        const cFp = V.contractFingerprint(contract);
         const attemptRows = await loadAttempts(db, tenantId, taskId);
         const sameKey = attemptRows.find((r) => r.detail && r.detail.attemptKey === attemptKey);
         if (sameKey) { // the same attempt identity never consumes a second attempt and never re-runs a source
+          validateAttemptReplay(attemptRows, sameKey, { sourceId, rootTaskId, maxAttempts, task, cFp, refresh: false });
           const d = sameKey.detail;
-          return { applied: false, replay: true, outcome: d.outcome || 'error', taskState: task.state, attempts: attemptRows.length, maxAttempts, nextCheckAt: d.nextCheckAt || null };
+          return { applied: false, replay: true, outcome: d.outcome || 'error', reasonCode: d.reasonCode || null, taskState: task.state, attempts: attemptRows.length, maxAttempts, nextCheckAt: d.nextCheckAt || null };
         }
         if (task.state !== STATES.AWAITING_VERIFICATION) throw error('durable_task_state_conflict', 'Task is not awaiting verification.');
         if (TERMINAL.includes(fam.root.state)) throw error('durable_task_state_conflict', 'The objective is terminal.');
@@ -1708,64 +1759,69 @@ function createDurableExecutionOwnership(pool, options = {}) {
         if (auth.ok && Array.isArray(source.authority.roles) && !source.authority.roles.includes(task.execution_scope.role)) throw error('objective_verdict_source_unauthorized', 'The source is not authorized for this task\'s role.');
 
         const resultFingerprint = PV.resultFingerprint(task.result_ref, task.evidence_refs);
-        const cFp = V.contractFingerprint(contract);
         const inputs = await effectiveInputs(db, fam, task);
         const eFp = V.effectiveFingerprint(inputs);
         const expected = { tenantId, objectiveId: String(fam.root.objective_id), rootTaskId, taskId, sourceId, resultFingerprint, contractFingerprint: cFp, effectiveFingerprint: eFp };
-        let agg;
+        let agg; let fault = null;
+        // F1: an observed source fault (throw, timeout, malformed output, binding mismatch, stale inputs) is a durable `error` attempt, never a rolled-back
+        // non-event: it consumes an attempt, schedules a bounded retry, and exhausts the budget like any other non-final observation.
+        const faultAgg = (code) => ({ outcome: 'error', predicates: required.map((p) => ({ predicateId: p, kind: null, outcome: 'error', level: null, requiredLevel: null, reasonCode: code, evidenceRefs: [], nextCheckAt: null })), evidenceRefs: [], hintNextCheckAt: null });
         if (!auth.ok) { // predicate_not_in_catalog: nothing can verify it; derived by the store, the source never runs
           agg = { outcome: 'unverifiable', predicates: required.map((p) => ({ predicateId: p, kind: null, outcome: 'unverifiable', level: null, requiredLevel: null, reasonCode: 'predicate_not_in_catalog', evidenceRefs: [], nextCheckAt: null })), evidenceRefs: [], hintNextCheckAt: null };
         } else {
           let out; let opened = null; let timedOut = false;
           try {
-            opened = await openVerificationReader(pool, { tenantId, rootTaskId, timeoutMs: options.verificationTimeoutMs });
+            opened = await openVerificationReader(readerPool, { tenantId, rootTaskId, timeoutMs: options.verificationTimeoutMs, acquireMs: options.verificationAcquireMs });
+          } catch (cause) { // infrastructure, not a source observation: nothing ran, nothing is consumed, the caller may retry
+            throw error('objective_verification_reader_unavailable', 'A read-only verification connection was not available; nothing was changed.', { cause, retryable: true });
+          }
+          try {
             const ctx = Object.freeze({
               tenantId, objectiveId: expected.objectiveId, rootTaskId, taskId, requiredPredicates: Object.freeze([...required]),
-              contractFingerprint: cFp, effectiveFingerprint: eFp, effective: Object.freeze(inputs.map((i) => Object.freeze({ ...i }))),
-              task: Object.freeze({ id: String(task.id), stepId: task.execution_scope.stepId, role: task.execution_scope.role, resultRef: task.result_ref, evidenceRefs: task.evidence_refs }),
+              contractFingerprint: cFp, effectiveFingerprint: eFp, effective: frozenCopy(inputs),
+              task: frozenCopy({ id: String(task.id), stepId: task.execution_scope.stepId, role: task.execution_scope.role, resultRef: task.result_ref, evidenceRefs: task.evidence_refs }),
               read: opened.reader.read, deadlineMs: opened.deadlineMs,
             });
             out = await runWithDeadline(() => source.verify(ctx), opened.deadlineMs, () => { timedOut = true; });
-          } catch (cause) {
-            if (opened) await opened.close();
-            const code = cause && cause.code === 'verification_source_timeout' ? 'objective_verdict_source_timeout' : 'objective_verdict_source_failed';
-            throw error(code, 'The verdict source failed or timed out; nothing was changed.', { cause, retryable: true });
+          } catch (cause) { fault = cause && cause.code === 'verification_source_timeout' ? 'source_timeout' : 'source_failed'; }
+          await opened.close();
+          if (timedOut && !fault) fault = 'source_timeout';
+          if (!fault) {
+            try {
+              V.validateSourceOutput(out);
+              PV.assertBinding({ outcome: 'error', binding: out.binding, evidenceRefs: [], observedAt: out.observedAt }, expected);
+              agg = V.aggregate(required, out.predicateResults, requirementOf);
+            } catch (cause) { fault = /binding/i.test(String(cause && cause.code)) ? 'binding_invalid' : 'source_output_invalid'; }
           }
-          if (opened) await opened.close();
-          if (timedOut) throw error('objective_verdict_source_timeout', 'The verdict source timed out; nothing was changed.', { retryable: true });
-          try {
-            V.validateSourceOutput(out);
-            PV.assertBinding({ outcome: 'error', binding: out.binding, evidenceRefs: [], observedAt: out.observedAt }, expected);
-            agg = V.aggregate(required, out.predicateResults, requirementOf);
-          } catch (cause) { throw error(cause.code || 'objective_verdict_invalid', cause.message, { cause }); }
+          if (fault) agg = faultAgg(fault);
         }
         // Final transactional revalidation: the family and inputs the source observed are still the effective ones.
         const inputsAfter = await effectiveInputs(db, fam, task);
-        if (V.effectiveFingerprint(inputsAfter) !== eFp) throw error('objective_verdict_stale_inputs', 'The effective predecessors changed while the source ran; nothing was changed.', { retryable: true });
+        if (V.effectiveFingerprint(inputsAfter) !== eFp) { fault = 'stale_inputs'; agg = faultAgg(fault); }
         // D-2: the deadline outranks every outcome that arrives late, including a verified one.
         const lateAfter = await escalateIfLate(db, fam, task, { sourceId, rootTaskId, phase: 'after_source', attemptKey });
         if (lateAfter) return lateAfter;
 
         const summary = V.summarize(agg.predicates);
-        const base = { sourceId, rootTaskId, attemptKey, outcome: agg.outcome, resultFingerprint, contractFingerprint: cFp, effectiveFingerprint: eFp, predicates: summary };
+        const base = { sourceId, rootTaskId, attemptKey, outcome: agg.outcome, reasonCode: fault, resultFingerprint, contractFingerprint: cFp, effectiveFingerprint: eFp, predicates: summary };
         if (agg.outcome === 'error' || agg.outcome === 'pending') {
           const attempt = attemptRows.length + 1;
           const evName = agg.outcome === 'pending' ? 'objective_verification_pending' : 'objective_verification_error';
           const hint = agg.hintNextCheckAt ? Date.parse(agg.hintNextCheckAt) : null;
           const sched = V.scheduleNext({ nowMs, attempt, policy: contract.verification, hintMs: hint, deadlineMs: verificationDeadlineMs(task, contract), key: `${taskId}:${attemptKey}` });
           if (attempt >= maxAttempts) {
-            await event(db, task, evName, task.state, task.state, { ...base, attempt, maxAttempts, nextCheckAt: null });
+            await event(db, task, evName, task.state, task.state, compactDetail({ ...base, attempt, maxAttempts, nextCheckAt: null }));
             const x = await escalateTask(db, fam, task, { reason: 'verification_attempts_exhausted', eventName: 'objective_verification_exhausted', detail: { sourceId, rootTaskId, attempts: attempt, maxAttempts, attemptKey } });
-            return { applied: false, outcome: agg.outcome, exhausted: true, attempts: attempt, maxAttempts, taskState: task.state, rootState: fam.root.state, actions: x.actions };
+            return { applied: false, outcome: agg.outcome, reasonCode: fault, exhausted: true, attempts: attempt, maxAttempts, taskState: task.state, rootState: fam.root.state, actions: x.actions };
           }
           if (!sched.window) { // D-6: pending/error is meaningful only where a re-observation can still happen before the deadline
-            await event(db, task, evName, task.state, task.state, { ...base, attempt, maxAttempts, nextCheckAt: null });
+            await event(db, task, evName, task.state, task.state, compactDetail({ ...base, attempt, maxAttempts, nextCheckAt: null }));
             const x = await escalateTask(db, fam, task, { reason: 'verification_no_reobservation_window', eventName: 'objective_verification_no_window', detail: { sourceId, rootTaskId, attempts: attempt, maxAttempts, attemptKey } });
-            return { applied: false, outcome: agg.outcome, noWindow: true, attempts: attempt, maxAttempts, taskState: task.state, rootState: fam.root.state, actions: x.actions };
+            return { applied: false, outcome: agg.outcome, reasonCode: fault, noWindow: true, attempts: attempt, maxAttempts, taskState: task.state, rootState: fam.root.state, actions: x.actions };
           }
           const nextCheckAt = new Date(sched.nextCheckMs).toISOString();
-          await event(db, task, evName, task.state, task.state, { ...base, attempt, maxAttempts, nextCheckAt });
-          return { applied: false, outcome: agg.outcome, taskState: task.state, attempts: attempt, maxAttempts, nextCheckAt };
+          await event(db, task, evName, task.state, task.state, compactDetail({ ...base, attempt, maxAttempts, nextCheckAt }));
+          return { applied: false, outcome: agg.outcome, reasonCode: fault, retryable: !!fault, taskState: task.state, attempts: attempt, maxAttempts, nextCheckAt };
         }
         const t = PV.transitionFor(agg.outcome);
         let updated;
@@ -1784,7 +1840,7 @@ function createDurableExecutionOwnership(pool, options = {}) {
           if (late) return late;
           throw error('objective_family_inconsistent', 'The task changed state underneath its verdict.');
         }
-        await event(db, updated, 'objective_verdict_applied', STATES.AWAITING_VERIFICATION, updated.state, { ...base, evidenceRefs: agg.evidenceRefs, observedAt: new Date(await verificationNowMs(db)).toISOString(), transition: t.event });
+        await event(db, updated, 'objective_verdict_applied', STATES.AWAITING_VERIFICATION, updated.state, compactDetail({ ...base, evidenceRefs: agg.evidenceRefs, observedAt: new Date(await verificationNowMs(db)).toISOString(), transition: t.event }));
         Object.assign(task, updated);
         const settled = await settle(db, fam, { mode: 'full', origin: taskId });
         return { applied: true, replay: false, outcome: agg.outcome, taskState: updated.state, rootState: fam.root.state, actions: settled.actions };
@@ -1812,16 +1868,22 @@ function createDurableExecutionOwnership(pool, options = {}) {
         const family = await loadFamily(db, fam);
         const node = family.byId.get(String(task.id));
         if (!node || !PR.isCanonicalVerifier(family, node)) throw error('objective_refresh_not_verifier', 'Only the canonical verifier can be refreshed.');
+        const maxAttempts = Number(contract.verification.maxAttempts);
+        // F3: a decision this very call (or the deadline, from any path) already took is replayed, never answered with a state conflict.
+        const decided = await decisionReplay(db, fam, task, refreshKey);
+        if (decided) return { refreshed: false, ...decided };
         const attemptRows = await loadAttempts(db, tenantId, taskId);
         const same = attemptRows.find((r) => r.detail && r.detail.attemptKey === refreshKey);
-        if (same) return { refreshed: false, replay: true, attempts: attemptRows.length };
+        if (same) { // F4: validated against the persisted task and sequence; a forged event is refused
+          validateAttemptReplay(attemptRows, same, { sourceId: null, rootTaskId, maxAttempts, task, cFp: null, refresh: true });
+          return { refreshed: false, replay: true, attempts: attemptRows.length, nextCheckAt: same.detail.nextCheckAt || null };
+        }
         if (task.state !== STATES.AWAITING_VERIFICATION) throw error('durable_task_state_conflict', 'Task is not awaiting verification.');
         if (TERMINAL.includes(fam.root.state)) throw error('durable_task_state_conflict', 'The objective is terminal.');
-        const late = await escalateIfLate(db, fam, task, { sourceId: null, rootTaskId, phase: 'refresh' });
-        if (late) return late;
-        const maxAttempts = Number(contract.verification.maxAttempts);
+        const late = await escalateIfLate(db, fam, task, { sourceId: null, rootTaskId, phase: 'refresh', attemptKey: refreshKey });
+        if (late) return { refreshed: false, ...late };
         if (attemptRows.length >= maxAttempts) {
-          const x = await escalateTask(db, fam, task, { reason: 'verification_attempts_exhausted', eventName: 'objective_verification_exhausted', detail: { sourceId: null, rootTaskId, attempts: attemptRows.length, maxAttempts } });
+          const x = await escalateTask(db, fam, task, { reason: 'verification_attempts_exhausted', eventName: 'objective_verification_exhausted', detail: { sourceId: null, rootTaskId, attempts: attemptRows.length, maxAttempts, attemptKey: refreshKey } });
           return { refreshed: false, exhausted: true, taskState: task.state, rootState: fam.root.state, actions: x.actions };
         }
         const ord = await verifierOrdering(db, fam, task);
@@ -1835,11 +1897,11 @@ function createDurableExecutionOwnership(pool, options = {}) {
         const attempt = attemptRows.length + 1;
         const sched = V.scheduleNext({ nowMs, attempt, policy: contract.verification, deadlineMs: verificationDeadlineMs(task, contract), key: `${taskId}:${refreshKey}` });
         if (!sched.window) {
-          const x = await escalateTask(db, fam, task, { reason: 'verification_no_reobservation_window', eventName: 'objective_verification_no_window', detail: { sourceId: null, rootTaskId, attempts: attempt, maxAttempts } });
+          const x = await escalateTask(db, fam, task, { reason: 'verification_no_reobservation_window', eventName: 'objective_verification_no_window', detail: { sourceId: null, rootTaskId, attempts: attempt, maxAttempts, attemptKey: refreshKey } });
           return { refreshed: false, noWindow: true, taskState: task.state, rootState: fam.root.state, actions: x.actions };
         }
         const nextCheckAt = new Date(sched.nextCheckMs).toISOString();
-        await event(db, task, 'objective_verifier_refresh', task.state, task.state, { attemptKey: refreshKey, attempt, maxAttempts, nextCheckAt, rootTaskId, verifierReportEventId, effectiveFingerprint: V.effectiveFingerprint(inputs), predecessors });
+        await event(db, task, 'objective_verifier_refresh', task.state, task.state, compactDetail({ attemptKey: refreshKey, attempt, maxAttempts, nextCheckAt, rootTaskId, verifierReportEventId, effectiveFingerprint: V.effectiveFingerprint(inputs), predecessors }));
         return { refreshed: true, attempts: attempt, maxAttempts, nextCheckAt, predecessors };
       });
     } catch (err) { throw classifyFailure(err); }

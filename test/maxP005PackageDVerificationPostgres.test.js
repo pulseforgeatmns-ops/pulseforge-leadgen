@@ -27,6 +27,9 @@ const ev = (taskId, name) => fx.n('SELECT count(*)::int AS n FROM max_durable_ex
 const setDeadline = (taskId, sql) => fx.withReplica((c) => c.query(`UPDATE max_durable_execution_tasks SET deadline_at=${sql} WHERE id=$1`, [taskId]));
 const idleInTx = () => fx.n("SELECT count(*)::int AS n FROM pg_stat_activity WHERE datname=current_database() AND state LIKE 'idle in transaction%' AND pid <> pg_backend_pid()");
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+/** Move ONLY the due gate forward (the schedule itself always uses the database clock). */
+const dueLater = () => { clockMs = Date.now() + 3_600_000; };
+const dueNow = () => { clockMs = null; };
 /** A v2 source built from an observation function over the context. */
 const v2 = (id, observe, authority = { kinds: ['discovery_evidence'], predicates: ['lead_list_ready', 'evidence_verified'] }) => {
   const s = { id, trusted: true, authority, verify: async (ctx) => {
@@ -47,13 +50,16 @@ test('PD-R1 several individually compliant reads whose COMBINED runtime exceeds 
     return out;
   });
   const res = await tryCode(() => call(o, o.observe, 'slow-reads', 'k1'));
-  assert.equal(res.ok, false); assert.equal(res.code, 'objective_verdict_source_timeout');
+  assert.equal(res.ok, true); assert.equal(res.r.applied, false); assert.equal(res.r.outcome, 'error'); assert.equal(res.r.reasonCode, 'source_timeout'); assert.equal(res.r.retryable, true);
   assert.ok(reads < 8, 'the source was stopped before it finished');
   assert.equal(await fx.state(o.observe), 'awaiting_verification');
   assert.equal(await ev(o.observe, 'objective_verdict_applied'), 0);
-  assert.equal(await ev(o.observe, 'objective_verification_error'), 0, 'a timeout is retryable and consumes no attempt');
+  assert.equal(await ev(o.observe, 'objective_verification_error'), 1, 'F1: a timeout is a durable attempt');
+  const seenReads = reads; const replay = await call(o, o.observe, 'slow-reads', 'k1');
+  assert.equal(replay.replay, true); assert.equal(reads, seenReads, 'a same-key replay never re-runs the source'); assert.equal(await ev(o.observe, 'objective_verification_error'), 1);
   await sleep(150); assert.equal(await idleInTx(), 0, 'the timed-out source holds no transaction');
-  afterTimeout = await tryCode(() => call(o, o.observe, 'src', 'k2'));
+  assert.equal((await call(o, o.observe, 'src', 'k-early')).notDue, true, 'no immediate retry loop: nextCheckAt gates the next call');
+  dueLater(); afterTimeout = await tryCode(() => call(o, o.observe, 'src', 'k2')); dueNow();
   assert.equal(afterTimeout.ok, true); assert.equal(afterTimeout.r.applied, true, 'the objective is not stuck: a healthy source applies afterwards');
 });
 
@@ -62,7 +68,7 @@ test('PD-R2 a stalled async source is abandoned at the absolute deadline; its la
   const gate = new Promise((r) => { released = r; });
   v2('stalled', async (ctx, out) => { await gate; lateRead = await ctx.read('family_task', { taskId: ctx.taskId }).then(() => 'read', (e) => e.code); return out; });
   const res = await tryCode(() => call(o, o.observe, 'stalled', 'k1'));
-  assert.equal(res.code, 'objective_verdict_source_timeout');
+  assert.equal(res.ok, true); assert.equal(res.r.reasonCode, 'source_timeout'); assert.equal(await ev(o.observe, 'objective_verification_error'), 1);
   released(); await sleep(100);
   assert.equal(lateRead, 'verification_source_timeout', 'after the deadline the source can no longer read');
   assert.equal(await fx.state(o.observe), 'awaiting_verification');
@@ -77,8 +83,8 @@ test('PD-R3 the runtime budget is clamped (default 5s, hard max 15s) and a stall
   assert.equal(clampTimeout(-5), 5000);
   const o = await prepared('pd-r3'); v2('stall2', async () => new Promise(() => {}));
   const t0 = Date.now(); const res = await tryCode(() => call(o, o.observe, 'stall2', 'k1'));
-  assert.equal(res.code, 'objective_verdict_source_timeout'); assert.ok(Date.now() - t0 < 5000);
-  assert.equal((await tryCode(() => call(o, o.observe, 'src', 'k2'))).ok, true, 'the lock was released');
+  assert.equal(res.r.reasonCode, 'source_timeout'); assert.ok(Date.now() - t0 < 5000);
+  dueLater(); assert.equal((await tryCode(() => call(o, o.observe, 'src', 'k2'))).ok, true, 'the lock was released'); dueNow();
 });
 
 /* ---------------------------------------------------------------- restricted evidence interface (refinement 5) */
@@ -174,15 +180,17 @@ test('PD-A4 a source cannot author a decision or smuggle fields: outcome, eviden
     effectiveFp: (out) => ({ ...out, binding: { ...out.binding, effectiveFingerprint: 'e'.repeat(64) } }),
     noContractFp: (out) => { const b = { ...out.binding }; delete b.contractFingerprint; return { ...out, binding: b }; },
   };
-  let i = 0;
   for (const [name, mutate] of Object.entries(cases)) {
-    v2(`bad-${name}`, async (_c, out) => mutate(out));
-    const res = await tryCode(() => call(o, o.observe, `bad-${name}`, `k${i += 1}`));
-    assert.equal(res.ok, false, name);
-    assert.match(res.code, /objective_verdict_(invalid|binding_mismatch|coverage_mismatch)/, `${name}: ${res.code}`);
+    const t = await prepared(`pd-a4-${name}`); let runs = 0;
+    v2(`bad-${name}`, async (_c, out) => { runs += 1; return mutate(out); });
+    const res = await tryCode(() => call(t, t.observe, `bad-${name}`, `k-${name}`));
+    assert.equal(res.ok, true, name); assert.equal(res.r.applied, false, name); assert.equal(res.r.outcome, 'error', name);
+    assert.match(res.r.reasonCode, /^(source_output_invalid|binding_invalid)$/, `${name}: ${res.r.reasonCode}`);
+    assert.equal(await ev(t.observe, 'objective_verification_error'), 1, `${name}: a malformed or mis-bound output is a durable attempt`);
+    assert.equal((await call(t, t.observe, `bad-${name}`, `k-${name}`)).replay, true); assert.equal(runs, 1, `${name}: replay does not re-run the source`);
+    assert.equal(await fx.state(t.observe), 'awaiting_verification');
+    assert.equal(await ev(t.observe, 'objective_verdict_applied'), 0);
   }
-  assert.equal(await fx.state(o.observe), 'awaiting_verification');
-  assert.equal(await ev(o.observe, 'objective_verdict_applied'), 0);
 });
 
 test('PD-A5 aggregation precedence is derived by the store: contradicted > unverifiable > error > pending > verified', async () => {
@@ -268,16 +276,18 @@ test('PD-D2 (D-2) every late outcome (contradicted, error, pending, unverifiable
   }
 });
 
-test('PD-D3 (N-2) deadline escalation is replay-consistent: the same call replays; a different call on the decided task is a state conflict; a forged decision is inconsistent', async () => {
+test('PD-D3 (N-2) deadline escalation is replay-consistent for every call (task-wide, path-independent); a forged decision is inconsistent', async () => {
   const o = await prepared('pd-d3'); await setDeadline(o.observe, "clock_timestamp() - interval '1 second'");
   const first = await call(o, o.observe, 'src', 'dk');
   assert.equal(first.deadlineExceeded, true);
   const replay = await call(o, o.observe, 'src', 'dk');
   assert.equal(replay.replay, true); assert.equal(replay.deadlineExceeded, true); assert.equal(replay.taskState, 'escalated');
   assert.equal(await ev(o.observe, 'objective_verification_deadline_exceeded'), 1);
-  assert.equal((await tryCode(() => call(o, o.observe, 'src', 'other-key'))).code, 'durable_task_state_conflict');
+  const other = await call(o, o.observe, 'src', 'other-key'); // the deadline is task-wide and path-independent (plan D-11): any later call replays it
+  assert.equal(other.replay, true); assert.equal(other.deadlineExceeded, true);
   await fx.withReplica((c) => c.query("UPDATE max_durable_execution_tasks SET state='failed', escalation_reason=NULL WHERE id=$1", [o.observe]));
   assert.equal((await tryCode(() => call(o, o.observe, 'src', 'dk'))).code, 'objective_verdict_inconsistent');
+  assert.equal((await tryCode(() => call(o, o.observe, 'src', 'other-key'))).code, 'objective_verdict_inconsistent');
 });
 
 test('PD-D4 the DATABASE refuses a late completion or failure even if the application tried it (trigger), and still permits the deadline escalation', async () => {

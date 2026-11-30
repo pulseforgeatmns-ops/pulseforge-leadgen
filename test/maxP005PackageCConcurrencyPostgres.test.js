@@ -13,7 +13,8 @@ test('K-1 twenty concurrent identical verdicts apply exactly once', async () => 
   const o = await fx.admitted('c-k1'); fx.source('src'); await fx.report(o.tenantId, o.observe);
   const rs = await settled(Array.from({ length: 20 }, () => fx.verdict(o, o.observe, 'src')));
   const ok = rs.filter((r) => r.status === 'fulfilled'); const busy = rs.filter((r) => r.status === 'rejected');
-  assert.ok(ok.length >= 1); for (const b of busy) assert.equal(b.reason.code, 'objective_progression_busy');
+  assert.ok(ok.length >= 1); // busy (lock wait) or, with a small pool, a bounded retryable reader-unavailable (Package D F2): never a hang, never a second application
+  for (const b of busy) { assert.match(b.reason.code, /^(objective_progression_busy|objective_verification_reader_unavailable)$/); }
   assert.equal(await fx.n("SELECT count(*) n FROM max_durable_execution_task_events WHERE task_id=$1 AND event='objective_verdict_applied'", [o.observe]), 1);
   assert.equal(await fx.state(o.observe), 'completed');
 });

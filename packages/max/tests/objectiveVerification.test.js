@@ -62,3 +62,13 @@ test('PU-5 fingerprints are order-independent for sets and sensitive to every bo
   assert.notEqual(V.effectiveFingerprint(a), V.effectiveFingerprint([{ ...a[0], resultFingerprint: 'z' }, a[1]]));
   assert.notEqual(V.effectiveFingerprint(a), V.effectiveFingerprint([{ ...a[0], taskId: '9' }, a[1]]));
 });
+
+test('PU-6 event payloads are bounded: oversize predicate/predecessor/evidence lists are compacted deterministically, never stored unbounded', () => {
+  const big = { sourceId: 's', predicates: Array.from({ length: 64 }, (_, i) => ({ predicateId: `p${i}`, outcome: i % 2 ? 'error' : 'pending', reasonCode: 'x'.repeat(60), kind: 'discovery_evidence', level: 'observed', requiredLevel: 'observed' })) };
+  const small = V.boundDetail({ a: 1 }); assert.deepEqual(small, { a: 1 });
+  const compact = V.boundDetail(big, 2000);
+  assert.deepEqual(compact.predicates, { count: 64, outcomes: ['error', 'pending'], truncated: true });
+  assert.ok(JSON.stringify(compact).length <= 2000);
+  assert.throws(() => V.boundDetail({ other: 'z'.repeat(5000) }, 2000), /exceeds its bound/);
+  assert.equal(V.boundDetail({ predecessors: Array.from({ length: 50 }, (_, i) => ({ i })), x: 'y'.repeat(100) }, 400).predecessors.length, 16);
+});

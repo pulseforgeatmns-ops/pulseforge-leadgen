@@ -21,6 +21,10 @@ process.env.MAX_AUTONOMOUS_OBJECTIVES = 'true';
 process.env.MAX_DURABLE_TASKS = 'true';
 
 const sources = new Map([['src', makeSource('src', 'verified')], ['err', makeSource('err', 'error')], ['contra', makeSource('contra', 'contradicted')], ['pend', makeSource('pend', 'pending')]]);
+// F1/F6: a source that throws, and one that outlives a short task deadline (crash matrix boundaries).
+const withAuthority = (id, verify) => ({ id, trusted: true, authority: makeSource('src', 'verified').authority, verify });
+sources.set('boom', withAuthority('boom', async () => { throw new Error('provider exploded'); }));
+sources.set('crossing', withAuthority('crossing', async (ctx) => { await new Promise((r) => setTimeout(r, 2700)); return makeSource('src', 'verified').verify(ctx); }));
 authority.resolveVerdictSource = (id) => sources.get(id) || null;
 authority.resolvePredicateRequirement = (p) => FIXTURE_CATALOG[p] || null;
 authority.classifyFailure = async () => ({ trusted: true, sourceId: 'cls', failureClass: 'transient_provider_error', correctable: true });

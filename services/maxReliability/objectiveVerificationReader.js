@@ -17,6 +17,17 @@ const DEFAULT_TIMEOUT_MS = 5_000;
 const HARD_MAX_TIMEOUT_MS = 15_000;
 const MAX_READS = 64;
 const MAX_ROWS = 200;
+/** F2: acquiring the reader connection is bounded and never waits on the pool longer than this (the family transaction already holds one). */
+const DEFAULT_ACQUIRE_MS = 1_000;
+const HARD_MAX_ACQUIRE_MS = 5_000;
+
+/** Recursively freeze a JSON-shaped value (own copy; the caller's object is never frozen in place). */
+function deepFreeze(value) {
+  if (value === null || typeof value !== 'object') return value;
+  for (const k of Object.keys(value)) deepFreeze(value[k]);
+  return Object.freeze(value);
+}
+const frozenCopy = (value) => deepFreeze(value === undefined ? undefined : JSON.parse(JSON.stringify(value)));
 
 class VerificationReaderError extends Error {
   constructor(code, message) { super(message); this.name = 'VerificationReaderError'; this.code = code; }
@@ -52,12 +63,26 @@ function clampTimeout(ms) {
  * Opens the read-only snapshot. Returns { reader, close, deadlineMs }. `reader.read` is the only capability handed to a source.
  * `extraReads` lets Package D-B register further CLOSED named reads at module load (never per call, never from a source).
  */
-async function openVerificationReader(pool, { tenantId, rootTaskId, timeoutMs, extraReads = null }) {
+async function openVerificationReader(pool, { tenantId, rootTaskId, timeoutMs, acquireMs, extraReads = null }) {
   const budget = clampTimeout(timeoutMs);
   const catalog = extraReads ? Object.freeze({ ...READS, ...extraReads }) : READS;
   const startedAt = Date.now();
   const deadline = startedAt + budget;
-  const client = await pool.connect();
+  // F2: bounded acquisition. A pool exhausted by family transactions fails fast and retryably instead of waiting on itself; a client that
+  // arrives after the bound is released at once and never used.
+  const acquireBudget = Math.min(Number.isFinite(Number(acquireMs)) && Number(acquireMs) > 0 ? Math.floor(Number(acquireMs)) : DEFAULT_ACQUIRE_MS, HARD_MAX_ACQUIRE_MS, budget);
+  let client;
+  {
+    let timer; let expired = false;
+    const connecting = pool.connect();
+    connecting.then((c) => { if (expired) { try { c.release(); } catch (_) { /* already gone */ } } }, () => {});
+    try {
+      client = await Promise.race([connecting, new Promise((_, rej) => { timer = setTimeout(() => { expired = true; rej(fail('verification_reader_unavailable', 'No reader connection became available in time.')); }, acquireBudget); })]);
+    } catch (cause) {
+      if (cause instanceof VerificationReaderError) throw cause;
+      throw fail('verification_reader_unavailable', 'The reader connection could not be acquired.');
+    } finally { clearTimeout(timer); }
+  }
   let broken = null; let closed = false; let reads = 0; let destroyed = false;
   const onError = (cause) => { broken = cause || new Error('connection terminated'); };
   client.on('error', onError);
@@ -69,7 +94,7 @@ async function openVerificationReader(pool, { tenantId, rootTaskId, timeoutMs, e
       catch (_) { destroy(); }
     }
   };
-  try { await client.query('BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY'); } catch (cause) { destroy(); closed = true; throw fail('verification_read_unavailable', 'The read-only snapshot could not be opened.'); }
+  try { await client.query('BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY'); } catch (cause) { destroy(); closed = true; throw fail('verification_reader_unavailable', 'The read-only snapshot could not be opened.'); }
 
   const read = async (name, params = {}) => {
     if (closed) throw fail('verification_source_timeout', 'The verification source run has ended.');
@@ -90,7 +115,7 @@ async function openVerificationReader(pool, { tenantId, rootTaskId, timeoutMs, e
     try {
       await client.query(`SET LOCAL statement_timeout = ${Math.max(1, Math.floor(remaining))}`);
       const res = await Promise.race([client.query(def.sql, [tenantId, rootTaskId, ...values]), timeout]);
-      return Object.freeze(res.rows.slice(0, MAX_ROWS).map((r) => Object.freeze({ ...r })));
+      return Object.freeze(res.rows.slice(0, MAX_ROWS).map((r) => frozenCopy(r)));
     } catch (cause) {
       if (cause instanceof VerificationReaderError) throw cause;
       closed = true; destroy();
@@ -111,4 +136,4 @@ async function runWithDeadline(run, deadlineMs, onTimeout) {
   try { return await Promise.race([work, timeout]); } finally { clearTimeout(timer); }
 }
 
-module.exports = { openVerificationReader, runWithDeadline, VerificationReaderError, READS, DEFAULT_TIMEOUT_MS, HARD_MAX_TIMEOUT_MS, MAX_READS, clampTimeout };
+module.exports = { deepFreeze, frozenCopy, DEFAULT_ACQUIRE_MS, openVerificationReader, runWithDeadline, VerificationReaderError, READS, DEFAULT_TIMEOUT_MS, HARD_MAX_TIMEOUT_MS, MAX_READS, clampTimeout };

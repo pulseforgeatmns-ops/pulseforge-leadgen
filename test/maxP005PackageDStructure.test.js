@@ -46,3 +46,14 @@ test('D-S6 no worker, provider authorization, external dispatch or Anthropic dep
     const s = strip(read(f)); assert.ok(!/anthropic|guardedDispatch|executeOutboundBundle|setInterval|cron/i.test(s), f);
   }
 });
+
+test('D-S7 remediation structure: every verification event write is bounded, source faults are never thrown out of the transaction, reader acquisition is bounded', () => {
+  const fs = require('node:fs');
+  const store = fs.readFileSync(require('node:path').join(__dirname, '../services/maxReliability/durableExecutionOwnership.js'), 'utf8');
+  const reader = fs.readFileSync(require('node:path').join(__dirname, '../services/maxReliability/objectiveVerificationReader.js'), 'utf8');
+  assert.ok((store.match(/compactDetail\(/g) || []).length >= 5, 'attempt, refresh and verdict events go through compactDetail');
+  assert.ok(!/objective_verdict_source_timeout|objective_verdict_source_failed/.test(store), 'a source fault is recorded as an attempt, not thrown');
+  assert.match(store, /objective_verification_reader_unavailable/);
+  assert.match(reader, /acquireBudget/); assert.match(reader, /verification_reader_unavailable/);
+  assert.match(store, /options\.verificationReaderPool \|\| pool/);
+});

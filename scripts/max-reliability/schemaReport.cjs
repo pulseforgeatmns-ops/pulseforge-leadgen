@@ -262,6 +262,9 @@ async function main() {
       packageD.trigger = { present: dTrg.length === 1, ok: tOk };
       if (dTrg.length !== 1) packageD.problems.push('trigger_missing:max_p005_objective_verification_guard');
       else if (!tOk) packageD.problems.push('trigger_invalid_or_stale:max_p005_objective_verification_guard');
+      const cg = await q("SELECT prosrc FROM pg_proc WHERE proname='max_p005_objective_child_guard'");
+      if (cg.length !== 1) packageD.problems.push('child_guard_missing:max_p005_objective_child_guard');
+      else if (!String(cg[0].prosrc).includes('guard-version: r3')) packageD.problems.push('child_guard_not_r3:max_p005_objective_child_guard');
       packageD.installed = packageD.indexes.every((i) => i.present) && packageD.trigger.present;
       if (present.has('max_durable_execution_task_events')) {
         const dpf = (await q(`SELECT

@@ -36,14 +36,17 @@ test('P-3 an unregistered or untrusted verdict source has no authority', async (
   assert.equal(await fx.state(o.observe), 'awaiting_verification');
 });
 
-test('P-4 a verdict not bound to the exact tenant, task, result and source is refused', async () => {
-  const o = await fx.admitted('c-p4'); await RUN(o, 'observe');
-  for (const tamper of [{ tenantId: 'other' }, { taskId: o.recommend }, { rootTaskId: o.recommend }, { sourceId: 'other' }, { resultFingerprint: 'f'.repeat(64) }, { objectiveId: '999999' }]) {
+test('P-4 a verdict not bound to the exact tenant, task, result and source is never applied (Package D: it is a durable error attempt, not an application)', async () => {
+  let i = 0;
+  for (const tamper of [{ tenantId: 'other' }, { taskId: 'x' }, { rootTaskId: 'x' }, { sourceId: 'other' }, { resultFingerprint: 'f'.repeat(64) }, { objectiveId: '999999' }]) {
+    const o = await fx.admitted(`c-p4-${i += 1}`); await RUN(o, 'observe');
     fx.source('t', 'verified', tamper);
-    await assert.rejects(fx.verdict(o, o.observe, 't'), (e) => /binding|verdict/.test(e.code + e.message), JSON.stringify(tamper));
+    const r = await fx.verdict(o, o.observe, 't');
+    assert.equal(r.applied, false, JSON.stringify(tamper)); assert.equal(r.outcome, 'error'); assert.equal(r.reasonCode, 'binding_invalid', JSON.stringify(tamper));
     assert.equal(await fx.state(o.observe), 'awaiting_verification');
+    assert.equal(await fx.n("SELECT count(*) n FROM max_durable_execution_task_events WHERE task_id=$1 AND event='objective_verdict_applied'", [o.observe]), 0);
+    assert.equal(await fx.n("SELECT count(*) n FROM max_durable_execution_task_events WHERE task_id=$1 AND event='objective_verification_error'", [o.observe]), 1);
   }
-  assert.equal(await fx.n("SELECT count(*) n FROM max_durable_execution_task_events WHERE task_id=$1 AND event='objective_verdict_applied'", [o.observe]), 0);
 });
 
 test('P-5 a fabricated verdict event or direct completion cannot complete a task', async () => {

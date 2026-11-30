@@ -2,6 +2,14 @@
 -- Operator-applied after Package C (C1 then C2). Never startup DDL. No table, column or existing trigger is altered.
 BEGIN;
 
+-- C2 r3 readiness gate: refuse to apply on top of an older (or missing) child guard.
+DO $$
+BEGIN
+  IF NOT EXISTS (SELECT 1 FROM pg_proc WHERE proname = 'max_p005_objective_child_guard' AND prosrc LIKE '%guard-version: r3%') THEN
+    RAISE EXCEPTION 'MAX-P0-005 D: the Package C2 child guard (guard-version r3) must be applied first';
+  END IF;
+END $$;
+
 -- One attempt identity per task across every non-final verification observation (error, pending, verifier refresh):
 -- a replayed or concurrent call with the same attempt key can never consume a second attempt.
 CREATE UNIQUE INDEX IF NOT EXISTS max_p005_d_one_attempt_key

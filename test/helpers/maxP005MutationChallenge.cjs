@@ -45,6 +45,8 @@ const SUITES = {
   dSchema: T('maxP005PackageDSchemaPostgres.test.js'),
   dStruct: T('maxP005PackageDStructure.test.js'),
   unit: 'packages/max/tests/objectiveProgression.test.js',
+  vUnit: 'packages/max/tests/objectiveVerification.test.js',
+  dRem: T('maxP005PackageDRemediationPostgres.test.js'),
 };
 const ALL = Object.values(SUITES);
 
@@ -171,16 +173,35 @@ const MUTANTS = [
   ["M102", VERIF, "else if (outcome === 'verified' && rank(r.level) < rank(req.requiredLevel)) {", "else if (false) {", ["dVer"], "refinement 4: observed evidence cannot satisfy a higher level"],
   ["M103", VERIF, "const PRECEDENCE = Object.freeze(['contradicted', 'unverifiable', 'error', 'pending', 'verified']);", "const PRECEDENCE = Object.freeze(['contradicted', 'unverifiable', 'pending', 'error', 'verified']);", ["dVer"], "aggregation precedence"],
   ["M104", RDR, "return Math.min(Math.floor(n), HARD_MAX_TIMEOUT_MS);", "return Math.floor(n);", ["dVer"], "D-11: source runtime hard maximum"],
-  ["M105", RDR, "(t.id = $2::uuid OR t.parent_task_id = $2::uuid) LIMIT 1`,", "LIMIT 1`,", ["dVer"], "refinement 5: reads are family-scoped"],
+  ["M105", RDR, "(t.id = $2::uuid OR t.parent_task_id = $2::uuid) LIMIT 1`,", "$2::uuid IS NOT NULL LIMIT 1`,", ["dVer", "dRem"], "refinement 5: reads are family-scoped (behavioural: a foreign same-tenant task reads as empty; formerly an incidental SQL parameter-error kill)"],
   ["M106", STORE, "if (input.attemptKey == null) throw error('objective_attempt_key_required'", "if (false) throw error('objective_attempt_key_required'", ["dVer"], "refinement 3: stable attempt identity is required"],
   ["M107", STORE, "const evName = agg.outcome === 'pending' ? 'objective_verification_pending' : 'objective_verification_error';", "const evName = 'objective_verification_error';", ["dVer"], "pending is its own durable observation"],
   ["M108", STORE, "if (!sched.window) { // D-6", "if (false) { // D-6", ["dVer"], "D-6: no pending without a meaningful re-observation window"],
   ["M109", STORE, "if (JSON.stringify(got) === JSON.stringify(want)) return null;", "return null;", ["dVer"], "refinement 6: a refresh is bound to the exact current predecessors"],
-  ["M110", STORE, "if (!ev || !ev.detail || ev.detail.attemptKey !== attemptKey) continue;", "if (!ev) continue;", ["dVer"], "N-2: only the same call replays a decided deadline/exhaustion"],
+  ["M110", STORE, "if (!ev.detail || ev.detail.attemptKey !== attemptKey) continue;", "if (!ev.detail) continue;", ["dVer", "dRem"], "N-2: only the same call replays a decided exhaustion or no-window decision (the deadline is task-wide, D-11)"],
   ["M111", STORE, "contractFingerprint: cFp, effectiveFingerprint: eFp };\n        let agg;", "};\n        let agg;", ["dVer"], "D-7: verdict is bound to the contract and the effective predecessors"],
   ["M112", STORE, "            V.validateSourceOutput(out);\n", "", ["dVer"], "refinement 2: a source supplies observations only"],
   ["M113", STORE, "        const lateAfter = await escalateIfLate(db, fam, task, { sourceId, rootTaskId, phase: 'after_source', attemptKey });\n        if (lateAfter) return lateAfter;", "", ["dVer"], "D-2: every late outcome loses to the deadline"],
   ["M114", STORE, "AND state='awaiting_verification' AND (deadline_at IS NULL OR deadline_at > clock_timestamp()) RETURNING *`, [taskId, tenantId, JSON.stringify(agg.evidenceRefs)])).rows[0];", "AND state='awaiting_verification' RETURNING *`, [taskId, tenantId, JSON.stringify(agg.evidenceRefs)])).rows[0];", ["dVer", "dSchema"], "N-1: in-statement deadline predicate (defence in depth with the trigger)"],
+  // ---- Package D-A review remediation (F1-F6, hardening): M115+ ----
+  ["M115", STORE, "catch (cause) { fault = cause && cause.code === 'verification_source_timeout' ? 'source_timeout' : 'source_failed'; }", "catch (cause) { throw cause; }", ["dRem", "dVer"], "F1: a thrown or timed-out source is a durable attempt"],
+  ["M116", STORE, "} catch (cause) { fault = /binding/i.test(String(cause && cause.code)) ? 'binding_invalid' : 'source_output_invalid'; }", "} catch (cause) { throw cause; }", ["dRem", "dVer"], "F1: a malformed or mis-bound output is a durable attempt"],
+  ["M117", STORE, "'A read-only verification connection was not available; nothing was changed.', { cause, retryable: true });", "'A read-only verification connection was not available; nothing was changed.', { cause, retryable: false });", ["dRem"], "F2: reader unavailability is retryable"],
+  ["M118", RDR, "if (expired) { try { c.release(); }", "if (false) { try { c.release(); }", ["dRem"], "F2: a late reader connection is released, never leaked"],
+  ["M119", STORE, "    if (deadlineState) {\n      if (!own.length", "    if (false) {\n      if (!own.length", ["dRem", "dVer"], "F3: a deadline decision is replayed task-wide, from any path"],
+  ["M120", STORE, "if (Number(d.attempt) !== rows.indexOf(row) + 1) throw inconsistentReplay('attempt_sequence_mismatch');", "", ["dRem"], "F4: replayed attempt sequence is validated"],
+  ["M121", STORE, "if (d.resultFingerprint !== PV.resultFingerprint(task.result_ref, task.evidence_refs)) throw inconsistentReplay('result_mismatch');", "", ["dRem"], "F4: replayed result fingerprint is validated"],
+  ["M122", STORE, "if (d.contractFingerprint !== cFp) throw inconsistentReplay('contract_mismatch');", "", ["dRem"], "F4: replayed contract fingerprint is validated"],
+  ["M123", STORE, "validateAttemptReplay(attemptRows, same, { sourceId: null, rootTaskId, maxAttempts, task, cFp: null, refresh: true });", "", ["dRem"], "F4: a refresh replay is validated"],
+  ["M124", STORE, "        const decided = await decisionReplay(db, fam, task, refreshKey);\n        if (decided) return { refreshed: false, ...decided };", "", ["dRem"], "F3: refresh replays an escalation decision"],
+  ["M125", STORE, "attempts: attempt, maxAttempts, attemptKey: refreshKey } });\n          return { refreshed: false, noWindow", "attempts: attempt, maxAttempts } });\n          return { refreshed: false, noWindow", ["dRem"], "F3: the refresh no-window decision records its call identity"],
+  ["M126", STORE, "effective: frozenCopy(inputs),", "effective: inputs,", ["dRem"], "hardening: the verifier context is deeply frozen (effective inputs)"],
+  ["M127", STORE, "task: frozenCopy({ id: String(task.id)", "task: ({ id: String(task.id)", ["dRem"], "hardening: the verifier context is deeply frozen (task)"],
+  ["M128", RDR, "frozenCopy(r)));", "({ ...r })));", ["dRem"], "hardening: read rows are deeply frozen"],
+  ["M129", RDR, "if (++reads > MAX_READS) throw", "if (false) throw", ["dRem"], "F5: the 65th read is rejected"],
+  ["M130", VERIF, "if (JSON.stringify(detail).length <= max) return detail;", "return detail;", ["vUnit"], "hardening: event payloads are bounded"],
+  ["M131", STORE, "else if (!String(cg.rows[0].prosrc).includes('guard-version: r3'))", "else if (false)", ["dSchema"], "C2 r3 readiness is inspected"],
+  ["M132", D1M, "IF NOT EXISTS (SELECT 1 FROM pg_proc WHERE proname = 'max_p005_objective_child_guard' AND prosrc LIKE '%guard-version: r3%') THEN", "IF false THEN", ["dSchema"], "C2 r3 readiness gates the migration"],
 ];
 
 // Mutants proven EQUIVALENT on the public surface and therefore not counted as
@@ -191,6 +212,7 @@ const MUTANTS = [
 // those callers' checks and are killed. test/maxP005PackageBStructure.test.js pins
 // that both caller pre-checks exist and precede the call.
 const EQUIVALENT = [
+  { id: 'M133', guard: 'applyVerdict final stale-input revalidation (fault = stale_inputs): unreachable while the family transaction holds the root and every child row lock (F1-4 proves a concurrent writer blocks until the verdict commits); kept as defence in depth. Retired from the kill count, not from the code.' },
   { id: 'M80', guard: 'replay active-child limit: unreachable once every correction supersedes a FAILED (terminal) task of an admitted step, so active children <= plan children <= maxChildren (plan admission); kept as defence in depth' },
   { id: 'M03', guard: 'trustedAuthorization actor-tenant binding (redundant with both callers\' identical pre-check)' },
 ];

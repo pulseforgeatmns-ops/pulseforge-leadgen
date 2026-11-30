@@ -29,6 +29,7 @@ const DAMAGE = [
   ['missing exhaustion-decision index', (p) => p.query('DROP INDEX max_p005_d_one_exhaustion_decision'), /index_missing/],
   ['dropped deadline guard', (p) => p.query('DROP TRIGGER max_p005_objective_verification_guard ON max_durable_execution_tasks'), /trigger_missing/],
   ['disabled deadline guard', (p) => p.query('ALTER TABLE max_durable_execution_tasks DISABLE TRIGGER max_p005_objective_verification_guard'), /trigger_disabled/],
+  ['C2 child guard older than r3 (readiness)', (p) => p.query("CREATE OR REPLACE FUNCTION max_p005_objective_child_guard() RETURNS trigger LANGUAGE plpgsql AS $f$ BEGIN /* guard-version: r2 */ RETURN NEW; END $f$"), /child_guard_not_r3/],
   ['stale deadline guard body', (p) => p.query('CREATE OR REPLACE FUNCTION max_p005_objective_verification_guard() RETURNS trigger LANGUAGE plpgsql AS $f$ BEGIN RETURN NEW; END $f$'), /trigger_stale/],
 ];
 for (const [label, damage, expect] of DAMAGE) {
@@ -41,7 +42,8 @@ for (const [label, damage, expect] of DAMAGE) {
       const r = await inspectObjectiveVerificationInvariant(db.pool);
       assert.equal(r.ok, false); assert.ok(r.problems.some((p) => expect.test(p)), JSON.stringify(r.problems));
       await assert.rejects(assertObjectiveVerificationInvariant(db.pool), F.code('objective_verification_schema_invalid'));
-      await assert.rejects(db.verdict(o, o.observe, 'src'), F.code('objective_verification_schema_invalid'));
+      // fail closed: Package D's own inspector, or (for a Package C guard) the Package C graph inspector that runs first
+      await assert.rejects(db.verdict(o, o.observe, 'src'), (e) => /^objective_(verification|graph)_schema_invalid$/.test(e.code));
       assert.equal(await db.state(o.observe), 'awaiting_verification');
     } finally { await db.close(); }
   });
@@ -80,4 +82,15 @@ test('DS-5 the verification guard is additive: it never blocks a legitimate pre-
   const t = (await fx.tasks.accept({ tenantId: o.tenantId, logicalKey: 'plain', specialist: 'scout', executionScope: { kind: 'standalone' }, immutableInput: { k: 1 } })).task;
   await fx.withReplica((c) => c.query("UPDATE max_durable_execution_tasks SET deadline_at = clock_timestamp() - interval '1 second' WHERE id=$1", [t.id]));
   await fx.pool.query("UPDATE max_durable_execution_tasks SET state='failed' WHERE id=$1", [t.id]);
+});
+
+test('DS-6 the D1 migration refuses to apply without the C2 r3 child guard, and the schema report flags it', async () => {
+  const fs = require('node:fs'); const sql = fs.readFileSync(path.join(__dirname, '../migrations/2026-12-05-max-p0-005-package-d-verification.sql'), 'utf8');
+  const db = await F.setup('max-p005-d-r3-');
+  try {
+    await db.pool.query("CREATE OR REPLACE FUNCTION max_p005_objective_child_guard() RETURNS trigger LANGUAGE plpgsql AS $f$ BEGIN /* guard-version: r2 */ RETURN NEW; END $f$");
+    await assert.rejects(db.pool.query(sql), /Package C2 child guard \(guard-version r3\) must be applied first/);
+    const bad = await report(db.instance.connectionString);
+    assert.equal(bad.packageD.verificationInvariantsOk, false); assert.ok(bad.packageD.problems.some((x) => /child_guard_not_r3/.test(x)), JSON.stringify(bad.packageD.problems));
+  } finally { await db.close(); }
 });

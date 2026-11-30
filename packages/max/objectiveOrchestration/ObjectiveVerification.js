@@ -126,6 +126,17 @@ function aggregate(required, results, requirementOf) {
 }
 
 /** Bounded, redacted record of what was observed (ids, codes and levels only). */
+/** Hardening: a verification event payload is bounded (JSONB growth). Oversize detail is compacted deterministically; still oversize is refused. */
+const DETAIL_MAX_CHARS = 12288;
+function boundDetail(detail, max = DETAIL_MAX_CHARS) {
+  if (JSON.stringify(detail).length <= max) return detail;
+  const c = { ...detail };
+  if (Array.isArray(c.predicates)) c.predicates = { count: c.predicates.length, outcomes: [...new Set(c.predicates.map((p) => p.outcome))].sort(), truncated: true };
+  if (Array.isArray(c.predecessors)) c.predecessors = c.predecessors.slice(0, 16);
+  if (Array.isArray(c.evidenceRefs)) c.evidenceRefs = c.evidenceRefs.slice(0, 10);
+  if (JSON.stringify(c).length > max) throw bad('objective_verification_payload_too_large', 'A verification event payload exceeds its bound.');
+  return c;
+}
 function summarize(per) {
   return per.map((p) => ({ predicateId: p.predicateId, kind: p.kind, outcome: p.outcome, level: p.level, requiredLevel: p.requiredLevel, reasonCode: p.reasonCode }));
 }
@@ -149,6 +160,6 @@ function scheduleNext({ nowMs, attempt, policy, hintMs = null, deadlineMs = null
 }
 
 module.exports = {
-  KINDS, LEVELS, PREDICATE_OUTCOMES, PRECEDENCE, MAX_TOTAL_REFS, ObjectiveVerificationError,
+  KINDS, LEVELS, PREDICATE_OUTCOMES, PRECEDENCE, MAX_TOTAL_REFS, DETAIL_MAX_CHARS, boundDetail, ObjectiveVerificationError,
   contractFingerprint, effectiveFingerprint, validateSourceOutput, checkAuthority, aggregate, summarize, scheduleNext, rank,
 };
