@@ -91,12 +91,19 @@ const NOT_ROOT_SQL = (t) => `NOT (${t}.mission_id IS NULL AND ${t}.objective_id 
 const NOT_UNDER_TERMINAL_ROOT_SQL = (t) => `NOT (coalesce(${t}.execution_scope->>'kind','')='objective_orchestration' AND EXISTS (SELECT 1 FROM max_durable_execution_tasks r WHERE r.tenant_id=${t}.tenant_id AND r.id=${t}.parent_task_id AND r.state IN ('completed','failed','cancelled','escalated')))`;
 /** Dependency readiness for a claim: legacy (all completed) or Package C (effective, requirement- and role-aware). */
 const READY_LEGACY_SQL = (t) => `NOT EXISTS (SELECT 1 FROM max_durable_execution_task_dependencies d JOIN max_durable_execution_tasks dep ON dep.id=d.depends_on_task_id AND dep.tenant_id=d.tenant_id WHERE d.tenant_id=${t}.tenant_id AND d.task_id=${t}.id AND dep.state <> 'completed')`;
+/** C-R2 F-2: the canonical verifier = this root's internal verifier specialist, objective scope, bound to the plan the root admitted (SQL twin of ObjectiveProgression.isCanonicalVerifier). */
+const CANONICAL_VERIFIER_SQL = (t) => `(coalesce(${t}.execution_scope->>'kind','')='objective_orchestration' AND coalesce(${t}.execution_scope->>'role','')='verifier'
+      AND ${t}.specialist='max_objective_verifier' AND ${t}.parent_task_id IS NOT NULL
+      AND ${t}.immutable_input->>'planFingerprint' IS NOT NULL
+      AND ${t}.immutable_input->>'planFingerprint' = (SELECT ev.detail->>'planFingerprint' FROM max_durable_execution_task_events ev
+          WHERE ev.tenant_id=${t}.tenant_id AND ev.task_id=${t}.parent_task_id AND ev.event='objective_plan_admitted' ORDER BY ev.id LIMIT 1))`;
 const READY_C_SQL = (t) => `NOT EXISTS (SELECT 1 FROM max_durable_execution_task_dependencies d
   JOIN max_durable_execution_tasks dep ON dep.tenant_id=d.tenant_id AND dep.id=max_p005_effective_task_id(d.tenant_id, d.depends_on_task_id)
   LEFT JOIN max_p005_objective_edge_requirements q ON q.tenant_id=d.tenant_id AND q.task_id=d.task_id AND q.depends_on_task_id=d.depends_on_task_id
   WHERE d.tenant_id=${t}.tenant_id AND d.task_id=${t}.id
     AND (dep.state='completed'
-      OR (coalesce(${t}.execution_scope->>'role','')='verifier' AND dep.state='awaiting_verification' AND coalesce(q.requirement,'required')='required')
+      OR (dep.state='awaiting_verification' AND coalesce(q.requirement,'required')='required' AND ${CANONICAL_VERIFIER_SQL(t)}
+          AND dep.parent_task_id=${t}.parent_task_id AND coalesce(dep.execution_scope->>'kind','')='objective_orchestration' AND coalesce(dep.execution_scope->>'role','')='step')
       OR (coalesce(q.requirement,'required')='optional' AND dep.state IN ('failed','cancelled','escalated'))) IS NOT TRUE)`;
 
 function validOwner(input = {}) {
@@ -201,7 +208,7 @@ const PLAN_INDEXES = Object.freeze([
 ]);
 // BEFORE (2) | ROW (1) | INSERT (4) | UPDATE (16)
 const PLAN_TRIGGERS = Object.freeze([
-  { name: 'max_p005_objective_child_guard', table: 'max_durable_execution_tasks', fn: 'max_p005_objective_child_guard', type: 7, version: 'r2' },
+  { name: 'max_p005_objective_child_guard', table: 'max_durable_execution_tasks', fn: 'max_p005_objective_child_guard', type: 7, version: 'r3' },
   { name: 'max_p005_objective_dispatch_guard', table: 'max_external_action_claims', fn: 'max_p005_objective_dispatch_guard', type: 23, version: 'r1' },
   { name: 'max_p005_delegation_marker_guard', table: 'specialist_delegations', fn: 'max_p005_delegation_marker_guard', type: 23, version: 'r1' },
 ]);
@@ -330,7 +337,7 @@ async function inspectObjectiveGraphInvariant(db) {
     else if (t.proname !== e.fn || Number(t.tgtype) !== e.type) problems.push(`trigger_invalid:${e.name}`);
     else if (e.version && !String(t.prosrc).includes(`guard-version: ${e.version}`)) problems.push(`trigger_stale:${e.name}`);
   }
-  // The B2 child guard must be at the r2 level (corrections-only after admission).
+  // The B2 child guard must be at the r3 level (corrections-only after admission; ACTIVE-child limit + lifetime bound).
   try { const plan = await inspectObjectivePlanInvariant(db); for (const pr of plan.problems) if (!problems.includes(pr)) problems.push(pr); } catch (_) { problems.push('plan_invariant_unreadable'); }
   return { ok: problems.length === 0, problems };
 }
@@ -501,10 +508,12 @@ function createDurableExecutionOwnership(pool, options = {}) {
     const edges = await db.query('SELECT task_id, depends_on_task_id FROM max_durable_execution_task_dependencies WHERE tenant_id=$1 AND task_id = ANY($2::uuid[])', [fam.tenantId, ids]);
     const reqs = await db.query('SELECT task_id, depends_on_task_id, requirement FROM max_p005_objective_edge_requirements WHERE tenant_id=$1 AND task_id = ANY($2::uuid[])', [fam.tenantId, ids]);
     const sups = await db.query('SELECT superseded_task_id, replacement_task_id, step_id, ordinal FROM max_p005_objective_supersessions WHERE tenant_id=$1 AND root_task_id=$2', [fam.tenantId, fam.rootId]);
+    const admitted = await db.query("SELECT detail->>'planFingerprint' AS fp FROM max_durable_execution_task_events WHERE tenant_id=$1 AND task_id=$2 AND event='objective_plan_admitted' ORDER BY id LIMIT 1", [fam.tenantId, fam.rootId]);
+    const planFp = (admitted.rows[0] && admitted.rows[0].fp) || null;
     const decisions = await db.query("SELECT task_id, detail->>'decision' AS decision FROM max_durable_execution_task_events WHERE tenant_id=$1 AND event='objective_correction_decision' AND task_id = ANY($2::uuid[])", [fam.tenantId, ids]);
     return PR.buildFamily({
-      root: { id: String(fam.root.id), state: fam.root.state },
-      children: fam.children.map((r) => ({ id: String(r.id), logicalKey: r.logical_key, state: r.state, executionScope: r.execution_scope, parentTaskId: String(r.parent_task_id) })),
+      root: { id: String(fam.root.id), state: fam.root.state, planFingerprint: planFp },
+      children: fam.children.map((r) => ({ id: String(r.id), logicalKey: r.logical_key, state: r.state, executionScope: r.execution_scope, parentTaskId: String(r.parent_task_id), specialist: r.specialist, immutableInput: r.immutable_input })),
       edges: edges.rows.map((e) => ({ taskId: String(e.task_id), dependsOnTaskId: String(e.depends_on_task_id) })),
       requirements: reqs.rows.map((e) => ({ taskId: String(e.task_id), dependsOnTaskId: String(e.depends_on_task_id), requirement: e.requirement })),
       supersessions: sups.rows.map((s) => ({ supersededTaskId: String(s.superseded_task_id), replacementTaskId: String(s.replacement_task_id), stepId: s.step_id, ordinal: Number(s.ordinal) })),
@@ -544,6 +553,16 @@ function createDurableExecutionOwnership(pool, options = {}) {
   }
 
   /**
+   * The facts correction eligibility is decided on, all read from the locked family. maxChildren is the ACTIVE-child limit
+   * (children in a non-terminal state); the lifetime bound is maxSteps + maxReplans (the verifier counts inside maxSteps).
+   */
+  function correctionLimits(fam, family, contract) {
+    return { activeChildren: fam.children.filter((c) => !TERMINAL_STATES.includes(c.state)).length, lifetimeChildren: fam.children.length,
+      maxChildren: Number(contract.plan.maxChildren), maxRetries: Number(contract.plan.maxRetries), maxSteps: Number(contract.plan.maxSteps),
+      maxReplans: Number(contract.plan.maxReplans), replansUsed: family.next.size };
+  }
+
+  /**
    * Resolve correction eligibility for every failed effective step that has no
    * persisted decision, BEFORE any downstream terminalization. Only an
    * INELIGIBLE decision is persisted (irreversible and idempotent); an eligible
@@ -560,7 +579,7 @@ function createDurableExecutionOwnership(pool, options = {}) {
       const norm = PC.normalizeClassification(classification);
       const head = (() => { let cur = String(task.id); for (const [a, b] of family.next) if (b === cur) { cur = a; } return cur; })();
       const chain = PC.chainOrdinalOf({ headId: head, supersessions: [...family.next].map(([a, b]) => ({ supersededTaskId: a, replacementTaskId: b })) });
-      const limits = { lifetimeChildren: fam.children.length, maxChildren: Number(contract.plan.maxChildren), maxRetries: Number(contract.plan.maxRetries), maxSteps: Number(contract.plan.maxSteps), maxReplans: Number(contract.plan.maxReplans), replansUsed: family.next.size };
+      const limits = correctionLimits(fam, family, contract);
       if (norm.trusted && norm.correctable) {
         try { budget = await authority.authorizeCorrection({ tenantId: fam.tenantId, rootTaskId: fam.rootId, taskId: String(task.id), stepId: task.execution_scope.stepId, ordinal: chain.ordinal + 1, classification: norm }); }
         catch (_) { budget = { allowed: false }; }
@@ -1154,7 +1173,12 @@ function createDurableExecutionOwnership(pool, options = {}) {
     const C = require('../../packages/max/objectiveOrchestration/ObjectiveContract');
     const S = require('../../packages/max/objectiveOrchestration/SpecialistSelection');
     const rootTaskId = String(root.id); const objectiveId = String(root.objective_id);
-    if (planRows.length + correctionRows.length > Number(contract.plan.maxChildren)) bad('child_lifetime_limit');
+    // C-R2 F-1: maxChildren bounds ACTIVE (non-terminal) children only. The lifetime bound is maxSteps + maxReplans (verifier
+    // included) and corrections are bounded by maxReplans; historical child counts are never compared with maxChildren.
+    const everyChild = [...planRows, ...correctionRows];
+    if (everyChild.length > Number(contract.plan.maxSteps) + Number(contract.plan.maxReplans)) bad('child_lifetime_limit');
+    if (correctionRows.length > Number(contract.plan.maxReplans)) bad('correction_replan_limit');
+    if (everyChild.filter((r) => !TERMINAL_STATES.includes(r.state)).length > Number(contract.plan.maxChildren)) bad('child_active_limit');
     if (planRows.length !== derived.length) bad('child_active_count');
     const byId = new Map([...planRows, ...correctionRows].map((r) => [String(r.id), r]));
     const headByStep = new Map(planRows.map((r) => [r.execution_scope.stepId, r]));
@@ -1490,6 +1514,23 @@ function createDurableExecutionOwnership(pool, options = {}) {
    * runs it inside this transaction over a read-only reread, and refuses any verdict not bound to exactly this tenant,
    * objective, root, task, reported result and source. A fabricated event, evidence class or verifier name is never authority.
    */
+  /**
+   * C-R2 F-2: a canonical verifier is verified only against VERIFIED required predecessors, and only on evidence at least as new as
+   * theirs. Returns null when fine, else { code, reason }.
+   */
+  async function verifierOrdering(db, fam, task) {
+    const family = await loadFamily(db, fam);
+    const node = family.byId.get(String(task.id));
+    if (!node || !PR.isCanonicalVerifier(family, node)) return null;
+    const required = (family.deps.get(String(task.id)) || []).filter((d) => (family.requirement.get(`${task.id}>${d}`) || 'required') === 'required')
+      .map((d) => PR.effectiveTaskId(family, d));
+    if (required.some((id) => family.byId.get(id).state !== STATES.COMPLETED)) return { code: 'objective_verifier_predecessor_unverified', reason: 'predecessor_unverified' };
+    if (!required.length) return null;
+    const last = async (id) => Number((await db.query("SELECT coalesce(max(id),0) AS m FROM max_durable_execution_task_events WHERE tenant_id=$1 AND task_id=$2 AND event='specialist_completed'", [fam.tenantId, id])).rows[0].m);
+    const mine = await last(task.id);
+    for (const id of required) { if ((await last(id)) > mine) return { code: 'objective_verifier_stale', reason: 'verifier_report_predates_predecessor' }; }
+    return null;
+  }
   async function applyVerdict(input = {}) {
     requireProgressionFlags();
     const tenantId = text(input.tenantId, 'tenantId'); const rootTaskId = text(input.rootTaskId, 'rootTaskId');
@@ -1515,6 +1556,8 @@ function createDurableExecutionOwnership(pool, options = {}) {
           if (prior.from_state !== STATES.AWAITING_VERIFICATION || prior.to_state !== expectTo) throw inconsistent('transition_mismatch');
           if (task.state !== expectTo) throw inconsistent('task_state_mismatch');
           if (expectTo === STATES.COMPLETED) {
+            const ord = await verifierOrdering(db, fam, task);
+            if (ord && ord.code === 'objective_verifier_predecessor_unverified') throw inconsistent(ord.reason);
             if (JSON.stringify(task.evidence_refs) !== JSON.stringify(d.evidenceRefs)) throw inconsistent('evidence_mismatch');
           } else if (d.resultFingerprint !== PV.resultFingerprint(task.result_ref, task.evidence_refs)) throw inconsistent('result_mismatch');
           const src = authority.resolveVerdictSource(sourceId);
@@ -1532,6 +1575,19 @@ function createDurableExecutionOwnership(pool, options = {}) {
         if (TERMINAL.includes(fam.root.state)) throw error('durable_task_state_conflict', 'The objective is terminal.');
         const actions = await actionStates(db, tenantId, taskId);
         if (anyIn(actions, UNRESOLVED_ACTION_STATES)) throw error('durable_task_external_action_unresolved', 'Task has an external action requiring reconciliation.', { actionStates: actions });
+        // C-R2 V1: a passed deadline is decided before any verdict source runs, exactly as recovery would decide it.
+        const late = (await db.query('SELECT (deadline_at IS NOT NULL AND deadline_at <= clock_timestamp()) AS late FROM max_durable_execution_tasks WHERE id=$1 AND tenant_id=$2', [taskId, tenantId])).rows[0];
+        if (late && late.late === true) {
+          const esc = (await db.query(`UPDATE max_durable_execution_tasks SET state='escalated', recovery_reason='verification_deadline_exceeded', escalation_reason='verification_deadline_exceeded', ownership_token=NULL, lease_expires_at=NULL, updated_at=clock_timestamp()
+            WHERE id=$1 AND tenant_id=$2 AND state='awaiting_verification' RETURNING *`, [taskId, tenantId])).rows[0];
+          if (!esc) throw error('objective_family_inconsistent', 'The task changed state underneath its deadline decision.');
+          await event(db, esc, 'objective_verification_deadline_exceeded', STATES.AWAITING_VERIFICATION, STATES.ESCALATED, { sourceId, rootTaskId });
+          Object.assign(task, esc);
+          const settledD = await settle(db, fam, { mode: 'full', origin: taskId });
+          return { applied: false, deadlineExceeded: true, outcome: 'deadline_exceeded', taskState: esc.state, rootState: fam.root.state, actions: settledD.actions };
+        }
+        const ordering = await verifierOrdering(db, fam, task);
+        if (ordering) throw error(ordering.code, 'The verifier cannot be verified against its predecessors.', { reason: ordering.reason });
         if (attemptRows.length >= maxAttempts) {
           // Recorded attempts already reach the bound (e.g. an interrupted exhaustion): no further source run, escalate.
           const esc = (await db.query(`UPDATE max_durable_execution_tasks SET state='escalated', recovery_reason='verification_attempts_exhausted', escalation_reason='verification_attempts_exhausted', updated_at=clock_timestamp()
@@ -1623,7 +1679,7 @@ function createDurableExecutionOwnership(pool, options = {}) {
           try { budget = await authority.authorizeCorrection({ tenantId, rootTaskId, taskId, stepId: tail.execution_scope.stepId, ordinal: chain.ordinal + 1, classification: norm }); } catch (_) { budget = { allowed: false }; }
         }
         const verdict = PC.evaluateEligibility({ task: { state: tail.state }, classification: norm, budget, chain: { ordinal: chain.ordinal },
-          family: { lifetimeChildren: fam.children.length, maxChildren: Number(contract.plan.maxChildren), maxRetries: Number(contract.plan.maxRetries), maxSteps: Number(contract.plan.maxSteps), maxReplans: Number(contract.plan.maxReplans), replansUsed: family.next.size }, actions });
+          family: correctionLimits(fam, family, contract), actions });
         if (!verdict.eligible) throw error('objective_correction_ineligible', `The step is not eligible for correction: ${verdict.reason}.`, { reason: verdict.reason, decision: verdict.decision });
         const head = fam.children.find((c) => String(c.id) === headId);
         const ordinal = chain.ordinal + 1; const stepId = head.execution_scope.stepId; const isVerifier = head.execution_scope.role === 'verifier';

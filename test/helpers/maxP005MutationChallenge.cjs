@@ -39,6 +39,8 @@ const SUITES = {
   cSeeded: T('maxP005PackageCR1SeededConcurrencyPostgres.test.js'),
   cCrash: T('maxP005PackageCR1CrashPostgres.test.js'),
   cC1: T('maxP005PackageCC1LegacyStatementLogPostgres.test.js'),
+  cR2: T('maxP005PackageCR2ReviewRegressionPostgres.test.js'),
+  cSurv: T('maxP005PackageCR2SurvivorsPostgres.test.js'),
   unit: 'packages/max/tests/objectiveProgression.test.js',
 };
 const ALL = Object.values(SUITES);
@@ -48,6 +50,8 @@ const LEDGER = 'services/maxReliability/externalActionLedger.js';
 const MIGRATION = 'migrations/2026-11-29-max-p0-005-package-b-durable-admission.sql';
 const READONLY = 'services/maxReliability/objectiveReadOnly.js';
 const C1M = 'migrations/2026-12-02-max-p0-005-package-c-graph-progression.sql';
+const C2M = 'migrations/2026-12-03-max-p0-005-package-c-corrections.sql';
+const PROG = 'packages/max/objectiveOrchestration/ObjectiveProgression.js';
 const CORR = 'packages/max/objectiveOrchestration/ObjectiveCorrection.js';
 const DELEGATION = 'packages/max/specialistDelegation/index.js';
 const ADAPTER = 'packages/max/objectiveOrchestration/ObjectiveTaskAdmission.js';
@@ -123,6 +127,34 @@ const MUTANTS = [
   ["M65", STORE, "AND dep.state <> 'completed')`;", "AND dep.state NOT IN ('completed','failed'))`;", ["cC1"], "C-R1/C-1: legacy readiness SQL is statement-identical to the baseline"],
   ["M66", STORE, "await db.query(\"SELECT set_config('max_p005.objective_verdict', '', true)\");", "await db.query(\"SELECT set_config('max_p005.objective_verdict', '', true)\"); await db.query('COMMIT'); await db.query('BEGIN');", ["cCrash"], "C-R1: verdict application is one atomic transaction (an interior COMMIT leaves a partial state)"],
   ["M67", STORE, "if (attemptRows.length >= maxAttempts) {", "if (false) {", ["cLimits"], "C-R1: recorded attempts at the bound escalate without consulting the source"],
+  // ---- Package C-R2 (F-1 active child limit, F-2 canonical verifier, V1 deadline, survivor assertions) ----
+  ["M68", CORR, "family.activeChildren + 1 > family.maxChildren", "family.lifetimeChildren + 1 > family.maxChildren", ["cR2", "unit"], "C-R2 F-1: maxChildren counts ACTIVE children (pure eligibility)"],
+  ["M69", C2M, "    IF active_count >= max_children THEN", "    IF child_count >= max_children THEN", ["cR2"], "C-R2 F-1: DB guard active limit counts non-terminal children only"],
+  ["M70", C2M, "    IF child_count >= max_steps + max_replans THEN", "    IF false THEN", ["cR2"], "C-R2 F-1: DB guard lifetime bound maxSteps + maxReplans"],
+  ["M71", STORE, "      AND ${t}.specialist='max_objective_verifier' AND ${t}.parent_task_id IS NOT NULL", "      AND ${t}.parent_task_id IS NOT NULL", ["cR2"], "C-R2 F-2: canonical verifier specialist (SQL claim)"],
+  ["M72", STORE, "      AND ${t}.immutable_input->>'planFingerprint' IS NOT NULL\n      AND ${t}.immutable_input->>'planFingerprint' = (SELECT ev.detail->>'planFingerprint' FROM max_durable_execution_task_events ev\n          WHERE ev.tenant_id=${t}.tenant_id AND ev.task_id=${t}.parent_task_id AND ev.event='objective_plan_admitted' ORDER BY ev.id LIMIT 1))`;", "      AND ${t}.immutable_input->>'planFingerprint' IS NOT NULL)`;", ["cR2"], "C-R2 F-2: verifier plan binding (SQL claim)"],
+  ["M73", STORE, "          AND dep.parent_task_id=${t}.parent_task_id AND coalesce(dep.execution_scope->>'kind','')='objective_orchestration' AND coalesce(dep.execution_scope->>'role','')='step')", "          )", ["cR2"], "C-R2 F-2: verifier waits only on an objective STEP of its own root (SQL claim)"],
+  ["M74", STORE, "OR (dep.state='awaiting_verification' AND coalesce(q.requirement,'required')='required' AND ${CANONICAL_VERIFIER_SQL(t)}", "OR (dep.state='awaiting_verification' AND ${CANONICAL_VERIFIER_SQL(t)}", ["cR2"], "C-R2 F-2: verifier exception requires a REQUIRED edge (SQL claim)"],
+  ["M75", PROG, "const verifier = isCanonicalVerifier(family, task);", "const verifier = isVerifier(task);", ["unit"], "C-R2 F-2: pure dependency evaluation uses the canonical verifier, not the role"],
+  ["M76", STORE, "        const ordering = await verifierOrdering(db, fam, task);\n        if (ordering) throw", "        const ordering = null;\n        if (ordering) throw", ["cR2"], "C-R2 F-2: verifier verdict requires verified required predecessors"],
+  ["M77", STORE, "if ((await last(id)) > mine) return", "if (false) return", ["cR2"], "C-R2 F-2: a verifier report older than its predecessor's is stale"],
+  ["M78", STORE, "            if (ord && ord.code === 'objective_verifier_predecessor_unverified') throw inconsistent(ord.reason);", "", ["cR2"], "C-R2 F-2: replay of a verifier verdict re-checks its predecessors"],
+  ["M79", STORE, "if (late && late.late === true) {", "if (false) {", ["cR2"], "C-R2 V1: a verdict after the task deadline escalates, never completes"],
+  ["M81", STORE, "const finalState = afterDispatch ? STATES.ESCALATED : to;", "const finalState = to;", ["cSurv"], "C-R2 X05: a possibly dispatched task is escalated, never cancelled"],
+  ["M82", STORE, "if (TERMINAL.includes(fam.root.state)) throw error('durable_task_state_conflict', 'The objective is terminal.');", "", ["cSurv"], "C-R2 X07: no verdict under a terminal root"],
+  ["M83", STORE, "        if (anyIn(actions, UNRESOLVED_ACTION_STATES)) throw error('durable_task_external_action_unresolved', 'Task has an external action requiring reconciliation.', { actionStates: actions });\n        // C-R2 V1", "        // C-R2 V1", ["cSurv"], "C-R2 X08: an unresolved external action blocks the verification attempt"],
+  ["M84", CORR, "chain.ordinal >= MAX_CORRECTIONS_PER_STEP || chain.ordinal >= family.maxRetries", "chain.ordinal >= MAX_CORRECTIONS_PER_STEP", ["cSurv"], "C-R2 X10: per-step correction bound is min(3, maxRetries)"],
+  ["M85", STORE, "if (n > Math.min(PC.MAX_CORRECTIONS_PER_STEP, Number(contract.plan.maxRetries))) bad('correction_limit');", "", ["cSurv"], "C-R2 X12: replay per-step correction limit"],
+  ["M86", STORE, "if (family.decided.has(taskId)) throw error('objective_correction_ineligible', 'An irreversible ineligible decision exists for this step.', { reason: family.decided.get(taskId) });", "", ["cSurv"], "C-R2 X13: a persisted ineligible decision blocks later correction"],
+  ["M87", STORE, "if (overdue) {\n          await terminateObjective", "if (false) {\n          await terminateObjective", ["cSurv"], "C-R2 X14: objective deadline escalation"],
+  ["M88", C1M, "IF max_retries IS NULL OR NEW.ordinal > LEAST(3, max_retries) THEN", "IF false THEN", ["cSurv"], "C-R2 X15: DB supersession per-step limit"],
+  ["M89", C1M, "IF rep.accepted_at < sup.accepted_at THEN RAISE EXCEPTION 'MAX-P0-005 C: a replacement cannot predate the task it supersedes'; END IF;", "", ["cSurv"], "C-R2 X17: DB replacement cannot predate the superseded task"],
+  ["M90", STORE, "else if (task.state === STATES.AWAITING_VERIFICATION) { decision = 'escalated'; reason = 'verification_deadline_exceeded'; }", "", ["cSurv"], "C-R2 X20: recovery verification-deadline decision"],
+  ["M91", STORE, "const root = (await db.query(`SELECT * FROM max_durable_execution_tasks WHERE id=$1 AND tenant_id=$2 FOR UPDATE ${skipLocked ? 'SKIP LOCKED' : ''}`, [rootId, tenantId])).rows[0];", "const root = (await db.query(`SELECT * FROM max_durable_execution_tasks WHERE id=$1 AND tenant_id=$2 FOR UPDATE`, [rootId, tenantId])).rows[0];", ["cSurv"], "C-R2 X22: recovery skips (never waits on) a busy family"],
+  ["M92", STORE, "const CLAIMABLE = [STATES.QUEUED];", "const CLAIMABLE = [STATES.QUEUED, STATES.RECOVERY_REQUIRED];", ["cSurv"], "C-R2 V01: legacy claim eligibility (param value the statement log cannot see)"],
+  ["M93", STORE, "const MAX_RETRY_BUDGET = 100;", "const MAX_RETRY_BUDGET = 7;", ["cSurv"], "C-R2 V03: legacy retry ceiling"],
+  ["M94", STORE, "await propagateDependencyFailure(db, o.tenantId, o.taskId, escalationReason || 'dependency_failed');", "await propagateDependencyFailure(db, o.tenantId, o.taskId, 'dependency_cancelled');", ["cSurv"], "C-R2 V02: legacy dependent reason after an upstream failure"],
+  ["M95", STORE, "else if (task.state === STATES.AWAITING_VERIFICATION) reason = 'verification_deadline_exceeded';", "else if (task.state === STATES.AWAITING_VERIFICATION) reason = 'deadline_exceeded';", ["cSurv"], "C-R2 X20: recoverExpired verification-deadline reason"],
 ];
 
 // Mutants proven EQUIVALENT on the public surface and therefore not counted as
@@ -133,6 +165,7 @@ const MUTANTS = [
 // those callers' checks and are killed. test/maxP005PackageBStructure.test.js pins
 // that both caller pre-checks exist and precede the call.
 const EQUIVALENT = [
+  { id: 'M80', guard: 'replay active-child limit: unreachable once every correction supersedes a FAILED (terminal) task of an admitted step, so active children <= plan children <= maxChildren (plan admission); kept as defence in depth' },
   { id: 'M03', guard: 'trustedAuthorization actor-tenant binding (redundant with both callers\' identical pre-check)' },
 ];
 

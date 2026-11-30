@@ -119,7 +119,7 @@ test('R1 the two schema-invariant implementations name the same indexes and trig
   // Per-trigger versions: the B2 child guard is at r2 (Package C), the dispatch and marker guards stay at the plan version.
   assert.ok(report.includes('guard-version: ${version}') && report.includes(`'max_p005_objective_dispatch_guard', 'max_external_action_claims', 23, '${version}'`)
     && report.includes(`'max_p005_delegation_marker_guard', 'specialist_delegations', 23, '${version}'`), 'the report requires the same guard version');
-  assert.ok(report.includes("'max_p005_objective_child_guard', 'max_durable_execution_tasks', 7, 'r2'") && /version: 'r2'/.test(store), 'child guard pinned at r2 in both implementations');
+  assert.ok(report.includes("'max_p005_objective_child_guard', 'max_durable_execution_tasks', 7, 'r3'") && /version: 'r3'/.test(store), 'child guard pinned at r3 in both implementations');
 });
 
 test('R1 the dedicated PG18 workflow pins and verifies the running server version, using the shared provisioning action', () => {

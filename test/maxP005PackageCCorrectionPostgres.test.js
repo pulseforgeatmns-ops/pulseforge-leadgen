@@ -78,7 +78,7 @@ test('R-6 the supersession graph is append-only, same-root and acyclic at the da
     [o.tenantId, o.rootId, r.replacementTaskId, other.observe]));
 });
 
-test('R-7 correction children cannot be inserted outside the authorized path (child guard r2)', async () => {
+test('R-7 correction children cannot be inserted outside the authorized path (child guard r3)', async () => {
   const o = await failedObjective('c-r7');
   await assert.rejects(fx.pool.query(`INSERT INTO max_durable_execution_tasks(id,tenant_id,objective_id,parent_task_id,logical_key,input_fingerprint,specialist,execution_scope,immutable_input,state)
     VALUES (gen_random_uuid(),$1,$2,$3,'rogue#correction-1',$4,'scout','{"kind":"objective_orchestration","role":"step"}'::jsonb,'{"correction":{}}'::jsonb,'queued')`, [o.tenantId, String(o.objective.id), o.rootId, 'a'.repeat(64)]), /authorized correction/);
@@ -92,13 +92,18 @@ test('R-8 replay validation rejects a forged correction child even if it is plau
   await assert.rejects(fx.tasks.progressObjective({ tenantId: o.tenantId, rootTaskId: o.rootId }), (e) => /plan|inconsistent|correction/.test(e.code + e.message));
 });
 
-test('R-9 the correction limit is explicit and counts the lifetime child budget', async () => {
+test('R-9 (C-R2 F-1) maxChildren is the ACTIVE-child limit: at the ceiling the failed (terminal) step is replaced, active children never exceed it', async () => {
+  // maxChildren 3 == the three plan children. The failed step is terminal and not counted, so its replacement is a 3rd ACTIVE child.
+  // (A refusal by the active limit cannot be produced through the store with a verified plan: the family integrity check rejects any
+  // extra child first. It is exercised at the pure level by U-3/U-10 and at the database by R2-A4.)
   const o = await fx.admitted('c-r9', F.contract({ plan: { maxSteps: 5, maxChildren: 3, maxReplans: 2, maxRetries: 4 } }));
   fx.setClassification(TRUSTED); fx.setBudget({ allowed: true });
   const c = await fx.claimRun(o.tenantId, o.observe);
   await fx.tasks.fail({ tenantId: o.tenantId, taskId: o.observe, ownershipToken: c.ownershipToken, fenceEpoch: c.fenceEpoch, reason: 'x', retryable: false });
-  // With the lifetime child limit already consumed the failure is an irreversible ineligible decision: the root fails at failure time (a trusted, final classification).
-  await assert.rejects(fx.tasks.requestCorrection({ tenantId: o.tenantId, rootTaskId: o.rootId, taskId: o.observe }), F.code('objective_correction_ineligible'));
-  assert.equal(await fx.state(o.rootId), 'failed');
-  assert.equal(await fx.n('SELECT count(*) n FROM max_p005_objective_supersessions WHERE tenant_id=$1', [o.tenantId]), 0);
+  const r = await fx.tasks.requestCorrection({ tenantId: o.tenantId, rootTaskId: o.rootId, taskId: o.observe });
+  assert.equal(r.created, true);
+  assert.equal(await fx.n("SELECT count(*)::int AS n FROM max_durable_execution_tasks WHERE parent_task_id=$1 AND state NOT IN ('completed','failed','cancelled','escalated')", [o.rootId]), 3);
+  assert.equal(await fx.n('SELECT count(*) n FROM max_p005_objective_supersessions WHERE tenant_id=$1', [o.tenantId]), 1);
 });
+
+

@@ -119,7 +119,7 @@ async function main() {
       ['max_durable_execution_tasks_objective_step_delegation', 'max_durable_execution_tasks', ['tenant_id'], 'immutable_inputdelegationid', 'parent_task_idisnotnullandimmutable_inputdelegationid'],
     ];
     const B_TRIGGERS = [
-      ['max_p005_objective_child_guard', 'max_durable_execution_tasks', 7, 'r2'],
+      ['max_p005_objective_child_guard', 'max_durable_execution_tasks', 7, 'r3'],
       ['max_p005_objective_dispatch_guard', 'max_external_action_claims', 23, 'r1'],
       ['max_p005_delegation_marker_guard', 'specialist_delegations', 23, 'r1'],
     ];

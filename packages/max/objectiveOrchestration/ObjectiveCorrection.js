@@ -35,7 +35,9 @@ function normalizeClassification(raw) {
  *   classification  raw result of the trusted classifier (normalized here)
  *   budget          raw result of the trusted correction gate ({ allowed: true } is the only allow)
  *   chain           { ordinal: number of corrections already made for this step }
- *   family          { lifetimeChildren, maxChildren, maxRetries }
+ *   family          { activeChildren, lifetimeChildren, maxChildren, maxRetries, maxSteps, maxReplans, replansUsed }
+ *                   activeChildren = children in a NON-terminal state (maxChildren is the ACTIVE-child limit, C-R2 F-1);
+ *                   lifetimeChildren = every child ever materialised (bounded by maxSteps + maxReplans, verifier included).
  *   actions         external action state counts for the task (must be empty/clean)
  */
 function evaluateEligibility({ task, classification, budget, chain, family, actions = {} }) {
@@ -49,7 +51,9 @@ function evaluateEligibility({ task, classification, budget, chain, family, acti
   if (!Number.isSafeInteger(family.maxReplans) || !Number.isSafeInteger(family.replansUsed) || family.replansUsed >= family.maxReplans) return { eligible: false, decision: 'ineligible', reason: 'replan_limit_reached', classification: c };
   // Lifetime task bound: maxSteps (which counts the verifier child) + maxReplans.
   if (!Number.isSafeInteger(family.maxSteps) || family.lifetimeChildren >= family.maxSteps + family.maxReplans) return { eligible: false, decision: 'ineligible', reason: 'task_limit_reached', classification: c };
-  if (family.lifetimeChildren >= family.maxChildren) return { eligible: false, decision: 'ineligible', reason: 'child_limit_reached', classification: c };
+  // C-R2 F-1: maxChildren bounds the children that may be ACTIVE at once. The failed step being superseded is terminal and is
+  // not counted; the replacement would be one more active child. Terminal (completed/failed/cancelled/escalated) children never count.
+  if (!Number.isSafeInteger(family.activeChildren) || family.activeChildren + 1 > family.maxChildren) return { eligible: false, decision: 'ineligible', reason: 'active_child_limit_reached', classification: c };
   if (!plain(budget) || budget.allowed !== true) return { eligible: false, decision: 'ineligible', reason: 'correction_budget_denied', classification: c };
   return { eligible: true, decision: 'eligible', reason: 'eligible', classification: c };
 }

@@ -30,6 +30,18 @@ const bad = (code, message) => new ObjectiveProgressionError(code, message);
 const isChild = (task) => !!task && !!task.parentTaskId;
 const roleOf = (task) => (task && task.executionScope && task.executionScope.role) || null;
 const isVerifier = (task) => roleOf(task) === 'verifier';
+const INTERNAL_VERIFIER = 'max_objective_verifier';
+/**
+ * C-R2 F-2: the canonical verifier, never merely a verifier ROLE. It is a child of THIS root, in the objective_orchestration scope,
+ * carries the internal verifier specialist and is bound (immutable input) to the plan the root admitted.
+ */
+function isCanonicalVerifier(family, task) {
+  return !!task && roleOf(task) === 'verifier' && !!family.root.planFingerprint
+    && String(task.parentTaskId) === String(family.root.id)
+    && !!task.executionScope && task.executionScope.kind === 'objective_orchestration'
+    && task.specialist === INTERNAL_VERIFIER
+    && !!task.immutableInput && task.immutableInput.planFingerprint === family.root.planFingerprint;
+}
 const isTerminal = (state) => TERMINAL_SET.has(state);
 
 /**
@@ -110,7 +122,7 @@ function needsDecision(family, state = (t) => t.state) {
 function evaluateDependencies(family, task, state, correctable) {
   const id = String(task.id);
   const edges = family.deps.get(id) || [];
-  const verifier = isVerifier(task);
+  const verifier = isCanonicalVerifier(family, task);
   const result = { status: 'eligible', unmet: [] };
   let dead = null; let held = false; let pending = false;
   for (const dep of edges) {
@@ -118,7 +130,9 @@ function evaluateDependencies(family, task, state, correctable) {
     const eff = effectiveTaskId(family, dep);
     const effTask = family.byId.get(eff);
     const s = state(effTask);
-    const satisfied = s === 'completed' || (verifier && requirement === 'required' && s === REPORTED);
+    // The reported-predecessor exception is for the canonical verifier on a REQUIRED edge to an objective STEP of this root.
+    const satisfied = s === 'completed' || (verifier && requirement === 'required' && s === REPORTED
+      && !!effTask && roleOf(effTask) === 'step' && String(effTask.parentTaskId) === String(family.root.id));
     if (satisfied) continue;
     if (DEAD_STATES.has(s)) {
       if (s === 'failed' && !family.decided.has(eff) && correctable(effTask)) { held = true; result.unmet.push({ dependency: dep, effective: eff, state: s, kind: 'held' }); continue; }
@@ -213,5 +227,5 @@ function cascadePlan(family, reason) {
 module.exports = {
   TERMINAL, REPORTED, REQUIREMENTS, MAX_CHAIN, ObjectiveProgressionError,
   buildFamily, effectiveTaskId, effectiveSteps, needsDecision, evaluateDependencies, computeProgression, cascadePlan,
-  isTerminal, isVerifier, isChild, roleOf,
+  isTerminal, isVerifier, isCanonicalVerifier, isChild, roleOf,
 };

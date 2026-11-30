@@ -98,7 +98,7 @@ Tests live in `packages/max/tests/objectivePlan.test.js`; names carry the tag.
 
 Starting commit `184604ba0f4060312f7bdfdf450e1d30ace5ce49`. Package A files and migrations are untouched. F2, F3, F4, F7 and F8 are intentionally not addressed here.
 
-**Standing v1 rulings.** The template is all-required (optional-branch semantics deferred). `maxChildren` keeps its meaning of "maximum active children"; until Package C implements progression/concurrency, Package B v1 conservatively caps *total* materialized children at that limit (`planningLimits().childCeilingSemantics = 'total_materialized_children_v1_temporary'`). The refusal ceiling is unchanged.
+**Standing v1 rulings.** The template is all-required (optional-branch semantics deferred). `maxChildren` keeps its meaning of "maximum active (non-terminal) children". At admission every plan child is active, so Package B bounds the plan by it (`planningLimits().childCeilingSemantics = 'total_materialized_children_v1_temporary'` is retained as the stable identifier of that admission-time rule). Package C (C-R2 F-1) applies `maxChildren` to ACTIVE children only after admission; the lifetime bound is `maxSteps + maxReplans`. The refusal ceiling is unchanged.
 
 | Finding | Change | Permanent tests |
 |---|---|---|

@@ -1,6 +1,8 @@
 -- MAX-P0-005 Package C (part 2): corrections. Additive, operator-applied only; never startup DDL.
--- Redefines the Package B2 child guard as guard-version r2: after a plan is admitted, a child can
--- only be added by an authorized correction transaction. Requires part 1.
+-- Redefines the Package B2 child guard as guard-version r3: after a plan is admitted, a child can
+-- only be added by an authorized correction transaction, and then only within the ACTIVE-child limit
+-- (maxChildren counts NON-terminal children) and the lifetime bound (maxSteps + maxReplans, verifier
+-- included). Requires part 1. Idempotent: re-applying upgrades an r2 guard to r3 (C-R2 F-1).
 BEGIN;
 DO $$
 BEGIN
@@ -22,8 +24,9 @@ END $$;
 
 CREATE OR REPLACE FUNCTION max_p005_objective_child_guard() RETURNS trigger
 LANGUAGE plpgsql AS $$
--- guard-version: r2
-DECLARE parent_row max_durable_execution_tasks%ROWTYPE; max_children integer; child_count integer; parent_is_root boolean;
+-- guard-version: r3
+DECLARE parent_row max_durable_execution_tasks%ROWTYPE; max_children integer; max_steps integer; max_replans integer;
+  child_count integer; active_count integer; parent_is_root boolean; plan_admitted boolean;
 BEGIN
   IF NEW.parent_task_id IS NULL THEN
     IF NEW.execution_scope->>'kind' = 'objective_orchestration' AND NEW.execution_scope->>'role' IN ('step','verifier') THEN
@@ -62,14 +65,32 @@ BEGIN
   IF max_children IS NULL OR max_children < 1 THEN
     RAISE EXCEPTION 'MAX-P0-005 B2: root contract has invalid maxChildren';
   END IF;
+  SELECT EXISTS (SELECT 1 FROM max_durable_execution_task_events e WHERE e.tenant_id=NEW.tenant_id AND e.task_id=NEW.parent_task_id AND e.event='objective_plan_admitted') INTO plan_admitted;
   SELECT count(*) INTO child_count FROM max_durable_execution_tasks
     WHERE tenant_id=NEW.tenant_id AND parent_task_id=NEW.parent_task_id;
-  IF child_count >= max_children THEN
-    RAISE EXCEPTION 'MAX-P0-005 B2: objective child limit exceeded';
-  END IF;
-  -- r2 (Package C): once a plan is admitted, the ONLY way to add a child is an authorized
-  -- correction (tx-local capability = this root's id) carrying a correction marker.
-  IF EXISTS (SELECT 1 FROM max_durable_execution_task_events e WHERE e.tenant_id=NEW.tenant_id AND e.task_id=NEW.parent_task_id AND e.event='objective_plan_admitted') THEN
+  IF NOT plan_admitted THEN
+    -- Admission: every plan child is created in this one transaction, so the total IS the active count.
+    IF child_count >= max_children THEN
+      RAISE EXCEPTION 'MAX-P0-005 B2: objective child limit exceeded';
+    END IF;
+  ELSE
+    -- r3: maxChildren is the ACTIVE-child limit. Only non-terminal children count; a failed step being superseded does not.
+    SELECT count(*) INTO active_count FROM max_durable_execution_tasks
+      WHERE tenant_id=NEW.tenant_id AND parent_task_id=NEW.parent_task_id AND state NOT IN ('completed','failed','cancelled','escalated');
+    IF active_count >= max_children THEN
+      RAISE EXCEPTION 'MAX-P0-005 B2: objective child limit exceeded';
+    END IF;
+    -- Lifetime bound: maxSteps (which counts the verifier) + maxReplans, whatever the children's states.
+    max_steps := (parent_row.immutable_input->'contract'->'plan'->>'maxSteps')::integer;
+    max_replans := (parent_row.immutable_input->'contract'->'plan'->>'maxReplans')::integer;
+    IF max_steps IS NULL OR max_replans IS NULL OR max_steps < 1 OR max_replans < 0 THEN
+      RAISE EXCEPTION 'MAX-P0-005 C: root contract has invalid maxSteps or maxReplans';
+    END IF;
+    IF child_count >= max_steps + max_replans THEN
+      RAISE EXCEPTION 'MAX-P0-005 C: objective lifetime child limit exceeded';
+    END IF;
+    -- r2 (Package C): once a plan is admitted, the ONLY way to add a child is an authorized
+    -- correction (tx-local capability = this root's id) carrying a correction marker.
     IF current_setting('max_p005.objective_correction', true) IS DISTINCT FROM NEW.parent_task_id::text
        OR NOT (NEW.immutable_input ? 'correction') THEN
       RAISE EXCEPTION 'MAX-P0-005 C: after admission an objective child can only be added by an authorized correction';

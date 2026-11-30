@@ -51,9 +51,9 @@ test('C-S6 the public store surface exposes the four Package C methods and no in
   for (const m of ['acceptOn', 'settle', 'terminateObjective', 'familyTx']) assert.ok(!ret.split('\n')[0].includes(`${m},`), `${m} stays internal`);
 });
 
-test('C-S7 both schema inspectors pin the child guard at r2 and the graph invariant at c1', () => {
+test('C-S7 both schema inspectors pin the child guard at r3 and the graph invariant at c1', () => {
   const { GRAPH_INVARIANT_VERSION } = require('../services/maxReliability/durableExecutionOwnership');
   assert.equal(GRAPH_INVARIANT_VERSION, 'c1');
-  assert.ok(read('migrations/2026-12-03-max-p0-005-package-c-corrections.sql').includes('guard-version: r2'));
+  assert.ok(read('migrations/2026-12-03-max-p0-005-package-c-corrections.sql').includes('guard-version: r3'));
   assert.ok(read('scripts/max-reliability/schemaReport.cjs').includes('packageC'));
 });

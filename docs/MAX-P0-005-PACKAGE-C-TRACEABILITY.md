@@ -31,12 +31,33 @@ All recommendations U1–U10 are approved, subject to the five refinements below
 
 Design notes a reviewer should confirm:
 * `attemptKey` is optional and caller-supplied; without it every source run is an attempt (the conservative reading). A forged *error* event can only **reduce** the remaining attempts (fail-safe direction).
-* `maxChildren` stays the v1 conservative *lifetime* child bound (stricter than "active ≤ maxChildren"); a correction replaces one child with one child so the active count never grows.
+* (C-R2 F-1, supersedes the R1 note) `maxChildren` bounds ACTIVE (non-terminal) children only; the lifetime bound is `maxSteps + maxReplans` (verifier counted) and corrections are bounded by `maxReplans`. The R1 reading (a lifetime `maxChildren` cap) was stricter than the contract and made a plan at its `maxChildren` ceiling uncorrectable. Enforced identically in pure eligibility, transactional admission, the DB child guard (**r3**), the schema inspectors' pin and replay verification.
 * The task-limit check (`lifetime ≤ maxSteps + maxReplans`) is defence in depth: through the store it is unreachable while the replan bound holds (children = plan steps + replans ≤ maxSteps + replansUsed). It is killed at the pure level (U-6, M62) and recorded as such in §6.
 * The verifier-role step is promotable while its required predecessor is `awaiting_verification` (it must re-read the reported evidence — original specification §5). Non-verifier steps never are (D-C2, U-7).
 * Hand-built graph shapes (diamond join, optional edge) are, by design, refused by the store's own replay verification (`verifyAdmittedPlan`, fail-closed), so they are exercised at the pure level (U-7…U-9) and at the SQL claim-readiness boundary (D-C5a, D-C6a/b) only. No production admission authority was expanded.
 
-## 3. Acceptance matrix C-1 … C-16
+## 2a. C-R2 remediation (independent C-R1 review: REQUEST CHANGES)
+
+| Item | Change | Evidence |
+|---|---|---|
+| **F-1** | `maxChildren` is the ACTIVE non-terminal child limit (reason `active_child_limit_reached`); `maxSteps + maxReplans` stays the lifetime bound. DB child guard `guard-version: r3` (C2 migration edited in place: it has not been applied anywhere); store inspector and `schemaReport.cjs` pin r3; replay checks `child_lifetime_limit`, `correction_replan_limit`, `child_active_limit`. | `maxP005PackageCR2ReviewRegressionPostgres` R2-A1…A4; unit U-3/U-10; mutants M68–M70, M80 |
+| **F-2** | The `awaiting_verification` predecessor exception belongs to the **canonical verifier** only: objective scope, role `verifier`, specialist `max_objective_verifier`, child of this root, bound to the root's admitted `planFingerprint`, on a REQUIRED edge to an objective STEP of the same root. Identical in `evaluateDependencies` (pure), `READY_C_SQL` (claim) and the claim path used by recovery. `applyVerdict` refuses a verifier verdict while any required effective predecessor is unverified (`objective_verifier_predecessor_unverified`) or the verifier's report predates a predecessor's (`objective_verifier_stale`, no state change); replay of a verifier verdict re-checks predecessors (`objective_verdict_inconsistent`, `predecessor_unverified`). | R2-B1…B9; unit U-11; mutants M71–M78 |
+| **V1** (additional finding, reviewer probe 3) | A verdict arriving after the task's deadline but before recovery no longer completes the task: it escalates with `verification_deadline_exceeded` before any source runs (`deadlineExceeded:true`). Not in the original R2 authorization text I was given; flagged for the reviewer. | R2-C1; mutant M79 |
+| **Survivors** | Dedicated assertions for X05, X07, X08, X10 (maxRetries 1 and 2), X11 (retargeted to lifetime/replan replay), X12, X13, X14, X15 (re-anchored: `IF max_retries IS NULL OR NEW.ordinal > LEAST(3, max_retries) THEN`), X17, X20, X22, V01–V03; X01/X02/X04 boundaries are asserted by R2-B5/B7/B8 and U-11. | `maxP005PackageCR2SurvivorsPostgres`; mutants M81–M94 |
+
+## 3. Acceptance matrix (R1 labels C-1 … C-16 — these are NOT the approved plan's identifiers)
+
+> **Identifier provenance (C-R2 R2-D).** The approved Package C implementation plan is not in the repository or in any source available to this session, so its acceptance identifiers could not be restored verbatim. What is verifiably original and committed is: rulings **U1–U10** and **refinements 1–5** (§1, from the d3dea3a baseline), the test-id families **P-/R-/K-/S-** (§5), and the specification's **§5 criteria 1–15** (below). The `C-1…C-16` labels are the R1 rewrite's own numbering and are kept only as a secondary index into the same evidence.
+>
+> | Spec §5 criterion | Package C evidence |
+> |---|---|
+> | 3 (acyclic tenant-scoped graph, no duplicate dispatch, direct-SQL cross-tenant/cycle refusals) | `maxP005PackageCSchemaPostgres`, D-C12, X04/X16 mutants, supersession guard S-X15/S-X17 |
+> | 5 (success report ≠ completed; only a verifier reread completes; forged record cannot) | P-1…P-9, A-5…A-9, R2-B1…B9 |
+> | 7 (process death at every boundary: documented recover/escalate only) | `maxP005PackageCR1CrashPostgres`, `…R1SeededConcurrencyPostgres` |
+> | 10 (flags default-off; default-off behaviour compatible) | C-1 (revised) golden statement log, C-S1/C-S7 |
+> | 12 (full reliability lane, no skipped PostgreSQL test) | `npm run test:max:reliability-core` |
+> | 15 (fixed lock order, no deadlock, no fence bypass) | K-1…K-6, seeded concurrency, M-series mutants |
+> | 1, 2, 4, 6, 8, 9, 11, 13, 14 | owned by Packages A/B/D/E/F, not Package C |
 
 Legend: **Met** = demonstrated by committed tests on the final tree; **Met (revised)** = approved, documented deviation with equivalent or stronger evidence.
 
@@ -108,6 +129,6 @@ Statements per operation (= boundaries before each statement): verdict-verified 
 ## 9. Honest caveats
 
 1. Local evidence is PostgreSQL 16; PostgreSQL 18 running-server evidence comes from the hosted workflow on the final SHA.
-2. B2 child guard r1 → r2: a B2-only schema is reported `trigger_stale:max_p005_objective_child_guard` until C1/C2 are applied (order B → C1 → C2).
+2. B2 child guard r1 → r3 (r2 in R1): a B2-only schema is reported `trigger_stale:max_p005_objective_child_guard` until C1/C2 are applied (order B → C1 → C2).
 3. A PG GUC reads `''` after its transaction ends; guards compare with `IS DISTINCT FROM id::text`.
 4. C-1 is met in the **revised** form documented above, which the original wording ("statement-for-statement identical") cannot satisfy under U1.

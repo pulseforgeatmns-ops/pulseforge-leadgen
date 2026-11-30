@@ -14,9 +14,10 @@
  * Standing v1 rulings (see docs/MAX-P0-005-PACKAGE-B-TRACEABILITY.md):
  *  - A plan is ALL-REQUIRED: every step is an ancestor of the one internal
  *    verification step. Optional-branch semantics are deferred to Package C.
- *  - `maxChildren` means "maximum ACTIVE children". Until Package C implements
- *    progression and concurrency enforcement, v1 conservatively caps TOTAL
- *    materialized children (== plan steps) at that same limit. Temporary.
+ *  - `maxChildren` means "maximum ACTIVE (non-terminal) children". At admission every
+ *    plan step is active, so the plan is bounded by it. After admission (Package C, C-R2 F-1)
+ *    only ACTIVE children are compared with it; the lifetime bound is maxSteps + maxReplans
+ *    (verifier included), and corrections are bounded by maxReplans.
  *  - The internal verification step is a *declaration of what must be verified*.
  *    It is not evidence, not a verification result and not a specialist. Only
  *    Package D's independent read path can produce verification evidence, and a
@@ -171,9 +172,9 @@ function planningLimits(contract) {
     replansSupported: false,
     maxRefusals: Math.min(MAX_REPLANS, maxReplans + 1),
     maxSteps: Math.min(plan.maxSteps, MAX_STEPS),
-    // TEMPORARY (v1): the contract's maxChildren is "maximum ACTIVE children".
-    // Package C owns progression and concurrency; until then the plan
-    // conservatively caps TOTAL materialized children (== steps) at that limit.
+    // maxChildren is "maximum ACTIVE children". At admission every plan child is active, so it bounds the plan exactly.
+    // Package C (C-R2 F-1) applies it to ACTIVE children only after admission; the lifetime bound is maxSteps + maxReplans.
+    // The semantics tag below is a stable identifier of the admission-time rule (kept for fingerprint/test stability).
     maxChildren: Math.min(plan.maxChildren, MAX_CHILDREN),
     childCeilingSemantics: 'total_materialized_children_v1_temporary',
     maxRetries: Math.min(plan.maxRetries, MAX_RETRIES),

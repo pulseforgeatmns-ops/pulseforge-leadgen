@@ -27,7 +27,7 @@ test('U-2 a verdict must match its expected binding exactly; extra keys and wron
 });
 
 test('U-3 correction eligibility is default-deny and never trusts an unbound classification', () => {
-  const base = { task: { state: 'failed' }, chain: { ordinal: 0 }, family: { lifetimeChildren: 3, maxChildren: 6, maxRetries: 4, maxSteps: 5, maxReplans: 2, replansUsed: 0 }, budget: { allowed: true } };
+  const base = { task: { state: 'failed' }, chain: { ordinal: 0 }, family: { activeChildren: 3, lifetimeChildren: 3, maxChildren: 6, maxRetries: 4, maxSteps: 5, maxReplans: 2, replansUsed: 0 }, budget: { allowed: true } };
   const trusted = { trusted: true, sourceId: 'c', failureClass: 'rate_limited', correctable: true };
   assert.equal(PC.evaluateEligibility({ ...base, classification: trusted }).eligible, true);
   assert.equal(PC.evaluateEligibility({ ...base, classification: null }).decision, 'ineligible_untrusted');
@@ -37,7 +37,7 @@ test('U-3 correction eligibility is default-deny and never trusts an unbound cla
   assert.equal(PC.evaluateEligibility({ ...base, classification: trusted, budget: null }).reason, 'correction_budget_denied');
   assert.equal(PC.evaluateEligibility({ ...base, classification: trusted, budget: { allowed: 'yes' } }).eligible, false);
   assert.equal(PC.evaluateEligibility({ ...base, classification: trusted, chain: { ordinal: PC.MAX_CORRECTIONS_PER_STEP } }).reason, 'correction_limit_reached');
-  assert.equal(PC.evaluateEligibility({ ...base, classification: trusted, family: { ...base.family, lifetimeChildren: 6 } }).reason, 'child_limit_reached');
+  assert.equal(PC.evaluateEligibility({ ...base, classification: trusted, family: { ...base.family, activeChildren: 6 } }).reason, 'active_child_limit_reached');
   assert.equal(PC.evaluateEligibility({ ...base, classification: trusted, actions: { sent: 1 } }).reason, 'external_action_present');
   assert.equal(PC.evaluateEligibility({ ...base, task: { state: 'escalated' }, classification: trusted }).reason, 'step_not_failed');
 });
@@ -59,7 +59,7 @@ test('U-5 effective-step resolution follows supersession chains; cycles and fore
 
 test('U-6 (R1-B) replan and lifetime task limits are exact, including maxReplans = 0', () => {
   const base = { task: { state: 'failed' }, chain: { ordinal: 0 }, budget: { allowed: true }, classification: { trusted: true, sourceId: 'c', failureClass: 'rate_limited', correctable: true } };
-  const fam = (o) => ({ lifetimeChildren: 3, maxChildren: 9, maxRetries: 4, maxSteps: 5, maxReplans: 2, replansUsed: 0, ...o });
+  const fam = (o) => ({ activeChildren: 3, lifetimeChildren: 3, maxChildren: 9, maxRetries: 4, maxSteps: 5, maxReplans: 2, replansUsed: 0, ...o });
   assert.equal(PC.evaluateEligibility({ ...base, family: fam({}) }).eligible, true);
   assert.equal(PC.evaluateEligibility({ ...base, family: fam({ replansUsed: 1 }) }).eligible, true);
   assert.equal(PC.evaluateEligibility({ ...base, family: fam({ replansUsed: 2 }) }).reason, 'replan_limit_reached');
@@ -100,3 +100,45 @@ test('U-9 (C-5) chain propagation reaches every descendant to a fixpoint', () =>
   assert.deepEqual(kinds(res), ['terminalize:b', 'terminalize:c', 'terminalize:d']);
 });
 
+test('U-10 (C-R2 F-1) maxChildren counts ACTIVE children only; the lifetime bound is maxSteps + maxReplans', () => {
+  const base = { task: { state: 'failed' }, chain: { ordinal: 0 }, budget: { allowed: true }, classification: { trusted: true, sourceId: 'c', failureClass: 'rate_limited', correctable: true } };
+  const fam = (o) => ({ activeChildren: 2, lifetimeChildren: 3, maxChildren: 3, maxRetries: 4, maxSteps: 3, maxReplans: 2, replansUsed: 0, ...o });
+  // At the ceiling (3 children, 1 terminal): the replacement is the third ACTIVE child: eligible.
+  assert.equal(PC.evaluateEligibility({ ...base, family: fam({}) }).eligible, true);
+  // Exactly one more would be the fourth ACTIVE child.
+  assert.equal(PC.evaluateEligibility({ ...base, family: fam({ activeChildren: 3 }) }).reason, 'active_child_limit_reached');
+  // Lifetime children never reach maxChildren on their own: terminal history is not compared with it.
+  assert.equal(PC.evaluateEligibility({ ...base, family: fam({ lifetimeChildren: 4, activeChildren: 2 }) }).eligible, true);
+  // The lifetime bound is maxSteps + maxReplans, verifier included.
+  assert.equal(PC.evaluateEligibility({ ...base, family: fam({ lifetimeChildren: 5, activeChildren: 2 }) }).reason, 'task_limit_reached');
+  assert.equal(PC.evaluateEligibility({ ...base, family: fam({ activeChildren: undefined }) }).reason, 'active_child_limit_reached', 'a missing active count fails closed');
+});
+
+test('U-11 (C-R2 F-2) the reported-predecessor exception belongs to the canonical verifier on a REQUIRED edge to an objective STEP only', () => {
+  const FP = 'fp1';
+  const mk = (over = {}, reqs = [], extra = []) => PC_FAMILY(over, reqs, extra);
+  function PC_FAMILY(verifierOver, requirements, extraChildren) {
+    return PR.buildFamily({
+      root: { id: 'r', state: 'running', planFingerprint: FP },
+      children: [
+        { id: 's', logicalKey: 's', state: 'awaiting_verification', parentTaskId: 'r', executionScope: { kind: 'objective_orchestration', role: 'step' } },
+        { id: 'v', logicalKey: 'v', state: 'queued', parentTaskId: 'r', specialist: 'max_objective_verifier', immutableInput: { planFingerprint: FP }, executionScope: { kind: 'objective_orchestration', role: 'verifier' }, ...verifierOver },
+        ...extraChildren,
+      ],
+      edges: [{ taskId: 'v', dependsOnTaskId: 's' }], requirements,
+    });
+  }
+  const status = (fam) => PR.evaluateDependencies(fam, fam.byId.get('v'), (t) => t.state, () => false).status;
+  assert.equal(status(mk()), 'eligible', 'canonical verifier, required edge: eligible on a reported step');
+  assert.equal(status(mk({ executionScope: { kind: 'standalone', role: 'verifier' } })), 'pending', 'forged kind');
+  assert.equal(status(mk({ specialist: 'scout' })), 'pending', 'forged specialist');
+  assert.equal(status(mk({ immutableInput: { planFingerprint: 'other' } })), 'pending', 'forged plan binding');
+  assert.equal(status(mk({ parentTaskId: 'elsewhere' })), 'pending', 'foreign parent');
+  assert.equal(status(mk({}, [{ taskId: 'v', dependsOnTaskId: 's', requirement: 'optional' }])), 'pending', 'optional edge');
+  const fam = PR.buildFamily({ root: { id: 'r', state: 'running', planFingerprint: FP }, children: [
+    { id: 's', logicalKey: 's', state: 'awaiting_verification', parentTaskId: 'r', executionScope: { kind: 'objective_orchestration', role: 'step' } },
+    { id: 't', logicalKey: 't', state: 'queued', parentTaskId: 'r', specialist: 'scout', executionScope: { kind: 'objective_orchestration', role: 'step' } },
+  ], edges: [{ taskId: 't', dependsOnTaskId: 's' }] });
+  assert.equal(PR.evaluateDependencies(fam, fam.byId.get('t'), (x) => x.state, () => false).status, 'pending', 'an ordinary step never runs on a reported dependency');
+  assert.equal(PR.isCanonicalVerifier({ root: { id: 'r' } }, { executionScope: { kind: 'objective_orchestration', role: 'verifier' }, specialist: 'max_objective_verifier', parentTaskId: 'r', immutableInput: { planFingerprint: 'x' } }), false, 'a family without an admitted plan binds nothing');
+});
