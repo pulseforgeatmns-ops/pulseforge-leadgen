@@ -49,4 +49,13 @@ C: progression, verdict application, aggregation, cascade, correction. D: verifi
 
 ## 6. Evidence
 
-Filled in at submission: final SHA, local PG16 results for every lane, mutation results, and the hosted PG18 run URL with the observed `server_version`.
+Code SHA under test: `d3dea3a` (this document is the only later change).
+
+| Lane | Result |
+|---|---|
+| Local PG16 `test:max:reliability-core` | 328/328 |
+| Local `test:max:unit` | 3209 tests, 3208 pass, 0 fail |
+| Local `test:max:fixtures` / `test:max:attention:postgres` | 20/20 / 33/33 |
+| Mutants M43–M52 (guard removal) | 10/10 killed; M48 and M51 first survived, tests P-12b and P-13 strengthened, both re-run killed |
+| **Hosted PostgreSQL 18, running server** | `reliability-postgres-18` **success** on `d3dea3a`: `server_version=18.7 (Ubuntu 18.7-1.pgdg26.04+5) major=18 expected=18`, `MAX_P005_EXPECT_PG_MAJOR=18`, `MAX_P005_REQUIRE_EXPECTED_PG=1`; run https://github.com/pulseforgeatmns-ops/pulseforge-leadgen/actions/runs/46338777069 |
+| Hosted `Max orchestration` | success (run 46338777048) |
