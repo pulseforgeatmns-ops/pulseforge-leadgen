@@ -21,6 +21,8 @@ async function verify(predicateId, requirement, shared) {
   if (!m || typeof m.objectiveId !== 'string' || !m.expect || typeof m.expect !== 'object') return E.unverifiable(KIND, 'claim_locator_missing');
   const keys = Object.keys(m.expect);
   if (!keys.length || keys.some((k) => !Object.prototype.hasOwnProperty.call(FIELDS, k) || typeof m.expect[k] !== 'string')) return E.unverifiable(KIND, 'claim_shape_invalid');
+  // N2: the claim may only concern THIS family's own objective, not another objective of the same tenant.
+  if (m.objectiveId !== String(ctx.objectiveId)) return E.unverifiable(KIND, 'target_not_family_objective');
   const seen = (await ctx.read('objective_state', { objectiveId: m.objectiveId }))[0];
   if (!seen || !E.sameTenant(seen.tenant_id, ctx.tenantId)) return E.unverifiable(KIND, 'target_not_found');
   const committedMs = E.toMs(seen.updated_at); const startedMs = E.toMs(window.startedAt);

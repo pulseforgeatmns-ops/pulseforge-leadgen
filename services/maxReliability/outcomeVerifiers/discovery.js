@@ -60,7 +60,9 @@ async function evaluate(shared, stepTask) {
   if (missing.length) return fail(E.contradicted(KIND, 'claimed_prospects_absent'));
 
   const startedMs = E.toMs(window.startedAt);
-  const real = found.filter((r) => !E.isSyntheticMarker(r.source));
+  // N1: the tenant record's own `is_synthetic` flag is authoritative; anything but an explicit `false` (including NULL) is not real evidence,
+  // whatever source, provenance or do_not_contact say.
+  const real = found.filter((r) => r.is_synthetic === false && !E.isSyntheticMarker(r.source));
   if (!real.length) return fail(E.unverifiable(KIND, 'synthetic_evidence'));
   const seen = new Set(); const qualified = [];
   for (const r of real.sort((a, b) => (a.id < b.id ? -1 : 1))) {

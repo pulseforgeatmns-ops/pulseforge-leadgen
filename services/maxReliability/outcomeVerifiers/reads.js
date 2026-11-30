@@ -28,7 +28,7 @@ const READS = Object.freeze({
     params: ['ids'], rules: Object.freeze({ ids: IDS }),
     sql: `WITH win AS (SELECT t.created_at AS started_at FROM max_durable_execution_tasks t WHERE t.tenant_id = $1 AND t.id = $2::uuid)
           SELECT p.id::text AS id, p.client_id::text AS tenant, p.email, p.phone, p.source, p.icp_score, p.status, p.service_area_match,
-                 p.do_not_contact, p.ao_outreach_review_required, NOT ${anchorOutreachReviewSql('p')} AS review_held, p.created_at, ${identSql('p')} AS ident,
+                 p.do_not_contact, p.is_synthetic, p.ao_outreach_review_required, NOT ${anchorOutreachReviewSql('p')} AS review_held, p.created_at, ${identSql('p')} AS ident,
                  EXISTS (SELECT 1 FROM prospects o, win WHERE o.client_id = p.client_id AND o.id <> p.id AND o.created_at < win.started_at
                            AND ${identSql('o')} IS NOT NULL AND ${identSql('o')} = ${identSql('p')}) AS previously_known,
                  (SELECT started_at FROM win) AS window_start, now() AS db_now

@@ -20,7 +20,7 @@ let fx; let saved; let flag;
 before(async () => {
   fx = await F.setup('d-b-');
   await fx.pool.query(`
-    CREATE TABLE prospects(id SERIAL PRIMARY KEY, client_id INTEGER NOT NULL, company_id INTEGER, email TEXT, phone TEXT, website TEXT, source TEXT,
+    CREATE TABLE prospects(id SERIAL PRIMARY KEY, client_id INTEGER NOT NULL, company_id INTEGER, email TEXT, phone TEXT, website TEXT, source TEXT, is_synthetic BOOLEAN NOT NULL DEFAULT false,
       icp_score NUMERIC, status TEXT, service_area_match TEXT, do_not_contact BOOLEAN DEFAULT false, ao_outreach_review_required BOOLEAN NOT NULL DEFAULT false,
       created_at TIMESTAMPTZ NOT NULL DEFAULT now());
     CREATE TABLE touchpoints(id SERIAL PRIMARY KEY, client_id INTEGER, action_type TEXT, outcome TEXT, external_ref TEXT, created_at TIMESTAMPTZ DEFAULT now());`);
@@ -34,10 +34,10 @@ after(async () => { if (saved.env === undefined) delete process.env.MAX_OBJECTIV
 
 const SOURCE = registry.COMPOSITE_ID;
 const prospect = async (client, f = {}) => (await fx.q(
-  `INSERT INTO prospects (client_id, email, phone, website, source, icp_score, status, service_area_match, do_not_contact, company_id, created_at)
-   VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11) RETURNING id::text AS id`,
+  `INSERT INTO prospects (client_id, email, phone, website, source, icp_score, status, service_area_match, do_not_contact, company_id, created_at, is_synthetic)
+   VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12) RETURNING id::text AS id`,
   [client, 'email' in f ? f.email : `x${Math.random().toString(36).slice(2)}@acme-${Math.random().toString(36).slice(2)}.test`, f.phone || null, f.website || null, f.source || 'places', f.icp ?? 82, f.status || 'cold',
-    'area' in f ? f.area : 'manchester', f.dnc || false, f.company ?? null, f.createdAt || new Date(Date.now() + 5000)]))[0].id;
+    'area' in f ? f.area : 'manchester', f.dnc || false, f.company ?? null, f.createdAt || new Date(Date.now() + 5000), f.synthetic === true]))[0].id;
 const HOUR = F.HOUR;
 const contractFor = (predicates) => F.contract({ successPredicates: predicates });
 const state = (id) => fx.state(id);
@@ -101,6 +101,19 @@ test('DB-4 synthetic evidence is never verified: fixture rows and a synthetic pr
   const real = await prospect(T, { website: 'real-co.test', phone: '1' });
   await observe(o2, { prospectIds: [real], provenance: 'synthetic_fixture' });
   assert.equal(await state(o2.observe), 'escalated');
+});
+
+test('N1 a prospect flagged is_synthetic never qualifies, whatever its source, provenance or do_not_contact', async () => {
+  const o = await fx.admitted(T);
+  const flagged = await prospect(T, { website: 'flagged.test', phone: '1', source: 'places', dnc: false, synthetic: true });
+  const real = await prospect(T, { website: 'real-n1.test', phone: '1' });
+  await observe(o, { prospectIds: [flagged, real] });
+  assert.equal(await state(o.observe), 'completed');
+  assert.deepEqual((await detail(o.observe)).detail.evidenceRefs, [`prospect:${real}`], 'only the non-synthetic prospect is cited');
+  const p = await fx.admitted(T);
+  const only = await prospect(T, { website: 'only-flagged.test', phone: '1', source: 'places', synthetic: true });
+  await observe(p, { prospectIds: [only] });
+  assert.equal(await state(p.observe), 'escalated', 'synthetic-only evidence is unverifiable, never verified');
 });
 
 test('DB-5 tenant isolation: another tenant\'s prospect cannot be claimed or leaked, and cannot make a claim verified', async () => {
@@ -167,6 +180,17 @@ test('DB-9 internal mutation: a committed objective change verifies; a stale or 
   await fx.report(T, q.recommend, { mutation: { objectiveId: String(q.objective.id), expect: { currentPhase: 'never-happened' } } });
   await run(q, q.recommend);
   assert.equal(await state(q.recommend), 'failed');
+});
+
+test('N2 internal mutation evidence must be the family\'s own objective, not another objective of the same tenant', async () => {
+  const o = await fx.admitted(T, contractFor(['lead_list_ready', 'objective_state_committed']));
+  const sibling = await fx.newObjective(T); // same tenant, different objective, in exactly the state the claim expects
+  await fx.q("UPDATE operator_objectives SET current_phase='shortlisted', updated_at=now() + interval '1 second' WHERE id=$1", [sibling.objective.id]);
+  const p = await prospect(T, { website: 'n2.test', phone: '1' });
+  await observe(o, { prospectIds: [p] });
+  await fx.report(T, o.recommend, { mutation: { objectiveId: String(sibling.objective.id), expect: { currentPhase: 'shortlisted' } } });
+  await run(o, o.recommend);
+  assert.equal(await state(o.recommend), 'escalated', 'a claim about another objective cannot verify');
 });
 
 test('DB-10 a contract with no predicate about a specialist step cannot verify that step (fail closed, nothing consumed)', async () => {
