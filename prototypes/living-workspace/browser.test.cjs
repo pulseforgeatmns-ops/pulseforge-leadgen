@@ -130,6 +130,45 @@ test('V0.7 refinement: lock reload/tenant hydration, scoped Max authorization, s
   assert.deepEqual(errors, []);
 });
 
+test('entity autocomplete is live, keyboard accessible, bounded, and preserves locked layout plus pinned panels', async t => {
+  const { page, errors } = await setup(t);
+  await page.setViewport({ width: 1024, height: 768, isMobile: true, hasTouch: true });
+  await page.evaluate(() => {
+    const w = window.livingWorkspace, pinned = w.getState().panels.find(p => p.toolId === 'investigation');
+    w.dispatch({ ...w.scope(), source: 'human', type: 'pin_panel', panelId: pinned.id, pinned: true });
+  });
+  await page.click('#layout-lock');
+  const before = await state(page);
+  const geometry = before.panels.map(p => [p.toolId, p.dock, p.x, p.y, p.width, p.height, p.minimized, p.maximized]);
+  const pinnedId = before.panels.find(p => p.toolId === 'investigation').recordId;
+  await page.click('[data-lens="entities"]');
+  await page.type('#entity-search', 'bakery');
+  assert.equal(await page.$eval('#entity-suggestions', n => !n.hidden), true, 'suggestions appear immediately');
+  assert.match(await page.$eval('.entity-suggestion', n => n.textContent), /Northgate Bakery.*Prospect.*Acquisition.*Research/);
+  await page.keyboard.press('ArrowDown');
+  assert.equal(await page.$eval('.entity-suggestion', n => n.getAttribute('aria-selected')), 'true');
+  await page.keyboard.press('Enter');
+  const after = await state(page);
+  assert.equal(after.selected, 'harbor-acquisition-1'); assert.equal(after.fieldFocus, 'acquisition'); assert.equal(after.layoutLocked, true);
+  assert.deepEqual(after.panels.map(p => [p.toolId, p.dock, p.x, p.y, p.width, p.height, p.minimized, p.maximized]), geometry);
+  assert.equal(after.panels.find(p => p.toolId === 'investigation').recordId, pinnedId, 'pinned panel is untouched');
+  assert.equal(after.panels.find(p => p.toolId === 'domain').recordId, 'harbor-acquisition-1', 'following panel tracks selection in place');
+  await page.click('#entity-search', { clickCount: 3 }); await page.type('#entity-search', 'zzzz');
+  assert.match(await page.$eval('#entity-suggestions', n => n.textContent), /No entities match “zzzz”/);
+  await page.keyboard.press('Escape'); assert.equal(await page.$eval('#entity-suggestions', n => n.hidden), true);
+  assert.deepEqual(errors, []);
+});
+
+test('entity autocomplete supports touch selection', async t => {
+  const { page, errors } = await setup(t, true);
+  await page.setViewport({ width: 1024, height: 768, isMobile: true, hasTouch: true });
+  await page.tap('[data-lens="entities"]'); await page.tap('#entity-search'); await page.type('#entity-search', 'bakery');
+  await page.tap('.entity-suggestion');
+  assert.equal((await state(page)).selected, 'harbor-acquisition-1');
+  assert.equal(await page.$eval('#entity-suggestions', n => n.hidden), true);
+  assert.deepEqual(errors, []);
+});
+
 test('desktop and tablet: field and two panels fit viewport, layout transitions preserve context', async t => {
   const { page, errors } = await setup(t);
   for (const [width, height] of [[1440, 900], [1180, 820], [1024, 768], [1280, 800]]) {

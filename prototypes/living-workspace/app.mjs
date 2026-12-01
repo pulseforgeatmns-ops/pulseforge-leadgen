@@ -19,9 +19,13 @@ lensControl.className = 'lens-control'; lensControl.setAttribute('aria-label', '
 for (const lens of ['operations', 'entities', 'objectives']) { const b = document.createElement('button'); b.type = 'button'; b.dataset.lens = lens; b.textContent = lens[0].toUpperCase() + lens.slice(1); lensControl.append(b); }
 $('field').querySelector('.field-header').append(lensControl);
 const entitySearch = document.createElement('input'); entitySearch.id = 'entity-search'; entitySearch.type = 'search'; entitySearch.placeholder = 'Search entities'; entitySearch.setAttribute('aria-label', 'Search entities'); entitySearch.hidden = true;
+entitySearch.setAttribute('role', 'combobox'); entitySearch.setAttribute('aria-autocomplete', 'list'); entitySearch.setAttribute('aria-controls', 'entity-suggestions'); entitySearch.setAttribute('aria-expanded', 'false');
+const entitySearchWrap = document.createElement('div'); entitySearchWrap.className = 'entity-search-wrap'; entitySearchWrap.hidden = true;
+const entitySuggestions = document.createElement('div'); entitySuggestions.id = 'entity-suggestions'; entitySuggestions.className = 'entity-suggestions'; entitySuggestions.setAttribute('role', 'listbox'); entitySuggestions.hidden = true;
+entitySearchWrap.append(entitySearch, entitySuggestions);
 const entityDomain = document.createElement('select'); entityDomain.id = 'entity-domain'; entityDomain.setAttribute('aria-label', 'Filter entities by domain'); entityDomain.hidden = true;
 entityDomain.innerHTML = '<option value="all">All domains</option><option value="acquisition">Acquisition</option><option value="clients">Clients</option><option value="campaigns">Campaigns</option><option value="content">Content</option>';
-$('field').querySelector('.field-header').append(entitySearch, entityDomain);
+$('field').querySelector('.field-header').append(entitySearchWrap, entityDomain);
 const panelNodes = new Map();
 const send = (type, data = {}, source = 'human', scope = workspace.scope()) =>
   workspace.dispatch({ ...data, type, source, ...scope });
@@ -256,7 +260,8 @@ function render(state) {
   lockControl.setAttribute('aria-pressed', String(state.layoutLocked));
   lockControl.setAttribute('aria-label', state.layoutLocked ? 'Unlock workspace layout' : 'Lock workspace layout');
   document.querySelectorAll('[data-lens]').forEach(b => b.setAttribute('aria-pressed', String(b.dataset.lens === state.lens)));
-  entitySearch.hidden = entityDomain.hidden = state.lens !== 'entities'; entitySearch.value = state.entityQuery; entityDomain.value = state.entityDomain;
+  entitySearchWrap.hidden = entityDomain.hidden = state.lens !== 'entities'; entitySearch.hidden = state.lens !== 'entities'; entitySearch.value = state.entityQuery; entityDomain.value = state.entityDomain;
+  if (state.lens !== 'entities') closeEntitySuggestions();
   $('field-dock').value = state.fieldDock; $('field-ratio').value = Math.round(state.fieldRatio * 100); $('field-size').textContent = `${Math.round(state.fieldRatio * 100)}%`;
   const savedSignature = `${state.tenantId}:${Object.keys(state.savedLayouts).join('|')}`;
   if ($('saved-layouts').dataset.signature !== savedSignature) {
@@ -344,8 +349,64 @@ $('cdViewToggle').addEventListener('click', () => {
 document.querySelectorAll('[data-field-mode]').forEach(b => b.addEventListener('click', () => send('set_field_mode', { mode: b.dataset.fieldMode })));
 document.querySelectorAll('[data-lens]').forEach(b => b.addEventListener('click', () => send('set_lens', { lens: b.dataset.lens })));
 let entitySearchTimer;
-entitySearch.addEventListener('input', () => { clearTimeout(entitySearchTimer); entitySearchTimer = setTimeout(() => send('set_entity_filter', { query: entitySearch.value, domain: entityDomain.value }), 120); });
-entityDomain.addEventListener('change', () => send('set_entity_filter', { query: entitySearch.value, domain: entityDomain.value }));
+let entitySuggestionIndex = -1;
+const entityMatches = () => {
+  const query = entitySearch.value.trim().toLowerCase();
+  if (!query) return [];
+  const matches = [];
+  for (const record of fixtures[workspace.getState().tenantId].records) {
+    if (record.kind === 'object' && (entityDomain.value === 'all' || record.domain === entityDomain.value)
+      && `${record.name} ${record.type} ${record.stage} ${record.summary}`.toLowerCase().includes(query)) matches.push(record);
+    if (matches.length === 8) break;
+  }
+  return matches;
+};
+function closeEntitySuggestions() {
+  entitySuggestionIndex = -1; entitySuggestions.hidden = true; entitySearch.setAttribute('aria-expanded', 'false'); entitySearch.removeAttribute('aria-activedescendant');
+}
+function setEntitySuggestion(index) {
+  const options = [...entitySuggestions.querySelectorAll('[role=option]')];
+  if (!options.length) return;
+  entitySuggestionIndex = (index + options.length) % options.length;
+  options.forEach((option, i) => option.setAttribute('aria-selected', String(i === entitySuggestionIndex)));
+  entitySearch.setAttribute('aria-activedescendant', options[entitySuggestionIndex].id);
+  options[entitySuggestionIndex].scrollIntoView({ block: 'nearest' });
+}
+function chooseEntitySuggestion(record) {
+  clearTimeout(entitySearchTimer);
+  send('set_entity_filter', { query: entitySearch.value, domain: entityDomain.value });
+  // Selection and domain focus are navigation only. Store reconciliation updates
+  // following panels in place and leaves pinned panels and layout geometry alone.
+  batch([{ type: 'focus_domain', domainId: record.domain }, { type: 'select_entity', recordId: record.id }]);
+  closeEntitySuggestions(); entitySearch.focus({ preventScroll: true });
+}
+function renderEntitySuggestions() {
+  const query = entitySearch.value.trim(), matches = entityMatches();
+  entitySuggestions.replaceChildren(); entitySuggestionIndex = -1;
+  if (!query || workspace.getState().lens !== 'entities') return closeEntitySuggestions();
+  const status = element('div', matches.length ? `${matches.length}${matches.length === 8 ? '+' : ''} match${matches.length === 1 ? '' : 'es'} · showing up to 8` : `No entities match “${query}”`, 'entity-suggestion-status');
+  status.setAttribute('role', matches.length ? 'presentation' : 'status'); entitySuggestions.append(status);
+  for (const [index, record] of matches.entries()) {
+    const option = element('button', '', 'entity-suggestion'); option.type = 'button'; option.id = `entity-suggestion-${index}`; option.setAttribute('role', 'option'); option.setAttribute('aria-selected', 'false');
+    option.append(element('strong', record.name), element('span', `${record.type} · ${domainLabel(record.domain)} · ${record.stage}`));
+    option.addEventListener('pointerdown', event => event.preventDefault()); option.addEventListener('click', () => chooseEntitySuggestion(record)); entitySuggestions.append(option);
+  }
+  entitySuggestions.hidden = false; entitySearch.setAttribute('aria-expanded', 'true');
+}
+entitySearch.addEventListener('input', () => {
+  renderEntitySuggestions(); clearTimeout(entitySearchTimer);
+  entitySearchTimer = setTimeout(() => send('set_entity_filter', { query: entitySearch.value, domain: entityDomain.value }), 120);
+});
+entitySearch.addEventListener('focus', renderEntitySuggestions);
+entitySearch.addEventListener('keydown', event => {
+  const options = [...entitySuggestions.querySelectorAll('[role=option]')];
+  if (event.key === 'ArrowDown' && options.length) { event.preventDefault(); if (entitySuggestions.hidden) renderEntitySuggestions(); setEntitySuggestion(entitySuggestionIndex + 1); }
+  else if (event.key === 'ArrowUp' && options.length) { event.preventDefault(); setEntitySuggestion(entitySuggestionIndex < 0 ? options.length - 1 : entitySuggestionIndex - 1); }
+  else if (event.key === 'Enter' && entitySuggestionIndex >= 0) { event.preventDefault(); options[entitySuggestionIndex].click(); }
+  else if (event.key === 'Escape' && !entitySuggestions.hidden) { event.preventDefault(); closeEntitySuggestions(); }
+});
+entitySearchWrap.addEventListener('focusout', event => { if (!entitySearchWrap.contains(event.relatedTarget)) closeEntitySuggestions(); });
+entityDomain.addEventListener('change', () => { send('set_entity_filter', { query: entitySearch.value, domain: entityDomain.value }); renderEntitySuggestions(); });
 lockControl.addEventListener('click', () => {
   const state = workspace.getState();
   if (!state.layoutLocked) send('lock_layout');
