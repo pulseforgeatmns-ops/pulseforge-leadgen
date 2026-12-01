@@ -26,3 +26,14 @@ test('E-S2 production executors are default-deny and the verdict path is the onl
   assert.ok(!/\b(UPDATE|DELETE\s+FROM)\s+max_durable|INSERT INTO max_durable/i.test(driver), 'the driver issues no direct task/event writes: only the store API');
   assert.match(driver, /applyVerdict/); assert.match(driver, /!executorFor\(task\)\) continue/);
 });
+
+test('F-S1 governance is pure, Anthropic-free and migration-free; budget lives in root events, not a new table', () => {
+  const gov = read('services/maxReliability/objectiveGovernance.js');
+  assert.ok(!/require\((?!['"]\.\.\/\.\.\/packages|['"]\.\/)/.test(gov), 'governance imports only contract/plan modules');
+  assert.ok(!/pool|query\(|process\.env|fetch\(|anthropic/i.test(gov), 'no I/O, environment or retired provider');
+  const store = read('services/maxReliability/durableExecutionOwnership.js');
+  const f = store.slice(store.indexOf('Package F: governance completion'), store.indexOf('Package E: the Max objective driver records'));
+  assert.ok(f.length > 1000 && !/CREATE TABLE|ALTER TABLE|anthropic/i.test(f), 'Package F adds no DDL');
+  assert.match(f, /objective_budget_reserved/); assert.match(f, /GOVERNANCE_ESCALATIONS/);
+  assert.ok(!/ANTHROPIC_API_KEY/.test(read('services/maxReliability/maxObjectiveDriver.js')));
+});

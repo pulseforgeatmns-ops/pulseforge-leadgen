@@ -34,6 +34,10 @@ function createScoutRecommendExecutor() {
 }
 
 /** The registry for `createMaxObjectiveDriver({ executors })`: Scout's two steps, over an injected provider. */
-const scoutExecutors = (deps) => ({ scout: { observe: createScoutObserveExecutor(deps), recommend: createScoutRecommendExecutor() } });
+const declared = (fn, meta) => Object.assign(fn, meta); // least-privilege declaration the driver's governance checks before dispatch
+const scoutExecutors = (deps) => ({ scout: {
+  observe: declared(createScoutObserveExecutor(deps), { provider: 'deterministic_fixture', actionClasses: [], budget: deps.budget || null }),
+  recommend: declared(createScoutRecommendExecutor(), { provider: 'deterministic_fixture', actionClasses: [] }),
+} });
 
 module.exports = { createScoutObserveExecutor, createScoutRecommendExecutor, scoutExecutors, transient };

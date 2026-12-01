@@ -1105,6 +1105,194 @@ function createDurableExecutionOwnership(pool, options = {}) {
     return r.rows.map(row);
   }
   async function listEvents(input = {}) { await assertSchema(pool); const tenantId = text(input.tenantId, 'tenantId'); const taskId = text(input.taskId, 'taskId'); const r = await pool.query('SELECT id,fence_epoch,event,from_state,to_state,detail,at FROM max_durable_execution_task_events WHERE tenant_id=$1 AND task_id=$2 ORDER BY id', [tenantId, taskId]); return r.rows; }
+  /* ----------------------------------------------------------------------
+   * MAX-P0-005 Package F: governance completion. Atomic aggregate budget reservation/settlement/recovery and operator controls.
+   * Reservations are append-only events on the objective ROOT, decided under the family lock (compare-and-set: settled + reserved +
+   * requested <= cap), keyed by root and dimension. No table, no migration. Exhaustion escalates (`budget_exhausted`); it never downgrades.
+   * -------------------------------------------------------------------- */
+  const { toMicro } = require('../../packages/max/objectiveOrchestration/ObjectiveBudget');
+  const BUDGET_EVENTS = ['objective_budget_reserved', 'objective_budget_settled', 'objective_budget_released'];
+  const microOf = (value, name) => { try { return toMicro(Number(value)); } catch (cause) { throw error('objective_budget_invalid', `${name} is not a valid budget amount.`, { cause }); } };
+  /** Per-dimension ledger of one root, derived from its events (the only source of truth). */
+  async function budgetLedger(db, tenantId, rootId) {
+    const evs = (await db.query(`SELECT event, detail FROM max_durable_execution_task_events WHERE tenant_id=$1 AND task_id=$2 AND event = ANY($3::text[]) ORDER BY id`, [tenantId, rootId, BUDGET_EVENTS])).rows;
+    const res = new Map(); const settled = {}; const reserved = {};
+    for (const e of evs) {
+      const d = e.detail || {};
+      if (e.event === 'objective_budget_reserved') res.set(d.reservationId, { id: d.reservationId, taskId: String(d.taskId), dimension: d.dimension, micro: BigInt(d.micro), fenceEpoch: Number(d.fenceEpoch), open: true });
+      else if (res.has(d.reservationId)) { const r = res.get(d.reservationId); r.open = false; if (e.event === 'objective_budget_settled') { r.settledMicro = BigInt(d.micro); settled[r.dimension] = (settled[r.dimension] || 0n) + BigInt(d.micro); } }
+    }
+    for (const r of res.values()) if (r.open) reserved[r.dimension] = (reserved[r.dimension] || 0n) + r.micro;
+    return { res, settled, reserved };
+  }
+  const budgetEvent = (db, root, name, detail) => event(db, root, name, root.state, root.state, detail);
+  async function ownedChild(db, fam, input) {
+    const task = (await db.query(`SELECT * FROM max_durable_execution_tasks WHERE ${OWNER_PREDICATE} FOR UPDATE`, [input.taskId, input.tenantId, input.ownershipToken, input.fenceEpoch])).rows[0];
+    if (!task || String(task.parent_task_id) !== fam.rootId) throw error('durable_task_fenced', 'Budget operation rejected for a stale or foreign owner.');
+    return task;
+  }
+  async function escalateOwned(db, fam, task, reason, eventName, detail) {
+    const r = await db.query(`UPDATE max_durable_execution_tasks SET state='escalated', recovery_reason=$3, escalation_reason=$3, ownership_token=NULL, lease_expires_at=NULL, updated_at=clock_timestamp()
+      WHERE id=$1 AND tenant_id=$2 AND state IN ('claimed','running') RETURNING *`, [task.id, fam.tenantId, reason]);
+    await event(db, r.rows[0], eventName, task.state, STATES.ESCALATED, detail);
+    Object.assign(rowOf(fam, String(task.id)), r.rows[0]);
+    await settle(db, fam, { mode: 'safety', origin: String(task.id) });
+    return r.rows[0];
+  }
+  function budgetInput(input) {
+    return { tenantId: text(input.tenantId, 'tenantId'), taskId: text(input.taskId, 'taskId'), ownershipToken: text(input.ownershipToken, 'ownershipToken'), fenceEpoch: Number(input.fenceEpoch) };
+  }
+  /** Reserve `amount` of one dimension for the current owner of a child step. A chargeable call may be made only under a current reservation. */
+  async function reserveObjectiveBudget(input = {}) {
+    requireProgressionFlags();
+    const o = budgetInput(input); const dimension = text(input.dimension, 'dimension'); const want = microOf(input.amount, 'amount');
+    if (want <= 0n) throw error('objective_budget_invalid', 'A reservation must be positive.');
+    return familyTx(async (db) => {
+      const fam = await enterFamily(db, o.tenantId, o.taskId);
+      if (!fam) throw error('objective_family_inconsistent', 'Budget applies to objective steps only.');
+      const task = await ownedChild(db, fam, o);
+      const contract = require('../../packages/max/objectiveOrchestration/ObjectiveContract').validateObjectiveContract(fam.root.immutable_input && fam.root.immutable_input.contract, { allowExpired: true });
+      if (!Object.prototype.hasOwnProperty.call(contract.budget.caps, dimension)) throw error('objective_budget_dimension_unknown', 'The objective has no such budget dimension.');
+      const cap = microOf(contract.budget.caps[dimension], 'cap');
+      const share = microOf((task.immutable_input && task.immutable_input.budget && task.immutable_input.budget[dimension]) || 0, 'step share');
+      const L = await budgetLedger(db, o.tenantId, fam.rootId);
+      for (const r of L.res.values()) if (r.open && r.taskId === String(task.id) && r.dimension === dimension && r.fenceEpoch === o.fenceEpoch) return { reserved: true, replay: true, reservationId: r.id };
+      let mine = 0n; for (const r of L.res.values()) if (r.taskId === String(task.id) && r.dimension === dimension) mine += r.open ? r.micro : (r.settledMicro || 0n);
+      const total = (L.settled[dimension] || 0n) + (L.reserved[dimension] || 0n);
+      const over = mine + want > share ? 'step' : total + want > cap ? 'objective' : null;
+      if (over) {
+        await escalateOwned(db, fam, task, 'budget_exhausted', 'objective_budget_exhausted', { dimension, scope: over, requestedMicro: String(want) });
+        return { reserved: false, exhausted: true, scope: over };
+      }
+      const reservationId = uuid();
+      await budgetEvent(db, fam.root, 'objective_budget_reserved', { reservationId, taskId: String(task.id), dimension, micro: String(want), fenceEpoch: o.fenceEpoch });
+      return { reserved: true, replay: false, reservationId };
+    });
+  }
+  /** Convert the exact reservation once, under the task fence. Actual above the reservation is recorded honestly and escalates if it breaks the cap. */
+  async function settleObjectiveBudget(input = {}) {
+    requireProgressionFlags();
+    const o = budgetInput(input); const reservationId = text(input.reservationId, 'reservationId');
+    return familyTx(async (db) => {
+      const fam = await enterFamily(db, o.tenantId, o.taskId);
+      if (!fam) throw error('objective_family_inconsistent', 'Budget applies to objective steps only.');
+      const task = await ownedChild(db, fam, o);
+      const L = await budgetLedger(db, o.tenantId, fam.rootId); const r = L.res.get(reservationId);
+      if (!r || r.taskId !== String(task.id)) throw error('objective_budget_reservation_unknown', 'No such reservation for this task.');
+      if (!r.open) return { settled: false, replay: true };
+      const actual = input.amount == null ? r.micro : microOf(input.amount, 'amount');
+      await budgetEvent(db, fam.root, 'objective_budget_settled', { reservationId, taskId: r.taskId, dimension: r.dimension, micro: String(actual), reservedMicro: String(r.micro), overrun: actual > r.micro });
+      const contract = require('../../packages/max/objectiveOrchestration/ObjectiveContract').validateObjectiveContract(fam.root.immutable_input && fam.root.immutable_input.contract, { allowExpired: true });
+      const cap = microOf(contract.budget.caps[r.dimension], 'cap');
+      const after = (L.settled[r.dimension] || 0n) + actual + ((L.reserved[r.dimension] || 0n) - r.micro);
+      if (actual > r.micro && after > cap) { await escalateOwned(db, fam, task, 'budget_exhausted', 'objective_budget_exhausted', { dimension: r.dimension, scope: 'objective', overrun: true }); return { settled: true, exhausted: true }; }
+      return { settled: true, overrun: actual > r.micro };
+    });
+  }
+  /** Release only when no external effect is possible; otherwise the caller must settle (the spend may have happened). */
+  async function releaseObjectiveBudget(input = {}) {
+    requireProgressionFlags();
+    const o = budgetInput(input); const reservationId = text(input.reservationId, 'reservationId');
+    return familyTx(async (db) => {
+      const fam = await enterFamily(db, o.tenantId, o.taskId);
+      if (!fam) throw error('objective_family_inconsistent', 'Budget applies to objective steps only.');
+      const task = await ownedChild(db, fam, o);
+      const L = await budgetLedger(db, o.tenantId, fam.rootId); const r = L.res.get(reservationId);
+      if (!r || r.taskId !== String(task.id)) throw error('objective_budget_reservation_unknown', 'No such reservation for this task.');
+      if (!r.open) return { released: false, replay: true };
+      const actions = await actionStates(db, o.tenantId, String(task.id));
+      if (anyIn(actions, UNRESOLVED_ACTION_STATES) || anyIn(actions, DISPATCHED_ACTION_STATES)) return { released: false, effectPossible: true };
+      await budgetEvent(db, fam.root, 'objective_budget_released', { reservationId, taskId: r.taskId, dimension: r.dimension, micro: String(r.micro), reason: String(input.reason || 'released').slice(0, 80) });
+      return { released: true };
+    });
+  }
+  /** Crash recovery: every open reservation whose owner is gone is settled (effect possible / reported) or released (no effect possible). */
+  async function reconcileObjectiveBudget(input = {}) {
+    const tenantId = text(input.tenantId, 'tenantId'); const rootTaskId = text(input.rootTaskId, 'rootTaskId');
+    return familyTx(async (db) => {
+      const fam = await enterFamily(db, tenantId, rootTaskId);
+      if (!fam) throw error('objective_family_inconsistent', 'Budget applies to objective roots only.');
+      const L = await budgetLedger(db, tenantId, fam.rootId); const out = { released: 0, settled: 0, live: 0 };
+      for (const r of L.res.values()) {
+        if (!r.open) continue;
+        const task = fam.children.find((c) => String(c.id) === r.taskId);
+        const live = task && ACTIVE.includes(task.state) && Number(task.fence_epoch) === r.fenceEpoch && task.lease_expires_at && new Date(task.lease_expires_at).getTime() > Date.now();
+        if (live) { out.live += 1; continue; }
+        const actions = task ? await actionStates(db, tenantId, String(task.id)) : {};
+        const effect = anyIn(actions, UNRESOLVED_ACTION_STATES) || anyIn(actions, DISPATCHED_ACTION_STATES);
+        const reported = task && [STATES.AWAITING_VERIFICATION, STATES.COMPLETED].includes(task.state) && Number(task.fence_epoch) === r.fenceEpoch;
+        if (effect || reported) { await budgetEvent(db, fam.root, 'objective_budget_settled', { reservationId: r.id, taskId: r.taskId, dimension: r.dimension, micro: String(r.micro), reservedMicro: String(r.micro), overrun: false, recovered: true }); out.settled += 1; }
+        else { await budgetEvent(db, fam.root, 'objective_budget_released', { reservationId: r.id, taskId: r.taskId, dimension: r.dimension, micro: String(r.micro), reason: 'crash_recovery' }); out.released += 1; }
+      }
+      return out;
+    });
+  }
+  /** Read-only budget view of one objective root (per dimension, decimal strings of micro-units). */
+  async function getObjectiveBudget(input = {}) {
+    await assertSchema(pool);
+    const tenantId = text(input.tenantId, 'tenantId'); const rootTaskId = text(input.rootTaskId, 'rootTaskId');
+    const L = await budgetLedger(pool, tenantId, rootTaskId);
+    const dims = new Set([...Object.keys(L.settled), ...Object.keys(L.reserved)]);
+    return Object.fromEntries([...dims].map((d) => [d, { settledMicro: String(L.settled[d] || 0n), reservedMicro: String(L.reserved[d] || 0n) }]));
+  }
+
+  /** The latest operator control state of one objective root. */
+  async function getObjectiveControl(input = {}) {
+    await assertSchema(pool);
+    const r = await pool.query(`SELECT event, detail, at FROM max_durable_execution_task_events WHERE tenant_id=$1 AND task_id=$2 AND event IN ('objective_halted','objective_resumed') ORDER BY id DESC LIMIT 1`,
+      [text(input.tenantId, 'tenantId'), text(input.rootTaskId, 'rootTaskId')]);
+    const e = r.rows[0];
+    return { halted: Boolean(e && e.event === 'objective_halted'), reason: e ? (e.detail && e.detail.reason) || null : null, at: e ? e.at : null };
+  }
+  /**
+   * Operator intervention: halt / resume / escalate one objective. A tenant-bound, trusted-policy-authorized actor is required (same
+   * authority as admission, default-deny); every control is idempotent by `controlKey`. Halt stops new dispatch, retry and claims; it never
+   * cancels running work. Escalate terminates the objective (children first) as `escalated: operator_escalated`.
+   */
+  async function controlObjective(input = {}) {
+    requireProgressionFlags();
+    const tenantId = text(input.tenantId, 'tenantId'); const rootTaskId = text(input.rootTaskId, 'rootTaskId');
+    const action = text(input.action, 'action'); const controlKey = text(input.controlKey, 'controlKey').slice(0, 128);
+    if (!['halt', 'resume', 'escalate'].includes(action)) throw error('objective_control_invalid', 'Unknown control action.');
+    if (!input.actor || !input.actor.id || String(input.actor.authorizedTenantId) !== tenantId) throw error('objective_admission_unauthorized', 'A tenant-bound operator is required.');
+    const reason = String(input.reason || action).slice(0, 200);
+    return familyTx(async (db) => {
+      await trustedAuthorization(db, input.actor, tenantId);
+      const fam = await enterFamily(db, tenantId, rootTaskId);
+      if (!fam || String(fam.rootId) !== rootTaskId) throw error('objective_family_inconsistent', 'Controls apply to an objective root.');
+      const names = { halt: 'objective_halted', resume: 'objective_resumed', escalate: 'objective_operator_escalated' };
+      const seen = (await db.query(`SELECT 1 FROM max_durable_execution_task_events WHERE tenant_id=$1 AND task_id=$2 AND event=$3 AND detail->>'controlKey'=$4`, [tenantId, rootTaskId, names[action], controlKey])).rows[0];
+      if (seen) return { applied: false, replay: true, action };
+      if (TERMINAL_STATES.includes(fam.root.state)) throw error('durable_task_state_conflict', 'The objective is terminal.');
+      const detail = { controlKey, reason, actorId: String(input.actor.id) };
+      if (action === 'escalate') await terminateObjective(db, fam, { to: STATES.ESCALATED, reason: 'operator_escalated', eventName: names.escalate, detail });
+      else await event(db, fam.root, names[action], fam.root.state, fam.root.state, detail);
+      return { applied: true, replay: false, action };
+    });
+  }
+  /**
+   * The driver's own SAFETY escalation of a non-owned child (a governance denial, exhausted refused verifications or refreshes). It can only
+   * stop work, never start or complete it, so it needs no operator; reasons are a closed list and every use is an event.
+   */
+  const GOVERNANCE_ESCALATIONS = Object.freeze(['governance_denied', 'verification_refused_exhausted', 'verifier_refresh_exhausted', 'retry_not_permitted']);
+  async function escalateObjectiveTask(input = {}) {
+    requireProgressionFlags();
+    const tenantId = text(input.tenantId, 'tenantId'); const taskId = text(input.taskId, 'taskId'); const reason = text(input.reason, 'reason');
+    if (!GOVERNANCE_ESCALATIONS.includes(reason)) throw error('objective_control_invalid', 'Unknown governance escalation reason.');
+    return familyTx(async (db) => {
+      const fam = await enterFamily(db, tenantId, taskId);
+      if (!fam || String(fam.rootId) === taskId) throw error('objective_family_inconsistent', 'Governance escalation applies to an objective step.');
+      const task = rowOf(fam, taskId);
+      if (!task || ![STATES.AWAITING_VERIFICATION, STATES.RECOVERY_REQUIRED, STATES.QUEUED, STATES.BLOCKED_DEPENDENCY].includes(task.state)) return { escalated: false, state: task && task.state };
+      const r = await db.query(`UPDATE max_durable_execution_tasks SET state='escalated', recovery_reason=$3, escalation_reason=$3, ownership_token=NULL, lease_expires_at=NULL, updated_at=clock_timestamp()
+        WHERE id=$1 AND tenant_id=$2 RETURNING *`, [taskId, tenantId, reason]);
+      await event(db, r.rows[0], 'objective_governance_escalated', task.state, STATES.ESCALATED, { reason, ...(input.detail ? { detail: json(input.detail, {}) } : {}) });
+      Object.assign(task, r.rows[0]);
+      await settle(db, fam, { mode: 'safety', origin: taskId });
+      return { escalated: true, state: STATES.ESCALATED };
+    });
+  }
+
   /**
    * MAX-P0-005 Package E: the Max objective driver records every decision it takes as an append-only task event. Closed event names,
    * objective-scoped tasks of this tenant only, bounded detail, one insert (no row lock, no state change); a repeated `dedupeKey` is a no-op.
@@ -2043,7 +2231,7 @@ function createDurableExecutionOwnership(pool, options = {}) {
   }
 
   /** Frozen public surface. `acceptOn` stays internal: it bypasses the public transaction boundary and must not be reachable by callers. */
-  return { accept, claim, claimTask, fail, planRecovery, requireOwner, start, heartbeat, checkpoint, reportCompletion, verify, recoverExpired, revalidateDependencies, cancel, cancelIfQueued, get, getByLogicalKey, latestAttempt, list, listEvents, registerObjectiveWake, recordDriverEvent, getObjectivePlan, recordObjectiveIntervention, admitObjectivePlan, progressObjective, applyVerdict, refreshVerifierReport, requestCorrection, getObjectiveProgress };
+  return { accept, claim, claimTask, fail, planRecovery, requireOwner, start, heartbeat, checkpoint, reportCompletion, verify, recoverExpired, revalidateDependencies, cancel, cancelIfQueued, get, getByLogicalKey, latestAttempt, list, listEvents, registerObjectiveWake, recordDriverEvent, reserveObjectiveBudget, settleObjectiveBudget, releaseObjectiveBudget, reconcileObjectiveBudget, getObjectiveBudget, getObjectiveControl, controlObjective, escalateObjectiveTask, getObjectivePlan, recordObjectiveIntervention, admitObjectivePlan, progressObjective, applyVerdict, refreshVerifierReport, requestCorrection, getObjectiveProgress };
 }
 module.exports = {
   STATES, REQUIRED_TABLES, UNRESOLVED_ACTION_STATES, DISPATCHED_ACTION_STATES,

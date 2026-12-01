@@ -22,6 +22,7 @@
 const { createDurableExecutionOwnership } = require('./durableExecutionOwnership');
 const { withWorkerAdvisoryLock } = require('../../utils/workerAdvisoryLock');
 const C = require('../../packages/max/objectiveOrchestration/ObjectiveContract');
+const { evaluateDispatch } = require('./objectiveGovernance');
 
 const LOCK_KEY = 7305005005;
 const VERIFIER_SPECIALIST = 'max_objective_verifier';
@@ -52,7 +53,7 @@ function createMaxObjectiveDriver(deps = {}) {
     throw Object.assign(new Error('A distinct verification reader pool is required.'), { code: 'driver_reader_pool_required' });
   }
   const o = Object.assign({ maxTasksPerTick: 8, perTenantMax: 4, concurrency: 2, leaseMs: 30_000, tickTimeoutMs: 30_000, executeTimeoutMs: 15_000,
-    maxRefreshesPerTask: 2, backoffBaseMs: 1_000, backoffMaxMs: 60_000, alertAfterFailures: 3, idleMs: 5_000 }, deps.options || {});
+    maxRefreshesPerTask: 2, maxRefusals: 3, backoffBaseMs: 1_000, backoffMaxMs: 60_000, alertAfterFailures: 3, idleMs: 5_000 }, deps.options || {});
   const tasks = deps.tasks || createDurableExecutionOwnership(pool, { verificationReaderPool, ...(deps.storeOptions || {}) });
   const executors = deps.executors || {};
   const onAlert = typeof deps.onAlert === 'function' ? deps.onAlert : () => {};
@@ -68,10 +69,18 @@ function createMaxObjectiveDriver(deps = {}) {
     if (typeof e === 'function') return e;
     return (e && typeof e === 'object' && typeof e[task.executionScope.stepId] === 'function') ? e[task.executionScope.stepId] : null;
   };
+  const isHalted = async (root) => (await tasks.getObjectiveControl({ tenantId: root.tenantId, rootTaskId: root.id })).halted;
+  const contractOf = async (root) => (await tasks.get({ tenantId: root.tenantId, taskId: root.id })).immutableInput.contract;
   /** The canonical verifier step only *reports*; the independent verdict re-verifies every predicate. */
   async function builtinVerifier(ctx) { return { resultRef: { ok: true, verifier: VERIFIER_SPECIALIST }, evidenceRefs: [`verifier:${ctx.taskId}`] }; }
 
-  const note = (tenantId, taskId, event, detail, dedupeKey) => tasks.recordDriverEvent({ tenantId, taskId, event, detail, dedupeKey }).catch(() => null);
+  // Failed driver-event persistence is never silent: it is counted, exposed through stats(), and alerted once per tick.
+  const stats = { eventFailures: 0, lastEventFailure: null }; let tickEventFailures = 0;
+  const note = (tenantId, taskId, event, detail, dedupeKey) => tasks.recordDriverEvent({ tenantId, taskId, event, detail, dedupeKey }).catch((err) => {
+    stats.eventFailures += 1; tickEventFailures += 1; stats.lastEventFailure = { event, code: String((err && err.code) || 'error').slice(0, 80) };
+    if (tickEventFailures === 1) { try { onAlert({ type: 'objective_driver_event_persist_failed', tenantId, rootTaskId: String(taskId), event, code: stats.lastEventFailure.code }); } catch { /* sink must not break the driver */ } }
+    return null;
+  });
   const decide = (root, taskId, decision, detail = {}) => note(root.tenantId, taskId, 'objective_driver_decision', { decision, ...detail });
 
   // Operator scoping to named tenants. FAIL CLOSED: a supplied scope that is not a non-empty array of valid ids is refused, never read as "all tenants".
@@ -105,9 +114,22 @@ function createMaxObjectiveDriver(deps = {}) {
 
   async function recover(tenantId, summary) {
     const recovered = await tasks.recoverExpired({ tenantId, limit: 20, actor: 'max-objective-driver' });
+    const roots = new Map(); // per-tick cache: root -> { halted, contract }
+    const rootCtx = async (rootId) => {
+      if (!roots.has(rootId)) { const root = { tenantId, id: String(rootId) }; roots.set(rootId, { halted: await isHalted(root), contract: await contractOf(root) }); }
+      return roots.get(rootId);
+    };
     for (const t of recovered) {
       if (t.state === 'recovery_required' && t.executionScope && t.executionScope.kind === 'objective_orchestration') {
         try {
+          const rc = await rootCtx(t.parentTaskId);
+          // Retry is a governed dispatch: a halted objective is not retried, and a step outside its authority or retry bound is escalated, not retried.
+          if (rc.halted) { summary.waiting.push({ taskId: t.id, reason: 'objective_halted' }); continue; }
+          const g = evaluateDispatch({ contract: rc.contract, task: t, executor: executorFor(t) || {}, retry: true });
+          if (!g.allowed) {
+            await tasks.escalateObjectiveTask({ tenantId, taskId: t.id, reason: g.reason === 'retry_not_permitted' ? 'retry_not_permitted' : 'governance_denied', detail: { why: g.reason } });
+            summary.escalated.push({ taskId: t.id, reason: g.reason }); await note(tenantId, t.parentTaskId, 'objective_driver_decision', { decision: 'retry_denied', taskId: t.id, reason: g.reason }); continue;
+          }
           const re = await tasks.revalidateDependencies({ tenantId, taskId: t.id, dependencyRefs: t.dependencyRefs || t.dependency_refs || [], actor: 'max-objective-driver' });
           summary.recovered.push({ taskId: t.id, to: re.state });
           await note(tenantId, t.parentTaskId, 'objective_driver_decision', { decision: 'recovered', taskId: t.id, reason: t.recoveryReason || t.recovery_reason, to: re.state });
@@ -120,23 +142,38 @@ function createMaxObjectiveDriver(deps = {}) {
   }
 
   /** Run one claimed step under its fence. Returns { reported } or { failed|abandoned }. */
-  async function execute(root, task, claimed, contract) {
+  async function execute(root, task, claimed, contract, pre) {
     const owner = { tenantId: root.tenantId, taskId: task.id, ownershipToken: claimed.ownershipToken, fenceEpoch: claimed.fenceEpoch };
     const exec = executorFor(task);
-    let fenced = false;
+    if (pre.lost.has(task.id)) return { abandoned: 'fenced' }; // the lease was lost while this step waited its turn
+    pre.started.add(task.id); // from here this step's own heartbeat covers it
+    let fenced = false; let reservationId = null; const reservations = [];
     const hb = setInterval(() => { tasks.heartbeat({ ...owner, leaseMs: o.leaseMs }).catch(() => { fenced = true; }); }, Math.max(250, Math.floor(o.leaseMs / 3)));
     hb.unref && hb.unref();
     try {
+      // Governance is re-evaluated immediately before dispatch: an operator halt or a changed contract state wins over a held claim.
+      if (await isHalted(root)) { await decide(root, root.id, 'dispatch_halted', { taskId: task.id }); return { abandoned: 'halted' }; }
+      const g = evaluateDispatch({ contract, task, executor: exec });
+      if (!g.allowed) { await tasks.fail({ ...owner, reason: `governance_denied:${g.reason}` }); await decide(root, root.id, 'dispatch_denied', { taskId: task.id, reason: g.reason }); return { failed: true }; }
       await tasks.start(owner);
+      // A chargeable executor declares its cost; it may run only under a current reservation (escalated `budget_exhausted` when it does not fit).
+      for (const [dimension, amount] of Object.entries(exec.budget || {})) {
+        const r = await tasks.reserveObjectiveBudget({ ...owner, dimension, amount });
+        if (!r.reserved) { await decide(root, root.id, 'budget_exhausted', { taskId: task.id, dimension, scope: r.scope }); return { failed: true }; }
+        reservationId = reservationId || r.reservationId; // one reservation per declared dimension; the first is tracked for settlement
+        reservations.push(r.reservationId);
+      }
       const upstream = await upstreamVerified(root, task);
       const ctx = Object.freeze({ tenantId: root.tenantId, objectiveId: String(root.objectiveId), rootTaskId: root.id, taskId: task.id, stepId: task.executionScope.stepId,
-        specialist: task.specialist, input: task.immutableInput, contract, upstream, owner: Object.freeze({ ...owner }), isFenced: () => fenced });
+        specialist: task.specialist, input: task.immutableInput, contract, upstream, owner: Object.freeze({ ...owner }), reservationId, isFenced: () => fenced });
       let out;
+      const releaseAll = async () => { for (const id of reservations) await tasks.releaseObjectiveBudget({ ...owner, reservationId: id, reason: 'step_not_completed' }).catch(() => null); };
       try { out = await withTimeout(() => exec(ctx), o.executeTimeoutMs, 'executor_timeout'); }
       catch (err) {
         if (fenced || (err && err.code === 'durable_task_fenced')) return { abandoned: 'fenced' };
-        // Transient + declared pre-effect => abandon (lease expiry -> the store's own bounded recovery retries it). Anything else fails definitively.
+        // Transient + declared pre-effect => abandon (lease expiry -> the store's own bounded recovery retries it; budget reconciliation releases the reservation).
         if (err && err.transient === true && err.effectful !== true) { await decide(root, root.id, 'retry_deferred', { taskId: task.id, reason: String(err.code || 'transient').slice(0, 80) }); return { abandoned: 'transient' }; }
+        await releaseAll();
         await tasks.fail({ ...owner, reason: `executor_failed:${String((err && err.code) || 'error').slice(0, 80)}` });
         await decide(root, root.id, 'step_failed', { taskId: task.id, reason: String((err && err.code) || 'error').slice(0, 80) });
         return { failed: true };
@@ -144,7 +181,13 @@ function createMaxObjectiveDriver(deps = {}) {
       const resultRef = out && out.resultRef; const evidenceRefs = out && out.evidenceRefs;
       const bad = !resultRef || typeof resultRef !== 'object' || Array.isArray(resultRef) || !Array.isArray(evidenceRefs)
         || evidenceRefs.some((e) => typeof e !== 'string' || e.length > 120) || JSON.stringify(out).length > MAX_RESULT_BYTES;
-      if (bad) { await tasks.fail({ ...owner, reason: 'executor_result_invalid' }); await decide(root, root.id, 'step_failed', { taskId: task.id, reason: 'executor_result_invalid' }); return { failed: true }; }
+      if (bad) { await releaseAll(); await tasks.fail({ ...owner, reason: 'executor_result_invalid' }); await decide(root, root.id, 'step_failed', { taskId: task.id, reason: 'executor_result_invalid' }); return { failed: true }; }
+      // Settle the exact reservation(s) under the fence BEFORE reporting; an overrun that breaks the cap escalates and nothing is reported.
+      const costs = out.cost && typeof out.cost === 'object' ? out.cost : {};
+      for (const id of reservations) {
+        const s = await tasks.settleObjectiveBudget({ ...owner, reservationId: id, ...(costs.amount != null ? { amount: costs.amount } : {}) });
+        if (s.exhausted) { await decide(root, root.id, 'budget_exhausted', { taskId: task.id, overrun: true }); return { failed: true }; }
+      }
       await tasks.reportCompletion({ ...owner, resultRef, evidenceRefs });
       await decide(root, root.id, 'step_reported', { taskId: task.id, stepId: task.executionScope.stepId });
       return { reported: true };
@@ -196,16 +239,26 @@ function createMaxObjectiveDriver(deps = {}) {
           const code = err && err.code;
           if (code === 'objective_verification_reader_unavailable') { await readerUnavailable(root, taskId); summary.waiting.push({ taskId, reason: 'reader_unavailable' }); break; }
           if (code === 'objective_verifier_stale') {
-            if (refreshes >= o.maxRefreshesPerTask) { summary.waiting.push({ taskId, reason: 'refresh_bound_reached' }); break; }
+            if (refreshes >= o.maxRefreshesPerTask) { // refreshes are exhausted for this task: stop, escalate (bounded), never loop
+              await tasks.escalateObjectiveTask({ tenantId: root.tenantId, taskId, reason: 'verifier_refresh_exhausted' });
+              await decide(root, root.id, 'verifier_refresh_exhausted', { taskId }); summary.escalated.push({ taskId, reason: 'verifier_refresh_exhausted' }); break;
+            }
             refreshes += 1;
-            await tasks.refreshVerifierReport({ tenantId: root.tenantId, rootTaskId: root.id, taskId, refreshKey: `drv-refresh:${taskId}:${await attemptCount(root, taskId)}` });
-            await decide(root, root.id, 'verifier_report_refreshed', { taskId, refreshes }); continue;
+            const rf = await tasks.refreshVerifierReport({ tenantId: root.tenantId, rootTaskId: root.id, taskId, refreshKey: `drv-refresh:${taskId}:${await attemptCount(root, taskId)}` });
+            await decide(root, root.id, 'verifier_report_refreshed', { taskId, refreshes, refreshed: rf.refreshed === true });
+            if (rf.refreshed === false && (rf.exhausted || rf.noWindow || rf.deadlineExceeded)) { summary.escalated.push({ taskId, reason: rf.exhausted ? 'verification_attempts_exhausted' : rf.noWindow ? 'verification_no_window' : 'deadline_exceeded' }); break; } // the store already escalated it
+            continue;
           }
           if (code === 'objective_verifier_predecessor_unverified') { summary.waiting.push({ taskId, reason: 'predecessor_unverified' }); break; }
           if (HALT_CODES.has(code) || code === 'durable_task_fenced') throw err;
           if (code === 'objective_progression_busy') { summary.waiting.push({ taskId, reason: 'family_busy' }); break; }
+          // A refused verification attempt is bounded: it is recorded and counted durably, and escalated once the bound is spent.
           await decide(root, root.id, 'verification_refused', { taskId, reason: String(code || 'error').slice(0, 80) });
-          summary.waiting.push({ taskId, reason: String(code || 'error') }); break;
+          const refused = Number((await pool.query(`SELECT count(*)::int AS n FROM max_durable_execution_task_events WHERE tenant_id=$1 AND task_id=$2 AND event='objective_driver_decision'
+             AND detail->>'decision'='verification_refused' AND detail->>'taskId'=$3`, [root.tenantId, root.id, taskId])).rows[0].n);
+          if (refused >= o.maxRefusals) { await tasks.escalateObjectiveTask({ tenantId: root.tenantId, taskId, reason: 'verification_refused_exhausted', detail: { refusals: refused } }); summary.escalated.push({ taskId, reason: 'verification_refused_exhausted' }); }
+          else summary.waiting.push({ taskId, reason: String(code || 'error') });
+          break;
         }
         readerFailures = 0;
         if (res.applied) { summary.verified.push({ taskId, outcome: res.outcome }); await decide(root, root.id, 'verdict_applied', { taskId, outcome: res.outcome }); }
@@ -222,27 +275,46 @@ function createMaxObjectiveDriver(deps = {}) {
     if (progressed.terminal) { summary.terminal.push({ rootTaskId: root.id, state: progressed.rootState }); return; }
     const rootTask = await tasks.get({ tenantId: root.tenantId, taskId: root.id });
     const contract = rootTask.immutableInput.contract;
+    await tasks.reconcileObjectiveBudget({ tenantId: root.tenantId, rootTaskId: root.id }); // settle/release reservations whose owner is gone (crash recovery)
+    const halted = await isHalted(root);
     const claimedNow = [];
-    for (const taskId of await children(root, ['queued'])) {
+    if (halted) summary.waiting.push({ rootTaskId: root.id, reason: 'objective_halted' }); // an operator halt stops claims and dispatch; verification of reported work continues
+    for (const taskId of halted ? [] : await children(root, ['queued'])) {
       if (budget.left <= 0 || budget.perTenant <= 0 || Date.now() >= deadline) break;
       const task = await tasks.get({ tenantId: root.tenantId, taskId });
       if (!task || !task.executionScope || !executorFor(task)) continue; // default-deny: no registered executor, never claimed
+      const g = evaluateDispatch({ contract, task, executor: executorFor(task), retry: Number(task.recoveryAttempts || task.recovery_attempts || 0) > 0 });
+      if (!g.allowed) { // denied BEFORE the claim: nothing runs, the step is escalated once (never re-evaluated every tick)
+        await tasks.escalateObjectiveTask({ tenantId: root.tenantId, taskId, reason: g.reason === 'retry_not_permitted' ? 'retry_not_permitted' : 'governance_denied', detail: { why: g.reason } });
+        await decide(root, root.id, 'dispatch_denied', { taskId, reason: g.reason }); summary.escalated.push({ taskId, reason: g.reason }); continue;
+      }
       const claimed = await tasks.claimTask({ tenantId: root.tenantId, taskId, ownerToken, leaseMs: o.leaseMs });
       if (!claimed) continue; // not eligible (dependencies unmet, mission busy, deadline passed)
       budget.left -= 1; budget.perTenant -= 1; claimedNow.push({ task, claimed });
       await decide(root, root.id, 'step_claimed', { taskId, stepId: task.executionScope.stepId, fenceEpoch: claimed.fenceEpoch });
     }
-    for (let i = 0; i < claimedNow.length; i += o.concurrency) {
-      const results = await Promise.all(claimedNow.slice(i, i + o.concurrency).map(({ task, claimed }) => execute(root, task, claimed, contract)));
-      results.forEach((r, k) => { const id = claimedNow[i + k].task.id; if (r.reported) summary.reported.push(id); else if (r.failed) summary.failed.push(id); else summary.abandoned.push({ taskId: id, why: r.abandoned }); });
-    }
+    // A step claimed this tick keeps its lease until its own execution (and heartbeat) begins: one timer covers every claimed-but-waiting step.
+    const pre = { started: new Set(), lost: new Set() };
+    const waitHb = claimedNow.length ? setInterval(() => {
+      for (const { task, claimed } of claimedNow) {
+        if (pre.started.has(task.id) || pre.lost.has(task.id)) continue;
+        tasks.heartbeat({ tenantId: root.tenantId, taskId: task.id, ownershipToken: claimed.ownershipToken, fenceEpoch: claimed.fenceEpoch, leaseMs: o.leaseMs }).catch(() => { pre.lost.add(task.id); });
+      }
+    }, Math.max(250, Math.floor(o.leaseMs / 3))) : null;
+    if (waitHb && waitHb.unref) waitHb.unref();
+    try {
+      for (let i = 0; i < claimedNow.length; i += o.concurrency) {
+        const results = await Promise.all(claimedNow.slice(i, i + o.concurrency).map(({ task, claimed }) => execute(root, task, claimed, contract, pre)));
+        results.forEach((r, k) => { const id = claimedNow[i + k].task.id; if (r.reported) summary.reported.push(id); else if (r.failed) summary.failed.push(id); else summary.abandoned.push({ taskId: id, why: r.abandoned }); });
+      }
+    } finally { if (waitHb) clearInterval(waitHb); }
     await verifyAwaiting(root, summary, deadline);
     await tasks.progressObjective({ tenantId: root.tenantId, rootTaskId: root.id }).catch((err) => { if (HALT_CODES.has(err && err.code)) throw err; });
   }
 
   async function runTick() {
     const summary = { claimed: 0, reported: [], failed: [], abandoned: [], verified: [], waiting: [], recovered: [], escalated: [], terminal: [], halted: null, tenants: [] };
-    const deadline = Date.now() + o.tickTimeoutMs; seq += 1;
+    const deadline = Date.now() + o.tickTimeoutMs; seq += 1; tickEventFailures = 0;
     try {
       const roots = await activeRoots(200);
       const byTenant = new Map(); for (const r of roots) { if (!byTenant.has(r.tenantId)) byTenant.set(r.tenantId, []); byTenant.get(r.tenantId).push(r); }
@@ -259,7 +331,7 @@ function createMaxObjectiveDriver(deps = {}) {
           await serveObjective(root, tb, summary, deadline);
         }
       }
-      summary.claimed = summary.reported.length + summary.failed.length + summary.abandoned.length;
+      summary.claimed = summary.reported.length + summary.failed.length + summary.abandoned.length; summary.eventFailures = tickEventFailures;
     } catch (err) {
       const code = err && err.code;
       if (HALT_CODES.has(code) || code === 'durable_task_fenced') summary.halted = String(code); // schema/policy/fence failure: stop, never press on
@@ -288,6 +360,7 @@ function createMaxObjectiveDriver(deps = {}) {
   async function nextWakeAt() {
     const r = await pool.query(`SELECT t.id::text AS id, t.state, t.specialist, t.execution_scope->>'stepId' AS step, t.execution_scope->>'role' AS role,
          t.lease_expires_at, t.deadline_at,
+         coalesce((SELECT h.event = 'objective_halted' FROM max_durable_execution_task_events h WHERE h.tenant_id=t.tenant_id AND h.task_id=t.parent_task_id AND h.event IN ('objective_halted','objective_resumed') ORDER BY h.id DESC LIMIT 1), false) AS halted,
          NOT EXISTS (SELECT 1 FROM max_durable_execution_task_dependencies d JOIN max_durable_execution_tasks dep ON dep.tenant_id=d.tenant_id AND dep.id=d.depends_on_task_id
                       WHERE d.tenant_id=t.tenant_id AND d.task_id=t.id AND dep.state <> 'completed') AS ready,
          (SELECT max((e.detail->>'nextCheckAt')::timestamptz) FROM max_durable_execution_task_events e WHERE e.tenant_id=t.tenant_id AND e.task_id=t.id
@@ -300,6 +373,7 @@ function createMaxObjectiveDriver(deps = {}) {
     for (const t of r.rows) {
       if (t.deadline_at) offer(new Date(t.deadline_at).getTime());
       if (t.state === 'claimed' || t.state === 'running') { if (t.lease_expires_at) offer(new Date(t.lease_expires_at).getTime()); continue; }
+      if (t.halted && (t.state === 'recovery_required' || t.state === 'queued')) continue; // a halted objective is not woken for dispatch or retry
       if (t.state === 'recovery_required') { offer(dbNow); continue; }
       const task = { specialist: t.specialist, executionScope: { role: t.role, stepId: t.step } };
       if (t.state === 'queued' && t.ready && executorFor(task)) offer(dbNow);
@@ -322,7 +396,7 @@ function createMaxObjectiveDriver(deps = {}) {
   }
   const stop = () => { stopped = true; };
 
-  return Object.freeze({ tick, start, stop, nextWakeAt, tasks, enabled: () => enabled(env) });
+  return Object.freeze({ tick, start, stop, nextWakeAt, tasks, stats: () => ({ ...stats }), enabled: () => enabled(env) });
 }
 
 module.exports = { createMaxObjectiveDriver, enabled, LOCK_KEY, COMPOSITE_SOURCE_ID, VERIFIER_SPECIALIST };
