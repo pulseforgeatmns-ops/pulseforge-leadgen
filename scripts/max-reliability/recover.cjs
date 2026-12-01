@@ -12,6 +12,8 @@
  * MAX-P0-004 durable tasks (same command, same safeguards):
  *   node scripts/max-reliability/recover.cjs --tenant 10 --tasks                       # plan (read-only)
  *   node scripts/max-reliability/recover.cjs --tenant 10 --tasks --apply --confirm-tenant 10 --operator <id>
+ *   node scripts/max-reliability/recover.cjs --tenant 10 --objective <rootId>                         # objective status + plan (read-only; exit 3 = operator needed)
+ *   node scripts/max-reliability/recover.cjs --tenant 10 --objective <rootId> --apply|--reverify <taskId> [--key <stable-key>]|--resolve-intervention <halt|resume|escalate> --control-key <k> --confirm-tenant 10 --operator <id>
  *   node scripts/max-reliability/recover.cjs --tenant 10 --revalidate-task <taskId> --dependency-refs '<json array>' --confirm-tenant 10 --operator <id>
  *   node scripts/max-reliability/recover.cjs --tenant 10 --cancel-task <taskId> [--reason <text>] --confirm-tenant 10 --operator <id>
  *
@@ -38,6 +40,20 @@ async function main() {
   }
   const pool = require('../../db');
   try {
+    const objectiveRoot = arg('--objective');
+    if (objectiveRoot) {
+      // MAX-P0-005 Package G: plan by default; --apply / --reverify <taskId> / --resolve-intervention <halt|resume|escalate> mutate and need --confirm-tenant + --operator.
+      const { runObjectiveRecovery } = require('../../services/maxReliability/objectiveRecovery');
+      const reverify = arg('--reverify'); const resolve = arg('--resolve-intervention');
+      const mode = reverify ? 'reverify' : resolve ? 'resolve' : (process.argv.includes('--apply') ? 'apply' : 'plan');
+      const result = await runObjectiveRecovery(pool, {
+        tenantId, rootTaskId: objectiveRoot, mode, confirmTenant: arg('--confirm-tenant'), operator: arg('--operator'),
+        taskId: reverify, action: resolve, controlKey: arg('--control-key'), reason: arg('--reason'), key: arg('--key'),
+      });
+      console.log(JSON.stringify(result, null, 2));
+      if (result.interventionRequired) process.exitCode = 3;
+      return;
+    }
     const revalidateTask = arg('--revalidate-task');
     const cancelTask = arg('--cancel-task');
     if (process.argv.includes('--tasks') || revalidateTask || cancelTask) {
