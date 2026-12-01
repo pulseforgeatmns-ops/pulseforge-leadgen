@@ -90,12 +90,17 @@ function validateObjectiveContract(input = {}, { allowExpired = false } = {}) {
   const allowedActionClasses = asList(input.allowedActionClasses || [], 'allowedActionClasses');
   const allowedSpecialists = asList(input.allowedSpecialists || [], 'allowedSpecialists');
   const allowedProviders = asList(input.allowedProviders || [], 'allowedProviders');
-  if (input.providerPolicy != null && (!input.providerPolicy || typeof input.providerPolicy !== 'object' || Array.isArray(input.providerPolicy))) throw new ObjectiveContractError('objective_contract_invalid', 'providerPolicy must be an object');
-  if (hasAnthropic(allowedProviders) || hasAnthropic(input.providerPolicy)) {
+  // A-D9: `input.providerPolicy` may be an accessor (or sit behind a Proxy) that answers differently on each read. It is read EXACTLY ONCE
+  // here and copied into a plain data snapshot; every check below, and the frozen value stored in the contract, use that one snapshot, so the
+  // object that was validated is the object that is persisted and fingerprinted.
+  const rawProviderPolicy = input.providerPolicy;
+  if (rawProviderPolicy != null && (!rawProviderPolicy || typeof rawProviderPolicy !== 'object' || Array.isArray(rawProviderPolicy))) throw new ObjectiveContractError('objective_contract_invalid', 'providerPolicy must be an object');
+  const providerPolicy = Object.freeze({ ...(rawProviderPolicy || {}) });
+  if (hasAnthropic(allowedProviders) || hasAnthropic(providerPolicy)) {
     throw new ObjectiveContractError('objective_contract_provider_retired', 'Anthropic is retired and cannot appear in an objective contract');
   }
   for (const provider of allowedProviders) if (!APPROVED_PROVIDERS.includes(provider)) throw new ObjectiveContractError('objective_contract_provider_unapproved', 'provider is not approved');
-  for (const provider of Object.values(input.providerPolicy || {})) if (typeof provider !== 'string' || !APPROVED_PROVIDERS.includes(provider)) throw new ObjectiveContractError('objective_contract_provider_unapproved', 'provider policy is not approved');
+  for (const provider of Object.values(providerPolicy)) if (typeof provider !== 'string' || !APPROVED_PROVIDERS.includes(provider)) throw new ObjectiveContractError('objective_contract_provider_unapproved', 'provider policy is not approved');
   for (const specialist of allowedSpecialists) if (!APPROVED_SPECIALISTS.includes(specialist)) throw new ObjectiveContractError('objective_contract_specialist_unapproved', 'specialist is not approved');
   for (const action of allowedActionClasses) if (!APPROVED_ACTION_CLASSES.includes(action)) throw new ObjectiveContractError('objective_contract_action_unapproved', 'action class is not approved');
   const budget = input.budget;
@@ -155,7 +160,7 @@ function validateObjectiveContract(input = {}, { allowExpired = false } = {}) {
     wakeConditions,
     wakeDeduplication: Object.freeze({ version: 1, key: 'objectiveId:rootTaskId:reason:contractVersion', persistence: 'max_durable_execution_task_events', duplicateHandling: 'idempotent_event_key' }),
     idlePolicy: Object.freeze({ noModelCalls: true, noProviderCalls: true, noSpecialistCalls: true }),
-    providerPolicy: Object.freeze({ ...(input.providerPolicy || {}) }),
+    providerPolicy,
     verification: Object.freeze({ initialPollMs, maxPollMs, maxAttempts, backoffMultiplier, jitterRatio: 0.1, deadlineAt: deadlineAt.toISOString() }),
     escalationPolicy: text(input.escalationPolicy, 'escalationPolicy'),
   });
