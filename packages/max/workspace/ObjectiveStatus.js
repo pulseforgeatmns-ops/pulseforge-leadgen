@@ -59,8 +59,9 @@ function projectObjectiveStatus(i) {
   const verifier = steps.find((s) => s.role === 'verifier');
   const verifierDone = !!verifier && verifier.state === 'completed';
   const outcomes = verifierDone && i.verdict && Array.isArray(i.verdict.predicates) ? i.verdict.predicates : [];
-  const verifiedPredicates = outcomes.filter((p) => p && p.outcome === 'verified').map((p) => String(p.predicateId));
+  const verifiedSet = new Set(outcomes.filter((p) => p && p.outcome === 'verified').map((p) => String(p.predicateId)));
   const wanted = Array.isArray(i.successPredicates) ? i.successPredicates.map(String) : [];
+  const verifiedPredicates = wanted.filter((p) => verifiedSet.has(p)); // contract order, so the view never depends on the verifier's evaluation order
   const unverifiedPredicates = wanted.filter((p) => !verifiedPredicates.includes(p));
 
   const budget = {};
