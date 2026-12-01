@@ -7,7 +7,7 @@
 const { test, before, after, beforeEach } = require('node:test');
 const assert = require('node:assert/strict');
 const F = require('./helpers/maxObjectiveGraphFixtures');
-const { createTrackedPostgresPool } = require('./helpers/closePostgresPool');
+const { createTrackedPostgresPool, closePostgresPool } = require('./helpers/closePostgresPool');
 const registry = require('../services/maxReliability/outcomeVerifiers/registry');
 const catalog = require('../services/maxReliability/outcomeVerifiers/catalog');
 const { createDurableExecutionOwnership } = require('../services/maxReliability/durableExecutionOwnership');
@@ -35,7 +35,9 @@ before(async () => {
 });
 after(async () => {
   for (const [k, v] of [['MAX_OBJECTIVE_VERIFIERS', saved.v], ['MAX_OBJECTIVE_DRIVER', saved.d]]) { if (v === undefined) delete process.env[k]; else process.env[k] = v; }
-  for (const p of extraPools) await p.end().catch(() => {});
+  // Await each pool's physical client closures before the synchronous pg_ctl stop in fx.close(); a bare end() can resolve first and the server
+  // then terminates a still-open socket, surfacing as an uncaught 'terminating connection' error attributed to the last test.
+  await Promise.all(extraPools.map((p) => closePostgresPool(p)));
   await fx.close();
 });
 beforeEach(() => { process.env.MAX_OBJECTIVE_DRIVER = 'true'; });
