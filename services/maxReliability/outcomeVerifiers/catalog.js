@@ -18,6 +18,9 @@ const PRODUCTION = freeze({
   lead_list_ready: { kind: 'discovery_evidence', requiredLevel: 'observed', subjectStep: 'observe' },
   evidence_verified: { kind: 'specialist_deliverable', requiredLevel: 'observed', subjectStep: 'recommend' },
   objective_state_committed: { kind: 'internal_mutation', requiredLevel: 'observed', subjectStep: 'recommend' },
+  // MAX-P0-006: same verification KIND (the store's closed kind list is unchanged); the composite routes this predicate to the research ledger.
+  research_candidates_verified_10: { kind: 'discovery_evidence', requiredLevel: 'observed', subjectStep: 'observe' },
+  research_discovery_milestone_recorded_10: { kind: 'discovery_evidence', requiredLevel: 'observed', subjectStep: 'recommend' },
 });
 const TEST_ONLY = freeze({
   provider_request_accepted: { kind: 'provider_acceptance', requiredLevel: 'accepted', subjectStep: 'recommend' },

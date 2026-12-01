@@ -34,6 +34,30 @@ const READS = Object.freeze({
                  (SELECT started_at FROM win) AS window_start, now() AS db_now
             FROM prospects p WHERE p.client_id::text = $1 AND p.id::text = ANY(string_to_array($3, ',')) ORDER BY p.id::text LIMIT 200`,
   }),
+  /**
+   * Research candidates retained by THIS objective's cycles (cycle_id `obj:<root>:<n>`), with whether the tenant's CRM already knew the
+   * business (same canonical domain, created before it was discovered). Research-only evidence: no score, phone or email exists here.
+   */
+  research_candidates: Object.freeze({
+    params: [],
+    sql: `SELECT c.id::text AS id, c.tenant_id AS tenant, c.name_key, lower(c.domain) AS domain, c.vertical, c.location, c.discovered_at,
+                 c.grant_id, c.cycle_number, y.cycle_id,
+                 (EXISTS (SELECT 1 FROM companies k WHERE k.client_id::text = c.tenant_id
+                            AND ${canonicalDomainSql("to_jsonb(k)->>'website'")} = lower(c.domain) AND k.created_at < c.discovered_at)
+                  OR EXISTS (SELECT 1 FROM prospects o WHERE o.client_id::text = c.tenant_id
+                            AND ${canonicalDomainSql("to_jsonb(o)->>'website'")} = lower(c.domain) AND o.created_at < c.discovered_at)) AS previously_known,
+                 now() AS db_now
+            FROM scout_research_candidates c
+            JOIN scout_research_only_cycles y ON y.grant_id = c.grant_id AND y.cycle_number = c.cycle_number
+           WHERE c.tenant_id = $1 AND $2::text IS NOT NULL AND y.cycle_id LIKE 'obj:' || $2 || ':%'
+           ORDER BY c.id LIMIT 200`,
+  }),
+  /** The tenant's own configured service area. */
+  client_service_area: Object.freeze({
+    params: [],
+    sql: `SELECT c.client_id AS tenant, c.service_area, now() AS db_now FROM (SELECT id::text AS client_id, service_area FROM clients) c
+           WHERE c.client_id::text = $1 AND $2::text IS NOT NULL LIMIT 1`,
+  }),
   /** The committed state of one operator objective. */
   objective_state: Object.freeze({
     params: ['objectiveId'],

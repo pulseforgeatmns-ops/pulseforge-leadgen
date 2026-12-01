@@ -14,12 +14,14 @@ const catalog = require('./catalog');
 const E = require('./evidence');
 const { READS } = require('./reads');
 const discovery = require('./discovery');
+const researchDiscovery = require('./researchDiscovery');
 const deliverable = require('./deliverable');
 const internalMutation = require('./internalMutation');
 const provider = require('./provider');
 
 const PRODUCTION_ADAPTERS = Object.freeze({
-  discovery_evidence: discovery.verify,
+  discovery_evidence: (predicateId, requirement, shared) => (researchDiscovery.PREDICATES.includes(predicateId)
+    ? researchDiscovery.verify(predicateId, requirement, shared) : discovery.verify(predicateId, requirement, shared)),
   specialist_deliverable: deliverable.verify,
   internal_mutation: internalMutation.verify,
 });

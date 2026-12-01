@@ -1073,6 +1073,12 @@ try {
         }
       })
       .catch(e => console.error('[startup] Levi Scout weekly clock error:', e.message));
+    // MAX-P0-006: Tenant 10 research objective worker. Default-off (MAX_RESEARCH_OBJECTIVE_WORKER_ENABLED + objective flags); independent of
+    // PF_DISABLE_BACKGROUND_WORKERS like the Levi clock; tenant '10', concurrency one; never reads or starts other workers.
+    try {
+      const w = require('./services/maxReliability/researchObjectiveWorker').startResearchObjectiveWorker({ pool });
+      if (w.started) console.log('[startup] Tenant 10 research objective worker started.');
+    } catch (e) { console.error('[startup] research objective worker error:', e.message); }
     console.log(`\n🔷 Pulseforge Lead Engine Server`);
     console.log(`─────────────────────────────────`);
     console.log(`   http://localhost:${PORT}`);
