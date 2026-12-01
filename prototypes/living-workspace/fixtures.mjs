@@ -94,6 +94,19 @@ const domainMeta = {
 };
 // Meaningful cross-domain relationships for the field (from → to, label).
 const domainLinks = [['acquisition', 'campaigns', 'Prospects become campaign audiences'], ['clients', 'content', 'Client stories feed content'], ['campaigns', 'clients', 'Campaigns reactivate clients']];
+// Fictional goal cards for the prototype Objectives lens. These are presentation
+// fixtures, not a proposed persistence schema.
+const objectives = {
+  harbor: [
+    ['Qualify the next local opportunity', 62, 'Acquisition', 'Decision-maker still unknown', ['harbor-acquisition-1', 'harbor-acquisition-2']],
+    ['Prepare the autumn reactivation brief', 38, 'Campaigns', 'Audience and copy are not approved', ['harbor-campaigns-1', 'harbor-acquisition-1']],
+    ['Complete the quarterly client review', 76, 'Clients', 'Review date has not been agreed', ['harbor-clients-1', 'harbor-content-1']],
+  ],
+  cedar: [
+    ['Confirm the open-studio invitation plan', 44, 'Campaigns', 'Event dates are still fictional placeholders', ['cedar-campaigns-1', 'cedar-content-2']],
+    ['Advance one researched local prospect', 55, 'Acquisition', 'Research notes need operator review', ['cedar-acquisition-1', 'cedar-acquisition-2']],
+  ],
+};
 
 const cap = s => s[0].toUpperCase() + s.slice(1);
 function enrich(obj) {
@@ -125,6 +138,7 @@ export const fixtures = Object.fromEntries(['harbor', 'cedar'].map((id, index) =
   })));
   return [id, {
     id, name: index ? 'Cedar Studio' : 'Harbor Works',
+    objectives: objectives[id].map(([title, progress, owner, blocker, related], n) => ({ id: `${id}-objective-${n + 1}`, title, progress, owner: `${owner} owner · fixture`, blocker, related })),
     records: [...domainRecords, ...objectRecords],
     overview: {
       maxAnchor: { headline: 'Business context', subline: 'Four connected domains' },

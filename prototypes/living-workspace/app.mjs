@@ -45,8 +45,9 @@ const batch = (commands, source = 'human', scope = workspace.scope()) => send('b
 // Bring a domain planet into focus, select its record and show its details.
 function focusDomain(domainId, source = 'human', scope = workspace.scope()) {
   const record = domainRecord(domainId, scope.tenantId);
+  const state = workspace.getState();
   return batch([{ type: 'focus_domain', domainId }, { type: 'select_entity', recordId: record.id },
-    ...panelSteps(workspace.getState(), 'domain', record.id, 'left')], source, scope);
+    ...(state.layoutLocked ? [] : panelSteps(state, 'domain', record.id, 'left'))], source, scope);
 }
 function openRecord(record, source = 'human', scope = workspace.scope()) {
   if (record.kind === 'object') return selectObject(record, source, scope);
@@ -57,8 +58,8 @@ function openRecord(record, source = 'human', scope = workspace.scope()) {
 function selectObject(record, source = 'human', scope = workspace.scope()) {
   const state = workspace.getState();
   return batch([{ type: 'focus_domain', domainId: record.domain }, { type: 'select_entity', recordId: record.id },
-    ...panelSteps(state, 'domain', record.id, 'left'), ...panelSteps(state, 'investigation', record.id, 'right'),
-    ...(state.fieldMode === 'minimized' ? [{ type: 'set_field_mode', mode: 'docked' }] : [])], source, scope);
+    ...(state.layoutLocked ? [] : [...panelSteps(state, 'domain', record.id, 'left'), ...panelSteps(state, 'investigation', record.id, 'right'),
+      ...(state.fieldMode === 'minimized' ? [{ type: 'set_field_mode', mode: 'docked' }] : [])])], source, scope);
 }
 function returnToOverview(source = 'human', scope = workspace.scope()) {
   send('focus_domain', { domainId: null }, source, scope);
@@ -227,6 +228,9 @@ function renderCrumbs(state, fixture) {
 const tabs = element('nav', '', 'panel-tabs'); tabs.setAttribute('aria-label', 'Open panels'); $('work-area').after(tabs);
 function render(state) {
   const fixture = fixtures[state.tenantId];
+  // Apply the Max reflow before measuring the work area; otherwise the first
+  // frame after opening Max can retain the pre-conversation width.
+  document.body.dataset.maxOpen = String(state.maxOpen);
   $('work-area').dataset.fieldMode = state.fieldMode;
   $('empty-tools').hidden = state.panels.length > 0 || state.fieldMode !== 'docked';
   document.querySelectorAll('[data-field-mode]').forEach(b => b.setAttribute('aria-pressed', String(b.dataset.fieldMode === state.fieldMode)));
@@ -395,7 +399,11 @@ document.addEventListener('keydown', e => {
   if (e.key === 'ArrowRight') { e.preventDefault(); send('navigate_forward'); }
 });
 $('reset-composition').addEventListener('click', () => {
-  workspace.forgetPreference(); send('arrange_layout', { preset: 'spatial-first' });
+  if (!workspace.forgetPreference()) {
+    $('layout-status').textContent = 'Layout is locked. Unlock it before resetting this tenant composition.';
+    return;
+  }
+  send('arrange_layout', { preset: 'spatial-first' });
   $('layout-status').textContent = 'Default composition restored for this tenant.';
 });
 // What Max sees, shown to the operator so the shared context is never hidden.
@@ -438,8 +446,13 @@ function askMax(text) {
   const before = workspace.getState();
   const plan = planMaxTurn(text, before, fixtures[before.tenantId], { maxFieldRatio: maxFieldRatio(), fitRatioForRows, relation: panelRelation });
   let ok = true;
-  if (plan.undo) ok = send(plan.undo, {}, 'max', scope);
-  else if (plan.steps.length) ok = send('batch', { commands: plan.steps }, 'max', scope);
+  if (plan.undo) {
+    const authorization = plan.explicitLayout ? workspace.authorizeMaxLayout([{ type: plan.undo }]) : undefined;
+    ok = send(plan.undo, { authorization }, 'max', scope);
+  } else if (plan.steps.length) {
+    const authorization = plan.explicitLayout ? workspace.authorizeMaxLayout(plan.steps) : undefined;
+    ok = send('batch', { commands: plan.steps, authorization }, 'max', scope);
+  }
   const after = workspace.getState();
   const { text: reply, receipt } = plan.report(after, ok);
   if (!send('message', { text: reply, receipt }, 'max', scope)) return; // tenant changed underneath: discard

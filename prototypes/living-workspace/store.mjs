@@ -21,6 +21,7 @@ export function createWorkspace(fixtures, initialTenant = Object.keys(fixtures)[
   let navPast = [], navFuture = [], preference = null, lastResult = { ok: true };
   const capture = () => Object.fromEntries(layoutKeys.map(key => [key, clone(state[key])]));
   const layoutCommands = new Set(['open_tool', 'dock_panel', 'resize_panel', 'move_panel', 'maximize_panel', 'close_panel', 'minimize_panel', 'restore_panel', 'set_field_mode', 'restore_checkpoint', 'pin_panel', 'set_field_dock', 'arrange_layout', 'save_layout', 'load_layout', 'delete_layout']);
+  const isProtectedLayoutStep = step => layoutCommands.has(step?.type) || ['checkpoint_layout', 'undo_layout', 'redo_layout'].includes(step?.type);
   const storageKey = id => `pulseforge.fixture.layouts.v1.${id}`;
   const preferenceKey = id => `pulseforge.fixture.workspace.v1.${id}`;
   function validTemplate(t) {
@@ -68,6 +69,8 @@ export function createWorkspace(fixtures, initialTenant = Object.keys(fixtures)[
     }
   }
   const prefSignature = s => JSON.stringify([s.panels.map(({ toolId, dock, x, y, width, height, minimized, maximized }) => [toolId, dock, x, y, width, height, minimized, maximized]), s.fieldMode, s.fieldDock, s.fieldRatio]);
+  const authorizationScope = step => JSON.stringify(Object.fromEntries(Object.entries(step)
+    .filter(([key]) => !['source', 'authorization'].includes(key)).sort(([a], [b]) => a.localeCompare(b))));
   function persist() {
     try { if (!storage) { state.storageWarning = true; return true; } storage.setItem(storageKey(state.tenantId), JSON.stringify(state.savedLayouts)); return true; }
     catch { state.storageWarning = true; return false; }
@@ -123,7 +126,12 @@ export function createWorkspace(fixtures, initialTenant = Object.keys(fixtures)[
       const from = command.type === 'undo_layout' ? past : future;
       const to = command.type === 'undo_layout' ? future : past;
       if (!from.length) return reject('empty_layout_history');
-      if (state.layoutLocked) return reject('layout_locked');
+      if (state.layoutLocked) {
+        const a = command.authorization;
+        if (!(command.source === 'max' && a?.kind === 'explicit_max_layout_request' && a.tenantId === state.tenantId
+          && a.generation === generation && a.revision === state.compositionRevision
+          && JSON.stringify(a.scope) === JSON.stringify([authorizationScope({ type: command.type })]))) return reject('layout_locked');
+      }
       const prefBefore = prefSignature(state);
       to.push(capture()); Object.assign(state, from.pop()); reconcile(state);
       state.canUndo = past.length > 0; state.canRedo = future.length > 0;
@@ -151,7 +159,15 @@ export function createWorkspace(fixtures, initialTenant = Object.keys(fixtures)[
     const list = command.type === 'batch' ? command.commands : [command];
     if (!Array.isArray(list) || !list.length || list.length > 24) return reject('invalid_batch');
     // Gate the whole plan before applying its first step. This includes Max plans.
-    if (state.layoutLocked && list.some(step => layoutCommands.has(step?.type) || step?.type === 'checkpoint_layout')) return reject('layout_locked');
+    const protectedSteps = list.filter(isProtectedLayoutStep);
+    if (state.layoutLocked && protectedSteps.length) {
+      const authorization = command.authorization;
+      const authorized = command.source === 'max' && authorization?.kind === 'explicit_max_layout_request'
+        && authorization.tenantId === state.tenantId && authorization.generation === generation
+        && authorization.revision === state.compositionRevision
+        && JSON.stringify(authorization.scope) === JSON.stringify(protectedSteps.map(authorizationScope));
+      if (!authorized) return reject('layout_locked');
+    }
     for (const step of list) {
       if (!step || typeof step !== 'object' || ['batch', 'undo_layout', 'redo_layout', 'navigate_back', 'navigate_forward', 'lock_layout', 'unlock_layout'].includes(step.type)) return reject('invalid_batch_step');
       if (!applyCommand(next, { ...step, source: command.source })) return reject('invalid_command');
@@ -186,9 +202,12 @@ export function createWorkspace(fixtures, initialTenant = Object.keys(fixtures)[
     state = next; emit(); return true;
   }
   function forgetPreference() {
+    // Reset is a composition change. Do not erase a persisted lock before the
+    // preset gate has a chance to reject the change.
+    if (state.layoutLocked) { lastResult = { ok: false, reason: 'layout_locked', tenantId: state.tenantId, revision: state.compositionRevision }; return false; }
     preference = null; state.hasPreference = false;
     try { storage?.removeItem?.(preferenceKey(state.tenantId)); } catch { /* ignore */ }
-    emit();
+    emit(); return true;
   }
   const templateOf = s => ({ fieldDock: s.fieldDock, fieldRatio: s.fieldRatio, fieldMode: s.fieldMode,
     panels: s.panels.map(({ toolId, dock, x, y, width, height, minimized, maximized }) => ({ toolId, dock, x, y, width, height, minimized, maximized })) });
@@ -340,6 +359,8 @@ export function createWorkspace(fixtures, initialTenant = Object.keys(fixtures)[
     }
     return true;
   }
+  const authorizeMaxLayout = commands => ({ kind: 'explicit_max_layout_request', tenantId: state.tenantId, generation,
+    revision: state.compositionRevision, scope: commands.filter(isProtectedLayoutStep).map(authorizationScope) });
   return { getState: () => clone(state), getLastResult: () => clone(lastResult), scope: () => ({ tenantId: state.tenantId, generation }),
-    dispatch, switchTenant, initialize, forgetPreference, subscribe(fn) { listeners.add(fn); return () => listeners.delete(fn); } };
+    dispatch, switchTenant, initialize, forgetPreference, authorizeMaxLayout, subscribe(fn) { listeners.add(fn); return () => listeners.delete(fn); } };
 }

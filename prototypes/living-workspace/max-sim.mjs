@@ -75,7 +75,7 @@ export function planMaxTurn(utterance, state, fixture, env = {}) {
   const text = String(utterance).toLowerCase().replace(/^\s*(hey\s+)?max[,:]?\s*/, '').replace(/[.!?]+$/, '').trim();
   const ctx = describeContext(state, fixture);
   const sel = ctx.selected;
-  const plan = (kind, steps, verify) => ({ kind, steps, report(after, ok) {
+  const plan = (kind, steps, verify) => ({ kind, steps, explicitLayout: steps.explicitLayout === true, report(after, ok) {
     const receipt = ok ? steps.map(s => label(s, fixture)) : [];
     if (steps.length && !ok) return { text: after.layoutLocked
       ? 'Your layout is locked, so I left it unchanged. You can keep the lock, create a temporary copy, or explicitly unlock this tenant composition.'
@@ -83,7 +83,8 @@ export function planMaxTurn(utterance, state, fixture, env = {}) {
     return { text: verify(after, describeContext(after, fixture)), receipt };
   } });
   const say = (kind, message) => plan(kind, [], () => message);
-  const layoutChange = steps => [{ type: 'checkpoint_layout' }, ...steps];
+  const explicitLayout = steps => Object.assign(steps, { explicitLayout: true });
+  const layoutChange = steps => explicitLayout([{ type: 'checkpoint_layout' }, ...steps]);
 
   if (!text) return say('empty', 'Ask me to show a business, open the investigation, or rearrange the workspace.');
 
@@ -99,7 +100,7 @@ export function planMaxTurn(utterance, state, fixture, env = {}) {
   if (/\b(restore|revert|bring back|go back to|return to)\b.*\b(previous|last|earlier|prior|old|original)\b.*\blayout\b|\bundo your (layout|change)/.test(text)) {
     if (!state.layoutCheckpoint) return say('restore', `There’s no earlier layout of yours waiting to be restored: I keep the one from before my most recent layout change, and it has already been restored or I haven’t changed anything.${state.canUndo ? ' Undo steps back through layout changes one at a time.' : ''}`);
     const before = describeContext(state, fixture);
-    return plan('restore', [{ type: 'restore_checkpoint' }], (after, a) => {
+    return plan('restore', explicitLayout([{ type: 'restore_checkpoint' }]), (after, a) => {
       const notes = [];
       if (after.fieldRatio !== state.fieldRatio || after.fieldMode !== state.fieldMode) notes.push(`the field is ${a.field} again (was ${before.field})`);
       const moved = a.visible.filter(p => { const prior = before.panels.find(q => q.id === p.id); return prior && prior.dock !== p.dock; });
@@ -107,11 +108,11 @@ export function planMaxTurn(utterance, state, fixture, env = {}) {
       return `Restored the layout you had before my last change${notes.length ? `: ${notes.join('; ')}` : ' (it already matched)'}. Selection is unchanged${a.selected ? `: ${a.selected.name}` : ''}. Changes you made after mine were replaced too; Undo brings them back.`;
     });
   }
-  if (/^(undo|redo)$/.test(text)) return { kind: text, steps: [], undo: `${text}_layout`, report: (after, ok) => ({ text: ok ? `Layout ${text} complete. Your selection is unchanged.` : `There’s no layout change to ${text}.`, receipt: ok ? [`${text}_layout`] : [] }) };
+  if (/^(undo|redo)$/.test(text)) return { kind: text, steps: [], undo: `${text}_layout`, explicitLayout: true, report: (after, ok) => ({ text: ok ? `Layout ${text} complete. Your selection is unchanged.` : `There’s no layout change to ${text}.`, receipt: ok ? [`${text}_layout`] : [] }) };
   const saveLoad = text.match(/^(save|load) layout (.+)$/);
   if (saveLoad) {
     const name = utterance.trim().replace(/[.!?]+$/, '').split(/\s+/).slice(2).join(' ');
-    return plan(saveLoad[1], [{ type: `${saveLoad[1]}_layout`, name }], () => saveLoad[1] === 'save' ? `Saved this layout as “${name}” for ${ctx.tenant}.` : `Restored “${name}”. Your records and selection are unchanged.`);
+    return plan(saveLoad[1], explicitLayout([{ type: `${saveLoad[1]}_layout`, name }]), () => saveLoad[1] === 'save' ? `Saved this layout as “${name}” for ${ctx.tenant}.` : `Restored “${name}”. Your records and selection are unchanged.`);
   }
 
   if (/\b(field|map|orbit|orbital|spatial|solar)\b/.test(text)) {
@@ -162,7 +163,7 @@ export function planMaxTurn(utterance, state, fixture, env = {}) {
   if (evidence && /\b(open|show|see|bring up|pull up)\b/.test(text) && !findObject(text, fixture)) {
     if (!sel) return say('investigate', 'Nothing is selected yet. Tell me which business to show, for example “show me Northgate Bakery”.');
     const wasOpen = panelFor(state, 'investigation', sel.id);
-    return plan('investigate', [...(wasOpen ? [] : [{ type: 'checkpoint_layout' }]), ...panelSteps(state, 'investigation', sel.id, 'right'), ...(state.fieldMode === 'expanded' ? [{ type: 'set_field_mode', mode: 'docked' }] : [])], after => {
+    return plan('investigate', explicitLayout([...(wasOpen ? [] : [{ type: 'checkpoint_layout' }]), ...panelSteps(state, 'investigation', sel.id, 'right'), ...(state.fieldMode === 'expanded' ? [{ type: 'set_field_mode', mode: 'docked' }] : [])]), after => {
       const p = panelFor(after, 'investigation', sel.id);
       if (!p) return `I couldn’t confirm an investigation panel for ${sel.name}.`;
       return `${wasOpen ? 'The investigation was already open; I brought it forward.' : 'Opened the investigation.'} It shows ${sel.name}’s evidence, ${where(p)}.`;

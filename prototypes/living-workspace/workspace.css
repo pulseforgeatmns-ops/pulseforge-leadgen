@@ -710,6 +710,46 @@ button:disabled { opacity:.45; cursor:default; }
 @media(max-width:1100px) { .workspace-bar .muted { display:none; } .workspace-bar { gap:5px; }.field-modes button { padding:3px 6px; }.panel-body h2 { font-size:15px; } }
 @media(max-width:700px) { .workspace-bar { height:92px; flex-wrap:wrap; }.layout-actions { margin-left:0; }.layout-popover { top:142px; right:8px; max-width:calc(100vw - 16px); }.topbar select { max-width:125px; } }
 
+/* V0.7 refinement: the field toolbar keeps navigation on its own stable row
+   and lets lens/search controls wrap as a coordinated group at tablet widths. */
+.lens-control { display:flex; gap:3px; margin-left:auto; order:2; }
+.lens-control button { min-height:30px; padding:4px 8px; font-size:10px; }
+#entity-search,#entity-domain { min-height:30px; border:1px solid #3c5265; border-radius:5px; background:#0d2134; color:#eee9df; font-size:11px; }
+#entity-search { width:170px; padding:4px 8px; }
+#entity-domain { max-width:140px; }
+.entity-results { position:absolute; left:24px; top:18px; z-index:8; display:flex; align-items:baseline; gap:9px; padding:8px 11px; border:1px solid #8e795344; border-radius:7px; background:#0d2035e8; color:#e9dcc0; }
+.entity-results span { color:#9fb0bf; font-size:10px; }
+.lens-empty { position:absolute; left:50%; top:48%; transform:translate(-50%,-50%); display:grid; gap:6px; text-align:center; color:#e8dcc5; }
+.lens-empty span { color:#9fb0bf; font-size:11px; }
+.objective-node { position:absolute; transform:translateX(-50%); min-height:188px; padding:14px; display:grid; align-content:start; gap:10px; border:1px solid #7d6d514f; border-radius:10px; background:linear-gradient(145deg,#142b40f2,#0d1f33f2); box-shadow:0 12px 30px #02081266; color:#eee9df; }
+.objective-open { display:grid; gap:5px; text-align:left; padding:0; border:0; background:transparent; }
+.objective-open:hover { background:transparent; }
+.objective-open strong { font-size:14px; line-height:1.25; }
+.objective-kicker,.objective-owner { color:#d9bf8a; font-size:9px; letter-spacing:.08em; text-transform:uppercase; }
+.objective-progress { height:7px; overflow:hidden; border-radius:5px; background:#071522; border:1px solid #354b5f; }
+.objective-progress i { display:block; height:100%; background:linear-gradient(90deg,#967a4c,#e0c58d); }
+.objective-blocker { margin:0; padding:7px 8px; border-left:2px solid #bd8068; background:#5f30201f; color:#d9c5bb; font-size:10px; }
+.objective-related { display:flex; flex-wrap:wrap; gap:5px; align-items:center; }
+.objective-related>span { color:#8fa3b4; font-size:9px; text-transform:uppercase; letter-spacing:.08em; }
+.objective-related button { min-height:26px; padding:3px 7px; font-size:9px; border-radius:13px; }
+@media(max-width:1050px) {
+  .field-header { flex-wrap:wrap; align-content:center; }
+  #field-crumbs { flex:1 1 230px; min-width:0; }
+  #field-summary { order:1; }
+  .field-header-actions { order:1; margin-left:auto; }
+  .lens-control { order:2; margin-left:0; flex:0 0 auto; }
+  #entity-search { order:2; flex:1 1 150px; width:auto; min-width:120px; }
+  #entity-domain { order:2; flex:0 1 135px; }
+}
+@media(max-width:820px) {
+  .workspace-bar { height:auto; min-height:78px; padding-block:6px; flex-wrap:wrap; align-content:center; }
+  .workspace-title { flex:1 1 auto; }
+  .layout-actions { order:2; margin-left:0; }
+  .field-modes { order:3; margin-left:auto; }
+  .layout-popover { top:128px; }
+  .field-header-actions .zoom { display:flex; }
+}
+
 /* ── Orbital spatial field ───────────────────────────────────────────────
    Field chrome (header, crumbs). Superseded visuals removed in V0.6.
 

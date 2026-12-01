@@ -89,6 +89,47 @@ test('server rejects APIs, non-GET methods, repository paths, and blocks connect
   assert.match((await fetch(url)).headers.get('content-security-policy'), /connect-src 'none'/);
 });
 
+test('V0.7 refinement: lock reload/tenant hydration, scoped Max authorization, spatial search and tablet toolbar', async t => {
+  const { page, errors } = await setup(t);
+  await page.click('#layout-lock');
+  assert.equal((await state(page)).layoutLocked, true);
+  await page.reload(); await page.waitForFunction(() => window.livingWorkspace?.getState().panels.length === 2);
+  assert.equal((await state(page)).layoutLocked, true);
+  assert.equal(await page.$eval('#layout-lock', n => [n.getAttribute('aria-pressed'), n.textContent].join('|')), 'true|Unlock layout');
+  await page.select('#tenant', 'cedar'); assert.equal((await state(page)).layoutLocked, false);
+  await page.select('#tenant', 'harbor'); assert.equal((await state(page)).layoutLocked, true);
+
+  await page.click('#max-orb');
+  const ask = async text => {
+    const count = (await state(page)).messages.length;
+    await page.type('#question', text); await page.click('#ask button');
+    await page.waitForFunction(n => window.livingWorkspace.getState().messages.length >= n + 2, {}, count);
+  };
+  await ask('Expand the spatial field.');
+  assert.deepEqual([(await state(page)).fieldMode, (await state(page)).layoutLocked], ['expanded', true]);
+  await ask('Restore my previous layout.');
+  assert.deepEqual([(await state(page)).fieldMode, (await state(page)).layoutLocked], ['docked', true]);
+  const selected = (await state(page)).selected;
+  await ask('Show me Northgate Bakery.');
+  assert.equal((await state(page)).selected, selected, 'incidental panel changes are rejected atomically while locked');
+
+  await page.click('[data-lens="entities"]');
+  await page.type('#entity-search', 'bakery');
+  await page.waitForFunction(() => window.livingWorkspace.getState().entityQuery === 'bakery');
+  assert.match(await page.$eval('.entity-results', n => n.textContent), /1 match.*Showing 1/);
+  const bakery = '.object-node[data-object-id="harbor-acquisition-1"]';
+  assert.equal(await page.$eval(bakery, n => n.dataset.visible), 'true');
+  await page.click(bakery); assert.equal((await state(page)).selected, 'harbor-acquisition-1', 'selection remains available without changing the locked composition');
+
+  await page.click('[data-lens="objectives"]');
+  assert.ok(await page.$$eval('.objective-node', nodes => nodes.length >= 3));
+  assert.match(await page.$eval('.objective-node', n => n.textContent), /complete.*Blocked by.*Related/);
+  await page.setViewport({ width: 820, height: 768 });
+  assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true);
+  for (const selector of ['.lens-control', '.field-header-actions', '#layout-lock', '.field-modes']) assert.equal(await page.$eval(selector, n => !!(n.offsetWidth || n.offsetHeight)), true, selector);
+  assert.deepEqual(errors, []);
+});
+
 test('desktop and tablet: field and two panels fit viewport, layout transitions preserve context', async t => {
   const { page, errors } = await setup(t);
   for (const [width, height] of [[1440, 900], [1180, 820], [1024, 768], [1280, 800]]) {

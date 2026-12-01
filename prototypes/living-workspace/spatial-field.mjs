@@ -76,12 +76,42 @@ export function createSpatialField({ host, orbit, connections, list, dispatch, s
   }
   function build(fixture, state) {
     tenant = fixture.id; start = null;
-    orbit.querySelectorAll('.context-core, .domain-node, .object-node').forEach(n => n.remove());
+    orbit.querySelectorAll('.context-core, .domain-node, .object-node, .entity-results, .objective-node, .lens-empty').forEach(n => n.remove());
     connections.replaceChildren(); list.replaceChildren(); listSignature = '';
     const objects = fixture.records.filter(r => r.kind === 'object');
     // A field is a working set, never a portfolio dump. Rendering is bounded even
     // when a fixture is scaled to thousands of companies/contacts.
     const visibleObjects = workingObjects(fixture, state).slice(0, state.nodeBudget);
+    if (state.lens === 'entities') {
+      const matches = workingObjects(fixture, state);
+      const summary = make('section', 'entity-results');
+      summary.setAttribute('aria-live', 'polite');
+      summary.append(make('strong', '', `${matches.length} ${matches.length === 1 ? 'match' : 'matches'}`),
+        make('span', '', matches.length ? `Showing ${visibleObjects.length} in the bounded working set` : `No entities match “${state.entityQuery.trim() || 'this filter'}”`));
+      orbit.append(summary);
+      if (!matches.length) {
+        const empty = make('div', 'lens-empty');
+        empty.append(make('strong', '', 'No matching entities'), make('span', '', 'Try a broader search or choose All domains.'));
+        orbit.append(empty);
+      }
+    }
+    if (state.lens === 'objectives') {
+      for (const objective of fixture.objectives) {
+        const card = make('article', 'objective-node'); card.dataset.objectiveId = objective.id;
+        const open = make('button', 'objective-open'); open.type = 'button';
+        open.append(make('span', 'objective-kicker', `${objective.progress}% complete`), make('strong', '', objective.title));
+        const meter = make('span', 'objective-progress'); meter.setAttribute('role', 'progressbar'); meter.setAttribute('aria-valuenow', String(objective.progress)); meter.setAttribute('aria-label', `${objective.title}: ${objective.progress}% complete`);
+        const fill = make('i'); fill.style.width = `${objective.progress}%`; meter.append(fill);
+        const blocker = make('p', 'objective-blocker', `Blocked by · ${objective.blocker}`);
+        const related = make('div', 'objective-related'); related.append(make('span', '', 'Related'));
+        for (const id of objective.related) {
+          const record = fixture.records.find(r => r.id === id); if (!record) continue;
+          const b = make('button', '', record.name); b.type = 'button'; b.addEventListener('click', () => onSelectObject(record)); related.append(b);
+        }
+        open.addEventListener('click', () => onFocusDomain(fixture.records.find(r => r.id === objective.related[0])?.domain || 'acquisition'));
+        card.append(open, meter, make('span', 'objective-owner', objective.owner), blocker, related); orbit.append(card);
+      }
+    }
     const core = make('button', 'context-core'); core.type = 'button'; core.dataset.core = fixture.id;
     core.setAttribute('aria-label', `${fixture.name}: workspace context. Return to overview`);
     core.append(make('small', '', 'WORKSPACE'), make('strong', '', fixture.name), make('span', 'core-meta', `${fixture.overview.domains.length} domains · ${objects.length} records`));
@@ -138,6 +168,18 @@ export function createSpatialField({ host, orbit, connections, list, dispatch, s
     host.classList.toggle('compact-field', compact);
     const selected = fixture.records.find(r => r.id === state.selected);
     const pos = {};
+    if (state.lens === 'objectives') {
+      host.dataset.level = 'objectives';
+      orbit.querySelector('.context-core').hidden = true;
+      orbit.querySelectorAll('.domain-node, .object-node').forEach(n => { n.hidden = true; });
+      connections.hidden = true;
+      const cards = [...orbit.querySelectorAll('.objective-node')];
+      const columns = w < 720 ? 1 : Math.min(3, cards.length), gap = 16;
+      const width = Math.min(320, (w - 48 - gap * (columns - 1)) / columns);
+      cards.forEach((node, i) => place(node, 24 + (i % columns) * (width + gap) + width / 2, 92 + Math.floor(i / columns) * 220, width));
+      return;
+    }
+    connections.hidden = false;
     // Context core
     const core = orbit.querySelector('.context-core');
     const coreW = clamp(w * 0.14, 140, 196);
@@ -162,6 +204,25 @@ export function createSpatialField({ host, orbit, connections, list, dispatch, s
       pos[domain.id] = [x, y, width];
       place(node, x, y, width, { state: stateName });
       node.dataset.related = String(!!(selected?.related?.some(r => fixture.records.find(x2 => x2.id === r.recordId)?.domain === domain.id) && domain.id !== focus));
+    }
+    // Entity search is visible in the spatial view itself, without requiring
+    // users to discover the list fallback.
+    if (state.lens === 'entities') {
+      host.dataset.level = 'entities';
+      const nodes = [...orbit.querySelectorAll('.object-node')];
+      const columns = w < 680 ? 1 : Math.min(3, Math.max(1, nodes.length));
+      const chipW = Math.min(230, (w - 56 - (columns - 1) * 14) / columns);
+      nodes.forEach((node, i) => {
+        const x = 28 + (i % columns) * (chipW + 14) + chipW / 2;
+        const y = 130 + Math.floor(i / columns) * 76;
+        pos[node.dataset.objectId] = [x, y, chipW]; node.inert = false;
+        place(node, x, y, chipW, { visible: 'true' });
+        node.classList.toggle('selected', node.dataset.objectId === state.selected);
+        node.setAttribute('aria-pressed', String(node.dataset.objectId === state.selected));
+      });
+      orbit.querySelectorAll('.domain-node').forEach(n => { n.dataset.state = 'recede'; n.inert = true; });
+      connections.querySelectorAll('.link').forEach(p => { p.dataset.visible = 'false'; });
+      return;
     }
     // Objects of the focused domain gather to its right on a gentle arc.
     const chipW = compact ? clamp(w * 0.36, 118, 170) : clamp(w * 0.19, 150, 232);
@@ -234,7 +295,11 @@ export function createSpatialField({ host, orbit, connections, list, dispatch, s
       Object.assign(b.dataset, data); b.addEventListener('click', onClick); rows.push(b); return b;
     };
     if (state.lens === 'objectives') {
-      for (const domain of fixture.overview.domains) row(`${domain.label} objective · ${domain.note} · owner: Fixture operator`, () => onFocusDomain(domain.id), { domainId: domain.id });
+      for (const objective of fixture.objectives) {
+        const first = fixture.records.find(r => r.id === objective.related[0]);
+        row(`${objective.title} · ${objective.progress}% complete · Blocked by: ${objective.blocker} · Related: ${objective.related.map(id => fixture.records.find(r => r.id === id)?.name).filter(Boolean).join(', ')}`,
+          () => onFocusDomain(first?.domain || 'acquisition'), { objectiveId: objective.id });
+      }
     } else if (state.lens === 'entities') {
       const matches = workingObjects(fixture, state), visible = matches.slice(0, state.nodeBudget);
       row(`${matches.length} matching entities · showing ${visible.length} in the working set`, () => {}, { aggregate: '' });
@@ -259,7 +324,14 @@ export function createSpatialField({ host, orbit, connections, list, dispatch, s
 
   function render(fixture, state) {
     const fresh = tenant !== fixture.id;
-    if (fresh || current?.state.lens !== state.lens || current?.state.entityQuery !== state.entityQuery || current?.state.entityDomain !== state.entityDomain) { build(fixture, state); host.classList.add('settling'); }
+    const focusedDomain = document.activeElement?.dataset?.domainId;
+    const focusedObject = document.activeElement?.dataset?.objectId;
+    if (fresh || current?.state.lens !== state.lens || current?.state.entityQuery !== state.entityQuery
+      || current?.state.entityDomain !== state.entityDomain || current?.state.fieldFocus !== state.fieldFocus) {
+      build(fixture, state); host.classList.add('settling');
+      const replacement = focusedObject ? orbit.querySelector(`[data-object-id="${focusedObject}"]`) : focusedDomain ? orbit.querySelector(`[data-domain-id="${focusedDomain}"]`) : null;
+      replacement?.focus({ preventScroll: true });
+    }
     current = { fixture, state };
     view = state.fieldView;
     if (!start && !pending) applyView(view);

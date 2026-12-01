@@ -32,6 +32,31 @@ test('locked composition persists per tenant and a confirmed copy preserves the 
   assert.ok(Object.keys(store.getState().savedLayouts).some(n => n.startsWith('Temporary copy')));
 });
 
+test('lock hydrates after reload and reset cannot erase a locked tenant preference', () => {
+  const storage = makeStorage();
+  const first = createWorkspace(fixtures, 'harbor', { storage });
+  command(first, 'set_field_mode', { mode: 'expanded' }); command(first, 'lock_layout');
+  assert.equal(first.forgetPreference(), false);
+  const reloaded = createWorkspace(fixtures, 'harbor', { storage });
+  reloaded.initialize([{ type: 'open_tool', toolId: 'domain', recordId: 'harbor-acquisition' }]);
+  assert.deepEqual([reloaded.getState().layoutLocked, reloaded.getState().fieldMode], [true, 'expanded']);
+  reloaded.switchTenant('cedar'); assert.equal(reloaded.getState().layoutLocked, false);
+  reloaded.switchTenant('harbor'); assert.equal(reloaded.getState().layoutLocked, true);
+});
+
+test('explicit Max authorization is exact and revision scoped; incidental plans reject atomically', () => {
+  const store = createWorkspace(fixtures, 'harbor', { storage: makeStorage() });
+  command(store, 'lock_layout');
+  const explicit = [{ type: 'checkpoint_layout' }, { type: 'set_field_mode', mode: 'expanded' }];
+  const authorization = store.authorizeMaxLayout(explicit);
+  assert.equal(store.dispatch({ ...store.scope(), source: 'max', type: 'batch', commands: explicit, authorization }), true);
+  assert.equal(store.getState().fieldMode, 'expanded'); assert.equal(store.getState().layoutLocked, true);
+  assert.equal(store.dispatch({ ...store.scope(), source: 'max', type: 'batch', commands: [{ type: 'set_field_mode', mode: 'minimized' }], authorization }), false, 'scope cannot be widened');
+  const before = store.getState();
+  assert.equal(command(store, 'batch', { commands: [{ type: 'select_entity', recordId: 'harbor-acquisition-1' }, { type: 'open_tool', toolId: 'domain', recordId: 'harbor-acquisition-1' }] }, 'max'), false);
+  assert.equal(store.getState().selected, before.selected, 'incidental layout batch is atomic');
+});
+
 test('entity filtering is bounded state, preserves selection, and scales fixture counts without nodes', () => {
   const store = createWorkspace(fixtures);
   command(store, 'select_entity', { recordId: 'harbor-acquisition-1' });
