@@ -30,6 +30,25 @@ The most recently opened objective, checkpoint, pending decision, and decision h
 
 V0.8 acceptance path: open the qualification objective → inspect its evidence and missing decision-maker fact → ask Max to prepare the next action → verify the pending proposal says execution not started → approve or reject → reload → reopen the marked objective and verify its checkpoint. Repeat with Layout Lock enabled and one panel pinned; geometry and the pinned record must not change.
 
+## V0.9 — Collaborative operations
+
+The Harbor Works objective **Qualify the next local opportunity** now demonstrates a complete, fictional, human-governed action lifecycle. Preparation, authorization, execution, and verification remain separate fields in the existing tenant-scoped objective workflow. Approval authorizes exactly one bounded attempt by **Local Research Specialist · simulated** using recorded fixture inputs. It never authorizes external research, contact, messaging, qualification, objective completion, or a second attempt.
+
+The lifecycle is **Proposed → Approved / Rejected → Queued → Running → Completed / Failed → Verified / Verification failed**. A completed research attempt is still unverified until the operator invokes evaluation. Evaluation reports evidence retrieved, evidence verified, qualification requirement satisfied, and objective outcome achieved separately. The sufficient Northgate Bakery fixture identifies fictional co-owner Mara Venn from two invented sources; the insufficient path finds only a generic inbox; the failure path retrieves nothing. Even the sufficient path leaves the objective open for operator qualification review.
+
+Max supports the bounded commands **What does approval authorize?**, **What is the execution status?**, **Queue the approved action**, **Start the research specialist**, **Record the research result**, **Evaluate the result**, and **What should we do next?** Each mutation remains a registered dispatcher command. No model, network request, outbound message, or production agent is involved.
+
+Tablet acceptance steps (900×700 or 1024×768 landscape):
+
+1. Select **Objectives → Qualify the next local opportunity** and optionally enable Layout Lock.
+2. Open Max and ask **Prepare the next action**.
+3. In Details, inspect the approval scope and tap **Approve proposal**.
+4. Tap **Queue approved action**, then **Start simulated research**. Confirm one running attempt and its recorded inputs.
+5. Reload before recording the result. Return to the marked objective and confirm the attempt is **interrupted**, remains **unverified**, and has not duplicated or restarted.
+6. For the complete path in a fresh fixture session, approve, queue, start, tap **Record fixture result**, then **Evaluate result**.
+7. Confirm Investigation shows evidence provenance, confidence, uncertainty and gaps; Details says the qualification requirement is satisfied but the objective outcome is `false` and operator review remains.
+8. Throughout, confirm panel geometry, Layout Lock, pinned records, navigation history and each panel's scroll position are preserved.
+
 ## V0.6 — Living Business Field
 
 The solar-system visuals (sun, planets, moons, rings, orbital tracks) are gone. The field is now a quiet spatial environment:

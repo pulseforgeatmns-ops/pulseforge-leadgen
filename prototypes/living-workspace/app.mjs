@@ -83,6 +83,9 @@ const toolApi = () => ({
   decideObjective(record, proposal, decision) {
     return send('decide_objective_proposal', { recordId: record.id, objectiveId: record.id, proposalId: proposal.id, proposalRevision: proposal.revision, decision });
   },
+  advanceObjective(record, proposal, type, fields = {}) {
+    return send(type, { recordId: record.id, objectiveId: record.id, proposalId: proposal.id, proposalRevision: proposal.revision, ...fields });
+  },
   runAction(record, a) {
     if (a.kind === 'max') { if (!workspace.getState().maxOpen) toggleMax(); return askMax('What is still outstanding?'); }
     const compare = a.label.match(/^Compare with (.+)$/);

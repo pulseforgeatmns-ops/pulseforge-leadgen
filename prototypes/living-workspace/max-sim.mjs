@@ -59,6 +59,10 @@ function label(step, fixture) {
     case 'arrange_layout': return `arrange_layout → ${step.preset}`;
     case 'prepare_objective_action': return `prepare_objective_action → ${rec(step.recordId)}`;
     case 'decide_objective_proposal': return `${step.decision}_objective_proposal → ${rec(step.recordId)}`;
+    case 'queue_objective_action': return `queue_objective_action → ${rec(step.recordId)}`;
+    case 'start_objective_action': return `start_objective_action → ${rec(step.recordId)}`;
+    case 'complete_objective_action': return `complete_objective_action → ${rec(step.recordId)}`;
+    case 'evaluate_objective_result': return `evaluate_objective_result → ${rec(step.recordId)}`;
     default: return `${step.type}${step.panelId ? ` → ${panel(step.panelId)}` : ''}${step.name ? ` → ${step.name}` : ''}`;
   }
 }
@@ -79,7 +83,7 @@ export function planMaxTurn(utterance, state, fixture, env = {}) {
   const sel = ctx.selected;
   const plan = (kind, steps, verify) => ({ kind, steps, explicitLayout: steps.explicitLayout === true, report(after, ok) {
     const receipt = ok ? steps.map(s => label(s, fixture)) : [];
-    if (steps.length && !ok) return { text: after.layoutLocked
+    if (steps.length && !ok) return { text: after.layoutLocked && steps.explicitLayout === true
       ? 'Your layout is locked, so I left it unchanged. You can keep the lock, create a temporary copy, or explicitly unlock this tenant composition.'
       : failed, receipt };
     return { text: verify(after, describeContext(after, fixture)), receipt };
@@ -92,25 +96,59 @@ export function planMaxTurn(utterance, state, fixture, env = {}) {
 
   if (sel?.kind === 'objective') {
     const workflow = state.objectiveWorkflows[sel.id];
+    const proposal = workflow?.proposal;
     if (/what('s| is) blocking|blockers?/.test(text)) {
       const blockers = sel.blockers.length ? sel.blockers.map(b => typeof b === 'string' ? `${b} (fixture blocker; unverified unless supported below)` : `${b.title} (${b.status}; ${b.verification})`).join('; ') : 'No blockers are recorded';
       return say('objective-blockers', `${sel.title}: ${blockers}. I’m reporting the fixture record only; unverified items are not treated as facts.`);
     }
     if (/what should we do next|next action|what needs to happen next/.test(text) && !/prepare/.test(text)) {
-      return say('objective-next', `Next: ${sel.nextAction.title}. ${sel.nextAction.rationale} Authorization: ${sel.nextAction.authorization}. ${workflow?.proposal?.status === 'pending' ? 'A proposal is already waiting for a decision; it has not executed.' : 'No action has been prepared or executed.'}`);
+      const next = !proposal ? `Prepare “${sel.nextAction.title}”.` : proposal.status === 'proposed' ? 'Review and approve or reject the proposal.'
+        : proposal.authorizationStatus === 'rejected' ? 'Prepare a revised proposal if the objective still matters.' : proposal.execution.status === 'not_started' ? 'Queue the approved action.'
+          : proposal.execution.status === 'queued' ? 'Start the bounded simulated specialist.' : proposal.execution.status === 'running' ? 'Record the deterministic fixture result.'
+            : proposal.execution.status === 'completed' && proposal.verification.status === 'unverified' ? 'Evaluate the result against its acceptance criteria.'
+              : proposal.verification.qualificationRequirementSatisfied ? 'Operator qualification review is still required; the objective remains open.' : 'The blocker remains unresolved; prepare a different bounded next action.';
+      return say('objective-next', `Next: ${next} ${sel.nextAction.rationale}`);
     }
     if (/what changed since|where were we|resume/.test(text)) {
       const recent = workflow?.activity?.at(-1)?.text || sel.activity.at(-1)?.text;
-      return say('objective-continuity', `${workflow?.checkpoint || sel.checkpoint} Latest recorded change: ${recent}. ${workflow?.proposal?.status === 'pending' ? 'A proposal is pending explicit approval.' : 'There is no pending decision.'}`);
+      return say('objective-continuity', `${workflow?.checkpoint || sel.checkpoint} Latest recorded change: ${recent}. ${proposal?.status === 'proposed' ? 'A proposal is pending explicit approval.' : 'There is no pending approval decision.'}`);
     }
+    if (/what.*approval.*authori[sz]|what does approval|explain.*approval/.test(text)) return say('objective-authorization', proposal
+      ? `Approval authorizes only one fixture-backed attempt by ${proposal.execution.specialist || 'the named simulated specialist'} using the recorded inputs. It does not authorize external research, contact, messaging, qualification, objective completion, or a second attempt.`
+      : `No proposal exists yet. If prepared, its approval scope will be: ${sel.nextAction.authorization}`);
+    if (/execution status|action status|where.*action/.test(text)) return say('objective-status', proposal
+      ? `Authorization: ${proposal.authorizationStatus}. Execution: ${proposal.execution.status} with ${proposal.execution.attempts.length} attempt(s). Verification: ${proposal.verification.status}. Qualification requirement satisfied: ${proposal.verification.qualificationRequirementSatisfied}. Objective outcome achieved: ${proposal.verification.objectiveOutcomeAchieved}.`
+      : 'No objective action has been proposed.');
     if (/prepare.*(next )?action|prepare the next action/.test(text)) {
-      if (workflow?.proposal?.status === 'pending') return say('objective-prepare', `The current proposal is already ready for review: ${workflow.proposal.title}. It has not executed.`);
+      if (proposal?.status === 'proposed') return say('objective-prepare', `The current proposal is already ready for review: ${proposal.title}. It has not executed.`);
       const steps = [{ type: 'prepare_objective_action', recordId: sel.id, objectiveId: sel.id }];
       return plan('objective-prepare', steps, after => {
         const proposal = after.objectiveWorkflows[sel.id]?.proposal;
-        return proposal?.status === 'pending'
+        return proposal?.status === 'proposed'
           ? `Prepared “${proposal.title}” for review using ${proposal.evidenceIds.length} cited fixture evidence item(s). Nothing was sent or executed. Approve or reject this specific revision in Objective Details.`
           : 'I could not confirm a reviewable proposal, so nothing was executed.';
+      });
+    }
+    if (/queue.*(action|research)/.test(text)) {
+      if (!proposal) return say('objective-queue', 'Prepare and approve a proposal before anything can be queued.');
+      return plan('objective-queue', [{ type: 'queue_objective_action', recordId: sel.id, objectiveId: sel.id, proposalId: proposal.id, proposalRevision: proposal.revision }], after => `Execution is ${after.objectiveWorkflows[sel.id].proposal.execution.status}. Approval remains separate from execution and verification.`);
+    }
+    if (/start.*(research|specialist|action)/.test(text)) {
+      if (!proposal) return say('objective-start', 'There is no approved action to start.');
+      return plan('objective-start', [{ type: 'start_objective_action', recordId: sel.id, objectiveId: sel.id, proposalId: proposal.id, proposalRevision: proposal.revision, scenario: 'sufficient' }], after => `The simulated specialist is ${after.objectiveWorkflows[sel.id].proposal.execution.status}. It uses fixture data only and has not contacted anyone.`);
+    }
+    if (/record.*(result|research)|complete.*(research|attempt)/.test(text)) {
+      const attempt = proposal?.execution.attempts.at(-1);
+      if (!attempt) return say('objective-complete', 'No running fixture attempt exists.');
+      return plan('objective-complete', [{ type: 'complete_objective_action', recordId: sel.id, objectiveId: sel.id, proposalId: proposal.id, proposalRevision: proposal.revision, attemptId: attempt.id }], after => {
+        const action = after.objectiveWorkflows[sel.id].proposal; return `Execution is ${action.execution.status}. ${action.execution.result?.summary || 'No result was produced.'} Verification remains ${action.verification.status}.`;
+      });
+    }
+    if (/evaluate.*(result|evidence)|verify.*result/.test(text)) {
+      if (!proposal) return say('objective-evaluate', 'There is no result to evaluate.');
+      return plan('objective-evaluate', [{ type: 'evaluate_objective_result', recordId: sel.id, objectiveId: sel.id, proposalId: proposal.id, proposalRevision: proposal.revision }], after => {
+        const verification = after.objectiveWorkflows[sel.id].proposal.verification;
+        return `${verification.summary} Evidence retrieved: ${verification.evidenceRetrieved}. Evidence verified: ${verification.evidenceVerified}. Objective outcome achieved: ${verification.objectiveOutcomeAchieved}.`;
       });
     }
     if (/open.*related prospect/.test(text)) {
@@ -263,7 +301,13 @@ export function planMaxTurn(utterance, state, fixture, env = {}) {
 export function suggestions(state, fixture) {
   const ctx = describeContext(state, fixture);
   const first = fixture.records.find(r => r.kind === 'object' && r.domain === 'acquisition');
-  if (ctx.selected?.kind === 'objective') return ["What's blocking this objective?", 'What should we do next?', state.objectiveWorkflows[ctx.selected.id]?.proposal?.status === 'pending' ? 'Show me the evidence' : 'Prepare the next action'];
+  if (ctx.selected?.kind === 'objective') {
+    const proposal = state.objectiveWorkflows[ctx.selected.id]?.proposal;
+    const action = !proposal ? 'Prepare the next action' : proposal.status === 'proposed' ? 'What does approval authorize?' : proposal.execution.status === 'not_started' ? 'Queue the approved action'
+      : proposal.execution.status === 'queued' ? 'Start the research specialist' : proposal.execution.status === 'running' ? 'Record the research result'
+        : proposal.execution.status === 'completed' && proposal.verification.status === 'unverified' ? 'Evaluate the result' : 'What should we do next?';
+    return ["What's blocking this objective?", action, 'What is the execution status?'];
+  }
   if (ctx.selected?.kind === 'object') {
     const out = [];
     if (!panelFor(state, 'investigation', ctx.selected.id)) out.push('Open the investigation');

@@ -29,14 +29,14 @@ test('Max prepares a reviewable proposal without execution and approval is revis
   assert.equal(plan.kind, 'objective-prepare');
   assert.equal(send(store, 'batch', { commands: plan.steps }, 'max'), true);
   const proposal = store.getState().objectiveWorkflows['harbor-objective-1'].proposal;
-  assert.equal(proposal.status, 'pending'); assert.equal(proposal.executionStatus, 'not_started'); assert.equal(proposal.verificationStatus, 'unverified');
+  assert.equal(proposal.status, 'proposed'); assert.equal(proposal.execution.status, 'not_started'); assert.equal(proposal.verification.status, 'unverified');
   assert.equal(send(store, 'decide_objective_proposal', { recordId: 'harbor-objective-1', objectiveId: 'harbor-objective-1', proposalId: proposal.id, proposalRevision: proposal.revision, decision: 'approved' }, 'max'), false);
-  assert.equal(store.getState().objectiveWorkflows['harbor-objective-1'].proposal.status, 'pending');
+  assert.equal(store.getState().objectiveWorkflows['harbor-objective-1'].proposal.status, 'proposed');
   assert.equal(send(store, 'decide_objective_proposal', { recordId: 'harbor-objective-1', objectiveId: 'harbor-objective-1', proposalId: proposal.id, proposalRevision: proposal.revision - 1, decision: 'approved' }), false);
   assert.equal(store.getLastResult().reason, 'stale_proposal');
   assert.equal(send(store, 'decide_objective_proposal', { recordId: 'harbor-objective-1', objectiveId: 'harbor-objective-1', proposalId: proposal.id, proposalRevision: proposal.revision, decision: 'approved' }), true);
   const approved = store.getState().objectiveWorkflows['harbor-objective-1'].proposal;
-  assert.equal(approved.status, 'approved'); assert.equal(approved.executionStatus, 'not_started');
+  assert.equal(approved.status, 'approved'); assert.equal(approved.execution.status, 'not_started');
   assert.match(store.getState().objectiveWorkflows['harbor-objective-1'].checkpoint, /not started/i);
 });
 

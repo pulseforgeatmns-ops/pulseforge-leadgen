@@ -106,15 +106,34 @@ export function checkList(items) {
 export function milestoneList(items) {
   return items.map(item => { const row = el('div', '', `milestone milestone-${item.status}`); row.append(chip(item.status, item.status), el('span', item.title)); return row; });
 }
-export function proposalCard(proposal, decide) {
+export function proposalCard(proposal, decide, advance) {
   const card = el('article', '', `objective-proposal proposal-${proposal.status}`);
   card.append(el('p', 'Reviewable action proposal', 'eyebrow'), el('h4', proposal.title), el('p', proposal.rationale),
-    factGrid([['State', proposal.status], ['Execution', proposal.executionStatus], ['Verification', proposal.verificationStatus], ['Authorization', proposal.authorization]]));
-  if (proposal.status === 'pending') {
+    factGrid([['Action', proposal.lifecycleStatus], ['Authorization', proposal.authorizationStatus], ['Execution', proposal.execution.status], ['Verification', proposal.verification.status], ['Assigned specialist', proposal.execution.specialist || 'None'], ['Approval scope', proposal.authorization]]));
+  if (proposal.status === 'proposed') {
     const actions = el('div', '', 'proposal-actions');
     actions.append(action('Approve proposal', `Approve ${proposal.title}`, () => decide('approved'), 'primary'),
       action('Reject', `Reject ${proposal.title}`, () => decide('rejected'), 'quiet')); card.append(actions);
-  } else card.append(chip(`${proposal.status} · execution not started`, proposal.status));
+  } else card.append(chip(`${proposal.authorizationStatus} · ${proposal.execution.status} · ${proposal.verification.status}`, proposal.authorizationStatus));
+  const controls = el('div', '', 'proposal-actions');
+  if (proposal.authorizationStatus === 'approved' && proposal.execution.status === 'not_started') controls.append(action('Queue approved action', `Queue ${proposal.title}`, () => advance('queue_objective_action'), 'primary'));
+  if (proposal.execution.status === 'queued') controls.append(action('Start simulated research', `Start ${proposal.title}`, () => advance('start_objective_action', { scenario: 'sufficient' }), 'primary'));
+  if (proposal.execution.status === 'running') controls.append(action('Record fixture result', `Complete ${proposal.title}`, () => advance('complete_objective_action', { attemptId: proposal.execution.activeAttemptId }), 'primary'));
+  if (proposal.execution.status === 'completed' && proposal.verification.status === 'unverified') controls.append(action('Evaluate result', `Evaluate ${proposal.title}`, () => advance('evaluate_objective_result'), 'primary'));
+  if (controls.childElementCount) card.append(controls);
+  return card;
+}
+export function executionAttempts(attempts) {
+  return attempts.map(attempt => { const card = el('article', '', 'execution-attempt'); card.append(
+    el('strong', `${attempt.specialist} · ${attempt.status}`),
+    factGrid([['Attempt', attempt.id], ['Started', attempt.startedAt], ['Ended', attempt.endedAt || 'In progress'], ['Input', attempt.inputs.question], ['Prospect', attempt.inputs.prospectId]]));
+    if (attempt.note) card.append(el('p', attempt.note, 'provenance-note')); return card; });
+}
+export function verificationResult(verification) {
+  const card = el('article', '', `verification-result verification-${verification.status}`);
+  card.append(el('p', verification.summary || 'No evaluation has been recorded.', 'checkpoint'),
+    factGrid([['Evidence retrieved', String(verification.evidenceRetrieved)], ['Evidence verified', String(verification.evidenceVerified)], ['Qualification requirement satisfied', String(verification.qualificationRequirementSatisfied)], ['Objective outcome achieved', String(verification.objectiveOutcomeAchieved)]]));
+  if (verification.criteria?.length) card.append(...verification.criteria.map(item => { const row = el('p', '', 'criterion'); row.append(el('span', item.passed ? '✓' : '×', 'mark'), el('span', item.criterion)); return row; }));
   return card;
 }
 export function findingList(items) {

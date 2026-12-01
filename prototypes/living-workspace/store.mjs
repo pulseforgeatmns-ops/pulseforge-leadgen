@@ -28,6 +28,19 @@ export function createWorkspace(fixtures, initialTenant = Object.keys(fixtures)[
   const defaultWorkflows = id => Object.fromEntries(fixtures[id].objectives.map(objective => [objective.id, {
     revision: 0, proposal: null, decisions: [], checkpoint: objective.checkpoint, activity: [], lastChangedAt: null,
   }]));
+  function hydrateProposal(proposal, objective) {
+    if (!proposal || typeof proposal !== 'object') return null;
+    const status = proposal.status === 'pending' ? 'proposed' : proposal.status;
+    const authorizationStatus = proposal.authorizationStatus || (['approved', 'rejected'].includes(status) ? status : 'pending');
+    const execution = proposal.execution || { status: proposal.executionStatus || 'not_started', specialist: objective.nextAction.specialist?.name || null, attempts: [], result: null };
+    const verification = proposal.verification || { status: proposal.verificationStatus || 'unverified', criteria: [], evidenceRetrieved: false, evidenceVerified: false, qualificationRequirementSatisfied: false, objectiveOutcomeAchieved: false };
+    const hydrated = { ...proposal, status, authorizationStatus, lifecycleStatus: proposal.lifecycleStatus || (status === 'proposed' ? 'proposed' : status), execution, verification };
+    if (hydrated.execution.status === 'running') {
+      hydrated.execution.status = 'interrupted'; hydrated.lifecycleStatus = 'interrupted';
+      const attempt = hydrated.execution.attempts.at(-1); if (attempt?.status === 'running') { attempt.status = 'interrupted'; attempt.endedAt = '2026-12-01T12:05:00Z'; attempt.note = 'Prototype reloaded before the deterministic fixture result was recorded.'; }
+    }
+    return hydrated;
+  }
   function readWorkflow(id) {
     const fallback = { objectives: defaultWorkflows(id), lastObjectiveId: null };
     try {
@@ -35,8 +48,13 @@ export function createWorkspace(fixtures, initialTenant = Object.keys(fixtures)[
       if (!saved || typeof saved !== 'object') return fallback;
       const objectives = defaultWorkflows(id);
       for (const [objectiveId, value] of Object.entries(saved.objectives || {})) if (objectives[objectiveId] && value && Number.isInteger(value.revision)) {
-        objectives[objectiveId] = { ...objectives[objectiveId], ...value,
+        const objective = fixtures[id].objectives.find(item => item.id === objectiveId);
+        objectives[objectiveId] = { ...objectives[objectiveId], ...value, proposal: hydrateProposal(value.proposal, objective),
           decisions: Array.isArray(value.decisions) ? value.decisions.slice(-12) : [], activity: Array.isArray(value.activity) ? value.activity.slice(-20) : [] };
+        if (objectives[objectiveId].proposal?.execution.status === 'interrupted') {
+          objectives[objectiveId].checkpoint = 'Execution was interrupted by a reload. It was not restarted; the result remains unverified and a new attempt requires a new proposal.';
+          if (!objectives[objectiveId].activity.some(item => item.text?.startsWith('Execution interrupted'))) objectives[objectiveId].activity.push({ at: '2026-12-01T12:05:00Z', actor: 'Workspace recovery', text: 'Execution interrupted on reload; no retry or duplicate attempt was created.' });
+        }
       }
       return { objectives, lastObjectiveId: objectives[saved.lastObjectiveId] ? saved.lastObjectiveId : null };
     } catch { return fallback; }
@@ -197,13 +215,13 @@ export function createWorkspace(fixtures, initialTenant = Object.keys(fixtures)[
       if (!step || typeof step !== 'object' || ['batch', 'undo_layout', 'redo_layout', 'navigate_back', 'navigate_forward', 'lock_layout', 'unlock_layout'].includes(step.type)) return reject('invalid_batch_step');
       if (step.type === 'decide_objective_proposal') {
         const workflow = next.objectiveWorkflows[step.objectiveId], proposal = workflow?.proposal;
-        if (!proposal || proposal.status !== 'pending' || proposal.id !== step.proposalId || proposal.revision !== step.proposalRevision) return reject('stale_proposal');
+        if (!proposal || proposal.status !== 'proposed' || proposal.id !== step.proposalId || proposal.revision !== step.proposalRevision) return reject('stale_proposal');
       }
       if (!applyCommand(next, { ...step, source: command.source })) return reject('invalid_command');
       next.history.push({ type: step.type, source: command.source, recordId: step.recordId || next.panels.find(p => p.id === step.panelId)?.recordId || null });
       if (layoutCommands.has(step.type)) changedLayout = true;
       if (['save_layout', 'delete_layout'].includes(step.type)) touchedSaved = true;
-      if (['prepare_objective_action', 'decide_objective_proposal'].includes(step.type)
+      if (['prepare_objective_action', 'decide_objective_proposal', 'queue_objective_action', 'start_objective_action', 'complete_objective_action', 'evaluate_objective_result'].includes(step.type)
         || (step.type === 'select_entity' && fixtures[next.tenantId].records.find(r => r.id === step.recordId)?.kind === 'objective')) changedWorkflow = true;
     }
     next.history = next.history.slice(-60);
@@ -343,13 +361,14 @@ export function createWorkspace(fixtures, initialTenant = Object.keys(fixtures)[
         break;
       case 'prepare_objective_action': {
         if (!record || record.kind !== 'objective' || next.selected !== record.id) return false;
-        const workflow = next.objectiveWorkflows[record.id]; if (!workflow || workflow.proposal?.status === 'pending') return false;
+        const workflow = next.objectiveWorkflows[record.id]; if (!workflow || workflow.proposal?.status === 'proposed') return false;
         const revision = workflow.revision + 1;
         workflow.revision = revision;
         workflow.proposal = { id: `${record.id}:${record.nextAction.id}:${revision}`, objectiveId: record.id, actionId: record.nextAction.id,
           title: record.nextAction.title, rationale: record.nextAction.rationale, authorization: record.nextAction.authorization,
-          evidenceIds: record.evidence.filter(e => e.verification === 'verified').map(e => e.id), status: 'pending', revision,
-          preparedAt: '2026-12-01', executionStatus: 'not_started', verificationStatus: 'unverified' };
+          evidenceIds: record.evidence.filter(e => e.verification === 'verified').map(e => e.id), status: 'proposed', authorizationStatus: 'pending', lifecycleStatus: 'proposed', revision,
+          preparedAt: '2026-12-01T12:00:00Z', execution: { status: 'not_started', specialist: record.nextAction.specialist?.name || null, attempts: [], result: null },
+          verification: { status: 'unverified', criteria: [], evidenceRetrieved: false, evidenceVerified: false, qualificationRequirementSatisfied: false, objectiveOutcomeAchieved: false } };
         workflow.checkpoint = `Proposal prepared: ${record.nextAction.title}. Awaiting a specific operator decision.`;
         workflow.activity.push({ at: '2026-12-01', actor: 'Max · simulated', text: `Prepared “${record.nextAction.title}”; nothing executed.` });
         workflow.lastChangedAt = '2026-12-01'; next.lastObjectiveId = record.id;
@@ -358,8 +377,8 @@ export function createWorkspace(fixtures, initialTenant = Object.keys(fixtures)[
       case 'decide_objective_proposal': {
         if (command.source !== 'human' || !record || record.kind !== 'objective' || !['approved', 'rejected'].includes(command.decision)) return false;
         const workflow = next.objectiveWorkflows[record.id], proposal = workflow?.proposal;
-        if (!proposal || proposal.id !== command.proposalId || proposal.revision !== command.proposalRevision || proposal.status !== 'pending') return false;
-        proposal.status = command.decision; proposal.decidedAt = '2026-12-01'; proposal.decidedBy = 'Fixture operator';
+        if (!proposal || proposal.id !== command.proposalId || proposal.revision !== command.proposalRevision || proposal.status !== 'proposed') return false;
+        proposal.status = command.decision; proposal.authorizationStatus = command.decision; proposal.lifecycleStatus = command.decision; proposal.decidedAt = '2026-12-01T12:01:00Z'; proposal.decidedBy = 'Fixture operator';
         workflow.revision++;
         const approved = command.decision === 'approved';
         workflow.checkpoint = approved
@@ -368,6 +387,59 @@ export function createWorkspace(fixtures, initialTenant = Object.keys(fixtures)[
         workflow.decisions.push({ proposalId: proposal.id, proposalRevision: command.proposalRevision, decision: command.decision, at: '2026-12-01' });
         workflow.activity.push({ at: '2026-12-01', actor: 'Fixture operator', text: `${approved ? 'Approved' : 'Rejected'} “${proposal.title}”; execution not started.` });
         workflow.lastChangedAt = '2026-12-01'; next.lastObjectiveId = record.id;
+        break;
+      }
+      case 'queue_objective_action': {
+        const workflow = next.objectiveWorkflows[record?.id], proposal = workflow?.proposal;
+        if (!record || record.kind !== 'objective' || next.selected !== record.id || !record.nextAction.specialist
+          || !proposal || proposal.id !== command.proposalId || proposal.revision !== command.proposalRevision
+          || proposal.authorizationStatus !== 'approved' || proposal.execution.status !== 'not_started') return false;
+        proposal.execution.status = 'queued'; proposal.lifecycleStatus = 'queued'; proposal.execution.queuedAt = '2026-12-01T12:02:00Z';
+        workflow.checkpoint = `Approved action queued for ${proposal.execution.specialist}; no execution has started.`;
+        workflow.activity.push({ at: '2026-12-01T12:02:00Z', actor: 'Fixture operator', text: `Queued “${proposal.title}” for one simulated research attempt.` }); workflow.revision++;
+        break;
+      }
+      case 'start_objective_action': {
+        const workflow = next.objectiveWorkflows[record?.id], proposal = workflow?.proposal, specialist = record?.nextAction.specialist;
+        const scenario = command.scenario || 'sufficient';
+        if (!record || record.kind !== 'objective' || !specialist?.scenarios?.[scenario] || !proposal
+          || proposal.id !== command.proposalId || proposal.revision !== command.proposalRevision
+          || proposal.authorizationStatus !== 'approved' || proposal.execution.status !== 'queued' || proposal.execution.attempts.length) return false;
+        const attempt = { id: `${proposal.id}:attempt-1`, status: 'running', scenario, startedAt: '2026-12-01T12:03:00Z', endedAt: null,
+          specialistId: specialist.id, specialist: specialist.name, inputs: clone(specialist.input) };
+        proposal.execution.status = 'running'; proposal.execution.activeAttemptId = attempt.id; proposal.execution.attempts.push(attempt); proposal.lifecycleStatus = 'running';
+        workflow.checkpoint = `${specialist.name} is running one fixture-only attempt. No external service is being accessed.`;
+        workflow.activity.push({ at: attempt.startedAt, actor: specialist.name, text: `Started attempt 1 with the approved bounded inputs.` }); workflow.revision++;
+        break;
+      }
+      case 'complete_objective_action': {
+        const workflow = next.objectiveWorkflows[record?.id], proposal = workflow?.proposal, specialist = record?.nextAction.specialist;
+        const attempt = proposal?.execution.attempts.find(item => item.id === command.attemptId), scenario = attempt && specialist?.scenarios?.[attempt.scenario];
+        if (!record || record.kind !== 'objective' || !proposal || proposal.id !== command.proposalId || proposal.revision !== command.proposalRevision
+          || proposal.authorizationStatus !== 'approved' || proposal.execution.status !== 'running' || !attempt || attempt.status !== 'running' || !scenario) return false;
+        const completed = scenario.outcome === 'completed'; attempt.status = scenario.outcome; attempt.endedAt = '2026-12-01T12:04:00Z';
+        const evidence = scenario.evidence.map(([text, source, confidence], index) => ({ id: `${attempt.id}:evidence-${index + 1}`, text, source, observed: '2026-12-01T12:04:00Z', confidence, verification: 'retrieved' }));
+        proposal.execution.status = scenario.outcome; proposal.lifecycleStatus = scenario.outcome;
+        proposal.execution.result = { scenario: attempt.scenario, summary: scenario.summary, uncertainty: scenario.uncertainty, gaps: [...scenario.gaps], evidence };
+        workflow.checkpoint = completed ? `Research result recorded with ${evidence.length} evidence reference(s); independent verification is still required.` : `Research attempt failed; no result was verified and the blocker remains.`;
+        workflow.activity.push({ at: attempt.endedAt, actor: specialist.name, text: completed ? `Completed attempt 1; result awaits evaluation.` : `Attempt 1 failed; no evidence was retrieved.` }); workflow.revision++;
+        break;
+      }
+      case 'evaluate_objective_result': {
+        const workflow = next.objectiveWorkflows[record?.id], proposal = workflow?.proposal, specialist = record?.nextAction.specialist, result = proposal?.execution.result;
+        if (!record || record.kind !== 'objective' || !proposal || proposal.id !== command.proposalId || proposal.revision !== command.proposalRevision
+          || proposal.execution.status !== 'completed' || !result || proposal.verification.status !== 'unverified' || !specialist) return false;
+        const evidence = result.evidence || [], named = /Mara Venn/.test(result.summary), independent = new Set(evidence.map(item => item.source)).size >= 2;
+        const confident = evidence.length > 0 && evidence.every(item => ['medium', 'high'].includes(item.confidence));
+        const checks = [named, independent, confident].map((passed, index) => ({ criterion: specialist.acceptanceCriteria[index], passed }));
+        const satisfied = checks.every(check => check.passed);
+        result.evidence = evidence.map(item => ({ ...item, verification: satisfied ? 'verified' : 'unverified' }));
+        proposal.verification = { status: satisfied ? 'verified' : 'verification_failed', evaluatedAt: '2026-12-01T12:05:00Z', criteria: checks,
+          evidenceRetrieved: evidence.length > 0, evidenceVerified: satisfied, qualificationRequirementSatisfied: satisfied, objectiveOutcomeAchieved: false,
+          summary: satisfied ? 'The decision-path requirement is satisfied by the fixture evidence. The objective remains open pending operator qualification review.' : 'Evidence is insufficient to satisfy the decision-path requirement; the blocker remains unresolved.' };
+        proposal.lifecycleStatus = satisfied ? 'verified' : 'verification_failed';
+        workflow.checkpoint = proposal.verification.summary;
+        workflow.activity.push({ at: proposal.verification.evaluatedAt, actor: 'Max · simulated evaluator', text: proposal.verification.summary }); workflow.revision++;
         break;
       }
       case 'open_tool': {
