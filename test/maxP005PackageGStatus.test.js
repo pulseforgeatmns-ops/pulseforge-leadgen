@@ -41,6 +41,12 @@ test('G-2 only an independently verified completed objective over fully verified
   assert.equal(projectObjectiveStatus(base({ root: { id: 'r', state: 'completed' }, steps: [] })).achieved, false, 'no steps is never success');
 });
 
+test('G-1b a step waiting on its dependencies (blocked_dependency) is waiting, not an operator need; a recovery_required step is', () => {
+  const waiting = projectObjectiveStatus(base({ steps: [step('observe', 'step', 'completed'), step('recommend', 'step', 'blocked_dependency', { dependencies: 'eligible' }), step('verify', 'verifier', 'blocked_dependency', { dependencies: 'pending' })] }));
+  assert.equal(waiting.intervention.required, false); assert.equal(waiting.steps.needsOperator, 0); assert.equal(waiting.steps.waiting, 2); assert.equal(waiting.steps.ready, 0);
+  assert.equal(projectObjectiveStatus(base({ steps: [step('observe', 'step', 'recovery_required', { recoveryReason: 'lease_expired' })] })).steps.needsOperator, 1);
+});
+
 test('G-3 a predicate is verified only from the verifier step\'s own verdict and only while that step is completed', () => {
   const v = verdict([['lead_list_ready', 'verified'], ['evidence_verified', 'contradicted']]);
   const partial = projectObjectiveStatus(base({ steps: done(), verdict: v }));

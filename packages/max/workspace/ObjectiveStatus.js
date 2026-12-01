@@ -11,7 +11,10 @@
 const { presentDurableTaskStatus } = require('./DurableTaskStatus');
 
 const IN_FLIGHT = new Set(['claimed', 'running']);
-const NEEDS_OPERATOR = new Set(['escalated', 'recovery_required', 'blocked_dependency']);
+// A step waiting on its dependencies sits in `blocked_dependency` until a progression pass queues it: that is normal waiting, not an operator need
+// (a dead dependency ends the objective through the dependency's own escalated/failed state, which is reported).
+const NEEDS_OPERATOR = new Set(['escalated', 'recovery_required']);
+const WAITING = new Set(['queued', 'requested', 'blocked_dependency']);
 const MICRO = 1_000_000n;
 const fmt = (micro) => { const n = micro < 0n ? -micro : micro; const s = `${n / MICRO}.${String(n % MICRO).padStart(6, '0')}`.replace(/\.?0+$/, ''); return (micro < 0n ? '-' : '') + (s || '0'); };
 
@@ -39,7 +42,7 @@ function projectObjectiveStatus(i) {
   const counts = {
     total: steps.length,
     ready: by((s) => s.state === 'queued' && s.dependencies === 'eligible'),
-    waiting: by((s) => s.state === 'queued' && s.dependencies !== 'eligible'),
+    waiting: by((s) => WAITING.has(s.state) && !(s.state === 'queued' && s.dependencies === 'eligible')),
     inFlight: by((s) => IN_FLIGHT.has(s.state)),
     reportedUnverified: by((s) => s.state === 'awaiting_verification'),
     verified: by((s) => s.state === 'completed'),
