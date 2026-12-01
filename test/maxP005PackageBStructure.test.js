@@ -40,7 +40,9 @@ test('X-02 ObjectiveTaskAdmission takes no caller-supplied authorizer and resolv
   assert.ok(/require\('\.\.\/\.\.\/\.\.\/services\/maxReliability\/objectiveAdmissionAuthorization'\)\.authorizeObjectiveAdmission\(/.test(src));
   assert.ok(!/opts\.(authorize|authorizer|policy|authorization)\b/.test(src) && !/input\.(authorize|authorizer|authorization|policy)\b/.test(src));
   const prod = strip(read('services/maxReliability/objectiveAdmissionAuthorization.js'));
-  assert.ok(/authorized:\s*false/.test(prod) && !/authorized:\s*true/.test(prod), 'the production decision stays default-deny');
+  // MAX-P0-006: still default-deny. The ONLY grant is an explicit operator allowlist on top of an active Tenant 10 admin/manager (behaviour pinned in maxP006ResearchObjective P6-2).
+  assert.ok(/authorized:\s*false/.test(prod) && (prod.match(/authorized:\s*true/g) || []).length === 1, 'exactly one grant path');
+  assert.ok(prod.indexOf('!allowed || !allowed.has(') !== -1 && prod.indexOf('authorized: true') > prod.indexOf('!allowed || !allowed.has('), 'the grant comes only after the allowlist check');
 });
 
 test('X-03 no model, provider or network client is reachable from the admission module', () => {
