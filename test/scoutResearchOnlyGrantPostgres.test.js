@@ -15,6 +15,7 @@ const iso = ms => new Date(Math.floor((Date.now() + ms) / 1000) * 1000).toISOStr
 // is permanent by design, so a fresh database is the only fresh search plan.
 test('governed research-only activation (Tenant 10)', { timeout: 600000 }, t => run(t, 'governance'));
 test('research mission isolation, ownership, non-admission and reconciliation', { timeout: 600000 }, t => run(t, 'research_mission'));
+test('objective-bound research cycles: halt, ownership and hard cumulative caps at the reservation boundary (P0-006 review B1/B2)', { timeout: 600000 }, t => run(t, 'objective_caps'));
 
 async function run(t, part) {
   const h = await startResearchOnlyHarness(); t.after(() => h.close());
@@ -577,4 +578,146 @@ async function run(t, part) {
     assert.equal(await openCycles(), 0);
   });
   }
+
+  if (part === 'objective_caps') {
+  // The durable objective store lives in the same database in production: apply its migrations here, then create REAL roots (no mocks of the
+  // binding). Reservations are driven through the real googleMeter inside real claimed cycles.
+  const fs = require('node:fs'), path = require('node:path');
+  const F = require('./helpers/maxObjectiveGraphFixtures');
+  for (const file of [...F.BASE, F.C1, F.C2, F.D1]) await pool.query(fs.readFileSync(path.join(__dirname, '..', 'migrations', file), 'utf8'));
+  const { createDurableExecutionOwnership } = require('../services/maxReliability/durableExecutionOwnership');
+  const operatorObjectives = require('../services/operatorObjectives');
+  const policy = require('../services/maxReliability/objectiveAdmissionAuthorization');
+  const C = require('../packages/max/objectiveOrchestration/ObjectiveContract');
+  const { PREDICATES } = require('../services/maxReliability/researchObjectiveContract');
+  const tasks = createDurableExecutionOwnership(pool);
+  const saved = { a: process.env.MAX_AUTONOMOUS_OBJECTIVES, d: process.env.MAX_DURABLE_TASKS, auth: policy.authorizeObjectiveAdmission };
+  t.after(() => { policy.authorizeObjectiveAdmission = saved.auth;
+    for (const [k, v] of [['MAX_AUTONOMOUS_OBJECTIVES', saved.a], ['MAX_DURABLE_TASKS', saved.d]]) { if (v === undefined) delete process.env[k]; else process.env[k] = v; } });
+  process.env.MAX_AUTONOMOUS_OBJECTIVES = 'true'; process.env.MAX_DURABLE_TASKS = 'true';
+  policy.authorizeObjectiveAdmission = async (_db, a, tenant) => (a && a.id && String(a.authorizedTenantId) === String(tenant) ? { authorized: true, policy: 'isolated_postgres_fixture', actorId: String(a.id) } : { authorized: false });
+  const flags = (on) => { process.env.MAX_AUTONOMOUS_OBJECTIVES = on ? 'true' : 'false'; process.env.MAX_DURABLE_TASKS = on ? 'true' : 'false'; };
+  const contractWith = (caps, extra = {}) => C.validateObjectiveContract({ successPredicates: [...PREDICATES], allowedSpecialists: ['scout'],
+    allowedProviders: ['deterministic_fixture', 'google_places'], evidenceFreshnessMs: 3_600_000, deadlineAt: new Date(Date.now() + 86_400_000).toISOString(),
+    plan: { maxSteps: 5, maxChildren: 6, maxReplans: 0, maxRetries: 2 }, budget: { caps }, wakeConditions: ['objective_accepted'],
+    verification: { initialPollMs: 3_600_000, maxPollMs: 21_600_000, maxAttempts: 48, backoffMultiplier: 2, deadlineAt: new Date(Date.now() + 86_400_000).toISOString() },
+    escalationPolicy: 'operator', ...extra });
+  async function newRoot(caps, { tenantId = '10', contract = contractWith(caps) } = {}) {
+    const objective = await operatorObjectives.createOperatorObjective({ tenantId, scope: 'operator', title: `caps-${Math.random()}`, objectiveText: 'Find durable leads.',
+      context: { geography: ['Manchester NH'], segments: ['law_firm'] } }, { pool });
+    return (await tasks.accept(C.rootTaskInput({ tenantId, objective, contract }))).task.id;
+  }
+  const ledger = async (root) => (await pool.query(`SELECT COALESCE(sum(s.reserved_usd_micros),0)::bigint micros, count(*)::int calls FROM scout_research_google_spend s
+    JOIN scout_research_only_cycles c ON c.grant_id=s.grant_id AND c.cycle_number=s.cycle_number WHERE c.cycle_id LIKE $1`, [`obj:${root}:%`])).rows[0];
+  const burst = (claim, n, endpoint = 'text_search') => grants.runInResearchScope(claim, () => Promise.allSettled(Array.from({ length: n }, () =>
+    grants.googleMeter().reserve({ endpoint, tenantId: '10' }))), pool);
+  const refusedWith = (outcomes, reason) => { for (const o of outcomes.filter(x => x.status === 'rejected')) { assert.equal(o.reason.code, grants.SPEND_CODE, o.reason.message); assert.equal(o.reason.reason, reason, o.reason.message); } };
+  const halt = (root, key) => tasks.controlObjective({ tenantId: '10', rootTaskId: root, action: 'halt', controlKey: key, reason: 'emergency', actor: { id: 'operator-10', authorizedTenantId: '10' } });
+  const uuid = () => require('node:crypto').randomUUID();
+  await stageResearch();
+
+  await scenario('a cycle id is only a label: it must resolve to a real, live Tenant 10 objective root, or no cycle is consumed and nothing is reserved', async () => {
+    await install();
+    const other = await newRoot({ usd: 1, calls: 10 }, { tenantId: '11' });                      // a real objective, but another tenant's
+    const noProvider = await newRoot({ usd: 1, calls: 10 }, { contract: contractWith({ usd: 1, calls: 10 }, { allowedProviders: ['deterministic_fixture'] }) });
+    const noCaps = await newRoot({ usd: 1, calls: 10 });
+    for (const id of ['obj:not-a-uuid:1', `obj:${uuid()}:1`, `obj:${other}:1`, `obj:${noProvider}:1`, `obj:${noCaps.toUpperCase()}:1`, `obj:${noCaps}:0`, `obj:${noCaps}:1x`, `obj:${noCaps}:`, 'obj::1']) {
+      await assert.rejects(claimDirect(id), { code: 'research_only_objective_not_authorized' }, id);
+    }
+    assert.equal(await openCycles(), 0, 'no cycle is consumed by a refused claim');
+    assert.equal(await count('SELECT count(*)::int n FROM scout_research_only_cycles'), 0);
+    // A non-objective id is a different research-only cycle: unchanged behaviour, no objective caps.
+    const plain = await claimDirect('plain-cycle'); assert.equal(plain.cycleId, 'plain-cycle');
+    await grants.finishResearchCycle(pool, plain, { completed: false, result: {} });
+  });
+
+  await scenario('the cumulative $ cap is enforced atomically at the reservation boundary, across concurrency, cycles and in-flight reservations', async () => {
+    const grant = await install();
+    const root = await newRoot({ usd: 0.2, calls: 400 });                                          // exactly five $0.04 text searches
+    const claim = await claimDirect(`obj:${root}:1`);
+    const first = await burst(claim, 24);
+    const granted = first.filter(o => o.status === 'fulfilled');
+    assert.equal(granted.length, 5, 'exactly the cap is granted: no overshoot, and the boundary reservation itself is allowed');
+    refusedWith(first, 'research_budget_exhausted');
+    assert.deepEqual(await ledger(root), { micros: '200000', calls: 5 });
+    // The five debits are still IN FLIGHT (never settled): they count. A further cycle of the same objective cannot be claimed, nor can anything be reserved.
+    await grants.finishResearchCycle(pool, claim, { completed: true, result: {} });
+    await releaseNextResearchCycle(pool, h.actor, grant.grantId, 'synthetic-objective-cap-release');
+    await assert.rejects(claimDirect(`obj:${root}:2`), { code: 'research_only_objective_budget_exhausted' });
+    assert.equal(await openCycles(), 1, 'the refused claim consumed no cycle');
+    for (const o of granted) await o.value.settle('ok', 200);
+    assert.deepEqual(await ledger(root), { micros: '200000', calls: 5 }, 'settlement never refunds');
+    // A sibling objective has its own caps; it is unaffected.
+    const sibling = await newRoot({ usd: 0.2, calls: 400 });
+    const claim2 = await claimDirect(`obj:${sibling}:1`);
+    assert.equal((await burst(claim2, 8)).filter(o => o.status === 'fulfilled').length, 5);
+    await grants.finishResearchCycle(pool, claim2, { completed: true, result: {} });
+  });
+
+  await scenario('the cumulative call cap is enforced atomically, and a cheaper endpoint cannot slip past the $ cap either', async () => {
+    await install();
+    const calls = await newRoot({ usd: 10, calls: 7 });
+    const claim = await claimDirect(`obj:${calls}:1`);
+    const out = await burst(claim, 25, 'geocode');                                                 // $0.005 each: only the 7-call cap can bind
+    assert.equal(out.filter(o => o.status === 'fulfilled').length, 7); refusedWith(out, 'research_budget_exhausted');
+    assert.deepEqual(await ledger(calls), { micros: '35000', calls: 7 });
+    await grants.finishResearchCycle(pool, claim, { completed: false, result: {} });
+  });
+
+  await scenario('the $ cap leaves no room for an endpoint that would cross it, but still funds a cheaper one that fits (exact boundary arithmetic)', async () => {
+    const grant = await install();
+    const root = await newRoot({ usd: 0.05, calls: 400 });                                         // one $0.04 search leaves $0.01: details ($0.025) cannot fit, geocode ($0.005) can
+    const claim = await claimDirect(`obj:${root}:1`);
+    const search = await burst(claim, 1); assert.equal(search[0].status, 'fulfilled');
+    const details = await burst(claim, 1, 'place_details'); assert.equal(details[0].status, 'rejected'); assert.equal(details[0].reason.reason, 'research_budget_exhausted');
+    const geo = await burst(claim, 5, 'geocode'); assert.equal(geo.filter(o => o.status === 'fulfilled').length, 2, 'two $0.005 calls fit in the remaining $0.01; the third is refused');
+    assert.deepEqual(await ledger(root), { micros: '50000', calls: 3 });
+    await grants.finishResearchCycle(pool, claim, { completed: false, result: {} });
+  });
+
+  await scenario('a recorded halt stops new reservations and new claims (flags off or on), keeps already-authorized in-flight work counted, and resume restores authority', async () => {
+    const grant = await install();
+    const root = await newRoot({ usd: 10, calls: 400 });
+    const claim = await claimDirect(`obj:${root}:1`);
+    let inFlight;
+    await grants.runInResearchScope(claim, async () => {
+      inFlight = await grants.googleMeter().reserve({ endpoint: 'text_search', tenantId: '10' });          // authorized before the halt
+      flags(false);                                                                                          // an emergency halt must work with the objective flags OFF
+      try { assert.equal((await halt(root, 'cap-test-halt')).applied, true); } finally { flags(true); }
+      await assert.rejects(grants.googleMeter().reserve({ endpoint: 'text_search', tenantId: '10' }), { code: grants.SPEND_CODE, reason: 'objective_halted' });
+      await inFlight.settle('ok', 200);                                                                      // the in-flight call still completes and is accounted
+    }, pool);
+    assert.deepEqual(await ledger(root), { micros: '40000', calls: 1 });
+    await grants.finishResearchCycle(pool, claim, { completed: true, result: {} });
+    await releaseNextResearchCycle(pool, h.actor, grant.grantId, 'synthetic-objective-halt-release');
+    await assert.rejects(claimDirect(`obj:${root}:2`), { code: 'research_only_objective_halted' });
+    assert.equal(await openCycles(), 1, 'no cycle consumed for a halted objective');
+    await tasks.controlObjective({ tenantId: '10', rootTaskId: root, action: 'resume', controlKey: 'cap-test-resume', actor: { id: 'operator-10', authorizedTenantId: '10' } });
+    const again = await claimDirect(`obj:${root}:2`);
+    assert.equal((await burst(again, 1))[0].status, 'fulfilled', 'resume restores authority');
+    await grants.finishResearchCycle(pool, again, { completed: false, result: {} });
+  });
+
+  await scenario('a halt racing a burst of reservations: every granted reservation is in the ledger, nothing is granted after the halt committed', async () => {
+    await install();
+    const root = await newRoot({ usd: 10, calls: 400 });
+    const claim = await claimDirect(`obj:${root}:1`);
+    let haltedAt = null;
+    const outcomes = await grants.runInResearchScope(claim, async () => {
+      const racing = Promise.allSettled(Array.from({ length: 40 }, () => grants.googleMeter().reserve({ endpoint: 'geocode', tenantId: '10' })));
+      await sleep(15);
+      await halt(root, 'race-halt'); haltedAt = (await pool.query('SELECT clock_timestamp() t')).rows[0].t;
+      return racing;
+    }, pool);
+    const granted = outcomes.filter(o => o.status === 'fulfilled');
+    assert.equal((await ledger(root)).calls, granted.length, 'the ledger holds exactly the granted reservations');
+    refusedWith(outcomes, 'objective_halted');
+    const late = await pool.query(`SELECT count(*)::int n FROM scout_research_google_spend s JOIN scout_research_only_cycles c USING(grant_id,cycle_number)
+      WHERE c.cycle_id LIKE $1 AND s.created_at > $2`, [`obj:${root}:%`, haltedAt]);
+    assert.equal(late.rows[0].n, 0, 'no reservation was granted after the halt was recorded');
+    for (const o of granted) await o.value.settle('ok', 200);
+    await grants.finishResearchCycle(pool, claim, { completed: false, result: {} });
+  });
+  }
+
 }

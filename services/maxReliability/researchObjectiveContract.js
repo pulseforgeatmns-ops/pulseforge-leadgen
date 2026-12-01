@@ -19,7 +19,7 @@ function buildResearchObjectiveContract({ now = Date.now(), days = 7 } = {}) {
     successPredicates: [...PREDICATES], allowedSpecialists: ['scout'], allowedProviders: ['deterministic_fixture', 'google_places'],
     evidenceFreshnessMs: 3_600_000, deadlineAt,
     plan: { maxSteps: 5, maxChildren: 6, maxReplans: 0, maxRetries: 2 }, budget: { caps: { usd: RESEARCH_CAP_USD, calls: RESEARCH_CAP_CALLS } }, wakeConditions: ['objective_accepted'],
-    verification: { initialPollMs: 3_600_000, maxPollMs: 21_600_000, maxAttempts: 32, backoffMultiplier: 2, deadlineAt },
+    verification: { initialPollMs: 3_600_000, maxPollMs: 21_600_000, maxAttempts: 48, backoffMultiplier: 2, deadlineAt },
     escalationPolicy: 'operator',
   });
 }

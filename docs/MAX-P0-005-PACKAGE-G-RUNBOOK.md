@@ -101,7 +101,7 @@ Migrations in order: `2026-11-27-…-package-a-contract-roots`, `2026-11-29-…-
 `2026-12-05-…-package-d-verification` (after the P0-003 and P0-004 migrations).
 
 **Rollback sequence** (never deletes tasks, task events, claims, receipts or unresolved intervention evidence):
-1. `--resolve-intervention halt` on each live objective (stops claims, dispatch and retry; running work is not cancelled).
+1. `--resolve-intervention halt` on each live objective (stops claims, dispatch and retry; running work is not cancelled; works with the objective flags OFF, whereas resume and escalate need them).
 2. Set `MAX_OBJECTIVE_DRIVER=false`; stop the driver process and confirm the single-flight lock is released.
 3. Set `MAX_OBJECTIVE_VERIFIERS=false`, then `MAX_AUTONOMOUS_OBJECTIVES=false`, in that order. **Leave `MAX_DURABLE_TASKS` as it is.** It is the P0-004 durable-ownership flag; with it on, router/TME/outbound refuse unowned work (`durable_task_owner_required`), so turning it off removes the ownership protections for any live P0-004 work. Disable it only by a separate P0-004 rollback decision, after live task-owned work is drained or reconciled. If P0-004 ownership was never activated, it is already unset and there is nothing to change.
 4. Read each objective with `--objective ROOT` (still works with every flag off) and resolve unresolved external claims with `ledger.reconcile()` evidence; keep escalated objectives for the operator.

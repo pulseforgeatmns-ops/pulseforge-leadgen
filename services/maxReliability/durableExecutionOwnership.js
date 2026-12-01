@@ -1250,9 +1250,13 @@ function createDurableExecutionOwnership(pool, options = {}) {
    * cancels running work. Escalate terminates the objective (children first) as `escalated: operator_escalated`.
    */
   async function controlObjective(input = {}) {
-    requireProgressionFlags();
+    const action = text(input.action, 'action');
+    // An authorized HALT is an emergency stop: it only ever stops work, so it stays available while the progression/admission flags are off
+    // (MAX-P0-006 review B1). Tenant binding, the trusted operator authorization, the idempotent durable event and the root lock below are
+    // unchanged. Resume and escalate can restart or terminate work and keep the flag requirement.
+    if (action !== 'halt') requireProgressionFlags();
     const tenantId = text(input.tenantId, 'tenantId'); const rootTaskId = text(input.rootTaskId, 'rootTaskId');
-    const action = text(input.action, 'action'); const controlKey = text(input.controlKey, 'controlKey').slice(0, 128);
+    const controlKey = text(input.controlKey, 'controlKey').slice(0, 128);
     if (!['halt', 'resume', 'escalate'].includes(action)) throw error('objective_control_invalid', 'Unknown control action.');
     if (!input.actor || !input.actor.id || String(input.actor.authorizedTenantId) !== tenantId) throw error('objective_admission_unauthorized', 'A tenant-bound operator is required.');
     const reason = String(input.reason || action).slice(0, 200);

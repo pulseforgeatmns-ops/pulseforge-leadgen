@@ -25,7 +25,7 @@ operator starts it.
    Real Google Places discovery runs only through the governed research-only grant. Fixture-shadow tests prove orchestration, not yield.
 3. **Vertical check is an assumption.** It accepts the approved facility category keys and sub-segments. If live retained candidates carry a
    different vertical string the objective would wait rather than complete; the first live run measures this.
-4. **Effective daily spend is $2** (policy) although the grant allows $5; each Places text search reserves roughly $0.026 at its upper bound.
+4. **Effective daily spend is $2** (policy) although the grant allows $5; each Places Text Search reserves $0.04 at its upper bound (Place Details $0.025, Geocode $0.005), so $2/day funds at most 50 text searches and the $10 / 400-call objective cap is reached by spend before calls on text searches.
 5. **Cycles beyond the released allowance wait for the operator's existing cycle release.** The runner reports and alerts; it never releases one.
 6. **A Render Shell session ends on disconnect.** All progress persists and restarts are safe, but cycles only run while some operator process is
    running `--drive`, or on a schedule that runs `--tick`. Choosing and approving that host is a Gate 2 decision.
@@ -80,3 +80,33 @@ existing maintenance-gated reconciliation, and every existing qualification, hol
   their own and are retried at the driver's durable verification-poll cadence (1h to 6h, attempt-bounded). Nothing is held in memory (P6-5, P6-10).
 - *Quiesce before migration*: Levi clock via `SCOUT_LEVI_RESEARCH_ONLY_ENABLED` unset (restart of the one service; next fire Mon Dec 7 00:00 UTC); external `/cron/:agent`
   triggers by rotating/withholding `CRON_SECRET` use or disabling the Railway/n8n schedules; the new worker stays off by default. All are operator-approved steps in Gate 2.
+
+## Independent review remediation (B1 / B2, Dec 2026)
+
+**B1 — durable emergency halt.** `controlObjective` skips the progression/admission flag requirement for **`halt` only**. Tenant binding, the trusted
+operator-allowlist authorization (default-deny), the idempotent durable `objective_halted` event and the root lock are unchanged; **resume and escalate still
+require the flags**, so a halt can never be lifted, and nothing new can start, while they are off. The halt is then enforced in depth, each time from the
+database and never from a caller snapshot: (1) the driver per tick (unchanged); (2) the runner re-reads the durable halt immediately before it runs a
+cycle; (3) the cycle claim refuses a halted objective without consuming a cycle; (4) **every Google reservation** re-reads it under the root row lock
+(`researchObjectiveBinding`). A halt records its event holding the root `FOR UPDATE`; a reservation holds the root `FOR SHARE`, so each reservation is ordered
+wholly before the halt (already-authorized in-flight work: its ledger row is already written and stays counted, and its settlement still completes) or
+sees the halt and is refused.
+
+**B2 — hard cumulative caps.** The objective's $10 / 400-call limits are enforced inside the reservation transaction (`reserveGoogle`), under the Tenant 10
+spend advisory lock that every ledger insert takes, so the check-then-insert cannot race. The cycle id is only a label: `obj:<root>:<n>` must be a canonical
+lowercase UUID root that resolves, in the same transaction, to a **Tenant 10 objective-orchestration root**, not terminal, with a valid contract that lists
+`google_places` with caps; the id is read from the locked cycle row, not from the in-memory claim. Any `obj:` id that fails is refused (fail closed); other
+research-only cycle ids are untouched. Cumulative usage is every debit ever written for the root's cycles (reserved, settled or uncertain: debits are written
+before the HTTP attempt and never refunded), so in-flight reservations always count, and each call counts as one call whatever its endpoint. The claim applies the
+same check (and one search's worth of headroom) so no cycle is consumed for an unfundable, halted or unknown objective. The $2/day, $20/month, grant ceiling and
+shared provider limits are unchanged and still apply on top. No schema change.
+
+**Other.** The research contract allows **48** verification attempts (was 32), with the deadline and the 1h–6h cadence unchanged; this raises the shared
+`MAX_POLL_ATTEMPTS` upper bound in `ObjectiveContract` from 32 to 48 (existing contracts remain valid). The runner now also treats a day already spent
+provider-wide (shared metered Google total against the `api_spend_policies` daily limit, plus unlinked in-flight research debits) as a daily wait before
+consuming a research cycle; the claim and the reservation meter remain authoritative.
+
+**Remaining limitations.** Monthly-reset handling and crashed-cycle spacing are deferred. A halt recorded between a reservation's authorization and its HTTP
+response cannot recall that one call. Runner `root_invalid` now requires a canonical lowercase UUID root id. The reservation-time binding queries the durable
+task tables only for `obj:` cycle ids; if those tables are missing, such reservations fail closed (`reservation_unavailable`).
+

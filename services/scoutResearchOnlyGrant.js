@@ -581,6 +581,13 @@ async function policyLimits(db) {
 }
 const effectiveDailyCap = (grantMicros, limits) => Math.min(grantMicros, MAX_DAILY_USD_MICROS, limits.dailyMicros === null ? Infinity : limits.dailyMicros);
 
+// Claim-time refusal codes for an objective-bound cycle (must stay `research_only_[a-z_]+` so the cycle surfaces them as governed halts).
+function objectiveClaimCode(reason) {
+  if (reason === 'objective_halted') return 'research_only_objective_halted';
+  if (reason === 'research_budget_exhausted') return 'research_only_objective_budget_exhausted';
+  return 'research_only_objective_not_authorized';
+}
+
 async function claimResearchCycle(pool, { program, source, cycleId, env = process.env, leaseMs = CYCLE_LEASE_MS } = {}) {
   if (!text(cycleId, 200)) fail('research_only_cycle_id_required');
   // A shorter lease only fences a cycle sooner; it can never extend one.
@@ -608,6 +615,11 @@ async function claimResearchCycle(pool, { program, source, cycleId, env = proces
     if (cycles.length >= grant.max_cycles) fail('research_only_cycles_exhausted');
     const releasedCycles = await releasedAllowance(db, grant.grant_id);
     if (cycles.length >= releasedCycles) fail('research_only_awaiting_cycle_release');
+    // MAX-P0-006: an `obj:<root>:<n>` cycle belongs to an authoritative Tenant 10 objective (halt, deadline, contract, cumulative caps);
+    // it is bound HERE so no cycle is consumed for a halted, terminal, unknown or exhausted objective. Other cycle ids are untouched.
+    const objectiveBound = await require('./maxReliability/researchObjectiveBinding').bindObjectiveCycle(db, { cycleId,
+      nextMicros: Math.ceil(PLACES_UPPER_BOUND.text_search * 1e6), nowMs: +now });
+    if (objectiveBound.refused) fail(objectiveClaimCode(objectiveBound.reason));
     // Do not consume a cycle that today's ceiling cannot fund a single search for.
     const spent = Number((await db.query(`SELECT COALESCE(sum(reserved_usd_micros),0)::bigint AS micros FROM scout_research_google_spend
       WHERE tenant_id='10' AND usage_day=(clock_timestamp() AT TIME ZONE 'UTC')::date`)).rows[0].micros);
@@ -689,13 +701,17 @@ async function reserveGoogle(claim, { endpoint, tenantId }, pool) {
       await recoveryLock(db);
       const grant = (await db.query("SELECT grant_id,revoked_at,expires_at,not_before,daily_google_usd_micros FROM scout_research_only_grants WHERE grant_id=$1 AND tenant_id='10' FOR SHARE",
         [claim.grantId])).rows[0];
-      const cycle = (await db.query(`SELECT state,execution_token,lease_expires_at>clock_timestamp() AS leased FROM scout_research_only_cycles
+      const cycle = (await db.query(`SELECT state,execution_token,cycle_id,lease_expires_at>clock_timestamp() AS leased FROM scout_research_only_cycles
         WHERE grant_id=$1 AND cycle_number=$2 FOR SHARE`, [claim.grantId, claim.cycleNumber])).rows[0];
       const now = await dbNow(db);
       if (!grant || grant.revoked_at) fail(SPEND_CODE, 'grant_revoked');
       if (+now < +new Date(grant.not_before) || +now >= +new Date(grant.expires_at)) fail(SPEND_CODE, 'grant_expired');
       if (cycle?.state !== 'claimed' || cycle.execution_token !== claim.token || cycle.leased !== true) fail(SPEND_CODE, 'cycle_fenced');
       assertEnvironment(claim.manifest);
+      // MAX-P0-006 B1/B2: the objective is resolved from the cycle row's OWN id (never the in-memory claim), under the spend lock held above:
+      // a recorded halt, a terminal/unknown objective, or the cumulative $/call caps (all ledger rows, in-flight included) refuse the debit.
+      const objective = await require('./maxReliability/researchObjectiveBinding').bindObjectiveCycle(db, { cycleId: cycle.cycle_id, nextMicros: micros, nowMs: +now });
+      if (objective.refused) fail(SPEND_CODE, objective.reason);
       const limits = await policyLimits(db);
       const cap = effectiveDailyCap(grant.daily_google_usd_micros, limits);
       if (limits.monthlyRemainingMicros !== null) {

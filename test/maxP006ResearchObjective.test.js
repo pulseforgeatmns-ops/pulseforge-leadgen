@@ -35,7 +35,7 @@ before(async () => {
     CREATE TABLE users(id SERIAL PRIMARY KEY, client_id INTEGER, role TEXT, active BOOLEAN);
     CREATE TABLE scout_research_only_cycles(grant_id TEXT, cycle_number INT, tenant_id TEXT, cycle_id TEXT UNIQUE, state TEXT, finished_at TIMESTAMPTZ, lease_expires_at TIMESTAMPTZ, PRIMARY KEY(grant_id, cycle_number));
     CREATE TABLE scout_research_candidates(id BIGSERIAL PRIMARY KEY, tenant_id TEXT, grant_id TEXT, cycle_number INT, name_key TEXT, domain TEXT, vertical TEXT, location TEXT, discovered_at TIMESTAMPTZ DEFAULT clock_timestamp());
-    CREATE TABLE scout_research_google_spend(id SERIAL PRIMARY KEY, tenant_id TEXT, grant_id TEXT, cycle_number INT, usage_day DATE, reserved_usd_micros INT);
+    CREATE TABLE scout_research_google_spend(id SERIAL PRIMARY KEY, tenant_id TEXT, grant_id TEXT, cycle_number INT, usage_day DATE, reserved_usd_micros INT, api_usage_id TEXT, state TEXT DEFAULT 'reserved');
     CREATE TABLE scout_research_only_grants(grant_id TEXT PRIMARY KEY, tenant_id TEXT, revoked_at TIMESTAMPTZ);
     CREATE TABLE scout_research_cycle_releases(grant_id TEXT, released_cycles INT);
     CREATE TABLE api_spend_policies(provider TEXT PRIMARY KEY, daily_usd_limit NUMERIC, monthly_usd_limit NUMERIC, paused BOOLEAN DEFAULT false);
@@ -56,7 +56,7 @@ beforeEach(() => { process.env.MAX_OBJECTIVE_DRIVER = 'true'; });
 const { buildResearchObjectiveContract } = require('../services/maxReliability/researchObjectiveContract');
 const RC = buildResearchObjectiveContract();
 const contract = () => F.contract({ allowedProviders: ['deterministic_fixture', 'google_places'], budget: { caps: { usd: 10, calls: 400 } }, successPredicates: ['research_candidates_verified_10', 'research_discovery_milestone_recorded_10'],
-  verification: { initialPollMs: 5000, maxPollMs: 60_000, maxAttempts: 32, backoffMultiplier: 1, deadlineAt: new Date(Date.now() + 3_600_000 / 2).toISOString() } });
+  verification: { initialPollMs: 5000, maxPollMs: 60_000, maxAttempts: 48, backoffMultiplier: 1, deadlineAt: new Date(Date.now() + 3_600_000 / 2).toISOString() } });
 const rootState = async (o) => (await fx.q('SELECT state FROM max_durable_execution_tasks WHERE id=$1', [o.rootId]))[0].state;
 const qualifiedCount = async () => Number((await fx.q(`SELECT count(*) AS n FROM scout_research_candidates WHERE tenant_id='10'`))[0].n);
 
@@ -164,14 +164,16 @@ test('P6-5 a spent daily ceiling is a DERIVED wait to the next UTC day (no cycle
 test('P6-6 the runner serves Tenant 10 only, one cycle at a time, never while halted, and records (not writes) holds', async () => {
   const calls = []; let t = Date.now();
   const r = createResearchObjectiveRunner({ pool: mkPool(), runCycle: fakeCycle([{ rows: [] }], calls), gapMs: 60_000, now: () => t });
-  assert.equal((await r.advance({ tenantId: '11', rootTaskId: 'abc' })).reason, 'tenant_not_permitted');
-  assert.equal((await r.advance({ tenantId: T, rootTaskId: 'abc', halted: true })).reason, 'objective_halted');
+  const U1 = '11111111-1111-4111-8111-111111111111'; const U2 = '22222222-2222-4222-8222-222222222222';
+  assert.equal((await r.advance({ tenantId: '11', rootTaskId: U1 })).reason, 'tenant_not_permitted');
+  assert.equal((await r.advance({ tenantId: T, rootTaskId: U1, halted: true })).reason, 'objective_halted');
   assert.equal((await r.advance({ tenantId: T, rootTaskId: "x'; DROP" })).reason, 'root_invalid');
+  assert.equal((await r.advance({ tenantId: T, rootTaskId: 'serial-1' })).reason, 'root_invalid', 'a cycle id is only a label: the root must be a canonical id');
   assert.equal(calls.length, 0);
-  assert.equal((await r.advance({ contract: RC, tenantId: T, rootTaskId: 'serial-1' })).ran, true);
-  assert.equal((await r.advance({ contract: RC, tenantId: T, rootTaskId: 'serial-1' })).reason, 'between_cycles', 'concurrency one: no second cycle inside the gap');
+  assert.equal((await r.advance({ contract: RC, tenantId: T, rootTaskId: U1 })).ran, true);
+  assert.equal((await r.advance({ contract: RC, tenantId: T, rootTaskId: U1 })).reason, 'between_cycles', 'concurrency one: no second cycle inside the gap');
   const blocked = []; const r2 = createResearchObjectiveRunner({ pool: mkPool(), runCycle: async () => ({ halted: 'research_only_revision_mismatch' }), alert: (a) => blocked.push(a), now: () => t });
-  assert.equal((await r2.advance({ contract: RC, tenantId: T, rootTaskId: 'serial-2' })).reason, 'blocked'); await r2.advance({ contract: RC, tenantId: T, rootTaskId: 'serial-2' }); assert.equal(blocked.length, 1, 'alert is rate limited');
+  assert.equal((await r2.advance({ contract: RC, tenantId: T, rootTaskId: U2 })).reason, 'blocked'); await r2.advance({ contract: RC, tenantId: T, rootTaskId: U2 }); assert.equal(blocked.length, 1, 'alert is rate limited');
 });
 
 test('P6-7 no enrichment, verification-provider, outbound or hold-writing code is reachable from the new modules', () => {
@@ -238,9 +240,9 @@ test('P6-10 release and gap waits are derived from the ledger (no memory, no tig
   const next = await fresh({ gapMs: 6 * 3_600_000 }).nextAt([o.rootId]);
   assert.ok(next > Date.now(), 'the next cycle is the durable gap after the last finished cycle');
   // Halt for owned work is not gated by admission or the objective flags.
-  const before = calls.length; process.env.MAX_AUTONOMOUS_OBJECTIVES = 'false'; process.env.MAX_OBJECTIVE_DRIVER = 'false';
+  const before = calls.length; const priorAdmission = process.env.MAX_AUTONOMOUS_OBJECTIVES; process.env.MAX_AUTONOMOUS_OBJECTIVES = 'false'; process.env.MAX_OBJECTIVE_DRIVER = 'false';
   try { assert.equal((await fresh().advance({ contract: RC, tenantId: T, rootTaskId: o.rootId, halted: true })).reason, 'objective_halted'); }
-  finally { delete process.env.MAX_AUTONOMOUS_OBJECTIVES; process.env.MAX_OBJECTIVE_DRIVER = 'true'; }
+  finally { if (priorAdmission === undefined) delete process.env.MAX_AUTONOMOUS_OBJECTIVES; else process.env.MAX_AUTONOMOUS_OBJECTIVES = priorAdmission; process.env.MAX_OBJECTIVE_DRIVER = 'true'; }
   assert.equal(calls.length, before);
   await fx.q(`DELETE FROM scout_research_only_cycles WHERE grant_id='gR'`); await fx.q(`DELETE FROM scout_research_only_grants WHERE grant_id='gR'`); await fx.q(`DELETE FROM scout_research_cycle_releases`);
 });
@@ -252,4 +254,48 @@ test('P6-11 the persistent worker is default-off, Tenant 10 only, concurrency on
   assert.match(src, /tenantIds: \['10'\], concurrency: 1, perTenantMax: 1/); assert.match(src, /MAX_RESEARCH_OBJECTIVE_WORKER_ENABLED/);
   const server = fs.readFileSync(path.join(__dirname, '..', 'server.js'), 'utf8');
   const at = server.indexOf('startResearchObjectiveWorker'); assert.ok(at > server.indexOf('app.listen('), 'started inside the listen block, outside the PF_DISABLE_BACKGROUND_WORKERS branch');
+});
+
+test('P6-12 (review B1) an authorized emergency halt is durable with the objective flags OFF, survives re-enabling, and the objective cannot advance; resume/escalate stay gated', async () => {
+  const policy = require('../services/maxReliability/objectiveAdmissionAuthorization');
+  const ins = async (client, role) => Number((await fx.q('INSERT INTO users(client_id,role,active) VALUES ($1,$2,true) RETURNING id', [client, role]))[0].id);
+  const operator = await ins(10, 'admin'); const stranger = await ins(10, 'admin'); const otherTenant = await ins(11, 'admin');
+  const o = await fx.admitted(T, contract()); const calls = [];
+  const ctl = (action, actorId, key, tenant = T) => fx.tasks.controlObjective({ tenantId: tenant, rootTaskId: o.rootId, action, controlKey: key, reason: 'test', actor: { id: String(actorId), authorizedTenantId: tenant } });
+  const events = async (name) => Number((await fx.q('SELECT count(*) AS n FROM max_durable_execution_task_events WHERE task_id=$1 AND event=$2', [o.rootId, name]))[0].n);
+  const keep = { a: process.env.MAX_AUTONOMOUS_OBJECTIVES, d: process.env.MAX_DURABLE_TASKS, list: process.env[authz.ALLOWLIST_ENV], fixture: policy.authorizeObjectiveAdmission };
+  const childStates = async () => (await fx.q('SELECT id, state FROM max_durable_execution_tasks WHERE parent_task_id=$1 ORDER BY id', [o.rootId]));
+  const childrenBefore = await childStates();
+  try {
+    policy.authorizeObjectiveAdmission = authz.authorizeObjectiveAdmission;         // the REAL production authority: tenant 10, active admin/manager, allowlisted
+    process.env.MAX_AUTONOMOUS_OBJECTIVES = 'false'; process.env.MAX_DURABLE_TASKS = 'false';
+    process.env[authz.ALLOWLIST_ENV] = String(operator);
+    await assert.rejects(ctl('halt', stranger, 'k-stranger'), F.code('objective_admission_unauthorized'));     // not allowlisted
+    await assert.rejects(ctl('halt', otherTenant, 'k-other', '11'), F.code('objective_admission_unauthorized')); // another tenant's account
+    await assert.rejects(ctl('halt', operator, 'k-wrong-tenant', '11'));                                          // tenant isolation: not a Tenant 10 objective
+    assert.equal(await events('objective_halted'), 0, 'no refused halt leaves a trace');
+    await assert.rejects(ctl('resume', operator, 'k-resume-off'), F.code('objective_progression_disabled'));
+    await assert.rejects(ctl('escalate', operator, 'k-esc-off'), F.code('objective_progression_disabled'));
+    const halted = await ctl('halt', operator, 'k-halt'); assert.equal(halted.applied, true);
+    assert.equal((await ctl('halt', operator, 'k-halt')).replay, true, 'idempotent by control key');
+    assert.equal(await events('objective_halted'), 1);
+    await assert.rejects(ctl('resume', operator, 'k-resume-still-off'), F.code('objective_progression_disabled'), 'a halt can never be lifted while the flags are off');
+  } finally {
+    policy.authorizeObjectiveAdmission = keep.fixture;
+    for (const [k, v] of [['MAX_AUTONOMOUS_OBJECTIVES', keep.a], ['MAX_DURABLE_TASKS', keep.d], [authz.ALLOWLIST_ENV, keep.list]]) { if (v === undefined) delete process.env[k]; else process.env[k] = v; }
+  }
+  // Flags are back ON. The durable halt still holds: nothing is claimed, dispatched or researched.
+  assert.equal((await fx.tasks.getObjectiveControl({ tenantId: T, rootTaskId: o.rootId })).halted, true);
+  const runner = createResearchObjectiveRunner({ pool: mkPool(), runCycle: fakeCycle([{ rows: good('halt', 3) }, { rows: good('halt-b', 3) }], calls), gapMs: 1, now: () => Date.now() });
+  const mine = () => calls.filter((id) => id.startsWith(`obj:${o.rootId}:`));          // other objectives in this database keep running normally
+  const tick = await mkDriver(runner).tick();
+  assert.ok(tick.waiting.some((w) => w.rootTaskId === o.rootId && w.reason === 'objective_halted'), 'the driver reports the halted objective as waiting');
+  assert.equal(mine().length, 0); assert.deepEqual(await childStates(), childrenBefore, 'no step claimed or advanced');
+  assert.equal((await runner.advance({ contract: RC, tenantId: T, rootTaskId: o.rootId })).reason, 'objective_halted',
+    'the runner re-reads the DURABLE halt itself: a stale caller snapshot (halted:false) cannot start a cycle');
+  assert.equal(mine().length, 0);
+  // Resume is the only way back, and it needs the flags and the authority.
+  assert.equal((await fx.tasks.controlObjective({ tenantId: T, rootTaskId: o.rootId, action: 'resume', controlKey: 'k-resume', actor: { id: 'operator-10', authorizedTenantId: T } })).applied, true);
+  assert.equal((await runner.advance({ contract: RC, tenantId: T, rootTaskId: o.rootId })).ran, true);
+  assert.equal(mine().length, 1);
 });
