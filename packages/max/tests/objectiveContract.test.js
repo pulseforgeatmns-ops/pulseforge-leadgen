@@ -91,3 +91,41 @@ describe('MAX-P0-005 Package A objective contract', () => {
     }), { code: 'objective_contract_actor_unauthorized' });
   });
 });
+
+describe('MAX-P0-005 A-D9 providerPolicy is read once (getter race)', () => {
+  // An accessor that answers differently after its first read. Before A-D9 the validator read `input.providerPolicy` repeatedly,
+  // so a policy that was validated could differ from the one stored in the contract.
+  const racing = (first, later) => {
+    let reads = 0;
+    const input = contract();
+    Object.defineProperty(input, 'providerPolicy', { enumerable: true, get() { reads += 1; return reads === 1 ? first : later; } });
+    return { input, reads: () => reads };
+  };
+
+  it('stores exactly the policy that was validated and reads the accessor once', () => {
+    const { input, reads } = racing({ discovery: 'deterministic_fixture' }, { discovery: 'anthropic', other: 'claude' });
+    const validated = validateObjectiveContract(input);
+    assert.equal(reads(), 1, 'providerPolicy is read exactly once');
+    assert.deepEqual({ ...validated.providerPolicy }, { discovery: 'deterministic_fixture' });
+    assert.ok(Object.isFrozen(validated.providerPolicy));
+    assert.ok(!/anthropic|claude/i.test(JSON.stringify(validated)), 'a later poisoned read cannot reach the persisted contract');
+  });
+
+  it('refuses the policy that was actually read, not a different one from a later read', () => {
+    const { input, reads } = racing({ discovery: 'anthropic' }, { discovery: 'deterministic_fixture' });
+    assert.throws(() => validateObjectiveContract(input), (e) => e instanceof ObjectiveContractError && e.code === 'objective_contract_provider_retired');
+    assert.equal(reads(), 1);
+  });
+
+  it('validation of a malformed first read is not rescued by a later well-formed read', () => {
+    const { input } = racing(['deterministic_fixture'], { discovery: 'deterministic_fixture' });
+    assert.throws(() => validateObjectiveContract(input), (e) => e instanceof ObjectiveContractError && e.code === 'objective_contract_invalid');
+  });
+
+  it('the stored policy is a detached snapshot: mutating the caller object afterwards changes nothing', () => {
+    const policy = { discovery: 'deterministic_fixture' };
+    const validated = validateObjectiveContract(contract({ providerPolicy: policy }));
+    policy.discovery = 'anthropic';
+    assert.deepEqual({ ...validated.providerPolicy }, { discovery: 'deterministic_fixture' });
+  });
+});

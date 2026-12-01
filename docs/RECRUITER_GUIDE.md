@@ -2,7 +2,7 @@
 
 **PulseForge is a production-oriented, multi-tenant AI operating system where probabilistic reasoning operates inside deterministic execution boundaries.** Max reasons over objectives and evidence, but acts through bounded capabilities. On the canonical acquisition mission path, software governs mission state, capability contracts, lifecycle transitions, tenant scope, approvals, and execution.
 
-This guide is a proof-of-work map for AI systems, forward-deployed engineering, and solutions engineering reviewers. Start with the architecture below, then follow one failure from investigation to implementation and regression tests.
+This guide is a proof-of-work map for AI systems, forward-deployed engineering, and solutions engineering reviewers. Start with the recent engineering evidence below, then explore the architecture and historical case studies.
 
 ## Candidate Positioning
 
@@ -15,7 +15,34 @@ GitHub: [github.com/pulseforgeatmns-ops](https://github.com/pulseforgeatmns-ops)
 
 Jacob built PulseForge around service-business operations: prospect discovery, business understanding, outreach preparation, operator review, and outcome inspection. The portfolio demonstrates his transition from operations leadership into applied AI systems engineering through a founder-led, AI-assisted codebase.
 
-**What to evaluate:** translating an ambiguous business need into a bounded workflow; investigating where the running path diverges from the design; specifying the correction; and checking the resulting code and tests. The audit trails below make that work inspectable.
+**What to evaluate:** translating an ambiguous business need into a bounded workflow; investigating where the running path diverges from the design; specifying the correction; and checking the resulting code and tests. Jacob owns architectural direction, technical specifications, AI-assisted implementation review and behavioral acceptance. His operations leadership informs the translation of business requirements into executable workflows. The linked records make that work inspectable.
+
+## Start Here: November 2026 Engineering Evidence
+
+Start with [merged PR #1170](https://github.com/pulseforgeatmns-ops/pulseforge-leadgen/pull/1170), which implements durable objective-plan admission.
+
+| Evidence | Engineering competency |
+|---|---|
+| Atomic task, dependency and delegation persistence | Transactional agent orchestration |
+| Tenant-scoped evidence, authorization and execution fences | Governed autonomy and isolation |
+| 41/41 applicable mutations detected | Adversarial behavioral validation |
+| Six successful associated CI workflows | Hosted validation, including PostgreSQL 18 reliability |
+
+### Governed objective orchestration
+
+Business objectives become bounded contracts with explicit capabilities, evidence requirements and planning limits. Admission revalidates the objective and contract under database locks, then atomically persists step and verifier tasks, dependency edges, specialist delegations and an append-only admission event. Replay checks persisted records; application and database guards constrain execution.
+
+- [Objective admission adapter](../packages/max/objectiveOrchestration/ObjectiveTaskAdmission.js)
+- [Durable ownership store](../services/maxReliability/durableExecutionOwnership.js)
+- [Database invariants](../migrations/2026-11-29-max-p0-005-package-b-durable-admission.sql)
+
+### AI harness engineering and behavioral evaluation
+
+The acceptance process uses explicit invariants, independent review, real-database integration tests, concurrency and interruption tests, and mutation challenges. Tests exercise tenant isolation, bounded planning, replay integrity and authorization using observable behavior.
+
+The [acceptance traceability record, sections 17–19](MAX-P0-005-PACKAGE-B-TRACEABILITY.md) reports 41/41 applicable mutations detected, with one equivalent mutant excluded, in a manual PostgreSQL 16 run. This mutation harness is separate from CI. All six associated workflows for the [final acceptance revision](https://github.com/pulseforgeatmns-ops/pulseforge-leadgen/commit/3854fa42e8b391f86d1eb5071d6a1281a25f5d4d) succeeded, including the [PostgreSQL 18 reliability workflow](../.github/workflows/max-p005-postgres18.yml).
+
+**Scope:** PR #1170 merged November 29, 2026. This is implementation and CI evidence, not production activation. Objective admission remains default-deny in production; subsequent execution and scheduling are outside this package.
 
 ## What to Look For
 
@@ -64,6 +91,8 @@ Read [CURRENT_STATE.md](../CURRENT_STATE.md) for the dated repository snapshot a
 
 ## Selected Engineering Audits / Proof of Work
 
+These historical cases complement the November 2026 orchestration and evaluation evidence above.
+
 ### Canonical Execution Divergence
 
 - **Problem:** approved discovery failed with `Unknown mission` even though the mission ID was stable.
@@ -103,6 +132,7 @@ Use the linked cases to discuss:
 | Time | Read | Evaluate |
 |---:|---|---|
 | 2 min | This guide's opening and Candidate Positioning | What Jacob built and the work to inspect |
+| 5 min | [November 2026 engineering evidence](#start-here-november-2026-engineering-evidence) | Durable orchestration, authorization and behavioral validation |
 | 5 min | [What to Look For](#what-to-look-for) + [SPEC-171](specs/SPEC-171_Canonical_Execution_Router.md) | Current mission, capability, state, and execution boundaries |
 | 5 min | [AUDIT-049](audits/AUDIT-049_Mission_Runtime_Ownership_Crossover.md), or another [selected case](#selected-engineering-audits--proof-of-work) | How a real failure was traced to its owning boundary |
 | 5 min | [SPEC-170](specs/SPEC-170_Mission_Runtime_Ownership_Boundaries.md) + [ownership tests](../packages/acquisition-mission/tests/spec170MissionRuntimeOwnership.test.js) (or the matching evidence for your selected case) | Whether the correction is explicit and regression-tested |
@@ -112,6 +142,6 @@ For a short technical interview, ask what failed, why the earlier checks missed 
 
 ## Notes
 
-**Validation snapshot (2026-09-17):** 13 linked test files produced 167 passes and 21 failures on both this documentation branch and the untouched starting commit, `acd2348` (Node.js 25.6.1). Failures are in the ADR-075 persistence mock, Paige handoff, outbound execution, and SPEC-221 integration suites. The candidate-belief, routing/ownership, AUDIT-066 Max, prior-learning, and SPEC-242 suites passed. These results do not establish end-to-end production readiness.
+**Historical validation snapshot (2026-09-17; not a current test run):** 13 linked test files produced 167 passes and 21 failures on both this documentation branch and the untouched starting commit, `acd2348` (Node.js 25.6.1). Failures are in the ADR-075 persistence mock, Paige handoff, outbound execution, and SPEC-221 integration suites. The candidate-belief, routing/ownership, AUDIT-066 Max, prior-learning, and SPEC-242 suites passed. These results do not establish end-to-end production readiness.
 
 This is an active founder-led codebase. Audits and result reports describe the state at the time of investigation; follow their linked current implementations and tests before treating an old blocker or “PASS” as present-day status. Earlier overviews such as [System Architecture](architecture/System_Architecture.md), [Agent Architecture](architecture/Agent_Architecture.md), and the [Max package README](../packages/max/README.md) retain historical framing. The review path above prioritizes the current acquisition implementation.
