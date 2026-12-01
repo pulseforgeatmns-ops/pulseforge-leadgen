@@ -93,7 +93,7 @@ test('R1 the adapter exposes no injectable seam and passes no authorization to t
 
 test('R1 acceptOn is internal and both store entry points enforce the flags and the invariant before any write', () => {
   const src = strip(read('services/maxReliability/durableExecutionOwnership.js'));
-  const ret = src.slice(src.lastIndexOf('return { accept, claim'), src.lastIndexOf('return { accept, claim') + 400);
+  const retAt = src.lastIndexOf('return { accept, claim'); const ret = src.slice(retAt, src.indexOf(' };', retAt)); // the whole frozen public object, however long it grows
   assert.ok(ret.includes('admitObjectivePlan') && !/\bacceptOn\b/.test(ret), 'acceptOn is not exported through the public store object');
   for (const fn of ['recordObjectiveIntervention', 'admitObjectivePlan']) {
     const body = src.slice(src.indexOf(`async function ${fn}(`));
@@ -146,12 +146,12 @@ test('R1 the evidence reader and the read-only runner are the only evidence path
   assert.ok(!/\b(INSERT|UPDATE|DELETE|TRUNCATE)\b/i.test(src.replace(/Date|UPDATE-free/g, '')), 'the reader contains no write statement');
 });
 
-test('R2 M03 is an equivalent mutant: both public entry points perform the identical actor-tenant check before the internal trustedAuthorization', () => {
+test('R2 M03 is an equivalent mutant: every public authorization entry point performs the identical actor-tenant check before the internal trustedAuthorization', () => {
   const src = strip(read('services/maxReliability/durableExecutionOwnership.js'));
   const exported = src.slice(src.lastIndexOf('module.exports'));
   assert.ok(!/trustedAuthorization/.test(exported), 'trustedAuthorization is internal (not exported)');
   const calls = [...src.matchAll(/await trustedAuthorization\(/g)].map((m) => m.index);
-  assert.equal(calls.length, 2, 'exactly the two public entry points call it');
+  assert.equal(calls.length, 3, 'exactly the three public entry points call it: recordObjectiveIntervention, admitObjectivePlan and (Package F) controlObjective');
   const precheck = /String\((?:input\.)?actor\.authorizedTenantId\) !== tenantId/;
   for (const at of calls) {
     const before = src.slice(Math.max(0, at - 1600), at);
