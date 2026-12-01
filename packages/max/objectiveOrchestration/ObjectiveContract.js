@@ -20,11 +20,12 @@ const WAKE_KINDS = Object.freeze([
   'objective_accepted', 'dependency_terminal', 'lease_or_deadline_due',
   'correlated_inbound', 'operator_reverify', 'due_verification',
 ]);
-// Package A has no provider integration.  This closed registry deliberately
+// Closed registry (reviewed additive change, MAX-P0-006: 'google_places' = governed research discovery, enforced per cycle by
+// objectiveGovernance.evaluateResearchProvider; plan steps stay pinned to the fixture).  Package A deliberately
 // admits only the hermetic fixture used by the contract tests.  Later packages
 // must make a reviewed additive registry change; unknown strings are never a
 // provider policy.
-const APPROVED_PROVIDERS = Object.freeze(['deterministic_fixture']);
+const APPROVED_PROVIDERS = Object.freeze(['deterministic_fixture', 'google_places']);
 const { createDefaultCapabilityRegistry } = require('../specialistDelegation/CapabilityRegistry');
 const APPROVED_SPECIALISTS = Object.freeze(createDefaultCapabilityRegistry().listCallable()
   .filter(entry => entry.specialist === 'scout').map(entry => entry.specialist));

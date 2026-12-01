@@ -35,6 +35,11 @@ before(async () => {
     CREATE TABLE users(id SERIAL PRIMARY KEY, client_id INTEGER, role TEXT, active BOOLEAN);
     CREATE TABLE scout_research_only_cycles(grant_id TEXT, cycle_number INT, tenant_id TEXT, cycle_id TEXT UNIQUE, state TEXT, finished_at TIMESTAMPTZ, lease_expires_at TIMESTAMPTZ, PRIMARY KEY(grant_id, cycle_number));
     CREATE TABLE scout_research_candidates(id BIGSERIAL PRIMARY KEY, tenant_id TEXT, grant_id TEXT, cycle_number INT, name_key TEXT, domain TEXT, vertical TEXT, location TEXT, discovered_at TIMESTAMPTZ DEFAULT clock_timestamp());
+    CREATE TABLE scout_research_google_spend(id SERIAL PRIMARY KEY, tenant_id TEXT, grant_id TEXT, cycle_number INT, usage_day DATE, reserved_usd_micros INT);
+    CREATE TABLE scout_research_only_grants(grant_id TEXT PRIMARY KEY, tenant_id TEXT, revoked_at TIMESTAMPTZ);
+    CREATE TABLE scout_research_cycle_releases(grant_id TEXT, released_cycles INT);
+    CREATE TABLE api_spend_policies(provider TEXT PRIMARY KEY, daily_usd_limit NUMERIC, monthly_usd_limit NUMERIC, paused BOOLEAN DEFAULT false);
+    CREATE TABLE api_usage_events(id SERIAL PRIMARY KEY, provider TEXT, tenant_id INT, estimated_usd NUMERIC, reserved_usd NUMERIC, created_at TIMESTAMPTZ DEFAULT now());
     INSERT INTO clients VALUES (10, ARRAY['Manchester','Bedford','Goffstown','Hooksett','Londonderry','Auburn']);`);
   saved = { v: process.env.MAX_OBJECTIVE_VERIFIERS, d: process.env.MAX_OBJECTIVE_DRIVER, rv: fx.authority.resolveVerdictSource, rp: fx.authority.resolvePredicateRequirement };
   process.env.MAX_OBJECTIVE_VERIFIERS = 'true'; process.env.MAX_OBJECTIVE_DRIVER = 'true';
@@ -48,7 +53,9 @@ after(async () => {
 });
 beforeEach(() => { process.env.MAX_OBJECTIVE_DRIVER = 'true'; });
 
-const contract = () => F.contract({ successPredicates: ['research_qualified_prospects_10', 'research_recommendation_recorded_10'],
+const { buildResearchObjectiveContract } = require('../services/maxReliability/researchObjectiveContract');
+const RC = buildResearchObjectiveContract();
+const contract = () => F.contract({ allowedProviders: ['deterministic_fixture', 'google_places'], budget: { caps: { usd: 10, calls: 400 } }, successPredicates: ['research_candidates_verified_10', 'research_discovery_milestone_recorded_10'],
   verification: { initialPollMs: 5000, maxPollMs: 60_000, maxAttempts: 32, backoffMultiplier: 1, deadlineAt: new Date(Date.now() + 3_600_000 / 2).toISOString() } });
 const rootState = async (o) => (await fx.q('SELECT state FROM max_durable_execution_tasks WHERE id=$1', [o.rootId]))[0].state;
 const qualifiedCount = async () => Number((await fx.q(`SELECT count(*) AS n FROM scout_research_candidates WHERE tenant_id='10'`))[0].n);
@@ -135,18 +142,21 @@ test('P6-4 progress is counted once across cycles, UTC days and restarts; the ob
   assert.equal(await qualifiedCount(), 17, 'every retained row is preserved; only qualification differs');
 });
 
-test('P6-5 a daily ceiling is a WAIT to the next UTC day; exhausted cycles end the objective as an escalation that keeps progress', async () => {
+test('P6-5 a spent daily ceiling is a DERIVED wait to the next UTC day (no cycle, survives restart); exhausted cycles end the objective as an escalation that keeps progress', async () => {
   const o = await fx.admitted(T, contract());
-  let t = Date.parse('2026-12-05T23:30:00Z'); const calls = [];
-  const plan = [{ halted: 'research_only_daily_budget_exhausted' }, { rows: good('wait', 2) }, { halted: 'research_only_cycles_exhausted' }];
-  const runner = createResearchObjectiveRunner({ pool: mkPool(), runCycle: fakeCycle(plan, calls), gapMs: 1, now: () => t });
-  const esc = []; const r1 = await runner.advance({ tenantId: T, rootTaskId: o.rootId, escalate: async (...a) => esc.push(a) });
-  assert.equal(r1.reason, 'daily_budget_wait'); assert.equal(r1.nextAt, new Date(nextUtcDay(t)).toISOString()); assert.equal(esc.length, 0, 'not terminal');
-  assert.equal((await runner.advance({ tenantId: T, rootTaskId: o.rootId })).ran, false); assert.equal(calls.length, 1, 'no polling inside the wait window');
-  assert.ok(await runner.nextAt([o.rootId]) >= nextUtcDay(Date.parse('2026-12-05T23:30:00Z')), 'the driver is offered the next window, not now');
-  t = nextUtcDay(t) + 1000;
-  assert.equal((await runner.advance({ tenantId: T, rootTaskId: o.rootId })).ran, true); t += 5;
-  const r3 = await runner.advance({ tenantId: T, rootTaskId: o.rootId, escalate: async (...a) => esc.push(a) });
+  let t = Date.now(); const calls = [];
+  const plan = [{ rows: good('wait', 2) }, { halted: 'research_only_cycles_exhausted' }];
+  await fx.q(`INSERT INTO api_spend_policies VALUES ('google_places', 2, 20, false)`);
+  await fx.q(`INSERT INTO scout_research_google_spend(tenant_id,grant_id,cycle_number,usage_day,reserved_usd_micros) VALUES ('10','gx',1,(clock_timestamp() AT TIME ZONE 'UTC')::date,1990000)`);
+  const esc = []; const fresh = () => createResearchObjectiveRunner({ pool: mkPool(), runCycle: fakeCycle(plan, calls), gapMs: 1, now: () => t });
+  const r1 = await fresh().advance({ contract: RC, tenantId: T, rootTaskId: o.rootId, escalate: async (...a) => esc.push(a) });
+  assert.equal(r1.reason, 'daily_budget_wait'); assert.equal(r1.nextAt, new Date(nextUtcDay(t)).toISOString()); assert.equal(esc.length, 0, 'not terminal'); assert.equal(calls.length, 0, 'no cycle claimed while the day is spent');
+  const restarted = fresh();                                                                                       // a restart: nothing in memory
+  assert.equal((await restarted.advance({ contract: RC, tenantId: T, rootTaskId: o.rootId })).reason, 'daily_budget_wait'); assert.equal(calls.length, 0, 'no polling inside the wait window');
+  assert.ok(await restarted.nextAt([o.rootId]) >= nextUtcDay(t), 'the driver is offered the next UTC day, not now');
+  await fx.q(`DELETE FROM scout_research_google_spend WHERE grant_id='gx'`); await fx.q(`DELETE FROM api_spend_policies`);   // the next day: ledger clear
+  assert.equal((await fresh().advance({ contract: RC, tenantId: T, rootTaskId: o.rootId })).ran, true); t += 60_000;
+  const r3 = await fresh().advance({ contract: RC, tenantId: T, rootTaskId: o.rootId, escalate: async (...a) => esc.push(a) });
   assert.equal(r3.terminal, true); assert.equal(esc[0][0], 'research_cycles_exhausted');
   assert.equal(await qualifiedCount() >= 2, true, 'retained progress is never discarded');
 });
@@ -158,10 +168,10 @@ test('P6-6 the runner serves Tenant 10 only, one cycle at a time, never while ha
   assert.equal((await r.advance({ tenantId: T, rootTaskId: 'abc', halted: true })).reason, 'objective_halted');
   assert.equal((await r.advance({ tenantId: T, rootTaskId: "x'; DROP" })).reason, 'root_invalid');
   assert.equal(calls.length, 0);
-  assert.equal((await r.advance({ tenantId: T, rootTaskId: 'serial-1' })).ran, true);
-  assert.equal((await r.advance({ tenantId: T, rootTaskId: 'serial-1' })).reason, 'between_cycles', 'concurrency one: no second cycle inside the gap');
+  assert.equal((await r.advance({ contract: RC, tenantId: T, rootTaskId: 'serial-1' })).ran, true);
+  assert.equal((await r.advance({ contract: RC, tenantId: T, rootTaskId: 'serial-1' })).reason, 'between_cycles', 'concurrency one: no second cycle inside the gap');
   const blocked = []; const r2 = createResearchObjectiveRunner({ pool: mkPool(), runCycle: async () => ({ halted: 'research_only_revision_mismatch' }), alert: (a) => blocked.push(a), now: () => t });
-  assert.equal((await r2.advance({ tenantId: T, rootTaskId: 'serial-2' })).reason, 'blocked'); await r2.advance({ tenantId: T, rootTaskId: 'serial-2' }); assert.equal(blocked.length, 1, 'alert is rate limited');
+  assert.equal((await r2.advance({ contract: RC, tenantId: T, rootTaskId: 'serial-2' })).reason, 'blocked'); await r2.advance({ contract: RC, tenantId: T, rootTaskId: 'serial-2' }); assert.equal(blocked.length, 1, 'alert is rate limited');
 });
 
 test('P6-7 no enrichment, verification-provider, outbound or hold-writing code is reachable from the new modules', () => {
@@ -173,8 +183,6 @@ test('P6-7 no enrichment, verification-provider, outbound or hold-writing code i
 
 test('P6-8 the LOWEST authorized Google limit applies: policy daily cap, remaining monthly cap and pause all beat the grant ceiling', async () => {
   const grants = require('../services/scoutResearchOnlyGrant');
-  await fx.q(`CREATE TABLE api_spend_policies(provider TEXT PRIMARY KEY, daily_usd_limit NUMERIC, monthly_usd_limit NUMERIC, paused BOOLEAN DEFAULT false);
-    CREATE TABLE api_usage_events(id SERIAL PRIMARY KEY, provider TEXT, tenant_id INT, estimated_usd NUMERIC, reserved_usd NUMERIC, created_at TIMESTAMPTZ DEFAULT now())`);
   const grantMicros = 5_000_000;
   assert.deepEqual(await grants.policyLimits(fx.pool), { dailyMicros: null, monthlyRemainingMicros: null });
   assert.equal(grants.effectiveDailyCap(grantMicros, await grants.policyLimits(fx.pool)), grantMicros, 'no policy row: the grant ceiling');
@@ -185,4 +193,63 @@ test('P6-8 the LOWEST authorized Google limit applies: policy daily cap, remaini
   assert.ok((await grants.policyLimits(fx.pool)).monthlyRemainingMicros < 20_000, 'remaining monthly allowance is what is left, not the monthly limit');
   await fx.q(`UPDATE api_spend_policies SET paused=true`);
   assert.equal(grants.effectiveDailyCap(grantMicros, await grants.policyLimits(fx.pool)), 0, 'a paused provider funds nothing');
+  await fx.q('DELETE FROM api_spend_policies'); await fx.q('DELETE FROM api_usage_events');
+});
+
+test('P6-9 real Google activity needs explicit contract authority and is accounted cumulatively; denial runs nothing', async () => {
+  const gov = require('../services/maxReliability/objectiveGovernance');
+  assert.equal(gov.evaluateResearchProvider({ contract: RC, nextUsd: 0.04 }).allowed, true);
+  const noProvider = { ...RC, allowedProviders: ['deterministic_fixture'] };
+  assert.equal(gov.evaluateResearchProvider({ contract: noProvider }).reason, 'provider_not_allowed', 'the fixture label is never a substitute for provider authority');
+  assert.equal(gov.evaluateResearchProvider({ contract: RC, halted: true }).reason, 'objective_halted');
+  assert.equal(gov.evaluateResearchProvider({ contract: { ...RC, deadlineAt: new Date(Date.now() - 1000).toISOString() } }).reason, 'objective_deadline_passed');
+  assert.equal(gov.evaluateResearchProvider({ contract: RC, spentUsd: 9.99, nextUsd: 0.04 }).terminal, true, 'cumulative usd cap');
+  assert.equal(gov.evaluateResearchProvider({ contract: RC, calls: 400 }).reason, 'research_budget_exhausted', 'cumulative call cap');
+  assert.equal(gov.evaluateResearchProvider({ contract: undefined }).allowed, false);
+  // The plan's own steps stay on the fixture and can never be dispatched to the live provider.
+  const task = { specialist: 'scout', immutableInput: { provider: 'deterministic_fixture' } };
+  assert.equal(gov.evaluateDispatch({ contract: RC, task, executor: { provider: 'google_places' } }).reason, 'provider_mismatch');
+  // Enforced at execution: no authority, no cycle.
+  const o = await fx.admitted(T, contract()); const calls = []; const esc = [];
+  const run = () => createResearchObjectiveRunner({ pool: mkPool(), runCycle: fakeCycle([{ rows: good('auth', 1) }], calls), gapMs: 1, now: () => Date.now() });
+  assert.equal((await run().advance({ contract: noProvider, tenantId: T, rootTaskId: o.rootId })).reason, 'provider_not_allowed');
+  assert.equal((await run().advance({ tenantId: T, rootTaskId: o.rootId })).reason, 'governance_context_missing');
+  assert.equal(calls.length, 0);
+  // Accounting is read from the durable per-cycle debit ledger and exhaustion is terminal.
+  await fx.q(`INSERT INTO scout_research_only_cycles VALUES ('gA',1,'10',$1,'completed',now() - interval '1 day',now())`, [`obj:${o.rootId}:1`]);
+  await fx.q(`INSERT INTO scout_research_google_spend(tenant_id,grant_id,cycle_number,usage_day,reserved_usd_micros) VALUES ('10','gA',1,current_date,4000000),('10','gA',1,current_date,4000000),('10','gA',1,current_date,1990000)`);
+  const out = await run().advance({ contract: RC, tenantId: T, rootTaskId: o.rootId, escalate: async (...a) => esc.push(a) });
+  assert.equal(out.reason, 'research_budget_exhausted'); assert.equal(out.terminal, true); assert.equal(out.accounting.calls, 3);
+  assert.ok(Math.abs(out.accounting.spentUsd - 9.99) < 1e-6); assert.equal(esc[0][0], 'research_objective_budget_exhausted'); assert.equal(calls.length, 0);
+  await fx.q(`DELETE FROM scout_research_google_spend WHERE grant_id='gA'`); await fx.q(`DELETE FROM scout_research_only_cycles WHERE grant_id='gA'`);
+});
+
+test('P6-10 release and gap waits are derived from the ledger (no memory, no tight poll) and a halt is honoured when admission is off', async () => {
+  const o = await fx.admitted(T, contract()); const calls = [];
+  await fx.q(`INSERT INTO scout_research_only_grants VALUES ('gR','10',NULL)`); await fx.q(`INSERT INTO scout_research_cycle_releases VALUES ('gR',1)`);
+  await fx.q(`INSERT INTO scout_research_only_cycles VALUES ('gR',1,'10','other-cycle','completed',now() - interval '2 days',now())`);
+  const fresh = (extra = {}) => createResearchObjectiveRunner({ pool: mkPool(), runCycle: fakeCycle([{ rows: [] }], calls), gapMs: 1, now: () => Date.now(), ...extra });
+  const alerts = [];
+  const gated = await fresh({ alert: (a) => alerts.push(a) }).advance({ contract: RC, tenantId: T, rootTaskId: o.rootId });
+  assert.equal(gated.reason, 'awaiting_cycle_release'); assert.equal(calls.length, 0, 'the cycle is never claimed beyond the released allowance'); assert.equal(alerts.length, 1);
+  assert.equal(await fresh().nextAt([o.rootId]), null, 'a release-gated objective offers no wake of its own: the durable verification poll retries it');
+  await fx.q(`INSERT INTO scout_research_cycle_releases VALUES ('gR',2)`);                                  // the operator's existing release
+  assert.equal((await fresh().advance({ contract: RC, tenantId: T, rootTaskId: o.rootId })).ran, true, 'a release wakes it with no code change');
+  const next = await fresh({ gapMs: 6 * 3_600_000 }).nextAt([o.rootId]);
+  assert.ok(next > Date.now(), 'the next cycle is the durable gap after the last finished cycle');
+  // Halt for owned work is not gated by admission or the objective flags.
+  const before = calls.length; process.env.MAX_AUTONOMOUS_OBJECTIVES = 'false'; process.env.MAX_OBJECTIVE_DRIVER = 'false';
+  try { assert.equal((await fresh().advance({ contract: RC, tenantId: T, rootTaskId: o.rootId, halted: true })).reason, 'objective_halted'); }
+  finally { delete process.env.MAX_AUTONOMOUS_OBJECTIVES; process.env.MAX_OBJECTIVE_DRIVER = 'true'; }
+  assert.equal(calls.length, before);
+  await fx.q(`DELETE FROM scout_research_only_cycles WHERE grant_id='gR'`); await fx.q(`DELETE FROM scout_research_only_grants WHERE grant_id='gR'`); await fx.q(`DELETE FROM scout_research_cycle_releases`);
+});
+
+test('P6-11 the persistent worker is default-off, Tenant 10 only, concurrency one, and started from server.js alone', () => {
+  const w = require('../services/maxReliability/researchObjectiveWorker');
+  assert.deepEqual(w.startResearchObjectiveWorker({ pool: {}, env: {} }), { started: false, reason: 'worker_disabled' });
+  const src = fs.readFileSync(path.join(__dirname, '..', 'services/maxReliability/researchObjectiveWorker.js'), 'utf8');
+  assert.match(src, /tenantIds: \['10'\], concurrency: 1, perTenantMax: 1/); assert.match(src, /MAX_RESEARCH_OBJECTIVE_WORKER_ENABLED/);
+  const server = fs.readFileSync(path.join(__dirname, '..', 'server.js'), 'utf8');
+  const at = server.indexOf('startResearchObjectiveWorker'); assert.ok(at > server.indexOf('app.listen('), 'started inside the listen block, outside the PF_DISABLE_BACKGROUND_WORKERS branch');
 });

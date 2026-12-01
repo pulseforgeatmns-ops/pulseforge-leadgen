@@ -292,7 +292,7 @@ test('B2-05 fixture eligibility grants no live provider call, external action or
   assert.equal(r.selection.providerClass, 'fixture');
   assert.equal(S.ELIGIBILITY_POLICY[S.SCOUT_POLICY_KEY].providerClass, 'fixture');
   assert.deepEqual(S.ELIGIBILITY_POLICY[S.SCOUT_POLICY_KEY].providers, ['deterministic_fixture']);
-  assert.deepEqual(C.APPROVED_PROVIDERS, ['deterministic_fixture']);
+  assert.deepEqual(C.APPROVED_PROVIDERS, ['deterministic_fixture', 'google_places']);
   for (const p of ['deterministic_fixture', undefined]) assert.deepEqual(sel(p ? { provider: p } : {}).grants, S.GRANTS);
 });
 
@@ -573,7 +573,7 @@ test('B1-02-PURITY source is pure: no I/O, timers, network, environment or rando
 });
 
 test('B1-02-PURITY Package A is untouched by selection: ObjectiveContract exports are unchanged', () => {
-  assert.deepEqual(C.APPROVED_PROVIDERS, ['deterministic_fixture']);
+  assert.deepEqual(C.APPROVED_PROVIDERS, ['deterministic_fixture', 'google_places']);
   assert.deepEqual(C.APPROVED_SPECIALISTS, ['scout']);
   assert.deepEqual(C.APPROVED_ACTION_CLASSES, []);
 });

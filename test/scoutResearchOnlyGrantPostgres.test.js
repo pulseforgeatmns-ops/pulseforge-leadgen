@@ -519,6 +519,33 @@ async function run(t, part) {
     await grants.finishResearchCycle(pool, claim, { completed: false, result: {} });
   });
 
+  await scenario('the shared $2/day and $20/month limits bind research reservations atomically under concurrency (P0-006)', async () => {
+    await install();
+    const spentToday = async () => Number((await pool.query(`SELECT COALESCE(sum(reserved_usd_micros),0)::bigint n FROM scout_research_google_spend
+      WHERE tenant_id='10' AND usage_day=(clock_timestamp() AT TIME ZONE 'UTC')::date`)).rows[0].n);
+    const claim = await claimDirect('policy-limits');
+    const burst = (n) => grants.runInResearchScope(claim, () => Promise.allSettled(Array.from({ length: n }, () =>
+      grants.googleMeter().reserve({ endpoint: 'text_search', tenantId: '10' }))), pool);
+    try {
+      await pool.query("UPDATE api_spend_policies SET daily_usd_limit=2 WHERE provider='google_places'");
+      const start = await spentToday(); const day = await burst(160); const dayGranted = day.filter(o => o.status === 'fulfilled');
+      assert.equal(dayGranted.length, Math.floor((2000000 - start) / 40000), 'exactly the $2 daily allowance is granted');
+      assert.ok(await spentToday() <= 2000000);
+      for (const o of day.filter(o => o.status === 'rejected')) assert.equal(o.reason.code, grants.SPEND_CODE, o.reason.message);
+      for (const o of dayGranted) await o.value.settle('uncertain');
+      await pool.query("UPDATE api_spend_policies SET daily_usd_limit=50, monthly_usd_limit=$1 WHERE provider='google_places'",
+        [(Number((await pool.query(`SELECT (COALESCE((SELECT sum(ceil(COALESCE(estimated_usd,reserved_usd)*1000000)) FROM api_usage_events
+          WHERE provider='google_places' AND created_at >= date_trunc('month', clock_timestamp() AT TIME ZONE 'UTC') AT TIME ZONE 'UTC'),0)
+          + COALESCE((SELECT sum(reserved_usd_micros) FROM scout_research_google_spend WHERE api_usage_id IS NULL AND state IN ('reserved','uncertain')),0))::bigint AS n`)).rows[0].n) + 1000000) / 1e6]);
+      const month = await burst(80); const monthGranted = month.filter(o => o.status === 'fulfilled');
+      assert.equal(monthGranted.length, 25, 'exactly the remaining monthly allowance is granted');
+      for (const o of monthGranted) await o.value.settle('uncertain');
+    } finally {
+      await pool.query("UPDATE api_spend_policies SET daily_usd_limit=50, monthly_usd_limit=500 WHERE provider='google_places'");
+      await grants.finishResearchCycle(pool, claim, { completed: false, result: { reason: 'policy_limits_test' } });
+    }
+  });
+
   await scenario('Google spending cannot exceed $5 per UTC day for Tenant 10, even under concurrency', async () => {
     const grant = await install();
     const spentToday = async () => Number((await pool.query(`SELECT COALESCE(sum(reserved_usd_micros),0)::bigint n FROM scout_research_google_spend

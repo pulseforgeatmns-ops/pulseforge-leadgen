@@ -275,14 +275,14 @@ function createMaxObjectiveDriver(deps = {}) {
 
   async function runAdvance(root, summary) {
     try {
-      const res = await advancer.run({ tenantId: root.tenantId, rootTaskId: root.id, halted: false,
+      const res = await advancer.run({ tenantId: root.tenantId, rootTaskId: root.id, halted: false, contract: await contractOf(root),
         escalate: async (reason, detail) => {
           for (const taskId of await children(root, ['awaiting_verification'])) {
             await tasks.escalateObjectiveTask({ tenantId: root.tenantId, taskId, reason, detail: detail || {} });
             summary.escalated.push({ taskId, reason });
           }
         } });
-      if (res && (res.ran || res.terminal)) await decide(root, root.id, 'research_advanced', { ran: res.ran === true, terminal: res.terminal === true, reason: String(res.reason || '').slice(0, 60) });
+      if (res && (res.ran || res.terminal)) await decide(root, root.id, 'research_advanced', { ran: res.ran === true, terminal: res.terminal === true, reason: String(res.reason || '').slice(0, 60), ...(res.accounting ? { accounting: res.accounting } : {}) });
     } catch (err) {
       if (HALT_CODES.has(err && err.code) || (err && err.code) === 'durable_task_fenced') throw err;
       try { onAlert({ type: 'objective_advance_failed', tenantId: root.tenantId, rootTaskId: root.id, code: String((err && err.code) || 'error').slice(0, 60) }); } catch { /* sink must not break the driver */ }

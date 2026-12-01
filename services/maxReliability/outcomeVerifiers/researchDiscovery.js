@@ -1,11 +1,13 @@
 'use strict';
 
 /**
- * MAX-P0-006 -- `research_qualified_prospects_10` (verification kind `discovery_evidence`): did this objective's research-only cycles retain enough GENUINELY NEW, UNIQUE, in-area
+ * MAX-P0-006 -- `research_candidates_verified_10` (verification kind `discovery_evidence`): did this objective's research-only cycles retain enough GENUINELY NEW, UNIQUE, in-area
  * businesses of the tenant's target kinds? Re-read from the durable research ledger on every verification, so a count survives cycles,
  * UTC day boundaries and restarts and each business counts once (unique canonical domain and name key).
  *
- * Research qualification is NOT outreach authorization: it reads no ICP score, reachability, hold, DNC or setter state and never
+ * MILESTONE SEMANTICS: 10 independently verified RESEARCH CANDIDATES is the FIRST discovery milestone. It is NOT "fully qualified prospects":
+ * ICP scoring and reachability (decision-maker + contact) are the NEXT milestone and every existing qualification/outreach gate is untouched.
+ * A research candidate is not outreach authorization: it reads no ICP score, reachability, hold, DNC or setter state and never
  * changes any of them. The specialist's report is only a hint of progress; nothing it says is evidence.
  */
 const E = require('./evidence');
@@ -13,8 +15,8 @@ const { ANCHOR_FACILITY_TIERS } = require('../../../config/anchorFacilityTiers')
 const { matchServiceAreaFromLocation } = require('../../../utils/serviceArea');
 
 const KIND = 'discovery_evidence';
-const PREDICATE = 'research_qualified_prospects_10';
-const RECOMMENDATION = 'research_recommendation_recorded_10';
+const PREDICATE = 'research_candidates_verified_10';
+const RECOMMENDATION = 'research_discovery_milestone_recorded_10';
 const PREDICATES = Object.freeze([PREDICATE, RECOMMENDATION]);
 const TARGET = 10;
 const norm = (v) => String(v || '').toLowerCase().trim();

@@ -747,7 +747,7 @@ test('B1-03-PURITY the module requires only Package A, performs no I/O, timer, p
 });
 
 test('B1-03-PURITY Package A is unchanged by this module', () => {
-  assert.deepEqual(C.APPROVED_PROVIDERS, ['deterministic_fixture']);
+  assert.deepEqual(C.APPROVED_PROVIDERS, ['deterministic_fixture', 'google_places']);
   assert.deepEqual(C.APPROVED_SPECIALISTS, ['scout']);
   assert.deepEqual(C.APPROVED_ACTION_CLASSES, []);
 });

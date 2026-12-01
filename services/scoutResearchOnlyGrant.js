@@ -698,7 +698,13 @@ async function reserveGoogle(claim, { endpoint, tenantId }, pool) {
       assertEnvironment(claim.manifest);
       const limits = await policyLimits(db);
       const cap = effectiveDailyCap(grant.daily_google_usd_micros, limits);
-      if (limits.monthlyRemainingMicros !== null && limits.monthlyRemainingMicros < micros) fail(SPEND_CODE, 'monthly_budget_exhausted');
+      if (limits.monthlyRemainingMicros !== null) {
+        // Debits not yet linked to a metered usage event (in flight) are not in the monthly figure yet: count them at their reserved bound.
+        const inFlight = Number((await db.query(`SELECT COALESCE(sum(reserved_usd_micros),0)::bigint AS n FROM scout_research_google_spend
+          WHERE tenant_id='10' AND api_usage_id IS NULL AND state IN ('reserved','uncertain')
+            AND created_at >= date_trunc('month', clock_timestamp() AT TIME ZONE 'UTC') AT TIME ZONE 'UTC'`)).rows[0].n);
+        if (limits.monthlyRemainingMicros - inFlight < micros) fail(SPEND_CODE, 'monthly_budget_exhausted');
+      }
       // The ceiling counts every reserved Tenant 10 Google attempt today, from
       // this ledger and from any other metered Tenant 10 Places event, at the
       // reserved upper bound. Nothing is refunded, so retries cannot exceed it.
