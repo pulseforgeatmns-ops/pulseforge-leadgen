@@ -66,7 +66,7 @@ test('G-PG-1 status follows a live objective: not achieved before and during, ac
   await runUntil(d, async () => await rootState(o) === 'completed');
   const end = (await readObjectiveStatus(fx.pool, { tenantId: '60', rootTaskId: o.rootId })).status;
   assert.equal(end.state, 'completed'); assert.equal(end.achieved, true); assert.equal(end.steps.verified, 3);
-  assert.deepEqual(end.predicates, { verified: ['lead_list_ready', 'evidence_verified'], unverified: [] });
+  assert.deepEqual({ verified: [...end.predicates.verified].sort(), unverified: end.predicates.unverified }, { verified: ['evidence_verified', 'lead_list_ready'], unverified: [] }); // contract order (normalized) is not the assertion
   assert.deepEqual(end.budget.calls, { cap: '10', settled: '2', reserved: '0', remaining: '8', overrun: false });
 });
 
