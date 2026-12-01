@@ -24,6 +24,29 @@ export function createWorkspace(fixtures, initialTenant = Object.keys(fixtures)[
   const isProtectedLayoutStep = step => layoutCommands.has(step?.type) || ['checkpoint_layout', 'undo_layout', 'redo_layout'].includes(step?.type);
   const storageKey = id => `pulseforge.fixture.layouts.v1.${id}`;
   const preferenceKey = id => `pulseforge.fixture.workspace.v1.${id}`;
+  const workflowKey = id => `pulseforge.fixture.objectives.v1.${id}`;
+  const defaultWorkflows = id => Object.fromEntries(fixtures[id].objectives.map(objective => [objective.id, {
+    revision: 0, proposal: null, decisions: [], checkpoint: objective.checkpoint, activity: [], lastChangedAt: null,
+  }]));
+  function readWorkflow(id) {
+    const fallback = { objectives: defaultWorkflows(id), lastObjectiveId: null };
+    try {
+      const saved = JSON.parse(storage?.getItem(workflowKey(id)) || 'null');
+      if (!saved || typeof saved !== 'object') return fallback;
+      const objectives = defaultWorkflows(id);
+      for (const [objectiveId, value] of Object.entries(saved.objectives || {})) if (objectives[objectiveId] && value && Number.isInteger(value.revision)) {
+        objectives[objectiveId] = { ...objectives[objectiveId], ...value,
+          decisions: Array.isArray(value.decisions) ? value.decisions.slice(-12) : [], activity: Array.isArray(value.activity) ? value.activity.slice(-20) : [] };
+      }
+      return { objectives, lastObjectiveId: objectives[saved.lastObjectiveId] ? saved.lastObjectiveId : null };
+    } catch { return fallback; }
+  }
+  function persistWorkflow(s) {
+    try {
+      if (!storage) { s.storageWarning = true; return true; }
+      storage.setItem(workflowKey(s.tenantId), JSON.stringify({ objectives: s.objectiveWorkflows, lastObjectiveId: s.lastObjectiveId })); return true;
+    } catch { s.storageWarning = true; return false; }
+  }
   function validTemplate(t) {
     return t && ['docked', 'expanded', 'minimized'].includes(t.fieldMode)
       && ['top', 'bottom', 'left', 'right'].includes(t.fieldDock)
@@ -80,11 +103,13 @@ export function createWorkspace(fixtures, initialTenant = Object.keys(fixtures)[
   function switchTenant(tenantId) {
     if (!Object.hasOwn(fixtures, tenantId)) throw new Error('Unknown fixture tenant');
     generation++; past = []; future = []; navPast = []; navFuture = []; preference = readPreference(tenantId);
+    const workflow = readWorkflow(tenantId);
     state = { tenantId, generation, selected: null, trail: [], panels: [], focused: null,
       history: [], messages: [], maxOpen: false, fieldMode: 'docked', fieldDock: 'top', fieldRatio: .48, savedLayouts: readLayouts(tenantId), canUndo: false, canRedo: false, storageWarning: false, fieldView: { x: 0, y: 0, zoom: 1 }, fieldFocus: null, layoutCheckpoint: null, canBack: false, canForward: false, hasPreference: !!preference,
       // Lens/context are navigation, never composition. Lock therefore never blocks them.
       lens: 'operations', entityQuery: '', entityDomain: 'all', nodeBudget: 18,
-      layoutLocked: !!preference?.locked, compositionRevision: preference?.revision || 0 };
+      layoutLocked: !!preference?.locked, compositionRevision: preference?.revision || 0,
+      objectiveWorkflows: workflow.objectives, lastObjectiveId: workflow.lastObjectiveId };
     // Switching tenants restores protected logical field geometry immediately;
     // panels are re-associated only when the normal startup/opening flow runs.
     if (preference?.template) {
@@ -153,7 +178,7 @@ export function createWorkspace(fixtures, initialTenant = Object.keys(fixtures)[
     }
     const before = capture();
     const next = clone(state);
-    let changedLayout = false, touchedSaved = false;
+    let changedLayout = false, touchedSaved = false, changedWorkflow = false;
     // A batch applies registered commands in order to one draft: all or nothing,
     // one undo step. Max plans run this way so the operator never sees half a plan.
     const list = command.type === 'batch' ? command.commands : [command];
@@ -170,10 +195,16 @@ export function createWorkspace(fixtures, initialTenant = Object.keys(fixtures)[
     }
     for (const step of list) {
       if (!step || typeof step !== 'object' || ['batch', 'undo_layout', 'redo_layout', 'navigate_back', 'navigate_forward', 'lock_layout', 'unlock_layout'].includes(step.type)) return reject('invalid_batch_step');
+      if (step.type === 'decide_objective_proposal') {
+        const workflow = next.objectiveWorkflows[step.objectiveId], proposal = workflow?.proposal;
+        if (!proposal || proposal.status !== 'pending' || proposal.id !== step.proposalId || proposal.revision !== step.proposalRevision) return reject('stale_proposal');
+      }
       if (!applyCommand(next, { ...step, source: command.source })) return reject('invalid_command');
       next.history.push({ type: step.type, source: command.source, recordId: step.recordId || next.panels.find(p => p.id === step.panelId)?.recordId || null });
       if (layoutCommands.has(step.type)) changedLayout = true;
       if (['save_layout', 'delete_layout'].includes(step.type)) touchedSaved = true;
+      if (['prepare_objective_action', 'decide_objective_proposal'].includes(step.type)
+        || (step.type === 'select_entity' && fixtures[next.tenantId].records.find(r => r.id === step.recordId)?.kind === 'objective')) changedWorkflow = true;
     }
     next.history = next.history.slice(-60);
     reconcile(next);
@@ -186,6 +217,7 @@ export function createWorkspace(fixtures, initialTenant = Object.keys(fixtures)[
     }
     next.canUndo = past.length > 0; next.canRedo = future.length > 0;
     const prefChanged = prefSignature(next) !== prefSignature(state);
+    if (changedWorkflow && !persistWorkflow(next)) return reject('persistence_failed');
     state = next;
     if (changedLayout) state.compositionRevision++;
     if (touchedSaved && !persist()) return reject('persistence_failed');
@@ -306,8 +338,38 @@ export function createWorkspace(fixtures, initialTenant = Object.keys(fixtures)[
       case 'select_entity':
         if (!record) return false;
         next.selected = record.id;
+        if (record.kind === 'objective') next.lastObjectiveId = record.id;
         next.trail = [...next.trail.filter(id => id !== record.id), record.id].slice(-20);
         break;
+      case 'prepare_objective_action': {
+        if (!record || record.kind !== 'objective' || next.selected !== record.id) return false;
+        const workflow = next.objectiveWorkflows[record.id]; if (!workflow || workflow.proposal?.status === 'pending') return false;
+        const revision = workflow.revision + 1;
+        workflow.revision = revision;
+        workflow.proposal = { id: `${record.id}:${record.nextAction.id}:${revision}`, objectiveId: record.id, actionId: record.nextAction.id,
+          title: record.nextAction.title, rationale: record.nextAction.rationale, authorization: record.nextAction.authorization,
+          evidenceIds: record.evidence.filter(e => e.verification === 'verified').map(e => e.id), status: 'pending', revision,
+          preparedAt: '2026-12-01', executionStatus: 'not_started', verificationStatus: 'unverified' };
+        workflow.checkpoint = `Proposal prepared: ${record.nextAction.title}. Awaiting a specific operator decision.`;
+        workflow.activity.push({ at: '2026-12-01', actor: 'Max · simulated', text: `Prepared “${record.nextAction.title}”; nothing executed.` });
+        workflow.lastChangedAt = '2026-12-01'; next.lastObjectiveId = record.id;
+        break;
+      }
+      case 'decide_objective_proposal': {
+        if (command.source !== 'human' || !record || record.kind !== 'objective' || !['approved', 'rejected'].includes(command.decision)) return false;
+        const workflow = next.objectiveWorkflows[record.id], proposal = workflow?.proposal;
+        if (!proposal || proposal.id !== command.proposalId || proposal.revision !== command.proposalRevision || proposal.status !== 'pending') return false;
+        proposal.status = command.decision; proposal.decidedAt = '2026-12-01'; proposal.decidedBy = 'Fixture operator';
+        workflow.revision++;
+        const approved = command.decision === 'approved';
+        workflow.checkpoint = approved
+          ? `Proposal approved for the fixture workflow; execution has not started and remains unverified.`
+          : `Proposal rejected; no execution occurred. A new proposal requires fresh preparation.`;
+        workflow.decisions.push({ proposalId: proposal.id, proposalRevision: command.proposalRevision, decision: command.decision, at: '2026-12-01' });
+        workflow.activity.push({ at: '2026-12-01', actor: 'Fixture operator', text: `${approved ? 'Approved' : 'Rejected'} “${proposal.title}”; execution not started.` });
+        workflow.lastChangedAt = '2026-12-01'; next.lastObjectiveId = record.id;
+        break;
+      }
       case 'open_tool': {
         if (!Object.hasOwn(tools, command.toolId) || !record) return false;
         const id = `${command.toolId}:${record.id}`;

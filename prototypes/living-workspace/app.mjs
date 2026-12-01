@@ -54,6 +54,7 @@ function focusDomain(domainId, source = 'human', scope = workspace.scope()) {
     ...(state.layoutLocked ? [] : panelSteps(state, 'domain', record.id, 'left'))], source, scope);
 }
 function openRecord(record, source = 'human', scope = workspace.scope()) {
+  if (record.kind === 'objective') return selectObjective(record, source, scope);
   if (record.kind === 'object') return selectObject(record, source, scope);
   focusDomain(record.domain, source, scope);
   send('set_field_mode', { mode: 'docked' }, source, scope);
@@ -65,14 +66,23 @@ function selectObject(record, source = 'human', scope = workspace.scope()) {
     ...(state.layoutLocked ? [] : [...panelSteps(state, 'domain', record.id, 'left'), ...panelSteps(state, 'investigation', record.id, 'right'),
       ...(state.fieldMode === 'minimized' ? [{ type: 'set_field_mode', mode: 'docked' }] : [])])], source, scope);
 }
+function selectObjective(record, source = 'human', scope = workspace.scope()) {
+  const state = workspace.getState();
+  return batch([{ type: 'focus_domain', domainId: null }, { type: 'select_entity', recordId: record.id },
+    ...(state.layoutLocked ? [] : [...panelSteps(state, 'domain', record.id, 'left'), ...panelSteps(state, 'investigation', record.id, 'right')])], source, scope);
+}
 function returnToOverview(source = 'human', scope = workspace.scope()) {
   send('focus_domain', { domainId: null }, source, scope);
 }
 // Narrow api handed to registered tool renderers.
 const toolApi = () => ({
   fixture: fixtures[workspace.getState().tenantId], recordFor,
-  select: record => (record.kind === 'object' ? selectObject(record) : focusDomain(record.domain)),
+  select: record => (record.kind === 'objective' ? selectObjective(record) : record.kind === 'object' ? selectObject(record) : focusDomain(record.domain)),
   investigate: record => openInvestigation(record),
+  workflowFor: objectiveId => workspace.getState().objectiveWorkflows[objectiveId],
+  decideObjective(record, proposal, decision) {
+    return send('decide_objective_proposal', { recordId: record.id, objectiveId: record.id, proposalId: proposal.id, proposalRevision: proposal.revision, decision });
+  },
   runAction(record, a) {
     if (a.kind === 'max') { if (!workspace.getState().maxOpen) toggleMax(); return askMax('What is still outstanding?'); }
     const compare = a.label.match(/^Compare with (.+)$/);
@@ -210,6 +220,11 @@ function openPanelMenu(panelId, anchor, focusLast = false) {
   (focusLast ? items.at(-1) : items.find(b => b.getAttribute('aria-checked') === 'true') || items[0]).focus({ preventScroll: true });
 }
 function openInvestigation(record, source = 'human', scope = workspace.scope()) {
+  if (workspace.getState().layoutLocked) {
+    const panel = workspace.getState().panels.find(p => p.toolId === 'investigation' && p.recordId === record.id);
+    if (!panel) { $('status').textContent = 'Layout is locked. The objective remains selected; use an existing following Investigation panel or explicitly ask Max to open it.'; return { ok: false, reason: 'layout_locked' }; }
+    return send('focus_panel', { panelId: panel.id }, source, scope);
+  }
   return batch([{ type: 'select_entity', recordId: record.id }, ...panelSteps(workspace.getState(), 'investigation', record.id, 'right'), { type: 'set_field_mode', mode: 'docked' }], source, scope);
 }
 function renderCrumbs(state, fixture) {
@@ -220,7 +235,11 @@ function renderCrumbs(state, fixture) {
   nav.dataset.signature = signature;
   const items = [];
   const crumb = (text, label, action) => { const li = element('li'); li.append(action ? button(text, label, action) : element('span', text)); items.push(li); return li; };
-  crumb(fixture.name, `${fixture.name} overview`, state.fieldFocus ? () => returnToOverview() : null);
+  crumb(fixture.name, `${fixture.name} overview`, state.fieldFocus || selected?.kind === 'objective' ? () => returnToOverview() : null);
+  if (selected?.kind === 'objective') {
+    crumb('Objectives', 'Objectives lens', () => send('set_lens', { lens: 'objectives' }));
+    crumb(selected.title); items.at(-1).firstChild.setAttribute('aria-current', 'location'); nav.querySelector('ol').replaceChildren(...items); return;
+  }
   if (state.fieldFocus) {
     const objectInFocus = selected?.kind === 'object' && selected.domain === state.fieldFocus;
     crumb(domainLabel(state.fieldFocus), `${domainLabel(state.fieldFocus)} domain`, objectInFocus ? () => focusDomain(state.fieldFocus) : null);
@@ -272,7 +291,11 @@ function render(state) {
   if (state.storageWarning) $('layout-status').textContent = 'Device storage unavailable. Layout kept for this session only.';
   for (const panel of state.panels) {
     let node = panelNodes.get(panel.id);
+    const workflow = recordFor(panel.recordId)?.kind === 'objective' ? state.objectiveWorkflows[panel.recordId] : null;
+    const contentSignature = `${panel.recordId}|${workflow?.revision ?? ''}|${workflow?.proposal?.status ?? ''}`;
+    if (node && node.dataset.contentSignature !== contentSignature) { node.remove(); panelNodes.delete(panel.id); node = null; }
     if (!node) { node = makePanel(panel); panelNodes.set(panel.id, node); $('panels').append(node); }
+    node.dataset.contentSignature = contentSignature;
     node.dataset.focused = String(state.focused === panel.id);
     node.dataset.pinned = String(!panel.follow);
     node.dataset.dock = panel.dock; node.dataset.maximized = String(panel.maximized);
@@ -338,7 +361,7 @@ function render(state) {
   $('history').replaceChildren(...state.history.slice(-12).reverse().map(h => element('li', `${h.source === 'max' ? 'Max' : 'You'} · ${h.type.replaceAll('_', ' ')}${h.recordId ? ' · ' + recordFor(h.recordId).name : ''}`)));
 }
 const spatial = createSpatialField({ host: $('cdSpatialCanvas'), orbit: $('cdSpatialOrbit'), connections: $('cdIntelConnections'), list: $('cdSpatialList'), dispatch: workspace.dispatch, scope: workspace.scope,
-  onFocusDomain: domainId => focusDomain(domainId), onSelectObject: record => selectObject(record), onOverview: () => returnToOverview() });
+  onFocusDomain: domainId => focusDomain(domainId), onSelectObject: record => selectObject(record), onSelectObjective: record => selectObjective(record), onOverview: () => returnToOverview() });
 $('return-overview').addEventListener('click', () => { returnToOverview(); $('cdSpatialCanvas').focus({ preventScroll: true }); });
 $('cdViewToggle').addEventListener('click', () => {
   const list = !$('cdSpatialCanvas').hidden;
@@ -436,7 +459,7 @@ function renderSelectionCard(state, fixture) {
   if (card.dataset.signature === signature) return;
   card.dataset.signature = signature;
   const title = element('div', '', 'sel-title');
-  title.append(element('span', record.kind === 'object' ? `${record.type} · ${domainLabel(record.domain)}` : 'Domain', 'eyebrow'), element('strong', record.name));
+  title.append(element('span', record.kind === 'objective' ? 'Objective' : record.kind === 'object' ? `${record.type} · ${domainLabel(record.domain)}` : 'Domain', 'eyebrow'), element('strong', record.name));
   const row = element('div', '', 'chip-row');
   if (record.kind === 'object') row.append(chip(record.stage, 'stage'), statusChip(record.status));
   card.replaceChildren(title, row, element('p', record.summary), button('Show in panels', `Show ${record.name} in the working panels`, () => send('set_field_mode', { mode: 'docked' })));

@@ -20,6 +20,16 @@ The **Layouts** menu offers Spatial first, Research, and Review presets, field d
 
 The translucent golden Max sphere opens an explicitly simulated conversation. Try **investigate acquisition**, **investigate content**, **arrange research**, **arrange spatial-first**, **arrange review**, **undo**, **redo**, **save layout My research**, **load layout My research**, **minimize panels**, or **close panels**. Commands only change presentation. There is no natural-language model or production Max connection.
 
+## V0.8 — Objective-centric continuity
+
+Choose **Objectives**, then open **Qualify the next local opportunity**. Objectives are stable tenant records rather than links to domains. Following Details and Investigation panels show goal, measured progress, success criteria, milestones, blockers, related records, provenance, verification state, missing evidence, dependencies, questions, and recent activity. Pinned panels retain their current record; selecting an objective never rearranges a locked composition.
+
+Open Max and try **What's blocking this objective?**, **What should we do next?**, **Show me the evidence**, **Open the related prospect**, **Prepare the next action**, and **What changed since I last worked on this?** Responses are deterministic and derived from the selected fictional objective. Preparation creates a reviewable, revision-bound proposal; it does not execute anything. Approve or reject that exact proposal in Details. Approval, execution, and verification remain separate states, and stale or cross-tenant decisions are rejected.
+
+The most recently opened objective, checkpoint, pending decision, and decision history persist per tenant under `pulseforge.fixture.objectives.v1.<tenant>`. Return with field navigation or the **Resume** objective marker. Tenant switching clears active selection and panels while keeping each tenant's saved objective continuity isolated. This is a fixture workflow, not a production persistence model or agent integration.
+
+V0.8 acceptance path: open the qualification objective → inspect its evidence and missing decision-maker fact → ask Max to prepare the next action → verify the pending proposal says execution not started → approve or reject → reload → reopen the marked objective and verify its checkpoint. Repeat with Layout Lock enabled and one panel pinned; geometry and the pinned record must not change.
+
 ## V0.6 — Living Business Field
 
 The solar-system visuals (sun, planets, moons, rings, orbital tracks) are gone. The field is now a quiet spatial environment:
@@ -93,14 +103,14 @@ Tenant switching always **resets** selection, trail, panels, focus, history, con
 
 Layout changes from both actors use the same bounded undo/redo stack (40 steps), including move, resize, dock, minimize, focus, close, field modes, presets, and saved layout edits. **Undo/Redo** buttons or Ctrl/Cmd+Z / Shift+Z operate on layout, leaving current selection, investigation trail, and conversation intact. Max rearrangement is one atomic command and one undo step. A new layout change clears redo; tenant switching clears both stacks. A separate event list retains 60 events (latest 12 displayed). Messages are capped at 40.
 
-Browser refresh starts a fresh active session with the default composition; named templates remain available for that tenant. There is no cross-device synchronization, real-time collaboration, durable conversation restoration, or business mutation.
+Browser refresh restores the tenant's composition, Layout Lock, and bounded objective workflow checkpoint. Active selection, navigation stacks, and conversation still start fresh. There is no cross-device synchronization, real-time collaboration, durable conversation restoration, or business mutation.
 
 ## Tests
 
 Pure store and existing spatial contracts:
 
 ```sh
-node --test prototypes/living-workspace/store.test.mjs prototypes/living-workspace/layout.test.mjs test/livingCommandDeck.test.js
+node --test prototypes/living-workspace/*.test.mjs
 ```
 
 Browser tests use the repository's Puppeteer version and Chromium. With dependencies already installed:

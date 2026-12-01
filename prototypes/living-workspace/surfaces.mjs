@@ -89,9 +89,33 @@ export function evidenceList(items) {
     const body = el('div');
     const prov = el('p', '', 'provenance');
     prov.append(el('span', e.source), el('span', e.observed), chip(`${e.confidence} confidence`, `confidence-${e.confidence}`));
+    if (e.verification) prov.append(chip(e.verification, `verification-${e.verification}`));
     body.append(el('p', e.text), prov);
     row.append(body); return row;
   });
+}
+export function progress(value, label = 'Objective progress') {
+  const wrap = el('div', '', 'objective-progress-detail');
+  const top = el('div'); top.append(el('strong', `${value}%`), el('span', label));
+  const meter = el('div', '', 'progress-meter', { role: 'progressbar', 'aria-valuemin': '0', 'aria-valuemax': '100', 'aria-valuenow': String(value), 'aria-label': label });
+  const fill = el('i'); fill.style.width = `${value}%`; meter.append(fill); wrap.append(top, meter); return wrap;
+}
+export function checkList(items) {
+  return items.map(item => { const row = el('p', '', 'criterion'); row.append(el('span', '○', 'mark', { 'aria-hidden': 'true' }), el('span', item)); return row; });
+}
+export function milestoneList(items) {
+  return items.map(item => { const row = el('div', '', `milestone milestone-${item.status}`); row.append(chip(item.status, item.status), el('span', item.title)); return row; });
+}
+export function proposalCard(proposal, decide) {
+  const card = el('article', '', `objective-proposal proposal-${proposal.status}`);
+  card.append(el('p', 'Reviewable action proposal', 'eyebrow'), el('h4', proposal.title), el('p', proposal.rationale),
+    factGrid([['State', proposal.status], ['Execution', proposal.executionStatus], ['Verification', proposal.verificationStatus], ['Authorization', proposal.authorization]]));
+  if (proposal.status === 'pending') {
+    const actions = el('div', '', 'proposal-actions');
+    actions.append(action('Approve proposal', `Approve ${proposal.title}`, () => decide('approved'), 'primary'),
+      action('Reject', `Reject ${proposal.title}`, () => decide('rejected'), 'quiet')); card.append(actions);
+  } else card.append(chip(`${proposal.status} · execution not started`, proposal.status));
+  return card;
 }
 export function findingList(items) {
   return items.map(f => { const p = el('p', '', 'finding'); p.append(el('span', f.text), chip(f.confidence, `confidence-${f.confidence}`)); return p; });

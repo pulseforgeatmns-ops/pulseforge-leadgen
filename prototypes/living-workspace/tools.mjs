@@ -21,6 +21,21 @@ const label = (api, domain) => api.fixture.overview.domains.find(d => d.id === d
 
 registerTool('domain', (body, record, api) => {
   const investigate = ui.action('Investigate →', `Investigate ${record.name}`, () => api.investigate(record), 'primary');
+  if (record.kind === 'objective') {
+    const workflow = api.workflowFor(record.id), related = record.related.map(api.recordFor).filter(Boolean);
+    body.append(ui.header({ eyebrow: `Objective · ${record.owner}`, title: record.title,
+      chips: [ui.statusChip(record.status), ui.chip(workflow.proposal?.status || 'no pending decision', 'muted')], lede: record.description }));
+    body.append(ui.progress(record.progress, 'Measured fixture progress'));
+    body.append(investigate);
+    body.append(ui.section('Success criteria', ui.checkList(record.criteria), { count: record.criteria.length }));
+    body.append(ui.section('Milestones', ui.milestoneList(record.milestones), { count: record.milestones.length }));
+    body.append(ui.section('What is blocking progress', ui.questionList(record.blockers), { count: record.blockers.length, empty: 'No active blocker.' }));
+    body.append(ui.section('What needs to happen next', [ui.el('p', record.nextAction.title, 'next-objective-action'), ui.el('p', record.nextAction.authorization, 'provenance-note')]));
+    if (workflow.proposal) body.append(ui.section('Decision', ui.proposalCard(workflow.proposal, decision => api.decideObjective(record, workflow.proposal, decision))));
+    body.append(ui.section('Related records', related.map(rec => ui.recordButton(rec, { relation: rec.domain, onSelect: () => api.select(rec) })), { count: related.length }));
+    body.append(ui.section('Latest verified checkpoint', ui.el('p', workflow.checkpoint, 'checkpoint')));
+    return;
+  }
   if (record.kind === 'object') {
     body.append(ui.header({ eyebrow: `${record.type} · ${label(api, record.domain)}`, title: record.name,
       chips: [ui.chip(record.stage, 'stage'), ui.statusChip(record.status)], lede: record.summary }));
@@ -45,7 +60,18 @@ registerTool('domain', (body, record, api) => {
 });
 
 registerTool('investigation', (body, record, api) => {
-  if (record.kind === 'object') {
+  if (record.kind === 'objective') {
+    const workflow = api.workflowFor(record.id), related = record.related.map(api.recordFor).filter(Boolean);
+    body.append(ui.header({ eyebrow: 'Objective investigation', title: record.title, chips: [ui.statusChip(record.status)], lede: 'Basis for progress, blockers, and the next decision.' }));
+    body.append(ui.section('Supporting evidence', ui.evidenceList(record.evidence), { count: record.evidence.length }));
+    const missing = record.evidence.filter(e => e.verification !== 'verified');
+    body.append(ui.section('Conflicting or missing evidence', ui.evidenceList(missing), { count: missing.length, empty: 'No missing evidence recorded.' }));
+    body.append(ui.section('Outstanding questions', ui.questionList(record.questions), { count: record.questions.length }));
+    body.append(ui.section('Dependencies', ui.checkList(record.dependencies), { count: record.dependencies.length }));
+    body.append(ui.section('Relevant relationships', related.map(rec => ui.recordButton(rec, { relation: rec.domain, onSelect: () => api.select(rec) })), { count: related.length }));
+    body.append(ui.section('Recent activity', ui.timeline([...record.activity, ...workflow.activity].reverse()), { count: record.activity.length + workflow.activity.length }));
+    body.append(ui.el('p', 'Verified, missing, and assumed evidence are labelled separately. All records are fictional fixtures.', 'provenance-note'));
+  } else if (record.kind === 'object') {
     body.append(ui.header({ eyebrow: `Investigation · ${record.type}`, title: record.name, chips: [ui.chip(record.stage, 'stage'), ui.statusChip(record.status)], lede: record.summary }));
     body.append(ui.section('Evidence', ui.evidenceList(record.evidence), { count: record.evidence.length }));
     body.append(ui.section('Research findings', ui.findingList(record.findings), { count: record.findings.length, empty: 'No findings yet.' }));
@@ -60,6 +86,6 @@ registerTool('investigation', (body, record, api) => {
     const activity = objects.flatMap(o => o.activity.map(a => ({ ...a, text: `${o.name} — ${a.text}` }))).sort((a, b) => b.at.localeCompare(a.at)).slice(0, 6);
     body.append(ui.section('Recent activity', ui.timeline(activity), { count: activity.length }));
   }
-  body.append(ui.el('p', 'Fictional fixture data. Nothing here contacts anyone or runs anything.', 'provenance-note'));
+  if (record.kind !== 'objective') body.append(ui.el('p', 'Fictional fixture data. Nothing here contacts anyone or runs anything.', 'provenance-note'));
   body.append(ui.action('Select this record', `Select ${record.name}`, () => api.select(record), 'quiet'));
 });

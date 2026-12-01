@@ -98,13 +98,31 @@ const domainLinks = [['acquisition', 'campaigns', 'Prospects become campaign aud
 // fixtures, not a proposed persistence schema.
 const objectives = {
   harbor: [
-    ['Qualify the next local opportunity', 62, 'Acquisition', 'Decision-maker still unknown', ['harbor-acquisition-1', 'harbor-acquisition-2']],
-    ['Prepare the autumn reactivation brief', 38, 'Campaigns', 'Audience and copy are not approved', ['harbor-campaigns-1', 'harbor-acquisition-1']],
-    ['Complete the quarterly client review', 76, 'Clients', 'Review date has not been agreed', ['harbor-clients-1', 'harbor-content-1']],
+    { title: 'Qualify the next local opportunity', description: 'Identify one fictional local prospect that meets the agreed qualification threshold and document the basis for the decision.', owner: 'Acquisition owner · fixture', status: 'attention', progress: 62,
+      domains: ['acquisition'], related: ['harbor-acquisition-1', 'harbor-acquisition-2'],
+      criteria: ['Business fit is supported by two verified signals', 'Decision-maker or decision path is identified', 'Qualification rationale is reviewed by the operator'],
+      milestones: [['Working set identified', 'complete'], ['Evidence reviewed', 'complete'], ['Decision path confirmed', 'blocked'], ['Qualification decision recorded', 'pending']],
+      blockers: ['Decision-maker for Northgate Bakery is still unknown'], dependencies: ['Northgate second-location evidence', 'Operator qualification review'],
+      evidence: [['Website footer lists a second address.', 'Website (fixture)', '2026-11-18', 'high', 'verified'], ['Opening hours extended to 9pm.', 'Listing (fixture)', '2026-11-12', 'high', 'verified'], ['Decision-maker identity has not been found.', 'Fixture assumption', '2026-11-22', 'low', 'missing']],
+      questions: ['Who makes marketing decisions at Northgate Bakery?', 'Is the second storefront now operating?'],
+      nextAction: { id: 'confirm-decision-path', title: 'Prepare a decision-path research brief', rationale: 'The missing decision path is the only unfulfilled qualification requirement.', authorization: 'Operator approval required before any simulated follow-up preparation.' },
+      activity: [['2026-11-22', 'Max · simulated', 'Marked decision path as the active blocker'], ['2026-11-21', 'Operator', 'Reviewed two qualification signals'], ['2026-11-19', 'Scout · fixture', 'Added Northgate Bakery to the working set']], checkpoint: 'Two signals verified; decision path remains unverified.' },
+    { title: 'Prepare the autumn reactivation brief', description: 'Assemble a reviewable fictional campaign brief without scheduling or sending anything.', owner: 'Campaigns owner · fixture', status: 'attention', progress: 38,
+      domains: ['campaigns', 'acquisition'], related: ['harbor-campaigns-1', 'harbor-acquisition-1'], criteria: ['Audience rationale documented', 'Draft sequence reviewed', 'Operator approval recorded'],
+      milestones: [['Campaign intent captured', 'complete'], ['Audience defined', 'blocked'], ['Copy reviewed', 'pending']], blockers: ['Audience and copy are not approved'], dependencies: ['Qualified audience decision'],
+      evidence: [['Campaign idea captured in the fixture.', 'Workspace fixture', '2026-11-20', 'high', 'verified'], ['Audience size is an estimate only.', 'Fixture assumption', '2026-11-20', 'low', 'unverified']], questions: ['Which prospects meet the reactivation criteria?'],
+      nextAction: { id: 'draft-audience-rationale', title: 'Prepare an audience rationale', rationale: 'The brief cannot advance until the fictional audience basis is reviewable.', authorization: 'Operator approval required; no campaign execution is available.' },
+      activity: [['2026-11-20', 'Operator', 'Captured campaign intent']], checkpoint: 'Intent recorded; audience and copy remain unverified.' },
+    { title: 'Complete the quarterly client review', description: 'Prepare the fictional Bayline review around current evidence and unresolved questions.', owner: 'Clients owner · fixture', status: 'steady', progress: 76,
+      domains: ['clients', 'content'], related: ['harbor-clients-1', 'harbor-content-1'], criteria: ['Review evidence assembled', 'Review date agreed', 'Open questions assigned'],
+      milestones: [['Evidence assembled', 'complete'], ['Review outline drafted', 'complete'], ['Review date agreed', 'blocked']], blockers: ['Review date has not been agreed'], dependencies: ['Bayline review availability'],
+      evidence: [['Three managed sites are recorded.', 'Client fixture', '2026-11-15', 'medium', 'verified'], ['Review date is absent.', 'Workspace fixture', '2026-11-22', 'high', 'missing']], questions: ['Has the review date been agreed?'],
+      nextAction: { id: 'prepare-review-agenda', title: 'Prepare a review agenda proposal', rationale: 'The agenda can be reviewed while the date remains unresolved.', authorization: 'Operator approval required; nothing will be sent.' },
+      activity: [['2026-11-22', 'Operator', 'Confirmed the review date is still missing']], checkpoint: 'Review evidence assembled; scheduling remains pending.' },
   ],
   cedar: [
-    ['Confirm the open-studio invitation plan', 44, 'Campaigns', 'Event dates are still fictional placeholders', ['cedar-campaigns-1', 'cedar-content-2']],
-    ['Advance one researched local prospect', 55, 'Acquisition', 'Research notes need operator review', ['cedar-acquisition-1', 'cedar-acquisition-2']],
+    { title: 'Confirm the open-studio invitation plan', description: 'Prepare a fictional invitation plan for review.', owner: 'Campaigns owner · fixture', status: 'attention', progress: 44, domains: ['campaigns'], related: ['cedar-campaigns-1', 'cedar-content-2'], criteria: ['Dates confirmed', 'Audience rationale reviewed'], milestones: [['Intent captured', 'complete'], ['Dates confirmed', 'blocked']], blockers: ['Event dates are placeholders'], dependencies: ['Operator date decision'], evidence: [['Dates are not confirmed.', 'Fixture note', '2026-11-20', 'high', 'missing']], questions: ['Which weekend is approved?'], nextAction: { id: 'prepare-date-options', title: 'Prepare fictional date options', rationale: 'A date decision is required first.', authorization: 'Operator approval required.' }, activity: [['2026-11-20', 'Operator', 'Captured the idea']], checkpoint: 'Intent captured; dates missing.' },
+    { title: 'Advance one researched local prospect', description: 'Review the fictional Cedar prospect set and record a qualification direction.', owner: 'Acquisition owner · fixture', status: 'steady', progress: 55, domains: ['acquisition'], related: ['cedar-acquisition-1', 'cedar-acquisition-2'], criteria: ['Evidence reviewed', 'Qualification direction recorded'], milestones: [['Working set identified', 'complete'], ['Evidence reviewed', 'pending']], blockers: ['Research notes need review'], dependencies: ['Operator review'], evidence: [['Portfolio page found.', 'Website (fixture)', '2026-11-15', 'medium', 'verified']], questions: ['Which prospect best fits the fixture criteria?'], nextAction: { id: 'prepare-comparison', title: 'Prepare a prospect comparison', rationale: 'The operator needs a bounded comparison.', authorization: 'Operator approval required.' }, activity: [['2026-11-18', 'Scout · fixture', 'Added two fictional prospects']], checkpoint: 'Working set ready; comparison pending.' },
   ],
 };
 
@@ -136,10 +154,14 @@ export const fixtures = Object.fromEntries(['harbor', 'cedar'].map((id, index) =
     id: `${id}-${domain}-${n + 1}`, kind: 'object', domain, parent: `${id}-${domain}`,
     type: objectType[domain], name, stage, summary, facts, evidence,
   })));
+  const objectiveRecords = objectives[id].map((objective, n) => ({ ...objective, id: `${id}-objective-${n + 1}`, kind: 'objective', tenant: id,
+    name: objective.title, summary: objective.description, stage: objective.status, facts: [['Owner', objective.owner], ['Progress', `${objective.progress}%`]],
+    evidence: objective.evidence.map(([text, source, observed, confidence, verification], evidenceIndex) => ({ id: `${id}-objective-${n + 1}-evidence-${evidenceIndex + 1}`, text, source, observed, confidence, verification })),
+    milestones: objective.milestones.map(([title, status]) => ({ title, status })), activity: objective.activity.map(([at, actor, text]) => ({ at, actor, text })) }));
   return [id, {
     id, name: index ? 'Cedar Studio' : 'Harbor Works',
-    objectives: objectives[id].map(([title, progress, owner, blocker, related], n) => ({ id: `${id}-objective-${n + 1}`, title, progress, owner: `${owner} owner · fixture`, blocker, related })),
-    records: [...domainRecords, ...objectRecords],
+    objectives: objectiveRecords,
+    records: [...domainRecords, ...objectRecords, ...objectiveRecords],
     overview: {
       maxAnchor: { headline: 'Business context', subline: 'Four connected domains' },
       links: domainLinks.map(([from, to, label]) => ({ from, to, label })),

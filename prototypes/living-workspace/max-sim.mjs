@@ -23,7 +23,7 @@ export function describeContext(state, fixture) {
   const domain = fixture.overview.domains.find(d => d.id === state.fieldFocus) || null;
   const selected = record(state.selected) || null;
   const panels = state.panels.map(p => ({ id: p.id, toolId: p.toolId, title: toolTitle(p.toolId), dock: p.dock, minimized: p.minimized, maximized: p.maximized, pinned: p.follow === false, record: record(p.recordId) }));
-  const path = [fixture.name, domain?.label, selected?.kind === 'object' ? selected.name : null].filter(Boolean);
+  const path = [fixture.name, domain?.label, ['object', 'objective'].includes(selected?.kind) ? selected.name : null].filter(Boolean);
   const visible = panels.filter(p => !p.minimized);
   const panelText = visible.length ? visible.map(p => `${p.title} (${p.dock}) — ${p.record.name}`).join('; ') : 'no panels open';
   const field = state.fieldMode === 'docked' ? `docked ${state.fieldDock} at ${Math.round(state.fieldRatio * 100)}%` : state.fieldMode;
@@ -57,6 +57,8 @@ function label(step, fixture) {
     case 'checkpoint_layout': return 'checkpoint_layout → remembered your current layout';
     case 'restore_checkpoint': return 'restore_checkpoint → applied the remembered layout';
     case 'arrange_layout': return `arrange_layout → ${step.preset}`;
+    case 'prepare_objective_action': return `prepare_objective_action → ${rec(step.recordId)}`;
+    case 'decide_objective_proposal': return `${step.decision}_objective_proposal → ${rec(step.recordId)}`;
     default: return `${step.type}${step.panelId ? ` → ${panel(step.panelId)}` : ''}${step.name ? ` → ${step.name}` : ''}`;
   }
 }
@@ -88,13 +90,51 @@ export function planMaxTurn(utterance, state, fixture, env = {}) {
 
   if (!text) return say('empty', 'Ask me to show a business, open the investigation, or rearrange the workspace.');
 
+  if (sel?.kind === 'objective') {
+    const workflow = state.objectiveWorkflows[sel.id];
+    if (/what('s| is) blocking|blockers?/.test(text)) {
+      const blockers = sel.blockers.length ? sel.blockers.map(b => typeof b === 'string' ? `${b} (fixture blocker; unverified unless supported below)` : `${b.title} (${b.status}; ${b.verification})`).join('; ') : 'No blockers are recorded';
+      return say('objective-blockers', `${sel.title}: ${blockers}. I’m reporting the fixture record only; unverified items are not treated as facts.`);
+    }
+    if (/what should we do next|next action|what needs to happen next/.test(text) && !/prepare/.test(text)) {
+      return say('objective-next', `Next: ${sel.nextAction.title}. ${sel.nextAction.rationale} Authorization: ${sel.nextAction.authorization}. ${workflow?.proposal?.status === 'pending' ? 'A proposal is already waiting for a decision; it has not executed.' : 'No action has been prepared or executed.'}`);
+    }
+    if (/what changed since|where were we|resume/.test(text)) {
+      const recent = workflow?.activity?.at(-1)?.text || sel.activity.at(-1)?.text;
+      return say('objective-continuity', `${workflow?.checkpoint || sel.checkpoint} Latest recorded change: ${recent}. ${workflow?.proposal?.status === 'pending' ? 'A proposal is pending explicit approval.' : 'There is no pending decision.'}`);
+    }
+    if (/prepare.*(next )?action|prepare the next action/.test(text)) {
+      if (workflow?.proposal?.status === 'pending') return say('objective-prepare', `The current proposal is already ready for review: ${workflow.proposal.title}. It has not executed.`);
+      const steps = [{ type: 'prepare_objective_action', recordId: sel.id, objectiveId: sel.id }];
+      return plan('objective-prepare', steps, after => {
+        const proposal = after.objectiveWorkflows[sel.id]?.proposal;
+        return proposal?.status === 'pending'
+          ? `Prepared “${proposal.title}” for review using ${proposal.evidenceIds.length} cited fixture evidence item(s). Nothing was sent or executed. Approve or reject this specific revision in Objective Details.`
+          : 'I could not confirm a reviewable proposal, so nothing was executed.';
+      });
+    }
+    if (/open.*related prospect/.test(text)) {
+      const prospect = sel.related.map(id => fixture.records.find(r => r.id === id)).find(r => r?.kind === 'object' && r.type === 'Prospect');
+      if (!prospect) return say('objective-related', 'This objective has no related prospect in the fixture record.');
+      return plan('objective-related', [{ type: 'focus_domain', domainId: prospect.domain }, { type: 'select_entity', recordId: prospect.id }], after => after.selected === prospect.id
+        ? `Opened ${prospect.name}. Your objective remains in navigation history, and pinned panels keep their records.`
+        : `I could not select ${prospect.name}.`);
+    }
+    if (/show.*evidence|evidence/.test(text) && !/beside|below|above|close|hide/.test(text)) {
+      const wasOpen = panelFor(state, 'investigation', sel.id);
+      return plan('objective-evidence', explicitLayout([...panelSteps(state, 'investigation', sel.id, 'right')]), after => panelFor(after, 'investigation', sel.id)
+        ? `${wasOpen ? 'Focused' : 'Opened'} the objective Investigation. It separates verified evidence, assumptions, and missing evidence.`
+        : 'I could not confirm an Investigation panel; the objective remains selected.');
+    }
+  }
+
   if (/\b(what|where)\b.*\b(looking at|am i|see|context|selected|in view)\b|^(status|context)$/.test(text)) {
     return say('context', `You’re in ${ctx.path.join(' › ')}. ${sel ? `Selected: ${sel.name}${sel.kind === 'object' ? ` (${sel.type}, ${sel.stage})` : ''}.` : 'Nothing is selected.'} Open: ${ctx.visible.length ? ctx.visible.map(p => `${p.title} ${DOCK_WORD[p.dock]} showing ${p.record.name}`).join('; ') : 'no panels'}. The spatial field is ${ctx.field}.`);
   }
 
   if (/\b(outstanding|open questions?|unanswered|still (open|unknown|missing))\b/.test(text)) {
     if (!sel) return say('questions', 'Select a business first and I’ll list its open questions.');
-    const own = sel.kind === 'object' ? sel.questions.map(q => q) : fixture.records.filter(r => r.kind === 'object' && r.domain === sel.domain).flatMap(o => o.questions.map(q => `${o.name}: ${q}`));
+    const own = ['object', 'objective'].includes(sel.kind) ? sel.questions.map(q => typeof q === 'string' ? q : q.text) : fixture.records.filter(r => r.kind === 'object' && r.domain === sel.domain).flatMap(o => o.questions.map(q => `${o.name}: ${q}`));
     return say('questions', own.length ? `Open questions on ${sel.name}: ${own.map((q, i) => `(${i + 1}) ${q}`).join(' ')} These come from fixture research notes; nothing has been asked of anyone.` : `There are no open questions recorded for ${sel.name}.`);
   }
   if (/\b(restore|revert|bring back|go back to|return to)\b.*\b(previous|last|earlier|prior|old|original)\b.*\blayout\b|\bundo your (layout|change)/.test(text)) {
@@ -223,6 +263,7 @@ export function planMaxTurn(utterance, state, fixture, env = {}) {
 export function suggestions(state, fixture) {
   const ctx = describeContext(state, fixture);
   const first = fixture.records.find(r => r.kind === 'object' && r.domain === 'acquisition');
+  if (ctx.selected?.kind === 'objective') return ["What's blocking this objective?", 'What should we do next?', state.objectiveWorkflows[ctx.selected.id]?.proposal?.status === 'pending' ? 'Show me the evidence' : 'Prepare the next action'];
   if (ctx.selected?.kind === 'object') {
     const out = [];
     if (!panelFor(state, 'investigation', ctx.selected.id)) out.push('Open the investigation');

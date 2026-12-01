@@ -5,12 +5,13 @@
 // status, relevance and selection. Nothing moves while idle: transitions run only
 // when the business context changes. Every interaction is a dispatcher command.
 const clamp = (n, min, max) => Math.max(min, Math.min(max, n));
+const workflowLabel = workflow => workflow?.proposal?.status === 'pending' ? 'Resume · decision pending' : workflow?.proposal ? `Resume · ${workflow.proposal.status}` : 'Resume objective';
 const svgNS = 'http://www.w3.org/2000/svg';
 // Overview anchors (fractions of the field), asymmetric so the composition reads as designed.
 const ANCHORS = { acquisition: [0.25, 0.68], content: [0.34, 0.25], campaigns: [0.68, 0.26], clients: [0.76, 0.7] };
 const COMPACT = { acquisition: [0.27, 0.74], content: [0.27, 0.26], campaigns: [0.73, 0.26], clients: [0.73, 0.74] };
 const GLYPHS = { content: '¶', acquisition: '◎', clients: '◇', campaigns: '↗' };
-export function createSpatialField({ host, orbit, connections, list, dispatch, scope, onFocusDomain, onSelectObject, onOverview }) {
+export function createSpatialField({ host, orbit, connections, list, dispatch, scope, onFocusDomain, onSelectObject, onSelectObjective, onOverview }) {
   let current = null, tenant = '', view = { x: 0, y: 0, zoom: 1 }, start = null, wheelTimer = null, listSignature = '';
   host.tabIndex = 0;
   host.setAttribute('aria-label', 'Business field. Drag the background or use arrow keys to pan; use the mouse wheel or the zoom buttons to zoom; Escape returns to the overview.');
@@ -102,13 +103,14 @@ export function createSpatialField({ host, orbit, connections, list, dispatch, s
         open.append(make('span', 'objective-kicker', `${objective.progress}% complete`), make('strong', '', objective.title));
         const meter = make('span', 'objective-progress'); meter.setAttribute('role', 'progressbar'); meter.setAttribute('aria-valuenow', String(objective.progress)); meter.setAttribute('aria-label', `${objective.title}: ${objective.progress}% complete`);
         const fill = make('i'); fill.style.width = `${objective.progress}%`; meter.append(fill);
-        const blocker = make('p', 'objective-blocker', `Blocked by · ${objective.blocker}`);
+        const blocker = make('p', 'objective-blocker', `Blocked by · ${objective.blockers[0] || 'No active blocker'}`);
+        if (state.lastObjectiveId === objective.id) { card.dataset.resume = 'true'; open.prepend(make('span', 'objective-resume', workflowLabel(state.objectiveWorkflows?.[objective.id]))); }
         const related = make('div', 'objective-related'); related.append(make('span', '', 'Related'));
         for (const id of objective.related) {
           const record = fixture.records.find(r => r.id === id); if (!record) continue;
           const b = make('button', '', record.name); b.type = 'button'; b.addEventListener('click', () => onSelectObject(record)); related.append(b);
         }
-        open.addEventListener('click', () => onFocusDomain(fixture.records.find(r => r.id === objective.related[0])?.domain || 'acquisition'));
+        open.addEventListener('click', () => onSelectObjective(objective));
         card.append(open, meter, make('span', 'objective-owner', objective.owner), blocker, related); orbit.append(card);
       }
     }
@@ -296,9 +298,8 @@ export function createSpatialField({ host, orbit, connections, list, dispatch, s
     };
     if (state.lens === 'objectives') {
       for (const objective of fixture.objectives) {
-        const first = fixture.records.find(r => r.id === objective.related[0]);
-        row(`${objective.title} · ${objective.progress}% complete · Blocked by: ${objective.blocker} · Related: ${objective.related.map(id => fixture.records.find(r => r.id === id)?.name).filter(Boolean).join(', ')}`,
-          () => onFocusDomain(first?.domain || 'acquisition'), { objectiveId: objective.id });
+        row(`${objective.title} · ${objective.progress}% complete · Blocked by: ${objective.blockers[0] || 'none'} · Related: ${objective.related.map(id => fixture.records.find(r => r.id === id)?.name).filter(Boolean).join(', ')}`,
+          () => onSelectObjective(objective), { objectiveId: objective.id });
       }
     } else if (state.lens === 'entities') {
       const matches = workingObjects(fixture, state), visible = matches.slice(0, state.nodeBudget);
