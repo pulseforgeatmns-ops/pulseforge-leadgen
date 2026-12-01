@@ -57,6 +57,9 @@ function createMaxObjectiveDriver(deps = {}) {
   const tasks = deps.tasks || createDurableExecutionOwnership(pool, { verificationReaderPool, ...(deps.storeOptions || {}) });
   const executors = deps.executors || {};
   const onAlert = typeof deps.onAlert === 'function' ? deps.onAlert : () => {};
+  // MAX-P0-006: an optional per-objective advance hook ({ run, nextAt }). It runs only for an un-halted objective, once per tick, and its
+  // failure never breaks the tick. It owns its own due time; the driver only offers that time to nextWakeAt (no polling is introduced).
+  const advancer = deps.advance && typeof deps.advance.run === 'function' ? deps.advance : null;
   const rand = deps.random || Math.random;
   const sleep = deps.sleep || sleepDefault;
   const ownerToken = `max-driver:${String(deps.instanceId || process.pid)}`;
@@ -270,6 +273,22 @@ function createMaxObjectiveDriver(deps = {}) {
     }
   }
 
+  async function runAdvance(root, summary) {
+    try {
+      const res = await advancer.run({ tenantId: root.tenantId, rootTaskId: root.id, halted: false,
+        escalate: async (reason, detail) => {
+          for (const taskId of await children(root, ['awaiting_verification'])) {
+            await tasks.escalateObjectiveTask({ tenantId: root.tenantId, taskId, reason, detail: detail || {} });
+            summary.escalated.push({ taskId, reason });
+          }
+        } });
+      if (res && (res.ran || res.terminal)) await decide(root, root.id, 'research_advanced', { ran: res.ran === true, terminal: res.terminal === true, reason: String(res.reason || '').slice(0, 60) });
+    } catch (err) {
+      if (HALT_CODES.has(err && err.code) || (err && err.code) === 'durable_task_fenced') throw err;
+      try { onAlert({ type: 'objective_advance_failed', tenantId: root.tenantId, rootTaskId: root.id, code: String((err && err.code) || 'error').slice(0, 60) }); } catch { /* sink must not break the driver */ }
+    }
+  }
+
   async function serveObjective(root, budget, summary, deadline) {
     const progressed = await tasks.progressObjective({ tenantId: root.tenantId, rootTaskId: root.id });
     if (progressed.terminal) { summary.terminal.push({ rootTaskId: root.id, state: progressed.rootState }); return; }
@@ -308,6 +327,7 @@ function createMaxObjectiveDriver(deps = {}) {
         results.forEach((r, k) => { const id = claimedNow[i + k].task.id; if (r.reported) summary.reported.push(id); else if (r.failed) summary.failed.push(id); else summary.abandoned.push({ taskId: id, why: r.abandoned }); });
       }
     } finally { if (waitHb) clearInterval(waitHb); }
+    if (advancer && !halted) await runAdvance(root, summary);
     await verifyAwaiting(root, summary, deadline);
     await tasks.progressObjective({ tenantId: root.tenantId, rootTaskId: root.id }).catch((err) => { if (HALT_CODES.has(err && err.code)) throw err; });
   }
@@ -358,7 +378,7 @@ function createMaxObjectiveDriver(deps = {}) {
    * blocked or has no registered executor never wakes the driver. No model involved.
    */
   async function nextWakeAt() {
-    const r = await pool.query(`SELECT t.id::text AS id, t.state, t.specialist, t.execution_scope->>'stepId' AS step, t.execution_scope->>'role' AS role,
+    const r = await pool.query(`SELECT t.id::text AS id, t.parent_task_id::text AS root_id, t.state, t.specialist, t.execution_scope->>'stepId' AS step, t.execution_scope->>'role' AS role,
          t.lease_expires_at, t.deadline_at,
          coalesce((SELECT h.event = 'objective_halted' FROM max_durable_execution_task_events h WHERE h.tenant_id=t.tenant_id AND h.task_id=t.parent_task_id AND h.event IN ('objective_halted','objective_resumed') ORDER BY h.id DESC LIMIT 1), false) AS halted,
          NOT EXISTS (SELECT 1 FROM max_durable_execution_task_dependencies d JOIN max_durable_execution_tasks dep ON dep.tenant_id=d.tenant_id AND dep.id=d.depends_on_task_id
@@ -378,6 +398,10 @@ function createMaxObjectiveDriver(deps = {}) {
       const task = { specialist: t.specialist, executionScope: { role: t.role, stepId: t.step } };
       if (t.state === 'queued' && t.ready && executorFor(task)) offer(dbNow);
       if (t.state === 'awaiting_verification' && t.ready) offer(Math.max(dbNow, t.next_check ? new Date(t.next_check).getTime() : 0, readerBlockedUntil));
+    }
+    if (advancer && typeof advancer.nextAt === 'function') {
+      const live = [...new Set(r.rows.filter((t) => !t.halted && t.root_id).map((t) => t.root_id))];
+      if (live.length) { const at = await advancer.nextAt(live).catch(() => null); if (at !== null && at !== undefined) offer(Number(at)); }
     }
     return best === null ? null : new Date(best).toISOString();
   }

@@ -22,7 +22,7 @@ test('DBS-1 verifier modules perform no write, lock, DDL, network, model, provid
 
 test('DBS-2 the extra reads are a closed set of tenant-bound SELECTs', () => {
   const { READS } = require('../services/maxReliability/outcomeVerifiers/reads');
-  assert.deepEqual(Object.keys(READS).sort(), ['inbound_observation', 'objective_state', 'provider_claim', 'root_window', 'scout_prospects']);
+  assert.deepEqual(Object.keys(READS).sort(), ['client_service_area', 'inbound_observation', 'objective_state', 'provider_claim', 'research_candidates', 'root_window', 'scout_prospects']);
   assert.ok(Object.isFrozen(READS));
   for (const [name, def] of Object.entries(READS)) {
     assert.ok(/^\s*(WITH[\s\S]*?)?SELECT\b/i.test(def.sql), name);

@@ -87,13 +87,15 @@ function assertEnvironment(manifest, env = process.env) {
     || ![undefined, ''].includes(env.ANCHOR_EMAIL_RECOVERY_MANIFEST_ID)
     || ![undefined, ''].includes(env.ANCHOR_EMAIL_SCOPED_RESUME_ID)) fail('research_only_closed_environment_required');
   if (env.SCOUT_ANCHOR_DISCOVERY_MEMORY_ENABLED !== 'true') fail('research_only_discovery_memory_required');
-  if (manifest && env.RAILWAY_GIT_COMMIT_SHA !== manifest.expectedRevision) {
+  // MAX-P0-006: the deployed revision is resolved platform-neutrally (Render or Railway) and fails closed on a missing, invalid or
+  // conflicting identifier; a short SHA or a prefix is never accepted.
+  if (manifest && !revisionStatus(manifest, env).matches) {
     // SPEC-SCOUT-P0-005: fail closed exactly as before, but name the grant and
     // both revisions so the hold is actionable without log forensics.
     const status = revisionStatus(manifest, env);
     throw Object.assign(new Error('research_only_revision_mismatch'), { code: 'research_only_revision_mismatch',
       reason: 'research_only_revision_mismatch', retryAllowed: false,
-      diagnostic: { grantId: hash(manifest), pinnedRevision: status.pinned, deployedRevision: status.deployed } });
+      diagnostic: { grantId: hash(manifest), pinnedRevision: status.pinned, deployedRevision: status.deployed, identifierIssue: status.issue } });
   }
 }
 
@@ -101,8 +103,10 @@ function assertEnvironment(manifest, env = process.env) {
 // It never changes the pin: a mismatch can only be cleared by deploying the
 // pinned revision again or by an administrator approving a successor grant.
 function revisionStatus(manifest, env = process.env) {
-  const deployed = /^[a-f0-9]{40}$/.test(env.RAILWAY_GIT_COMMIT_SHA || '') ? env.RAILWAY_GIT_COMMIT_SHA : null;
-  return { pinned: manifest.expectedRevision, deployed, matches: deployed !== null && deployed === manifest.expectedRevision };
+  const resolved = require('./maxReliability/platformRevision').resolveDeployedRevision(env);
+  const deployed = resolved.ok ? resolved.revision : null;
+  return { pinned: manifest.expectedRevision, deployed, issue: resolved.ok ? null : resolved.reason,
+    matches: deployed !== null && deployed === manifest.expectedRevision };
 }
 
 async function assertSchema(db) {
@@ -261,7 +265,7 @@ async function previewResearchOnlyGrant(pool, input, actor, { env = process.env 
       programId: program.id, missionId: source.id, programHash: hash(program), sourceHash: hash(source),
       researchMissionId: research.id, researchMissionHash: research.mission_hash,
       fingerprint: require('./maxOutboundControlLoop').scoutSearchFingerprint(missions.researchProgram(program, research), missions.researchSource(research)),
-      expectedRevision: /^[a-f0-9]{40}$/.test(env.RAILWAY_GIT_COMMIT_SHA || '') ? env.RAILWAY_GIT_COMMIT_SHA : '0'.repeat(40),
+      expectedRevision: (r => (r.ok ? r.revision : '0'.repeat(40)))(require('./maxReliability/platformRevision').resolveDeployedRevision(env)),
       quarantineDecisionHash: quarantines[0].decision_hash, recoveryControlHash: hash(control[0] || null),
       operator: { id: String(user.id), role: 'admin', accountClientId: user.client_id == null ? null : Number(user.client_id),
         sessionHash: identity.sessionBindingHash(actor.sessionId) },
@@ -553,6 +557,29 @@ function awaitingRow({ state, reason, raw_candidate: stored }) {
 
 // The scheduler claims one cycle. Consumption commits before any provider
 // work and is never refunded; a crashed cycle is abandoned, not replayed.
+/**
+ * MAX-P0-006: the LOWEST applicable authorized Google limit. The grant ceiling and the platform maximum are joined by the operator's
+ * api_spend_policies row (paused, daily USD cap, remaining monthly USD cap), so a cycle is never funded past any one of them.
+ * Returns { dailyMicros, monthlyRemainingMicros } (null = no such limit). A policy that cannot be read fails closed.
+ */
+async function policyLimits(db) {
+  const present = (await db.query("SELECT to_regclass('public.api_spend_policies') IS NOT NULL AS p, to_regclass('public.api_usage_events') IS NOT NULL AS e")).rows[0];
+  if (!present.p) return { dailyMicros: null, monthlyRemainingMicros: null };
+  const row = (await db.query("SELECT paused, daily_usd_limit, monthly_usd_limit FROM api_spend_policies WHERE provider='google_places'")).rows[0];
+  if (!row) return { dailyMicros: null, monthlyRemainingMicros: null };
+  if (row.paused === true) return { dailyMicros: 0, monthlyRemainingMicros: 0 };
+  const dailyMicros = row.daily_usd_limit === null ? null : Math.floor(Number(row.daily_usd_limit) * 1e6);
+  let monthlyRemainingMicros = null;
+  if (row.monthly_usd_limit !== null) {
+    if (!present.e) return { dailyMicros: 0, monthlyRemainingMicros: 0 };
+    const used = Number((await db.query(`SELECT COALESCE(sum(ceil(COALESCE(estimated_usd,reserved_usd)*1000000)),0)::bigint AS micros FROM api_usage_events
+      WHERE provider='google_places' AND created_at >= date_trunc('month', clock_timestamp() AT TIME ZONE 'UTC') AT TIME ZONE 'UTC'`)).rows[0].micros);
+    monthlyRemainingMicros = Math.max(0, Math.floor(Number(row.monthly_usd_limit) * 1e6) - used);
+  }
+  return { dailyMicros, monthlyRemainingMicros };
+}
+const effectiveDailyCap = (grantMicros, limits) => Math.min(grantMicros, MAX_DAILY_USD_MICROS, limits.dailyMicros === null ? Infinity : limits.dailyMicros);
+
 async function claimResearchCycle(pool, { program, source, cycleId, env = process.env, leaseMs = CYCLE_LEASE_MS } = {}) {
   if (!text(cycleId, 200)) fail('research_only_cycle_id_required');
   // A shorter lease only fences a cycle sooner; it can never extend one.
@@ -583,8 +610,9 @@ async function claimResearchCycle(pool, { program, source, cycleId, env = proces
     // Do not consume a cycle that today's ceiling cannot fund a single search for.
     const spent = Number((await db.query(`SELECT COALESCE(sum(reserved_usd_micros),0)::bigint AS micros FROM scout_research_google_spend
       WHERE tenant_id='10' AND usage_day=(clock_timestamp() AT TIME ZONE 'UTC')::date`)).rows[0].micros);
-    if (spent + Math.ceil(PLACES_UPPER_BOUND.text_search * 1e6) > Math.min(grant.daily_google_usd_micros, MAX_DAILY_USD_MICROS))
-      fail('research_only_daily_budget_exhausted');
+    const limits = await policyLimits(db); const searchMicros = Math.ceil(PLACES_UPPER_BOUND.text_search * 1e6);
+    if (limits.monthlyRemainingMicros !== null && limits.monthlyRemainingMicros < searchMicros) fail('research_only_monthly_budget_exhausted');
+    if (spent + searchMicros > effectiveDailyCap(grant.daily_google_usd_micros, limits)) fail('research_only_daily_budget_exhausted');
     const token = randomUUID(), cycleNumber = cycles.length + 1;
     await db.query(`INSERT INTO scout_research_only_cycles(grant_id,cycle_number,tenant_id,cycle_id,execution_token,lease_expires_at)
       VALUES($1,$2,'10',$3,$4,clock_timestamp()+$5::interval)`, [grant.grant_id, cycleNumber, cycleId, token, `${lease} milliseconds`]);
@@ -592,10 +620,30 @@ async function claimResearchCycle(pool, { program, source, cycleId, env = proces
     return Object.freeze({ grantId: grant.grant_id, cycleNumber, cycleId, token, manifest, maxCycles: grant.max_cycles, releasedCycles,
       researchMissionId: bound.research.id, researchSource: bound.researchSource,
       researchProgram: missions.researchProgram(bound.program, bound.research),
-      dailyCapMicros: Math.min(grant.daily_google_usd_micros, MAX_DAILY_USD_MICROS),
+      dailyCapMicros: effectiveDailyCap(grant.daily_google_usd_micros, limits),
       leaseExpiresAt: +now + lease, expiresAt: Date.parse(manifest.expiresAt) });
   });
 }
+/**
+ * MAX-P0-006: read-only re-validation of the open grant's CURRENT tenant, program, research-mission, scope and operator bindings (the same
+ * checks every cycle claim makes), so a mission is only reused when those still hold. Never locks or writes.
+ */
+async function validateOpenGrantBindings(pool, { env = process.env } = {}) {
+  return transaction(pool, async db => {
+    await assertSchema(db);
+    const grant = (await db.query("SELECT * FROM scout_research_only_grants WHERE tenant_id='10' AND revoked_at IS NULL")).rows[0];
+    if (!grant) return { ok: false, reason: 'research_only_no_open_grant' };
+    try {
+      const manifest = storedManifest(grant);
+      assertEnvironment(manifest, env);
+      await assertOperatorAccount(db, manifest.operator, { lock: false });
+      const bound = await liveBindings(db, manifest, { lock: false });
+      assertWindow(manifest, await dbNow(db));
+      return { ok: true, grantId: grant.grant_id, researchMissionId: bound.research.id, programId: manifest.programId };
+    } catch (error) { return { ok: false, reason: error.code || 'research_only_bindings_invalid' }; }
+  }, { readOnly: true });
+}
+
 async function finishResearchCycle(pool, claim, { completed, result }) {
   const finished = await pool.query(`UPDATE scout_research_only_cycles SET state=$4,finished_at=clock_timestamp(),result=$5::jsonb
     WHERE grant_id=$1 AND cycle_number=$2 AND execution_token=$3 AND state='claimed' RETURNING cycle_number`,
@@ -647,7 +695,9 @@ async function reserveGoogle(claim, { endpoint, tenantId }, pool) {
       if (+now < +new Date(grant.not_before) || +now >= +new Date(grant.expires_at)) fail(SPEND_CODE, 'grant_expired');
       if (cycle?.state !== 'claimed' || cycle.execution_token !== claim.token || cycle.leased !== true) fail(SPEND_CODE, 'cycle_fenced');
       assertEnvironment(claim.manifest);
-      const cap = Math.min(grant.daily_google_usd_micros, MAX_DAILY_USD_MICROS);
+      const limits = await policyLimits(db);
+      const cap = effectiveDailyCap(grant.daily_google_usd_micros, limits);
+      if (limits.monthlyRemainingMicros !== null && limits.monthlyRemainingMicros < micros) fail(SPEND_CODE, 'monthly_budget_exhausted');
       // The ceiling counts every reserved Tenant 10 Google attempt today, from
       // this ledger and from any other metered Tenant 10 Places event, at the
       // reserved upper bound. Nothing is refunded, so retries cannot exceed it.
@@ -707,5 +757,5 @@ module.exports = {
   previewResearchOnlyGrant, installResearchOnlyGrant, revokeResearchOnlyGrant, inspectResearchOnlyGrant, revisionStatus,
   previewResearchCycleRelease, releaseResearchCycle, validateCycleRelease,
   claimResearchCycle, finishResearchCycle, runInResearchScope, assertResearchOnlyScope,
-  allowsResearchOnlyProvider, googleMeter,
+  allowsResearchOnlyProvider, googleMeter, policyLimits, effectiveDailyCap, validateOpenGrantBindings,
 };

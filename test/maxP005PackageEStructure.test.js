@@ -16,7 +16,9 @@ test('E-S1 the driver is not wired into any entry point, route, cron or schedule
     const rel = path.join(d, e.name);
     if (e.isDirectory()) walk(rel); else if (/\.(c|m)?js$/.test(e.name) && rel !== path.join('services/maxReliability/maxObjectiveDriver.js') && /maxObjectiveDriver/.test(read(rel))) importers.push(rel);
   } }('.'));
-  assert.deepEqual(importers, [], 'nothing in production code imports the driver');
+  // MAX-P0-006: the ONLY importer is the operator-run research-objective script (never scheduled, never required by server, routes or cron).
+  assert.deepEqual(importers, ['scripts/max-reliability/researchObjective.cjs'], 'only the operator-run research-objective script imports the driver');
+  for (const f of ['server.js', 'routes/cron.js', 'routes/api.js', 'railway.json', 'package.json']) assert.ok(!/researchObjective\.cjs/.test(read(f)), `${f} must not schedule or start the research-objective script`);
   for (const src of [driver, scout]) assert.ok(!/anthropic|gemini|fetch\(|https?:\/\/|axios|sendMail|guardedDispatch|routeExecutionRequest/i.test(src), 'no model, network or dispatch primitive');
   assert.match(driver, /MAX_OBJECTIVE_DRIVER/); assert.match(driver, /withWorkerAdvisoryLock/); assert.match(driver, /driver_reader_pool_required/);
 });
