@@ -113,3 +113,43 @@ test('G-PG-4 tenant isolation and flags: another tenant or a non-root id sees no
     await assert.rejects(runObjectiveRecovery(fx.pool, { tenantId: '63', rootTaskId: o.rootId, mode: 'apply', confirmTenant: '63', operator: 'jacob' }), F.code('objective_progression_disabled'));
   } finally { process.env.MAX_AUTONOMOUS_OBJECTIVES = a; }
 });
+
+// A fresh copy of the PRODUCTION admission authorizer (the suite fixture replaces the module export for the other tests).
+const productionAuthorizer = () => {
+  const file = require.resolve('../services/maxReliability/objectiveAdmissionAuthorization');
+  const cached = require.cache[file]; delete require.cache[file];
+  const fresh = require(file).authorizeObjectiveAdmission; require.cache[file] = cached; return fresh;
+};
+
+test('G-PG-5 CLI resolve under the empty production authorizer is refused and writes nothing (default-deny is not bypassed by the CLI)', async () => {
+  currentTenant = '65';
+  const o = await fx.admitted('65', F.contract());
+  const policy = require('../services/maxReliability/objectiveAdmissionAuthorization');
+  const fixture = policy.authorizeObjectiveAdmission;
+  policy.authorizeObjectiveAdmission = productionAuthorizer();
+  const events = async () => Number((await fx.q(`SELECT count(*)::int AS n FROM max_durable_execution_task_events WHERE tenant_id='65' AND task_id=$1 AND event IN ('objective_halted','objective_resumed','objective_operator_escalated')`, [o.rootId]))[0].n);
+  try {
+    for (const action of ['halt', 'escalate']) {
+      await assert.rejects(runObjectiveRecovery(fx.pool, { tenantId: '65', rootTaskId: o.rootId, confirmTenant: '65', operator: 'jacob', mode: 'resolve', action, controlKey: `prod-${action}`, reason: 'x' }), F.code('objective_admission_unauthorized'));
+    }
+  } finally { policy.authorizeObjectiveAdmission = fixture; }
+  assert.equal(await events(), 0, 'a refused control leaves no control event');
+  assert.equal(await rootState(o), 'queued', 'a refused escalate did not change the objective');
+});
+
+test('G-PG-6 a cancelled root is not wake-eligible: the driver neither claims nor schedules it, and status never reports it achieved', async () => {
+  currentTenant = '66';
+  const o = await fx.admitted('66', F.contract());
+  await fx.tasks.cancel({ tenantId: '66', taskId: o.rootId, reason: 'operator' });
+  assert.equal(await rootState(o), 'cancelled');
+  const d = await driverFor(scoutExecutors({ discover: () => { throw new Error('a cancelled objective must never reach a specialist'); } }));
+  await d.tick();
+  const wake = await d.nextWakeAt();
+  assert.ok(wake === null || Date.parse(wake) > Date.now() + 30 * 60_000, 'a cancelled objective does not wake the driver');
+  const states = (await fx.q(`SELECT state, count(*)::int AS n FROM max_durable_execution_tasks WHERE tenant_id='66' AND parent_task_id=$1 GROUP BY state`, [o.rootId]));
+  assert.ok(states.every((s) => ['cancelled', 'queued', 'blocked_dependency'].includes(s.state)), `no child ran: ${JSON.stringify(states)}`);
+  const claims = Number((await fx.q(`SELECT count(*)::int AS n FROM max_durable_execution_task_events WHERE tenant_id='66' AND task_id = ANY($1::uuid[]) AND event='claimed'`, [[o.observe, o.recommend, o.verify].filter(Boolean)]))[0].n);
+  assert.equal(claims, 0, 'no child was claimed');
+  const status = await readObjectiveStatus(fx.pool, { tenantId: '66', rootTaskId: o.rootId });
+  assert.equal(status.status.state, 'cancelled'); assert.equal(status.status.achieved, false);
+});

@@ -13,7 +13,7 @@
  *   node scripts/max-reliability/recover.cjs --tenant 10 --tasks                       # plan (read-only)
  *   node scripts/max-reliability/recover.cjs --tenant 10 --tasks --apply --confirm-tenant 10 --operator <id>
  *   node scripts/max-reliability/recover.cjs --tenant 10 --objective <rootId>                         # objective status + plan (read-only; exit 3 = operator needed)
- *   node scripts/max-reliability/recover.cjs --tenant 10 --objective <rootId> --apply|--reverify <taskId>|--resolve-intervention <halt|resume|escalate> --control-key <k> --confirm-tenant 10 --operator <id>
+ *   node scripts/max-reliability/recover.cjs --tenant 10 --objective <rootId> --apply|--reverify <taskId> [--key <stable-key>]|--resolve-intervention <halt|resume|escalate> --control-key <k> --confirm-tenant 10 --operator <id>
  *   node scripts/max-reliability/recover.cjs --tenant 10 --revalidate-task <taskId> --dependency-refs '<json array>' --confirm-tenant 10 --operator <id>
  *   node scripts/max-reliability/recover.cjs --tenant 10 --cancel-task <taskId> [--reason <text>] --confirm-tenant 10 --operator <id>
  *

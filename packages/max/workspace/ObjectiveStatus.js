@@ -4,9 +4,11 @@
  * MAX-P0-005 Package G -- operator-facing objective status, derived ONLY from persisted rows handed in by the reader
  * (services/maxReliability/objectiveStatusReader). Pure: no I/O, no clock (the caller passes the database clock), no mutation.
  *
- * Honesty rules (spec 3.8): only an independently verified `completed` objective whose every effective step is `completed`
- * is reported as achieved. A predicate is reported verified only from the verifier step's own applied verdict and only while
- * that step is `completed`. Anything unknown is reported as unknown, never as success.
+ * Honesty rules (spec 3.8): only a `completed` objective whose every effective step is `completed` AND whose CANONICAL verifier
+ * step (`canonical === true`, decided by the reader from the same predicate the store uses) is `completed` is reported as
+ * achieved. A predicate is reported verified only from the verifier step's own applied verdict and only while that step is
+ * `completed`. When the verdict's per-predicate detail was compacted (oversize events keep only counts) or is absent, predicates
+ * are reported UNKNOWN: they are neither inferred verified from missing evidence nor claimed unverified.
  */
 const { presentDurableTaskStatus } = require('./DurableTaskStatus');
 
@@ -53,16 +55,19 @@ function projectObjectiveStatus(i) {
 
   const rootView = presentDurableTaskStatus({ id: root.id, state: root.state, escalationReason: root.escalationReason, recoveryReason: root.recoveryReason });
   const allStepsVerified = steps.length > 0 && counts.verified === steps.length;
-  const achieved = root.state === 'completed' && allStepsVerified;
-  const inconsistent = root.state === 'completed' && !allStepsVerified; // a completed root over unverified steps is never presented as success
-
-  const verifier = steps.find((s) => s.role === 'verifier');
+  const verifier = steps.find((s) => s.role === 'verifier' && s.canonical === true);
   const verifierDone = !!verifier && verifier.state === 'completed';
-  const outcomes = verifierDone && i.verdict && Array.isArray(i.verdict.predicates) ? i.verdict.predicates : [];
-  const verifiedSet = new Set(outcomes.filter((p) => p && p.outcome === 'verified').map((p) => String(p.predicateId)));
+  const achieved = root.state === 'completed' && allStepsVerified && verifierDone;
+  const inconsistent = root.state === 'completed' && !achieved; // a completed root without verified steps and a completed canonical verifier is never presented as success
+
   const wanted = Array.isArray(i.successPredicates) ? i.successPredicates.map(String) : [];
+  const detailPredicates = i.verdict && Array.isArray(i.verdict.predicates) ? i.verdict.predicates : null;
+  let predicateEvidence = 'pending'; // the verifier has not completed: nothing is verified yet
+  if (verifierDone) predicateEvidence = detailPredicates ? 'verdict' : (i.verdict && i.verdict.predicates ? 'compacted' : 'absent');
+  const verifiedSet = new Set(predicateEvidence === 'verdict' ? detailPredicates.filter((p) => p && p.outcome === 'verified').map((p) => String(p.predicateId)) : []);
   const verifiedPredicates = wanted.filter((p) => verifiedSet.has(p)); // contract order, so the view never depends on the verifier's evaluation order
-  const unverifiedPredicates = wanted.filter((p) => !verifiedPredicates.includes(p));
+  const unknownPredicates = predicateEvidence === 'compacted' || predicateEvidence === 'absent' ? wanted.filter((p) => !verifiedPredicates.includes(p)) : [];
+  const unverifiedPredicates = wanted.filter((p) => !verifiedPredicates.includes(p) && !unknownPredicates.includes(p));
 
   const budget = {};
   for (const [dimension, b] of Object.entries(i.budget || {})) {
@@ -87,7 +92,7 @@ function projectObjectiveStatus(i) {
   }
   if (i.control && i.control.halted) reasons.push({ taskId: String(root.id), stepId: null, state: 'halted', reasonCode: 'objective_halted', text: i.control.reason || 'an operator halted this objective' });
   if (deadline.passed && root.state !== 'completed') reasons.push({ taskId: String(root.id), stepId: null, state: root.state, reasonCode: 'objective_deadline_passed', text: 'the objective passed its deadline' });
-  if (inconsistent) reasons.push({ taskId: String(root.id), stepId: null, state: root.state, reasonCode: 'root_completed_over_unverified_steps', text: 'the root is marked completed but not every step is verified; it is not reported as achieved' });
+  if (inconsistent) reasons.push({ taskId: String(root.id), stepId: null, state: root.state, reasonCode: allStepsVerified ? 'root_completed_without_canonical_verifier' : 'root_completed_over_unverified_steps', text: 'the root is marked completed but not every step is verified; it is not reported as achieved' });
 
   let sentence;
   if (achieved) sentence = 'Objective achieved: every step is independently verified by recorded evidence.';
@@ -106,7 +111,7 @@ function projectObjectiveStatus(i) {
     planRevision: 1 + Math.max(0, Number(i.corrections) || 0),
     steps: counts,
     stepStates: steps.map((s) => ({ taskId: String(s.taskId), stepId: s.stepId, role: s.role, state: s.state })),
-    predicates: { verified: verifiedPredicates, unverified: unverifiedPredicates },
+    predicates: { verified: verifiedPredicates, unverified: unverifiedPredicates, unknown: unknownPredicates, evidence: predicateEvidence },
     budget,
     deadline,
     halted: !!(i.control && i.control.halted),

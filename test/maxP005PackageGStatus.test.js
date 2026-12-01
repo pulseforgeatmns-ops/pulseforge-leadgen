@@ -11,7 +11,7 @@ const { projectObjectiveStatus, fmtMicro } = require('../packages/max/workspace/
 const { runObjectiveRecovery } = require('../services/maxReliability/objectiveRecovery');
 
 const NOW = Date.parse('2026-12-01T12:00:00Z');
-const step = (stepId, role, state, extra = {}) => ({ taskId: `t-${stepId}`, stepId, role, state, dependencies: 'eligible', ...extra });
+const step = (stepId, role, state, extra = {}) => ({ taskId: `t-${stepId}`, stepId, role, canonical: role === 'verifier', state, dependencies: 'eligible', ...extra });
 const base = (over = {}) => ({
   root: { id: 'root-1', state: 'running' },
   steps: [step('observe', 'step', 'queued'), step('recommend', 'step', 'queued', { dependencies: 'pending' }), step('verify', 'verifier', 'queued', { dependencies: 'pending' })],
@@ -27,13 +27,13 @@ test('G-1 a running objective is never achieved; counts, plan revision, budget a
   assert.deepEqual({ ready: s.steps.ready, waiting: s.steps.waiting, verified: s.steps.verified, total: s.steps.total }, { ready: 1, waiting: 2, verified: 0, total: 3 });
   assert.deepEqual(s.budget.calls, { cap: '10', settled: '2', reserved: '1', remaining: '7', overrun: false });
   assert.deepEqual(s.deadline, { at: '2026-12-01T13:00:00.000Z', remainingMs: 3600000, passed: false });
-  assert.deepEqual(s.predicates, { verified: [], unverified: ['lead_list_ready', 'evidence_verified'] });
+  assert.deepEqual(s.predicates, { verified: [], unverified: ['lead_list_ready', 'evidence_verified'], unknown: [], evidence: 'pending' });
   assert.equal(s.intervention.required, false);
 });
 
 test('G-2 only an independently verified completed objective over fully verified steps is achieved; anything else says so', () => {
   const ok = projectObjectiveStatus(base({ root: { id: 'r', state: 'completed' }, steps: done(), verdict: verdict([['lead_list_ready', 'verified'], ['evidence_verified', 'verified']]) }));
-  assert.equal(ok.achieved, true); assert.deepEqual(ok.predicates, { verified: ['lead_list_ready', 'evidence_verified'], unverified: [] });
+  assert.equal(ok.achieved, true); assert.deepEqual(ok.predicates, { verified: ['lead_list_ready', 'evidence_verified'], unverified: [], unknown: [], evidence: 'verdict' });
   const reported = projectObjectiveStatus(base({ steps: [step('observe', 'step', 'awaiting_verification'), step('recommend', 'step', 'queued'), step('verify', 'verifier', 'queued')] }));
   assert.equal(reported.achieved, false); assert.equal(reported.steps.reportedUnverified, 1);
   const lie = projectObjectiveStatus(base({ root: { id: 'r', state: 'completed' }, steps: [step('observe', 'step', 'completed'), step('recommend', 'step', 'awaiting_verification'), step('verify', 'verifier', 'queued')] }));
@@ -50,9 +50,27 @@ test('G-1b a step waiting on its dependencies (blocked_dependency) is waiting, n
 test('G-3 a predicate is verified only from the verifier step\'s own verdict and only while that step is completed', () => {
   const v = verdict([['lead_list_ready', 'verified'], ['evidence_verified', 'contradicted']]);
   const partial = projectObjectiveStatus(base({ steps: done(), verdict: v }));
-  assert.deepEqual(partial.predicates, { verified: ['lead_list_ready'], unverified: ['evidence_verified'] });
+  assert.deepEqual(partial.predicates, { verified: ['lead_list_ready'], unverified: ['evidence_verified'], unknown: [], evidence: 'verdict' });
   const notDone = projectObjectiveStatus(base({ steps: [step('observe', 'step', 'completed'), step('recommend', 'step', 'completed'), step('verify', 'verifier', 'awaiting_verification')], verdict: v }));
   assert.deepEqual(notDone.predicates.verified, [], 'a stale or foreign verdict is not shown while the verifier step is not completed');
+});
+
+test('G-3b achieved requires a COMPLETED CANONICAL verifier; compacted or absent verdict detail yields UNKNOWN predicates, never inferred verified', () => {
+  // every step completed and the root completed, but the "verifier" is not the canonical one (e.g. wrong specialist / plan binding)
+  const imposter = projectObjectiveStatus(base({ root: { id: 'r', state: 'completed' }, steps: [step('observe', 'step', 'completed'), step('recommend', 'step', 'completed'), step('verify', 'verifier', 'completed', { canonical: false })], verdict: verdict([['lead_list_ready', 'verified'], ['evidence_verified', 'verified']]) }));
+  assert.equal(imposter.achieved, false, 'a non-canonical verifier can never make an objective achieved');
+  assert.deepEqual(imposter.predicates.verified, [], 'nor can its verdict mark predicates verified');
+  assert.ok(imposter.intervention.reasons.some((r) => r.reasonCode === 'root_completed_without_canonical_verifier'));
+  // oversize verdict events keep only counts (boundDetail): the per-predicate outcomes are gone, so nothing may be inferred
+  const compacted = projectObjectiveStatus(base({ root: { id: 'r', state: 'completed' }, steps: done(), verdict: { outcome: 'verified', predicates: { count: 2, outcomes: ['verified'], truncated: true } } }));
+  assert.equal(compacted.achieved, true, 'task states still decide achievement');
+  assert.deepEqual({ v: compacted.predicates.verified, u: compacted.predicates.unverified, e: compacted.predicates.evidence }, { v: [], u: [], e: 'compacted' });
+  assert.equal(compacted.predicates.unknown.length, 2, 'both predicates are reported unknown, not verified and not unverified');
+  const absent = projectObjectiveStatus(base({ root: { id: 'r', state: 'completed' }, steps: done(), verdict: null }));
+  assert.deepEqual({ v: absent.predicates.verified, u: absent.predicates.unknown.length, e: absent.predicates.evidence }, { v: [], u: 2, e: 'absent' });
+  // before the verifier completes, predicates are genuinely unverified (not unknown)
+  const pending = projectObjectiveStatus(base());
+  assert.deepEqual({ u: pending.predicates.unverified.length, k: pending.predicates.unknown.length, e: pending.predicates.evidence }, { u: 2, k: 0, e: 'pending' });
 });
 
 test('G-4 interventions carry the exact reason; halt, deadline and escalation each require an operator', () => {
@@ -103,4 +121,24 @@ test('G-7 structure: the status path is read-only, and the CLI only calls existi
   const calls = [...rec.matchAll(/store\.(\w+)\(/g)].map((m) => m[1]).sort();
   assert.deepEqual(calls, ['controlObjective', 'progressObjective', 'refreshVerifierReport'], 'exactly the three existing fenced operations');
   assert.ok(!/\bpool\.query\(/.test(rec), 'the recovery module issues no SQL of its own');
+});
+
+test('G-S1 spec criterion 11: no P0-005 production source reaches an Anthropic credential, client, provider or fallback (the only mentions are refusals)', () => {
+  const ROOT = path.join(__dirname, '..');
+  const files = [];
+  const add = (rel) => { const full = path.join(ROOT, rel); if (fs.statSync(full).isDirectory()) fs.readdirSync(full).forEach((f) => add(path.join(rel, f))); else if (/\.(c?js)$/.test(rel)) files.push(rel); };
+  ['packages/max/objectiveOrchestration', 'services/maxReliability/outcomeVerifiers', 'services/maxReliability/maxObjectiveDriver.js', 'services/maxReliability/scoutObjectiveExecutors.js',
+    'services/maxReliability/objectiveGovernance.js', 'services/maxReliability/objectiveRecovery.js', 'services/maxReliability/objectiveStatusReader.js', 'services/maxReliability/objectiveProgressionAuthority.js',
+    'services/maxReliability/objectiveAdmissionAuthorization.js', 'services/maxReliability/objectiveAdmissionContext.js', 'services/maxReliability/objectiveEvidenceReader.js',
+    'services/maxReliability/objectiveVerificationReader.js', 'services/maxReliability/objectiveReadOnly.js', 'packages/max/workspace/ObjectiveStatus.js', 'scripts/max-reliability/recover.cjs'].forEach(add);
+  assert.ok(files.length >= 20, `expected the whole P0-005 surface, saw ${files.length} files`);
+  const offenders = [];
+  for (const rel of files) {
+    const lines = fs.readFileSync(path.join(ROOT, rel), 'utf8').split('\n');
+    lines.forEach((line, i) => {
+      if (/ANTHROPIC_API_KEY|api\.anthropic|@anthropic-ai|require\([^)]*anthropic/i.test(line)) offenders.push(`${rel}:${i + 1} credential/client`);
+      else if (/anthropic|claude/i.test(line) && !/\.test\(|RETIRED|retired|hasAnthropic|Anthropic is/i.test(line) && !/^\s*(\/\/|\*|\/\*)/.test(line)) offenders.push(`${rel}:${i + 1} ${line.trim().slice(0, 80)}`);
+    });
+  }
+  assert.deepEqual(offenders, []);
 });
