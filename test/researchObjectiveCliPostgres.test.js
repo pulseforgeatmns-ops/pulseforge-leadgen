@@ -207,3 +207,48 @@ test('deriveObjectiveContext: missing, malformed and mismatched mission context 
   assert.equal(code(() => deriveObjectiveContext(mk(['Concord'], ['realtor']), { approved })), 'research_context_mismatch');
   assert.equal(code(() => deriveObjectiveContext(mk([...approved.SERVICE_CITIES].slice(1), [...approved.ELIGIBLE_SUBSEGMENTS]), { approved })), 'research_context_mismatch');
 });
+
+// Revision-binding consequence of deploying a NEW commit, and the controlled replacement sequence. Pinning is never relaxed: the old
+// grant simply cannot be used on the new revision, so it is revoked and a successor is installed that pins the new revision.
+test('revision replacement: new deployed revision invalidates the pinned grant; revoke + successor install restores the preflight; spend/cycle ledgers untouched', { timeout: 300000 }, async t => {
+  const w = await world(t);
+  const grants = require('../services/scoutResearchOnlyGrant'), missions = require('../services/scoutResearchMission');
+  const NEW = 'c'.repeat(40), newEnv = { ...ENV, RAILWAY_GIT_COMMIT_SHA: NEW };
+  const old = await grantId(w.pool);
+  const ledgers = async () => ({ cycles: await w.n('SELECT count(*)::int n FROM scout_research_only_cycles'), spend: await w.n('SELECT count(*)::int n FROM scout_research_google_spend'),
+    usage: await w.n('SELECT count(*)::int n FROM api_usage_events'), policy: (await w.pool.query('SELECT to_jsonb(p) j FROM api_spend_policies p ORDER BY 1')).rows });
+  const before = await ledgers();
+  // 1. New revision, old grant: every binding consumer fails closed (preflight, claim, release use the same assertEnvironment).
+  assert.deepEqual(await grants.validateOpenGrantBindings(w.pool, { env: newEnv }), { ok: false, reason: 'research_only_revision_mismatch' });
+  assert.equal((await w.create({ RAILWAY_GIT_COMMIT_SHA: NEW })).code, 3);
+  // 2. Install a SECOND grant while the first is open is refused (one open grant per tenant).
+  const blocked = await grants.previewResearchOnlyGrant(w.pool, { approvalRef: 'cli-research-only-2', expiresAt: iso(86400000), statement: 'Synthetic successor approval.',
+    researchMissionId: w.mission.missionId }, w.h.actor, { env: newEnv });
+  assert.ok(blocked.blockers.includes('research_only_other_grant_open'));
+  await assert.rejects(grants.installResearchOnlyGrant(w.pool, { manifest: blocked.manifest, manifestHash: blocked.manifestHash }, w.h.actor, { env: newEnv }), /other_grant_open/);
+  // 3. Controlled sequence: revoke the pinned grant (explicit approval reference), preview + install the successor on the new revision.
+  const rev = await grants.revokeResearchOnlyGrant(w.pool, { grantId: old, approvalReference: 'cli-revision-rotation-1' }, { kind: 'operator_cli' });
+  assert.equal(rev.revoked, true);
+  const preview = await grants.previewResearchOnlyGrant(w.pool, { approvalRef: 'cli-research-only-2', expiresAt: iso(86400000), statement: 'Synthetic successor approval.',
+    researchMissionId: w.mission.missionId }, w.h.actor, { env: newEnv });
+  assert.deepEqual(preview.blockers, []); assert.equal(preview.manifest.expectedRevision, NEW);
+  assert.equal(preview.manifest.researchMissionId, w.mission.missionId); assert.equal(preview.manifest.dailyGoogleUsdMicros, 5000000); assert.equal(preview.manifest.maxCycles, 8);
+  const next = await grants.installResearchOnlyGrant(w.pool, { manifest: preview.manifest, manifestHash: preview.manifestHash }, w.h.actor, { env: newEnv });
+  assert.equal(next.installed, true); assert.equal(next.releasedCycles, 1);
+  assert.notEqual(next.grantId, old);
+  // The old approval reference can never be reused; the revoked grant stays revoked and cannot be re-installed.
+  const reuse = await grants.previewResearchOnlyGrant(w.pool, { approvalRef: 'cli-research-only-1', expiresAt: iso(86400000), statement: 'again', researchMissionId: w.mission.missionId }, w.h.actor, { env: newEnv });
+  await assert.rejects(grants.installResearchOnlyGrant(w.pool, { manifest: reuse.manifest, manifestHash: reuse.manifestHash }, w.h.actor, { env: newEnv }), /grant_conflict|grant_revoked/);
+  // 4. Ledgers (cycles, Google spend, usage, spend policy) are untouched by replacement; tenant-level caps continue to apply.
+  assert.deepEqual(await ledgers(), before);
+  assert.equal(await w.n("SELECT count(*)::int n FROM scout_research_only_grants WHERE tenant_id='10' AND revoked_at IS NULL"), 1);
+  // 5. The old revision can no longer use the successor either (pinning still strict), and the new revision passes.
+  assert.equal((await w.create({ RAILWAY_GIT_COMMIT_SHA: REVISION })).code, 3);
+  const ok = await w.create({ RAILWAY_GIT_COMMIT_SHA: NEW });
+  assert.equal(ok.code, 0, ok.out + ok.err); assert.equal(ok.json.created, true);
+  // The objective id is bound to the successor grant, and its context is the same mission-derived context.
+  const { deterministicObjectiveId } = require('../services/maxReliability/researchObjectiveContext');
+  const mh = (await w.pool.query('SELECT mission_hash FROM scout_research_missions WHERE id=$1', [w.mission.missionId])).rows[0].mission_hash;
+  assert.equal(ok.json.objectiveId, deterministicObjectiveId({ grantId: next.grantId, researchMissionId: w.mission.missionId, researchMissionHash: mh }));
+  assert.notEqual(ok.json.objectiveId, deterministicObjectiveId({ grantId: old, researchMissionId: w.mission.missionId, researchMissionHash: mh }));
+});
