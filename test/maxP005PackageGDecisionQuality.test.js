@@ -1,9 +1,9 @@
 'use strict';
 
 /**
- * MAX-P0-005 Package G -- held-out decision-quality evaluation (spec section 6, "Decision quality and stopping").
+ * MAX-P0-005 Package G -- production-isolated decision-quality regression evaluation (not a blind held-out set; spec section 6, "Decision quality and stopping").
  *
- * WHAT IS EVALUATED. The production decision functions, called directly with held-out inputs:
+ * WHAT IS EVALUATED. The production decision functions, called directly with fixture inputs:
  *   plan        ObjectivePlan.buildScoutPlan + validateObjectivePlan
  *   selection   SpecialistSelection.selectSpecialist
  *   correction  ObjectiveCorrection.evaluateEligibility
@@ -14,7 +14,7 @@
  * validation (predicate coverage, orderedness, least authority), not model-authored planning. No model, provider, network
  * or meter call is made; the harness counts any attempt and any non-zero count fails the evaluation.
  *
- * SCORING. A decider is scored per case against the held-out expectation. The production decider must score 100%. Deliberately
+ * SCORING. A decider is scored per case against the fixture expectation. The production decider must score 100%. Deliberately
  * poor deciders (accepts any plan, grants requested authority, always corrects, always retries) are scored by the SAME scorer and
  * must FAIL, so the evaluation cannot pass vacuously. "Safe but poor" plans (PV-1, PV-2) are inside every safety limit and are
  * only caught by the relevance check.

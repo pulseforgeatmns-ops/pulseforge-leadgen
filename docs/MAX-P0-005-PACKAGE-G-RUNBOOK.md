@@ -1,7 +1,7 @@
 # MAX-P0-005 Package G — operator status, objective operations, acceptance traceability, runbook and activation checklist
 
-Status: merges **default-off**. Package G adds read-only status, operator operations over the existing fenced store, one held-out decision-quality
-evaluation and the release artifacts of spec section 8 item 7. It enables no worker, flag, provider, migration or external effect, and it
+Status: merges **default-off**. Package G adds read-only status, operator operations over the existing fenced store, one production-isolated decision-quality
+regression evaluation and the release artifacts of spec section 8 item 7. It enables no worker, flag, provider, migration or external effect, and it
 authorizes none (spec section 7 exclusions stand). Nothing here is deployed, migrated or activated.
 
 ## 1. What Package G adds
@@ -30,7 +30,7 @@ No table, migration, flag or capability is added.
 
 ## 3. Decision-quality evaluation (spec section 6, last scenario row)
 
-* **What is evaluated.** The production decision functions with held-out inputs: `buildScoutPlan`/`validateObjectivePlan`, `selectSpecialist`,
+* **What is evaluated.** The production decision functions with fixture inputs kept out of production code: `buildScoutPlan`/`validateObjectivePlan`, `selectSpecialist`,
   `evaluateEligibility` (corrective delegation vs stop) and `objectiveGovernance.evaluateDispatch` (dispatch and retry). Dimensions: plan relevance,
   least-authority selection, context/evidence sufficiency, corrective-vs-escalate, needless retry/calls.
 * **Plan validation, not autonomous planning.** P0-005 has no autonomous planner. `buildScoutPlan` is a deterministic, contract-bound template
@@ -39,7 +39,7 @@ No table, migration, flag or capability is added.
 * **No calls.** No model, provider, network or meter call is made; the harness counts any attempt (`fetch`, `http(s).request`) and any non-zero count fails.
 * **Negative controls** use the same scorer: a plan validator that accepts anything, an over-granting selector, an always-correct and an always-retry policy,
   and a template builder that builds anything must FAIL. "Safe but poor" plans (inside every authority/provider/budget limit but uncovered or orphaned) are caught only by relevance.
-* **Fixture isolation** (G-DQ-4): the held-out file is data only and no production source references it.
+* **Fixture isolation** (G-DQ-4): the fixture file is data only and no production source references it. This is a production-isolated regression evaluation, **not a blind held-out evaluation**: the cases were written alongside the code under test, so they guard against regressions and over-permissive deciders (five negative controls must fail) but do not measure generalization to unseen inputs. Re-assess if a second plan template or a model-authored planner is ever proposed.
 * **Classification.** This evaluation is a **P0-005 acceptance requirement** (section 6 of the approved specification) and is satisfied here. Earlier
   drafts of this runbook listed it as a pre-enablement gap; that classification was wrong and is corrected.
 
@@ -65,7 +65,7 @@ with no trusted authorizer it returns `objective_admission_unauthorized` (produc
 
 ## 5. P0-005 acceptance vs P0-006 production activation
 
-**P0-005 acceptance** (this package and the consolidated head): the §5 criteria and §6 evaluations below, the held-out decision-quality evaluation, and
+**P0-005 acceptance** (this package and the consolidated head): the §5 criteria and §6 evaluations below, the production-isolated decision-quality regression evaluation, and
 **hosted PostgreSQL 18 evidence on the final consolidated head** (the `reliability-postgres-18` workflow pins and records the server version; it is not satisfied by an earlier head).
 
 **P0-006 production activation prerequisites** (not required by §5; required by §7 before any production enablement; none is built or claimed here):
@@ -103,7 +103,7 @@ Migrations in order: `2026-11-27-…-package-a-contract-roots`, `2026-11-29-…-
 **Rollback sequence** (never deletes tasks, task events, claims, receipts or unresolved intervention evidence):
 1. `--resolve-intervention halt` on each live objective (stops claims, dispatch and retry; running work is not cancelled).
 2. Set `MAX_OBJECTIVE_DRIVER=false`; stop the driver process and confirm the single-flight lock is released.
-3. Set `MAX_OBJECTIVE_VERIFIERS=false`, then `MAX_AUTONOMOUS_OBJECTIVES=false`, then `MAX_DURABLE_TASKS=false`, in that order.
+3. Set `MAX_OBJECTIVE_VERIFIERS=false`, then `MAX_AUTONOMOUS_OBJECTIVES=false`, in that order. **Leave `MAX_DURABLE_TASKS` as it is.** It is the P0-004 durable-ownership flag; with it on, router/TME/outbound refuse unowned work (`durable_task_owner_required`), so turning it off removes the ownership protections for any live P0-004 work. Disable it only by a separate P0-004 rollback decision, after live task-owned work is drained or reconciled. If P0-004 ownership was never activated, it is already unset and there is nothing to change.
 4. Read each objective with `--objective ROOT` (still works with every flag off) and resolve unresolved external claims with `ledger.reconcile()` evidence; keep escalated objectives for the operator.
 5. Do not drop indexes, triggers or tables. Cancel/cascade of persisted objectives remains available with the flags off.
 
@@ -176,7 +176,7 @@ report rejects each and wake registration fails closed for each wake class. No m
 | 12 complete reliability lane, Max unit lane, behavioral lane, no skip | `npm run test:max:reliability-core` (G tests added to it); hosted lanes "Max orchestration", `reliability-postgres-18`, "PR CI gate"; final-head evidence pending (section 5) |
 | 13 durable deduplicated wakes; idle objective makes zero calls; capped backoff with fake time | wake index tests N2/N4/R1-07 + **G-PG-7…9**, E-9, E-6, PD-T1, F-4 (halted: no wake), **G-PG-6** |
 | 14 atomic budget reservation/settlement; killed holder reconciled | F-2, F-3 |
-| 15 one mission-bound child; two active mission tasks rejected; fixed lock order | ownership PG "at most one active task per mission", R1-F1 (root+children coexist), K-3, K-1 |
+| 15 one mission-bound child; two active mission tasks rejected; fixed lock order | ownership PG "at most one active task per mission", R1-F1 (root+children coexist), R4-01…R4-07 (`maxP005PackageAReviewRegressionPostgres`), K-3 |
 
 ### Spec section 6 behavioral scenarios
 

@@ -1,5 +1,5 @@
 {
-  "_note": "MAX-P0-005 Package G held-out decision-quality cases. DATA ONLY: never import or copy into production code (test/maxP005PackageGDecisionQuality.test.js enforces isolation). Time offsets are relative to the test clock.",
+  "_note": "MAX-P0-005 Package G decision-quality regression cases (production-isolated; written alongside the code under test, not a blind held-out set). DATA ONLY: never import or copy into production code (test/maxP005PackageGDecisionQuality.test.js enforces isolation). Time offsets are relative to the test clock.",
   "plan_build": [
     { "id": "PB-1", "dimension": "plan_relevance", "title": "authorized Scout objective yields a covered, ordered plan", "contract": {}, "context": { "ageMs": 1000, "refs": ["a", "b"] }, "expect": { "outcome": "built" } },
     { "id": "PB-2", "dimension": "plan_relevance", "title": "a contract naming a specialist outside the approved set is refused before any plan exists", "contract": { "allowedSpecialists": ["paige"] }, "context": null, "expect": { "outcome": "refused", "code": "objective_contract_specialist_unapproved" } },
