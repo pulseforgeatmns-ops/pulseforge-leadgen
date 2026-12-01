@@ -95,7 +95,7 @@ function assertEnvironment(manifest, env = process.env) {
     const status = revisionStatus(manifest, env);
     throw Object.assign(new Error('research_only_revision_mismatch'), { code: 'research_only_revision_mismatch',
       reason: 'research_only_revision_mismatch', retryAllowed: false,
-      diagnostic: { grantId: hash(manifest), pinnedRevision: status.pinned, deployedRevision: status.deployed, identifierIssue: status.issue } });
+      diagnostic: { grantId: hash(manifest), pinnedRevision: status.pinned, deployedRevision: status.deployed, ...(status.issue ? { identifierIssue: status.issue } : {}) } });
   }
 }
 
@@ -105,7 +105,8 @@ function assertEnvironment(manifest, env = process.env) {
 function revisionStatus(manifest, env = process.env) {
   const resolved = require('./maxReliability/platformRevision').resolveDeployedRevision(env);
   const deployed = resolved.ok ? resolved.revision : null;
-  return { pinned: manifest.expectedRevision, deployed, issue: resolved.ok ? null : resolved.reason,
+  // `issue` appears only when the platform identifiers are unusable, so the established receipt shape is unchanged otherwise.
+  return { pinned: manifest.expectedRevision, deployed, ...(resolved.ok ? {} : { issue: resolved.reason }),
     matches: deployed !== null && deployed === manifest.expectedRevision };
 }
 
