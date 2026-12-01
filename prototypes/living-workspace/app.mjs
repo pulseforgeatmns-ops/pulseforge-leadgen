@@ -158,6 +158,31 @@ function makePanel(panel) {
   gesture(grip, node, panel.id, false); gesture(resize, node, panel.id, true);
   return node;
 }
+function panelContentSignature(panel, state) {
+  const record = recordFor(panel.recordId);
+  return `${panel.recordId}|${record?.kind === 'objective' ? JSON.stringify(state.objectiveWorkflows[panel.recordId]) : ''}`;
+}
+function refreshPanelContent(node, panel) {
+  const body = node.querySelector('.panel-body');
+  const scrollTop = body.scrollTop;
+  const active = body.contains(document.activeElement) ? {
+    label: document.activeElement.getAttribute('aria-label'),
+    text: document.activeElement.textContent,
+    tag: document.activeElement.tagName,
+  } : null;
+  body.replaceChildren();
+  renderTool(panel.toolId, body, recordFor(panel.recordId), toolApi());
+  body.append(element('p', '', 'trail'));
+  const restore = () => { body.scrollTop = Math.min(scrollTop, Math.max(0, body.scrollHeight - body.clientHeight)); };
+  if (active) {
+    const controls = [...body.querySelectorAll('button, input, select, textarea, [tabindex]')];
+    const target = controls.find(control => active.label && control.getAttribute('aria-label') === active.label)
+      || controls.find(control => control.tagName === active.tag && control.textContent === active.text);
+    (target || node).focus({ preventScroll: true });
+  }
+  restore();
+  requestAnimationFrame(() => { restore(); requestAnimationFrame(restore); });
+}
 function closePanel(panelId) {
   send('close_panel', { panelId });
   const focused = workspace.getState().focused;
@@ -291,9 +316,8 @@ function render(state) {
   if (state.storageWarning) $('layout-status').textContent = 'Device storage unavailable. Layout kept for this session only.';
   for (const panel of state.panels) {
     let node = panelNodes.get(panel.id);
-    const workflow = recordFor(panel.recordId)?.kind === 'objective' ? state.objectiveWorkflows[panel.recordId] : null;
-    const contentSignature = `${panel.recordId}|${workflow?.revision ?? ''}|${workflow?.proposal?.status ?? ''}`;
-    if (node && node.dataset.contentSignature !== contentSignature) { node.remove(); panelNodes.delete(panel.id); node = null; }
+    const contentSignature = panelContentSignature(panel, state);
+    if (node && node.dataset.contentSignature !== contentSignature) refreshPanelContent(node, panel);
     if (!node) { node = makePanel(panel); panelNodes.set(panel.id, node); $('panels').append(node); }
     node.dataset.contentSignature = contentSignature;
     node.dataset.focused = String(state.focused === panel.id);

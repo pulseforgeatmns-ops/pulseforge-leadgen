@@ -15,6 +15,10 @@ async function setup(t, viewport = { width: 1280, height: 820 }) {
   return { page, errors };
 }
 const state = page => page.evaluate(() => window.livingWorkspace.getState());
+const scrollState = (page, tool) => page.$eval(`.panel[data-panel-id^="${tool}:"] .panel-body`, body => ({ top: body.scrollTop, max: Math.max(0, body.scrollHeight - body.clientHeight) }));
+const scrollPanel = (page, tool, value = 'bottom') => page.$eval(`.panel[data-panel-id^="${tool}:"] .panel-body`, (body, target) => {
+  body.scrollTop = target === 'bottom' ? body.scrollHeight : target; return { top: body.scrollTop, max: Math.max(0, body.scrollHeight - body.clientHeight) };
+}, value);
 
 test('objective details, investigation, Max proposal decision and reload continuity', async t => {
   const { page, errors } = await setup(t);
@@ -27,14 +31,27 @@ test('objective details, investigation, Max proposal decision and reload continu
 
   await page.click('#layout-lock');
   const before = (await state(page)).panels.map(({ id, dock, x, y, width, height }) => ({ id, dock, x, y, width, height }));
+  const detailsBeforeMax = await scrollPanel(page, 'domain', 120);
+  const investigationBeforeMax = await scrollPanel(page, 'investigation', 90);
   await page.click('#max-orb'); await page.type('#question', 'Prepare the next action'); await page.click('#ask button');
   await page.waitForFunction(() => window.livingWorkspace.getState().objectiveWorkflows['harbor-objective-1'].proposal?.status === 'pending');
+  await new Promise(resolve => setTimeout(resolve, 50));
+  assert.equal((await scrollState(page, 'domain')).top, detailsBeforeMax.top);
+  assert.equal((await scrollState(page, 'investigation')).top, investigationBeforeMax.top);
   let current = await state(page);
   assert.equal(current.layoutLocked, true); assert.deepEqual(current.panels.map(({ id, dock, x, y, width, height }) => ({ id, dock, x, y, width, height })), before);
   assert.equal(current.objectiveWorkflows['harbor-objective-1'].proposal.executionStatus, 'not_started');
+  await page.$eval('.proposal-actions button', button => button.scrollIntoView({ block: 'center' }));
+  const detailsBeforeDecision = await scrollState(page, 'domain');
+  const investigationBeforeDecision = await scrollState(page, 'investigation');
   await page.evaluate(() => [...document.querySelectorAll('.proposal-actions button')].find(b => /Approve/.test(b.textContent)).click());
   await page.waitForFunction(() => window.livingWorkspace.getState().objectiveWorkflows['harbor-objective-1'].proposal?.status === 'approved');
+  await new Promise(resolve => setTimeout(resolve, 50));
   assert.match(await page.$eval('.objective-proposal', n => n.textContent), /approved.*execution not started/is);
+  const detailsAfterDecision = await scrollState(page, 'domain');
+  assert.equal(detailsAfterDecision.top, Math.min(detailsBeforeDecision.top, detailsAfterDecision.max));
+  assert.equal((await scrollState(page, 'investigation')).top, investigationBeforeDecision.top);
+  assert.equal(await page.$eval('.objective-proposal', proposal => { const body = proposal.closest('.panel-body'), p = proposal.getBoundingClientRect(), b = body.getBoundingClientRect(); return p.bottom >= b.top && p.top <= b.bottom; }), true);
 
   await page.reload(); await page.waitForFunction(() => window.livingWorkspace?.getState().panels.length === 2);
   current = await state(page); assert.equal(current.layoutLocked, true); assert.equal(current.lastObjectiveId, 'harbor-objective-1');
@@ -42,6 +59,26 @@ test('objective details, investigation, Max proposal decision and reload continu
   assert.match(await page.$eval('[data-objective-id="harbor-objective-1"]', n => n.textContent), /Resume · approved/i);
   await page.click('[data-objective-id="harbor-objective-1"] .objective-open');
   assert.match(await page.$eval('.objective-proposal', n => n.textContent), /approved/i);
+  assert.deepEqual(errors, []);
+});
+
+test('tablet rejection updates in place and clamps reading position independently', async t => {
+  const { page, errors } = await setup(t, { width: 900, height: 700, hasTouch: true, isMobile: false });
+  await page.tap('[data-lens="objectives"]'); await page.tap('[data-objective-id="harbor-objective-1"] .objective-open');
+  await page.click('#max-orb'); await page.type('#question', 'Prepare the next action'); await page.click('#ask button');
+  await page.waitForFunction(() => window.livingWorkspace.getState().objectiveWorkflows['harbor-objective-1'].proposal?.status === 'pending');
+  const investigationTab = await page.$$('.panel-tabs button'); await investigationTab[1].click();
+  const investigationBefore = await scrollPanel(page, 'investigation', 80);
+  const detailsTab = await page.$$('.panel-tabs button'); await detailsTab[0].click();
+  await page.$eval('.proposal-actions button', button => button.scrollIntoView({ block: 'center' }));
+  const detailsBefore = await scrollState(page, 'domain');
+  await page.evaluate(() => [...document.querySelectorAll('.proposal-actions button')].find(b => /^Reject/.test(b.textContent)).click());
+  await page.waitForFunction(() => window.livingWorkspace.getState().objectiveWorkflows['harbor-objective-1'].proposal?.status === 'rejected');
+  await new Promise(resolve => setTimeout(resolve, 50));
+  const detailsAfter = await scrollState(page, 'domain');
+  assert.equal(detailsAfter.top, Math.min(detailsBefore.top, detailsAfter.max));
+  assert.equal((await scrollState(page, 'investigation')).top, investigationBefore.top);
+  assert.match(await page.$eval('.objective-proposal', n => n.textContent), /rejected.*execution not started/is);
   assert.deepEqual(errors, []);
 });
 
