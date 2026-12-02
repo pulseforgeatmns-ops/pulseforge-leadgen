@@ -3,7 +3,7 @@ set -euo pipefail
 cd /app
 export NODE_PATH=/app/node_modules
 RELEASE_COMMIT_SHA=d87254a80fc02fb8cc2fe81728e578a06766004c
-ORCHESTRATOR_SHA256=f33c87427f68451084cdda989eaf7c243f76a9fd8b4434144032077edfadb71f
+ORCHESTRATOR_SHA256=920db4599702e02b5c0f8dd4948479b1117563c2873ed4298122a7e49a980546
 ORCH=/tmp/render-anchor-shadow-rollout-orchestrator.cjs
 [[ -n "${DATABASE_URL:-}" ]] || { echo "DATABASE_URL missing"; exit 1; }
 [[ -f /app/server.js ]] || { echo "Expected /app deploy tree"; exit 1; }
@@ -171,6 +171,11 @@ async function readProductionSendingState(pool) {
   if (program.id !== PROGRAM_ID) failures.push('program_id_mismatch');
   if (flags.ANCHOR_GOVERNED_OUTBOUND_ENABLED === 'true') failures.push('env_outbound_true');
   if (flags.ALLOW_FIXTURE_FALLBACK === 'true') failures.push('fixture_fallback_enabled');
+  if (flags.ANCHOR_GOVERNED_OUTBOUND_SCHEDULER_ENABLED === 'true') failures.push('env_outbound_scheduler_enabled');
+  if (flags.ANCHOR_MAX_OUTBOUND_CONTROL_ENABLED === 'true') failures.push('env_max_outbound_control_enabled');
+  if (process.env.GOVERNED_OUTBOUND_EXECUTION_CLOCK_ENABLED === 'true') failures.push('env_governed_execution_clock_enabled');
+  const { executionClockEnabled } = require(path.join(ROOT, 'services/governedOutboundExecutionClock'));
+  if (executionClockEnabled()) failures.push('governed_outbound_execution_clock_active');
   if (!prepOn) failures.push('preparation_not_enabled_in_production_env');
   return {
     ok: failures.length === 0,
@@ -246,56 +251,197 @@ async function supersedePinnedEnvelope(pool, actor) {
   };
 }
 
+const API_USAGE_PROVIDERS = ['google_gemini', 'google_places', 'hunter'];
+
+function normalizeEmailAddress(value) {
+  return String(value || '').trim().toLowerCase();
+}
+
+function normalizeSendingDomain(value) {
+  return String(value || '').trim().toLowerCase().replace(/^@/, '');
+}
+
+async function queryApiUsageEvents(pool, provider, sinceIso) {
+  return (await pool.query(
+    `SELECT id, status, reserved_usd::text, estimated_usd::text, operation, created_at
+     FROM api_usage_events
+     WHERE provider=$1 AND tenant_id=$2 AND created_at >= $3
+     ORDER BY created_at`,
+    [provider, CLIENT_ID, sinceIso],
+  )).rows;
+}
+
+async function queryDailyApiUsageTotals(pool, provider) {
+  return (await pool.query(
+    `SELECT COALESCE(SUM(COALESCE(estimated_usd, reserved_usd)),0)::numeric(18,8) AS usd,
+            count(*)::int AS n
+     FROM api_usage_events
+     WHERE provider=$1 AND tenant_id=$2
+       AND created_at >= date_trunc('day', NOW() AT TIME ZONE 'UTC')`,
+    [provider, CLIENT_ID],
+  )).rows[0];
+}
+
+async function queryMonthlyApiUsageTotals(pool, provider) {
+  return (await pool.query(
+    `SELECT count(*)::int AS n,
+            COALESCE(SUM(COALESCE(estimated_usd, reserved_usd)),0)::numeric(18,8) AS usd
+     FROM api_usage_events
+     WHERE provider=$1 AND tenant_id=$2
+       AND created_at >= date_trunc('month', NOW() AT TIME ZONE 'UTC')`,
+    [provider, CLIENT_ID],
+  )).rows[0];
+}
+
 async function snapshotProviderUsage(pool, sinceIso) {
-  const gemini = (await pool.query(
-    `SELECT id, status, reserved_usd::text, estimated_usd::text, operation, created_at
-     FROM api_usage_events
-     WHERE provider='google_gemini' AND tenant_id=$1 AND created_at >= $2
-     ORDER BY created_at`,
-    [CLIENT_ID, sinceIso],
-  )).rows;
-  const places = (await pool.query(
-    `SELECT id, status, reserved_usd::text, estimated_usd::text, operation, created_at
-     FROM api_usage_events
-     WHERE provider='google_places' AND tenant_id=$1 AND created_at >= $2
-     ORDER BY created_at`,
-    [CLIENT_ID, sinceIso],
-  )).rows;
   const policyRowCount = (await pool.query(
     'SELECT count(*)::int n FROM api_spend_policy_changes WHERE created_at >= $1',
     [sinceIso],
   )).rows[0]?.n ?? 0;
-  const dailyGemini = (await pool.query(
-    `SELECT COALESCE(SUM(COALESCE(estimated_usd, reserved_usd)),0)::numeric(18,8) AS usd,
-            count(*)::int AS n
-     FROM api_usage_events
-     WHERE provider='google_gemini' AND tenant_id=$1
-       AND created_at >= date_trunc('day', NOW() AT TIME ZONE 'UTC')`,
+  const apiProviders = {};
+  for (const provider of API_USAGE_PROVIDERS) {
+    const events = await queryApiUsageEvents(pool, provider, sinceIso);
+    const policy = (await pool.query(
+      `SELECT provider, paused, daily_request_limit, monthly_request_limit, daily_usd_limit, monthly_usd_limit
+       FROM api_spend_policies WHERE provider=$1`,
+      [provider],
+    )).rows[0] || null;
+    apiProviders[provider] = {
+      events,
+      policy,
+      dailyTotals: await queryDailyApiUsageTotals(pool, provider),
+      monthlyTotals: await queryMonthlyApiUsageTotals(pool, provider),
+    };
+  }
+  const bouncerEvents = (await pool.query(
+    `SELECT v.id, v.status, v.cost_credits::text, v.called_at, v.prospect_id, v.email
+     FROM verifier_call_log v
+     INNER JOIN prospects p ON p.id = v.prospect_id
+     WHERE p.client_id=$1 AND lower(v.vendor) LIKE '%bouncer%' AND v.called_at >= $2
+     ORDER BY v.called_at`,
+    [CLIENT_ID, sinceIso],
+  )).rows;
+  const bouncerDailyCredits = (await pool.query(
+    `SELECT COALESCE(SUM(COALESCE(v.cost_credits, 0)), 0)::numeric(18,8) AS credits, count(*)::int AS n
+     FROM verifier_call_log v
+     INNER JOIN prospects p ON p.id = v.prospect_id
+     WHERE p.client_id=$1 AND lower(v.vendor) LIKE '%bouncer%'
+       AND v.called_at >= date_trunc('day', NOW() AT TIME ZONE 'UTC')`,
     [CLIENT_ID],
   )).rows[0];
-  const geminiPolicy = (await pool.query(
-    "SELECT daily_usd_limit, monthly_usd_limit, paused FROM api_spend_policies WHERE provider='google_gemini'",
-  )).rows[0];
-  return { gemini, places, policyRowCount, dailyGemini, geminiPolicy };
+  return { policyRowCount, apiProviders, bouncer: { events: bouncerEvents, dailyTotals: bouncerDailyCredits } };
+}
+
+function reconcileApiProvider(provider, beforeSnap, afterSnap) {
+  const before = beforeSnap.apiProviders[provider];
+  const after = afterSnap.apiProviders[provider];
+  const deltaEvents = after.events.length - before.events.length;
+  const policy = after.policy;
+  if (!policy) {
+    return {
+      reconciled: false,
+      reason: 'no_api_spend_policy_row',
+      deltaEvents,
+      withinLimits: deltaEvents === 0,
+    };
+  }
+  const stuck = after.events.filter((r) => r.status === 'reserved');
+  const limitViolations = [];
+  if (policy.paused === true) limitViolations.push('provider_paused');
+  if (policy.daily_request_limit != null && Number(after.dailyTotals.n) > Number(policy.daily_request_limit)) {
+    limitViolations.push('daily_request_limit');
+  }
+  if (policy.monthly_request_limit != null && Number(after.monthlyTotals.n) > Number(policy.monthly_request_limit)) {
+    limitViolations.push('monthly_request_limit');
+  }
+  if (policy.daily_usd_limit != null && Number(after.dailyTotals.usd) > Number(policy.daily_usd_limit)) {
+    limitViolations.push('daily_usd_limit');
+  }
+  if (policy.monthly_usd_limit != null && Number(after.monthlyTotals.usd) > Number(policy.monthly_usd_limit)) {
+    limitViolations.push('monthly_usd_limit');
+  }
+  return {
+    reconciled: true,
+    deltaEvents,
+    stuckReserved: stuck.map((r) => r.id),
+    withinLimits: limitViolations.length === 0 && stuck.length === 0,
+    limitViolations,
+    dailyTotals: after.dailyTotals,
+    monthlyTotals: after.monthlyTotals,
+    policy: {
+      paused: policy.paused,
+      daily_request_limit: policy.daily_request_limit,
+      monthly_request_limit: policy.monthly_request_limit,
+      daily_usd_limit: policy.daily_usd_limit != null ? String(policy.daily_usd_limit) : null,
+      monthly_usd_limit: policy.monthly_usd_limit != null ? String(policy.monthly_usd_limit) : null,
+    },
+  };
+}
+
+function reconcileBouncerUsage(beforeSnap, afterSnap) {
+  const deltaEvents = afterSnap.bouncer.events.length - beforeSnap.bouncer.events.length;
+  const deltaCredits = afterSnap.bouncer.events.reduce((sum, row) => sum + Number(row.cost_credits || 0), 0)
+    - beforeSnap.bouncer.events.reduce((sum, row) => sum + Number(row.cost_credits || 0), 0);
+  return {
+    reconciled: false,
+    reason: 'verifier_call_ledger_only_no_api_spend_policy',
+    deltaEvents,
+    deltaCredits,
+    dailyTotals: afterSnap.bouncer.dailyTotals,
+    withinLimits: deltaEvents === 0,
+  };
 }
 
 function assertUsageWithinLimits(before, after) {
   if (after.policyRowCount > before.policyRowCount) {
     die('api_spend_policy_changed_during_preparation', { before: before.policyRowCount, after: after.policyRowCount });
   }
-  const stuck = [...after.gemini, ...after.places].filter((r) => r.status === 'reserved');
-  if (stuck.length) die('unresolved_api_reservations_after_preparation', { count: stuck.length, ids: stuck.map((r) => r.id) });
-  const policy = after.geminiPolicy;
-  if (policy?.paused === true) die('google_gemini_provider_paused');
-  if (policy?.daily_usd_limit != null && Number(after.dailyGemini.usd) > Number(policy.daily_usd_limit)) {
-    die('google_gemini_daily_usd_exceeds_policy', {
-      observed: String(after.dailyGemini.usd),
-      limit: String(policy.daily_usd_limit),
+  const reconciliation = { unreconciledProviders: [], providers: {} };
+  for (const provider of API_USAGE_PROVIDERS) {
+    const row = reconcileApiProvider(provider, before, after);
+    reconciliation.providers[provider] = row;
+    if (!row.reconciled) reconciliation.unreconciledProviders.push(provider);
+    if (row.reconciled && !row.withinLimits) {
+      die('provider_usage_exceeds_authorized_limits', { provider, ...row });
+    }
+    if (!row.reconciled && row.deltaEvents > 0) {
+      die('provider_usage_unreconciled', { provider, unreconciledProviders: [provider], providers: { [provider]: row } });
+    }
+  }
+  const bouncerRow = reconcileBouncerUsage(before, after);
+  reconciliation.providers.bouncer = bouncerRow;
+  if (!bouncerRow.reconciled) reconciliation.unreconciledProviders.push('bouncer');
+  if (!bouncerRow.reconciled && bouncerRow.deltaEvents > 0) {
+    die('provider_usage_unreconciled', {
+      provider: 'bouncer',
+      unreconciledProviders: reconciliation.unreconciledProviders,
+      providers: reconciliation.providers,
     });
   }
+  return reconciliation;
+}
+
+function assertControlLoopSignature() {
+  const srcPath = path.join(ROOT, 'services/maxOutboundControlLoop.js');
+  const src = fs.readFileSync(srcPath, 'utf8');
+  const needles = [
+    'async function runMaxOutboundControlLoop(options = {})',
+    'const programEarly = options.program || null',
+    'const seedTenantId = options.tenantId',
+    'options.pool',
+    'options.execute',
+  ];
+  const missing = needles.filter((needle) => !src.includes(needle));
+  if (missing.length) die('control_loop_signature_mismatch', { missing, srcPath });
+  const mod = require(path.join(ROOT, 'services/maxOutboundControlLoop'));
+  if (typeof mod.runMaxOutboundControlLoop !== 'function') {
+    die('control_loop_export_missing', { export: 'runMaxOutboundControlLoop' });
+  }
+  return { ok: true, export: 'runMaxOutboundControlLoop', scopedOptions: ['pool', 'tenantId', 'program', 'execute'] };
 }
 
 async function runScopedShadowPreparation(pool, program) {
+  const controlLoopSignature = assertControlLoopSignature();
   const prepStart = new Date().toISOString();
   const usageBefore = await snapshotProviderUsage(pool, prepStart);
   const { runMaxOutboundControlLoop } = require(path.join(ROOT, 'services/maxOutboundControlLoop'));
@@ -307,7 +453,7 @@ async function runScopedShadowPreparation(pool, program) {
     logger: { log() {}, warn() {}, error() {} },
   });
   const usageAfter = await snapshotProviderUsage(pool, prepStart);
-  assertUsageWithinLimits(usageBefore, usageAfter);
+  const providerReconciliation = assertUsageWithinLimits(usageBefore, usageAfter);
   if (Number(result.sent || 0) > 0) die('unexpected_send', { sent: result.sent });
   if (result.programId && result.programId !== PROGRAM_ID) {
     die('preparation_program_drift', { expected: PROGRAM_ID, actual: result.programId });
@@ -320,11 +466,8 @@ async function runScopedShadowPreparation(pool, program) {
     pendingPrepared: result.pendingPrepared ?? null,
     prepareSkippedReason: result.prepareSkippedReason ?? null,
     sent: result.sent ?? 0,
-    providerUsageDelta: {
-      geminiEvents: usageAfter.gemini.length - usageBefore.gemini.length,
-      placesEvents: usageAfter.places.length - usageBefore.places.length,
-      dailyGeminiUsdAfter: usageAfter.dailyGemini,
-    },
+    controlLoopSignature,
+    providerReconciliation,
   };
 }
 
@@ -432,6 +575,7 @@ async function buildCanaryReview(pool) {
     'SELECT name, sender_email, sending_domain FROM clients WHERE id=$1',
     [CLIENT_ID],
   )).rows[0];
+  const frozenSender = (snap.sender && typeof snap.sender === 'object') ? snap.sender : {};
   const senderResolution = prospect
     ? await resolveOutboundSenderForProspect(pool, {
       assignedAoId: prospect.assigned_ao_id,
@@ -443,8 +587,18 @@ async function buildCanaryReview(pool) {
       } : null,
     })
     : null;
-  const resolvedSender = senderResolution?.sender?.senderEmail || senderResolution?.sender?.from
-    || snap.sender?.senderEmail || null;
+  const resolvedSenderShape = senderResolution?.sender || null;
+  const resolvedSenderEmail = normalizeEmailAddress(resolvedSenderShape?.senderEmail);
+  const authorizedSenderResolution = Boolean(resolvedSenderEmail) && senderResolution?.reason == null;
+  const frozenSenderEmail = normalizeEmailAddress(frozenSender.senderEmail);
+  const frozenSenderName = String(frozenSender.senderName || '').trim();
+  const frozenSendingDomain = normalizeSendingDomain(frozenSender.sendingDomain);
+  const resolvedSendingDomain = normalizeSendingDomain(resolvedSenderShape?.sendingDomain);
+  const frozenSenderMatchesResolution = authorizedSenderResolution
+    && Boolean(frozenSenderEmail)
+    && resolvedSenderEmail === frozenSenderEmail
+    && (!frozenSenderName || String(resolvedSenderShape?.senderName || '').trim() === frozenSenderName)
+    && (!frozenSendingDomain || resolvedSendingDomain === frozenSendingDomain);
 
   const pursue = qualification?.disposition === 'pursue';
   const reviewOk = pursue
@@ -453,7 +607,8 @@ async function buildCanaryReview(pool) {
     && hashMatch === true
     && paigeSubject.length > 0
     && paigeBody.length > 0
-    && Boolean(resolvedSender);
+    && authorizedSenderResolution
+    && frozenSenderMatchesResolution;
 
   return {
     ok: reviewOk,
@@ -486,9 +641,11 @@ async function buildCanaryReview(pool) {
     messageEvaluation: messageEval,
     artifactHashes: { snapshotQualificationRecordHash: snapHash, persistedRecordHash: recordHash, match: hashMatch },
     sender: {
-      resolvedAuthorizedSenderEmail: resolvedSender,
+      resolvedAuthorizedSenderEmail: authorizedSenderResolution ? resolvedSenderEmail : null,
+      authorizedSenderResolution,
+      frozenSenderMatchesResolution,
       resolution: senderResolution,
-      envelopeSnapshotSender: snap.sender || null,
+      frozenEnvelopeSender: frozenSender,
       clientProgramSender: clientSender,
     },
     paigeEmail: { subject: paigeSubject, body: paigeBody },
@@ -498,7 +655,8 @@ async function buildCanaryReview(pool) {
       messageEvalOk: messageEval.ok,
       hashesMatch: hashMatch,
       paigeComplete: paigeSubject.length > 0 && paigeBody.length > 0,
-      senderResolved: Boolean(resolvedSender),
+      authorizedSenderResolution,
+      frozenSenderMatchesResolution,
     },
   };
 }
