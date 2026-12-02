@@ -221,7 +221,7 @@ export function createWorkspace(fixtures, initialTenant = Object.keys(fixtures)[
       next.history.push({ type: step.type, source: command.source, recordId: step.recordId || next.panels.find(p => p.id === step.panelId)?.recordId || null });
       if (layoutCommands.has(step.type)) changedLayout = true;
       if (['save_layout', 'delete_layout'].includes(step.type)) touchedSaved = true;
-      if (['prepare_objective_action', 'decide_objective_proposal', 'queue_objective_action', 'start_objective_action', 'complete_objective_action', 'evaluate_objective_result'].includes(step.type)
+      if (['prepare_objective_action', 'configure_objective_diagnostic', 'decide_objective_proposal', 'queue_objective_action', 'start_objective_action', 'complete_objective_action', 'evaluate_objective_result'].includes(step.type)
         || (step.type === 'select_entity' && fixtures[next.tenantId].records.find(r => r.id === step.recordId)?.kind === 'objective')) changedWorkflow = true;
     }
     next.history = next.history.slice(-60);
@@ -367,11 +367,20 @@ export function createWorkspace(fixtures, initialTenant = Object.keys(fixtures)[
         workflow.proposal = { id: `${record.id}:${record.nextAction.id}:${revision}`, objectiveId: record.id, actionId: record.nextAction.id,
           title: record.nextAction.title, rationale: record.nextAction.rationale, authorization: record.nextAction.authorization,
           evidenceIds: record.evidence.filter(e => e.verification === 'verified').map(e => e.id), status: 'proposed', authorizationStatus: 'pending', lifecycleStatus: 'proposed', revision,
-          preparedAt: '2026-12-01T12:00:00Z', execution: { status: 'not_started', specialist: record.nextAction.specialist?.name || null, attempts: [], result: null },
+          preparedAt: '2026-12-01T12:00:00Z', diagnostic: { scenario: 'sufficient', pauseAt: null }, execution: { status: 'not_started', specialist: record.nextAction.specialist?.name || null, attempts: [], result: null },
           verification: { status: 'unverified', criteria: [], evidenceRetrieved: false, evidenceVerified: false, qualificationRequirementSatisfied: false, objectiveOutcomeAchieved: false } };
         workflow.checkpoint = `Proposal prepared: ${record.nextAction.title}. Awaiting a specific operator decision.`;
         workflow.activity.push({ at: '2026-12-01', actor: 'Max · simulated', text: `Prepared “${record.nextAction.title}”; nothing executed.` });
         workflow.lastChangedAt = '2026-12-01'; next.lastObjectiveId = record.id;
+        break;
+      }
+      case 'configure_objective_diagnostic': {
+        const workflow = next.objectiveWorkflows[record?.id], proposal = workflow?.proposal, specialist = record?.nextAction.specialist;
+        if (command.source !== 'human' || !record || record.kind !== 'objective' || !proposal || proposal.status !== 'proposed'
+          || proposal.authorizationStatus !== 'pending' || !specialist?.scenarios?.[command.scenario] || ![null, 'running'].includes(command.pauseAt)) return false;
+        proposal.diagnostic = { scenario: command.scenario, pauseAt: command.pauseAt }; proposal.revision++; workflow.revision++;
+        workflow.checkpoint = command.pauseAt === 'running' ? 'Diagnostic mode armed: approval will pause after the simulated specialist starts.' : `Diagnostic fixture path set to ${command.scenario}; orchestration remains automatic.`;
+        workflow.activity.push({ at: '2026-12-01T12:00:30Z', actor: 'Fixture operator', text: `Configured diagnostic path: ${command.scenario}${command.pauseAt ? `, pause at ${command.pauseAt}` : ''}.` });
         break;
       }
       case 'decide_objective_proposal': {
@@ -396,15 +405,15 @@ export function createWorkspace(fixtures, initialTenant = Object.keys(fixtures)[
           || proposal.authorizationStatus !== 'approved' || proposal.execution.status !== 'not_started') return false;
         proposal.execution.status = 'queued'; proposal.lifecycleStatus = 'queued'; proposal.execution.queuedAt = '2026-12-01T12:02:00Z';
         workflow.checkpoint = `Approved action queued for ${proposal.execution.specialist}; no execution has started.`;
-        workflow.activity.push({ at: '2026-12-01T12:02:00Z', actor: 'Fixture operator', text: `Queued “${proposal.title}” for one simulated research attempt.` }); workflow.revision++;
+        workflow.activity.push({ at: '2026-12-01T12:02:00Z', actor: command.source === 'max' ? 'Max · workflow coordinator' : 'Fixture operator', text: `Queued “${proposal.title}” for one simulated research attempt.` }); workflow.revision++;
         break;
       }
       case 'start_objective_action': {
         const workflow = next.objectiveWorkflows[record?.id], proposal = workflow?.proposal, specialist = record?.nextAction.specialist;
-        const scenario = command.scenario || 'sufficient';
+        const scenario = command.scenario || proposal?.diagnostic?.scenario || 'sufficient';
         if (!record || record.kind !== 'objective' || !specialist?.scenarios?.[scenario] || !proposal
           || proposal.id !== command.proposalId || proposal.revision !== command.proposalRevision
-          || proposal.authorizationStatus !== 'approved' || proposal.execution.status !== 'queued' || proposal.execution.attempts.length) return false;
+          || scenario !== (proposal.diagnostic?.scenario || 'sufficient') || proposal.authorizationStatus !== 'approved' || proposal.execution.status !== 'queued' || proposal.execution.attempts.length) return false;
         const attempt = { id: `${proposal.id}:attempt-1`, status: 'running', scenario, startedAt: '2026-12-01T12:03:00Z', endedAt: null,
           specialistId: specialist.id, specialist: specialist.name, inputs: clone(specialist.input) };
         proposal.execution.status = 'running'; proposal.execution.activeAttemptId = attempt.id; proposal.execution.attempts.push(attempt); proposal.lifecycleStatus = 'running';

@@ -35,11 +35,12 @@ registerTool('domain', (body, record, api) => {
     body.append(ui.section('What needs to happen next', [ui.el('p', workflow.checkpoint, 'next-objective-action'), ui.el('p', record.nextAction.authorization, 'provenance-note')]));
     if (record.nextAction.specialist) body.append(ui.section('Verification acceptance criteria', ui.checkList(record.nextAction.specialist.acceptanceCriteria), { count: record.nextAction.specialist.acceptanceCriteria.length }));
     if (proposal) body.append(ui.section('Action lifecycle', ui.proposalCard(proposal,
-      decision => api.decideObjective(record, proposal, decision), (type, fields) => api.advanceObjective(record, proposal, type, fields))));
+      decision => api.decideObjective(record, proposal, decision), (scenario, pauseAt) => api.configureObjectiveDiagnostic(record, proposal, scenario, pauseAt))));
     if (proposal?.execution.attempts.length) body.append(ui.section('Execution attempts', ui.executionAttempts(proposal.execution.attempts), { count: proposal.execution.attempts.length }));
     if (proposal?.verification) body.append(ui.section('Verification', ui.verificationResult(proposal.verification)));
     const decisions = workflow.decisions.map(item => ({ at: item.at, actor: 'Fixture operator', text: `${item.decision} proposal revision ${item.proposalRevision}` })).reverse();
     body.append(ui.section('Decision history', ui.timeline(decisions), { count: decisions.length, empty: 'No decision recorded.' }));
+    body.append(ui.section('Transition history', ui.timeline([...workflow.activity].reverse()), { count: workflow.activity.length }));
     body.append(ui.section('Related records', related.map(rec => ui.recordButton(rec, { relation: rec.domain, onSelect: () => api.select(rec) })), { count: related.length }));
     body.append(ui.section('Latest verified checkpoint', ui.el('p', workflow.checkpoint, 'checkpoint')));
     return;

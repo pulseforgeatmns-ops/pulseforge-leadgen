@@ -45,13 +45,12 @@ test('objective details, investigation, Max proposal decision and reload continu
   const detailsBeforeDecision = await scrollState(page, 'domain');
   const investigationBeforeDecision = await scrollState(page, 'investigation');
   await page.evaluate(() => [...document.querySelectorAll('.proposal-actions button')].find(b => /Approve/.test(b.textContent)).click());
-  await page.waitForFunction(() => window.livingWorkspace.getState().objectiveWorkflows['harbor-objective-1'].proposal?.status === 'approved');
-  await new Promise(resolve => setTimeout(resolve, 50));
-  assert.match(await page.$eval('.objective-proposal', n => n.textContent), /approved.*not_started/is);
+  await page.waitForFunction(() => window.livingWorkspace.getState().objectiveWorkflows['harbor-objective-1'].proposal?.verification.status === 'verified');
+  assert.match(await page.$eval('.objective-proposal', n => n.textContent), /approved.*completed.*verified/is);
   const detailsAfterDecision = await scrollState(page, 'domain');
   assert.equal(detailsAfterDecision.top, Math.min(detailsBeforeDecision.top, detailsAfterDecision.max));
   assert.equal((await scrollState(page, 'investigation')).top, investigationBeforeDecision.top);
-  assert.equal(await page.$eval('.objective-proposal', proposal => { const body = proposal.closest('.panel-body'), p = proposal.getBoundingClientRect(), b = body.getBoundingClientRect(); return p.bottom >= b.top && p.top <= b.bottom; }), true);
+  assert.equal(await page.evaluate(() => { const proposal = document.querySelector('.objective-proposal'), body = proposal?.closest('.panel-body'); if (!proposal || !body) return false; const p = proposal.getBoundingClientRect(), b = body.getBoundingClientRect(); return p.bottom >= b.top && p.top <= b.bottom; }), true);
 
   await page.reload(); await page.waitForFunction(() => window.livingWorkspace?.getState().panels.length === 2);
   current = await state(page); assert.equal(current.layoutLocked, true); assert.equal(current.lastObjectiveId, 'harbor-objective-1');

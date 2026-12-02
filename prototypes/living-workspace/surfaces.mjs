@@ -1,6 +1,7 @@
 // Reusable, dependency-free surface components for registered workspace tools.
 // Pure DOM builders: no state, no dispatch. Future agent tools (Scout, Emmett,
 // Paige, Penny, Rex) compose the same pieces with their own fixture data.
+import { lifecycleLabel } from './workflow-coordinator.mjs';
 export function el(tag, text, className, attrs = {}) {
   const n = document.createElement(tag);
   if (text) n.textContent = text;
@@ -106,21 +107,25 @@ export function checkList(items) {
 export function milestoneList(items) {
   return items.map(item => { const row = el('div', '', `milestone milestone-${item.status}`); row.append(chip(item.status, item.status), el('span', item.title)); return row; });
 }
-export function proposalCard(proposal, decide, advance) {
+export function proposalCard(proposal, decide, configureDiagnostic) {
   const card = el('article', '', `objective-proposal proposal-${proposal.status}`);
-  card.append(el('p', 'Reviewable action proposal', 'eyebrow'), el('h4', proposal.title), el('p', proposal.rationale),
+  card.append(el('p', 'Reviewable action proposal', 'eyebrow'), el('h4', proposal.title), el('p', lifecycleLabel(proposal), 'lifecycle-status'), el('p', proposal.rationale),
     factGrid([['Action', proposal.lifecycleStatus], ['Authorization', proposal.authorizationStatus], ['Execution', proposal.execution.status], ['Verification', proposal.verification.status], ['Assigned specialist', proposal.execution.specialist || 'None'], ['Approval scope', proposal.authorization]]));
   if (proposal.status === 'proposed') {
     const actions = el('div', '', 'proposal-actions');
     actions.append(action('Approve proposal', `Approve ${proposal.title}`, () => decide('approved'), 'primary'),
       action('Reject', `Reject ${proposal.title}`, () => decide('rejected'), 'quiet')); card.append(actions);
   } else card.append(chip(`${proposal.authorizationStatus} · ${proposal.execution.status} · ${proposal.verification.status}`, proposal.authorizationStatus));
-  const controls = el('div', '', 'proposal-actions');
-  if (proposal.authorizationStatus === 'approved' && proposal.execution.status === 'not_started') controls.append(action('Queue approved action', `Queue ${proposal.title}`, () => advance('queue_objective_action'), 'primary'));
-  if (proposal.execution.status === 'queued') controls.append(action('Start simulated research', `Start ${proposal.title}`, () => advance('start_objective_action', { scenario: 'sufficient' }), 'primary'));
-  if (proposal.execution.status === 'running') controls.append(action('Record fixture result', `Complete ${proposal.title}`, () => advance('complete_objective_action', { attemptId: proposal.execution.activeAttemptId }), 'primary'));
-  if (proposal.execution.status === 'completed' && proposal.verification.status === 'unverified') controls.append(action('Evaluate result', `Evaluate ${proposal.title}`, () => advance('evaluate_objective_result'), 'primary'));
-  if (controls.childElementCount) card.append(controls);
+  if (proposal.status === 'proposed') {
+    const diagnostics = el('details', '', 'diagnostic-controls'); diagnostics.append(el('summary', 'Fixture diagnostics · test only'));
+    const note = el('p', 'Default approval runs the sufficient fixture path automatically. Diagnostics change only the deterministic test outcome and remain revision-bound.', 'provenance-note');
+    const controls = el('div', '', 'proposal-actions diagnostic-actions');
+    for (const [label, scenario, pauseAt] of [['Default automatic path', 'sufficient', null], ['Pause after research starts', 'sufficient', 'running'], ['Insufficient-evidence path', 'insufficient', null], ['Execution-failure path', 'failure', null]]) {
+      const selected = proposal.diagnostic?.scenario === scenario && (proposal.diagnostic?.pauseAt || null) === pauseAt;
+      const button = action(`${selected ? '✓ ' : ''}${label}`, `Diagnostic: ${label}`, () => configureDiagnostic(scenario, pauseAt), 'quiet'); if (selected) button.setAttribute('aria-pressed', 'true'); controls.append(button);
+    }
+    diagnostics.append(note, controls); card.append(diagnostics);
+  }
   return card;
 }
 export function executionAttempts(attempts) {

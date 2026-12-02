@@ -5,6 +5,7 @@ import { fixtures } from './fixtures.mjs';
 import { createWorkspace, tools } from './store.mjs';
 import { renderTool } from './tools.mjs';
 import { statusChip, chip } from './surfaces.mjs';
+import { createWorkflowCoordinator } from './workflow-coordinator.mjs';
 
 let layoutStorage = null;
 try { layoutStorage = window.localStorage; } catch { /* in-memory fallback */ }
@@ -85,6 +86,9 @@ const toolApi = () => ({
   },
   advanceObjective(record, proposal, type, fields = {}) {
     return send(type, { recordId: record.id, objectiveId: record.id, proposalId: proposal.id, proposalRevision: proposal.revision, ...fields });
+  },
+  configureObjectiveDiagnostic(record, proposal, scenario, pauseAt = null) {
+    return send('configure_objective_diagnostic', { recordId: record.id, objectiveId: record.id, proposalId: proposal.id, proposalRevision: proposal.revision, scenario, pauseAt });
   },
   runAction(record, a) {
     if (a.kind === 'max') { if (!workspace.getState().maxOpen) toggleMax(); return askMax('What is still outstanding?'); }
@@ -671,6 +675,7 @@ document.addEventListener('keydown', e => {
   if (e.key.toLowerCase() === 'z') { e.preventDefault(); send(e.shiftKey ? 'redo_layout' : 'undo_layout'); }
 });
 workspace.subscribe(render); render(workspace.getState());
+createWorkflowCoordinator(workspace, fixtures);
 openDemonstration();
 new ResizeObserver(() => render(workspace.getState())).observe($('work-area'));
 // Explicit prototype inspection seam for deterministic tests, not a production API.

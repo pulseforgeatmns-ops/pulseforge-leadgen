@@ -47,7 +47,9 @@ test('rejection blocks execution and an approved action cannot execute twice', (
 });
 
 test('insufficient evidence fails verification while specialist failure remains unverified', () => {
-  const insufficient = createWorkspace(fixtures), proposal = prepare(insufficient); decide(insufficient, proposal); action(insufficient, 'queue_objective_action', proposal);
+  const insufficient = createWorkspace(fixtures); let proposal = prepare(insufficient);
+  send(insufficient, 'configure_objective_diagnostic', { recordId: 'harbor-objective-1', objectiveId: 'harbor-objective-1', proposalId: proposal.id, proposalRevision: proposal.revision, scenario: 'insufficient', pauseAt: null });
+  proposal = insufficient.getState().objectiveWorkflows['harbor-objective-1'].proposal; decide(insufficient, proposal); action(insufficient, 'queue_objective_action', proposal);
   action(insufficient, 'start_objective_action', proposal, { scenario: 'insufficient' });
   let attempt = insufficient.getState().objectiveWorkflows['harbor-objective-1'].proposal.execution.attempts[0];
   action(insufficient, 'complete_objective_action', proposal, { attemptId: attempt.id }); action(insufficient, 'evaluate_objective_result', proposal);
@@ -55,7 +57,9 @@ test('insufficient evidence fails verification while specialist failure remains 
   assert.equal(current.verification.status, 'verification_failed'); assert.equal(current.verification.evidenceRetrieved, true);
   assert.equal(current.verification.evidenceVerified, false); assert.equal(current.verification.qualificationRequirementSatisfied, false);
 
-  const failed = createWorkspace(fixtures), failedProposal = prepare(failed); decide(failed, failedProposal); action(failed, 'queue_objective_action', failedProposal);
+  const failed = createWorkspace(fixtures); let failedProposal = prepare(failed);
+  send(failed, 'configure_objective_diagnostic', { recordId: 'harbor-objective-1', objectiveId: 'harbor-objective-1', proposalId: failedProposal.id, proposalRevision: failedProposal.revision, scenario: 'failure', pauseAt: null });
+  failedProposal = failed.getState().objectiveWorkflows['harbor-objective-1'].proposal; decide(failed, failedProposal); action(failed, 'queue_objective_action', failedProposal);
   action(failed, 'start_objective_action', failedProposal, { scenario: 'failure' });
   attempt = failed.getState().objectiveWorkflows['harbor-objective-1'].proposal.execution.attempts[0]; action(failed, 'complete_objective_action', failedProposal, { attemptId: attempt.id });
   current = failed.getState().objectiveWorkflows['harbor-objective-1'].proposal;

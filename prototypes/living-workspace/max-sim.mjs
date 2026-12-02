@@ -103,9 +103,9 @@ export function planMaxTurn(utterance, state, fixture, env = {}) {
     }
     if (/what should we do next|next action|what needs to happen next/.test(text) && !/prepare/.test(text)) {
       const next = !proposal ? `Prepare “${sel.nextAction.title}”.` : proposal.status === 'proposed' ? 'Review and approve or reject the proposal.'
-        : proposal.authorizationStatus === 'rejected' ? 'Prepare a revised proposal if the objective still matters.' : proposal.execution.status === 'not_started' ? 'Queue the approved action.'
-          : proposal.execution.status === 'queued' ? 'Start the bounded simulated specialist.' : proposal.execution.status === 'running' ? 'Record the deterministic fixture result.'
-            : proposal.execution.status === 'completed' && proposal.verification.status === 'unverified' ? 'Evaluate the result against its acceptance criteria.'
+        : proposal.authorizationStatus === 'rejected' ? 'Prepare a revised proposal if the objective still matters.' : proposal.execution.status === 'not_started' || proposal.execution.status === 'queued' ? 'Max is preparing the approved research automatically.'
+          : proposal.execution.status === 'running' ? 'The bounded simulated specialist is running; no operator action is required.'
+            : proposal.execution.status === 'completed' && proposal.verification.status === 'unverified' ? 'Max is evaluating the result against its acceptance criteria.'
               : proposal.verification.qualificationRequirementSatisfied ? 'Operator qualification review is still required; the objective remains open.' : 'The blocker remains unresolved; prepare a different bounded next action.';
       return say('objective-next', `Next: ${next} ${sel.nextAction.rationale}`);
     }
@@ -303,9 +303,8 @@ export function suggestions(state, fixture) {
   const first = fixture.records.find(r => r.kind === 'object' && r.domain === 'acquisition');
   if (ctx.selected?.kind === 'objective') {
     const proposal = state.objectiveWorkflows[ctx.selected.id]?.proposal;
-    const action = !proposal ? 'Prepare the next action' : proposal.status === 'proposed' ? 'What does approval authorize?' : proposal.execution.status === 'not_started' ? 'Queue the approved action'
-      : proposal.execution.status === 'queued' ? 'Start the research specialist' : proposal.execution.status === 'running' ? 'Record the research result'
-        : proposal.execution.status === 'completed' && proposal.verification.status === 'unverified' ? 'Evaluate the result' : 'What should we do next?';
+    const action = !proposal ? 'Prepare the next action' : proposal.status === 'proposed' ? 'What does approval authorize?'
+      : ['not_started', 'queued', 'running'].includes(proposal.execution.status) || (proposal.execution.status === 'completed' && proposal.verification.status === 'unverified') ? 'What is the execution status?' : 'What should we do next?';
     return ["What's blocking this objective?", action, 'What is the execution status?'];
   }
   if (ctx.selected?.kind === 'object') {

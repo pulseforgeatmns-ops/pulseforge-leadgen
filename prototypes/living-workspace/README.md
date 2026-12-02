@@ -49,6 +49,25 @@ Tablet acceptance steps (900×700 or 1024×768 landscape):
 7. Confirm Investigation shows evidence provenance, confidence, uncertainty and gaps; Details says the qualification requirement is satisfied but the objective outcome is `false` and operator review remains.
 8. Throughout, confirm panel geometry, Layout Lock, pinned records, navigation history and each panel's scroll position are preserved.
 
+## V0.9.1 — Operator orchestration
+
+Max now coordinates the bounded lifecycle after the operator's single meaningful decision. Approving the displayed revision durably records authorization first; the fixture coordinator then queues exactly that action, starts one simulated specialist attempt, records its deterministic result, and evaluates it. Rendering, navigation, panel refreshes, Layout Lock and the Max drawer do not drive the coordinator. Rejected, stale, failed, interrupted and verification-failed workflows stop without retrying or broadening scope.
+
+The compact status moves through **Authorized — preparing research**, **Research in progress**, **Evaluating evidence**, and a verified, additional-evidence-needed, failed, or interrupted terminal state. Details and Investigation retain the underlying transition, attempt, decision, evidence and evaluation history. Normal operation has no Queue, Start or Evaluate buttons.
+
+An explicitly separated **Fixture diagnostics · test only** disclosure is available before approval. It can select the insufficient-evidence or execution-failure fixture path, or pause after research starts. Changing diagnostics revises the proposal, so any older approval becomes stale. A paused running attempt becomes explicitly interrupted on reload, stays unverified, and is never automatically retried.
+
+V0.9.1 tablet acceptance (900×700 or 1024×768 landscape):
+
+1. Select **Objectives → Qualify the next local opportunity**, enable Layout Lock, and note both panel positions and scroll offsets.
+2. Ask Max **Prepare the next action** and inspect the exact scope.
+3. Tap **Approve proposal** once. Do not perform any queue, start or evaluation step.
+4. Observe the compact lifecycle status advance automatically to **Research completed — evidence verified**.
+5. Confirm exactly one attempt, two fictional evidence references, a passed decision-path requirement, and `Objective outcome achieved: false`.
+6. Confirm selection, Layout Lock, geometry, pinned/following state, navigation and independent panel scroll positions did not change.
+7. In a fresh fixture session, prepare the proposal, open **Fixture diagnostics · test only**, choose **Pause after research starts**, then approve.
+8. Reload while the status is **Research in progress**. Return to the objective and confirm **Execution interrupted — recovery required**, one interrupted attempt, unverified evidence, and no retry control or duplicate attempt.
+
 ## V0.6 — Living Business Field
 
 The solar-system visuals (sun, planets, moons, rings, orbital tracks) are gone. The field is now a quiet spatial environment:
