@@ -15,12 +15,13 @@
 #   migrate       — apply acquisition migrations in strict order (fail closed)
 #   deploy-gate   — print exact Render release-gate workflow_dispatch steps
 #   post-deploy   — read-only HTTP checks (no send, no cron mutation)
+#   post-deploy-shadow — full shadow rollout (migrations, supersede, prep, canary JSON)
 
 set -euo pipefail
 
 REPO="${PULSEFORGE_REPO:-pulseforgeatmns-ops/pulseforge-leadgen}"
 DEPLOY_BRANCH="${DEPLOY_BRANCH:-migration/render-current-main}"
-RELEASE_SHA="${RELEASE_SHA:-73a15f05d94f34e405ee199360183b1da0599a8f}"
+RELEASE_SHA="${RELEASE_SHA:-d87254a80fc02fb8cc2fe81728e578a06766004c}"
 FULL_REGRESSION_WORKFLOW="${FULL_REGRESSION_WORKFLOW:-full-regression.yml}"
 APP_URL="${APP_URL:-https://pulseforge-api-migration.onrender.com}"
 
@@ -150,6 +151,16 @@ cmd_post_deploy() {
   info "Do NOT authorize daily outbound send until replacement canary approval."
 }
 
+cmd_post_deploy_shadow() {
+  require_sha
+  [[ -n "${DATABASE_URL:-}" ]] || die "DATABASE_URL required (Render shell already injects it)"
+  export RELEASE_SHA
+  export APP_URL
+  export SUPERSEDE_APPROVAL_REF="${SUPERSEDE_APPROVAL_REF:-anchor-post-deploy-shadow-${RELEASE_SHA:0:8}}"
+  info "Running post-deploy shadow rollout (sending stays OFF). Approval ref: $SUPERSEDE_APPROVAL_REF"
+  node scripts/engineering/postDeployShadowRolloutComplete.cjs --confirm-production
+}
+
 SUB="${1:-plan}"
 case "$SUB" in
   plan) cmd_plan ;;
@@ -157,7 +168,8 @@ case "$SUB" in
   migrate) cmd_migrate ;;
   deploy-gate) cmd_deploy_gate ;;
   post-deploy) cmd_post_deploy ;;
+  post-deploy-shadow) cmd_post_deploy_shadow ;;
   *)
-    die "Usage: $0 {plan|verify-ci|migrate|deploy-gate|post-deploy}"
+    die "Usage: $0 {plan|verify-ci|migrate|deploy-gate|post-deploy|post-deploy-shadow}"
     ;;
 esac
