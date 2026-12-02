@@ -3,7 +3,7 @@
 // dispatch directly or touch other panels.
 import { tools } from './store.mjs';
 import { pipelines } from './fixtures.mjs';
-import { businessAssessment, calculateScorecard } from './scoring.mjs';
+import { businessAssessment, businessWorkflowNarrative, calculateScorecard } from './scoring.mjs';
 import * as ui from './surfaces.mjs';
 
 const registry = new Map();
@@ -56,7 +56,6 @@ registerTool('domain', (body, record, api) => {
       const recommendation = verifiedDecisionMaker ? 'Review the verified decision-path evidence and make the qualification decision. Do not treat the missing direct contact details as permission to reach out.' : profile.recommendation;
       body.append(ui.header({ eyebrow: `${record.type} · unified business profile`, title: record.name,
         chips: [ui.chip(record.stage, 'stage'), ui.statusChip(record.status)], lede: profile.identity.context }));
-      body.append(ui.businessSummary(assessment));
       const proposal = workflow?.proposal;
       const actionState = !proposal ? ['Ask Max to investigate', 'Max will prepare a bounded research proposal for you to review.']
         : proposal.status === 'proposed' ? ['Review Max’s proposal', 'Review the exact research scope and decide whether to approve it.']
@@ -65,6 +64,8 @@ registerTool('domain', (body, record, api) => {
               : proposal.execution.status === 'failed' || proposal.execution.status === 'interrupted' ? ['Review what happened', 'Research stopped and requires a new operator decision.']
                 : ['Review what Max found', proposal.verification.status === 'verified' ? 'Review the evidence and the remaining qualification decision.' : 'Review the current research result and what is still missing.'];
       body.append(ui.primaryBusinessAction(...actionState, () => api.runBusinessAction(record, objective)));
+      body.append(ui.businessSummary(assessment));
+      body.append(ui.workflowNarrative(businessWorkflowNarrative(workflow)));
       body.append(investigate);
       body.append(ui.section('About the business', [ui.factGrid([['Trading name', profile.identity.tradingName], ['Legal name', profile.identity.legalName], ['Location', profile.identity.location], ['Industry', profile.identity.industry], ['Footprint', profile.identity.footprint], ['Relationship', profile.relationship.status]]), ui.el('p', record.summary, 'checkpoint')]));
       body.append(ui.section('Opportunity scorecard', ui.opportunityScorecard(score)));
@@ -133,6 +134,10 @@ registerTool('investigation', (body, record, api) => {
       const score = calculateScorecard(record, workflow), resultEvidence = workflow?.proposal?.execution.result?.evidence || [];
       body.append(ui.header({ eyebrow: 'Business investigation', title: record.name, chips: [ui.chip(record.stage, 'stage'), ui.statusChip(record.status)], lede: 'Evidence, uncertainties, notes and score support for the same selected business.' }));
       body.append(ui.section('Explainable scorecard', ui.opportunityScorecard(score)));
+      if (workflow?.proposal?.execution.result) {
+        const result = workflow.proposal.execution.result, verification = workflow.proposal.verification;
+        body.append(ui.section('What Max found', [ui.el('p', result.summary, 'checkpoint'), ui.el('p', `What changed · ${verification.summary || 'The evidence review is not complete.'}`, 'business-note'), ui.el('p', `Still unresolved · ${result.gaps?.join(' ') || 'No unresolved fixture gap recorded.'}`, 'business-note'), ui.el('p', businessWorkflowNarrative(workflow).next, 'next-objective-action')]));
+      }
       body.append(ui.section('Evidence and provenance', ui.evidenceList([...profile.scoreEvidence, ...resultEvidence]), { count: profile.scoreEvidence.length + resultEvidence.length }));
       body.append(ui.section('Buying signals', ui.signalList(record.signals), { count: record.signals.length }));
       body.append(ui.section('Research findings', ui.findingList(record.findings), { count: record.findings.length }));

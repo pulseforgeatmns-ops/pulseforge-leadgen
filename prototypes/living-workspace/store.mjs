@@ -17,7 +17,7 @@ export function createWorkspace(fixtures, initialTenant = Object.keys(fixtures)[
   let state;
   let past = [], future = [];
   const layoutKeys = ['panels', 'focused', 'fieldMode', 'fieldDock', 'fieldRatio', 'savedLayouts'];
-  const navKeys = ['selected', 'fieldFocus', 'lens', 'entityQuery', 'entityDomain'];
+  const navKeys = ['selected', 'fieldFocus', 'lens', 'entityQuery', 'entityDomain', 'workspaceView'];
   let navPast = [], navFuture = [], preference = null, lastResult = { ok: true };
   const capture = () => Object.fromEntries(layoutKeys.map(key => [key, clone(state[key])]));
   const layoutCommands = new Set(['open_tool', 'dock_panel', 'resize_panel', 'move_panel', 'maximize_panel', 'close_panel', 'minimize_panel', 'restore_panel', 'set_field_mode', 'restore_checkpoint', 'pin_panel', 'set_field_dock', 'arrange_layout', 'save_layout', 'load_layout', 'delete_layout']);
@@ -25,6 +25,7 @@ export function createWorkspace(fixtures, initialTenant = Object.keys(fixtures)[
   const storageKey = id => `pulseforge.fixture.layouts.v1.${id}`;
   const preferenceKey = id => `pulseforge.fixture.workspace.v1.${id}`;
   const workflowKey = id => `pulseforge.fixture.objectives.v1.${id}`;
+  const contextKey = id => `pulseforge.fixture.context.v1.${id}`;
   const defaultWorkflows = id => Object.fromEntries(fixtures[id].objectives.map(objective => [objective.id, {
     revision: 0, proposal: null, decisions: [], checkpoint: objective.checkpoint, activity: [], lastChangedAt: null,
   }]));
@@ -63,6 +64,22 @@ export function createWorkspace(fixtures, initialTenant = Object.keys(fixtures)[
     try {
       if (!storage) { s.storageWarning = true; return true; }
       storage.setItem(workflowKey(s.tenantId), JSON.stringify({ objectives: s.objectiveWorkflows, lastObjectiveId: s.lastObjectiveId })); return true;
+    } catch { s.storageWarning = true; return false; }
+  }
+  function readContext(id) {
+    try {
+      const saved = JSON.parse(storage?.getItem(contextKey(id)) || 'null');
+      const record = fixtures[id].records.find(item => item.id === saved?.selected);
+      return record?.kind === 'object' && record.businessProfile && ['focus', 'explore'].includes(saved.workspaceView)
+        ? { selected: record.id, workspaceView: saved.workspaceView, fieldFocus: record.domain, lens: 'entities' } : null;
+    } catch { return null; }
+  }
+  function persistContext(s) {
+    const record = fixtures[s.tenantId].records.find(item => item.id === s.selected);
+    if (record?.kind !== 'object' || !record.businessProfile) return true;
+    try {
+      if (!storage) { s.storageWarning = true; return true; }
+      storage.setItem(contextKey(s.tenantId), JSON.stringify({ selected: record.id, workspaceView: s.workspaceView })); return true;
     } catch { s.storageWarning = true; return false; }
   }
   function validTemplate(t) {
@@ -121,11 +138,13 @@ export function createWorkspace(fixtures, initialTenant = Object.keys(fixtures)[
   function switchTenant(tenantId) {
     if (!Object.hasOwn(fixtures, tenantId)) throw new Error('Unknown fixture tenant');
     generation++; past = []; future = []; navPast = []; navFuture = []; preference = readPreference(tenantId);
-    const workflow = readWorkflow(tenantId);
-    state = { tenantId, generation, selected: null, trail: [], panels: [], focused: null,
+    // A fresh page restores the last focused business. An explicit tenant
+    // switch still starts with a clean active context, preserving isolation.
+    const workflow = readWorkflow(tenantId), context = state ? null : readContext(tenantId);
+    state = { tenantId, generation, selected: context?.selected || null, trail: context?.selected ? [context.selected] : [], panels: [], focused: null,
       history: [], messages: [], maxOpen: false, fieldMode: 'docked', fieldDock: 'top', fieldRatio: .48, savedLayouts: readLayouts(tenantId), canUndo: false, canRedo: false, storageWarning: false, fieldView: { x: 0, y: 0, zoom: 1 }, fieldFocus: null, layoutCheckpoint: null, canBack: false, canForward: false, hasPreference: !!preference,
       // Lens/context are navigation, never composition. Lock therefore never blocks them.
-      lens: 'operations', entityQuery: '', entityDomain: 'all', nodeBudget: 18,
+      lens: context?.lens || 'operations', entityQuery: '', entityDomain: 'all', nodeBudget: 18, workspaceView: context?.workspaceView || 'explore',
       layoutLocked: !!preference?.locked, compositionRevision: preference?.revision || 0,
       objectiveWorkflows: workflow.objectives, lastObjectiveId: workflow.lastObjectiveId };
     // Switching tenants restores protected logical field geometry immediately;
@@ -192,7 +211,7 @@ export function createWorkspace(fixtures, initialTenant = Object.keys(fixtures)[
       reconcile(state);
       state.canBack = navPast.length > 0; state.canForward = navFuture.length > 0;
       state.history = [...state.history, { type: command.type, source: command.source, recordId: state.selected }].slice(-60);
-      lastResult = { ok: true }; emit(); return true;
+      persistContext(state); lastResult = { ok: true }; emit(); return true;
     }
     const before = capture();
     const next = clone(state);
@@ -240,6 +259,7 @@ export function createWorkspace(fixtures, initialTenant = Object.keys(fixtures)[
     if (changedLayout) state.compositionRevision++;
     if (touchedSaved && !persist()) return reject('persistence_failed');
     if (prefChanged && !persistPreference()) return reject('persistence_failed');
+    if (navKeys.some(k => state[k] !== undefined) && (state.selected !== null || list.some(step => step.type === 'set_workspace_view'))) persistContext(state);
     lastResult = { ok: true }; emit(); return true;
   }
   // Startup composition (system, not an operator action): no undo, navigation or history
@@ -336,6 +356,9 @@ export function createWorkspace(fixtures, initialTenant = Object.keys(fixtures)[
       case 'set_lens':
         if (!['operations', 'entities', 'objectives'].includes(command.lens)) return false;
         next.lens = command.lens; break;
+      case 'set_workspace_view':
+        if (!['focus', 'explore'].includes(command.mode)) return false;
+        next.workspaceView = command.mode; break;
       case 'set_entity_filter':
         if (typeof command.query !== 'string' || command.query.length > 80 || !['all', ...fixtures[next.tenantId].overview.domains.map(d => d.id)].includes(command.domain)) return false;
         next.entityQuery = command.query; next.entityDomain = command.domain; break;
@@ -356,6 +379,7 @@ export function createWorkspace(fixtures, initialTenant = Object.keys(fixtures)[
       case 'select_entity':
         if (!record) return false;
         next.selected = record.id;
+        next.workspaceView = record.kind === 'object' && record.businessProfile ? 'focus' : 'explore';
         if (record.kind === 'objective') next.lastObjectiveId = record.id;
         next.trail = [...next.trail.filter(id => id !== record.id), record.id].slice(-20);
         break;

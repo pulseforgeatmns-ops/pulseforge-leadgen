@@ -171,6 +171,15 @@ export function planMaxTurn(utterance, state, fixture, env = {}) {
     const objective = sel.businessProfile.relatedObjectives.map(id => fixture.records.find(record => record.id === id)).find(Boolean);
     const workflow = objective ? state.objectiveWorkflows[objective.id] : null;
     const score = calculateScorecard(sel, workflow), verified = workflow?.proposal?.verification.qualificationRequirementSatisfied;
+    if (/show me what matters|what matters( right now)?/.test(text)) {
+      const gaps = verified ? 'Direct contact details and the operator qualification decision remain open.' : 'The decision-maker and direct contact details remain unconfirmed.';
+      return say('business-matters', `${sel.name} has strong opportunity potential but is not ready for outreach. ${gaps} ${verified ? 'Review Max’s findings next.' : 'The next useful step is a bounded decision-path investigation.'}`);
+    }
+    if (/show me (the )?(evidence|what max found|findings)|review what max found/.test(text)) {
+      return plan('business-evidence', [{ type: 'set_workspace_view', mode: 'explore' }], after => after.selected === sel.id
+        ? `Showing ${sel.name} evidence and findings in Explore view. The business remains selected; supporting sources, uncertainties, and the next decision are available in Investigation.`
+        : `I could not preserve ${sel.name} as the selected business, so I did not claim the findings were opened.`);
+    }
     if (/why.*(promising|attractive|good)|what makes.*promising/.test(text)) {
       const top = scoreExplanation(score).slice(0, 3).join(' ');
       return say('business-promising', `${sel.name} has ${score.attractiveness}/100 opportunity attractiveness, based on the fixture criteria—not a prediction. ${top} Contact readiness is only ${score.contactReadiness}/100 and is a separate decision.`);

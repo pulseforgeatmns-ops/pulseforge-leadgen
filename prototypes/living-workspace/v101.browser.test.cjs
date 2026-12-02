@@ -41,6 +41,7 @@ test('tablet search dismissal and governed action preserve locked geometry and p
   assert.equal(await page.$eval('#entity-suggestions', node => node.hidden), true);
   assert.equal(await page.$eval('#entity-search', node => document.activeElement === node), false);
   assert.equal(await page.$eval('[data-object-id="harbor-acquisition-1"]', node => document.activeElement === node), true);
+  await page.tap('[data-workspace-view="explore"]');
   await page.tap('#layout-lock');
   const before = await page.evaluate(() => window.livingWorkspace.getState().panels.map(({ dock, x, y, width, height }) => ({ dock, x, y, width, height })));
   const details = '.panel[data-panel-id^="domain:"] .panel-body', investigation = '.panel[data-panel-id^="investigation:"] .panel-body';

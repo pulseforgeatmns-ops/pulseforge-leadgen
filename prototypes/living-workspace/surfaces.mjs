@@ -216,6 +216,13 @@ export function primaryBusinessAction(label, description, onClick) {
   const text = el('div'); text.append(el('span', 'Next action', 'eyebrow'), el('p', description));
   wrap.append(text, action(label, label, onClick, 'primary')); return wrap;
 }
+
+export function workflowNarrative(narrative) {
+  const card = el('section', '', 'workflow-narrative', { 'aria-label': 'Workflow progress' });
+  card.append(el('p', 'Workflow progress', 'eyebrow'), el('h3', narrative.stage));
+  const rows = [['Max has completed', narrative.completed], ['Needs your attention', narrative.attention], ['What happens next', narrative.next], ['Current blocker', narrative.blocker]];
+  const dl = el('dl'); for (const [name, value] of rows) dl.append(el('dt', name), el('dd', value)); card.append(dl); return card;
+}
 export function contactList(contacts) {
   return contacts.map(contact => { const card = el('article', '', `contact-card contact-${contact.status}`); card.append(
     el('strong', contact.name || 'Contact not established'), chip(contact.status, contact.status === 'confirmed' ? 'confidence-high' : 'muted'),

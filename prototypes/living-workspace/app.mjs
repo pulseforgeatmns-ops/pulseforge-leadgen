@@ -19,6 +19,9 @@ const lensControl = document.createElement('nav');
 lensControl.className = 'lens-control'; lensControl.setAttribute('aria-label', 'Workspace lens');
 for (const lens of ['operations', 'entities', 'objectives']) { const b = document.createElement('button'); b.type = 'button'; b.dataset.lens = lens; b.textContent = lens[0].toUpperCase() + lens.slice(1); lensControl.append(b); }
 $('field').querySelector('.field-header').append(lensControl);
+const viewControl = document.createElement('nav'); viewControl.className = 'view-control'; viewControl.setAttribute('aria-label', 'Workspace view');
+for (const [mode, label] of [['focus', 'Focus'], ['explore', 'Explore']]) { const b = document.createElement('button'); b.type = 'button'; b.dataset.workspaceView = mode; b.textContent = label; viewControl.append(b); }
+document.querySelector('.workspace-bar').append(viewControl);
 const entitySearch = document.createElement('input'); entitySearch.id = 'entity-search'; entitySearch.type = 'search'; entitySearch.placeholder = 'Search entities'; entitySearch.setAttribute('aria-label', 'Search entities'); entitySearch.hidden = true;
 entitySearch.setAttribute('role', 'combobox'); entitySearch.setAttribute('aria-autocomplete', 'list'); entitySearch.setAttribute('aria-controls', 'entity-suggestions'); entitySearch.setAttribute('aria-expanded', 'false');
 const entitySearchWrap = document.createElement('div'); entitySearchWrap.className = 'entity-search-wrap'; entitySearchWrap.hidden = true;
@@ -100,11 +103,17 @@ const toolApi = () => ({
   runBusinessAction(record, objective) {
     if (!objective) return false;
     const workflow = workspace.getState().objectiveWorkflows[objective.id];
-    selectObjective(objective);
     if (!workflow?.proposal) {
+      selectObjective(objective);
       if (!workspace.getState().maxOpen) toggleMax();
       return askMax('Prepare the next action');
     }
+    if (workflow.proposal.status === 'proposed') return selectObjective(objective);
+    const investigation = workspace.getState().panels.find(panel => panel.toolId === 'investigation' && panel.recordId === record.id);
+    const commands = [{ type: 'set_workspace_view', mode: 'explore' }];
+    if (investigation) commands.push({ type: 'focus_panel', panelId: investigation.id });
+    batch(commands);
+    $('status').textContent = 'Showing what Max found for Northgate Bakery. The business remains selected.';
     return true;
   },
 });
@@ -146,7 +155,7 @@ function gesture(handle, node, panelId, resize) {
 }
 function makePanel(panel) {
   const tool = tools[panel.toolId], record = recordFor(panel.recordId);
-  const node = element('section', '', 'panel'); node.dataset.panelId = panel.id;
+  const node = element('section', '', 'panel'); node.dataset.panelId = panel.id; node.dataset.toolId = panel.toolId;
   node.tabIndex = -1; node.setAttribute('aria-label', `${tool.title}: ${record.name}`);
   const header = element('header');
   const grip = button('', `Move ${tool.title}; drag or use arrow keys`, () => send('focus_panel', { panelId: panel.id }));
@@ -298,6 +307,7 @@ function render(state) {
   // Apply the Max reflow before measuring the work area; otherwise the first
   // frame after opening Max can retain the pre-conversation width.
   document.body.dataset.maxOpen = String(state.maxOpen);
+  document.body.dataset.workspaceView = state.workspaceView;
   $('work-area').dataset.fieldMode = state.fieldMode;
   $('empty-tools').hidden = state.panels.length > 0 || state.fieldMode !== 'docked';
   document.querySelectorAll('[data-field-mode]').forEach(b => b.setAttribute('aria-pressed', String(b.dataset.fieldMode === state.fieldMode)));
@@ -315,6 +325,8 @@ function render(state) {
   for (const [id, node] of panelNodes) if (!state.panels.some(p => p.id === id)) { node.remove(); panelNodes.delete(id); }
   const area = $('work-area').getBoundingClientRect();
   const layout = workspaceGeometry(state, area.width, area.height);
+  const selectedRecord = recordFor(state.selected);
+  const focusBusiness = state.workspaceView === 'focus' && selectedRecord?.kind === 'object' && selectedRecord.businessProfile;
   const field = innerWidth <= 700 && state.fieldMode === 'docked' ? { x: 0, y: 0, width: area.width, height: area.height } : layout.field;
   Object.assign($('field').style, { left: `${field.x}px`, top: `${field.y}px`, width: `${field.width}px`, height: `${field.height}px` });
   placeSplitter(state, field, area);
@@ -323,6 +335,7 @@ function render(state) {
   lockControl.setAttribute('aria-pressed', String(state.layoutLocked));
   lockControl.setAttribute('aria-label', state.layoutLocked ? 'Unlock workspace layout' : 'Lock workspace layout');
   document.querySelectorAll('[data-lens]').forEach(b => b.setAttribute('aria-pressed', String(b.dataset.lens === state.lens)));
+  document.querySelectorAll('[data-workspace-view]').forEach(b => b.setAttribute('aria-pressed', String(b.dataset.workspaceView === state.workspaceView)));
   entitySearchWrap.hidden = entityDomain.hidden = state.lens !== 'entities'; entitySearch.hidden = state.lens !== 'entities'; entitySearch.value = state.entityQuery; entityDomain.value = state.entityDomain;
   if (state.lens !== 'entities') closeEntitySuggestions();
   $('field-dock').value = state.fieldDock; $('field-ratio').value = Math.round(state.fieldRatio * 100); $('field-size').textContent = `${Math.round(state.fieldRatio * 100)}%`;
@@ -348,7 +361,15 @@ function render(state) {
     if (panel.maximized) { width = area.width; height = area.height; x = 0; y = 0; }
     const stacked = !compact && layout.stacked.includes(panel.id);
     node.dataset.stacked = String(stacked);
-    node.hidden = panel.minimized || stacked || state.fieldMode === 'expanded' || (compact && state.focused !== panel.id);
+    if (focusBusiness && panel.toolId === 'domain' && panel.recordId === state.selected && !compact) {
+      const regions = state.panels.filter(item => !item.minimized).map(item => layout.panels[item.id]).filter(Boolean);
+      if (regions.length) {
+        const left = Math.min(...regions.map(item => item.x)), top = Math.min(...regions.map(item => item.y));
+        const right = Math.max(...regions.map(item => item.x + item.width)), bottom = Math.max(...regions.map(item => item.y + item.height));
+        x = left; y = top; width = right - left; height = bottom - top;
+      }
+    }
+    node.hidden = panel.minimized || stacked || state.fieldMode === 'expanded' || (compact && !focusBusiness && state.focused !== panel.id) || (focusBusiness && panel.toolId === 'investigation');
     Object.assign(node.style, { width: `${width}px`, height: `${height}px`, left: `${x}px`, top: `${y}px`, right: 'auto', zIndex: state.focused === panel.id ? '20' : '10' });
     node.querySelector('.trail').textContent = `Shared trail: ${state.trail.map(id => fixture.records.find(r => r.id === id).name).join(' → ') || 'No selection'}`;
   }
@@ -414,6 +435,7 @@ $('cdViewToggle').addEventListener('click', () => {
 });
 document.querySelectorAll('[data-field-mode]').forEach(b => b.addEventListener('click', () => send('set_field_mode', { mode: b.dataset.fieldMode })));
 document.querySelectorAll('[data-lens]').forEach(b => b.addEventListener('click', () => send('set_lens', { lens: b.dataset.lens })));
+document.querySelectorAll('[data-workspace-view]').forEach(b => b.addEventListener('click', () => send('set_workspace_view', { mode: b.dataset.workspaceView })));
 let entitySearchTimer;
 let entitySuggestionIndex = -1;
 const entityMatches = () => {
@@ -667,8 +689,9 @@ function setFieldRatio(ratio, scope = workspace.scope()) {
 }
 // Opening composition: the business field overview on top, acquisition details and evidence underneath.
 function openDemonstration() {
-  const record = domainRecord('acquisition'), state = workspace.getState();
-  const commands = [{ type: 'select_entity', recordId: record.id }, ...panelSteps(state, 'domain', record.id, 'left'),
+  const state = workspace.getState(), restored = recordFor(state.selected);
+  const record = restored?.kind === 'object' && restored.businessProfile ? restored : domainRecord('acquisition');
+  const commands = [{ type: 'select_entity', recordId: record.id }, ...(restored ? [{ type: 'set_workspace_view', mode: state.workspaceView }] : []), ...panelSteps(state, 'domain', record.id, 'left'),
     ...panelSteps(state, 'investigation', record.id, 'right'), { type: 'set_field_mode', mode: 'docked' }];
   // First composition of a fresh session is a system step (no undo entry); later requests are operator actions.
   if (!workspace.getState().panels.length && !workspace.getState().history.length) workspace.initialize(commands); else batch(commands);

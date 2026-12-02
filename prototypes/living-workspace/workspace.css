@@ -796,6 +796,17 @@ button:disabled { opacity:.45; cursor:default; }
 .primary-business-action { display:flex; align-items:center; justify-content:space-between; gap:16px; padding:12px 14px; margin:12px 0; border:1px solid #b38d4f66; border-radius:9px; background:#162b3e; }
 .primary-business-action p { margin:3px 0 0; max-width:44ch; color:#bdc9d2; font-size:11px; }
 .primary-business-action button { min-height:44px; flex:0 0 auto; font-weight:700; }
+.view-control { display:flex; gap:3px; margin-left:6px; padding:2px; border:1px solid #40566a; border-radius:7px; background:#0c1d2d; }
+.view-control button { min-height:30px; padding:4px 10px; font-size:10px; }
+.workflow-narrative { display:grid; gap:9px; padding:13px 14px; border:1px solid #536b7f; border-radius:9px; background:#0b1d2eb8; }
+.workflow-narrative h3,.workflow-narrative p { margin:0; }
+.workflow-narrative h3 { color:#f0dfbd; font-size:16px; }
+.workflow-narrative dl { display:grid; grid-template-columns:minmax(120px,.42fr) 1fr; gap:7px 12px; margin:0; }
+.workflow-narrative dt { color:#d2bc8e; font-size:10px; font-weight:700; text-transform:uppercase; letter-spacing:.04em; }
+.workflow-narrative dd { margin:0; color:#c4d0d9; font-size:11px; line-height:1.4; }
+body[data-workspace-view=focus] .panel[data-tool-id=domain] { border-color:#9c8358; box-shadow:0 16px 44px #0008; }
+body[data-workspace-view=focus] .panel[data-tool-id=domain] .panel-body { padding:18px 20px 28px; }
+body[data-workspace-view=focus] .surface-section:not(:has(.scorecard)) { border-color:#34495b88; }
 .score-summary { display:grid; grid-template-columns:1.2fr 1fr; gap:8px; }
 .score-overall,.score-readiness { display:grid; gap:2px; align-content:center; min-height:96px; padding:12px; border:1px solid #8f795044; border-radius:8px; background:#0b1c2d; }
 .score-overall strong,.score-readiness strong { color:#f0d49b; font-size:30px; line-height:1; }
@@ -811,6 +822,9 @@ button:disabled { opacity:.45; cursor:default; }
   .assessment-grid,.score-summary { grid-template-columns:1fr; }
   .primary-business-action { align-items:stretch; flex-direction:column; }
   .primary-business-action button { width:100%; }
+  .workflow-narrative dl { grid-template-columns:1fr; gap:3px; }
+  .workflow-narrative dd { margin-bottom:6px; }
+  body[data-workspace-view=focus] .panel[data-tool-id=domain] .panel-body { padding:14px 14px 24px; }
 }
 
 

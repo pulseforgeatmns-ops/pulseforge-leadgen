@@ -61,6 +61,9 @@ async function scenario(t, { name, viewport, touch }) {
   assert.equal(s.selected, 'harbor-acquisition-1'); assert.equal(s.fieldFocus, 'acquisition');
   assert.equal(await page.$eval('.object-node[data-object-id="harbor-acquisition-1"]', n => n.classList.contains('selected') && n.getAttribute('aria-pressed')), 'true');
   assert.deepEqual(await crumbs(page), ['Harbor Works', 'Acquisition', 'Northgate Bakery']);
+  // V1.0.2 selects a rich business into Focus; this legacy exploration path
+  // explicitly chooses Explore before asserting both coordinated panels.
+  await page.click('[data-workspace-view="explore"]');
   for (const id of ['domain:harbor-acquisition-1', 'investigation:harbor-acquisition-1']) {
     const panel = `.panel[data-panel-id="${id}"]`;
     assert.equal((await box(page, panel)).hidden, false);

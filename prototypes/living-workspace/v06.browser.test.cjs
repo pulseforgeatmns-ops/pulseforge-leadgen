@@ -81,6 +81,7 @@ async function scenario(t, { name, viewport, touch }) {
   assert.equal(await page.$eval('.domain-node[data-domain-id="campaigns"]', n => n.dataset.related), 'true');
   assert.equal(await page.$eval('#max-orb', n => n.dataset.attention), 'true', 'Max signals open questions without opening');
   await capture('3-selected-prospect');
+  await press('[data-workspace-view="explore"]');
   if (touch) await page.tap('#max-orb'); else { await page.focus('#max-orb'); await page.keyboard.press('Enter'); }
   assert.equal(await page.$eval('#max-orb', n => n.dataset.attention), 'false');
   assert.equal(await page.$eval('#max-context-details', n => n.open), false, 'technical context starts collapsed');

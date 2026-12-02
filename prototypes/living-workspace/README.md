@@ -97,6 +97,27 @@ V1.0.1 tablet acceptance (900×700 or 1024×768 landscape):
 7. Return to Northgate. Confirm the action is now **Review Max’s proposal**, missing contact information remains missing, and the recommendation stays easy to find.
 8. Approve through the objective workflow only if testing orchestration. After completion, return to Northgate and confirm **Review what Max found**, the evidence-backed score change, and **Not ready for outreach** while direct contact details remain absent.
 
+## V1.0.2 — Operator focus and workflow clarity
+
+Selecting **Northgate Bakery** now enters **Focus View**, a presentation composition of the same field, shared selection, panels, score model, objective workflow, and command dispatcher. Details occupies the working region as one business briefing; Investigation remains present and becomes visible in **Explore View**. Switching views never creates a route, record copy, dashboard, or separate state store, and it does not alter saved panel geometry.
+
+The briefing leads with business identity and one visible primary action, followed by Max’s assessment, a plain-language workflow narrative, and the visual opportunity assessment. The narrative maps the persisted governed lifecycle onto **Research needed**, **Waiting for your approval**, **Max is investigating**, **Ready for your review**, and **More information needed**. These labels never replace authorization, execution, evidence evaluation, recovery, or objective state.
+
+The primary action is contextual and explains its effect. **Ask Max to investigate** opens the related objective only to prepare the existing bounded proposal. Once a result exists, **Review what Max found** keeps Northgate selected, switches to Explore, and reveals the result, verified change, unresolved gaps, and next decision in the business Investigation panel. The objective remains accessible as supporting context but is not silently substituted for the business.
+
+The deterministic Max interpreter supports **Show me what matters**, **Why is Northgate promising?**, **Show me the evidence**, **What’s missing?**, and **What should we do next?** for the selected business. Evidence commands reveal Explore without changing selection or panel geometry. The last focused rich business and Focus/Explore choice persist per tenant across page reload under `pulseforge.fixture.context.v1.<tenant>`; explicit tenant switching still clears active context to preserve isolation.
+
+V1.0.2 tablet acceptance (900×700 landscape, matching the Android acceptance viewport):
+
+1. Select **Entities**, search **bakery**, and tap **Northgate Bakery**. Confirm **Focus** is active, one dominant briefing is visible, and the primary action appears without scrolling.
+2. Read the business identity, Max’s assessment, confirmed findings, unresolved questions, workflow stage, opportunity potential, readiness, and recommendation.
+3. Choose **Explore**. Confirm the same Northgate selection remains and Investigation exposes evidence, score criteria, contacts, notes, objective context, source labels, uncertainty, and history.
+4. Return to **Focus**, enable Layout Lock, and tap **Ask Max to investigate**. Review the exact bounded proposal and approve once. Do not queue, start, or evaluate manually.
+5. Wait for **Ready for your review**, return to Northgate if needed, and tap **Review what Max found**.
+6. Confirm Northgate stays selected; Explore reveals what changed, what was checked, what remains unresolved, and the operator qualification decision. Confirm locked geometry is unchanged.
+7. Open and close Max, ask **Show me the evidence**, adjust panel scroll positions in Explore, then reload. Confirm Northgate, Explore, Layout Lock, workflow result, and saved composition recover coherently.
+8. Using **Fixture diagnostics · test only**, repeat with insufficient evidence. Confirm **More information needed**, no qualification claim, one attempt, and no automatic retry.
+
 V1.0 tablet acceptance (900×700 or 1024×768 landscape):
 
 1. Choose **Entities**, type **bakery**, and tap **Northgate Bakery** in autocomplete.
@@ -177,7 +198,7 @@ The corrected presentation is a full-viewport dark application shell with deep n
 
 The prototype-only renderer replaces the old four-slot presentation, preserving the four domain identities and supplied priority semantics: elevated/urgent domains sit closer to workspace context, with stronger emphasis. Curved connections show the shared workspace relationship; subordinate fixture-record buttons open investigations. It never computes business priority or invents cross-domain evidence. Production spatial code is untouched and no production scripts or styles are loaded.
 
-The command envelope is `{ type, source: 'human' | 'max', tenantId, generation, ...parameters }`. Supported commands: `select_entity`, `open_tool`, `dock_panel`, `resize_panel`, `move_panel`, `focus_panel`, `maximize_panel`, `close_panel`, `toggle_max`, `message`, `set_field_mode`, `set_field_view`, `set_field_dock`, `minimize_panel`, `restore_panel`, `arrange_layout`, `save_layout`, `load_layout`, `delete_layout`, `undo_layout`, `redo_layout`. Unknown commands/tools/records and stale scopes are rejected. This is a presentation protocol, not an authorization system.
+The command envelope is `{ type, source: 'human' | 'max', tenantId, generation, ...parameters }`. Supported presentation commands include `select_entity`, `set_workspace_view`, `open_tool`, `dock_panel`, `resize_panel`, `move_panel`, `focus_panel`, `maximize_panel`, `close_panel`, `toggle_max`, `message`, `set_field_mode`, `set_field_view`, `set_field_dock`, `minimize_panel`, `restore_panel`, `arrange_layout`, `save_layout`, `load_layout`, `delete_layout`, `undo_layout`, and `redo_layout`; objective workflow commands retain their independent authorization checks. Unknown commands/tools/records and stale scopes are rejected. This is a presentation protocol, not an authorization system.
 
 Tenant switching always **resets** selection, trail, panels, focus, history, conversation, and composer text. A monotonically increasing generation rejects late commands, including an A → B → A switch. Active state is in memory and snapshots are copied. Named layouts persist under `pulseforge.fixture.layouts.v1.<tenant>` in localStorage, containing only validated tool placement and geometry, never selected records, conversation, or investigation data. Applying a saved layout maps its slots onto currently open tools and preserves their records and the shared context. At most 12 named layouts per tenant are supported; storage failures fall back to session memory with a visible notice. Layout mode and pan/zoom also reset on tenant switch. Switching never calls the production tenant coordinator.
 
