@@ -71,8 +71,14 @@ function buildPrioritiesFromDiscovery(discoveryPayload, plan) {
     confidence: row.confidence != null ? Number(row.confidence) : null,
     rationale:
       row.rationale
+      || row.targetingRationale
       || (row.intelligenceBrief && row.intelligenceBrief.summary)
       || null,
+    targetingRationale: row.targetingRationale || row.rationale || null,
+    targetingAlignment: row.targetingAlignment || null,
+    evidence: Array.isArray(row.evidence) ? row.evidence : [],
+    vertical: row.vertical || null,
+    facilityBuyer: row.facilityBuyer === true,
   };
   });
 }

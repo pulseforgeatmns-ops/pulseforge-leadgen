@@ -509,7 +509,7 @@ async function runPaigeVariants(executionInput = {}, opts = {}) {
   }
   const { payload, learningInfluence } = buildPaigeVariantsPayload(executionInput);
   const governed = await applyAnchorGovernedPaigeComposition(
-    executionInput,
+    { ...executionInput, deps: opts.deps },
     payload,
     opts,
   );
@@ -670,7 +670,7 @@ async function runPaigeVariants(executionInput = {}, opts = {}) {
       timestamp: new Date().toISOString(),
       provenance: { kind: 'upstream_intelligence', source: 'max' },
     }],
-    contributions: payload,
+    contributions: governedPayload,
     recommendations: [{ tier: 'suggested', text: 'Review variants before operator approval.' }],
     unknowns,
     nextActions: [{ kind: 'operator_review', label: 'Operator review variants' }],

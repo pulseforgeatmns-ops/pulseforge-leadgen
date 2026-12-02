@@ -53,7 +53,11 @@ async function buildComposeContext({ variant, crmRecord, mission, qualification,
 async function materializeGovernedVariant(variant, context, opts = {}) {
   let lastFailure = null;
   for (let attempt = 1; attempt <= MAX_ATTEMPTS; attempt += 1) {
-    const composed = await composeGovernedOutreach(context, { ...opts, knowledgeOverrides: buildVerifiedAnchorKnowledge() });
+    const composed = await composeGovernedOutreach(context, {
+      ...opts,
+      knowledgeOverrides: buildVerifiedAnchorKnowledge(),
+      deps: opts.deps,
+    });
     if (!composed.ok) {
       lastFailure = { code: composed.code, attempt, failures: composed.failures || [composed.code] };
       continue;
@@ -107,7 +111,11 @@ async function applyAnchorGovernedPaigeComposition(executionInput, payload, opts
       qualification,
       commercialApproach: qualification?.record?.commercialApproach,
     });
-    const result = await materializeGovernedVariant(variant, composeContext, opts);
+    const result = await materializeGovernedVariant(variant, composeContext, {
+      ...opts,
+      deps: opts.deps || executionInput.deps,
+      env: opts.env || executionInput.env || process.env,
+    });
     if (!result.ok) {
       blockers.push({ candidateId: variant.candidateId, ...result });
       continue;
