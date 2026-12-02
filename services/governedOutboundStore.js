@@ -100,8 +100,25 @@ class GovernedOutboundStore {
       db.release();
     }
   }
-  async envelope(day) {
-    return this.one('SELECT * FROM acquisition_outbound_envelopes WHERE tenant_id=$1 AND local_day=$2::date', [this.tenantId, day]);
+  async envelope(day, programId = null) {
+    const args = [this.tenantId, day];
+    let programClause = '';
+    if (programId) {
+      args.push(programId);
+      programClause = ` AND program_id=$${args.length}`;
+    }
+    return this.one(
+      `SELECT * FROM acquisition_outbound_envelopes
+       WHERE tenant_id=$1 AND local_day=$2::date${programClause}
+         AND status NOT IN ('cancelled','expired')
+       ORDER BY created_at DESC
+       LIMIT 1`,
+      args,
+    );
+  }
+
+  envelopeIdForFreeze(day, revision, programId) {
+    return `daily_${hash([this.tenantId, day, String(programId || ''), String(revision || '')]).slice(0, 32)}`;
   }
   async items(id) {
     if (this.tenantId !== '10') return (await this.pool.query('SELECT * FROM acquisition_outbound_items WHERE envelope_id=$1 ORDER BY id', [id])).rows;
@@ -116,12 +133,20 @@ class GovernedOutboundStore {
     return { created: inserted.rows.length === 1, progress };
   }
   async freeze(program, day, missionId, revision, manifest, options = {}) {
-    const id = `daily_${hash([this.tenantId, day]).slice(0, 24)}`;
+    const id = this.envelopeIdForFreeze(day, revision, program.id);
     await recovery.reserveScopedPreparation(this.pool, { tenantId: this.tenantId, program, operation: 'freeze', entries: manifest, key: [id, revision, hash(manifest)] }, options);
     const db = await this.pool.connect();
     try {
       await db.query('BEGIN');
       await recovery.checkScopedPreparation(db, program, 'freeze', manifest, options);
+      const active = (await db.query(
+        `SELECT id FROM acquisition_outbound_envelopes
+         WHERE tenant_id=$1 AND local_day=$2::date AND program_id=$3
+           AND status NOT IN ('cancelled','expired')
+         FOR UPDATE`,
+        [this.tenantId, day, program.id],
+      )).rows;
+      if (active.length) fail('active_envelope_exists');
       if (options.requireShadow || program.policy.preparationOnly) {
         const current = (await db.query('SELECT mode,policy_hash,scope_hash FROM acquisition_outbound_programs WHERE id=$1 FOR UPDATE', [program.id])).rows[0];
         if (current?.mode !== 'shadow' || current.policy_hash !== program.policy_hash
@@ -151,7 +176,8 @@ class GovernedOutboundStore {
     const budget = (await db.query(`SELECT count(*)::int AS total,
       count(*) FILTER (WHERE e.local_day=$3::date)::int AS today
       FROM acquisition_outbound_items i JOIN acquisition_outbound_envelopes e ON e.id=i.envelope_id
-      WHERE e.tenant_id=$1 AND e.program_id=$2`, [this.tenantId, program.id, day])).rows[0];
+      WHERE e.tenant_id=$1 AND e.program_id=$2 AND e.status NOT IN ('cancelled','expired')`,
+    [this.tenantId, program.id, day])).rows[0];
     if (!budget || !Number.isSafeInteger(budget.today) || !Number.isSafeInteger(budget.total)
       || budget.today + added > program.policy.dailyCap || budget.total + added > program.policy.totalCap) fail('preparation_budget_exhausted');
   }
@@ -159,7 +185,8 @@ class GovernedOutboundStore {
     return this.one(`SELECT count(*)::int AS total,
       count(*) FILTER (WHERE e.local_day=$3::date)::int AS today
       FROM acquisition_outbound_items i JOIN acquisition_outbound_envelopes e ON e.id=i.envelope_id
-      WHERE e.tenant_id=$1 AND e.program_id=$2`, [this.tenantId, program.id, day]);
+      WHERE e.tenant_id=$1 AND e.program_id=$2 AND e.status NOT IN ('cancelled','expired')`,
+    [this.tenantId, program.id, day]);
   }
   async appendToEnvelope(envelope, extraManifest = [], revision = null, options = {}) {
     const current = Array.isArray(envelope.manifest) ? envelope.manifest : [];

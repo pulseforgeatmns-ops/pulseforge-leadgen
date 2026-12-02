@@ -11,6 +11,8 @@ async function supersedeFrozenEnvelope(store, {
 } = {}) {
   if (!store?.pool) fail('store_required');
   if (!envelopeId || !actor?.id) fail('supersede_inputs_required');
+  const ref = approvalRef != null ? String(approvalRef).trim() : '';
+  if (!ref) fail('supersede_approval_ref_required');
   const db = await store.pool.connect();
   try {
     await db.query('BEGIN');
@@ -44,7 +46,7 @@ async function supersedeFrozenEnvelope(store, {
       envelopeId,
       programId: envelope.program_id,
       actor: String(actor.id),
-      approvalRef: approvalRef || null,
+      approvalRef: ref,
       reason,
       previousManifestHash: envelope.manifest_hash,
       previousRevision: envelope.revision,
@@ -54,10 +56,20 @@ async function supersedeFrozenEnvelope(store, {
     await store.event('envelope_superseded', [envelopeId, hash(payload)], {
       programId: envelope.program_id,
       envelopeId,
+      localDay: envelope.local_day,
       ...payload,
+      sameDayReplacementEligible: true,
     }, db);
     await db.query('COMMIT');
-    return { superseded: true, envelopeId, itemCount: items.length, payload };
+    return {
+      superseded: true,
+      envelopeId,
+      itemCount: items.length,
+      localDay: envelope.local_day,
+      programId: envelope.program_id,
+      sameDayReplacementEligible: true,
+      payload,
+    };
   } catch (error) {
     await db.query('ROLLBACK');
     throw error;

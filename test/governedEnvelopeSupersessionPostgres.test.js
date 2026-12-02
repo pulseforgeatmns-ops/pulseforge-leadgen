@@ -77,6 +77,7 @@ describe('governed envelope supersession (Postgres)', { skip: pgSkip, timeout: 9
       envelopeId: envelope.id,
       actor,
       reason: 'operator_supersede_josh',
+      approvalRef: 'operator-auth-replace-canary',
     });
     assert.equal(superseded.superseded, true);
     const cancelled = (await pool.query('SELECT status FROM acquisition_outbound_envelopes WHERE id=$1', [envelope.id])).rows[0];
@@ -88,7 +89,7 @@ describe('governed envelope supersession (Postgres)', { skip: pgSkip, timeout: 9
     assert.ok(event?.payload?.preservedManifest || event?.payload?.previousManifestHash);
     const replacement = await store.freeze(
       supersessionProgram,
-      '2026-12-03',
+      '2026-12-02',
       'daily',
       'rev2',
       [{
@@ -104,10 +105,11 @@ describe('governed envelope supersession (Postgres)', { skip: pgSkip, timeout: 9
     )).rows[0].n;
     assert.equal(cancelledDay, 1);
     const replacementRow = (await pool.query(
-      "SELECT status FROM acquisition_outbound_envelopes WHERE tenant_id=$1 AND local_day='2026-12-03'::date AND status='frozen'",
+      "SELECT status,id FROM acquisition_outbound_envelopes WHERE tenant_id=$1 AND local_day='2026-12-02'::date AND status='frozen'",
       [tenantId],
     )).rows[0];
     assert.equal(replacementRow?.status, 'frozen');
+    assert.notEqual(replacementRow.id, envelope.id);
   });
 
   it('refuses supersession when items are attempted or authorized', async () => {
@@ -128,7 +130,7 @@ describe('governed envelope supersession (Postgres)', { skip: pgSkip, timeout: 9
       [envelope.id],
     );
     await assert.rejects(
-      () => supersedeFrozenEnvelope(store, { envelopeId: envelope.id, actor }),
+      () => supersedeFrozenEnvelope(store, { envelopeId: envelope.id, actor, approvalRef: 'auth-x' }),
       (err) => err.code === 'envelope_not_supersedeable',
     );
   });
@@ -146,9 +148,9 @@ describe('governed envelope supersession (Postgres)', { skip: pgSkip, timeout: 9
       }],
       { requireShadow: true, now: new Date('2026-12-04T14:00:00Z') },
     );
-    await supersedeFrozenEnvelope(store, { envelopeId: envelope.id, actor });
+    await supersedeFrozenEnvelope(store, { envelopeId: envelope.id, actor, approvalRef: 'auth-first' });
     await assert.rejects(
-      () => supersedeFrozenEnvelope(store, { envelopeId: envelope.id, actor }),
+      () => supersedeFrozenEnvelope(store, { envelopeId: envelope.id, actor, approvalRef: 'auth-second' }),
       (err) => err.code === 'envelope_not_frozen',
     );
   });

@@ -1,97 +1,123 @@
 # RELEASE: Anchor acquisition (production review package)
 
 **Branch:** `cursor/anchor-acquisition-rollout-bb99`  
-**HEAD:** see `git rev-parse HEAD` at bundle build time  
+**HEAD:** bundle tip — `git rev-parse cursor/anchor-acquisition-rollout-bb99` after import (recorded in `anchor-acquisition-rollout-import.md`)  
 **Base:** `migration/render-current-main` @ `353096117324cd47cba073d76d8839397a1fec99`  
 **Production sending:** OFF — shadow/preparation-only until operator authorization.
+
+## Downloadable release artifacts
+
+Import on an authenticated workstation (do not rely on agent `git push`).
+
+| Artifact | Purpose |
+|----------|---------|
+| `anchor-acquisition-rollout-bb99-release.tar.gz` | Full branch tree snapshot |
+| `anchor-acquisition-rollout-bb99.bundle` | `git bundle` — clone or `git fetch` the branch |
+| `anchor-acquisition-rollout-bb99.bundle.sha256` | Bundle checksum |
+| `anchor-acquisition-rollout-bb99.patch` | Binary-safe unified diff `base..HEAD` fallback |
+
+See `anchor-acquisition-rollout-import.md` in the artifact bundle for import commands.
 
 ## Git publishing status
 
 | Mechanism | Result |
 |-----------|--------|
 | `git push` (HTTPS) | **Blocked** — no credential helper on agent VM |
-| `gh auth` | **Not logged in** |
-| Cursor `cursor-github` MCP | **Read-only** (no blob/tree/commit/ref write tools) |
-| Portable bundle | **Available** — see downloadable artifacts below |
+| GitHub MCP | **Read-only** — do not retry authentication from the agent |
+| Portable bundle / tarball / patch | **Authoritative transfer** |
 
-Remote branch `cursor/anchor-acquisition-rollout-bb99` **does not exist** on GitHub (404). Local commit ancestry is intact on the VM through the bundle.
+Remote branch `cursor/anchor-acquisition-rollout-bb99` is published only after bundle import + operator push.
 
-### Tree equivalence (local)
-
-Compare against base:
+### Tree equivalence
 
 ```sh
 git diff --name-status migration/render-current-main..cursor/anchor-acquisition-rollout-bb99
-git log --oneline migration/render-current-main..HEAD
+git rev-parse HEAD
+git diff migration/render-current-main..HEAD  # should match shipped .patch
 ```
 
-Remote `migration/render-current-main` tree SHA: `353096117324cd47cba073d76d8839397a1fec99` (verified via GitHub Git Trees API). Remote branch rollout tree is **not published** until bundle import + push.
-
-## Migration order
+## Migration order (strict)
 
 1. Existing governed outbound schema (must already be on DB).
-2. `migrations/2026-12-02-anchor-acquisition-candidate-decisions.sql`
-3. (Existing, if not applied) `migrations/2026-10-06-ao-mailbox-001.sql` for `ao_communication_identities` — Tony seed is **non-sending** until mailbox is ready.
+2. `migrations/2026-12-02-anchor-acquisition-candidate-decisions.sql` (partial unique index: one active envelope per tenant/program/local day).
+3. `migrations/2026-10-06-ao-mailbox-001.sql` only if `ao_communication_identities` is not already present (Tony seed remains non-sending until mailbox ready).
 
 Do **not** modify `migration/render-current-main` from this package.
 
-## Test results (local, 2026-12-02)
+## Same-day envelope supersession (shipped)
+
+Operators may reject an **unsent, unauthorized** frozen envelope and freeze a **replacement on the same `local_day`**:
+
+- **Identity:** `envelopeIdForFreeze(day, revision, programId)` → `daily_<hash(tenant, day, program, revision)>` so cancelled history keeps distinct PKs.
+- **Invariant:** at most one active envelope (`status` not in `cancelled`, `expired`) per tenant + program + local day (`FOR UPDATE` in `freeze()`).
+- **Audit:** `envelope_superseded` event retains `preservedManifest`, `previousManifestHash`, `previousRevision`; cancelled envelope row remains queryable.
+- **Limits:** `assertPreparationBudget` / `preparationCounts` count items only on non-cancelled envelopes — same-day replacement does not double-charge daily/total preparation caps; provider spend and attempt history on superseded items are preserved on cancelled rows.
+- **Guards:** `supersedeFrozenEnvelope` refuses attempted, sent, uncertain, or authorized envelopes; requires non-empty `approvalRef` (`supersede_approval_ref_required`).
+- **Concurrency:** second `freeze()` while an active envelope exists → `active_envelope_exists`.
+
+## Test results (Postgres 16, disposable)
 
 | Suite | Result |
 |-------|--------|
 | `test/anchorAcquisitionRollout.test.js` | PASS |
-| `test/anchorAcquisitionE2E.test.js` | PASS |
-| `test/governedEnvelopeSupersessionPostgres.test.js` | PASS (disposable Postgres 16) |
-| `test/anchorAcquisitionAmoIntegration.test.js` | PASS (qualified path, Josh negative, requalify, Max explain) |
-| `test/maxObjectiveContractPostgres.test.js` | PASS (durable admission / replay / conflict) |
-
-Command:
+| `test/anchorAcquisitionAmoIntegration.test.js` | PASS |
+| `test/governedEnvelopeSupersessionPostgres.test.js` | PASS (same-day replacement) |
+| `test/governedEnvelopeSameDayReplacementPostgres.test.js` | PASS (cancel → replace, caps, races) |
 
 ```sh
 export PATH="/usr/lib/postgresql/16/bin:$PATH"
 ANCHOR_OUTBOUND_TEST_POSTGRES=true node --test \
   test/anchorAcquisitionRollout.test.js \
-  test/anchorAcquisitionE2E.test.js \
+  test/anchorAcquisitionAmoIntegration.test.js \
   test/governedEnvelopeSupersessionPostgres.test.js \
-  test/anchorAcquisitionAmoIntegration.test.js
+  test/governedEnvelopeSameDayReplacementPostgres.test.js
 ```
 
-### AMO path covered
+Integration baseline (qualification → governed Paige → evaluation → freeze) and Josh rejection remain as accepted at `7c0b7593` and subsequent same-day commit.
 
-Discovery evidence → Max qualification (persisted decision) → governed Paige (Gemini fixture) → message evaluation → frozen envelope snapshot matching Paige body → Josh rejected at qualification → historical `investigate` → `pursue` after requalify.
+## Consolidated production rollout procedure
 
-### Known supersession follow-up
+**Keep autosend and production sending disabled throughout.**
 
-After supersession cancel, a **new** freeze on the same `local_day` still uses a deterministic envelope PK (`daily_<hash>`). Replacement preparation on the **same calendar day** must use the governed replenishment path that allocates a new envelope identity, or the next local day. Integration tests assert supersession + replacement on a **subsequent** day.
+1. **Import and publish**
+   - `git clone anchor-acquisition-rollout-bb99.bundle pulseforge-leadgen` (or fetch into existing repo per import doc).
+   - Checkout `cursor/anchor-acquisition-rollout-bb99`.
+   - `git push -u origin cursor/anchor-acquisition-rollout-bb99` from authenticated environment (or merge via approved PR).
 
-## Tony AO sender (exact configuration)
+2. **Verify remote tree equivalence**
+   - `git fetch origin migration/render-current-main`
+   - `git diff --stat origin/migration/render-current-main..origin/cursor/anchor-acquisition-rollout-bb99`
+   - Confirm `HEAD` matches release notes SHA and `.patch` checksum if used.
 
-From `migrations/2026-10-06-ao-mailbox-001.sql` and `ao_communication_identities`:
+3. **Apply migrations** (order above) on production/staging DB **before** code that depends on partial unique index and candidate-decisions tables.
 
-1. Ensure Anchor user **Tony** exists: `users` where `client_id=10`, `role='ao'`, `active=true`, name ILIKE `Tony%`.
-2. Run migration segment or insert/upsert identity row:
-   - `email_address`: `tony@goanchorcleaning.com`
-   - `reply_to_address`: same
-   - `phone_number`: `+1 978 505 1501`
-   - `sender_enabled`: **`false`** until operator enables
-   - `mailbox_status`: `configured` until OAuth/mailbox integration reaches **`ready`**
-   - `mailbox_integration_id`: reference to `tenant_mailbox_integrations` when using a **shared or delegated mailbox** (architecture supports this; credentials stay in integrations table, not in identity row)
-3. Governed preparation resolves sender via `resolveOutboundSenderForProspect`; without a ready identity + enabled sender, prospects with `assigned_ao_id=24` return **`ao_identity_not_configured`** (no silent fallback impersonation).
+4. **Deploy application** with environment kill switches and program mode **`shadow`** / `preparationOnly` — **sending disabled**.
 
-## Shortest safe production rollout
+5. **Supersede rejected Josh envelope** (same business day)
+   - Call `supersedeFrozenEnvelope(store, { envelopeId, actor, reason, approvalRef })` on the frozen Josh canary.
+   - Confirm `envelope_superseded` event and cancelled envelope retain manifest audit.
 
-1. Import bundle branch or merge PR into a review branch (not `migration/render-current-main` until approved).
-2. Apply migration `2026-12-02-anchor-acquisition-candidate-decisions.sql`.
-3. Deploy application commit; **keep autosend disabled** and shadow/preparation-only grants.
-4. Configure Tony mailbox integration + set `mailbox_status=ready` and `sender_enabled=true` only when operator approves AO-originated shadow canary.
-5. Supersede rejected Josh frozen envelope via `supersedeFrozenEnvelope` (preserves manifest in `envelope_superseded` event).
-6. Re-run preparation under shadow caps after inventory passes qualification, verification, and governed Paige evaluation.
-7. Shadow tick only — no authorize-for-send until explicit operator sign-off.
+6. **Continue qualification and preparation**
+   - Re-run inventory through Max qualification (facility buyer evidence); reject misclassified office-interiors paths.
+   - `governedOutbound.prepare` with persisted `latestDecision` and governed Paige (no `approvedCopies` bypass).
 
-## Remaining blockers
+7. **Shadow preparation with metered Gemini**
+   - Staging: set `GEMINI_API_KEY` for bounded composition during shadow ticks only (fixture tests cover deterministic CI path).
 
-| Blocker | Owner action |
-|---------|----------------|
-| GitHub branch publish | Import bundle + `git push -u origin cursor/anchor-acquisition-rollout-bb99` from authenticated environment |
-| Same-day envelope replacement PK | Confirm replenishment path issues new envelope id after supersede (operational procedure) |
-| Live Gemini spot-check | Optional bounded call in staging with metered credentials (fixture tests cover deterministic path) |
+8. **Bouncer verification refresh**
+   - Run `emailVerificationRefresh` path; refuse stale or mx-only fallback per rollout gates.
+
+9. **Present replacement canary**
+   - Freeze replacement manifest with **new `revision`** on **same `local_day`** after supersede.
+   - Operator reviews item with **Max persisted rationale** (`acquisition_candidate_decisions` / explain chat) and explicit replacement `approvalRef`.
+   - Do **not** authorize-for-send until separate operator sign-off.
+
+## Sender identity (Tony / Jacob)
+
+- **Tony AO:** `ao_communication_identities` — `sender_enabled=false` and `mailbox_status` not `ready` yields `ao_identity_not_configured` for AO-assigned prospects (no silent impersonation).
+- **Jacob:** When program/ownership policy permits an unassigned authorized program sender and Tony’s mailbox is not ready, preparation may use Jacob’s existing authorized sender — **do not** change sender authorization or impersonate Tony without operator action on identity rows and mailbox integration.
+
+## Optional follow-ups (out of scope)
+
+- Live Gemini spot-check in staging (metered).
+- Enable Tony `sender_enabled=true` only after mailbox integration `ready` and AO-originated send approval.
