@@ -34,9 +34,11 @@ jobs:
     timeout-minutes: 10
     environment: production
     steps:
+      # Gate logic must track migration/render-current-main tip so discovery fixes
+      # apply before deploy; Render still receives inputs.sha via the deploy hook.
       - uses: actions/checkout@v4
         with:
-          ref: ${{ inputs.sha }}
+          ref: migration/render-current-main
       - uses: actions/setup-node@v4
         with:
           node-version: '22'
@@ -45,6 +47,7 @@ jobs:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           CANDIDATE_SHA: ${{ inputs.sha }}
           DEPLOY_BRANCH: migration/render-current-main
+          GITHUB_WORKFLOW: Render production release gate
         run: node scripts/ci/verifyReleaseCandidate.js
       - name: Trigger Render deploy of exactly this commit
         env:
