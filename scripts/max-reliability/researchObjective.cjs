@@ -60,6 +60,9 @@ async function main() {
       try {
         const tasks = createDurableExecutionOwnership(pool, { verificationReaderPool: readerPool });
         const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
+        // A research objective for another grant/mission (e.g. orphaned by a grant rotation) must be resolved by the operator, never duplicated.
+        const others = (await pool.query("SELECT id FROM operator_objectives WHERE tenant_id='10' AND title=$1 AND id<>$2", [TITLE, resolved.objectiveId])).rows;
+        if (others.length) return out({ created: false, reason: 'another_research_objective_exists', objectiveIds: others.map((r) => r.id), objectiveId: resolved.objectiveId }, 5);
         let objective = await objectives.getObjectiveById(resolved.objectiveId, { pool, tenantId: '10' });
         if (objective) {
           const stored = { ctx: { geography: [...(objective.context?.geography || [])].sort(), segments: [...(objective.context?.segments || [])].sort() },
@@ -86,11 +89,24 @@ async function main() {
         let existingRoot = null, root = null;
         try {
           existingRoot = await tasks.getByLogicalKey({ tenantId: '10', logicalKey: C.rootLogicalKey(objective.id) });
-          root = existingRoot || (await tasks.accept(C.rootTaskInput({ tenantId: '10', objective, contract: buildResearchObjectiveContract() }))).task;
+          root = existingRoot;
+          if (!root) {
+            try { root = (await tasks.accept(C.rootTaskInput({ tenantId: '10', objective, contract: buildResearchObjectiveContract() }))).task; }
+            catch (e) {
+              // A concurrent identical invocation created the root first (its contract deadline differs by milliseconds): adopt that root.
+              if (!(e && e.code === 'durable_task_key_reused')) throw e;
+              root = await tasks.getByLogicalKey({ tenantId: '10', logicalKey: C.rootLogicalKey(objective.id) });
+              if (!root) throw e;
+              existingRoot = root;
+            }
+          }
           const admitted = await A.admitObjectiveTasks({ tenantId: '10', rootTaskId: root.id, actor: { id: arg('--operator'), authorizedTenantId: '10' } }, { env: process.env, pool });
           const base = { objectiveId: objective.id, rootTaskId: root.id, outcome: admitted.outcome || null, resumedExistingRoot: Boolean(existingRoot),
             deadlineAt: root.immutableInput?.contract?.deadlineAt || root.deadlineAt || null };
-          if (admitted.admitted === true) return out({ created: admitted.outcome === 'admitted', replay: admitted.outcome === 'replay', admitted: true, ...base });
+          if (admitted.admitted === true) {
+            const replay = admitted.outcome === 'replay';
+            return out({ status: replay ? 'replayed_existing_admitted_objective' : 'created_and_admitted', created: !replay, replay, admitted: true, ...base });
+          }
           // Refused or disabled: the objective/root rows (and the refusal event) ARE persisted; report that truthfully and fail.
           return out({ created: false, admitted: false, reason: admitted.reason || 'admission_refused', detail: admitted.detail || null, persisted: await persisted(), ...base }, 4);
         } catch (e) {

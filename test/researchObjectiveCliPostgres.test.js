@@ -20,7 +20,12 @@ async function world(t) {
   const h = await startResearchOnlyHarness(); t.after(() => h.close());
   const { pool } = h;
   for (const f of MIG) await pool.query(fs.readFileSync(path.join(__dirname, '../migrations', f), 'utf8'));
-  await pool.query("INSERT INTO users(id,client_id,role,active) VALUES($1,10,'admin',true)", [OPERATOR]);
+  // Production roles: grant approval = GLOBAL admin user 3 (no tenant client); objective authority = tenant-scoped MANAGER user 33.
+  await pool.query("INSERT INTO users(id,client_id,role,active) VALUES(3,NULL,'admin',true)");
+  await pool.query("INSERT INTO users(id,client_id,role,active) VALUES($1,10,'manager',true)", [OPERATOR]);
+  await pool.query('INSERT INTO "session"(sid,sess,expire) VALUES($1,$2,$3)', ['synthetic-research-admin-session-3',
+    { authenticated: true, active_client_id: 10, user: { id: '3', role: 'admin', client_id: null, active: true, email_verified: true, password_change_required: false } }, '2099-01-01']);
+  h.actor = { id: '3', role: 'admin', sessionId: 'synthetic-research-admin-session-3' };
   const grants = require('../services/scoutResearchOnlyGrant'), missions = require('../services/scoutResearchMission');
   const preview = await missions.previewResearchMission(pool, { approvalRef: 'cli-research-mission-1' }, h.actor);
   assert.deepEqual(preview.blockers, []);
@@ -66,7 +71,7 @@ test('corrected CLI: preflight, successful admission, exact persisted graph, zer
 
   const first = await w.create();
   assert.equal(first.code, 0, first.out + first.err);
-  assert.equal(first.json.created, true); assert.equal(first.json.admitted, true); assert.equal(first.json.replay, false); assert.equal(first.json.outcome, 'admitted');
+  assert.equal(first.json.created, true); assert.equal(first.json.status, 'created_and_admitted'); assert.equal(first.json.admitted, true); assert.equal(first.json.replay, false); assert.equal(first.json.outcome, 'admitted');
   const { objectiveId, rootTaskId } = first.json;
 
   // Objective: deterministic id; context equals the grant-bound stored mission's canonical values; no manual labels.
@@ -93,7 +98,7 @@ test('corrected CLI: preflight, successful admission, exact persisted graph, zer
   // Duplicate invocation: exact replay, no new rows, success exit but created:false.
   const second = await w.create();
   assert.equal(second.code, 0, second.out + second.err);
-  assert.equal(second.json.created, false); assert.equal(second.json.replay, true); assert.equal(second.json.admitted, true);
+  assert.equal(second.json.created, false); assert.equal(second.json.status, 'replayed_existing_admitted_objective'); assert.equal(second.json.replay, true); assert.equal(second.json.admitted, true);
   assert.equal(second.json.objectiveId, objectiveId); assert.equal(second.json.rootTaskId, rootTaskId);
   assert.deepEqual(await w.state(), s, 'duplicate invocation writes nothing');
   const third = await w.create();
