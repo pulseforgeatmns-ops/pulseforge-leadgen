@@ -116,6 +116,7 @@ function installDeterministicMiraContextMock() {
 
 function buildPaigeHarness({ draftSequence = [], simulateMiraUnavailable = false, anthropicFactory = null } = {}) {
   process.env.ACTIVE_CLIENT_ID = '10';
+  process.env.LLM_PROVIDER_PAIGE = 'anthropic';
   const writes = [];
   let generationCalls = 0;
   let providerCalls = 0;

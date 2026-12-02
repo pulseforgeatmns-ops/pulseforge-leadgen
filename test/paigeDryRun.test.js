@@ -2,6 +2,41 @@ const assert = require('node:assert/strict');
 const test = require('node:test');
 
 process.env.ACTIVE_CLIENT_ID = '10';
+process.env.LLM_PROVIDER_PAIGE = 'anthropic';
+
+const miraPath = require.resolve('../utils/miraContext');
+require.cache[miraPath] = {
+  id: miraPath,
+  filename: miraPath,
+  loaded: true,
+  exports: {
+    buildMiraContext: async (clientId, options = {}) => ({
+      now: '2026-07-05T12:00:00.000Z',
+      available: true,
+      client: { id: Number(clientId), name: 'Anchor Cleaning', city: 'Manchester', state: 'NH' },
+      channel: options.channel || 'linkedin_page',
+      current_anchor: null,
+      metrics: {
+        sends_24h: 10,
+        opens_24h: 7,
+        replies_24h: 2,
+        warm_signals_24h: 3,
+      },
+      recent_activity_summaries: [
+        'Mira logged 10 sends over the past 24 hours in Manchester, NH',
+        'Mira logged 2 replies over the past 24 hours in Manchester, NH',
+      ],
+      client_health: {
+        send_volume_status: 'active',
+        send_volume_trend_pct: 25,
+        deliverability_status: 'healthy',
+        bounce_rate_pct: 0,
+        daily_send_trend_7d: [{ date: '2026-07-05', sends: 10 }],
+      },
+      linkedin_post_stats: [],
+    }),
+  },
+};
 
 const writes = [];
 const dbPath = require.resolve('../db');
