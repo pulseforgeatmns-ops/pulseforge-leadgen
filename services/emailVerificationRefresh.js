@@ -1,0 +1,49 @@
+'use strict';
+
+const { withResearchProviderScope } = require('../utils/anchorResearchProviderPause');
+const { evaluateEmailVerificationFreshness } = require('../utils/emailVerificationFreshness');
+
+async function refreshEmailVerificationIfStale(pool, crm = {}, opts = {}) {
+  const freshness = evaluateEmailVerificationFreshness(crm, opts);
+  if (freshness.eligible) return { refreshed: false, freshness };
+  if (!['verification_stale', 'verification_timestamp_missing'].includes(freshness.code)) {
+    return { refreshed: false, freshness, skipped: true };
+  }
+  const email = String(crm.email || '').trim().toLowerCase();
+  if (!email || !pool) return { refreshed: false, freshness, reason: 'refresh_unavailable' };
+  try {
+    return await withResearchProviderScope(String(opts.tenantId || crm.client_id || '10'), async () => {
+      const { verifyEmail } = require('../utils/emailVerifier');
+      const result = await verifyEmail(email, { forceBouncer: true, tenantId: opts.tenantId || '10' });
+      if (!result?.valid) {
+        return { refreshed: true, accepted: false, freshness, verifier: result };
+      }
+      const verifiedAt = new Date().toISOString();
+      await pool.query(
+        `UPDATE prospects SET email_verified = true, email_status = $2, email_verification_method = $3,
+          email_verified_at = $4::timestamptz, verifier_checked_at = $4::timestamptz
+         WHERE id = $1 AND client_id = $5`,
+        [crm.id || crm.prospect_id, result.status || 'valid', result.method || result.vendor || 'bouncer', verifiedAt, Number(opts.tenantId || crm.client_id || 10)],
+      );
+      const updatedCrm = {
+        ...crm,
+        email_verified: true,
+        email_status: result.status || 'valid',
+        email_verification_provider: result.vendor || 'bouncer',
+        email_verified_at: verifiedAt,
+      };
+      return {
+        refreshed: true,
+        accepted: true,
+        freshness: evaluateEmailVerificationFreshness(updatedCrm, opts),
+        verifier: result,
+      };
+    });
+  } catch (error) {
+    return { refreshed: false, freshness, error: error.code || error.message };
+  }
+}
+
+module.exports = {
+  refreshEmailVerificationIfStale,
+};

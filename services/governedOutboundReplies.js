@@ -48,6 +48,9 @@ async function classifyTenantPending(pool, options = {}) {
   const clientId = Number(tenantId);
   const ctx = createGovernedOutboundTenantContext(tenantId);
   const classify = options.classify || (email => require('../rileyAgent').classifyReply(email, { anchor: ctx.requiresAoOwners, governed: true }));
+  if (options.geminiRetry !== false) {
+    await require('./rileyClassificationRetry').reprocessClassificationFailedReplies(pool, tenantId, { classify, limit: options.retryLimit || 6 });
+  }
   const db = await pool.connect();
   let locked = false;
   let classified = 0;

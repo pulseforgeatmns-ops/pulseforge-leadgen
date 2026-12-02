@@ -191,7 +191,17 @@ function buildPerProspectVariants(input = {}) {
       usedPersonalization = false;
       scoutPersonalization = { source: 'review_invitation_no_claimed_findings' };
     } else if (useAnchorLifecycle) {
+      const { requireGovernedPaigeComposition } = require('../../../services/anchorGovernedPaigePipeline');
       const crmRecord = resolveCandidateCrmRecord(candidate, identity, crmByProspectId);
+      if (requireGovernedPaigeComposition(mission) && !lookupApprovedCopy(input.approvedCopies, identity)) {
+        copy = {
+          subject: 'PENDING_GOVERNED_COMPOSE',
+          body: 'PENDING_GOVERNED_COMPOSE',
+          cta: 'Would you be open to a quick conversation?',
+          governedComposePending: true,
+        };
+        scoutPersonalization = { source: 'governed_paige_pending' };
+      } else {
       const prospectKey = String(crmRecord?.prospect_id || crmRecord?.id || identity.prospectId || candidateId);
       const senderName = (aoSenderNameByProspectId && aoSenderNameByProspectId.get?.(prospectKey))
         || (crmRecord?.assigned_ao_id && aoSenderNameByProspectId?.get?.(String(crmRecord.prospect_id || crmRecord.id)))
@@ -217,6 +227,7 @@ function buildPerProspectVariants(input = {}) {
       };
       usedPersonalization = lifecycle.usedPersonalization;
       scoutPersonalization = lifecycle.evidence || null;
+      }
     } else if (useStudioSubstralFirstTouch) {
       const crmRecord = resolveCandidateCrmRecord(candidate, identity, crmByProspectId);
       const lifecycle = buildStudioSubstralFirstTouchVariant({
@@ -491,8 +502,46 @@ async function runPaigeVariants(executionInput = {}, opts = {}) {
     });
   }
 
+  const anchorPipeline = require('../../../services/anchorGovernedPaigePipeline');
+  const { requireGovernedPaigeComposition, applyAnchorGovernedPaigeComposition } = anchorPipeline;
+  if (clientId === ANCHOR_CLIENT_ID && requireGovernedPaigeComposition(executionInput.mission || {})) {
+    executionInput = { ...executionInput, approvedCopies: null };
+  }
   const { payload, learningInfluence } = buildPaigeVariantsPayload(executionInput);
-  const copySafety = validatePaigeVariantsPayload(payload);
+  const governed = await applyAnchorGovernedPaigeComposition(
+    executionInput,
+    payload,
+    opts,
+  );
+  if (governed.blocked) {
+    return createExecutionResult({
+      specialist: SPECIALISTS.PAIGE,
+      transactionId,
+      status: EXECUTION_STATUSES.BLOCKED,
+      reason: 'Governed Anchor Paige could not produce acceptable outreach for the qualified candidates.',
+      requiredPrecondition: 'governed_paige_compose',
+      blockers: governed.blockers || [],
+    });
+  }
+  const governedPayload = governed.payload;
+  if (clientId === ANCHOR_CLIENT_ID && requireGovernedPaigeComposition(executionInput.mission || {}) && executionInput.approvedCopies) {
+    for (const variant of governedPayload.variants || []) {
+      const evaluation = require('../../../services/outreachMessageEvaluation').evaluateOutreachMessage(variant, {
+        tenantKnowledge: require('../../../utils/anchorVerifiedBusinessKnowledge').buildVerifiedAnchorKnowledge(),
+      });
+      if (!evaluation.ok) {
+        return createExecutionResult({
+          specialist: SPECIALISTS.PAIGE,
+          transactionId,
+          status: EXECUTION_STATUSES.BLOCKED,
+          reason: 'Approved copy failed governed Anchor message evaluation.',
+          requiredPrecondition: 'governed_paige_evaluation',
+          blockers: evaluation.failures,
+        });
+      }
+    }
+  }
+  const copySafety = validatePaigeVariantsPayload(governedPayload);
   if (!copySafety.safe) {
     return createExecutionResult({
       specialist: SPECIALISTS.PAIGE,
@@ -511,7 +560,7 @@ async function runPaigeVariants(executionInput = {}, opts = {}) {
 
   if (clientId === ANCHOR_CLIENT_ID) {
     const doctrineViolations = [];
-    for (const variant of payload.variants || []) {
+    for (const variant of governedPayload.variants || []) {
       const doctrine = validateAnchorCopyDoctrine({
         subject: variant.subject,
         body: variant.body,

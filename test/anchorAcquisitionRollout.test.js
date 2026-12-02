@@ -14,6 +14,10 @@ const { evaluateOutreachMessage } = require('../services/outreachMessageEvaluati
 const { deterministicChecks } = require('../services/paigeGovernedOutreachComposer');
 const { getTenantBusinessKnowledge, portalRelevantForContext } = require('../services/tenantBusinessKnowledge');
 const { resolveOutboundSenderForAssignment } = require('../utils/aoCommunicationIdentity');
+const {
+  evaluateFacilityBuyerCandidate,
+  rationaleSupported,
+} = require('../services/acquisitionFacilityBuyerQualification');
 
 describe('Anchor acquisition rollout gates', () => {
   it('records stable decision hashes for facility buyer pursuit', () => {
@@ -97,6 +101,34 @@ describe('Anchor acquisition rollout gates', () => {
     assert.equal(portal.relevant, true);
     const standalone = portalRelevantForContext(knowledge, { facilityType: 'single_office' });
     assert.equal(standalone.relevant, false);
+  });
+
+  it('rejects lengthy rationale without source alignment', () => {
+    const evidence = [
+      { statement: 'Outsources nightly cleaning', source: 'scout', kind: 'outsourcing_signal' },
+      { statement: 'Facilities director on staff page', source: 'scout', kind: 'facility_operator' },
+    ];
+    assert.equal(rationaleSupported({ targetingRationale: 'x'.repeat(80) }, evidence), false);
+    const gate = evaluateTargetingRationale({
+      disposition: 'pursue',
+      record: {
+        targetingRationale: 'x'.repeat(80),
+        targetingAlignment: { facilityBuyer: true },
+        evidence,
+        facilityContext: { vertical: 'medical_clinic' },
+      },
+    });
+    assert.equal(gate.code, 'rationale_unsupported');
+  });
+
+  it('rejects Josh-style office interiors candidate at qualification', () => {
+    const evaluation = evaluateFacilityBuyerCandidate({
+      name: 'Commercial Office Interiors',
+      vertical: 'office_interiors',
+      targetingRationale: 'Commercial office interiors vendor.',
+      evidence: [{ statement: 'Interior design portfolio', source: 'site', kind: 'facility_buyer' }],
+    });
+    assert.equal(evaluation.eligible, false);
   });
 
   it('distinguishes missing AO identity configuration from unassigned AO', () => {

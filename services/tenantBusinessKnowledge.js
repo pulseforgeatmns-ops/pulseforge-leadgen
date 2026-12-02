@@ -1,37 +1,9 @@
 'use strict';
 
-const anchorClaims = Object.freeze({
-  tenantId: '10',
-  businessName: 'Anchor Cleaning',
-  geography: 'Greater Manchester, NH area',
-  services: [
-    'Commercial janitorial and office cleaning',
-    'Recurring service contracts and one-time deep cleans',
-  ],
-  segments: ['Facility operators', 'Property managers', 'Office and commercial sites'],
-  differentiators: [
-    'Local owner-operated team',
-    'Client portal for requests and service visibility when relevant to the account',
-  ],
-  approvedClaims: [
-    'We serve commercial facilities throughout Greater Manchester.',
-    'We can provide a quote for recurring or one-time cleaning.',
-  ],
-  prohibitedClaims: [
-    'Guaranteed lowest price',
-    '24/7 emergency response unless explicitly configured',
-    'Property management expertise when the prospect is not a property manager',
-  ],
-  brandVoice: 'Conversational, local, commercially direct, low pressure.',
-  portalMentionWhen: [
-    'Multi-location oversight',
-    'Centralized cleaning requests',
-    'Property management coordination',
-  ],
-});
+const { buildVerifiedAnchorKnowledge } = require('../utils/anchorVerifiedBusinessKnowledge');
 
 const DEFAULT_BY_TENANT = Object.freeze({
-  10: anchorClaims,
+  10: buildVerifiedAnchorKnowledge(),
 });
 
 function getTenantBusinessKnowledge(tenantId, overrides = {}) {
@@ -67,5 +39,5 @@ function portalRelevantForContext(knowledge, context = {}) {
 module.exports = {
   getTenantBusinessKnowledge,
   portalRelevantForContext,
-  anchorClaims,
+  buildVerifiedAnchorKnowledge,
 };

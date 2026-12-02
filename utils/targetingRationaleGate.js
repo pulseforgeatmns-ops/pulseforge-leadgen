@@ -1,5 +1,10 @@
 'use strict';
 
+const {
+  hasSubstantiveBuyerEvidence,
+  rationaleSupported,
+} = require('../services/acquisitionFacilityBuyerQualification');
+
 const MISCLASSIFIED_VERTICALS = Object.freeze([
   'commercial_office',
   'office_interiors',
@@ -50,6 +55,13 @@ function evaluateTargetingRationale({
   }
   if (!ok) {
     return { allowed: false, code: 'missing_targeting_rationale', rationale };
+  }
+  const evidence = Array.isArray(record.evidence) ? record.evidence : [];
+  if (!hasSubstantiveBuyerEvidence(evidence)) {
+    return { allowed: false, code: 'insufficient_qualification_evidence', rationale };
+  }
+  if (!rationaleSupported({ targetingRationale: rationale }, evidence)) {
+    return { allowed: false, code: 'rationale_unsupported', rationale };
   }
   if (vertical && MISCLASSIFIED_VERTICALS.includes(vertical) && buyerCheck !== true) {
     return { allowed: false, code: 'vertical_without_buyer_evidence', rationale };

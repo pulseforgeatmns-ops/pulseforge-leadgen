@@ -150,6 +150,17 @@ function findLatestScoutDiscovery(contributions = [], mission = null) {
   return findLatestDiscoveryContribution(contributions, mission);
 }
 
+async function qualifyPrioritizationPayload(prioritizationPayload, executionInput) {
+  const mission = executionInput.mission
+    || (executionInput.executionContext && executionInput.executionContext.mission)
+    || null;
+  const discovery = executionInput.specialistInput?.discovery;
+  const pool = executionInput.pool || executionInput.runtimeDependencies?.pool;
+  if (!pool || String(mission?.tenantId) !== '10') return prioritizationPayload;
+  const { applyFacilityBuyerQualification } = require('../../../services/acquisitionFacilityBuyerQualification');
+  return applyFacilityBuyerQualification(prioritizationPayload, { mission, discovery, pool });
+}
+
 async function runMaxPrioritization(executionInput = {}) {
   const specialistInput = executionInput.specialistInput || {};
   const plan = specialistInput.structuredMission;
@@ -198,6 +209,7 @@ async function runMaxPrioritization(executionInput = {}) {
     prioritizationPayload,
     priorLearningEvaluation
   );
+  prioritizationPayload = await qualifyPrioritizationPayload(prioritizationPayload, executionInput);
 
   const learningInfluence = priorLearningEvaluation.learningInfluence || [];
   const evidence = (discovery.evidence || discovery.evidenceRefs || []).slice(0, 12);
