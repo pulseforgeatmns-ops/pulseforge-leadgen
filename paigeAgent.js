@@ -1,6 +1,6 @@
 require('dotenv').config();
 const pool = require('./db');
-const Anthropic = require('./utils/meteredAnthropic').forAgent('paige');
+const llm = require('./utils/llmMessages');
 const { getClientConfig, getRuntimeClientId } = require('./utils/clientContext');
 const { buildMiraContext } = require('./utils/miraContext');
 const { getActiveGuardrails } = require('./utils/agentLessons');
@@ -13,7 +13,8 @@ const ANCHOR_PUBLIC_CTA_DOCTRINE = ANCHOR_FACILITY_ASSESSMENT_CTA_GUIDANCE
   .map((line) => `- ${line}`)
   .join('\n');
 
-const client = new Anthropic(undefined, { tenantId: () => CLIENT_ID });
+// Provider seam: Gemini by default; Anthropic only when LLM_PROVIDER_PAIGE=anthropic (lazy, never constructed otherwise).
+const client = llm.forAgent('paige', { tenantId: () => CLIENT_ID, anthropicFactory: () => require('./utils/meteredAnthropic').forAgent('paige') });
 const AGENT_NAME = 'paige';
 
 function resolvePaigeWriterModel(env = process.env) {
