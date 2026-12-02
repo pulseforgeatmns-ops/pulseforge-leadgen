@@ -43,6 +43,20 @@ async function markHealthy(pool, integration) {
     VALUES($1,$2,now()) ON CONFLICT(integration_id) DO UPDATE SET last_success_at=now()`, [integration.id, tenantId]);
 }
 
+const MAX_CLASSIFICATION_ATTEMPTS = 3;
+
+async function emitReplyClassificationAttention(db, row, { tenantId, clientId, reason = 'classification_failed' }) {
+  const event = await db.query(`INSERT INTO acquisition_outbound_events(id,tenant_id,event_type,payload)
+    VALUES($1,$3,'reply_classification_failed',$2) ON CONFLICT DO NOTHING RETURNING id`,
+  [`reply-failed:${row.id}`, { replyId: row.id, prospectId: row.prospect_id, reason }, tenantId]);
+  if (event.rows.length) {
+    await db.query(`INSERT INTO agent_actions(created_by,action_type,title,description,payload,status,client_id)
+      VALUES('max','governed_outbound_attention','Governed reply needs manual review',
+      'Riley classification failed three times. Contact remains suppressed.',$1,'pending',$2)`,
+    [{ replyId: row.id, prospectId: row.prospect_id }, clientId]);
+  }
+}
+
 async function commitGovernedReplyClassification(db, row, result, { tenantId, clientId, ctx, recovery = false }) {
   const classification = result.classification || result.category || 'unknown';
   const [state, proposedAction] = nextAction(classification);
@@ -115,21 +129,18 @@ async function classifyTenantPending(pool, options = {}) {
     if (!locked) return { classified, halted: 'overlap' };
     const rows = (await db.query("SELECT * FROM acquisition_outbound_replies WHERE tenant_id=$1 AND classified_at IS NULL AND attempts<3 ORDER BY created_at LIMIT 20", [tenantId])).rows;
     for (const row of rows) {
+      const nextAttempt = Number(row.attempts || 0) + 1;
       await db.query('UPDATE acquisition_outbound_replies SET attempts=attempts+1 WHERE id=$1', [row.id]);
       try {
         const result = await classify(row.payload);
         await commitGovernedReplyClassification(db, row, result, { tenantId, clientId, ctx });
         classified++;
       } catch (e) {
-        await db.query('ROLLBACK');
-        await db.query('UPDATE acquisition_outbound_replies SET last_error=$2 WHERE id=$1', [row.id, e.code || 'classification_failed']);
-        if (row.attempts >= 2) {
-          const event = await db.query(`INSERT INTO acquisition_outbound_events(id,tenant_id,event_type,payload)
-            VALUES($1,$3,'reply_classification_failed',$2) ON CONFLICT DO NOTHING RETURNING id`,
-          [`reply-failed:${row.id}`, { replyId: row.id, prospectId: row.prospect_id, reason: e.code || 'classification_failed' }, tenantId]);
-          if (event.rows.length) await db.query(`INSERT INTO agent_actions(created_by,action_type,title,description,payload,status,client_id)
-            VALUES('max','governed_outbound_attention','Governed reply needs manual review',
-            'Riley classification failed three times. Contact remains suppressed.',$1,'pending',$2)`, [{ replyId: row.id, prospectId: row.prospect_id }, clientId]);
+        await db.query('ROLLBACK').catch(() => {});
+        const reason = e.code || 'classification_failed';
+        await db.query('UPDATE acquisition_outbound_replies SET last_error=$2 WHERE id=$1', [row.id, reason]);
+        if (nextAttempt >= MAX_CLASSIFICATION_ATTEMPTS) {
+          await emitReplyClassificationAttention(db, row, { tenantId, clientId, reason });
         }
         // The reply remains suppressed even when Riley or AO projection fails.
       }
@@ -147,4 +158,13 @@ async function classifyPending(pool, options = {}) {
   for (const tenantId of [...new Set(ids)]) tenants[tenantId] = await classifyTenantPending(pool, { ...options, tenantId });
   return { classified: Object.values(tenants).reduce((n, r) => n + r.classified, 0), tenants };
 }
-module.exports = { installed, address, captureRaw, markHealthy, commitGovernedReplyClassification, classifyPending, classifyTenantPending };
+module.exports = {
+  installed,
+  address,
+  captureRaw,
+  markHealthy,
+  commitGovernedReplyClassification,
+  emitReplyClassificationAttention,
+  classifyPending,
+  classifyTenantPending,
+};

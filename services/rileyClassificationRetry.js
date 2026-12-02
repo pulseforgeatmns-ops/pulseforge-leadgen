@@ -96,8 +96,9 @@ async function reprocessClassificationFailedReplies(pool, tenantId, opts = {}) {
       continue;
     }
     const db = await pool.connect();
+    let locked = null;
     try {
-      const locked = (await db.query(
+      locked = (await db.query(
         `SELECT * FROM acquisition_outbound_replies WHERE id = $1 AND classified_at IS NULL FOR UPDATE SKIP LOCKED`,
         [row.id],
       )).rows[0];
@@ -114,11 +115,26 @@ async function reprocessClassificationFailedReplies(pool, tenantId, opts = {}) {
       }));
     } catch (error) {
       await db.query('ROLLBACK').catch(() => {});
+      const reason = error.code || 'classification_failed';
       await pool.query(
-        `UPDATE acquisition_outbound_replies SET attempts = attempts + 1, last_error = $2 WHERE id = $1`,
-        [row.id, error.code || 'classification_failed'],
+        'UPDATE acquisition_outbound_replies SET last_error = $2 WHERE id = $1',
+        [row.id, reason],
       );
-      outcomes.push({ id: row.id, ok: false, error: error.code || 'classification_failed' });
+      const attemptCount = Number((locked || row).attempts || 0) + 1;
+      if (locked && attemptCount >= MAX_ATTEMPTS) {
+        const { emitReplyClassificationAttention } = require('./governedOutboundReplies');
+        const clientDb = await pool.connect();
+        try {
+          await emitReplyClassificationAttention(clientDb, locked, {
+            tenantId: String(tenantId),
+            clientId: Number(tenantId),
+            reason,
+          });
+        } finally {
+          clientDb.release();
+        }
+      }
+      outcomes.push({ id: row.id, ok: false, error: reason });
     } finally {
       db.release();
     }

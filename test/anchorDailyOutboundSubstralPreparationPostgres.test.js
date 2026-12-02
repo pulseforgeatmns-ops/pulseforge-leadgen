@@ -20,7 +20,7 @@ test('Substral preparation commit locks and lifetime budgets on PostgreSQL', {
       manifest_hash TEXT, status TEXT, approval_id TEXT, created_at TIMESTAMPTZ DEFAULT now());
     CREATE TABLE acquisition_outbound_items(id TEXT PRIMARY KEY, envelope_id TEXT,
       tenant_id TEXT, candidate_id TEXT, prospect_id TEXT, company_id TEXT, email TEXT,
-      snapshot JSONB, status TEXT DEFAULT 'pending');
+      snapshot JSONB, status TEXT DEFAULT 'pending', attempted_at TIMESTAMPTZ);
     INSERT INTO acquisition_outbound_programs VALUES('program','17','shadow','policy','scope');
   `);
   const store = new GovernedOutboundStore(pool, '17');
