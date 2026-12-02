@@ -170,6 +170,7 @@
     "test:paige": "node --test test/paige*.test.js test/spec256Paige*.test.js test/spec259aPublicationAdapterBoundary.test.js test/anchorCopyDoctrine.test.js test/anchorPaigeLifecycleVariants.test.js test/paigeAnchorOrganicSocial002.test.js test/contentOutcome*.test.js test/contentLearning*.test.js test/maxPaigeCampaignDelegation.test.js packages/max/workspace/tests/paige*.test.js packages/acquisition-mission/tests/specPaigeSecPriorLearning.test.js",
     "rollout:preflight": "node scripts/rolloutPreflight.js",
     "test:rollout-preflight": "node --test test/rolloutPreflight.test.js",
+    "test:preflight:regression-postgres": "node scripts/preflightRegressionPostgres.cjs",
     "test:rollout-preflight:postgres": "node --test test/rolloutPreflightPostgres.test.js",
     "test:max:attention:postgres": "node --test test/maxAttentionRecoveryPostgres.test.js test/maxAttentionSchedulerServicePostgres.test.js test/maxAoHelpReviewPostgres.test.js",
     "test:babrun-scout-intake": "node --test test/babrunScoutIntake.test.js test/babrunScoutIntakePostgres.test.js test/babrunContactResolution.test.js test/scoutInventoryCapacityRecovery.test.js",
