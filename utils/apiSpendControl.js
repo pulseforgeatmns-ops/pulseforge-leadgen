@@ -5,7 +5,7 @@ const { readFileSync } = require('fs');
 const path = require('path');
 const { PLACES_UPPER_BOUND } = require('./apiPricing');
 const ready = new WeakMap();
-const PROVIDERS = new Set(['google_places', 'anthropic', 'google_gemini']);
+const PROVIDERS = new Set(['google_places', 'anthropic', 'google_gemini', 'hunter']);
 const LIMITS = ['daily_request_limit', 'monthly_request_limit', 'daily_usd_limit', 'monthly_usd_limit'];
 const COST_SQL = `CASE endpoint ${Object.entries(PLACES_UPPER_BOUND).map(([k, v]) => `WHEN '${k}' THEN ${v}`).join(' ')} ELSE NULL END`;
 const defaultDb = () => require('../db');
@@ -114,6 +114,11 @@ async function reserveApiCall(metadata, { db = defaultDb(), existingSchemaOnly =
     }
     const estimate = metadata.estimatedUsd == null ? null : Number(metadata.estimatedUsd);
     if (estimate != null && (!Number.isFinite(estimate) || estimate < 0)) throw new ApiSpendError('invalid_api_estimate');
+    // Fail closed for providers whose cost cannot be priced per call: a durable
+    // policy with BOTH request limits must exist, checked under the provider lock.
+    if (metadata.requireRequestLimits && (!policy || policy.daily_request_limit == null || policy.monthly_request_limit == null)) {
+      throw new ApiSpendError(`${provider}_spend_policy_required`);
+    }
     enforcePolicy(policy, totals, estimate);
     const id = randomUUID();
     await c.query(`INSERT INTO api_usage_events

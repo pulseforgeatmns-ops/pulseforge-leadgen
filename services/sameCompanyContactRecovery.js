@@ -267,9 +267,10 @@ async function listHunterContactsForDomain(domain) {
   if (!hunterKey) return { status: 'unavailable', contacts: [] };
   try {
     assertResearchProviderAllowed('hunter');
-    const res = await axios.get('https://api.hunter.io/v2/domain-search', {
+    // Durable, fail-closed request limits (api_spend_policies 'hunter') apply before any HTTP.
+    const res = await require('../utils/hunterSpend').meteredHunterDomainSearch({
+      axiosImpl: axios, agentName: 'same_company_recovery', timeout: 8000,
       params: { domain, api_key: hunterKey, limit: 10 },
-      timeout: 8000,
     });
     const contacts = [];
     for (const row of res.data?.data?.emails || []) {
