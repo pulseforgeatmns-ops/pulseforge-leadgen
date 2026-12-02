@@ -245,7 +245,20 @@ async function resolveOutboundSenderForProspect(db, {
   if (identity && !identity.displayName && user?.name) {
     identity.displayName = user.name;
   }
-  return resolveOutboundSenderForAssignment({ identity, fallbackSender });
+  const resolved = resolveOutboundSenderForAssignment({ identity, fallbackSender });
+  if (!identity && assignedAoId != null && assignedAoId !== '') {
+    return {
+      ...resolved,
+      usedAoSender: false,
+      reason: 'ao_identity_not_configured',
+      assignedAoId: String(assignedAoId),
+      assignedAoName: clean(user?.name) || null,
+    };
+  }
+  if (!assignedAoId) {
+    return { ...resolved, reason: resolved.reason || 'no_ao_assignment' };
+  }
+  return resolved;
 }
 
 async function listAoCommunicationIdentities(db, tenantId) {

@@ -215,6 +215,11 @@ function service({
     const emails = new Set(); const companies = new Set();
     const excluded = [];
     const { resolveOutboundSenderForProspect } = require('../utils/aoCommunicationIdentity');
+    const { latestDecision, persistDecision, buildRecord } = require('./acquisitionCandidateDecision');
+    const { evaluateTargetingRationale } = require('../utils/targetingRationaleGate');
+    const { evaluateEmailVerificationFreshness } = require('../utils/emailVerificationFreshness');
+    const { evaluateOutreachMessage } = require('./outreachMessageEvaluation');
+    const { getTenantBusinessKnowledge } = require('./tenantBusinessKnowledge');
     for (const row of prepared.candidates) {
       const crm = await adapters.contact(row.candidateId);
       const reason = candidateReason(row.item, crm, row.message, program.policy);
@@ -230,11 +235,75 @@ function service({
       let scopedReason = null;
       try { await require('./anchorEmailRecoveryIntegration').assertScopedPreparedIdentity(pool, program, entry, { now: now() }); }
       catch (error) { scopedReason = error.code || 'anchor_scoped_resume_identity_unavailable'; }
-      const suppressed = !reason && (scopedReason || await store.suppression(entry));
-      if (reason || suppressed || !entry.companyId || emails.has(entry.email) || companies.has(entry.companyId)) {
-        excluded.push({ candidateId: entry.candidateId, reason: reason || suppressed || 'duplicate_or_missing_company' });
+      let gateReason = reason || scopedReason || null;
+      if (!gateReason) {
+        const verification = evaluateEmailVerificationFreshness(crm, { now: +now() });
+        if (!verification.eligible) gateReason = verification.code;
+      }
+      if (!gateReason) {
+        const prior = await latestDecision(pool, {
+          tenantId: resolvedTenantId,
+          candidateId: entry.candidateId,
+        });
+        const record = prior?.record || buildRecord({
+          tenantId: resolvedTenantId,
+          candidateId: entry.candidateId,
+          prospectId: entry.prospectId,
+          companyId: entry.companyId,
+          missionId: snapshot.mission.id,
+          programId: program.id,
+          disposition: 'defer',
+          targetingRationale: crm?.acquisition_metadata?.targetingRationale || null,
+          facilityContext: crm?.acquisition_metadata?.facilityContext || { vertical: crm?.vertical },
+          targetingAlignment: crm?.acquisition_metadata?.targetingAlignment || null,
+          evidence: crm?.acquisition_metadata?.evidence || [],
+        });
+        const targeting = evaluateTargetingRationale({
+          disposition: prior?.disposition || record.disposition,
+          record,
+          facilityType: record.facilityContext?.vertical,
+        });
+        if (!targeting.allowed) gateReason = targeting.code;
+      }
+      if (!gateReason) {
+        const evaluation = evaluateOutreachMessage(row.message, {
+          targetingRationale: crm?.acquisition_metadata?.targetingRationale,
+          facilityContext: crm?.acquisition_metadata?.facilityContext,
+          greetingName: crm?.first_name || crm?.contact_name,
+          tenantKnowledge: getTenantBusinessKnowledge(resolvedTenantId),
+        });
+        if (!evaluation.ok) gateReason = evaluation.failures[0] || 'message_evaluation_failed';
+      }
+      const suppressed = !gateReason && await store.suppression(entry);
+      if (gateReason || suppressed || !entry.companyId || emails.has(entry.email) || companies.has(entry.companyId)) {
+        const excludeReason = gateReason || suppressed || 'duplicate_or_missing_company';
+        excluded.push({ candidateId: entry.candidateId, reason: excludeReason });
+        await persistDecision(pool, {
+          tenantId: resolvedTenantId,
+          candidateId: entry.candidateId,
+          prospectId: entry.prospectId,
+          companyId: entry.companyId,
+          missionId: snapshot.mission.id,
+          programId: program.id,
+          disposition: gateReason ? 'reject' : 'defer',
+          disqualifiers: gateReason ? [excludeReason] : [],
+          targetingRationale: crm?.acquisition_metadata?.targetingRationale || null,
+          facilityContext: crm?.acquisition_metadata?.facilityContext || null,
+        });
         continue;
       }
+      await persistDecision(pool, {
+        tenantId: resolvedTenantId,
+        candidateId: entry.candidateId,
+        prospectId: entry.prospectId,
+        companyId: entry.companyId,
+        missionId: snapshot.mission.id,
+        programId: program.id,
+        disposition: 'pursue',
+        targetingRationale: crm?.acquisition_metadata?.targetingRationale || null,
+        facilityContext: crm?.acquisition_metadata?.facilityContext || null,
+        targetingAlignment: crm?.acquisition_metadata?.targetingAlignment || null,
+      });
       const operatorDailyCeiling = resolveOperatorDelegatedMaximumDailyCapacity(program.policy) ?? program.policy.dailyCap;
       if (selected.length >= Math.min(operatorDailyCeiling, prepared.capacity, PREPARATION_BATCH_LIMIT, preparationLimit, planningCapacity)) break;
       selected.push(entry); emails.add(entry.email); companies.add(entry.companyId);
@@ -864,6 +933,7 @@ function service({
     initializePreparation,
     replenish,
     resumeReservedPreparation,
+    supersedeFrozenEnvelope: (input, actor) => require('./governedEnvelopeSupersession').supersedeFrozenEnvelope(store, { ...input, actor }),
     status: () => store.status(),
     store,
   };

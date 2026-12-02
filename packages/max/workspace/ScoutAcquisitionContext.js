@@ -106,6 +106,13 @@ function shouldHandleScoutAcquisition(input = {}) {
  * @returns {Promise<object|null>}
  */
 async function maybeHandleScoutAcquisitionTurn(input = {}) {
+  try {
+    const { maybeHandleCandidateExplainTurn } = require('./AcquisitionCandidateExplainability');
+    const explained = await maybeHandleCandidateExplainTurn(input);
+    if (explained) return explained;
+  } catch (_) {
+    /* optional read path */
+  }
   const question = String(input.question || '').trim();
   if (!question) return null;
   if (!shouldHandleScoutAcquisition(input)) return null;
