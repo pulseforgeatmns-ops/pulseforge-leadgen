@@ -1,7 +1,7 @@
 require('dotenv').config();
 const { randomUUID } = require('crypto');
 const { google } = require('googleapis');
-const Anthropic = require('./utils/meteredAnthropic').forAgent('riley');
+const llm = require('./utils/llmMessages');
 const db = require('./dbClient');
 const fs = require('fs');
 const path = require('path');
@@ -26,7 +26,8 @@ const SCOPES = [
 const TOKEN_REFRESH_WINDOW_MS = 5 * 60 * 1000;
 const RETURN_DATE_MODEL = 'claude-haiku-4-5-20251001';
 
-const anthropic = new Anthropic({ apiKey: process.env.ANTHROPIC_API_KEY });
+// Provider seam: Gemini by default; Anthropic only when LLM_PROVIDER_RILEY=anthropic (lazy, never constructed otherwise).
+const anthropic = llm.forAgent('riley', { anthropicFactory: () => require('./utils/meteredAnthropic').forAgent('riley') });
 const PRICE_TERMS = ['price', 'cost', 'how much', 'interested'];
 const BOUNCE_PATTERNS = [
   'undeliverable',

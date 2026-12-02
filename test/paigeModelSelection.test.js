@@ -10,13 +10,16 @@ const ANTHROPIC_PATH = require.resolve('../utils/meteredAnthropic');
 
 function loadPaigeAgent({ env = {}, anthropicFactory } = {}) {
   const savedEnv = {};
-  for (const key of ['ACTIVE_CLIENT_ID', 'PAIGE_WRITER_MODEL', 'PAIGE_EVALUATOR_MODEL']) {
+  for (const key of ['ACTIVE_CLIENT_ID', 'PAIGE_WRITER_MODEL', 'PAIGE_EVALUATOR_MODEL', 'LLM_PROVIDER_PAIGE']) {
     savedEnv[key] = process.env[key];
     if (Object.prototype.hasOwnProperty.call(env, key)) {
       if (env[key] == null) delete process.env[key];
       else process.env[key] = env[key];
     }
   }
+
+  // These tests stub meteredAnthropic; Paige now defaults to Gemini, so pin the legacy provider here.
+  process.env.LLM_PROVIDER_PAIGE = 'anthropic';
 
   delete require.cache[PAIGE_AGENT_PATH];
   delete require.cache[PAIGE_EXEC_PATH];
