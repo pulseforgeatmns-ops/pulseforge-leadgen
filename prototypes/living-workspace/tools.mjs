@@ -3,6 +3,7 @@
 // dispatch directly or touch other panels.
 import { tools } from './store.mjs';
 import { pipelines } from './fixtures.mjs';
+import { calculateScorecard } from './scoring.mjs';
 import * as ui from './surfaces.mjs';
 
 const registry = new Map();
@@ -46,6 +47,34 @@ registerTool('domain', (body, record, api) => {
     return;
   }
   if (record.kind === 'object') {
+    if (record.businessProfile) {
+      const profile = record.businessProfile, objective = profile.relatedObjectives.map(api.recordFor).find(Boolean), workflow = objective ? api.workflowFor(objective.id) : null;
+      const score = calculateScorecard(record, workflow);
+      const verifiedDecisionMaker = workflow?.proposal?.verification.qualificationRequirementSatisfied;
+      const contacts = verifiedDecisionMaker ? [{ id: 'decision-maker', name: 'Mara Venn', role: 'Fictional co-owner and marketing decision owner', status: 'role verified', email: null, phone: null, note: 'Name and role are supported by the simulated objective evidence. Direct contact details remain missing.' }] : profile.contacts;
+      const recommendation = verifiedDecisionMaker ? 'Review the verified decision-path evidence and make the qualification decision. Do not treat the missing direct contact details as permission to reach out.' : profile.recommendation;
+      body.append(ui.header({ eyebrow: `${record.type} · unified business profile`, title: record.name,
+        chips: [ui.chip(record.stage, 'stage'), ui.statusChip(record.status)], lede: profile.identity.context }));
+      body.append(investigate);
+      body.append(ui.section("What's happening", [ui.factGrid([['Trading name', profile.identity.tradingName], ['Legal name', profile.identity.legalName], ['Location', profile.identity.location], ['Industry', profile.identity.industry], ['Footprint', profile.identity.footprint], ['Relationship', profile.relationship.status]]), ui.el('p', record.summary, 'checkpoint')]));
+      body.append(ui.section('Opportunity scorecard', ui.opportunityScorecard(score)));
+      body.append(ui.section('Why it matters', ui.noteList(profile.observations)));
+      body.append(ui.section('Stage', ui.stageTrack(pipelines[record.type], record.stage)));
+      body.append(ui.section('Qualification signals', ui.signalList(record.signals), { count: record.signals.length }));
+      body.append(ui.section('What should happen next', [ui.el('p', recommendation, 'next-objective-action'), ui.el('p', 'Opportunity attractiveness and contact readiness are deliberately scored separately.', 'provenance-note')]));
+      body.append(ui.section('Contacts', ui.contactList(contacts), { count: contacts.length }));
+      body.append(ui.section('Related objectives and opportunities', [
+        ...profile.relatedObjectives.map(api.recordFor).filter(Boolean).map(item => ui.recordButton(item, { relation: 'Objective', onSelect: () => api.select(item) })),
+        ...profile.opportunities.map(item => ui.el('p', item, 'business-note')),
+      ]));
+      const relationships = record.related.map(rel => ({ rel, rec: api.recordFor(rel.recordId) })).filter(item => item.rec);
+      body.append(ui.section('Relationships', relationships.map(({ rel, rec }) => ui.recordButton(rec, { relation: rel.relation, onSelect: () => api.select(rec) })), { count: relationships.length }));
+      body.append(ui.section('Suggested next actions', ui.actionList(record.nextActions, action => api.runAction(record, action))));
+      body.append(ui.section('Operator notes', ui.noteList(profile.notes), { count: profile.notes.length }));
+      const siblings = objectsOf(api, record.domain);
+      if (siblings.length > 1) body.append(ui.section(`Also in ${label(api, record.domain)}`, siblings.map(item => ui.recordButton(item, { current: item.id === record.id, onSelect: () => api.select(item) })), { count: siblings.length }));
+      return;
+    }
     body.append(ui.header({ eyebrow: `${record.type} · ${label(api, record.domain)}`, title: record.name,
       chips: [ui.chip(record.stage, 'stage'), ui.statusChip(record.status)], lede: record.summary }));
     body.append(investigate);
@@ -89,6 +118,24 @@ registerTool('investigation', (body, record, api) => {
     body.append(ui.section('Recent activity', ui.timeline([...record.activity, ...workflow.activity].reverse()), { count: record.activity.length + workflow.activity.length }));
     body.append(ui.el('p', 'Verified, missing, and assumed evidence are labelled separately. All records are fictional fixtures.', 'provenance-note'));
   } else if (record.kind === 'object') {
+    if (record.businessProfile) {
+      const profile = record.businessProfile, objective = profile.relatedObjectives.map(api.recordFor).find(Boolean), workflow = objective ? api.workflowFor(objective.id) : null;
+      const score = calculateScorecard(record, workflow), resultEvidence = workflow?.proposal?.execution.result?.evidence || [];
+      body.append(ui.header({ eyebrow: 'Business investigation', title: record.name, chips: [ui.chip(record.stage, 'stage'), ui.statusChip(record.status)], lede: 'Evidence, uncertainties, notes and score support for the same selected business.' }));
+      body.append(ui.section('Explainable scorecard', ui.opportunityScorecard(score)));
+      body.append(ui.section('Evidence and provenance', ui.evidenceList([...profile.scoreEvidence, ...resultEvidence]), { count: profile.scoreEvidence.length + resultEvidence.length }));
+      body.append(ui.section('Buying signals', ui.signalList(record.signals), { count: record.signals.length }));
+      body.append(ui.section('Research findings', ui.findingList(record.findings), { count: record.findings.length }));
+      body.append(ui.section('Uncertainties and missing information', ui.questionList([...record.questions, ...profile.contacts.filter(contact => !contact.name || !contact.email || !contact.phone).map(contact => `${contact.role}: direct contact information is incomplete.`)])));
+      body.append(ui.section('Outstanding questions', ui.questionList(record.questions), { count: record.questions.length }));
+      body.append(ui.section('Relationship and outreach history', profile.relationship.outreachHistory.length ? ui.timeline(profile.relationship.outreachHistory) : ui.el('p', 'No outreach recorded. This business remains an uncontacted research prospect.', 'empty')));
+      body.append(ui.section('Notes and observations', ui.noteList([...profile.notes, ...profile.observations]), { count: profile.notes.length + profile.observations.length }));
+      body.append(ui.section('Activity', ui.timeline([...record.activity].reverse()), { count: record.activity.length }));
+      if (objective) body.append(ui.section('Related objective', ui.recordButton(objective, { relation: 'Objective', onSelect: () => api.select(objective) })));
+      body.append(ui.el('p', 'Fictional fixture data. Missing contact details remain explicitly missing; nothing here contacts anyone.', 'provenance-note'));
+      body.append(ui.action('Select this record', `Select ${record.name}`, () => api.select(record), 'quiet'));
+      return;
+    }
     body.append(ui.header({ eyebrow: `Investigation · ${record.type}`, title: record.name, chips: [ui.chip(record.stage, 'stage'), ui.statusChip(record.status)], lede: record.summary }));
     body.append(ui.section('Evidence', ui.evidenceList(record.evidence), { count: record.evidence.length }));
     body.append(ui.section('Research findings', ui.findingList(record.findings), { count: record.findings.length, empty: 'No findings yet.' }));

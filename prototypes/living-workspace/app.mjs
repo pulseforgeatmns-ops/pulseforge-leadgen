@@ -167,7 +167,9 @@ function makePanel(panel) {
 }
 function panelContentSignature(panel, state) {
   const record = recordFor(panel.recordId);
-  return `${panel.recordId}|${record?.kind === 'objective' ? JSON.stringify(state.objectiveWorkflows[panel.recordId]) : ''}`;
+  const relatedWorkflow = record?.kind === 'objective' ? state.objectiveWorkflows[panel.recordId]
+    : record?.businessProfile?.relatedObjectives?.map(id => state.objectiveWorkflows[id]).filter(Boolean);
+  return `${panel.recordId}|${relatedWorkflow ? JSON.stringify(relatedWorkflow) : ''}`;
 }
 function refreshPanelContent(node, panel) {
   const body = node.querySelector('.panel-body');

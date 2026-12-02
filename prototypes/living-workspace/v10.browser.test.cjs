@@ -1,0 +1,69 @@
+'use strict';
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const puppeteer = require('puppeteer');
+const { createServer } = require('./server.cjs');
+
+async function setup(t, viewport = { width: 1360, height: 900 }) {
+  const server = createServer(); await new Promise(resolve => server.listen(0, '127.0.0.1', resolve)); t.after(() => new Promise(resolve => server.close(resolve)));
+  const browser = await puppeteer.launch({ executablePath: process.env.CHROMIUM_PATH || undefined, headless: true, args: ['--no-sandbox', '--disable-dev-shm-usage'] }); t.after(() => browser.close());
+  const page = await browser.newPage(); await page.setViewport(viewport); const errors = []; page.on('pageerror', error => errors.push(error.message));
+  const url = `http://127.0.0.1:${server.address().port}`; await page.goto(url); await page.waitForFunction(() => window.livingWorkspace); return { page, url, errors };
+}
+async function selectNorthgate(page) {
+  await page.click('[data-lens="entities"]'); await page.type('#entity-search', 'bakery'); await page.waitForSelector('#entity-suggestions [role="option"]'); await page.click('#entity-suggestions [role="option"]');
+  await page.waitForFunction(() => window.livingWorkspace.getState().selected === 'harbor-acquisition-1');
+}
+async function ask(page, text) {
+  if (await page.$eval('#conversation', node => node.hidden)) await page.click('#max-orb');
+  await page.click('#question'); await page.type('#question', text); await page.click('#ask button');
+  await page.waitForFunction(expected => [...document.querySelectorAll('.message.max p')].some(node => node.textContent.includes(expected)), {}, text.includes('decision-maker') ? 'fixture does not yet establish' : text.includes('score change') ? 'overall score increased' : 'opportunity attractiveness');
+}
+
+test('desktop Northgate profile stays in one workspace and score changes only after verified evidence', async t => {
+  const { page, url, errors } = await setup(t); await selectNorthgate(page);
+  assert.equal(new URL(page.url()).pathname, '/');
+  assert.equal(await page.$$eval('.panel', nodes => nodes.every(node => node.dataset.panelId.endsWith('harbor-acquisition-1'))), true);
+  const details = await page.$eval('.panel[data-panel-id^="domain:"]', node => node.textContent);
+  for (const phrase of ['Unified business profile', "What's happening", 'Fictional Bay', 'Independent bakery', 'Opportunity scorecard', '83.1', 'Opportunity attractiveness', '92.4', 'Contact readiness', '15', 'Contact not established', 'EmailMissing', 'What should happen next']) assert.match(details, new RegExp(phrase, 'i'));
+  assert.equal(await page.$$eval('.panel[data-panel-id^="domain:"] .score-factor', nodes => nodes.length), 5);
+  await page.click('.panel[data-panel-id^="domain:"] .score-evidence summary');
+  assert.match(await page.$eval('.panel[data-panel-id^="domain:"] .score-evidence', node => node.textContent), /Inside the local service area.*Workspace fixture/is);
+  await ask(page, 'Why is this prospect promising?');
+  assert.match(await page.$eval('.message.max:last-of-type', node => node.textContent), /92.4\/100 opportunity attractiveness.*Contact readiness is only 15\/100/is);
+  await ask(page, 'What do we know about the decision-maker?');
+  assert.match(await page.$eval('.message.max:last-of-type', node => node.textContent), /does not yet establish/i);
+
+  await page.evaluate(() => [...document.querySelectorAll('.panel[data-panel-id^="domain:"] .record-row')].find(button => /Qualify the next local opportunity/.test(button.textContent)).click());
+  await page.waitForFunction(() => window.livingWorkspace.getState().selected === 'harbor-objective-1');
+  await page.click('#question'); await page.type('#question', 'Prepare the next action'); await page.click('#ask button');
+  await page.waitForFunction(() => window.livingWorkspace.getState().objectiveWorkflows['harbor-objective-1'].proposal?.status === 'proposed');
+  await page.evaluate(() => [...document.querySelectorAll('.proposal-actions button')].find(button => /Approve proposal/.test(button.textContent)).click());
+  await page.waitForFunction(() => window.livingWorkspace.getState().objectiveWorkflows['harbor-objective-1'].proposal?.verification.status === 'verified');
+  await page.evaluate(() => [...document.querySelectorAll('.panel[data-panel-id^="domain:"] .record-row')].find(button => /Northgate Bakery/.test(button.textContent)).click());
+  await page.waitForFunction(() => window.livingWorkspace.getState().selected === 'harbor-acquisition-1');
+  assert.match(await page.$eval('.panel[data-panel-id^="domain:"]', node => node.textContent), /95.5.*\+12.4 since baseline evidence.*Mara Venn.*EmailMissing.*PhoneMissing/is);
+  await page.click('#question'); await page.type('#question', 'Why did this score change?'); await page.click('#ask button');
+  await page.waitForFunction(() => [...document.querySelectorAll('.message.max p')].some(node => /increased 12.4 points/.test(node.textContent)));
+  assert.match(await page.$eval('.message.max:last-of-type', node => node.textContent), /83.1 to 95.5.*Decision owner identified/i);
+  assert.equal(new URL(page.url()).pathname, '/'); assert.deepEqual(errors, []);
+});
+
+test('tablet touch profile preserves locked composition, scrolling and coordinated panels', async t => {
+  const { page, errors } = await setup(t, { width: 900, height: 700, hasTouch: true, isMobile: false });
+  await page.tap('[data-lens="entities"]'); await page.tap('#entity-search'); await page.type('#entity-search', 'bakery'); await page.waitForSelector('#entity-suggestions [role="option"]'); await page.tap('#entity-suggestions [role="option"]');
+  await page.waitForFunction(() => window.livingWorkspace.getState().selected === 'harbor-acquisition-1'); await page.tap('#layout-lock');
+  const before = await page.evaluate(() => window.livingWorkspace.getState().panels.map(({ id, dock, x, y, width, height, follow }) => ({ id, dock, x, y, width, height, follow })));
+  const tabs = await page.$$('.panel-tabs button'); await tabs[0].click();
+  const detailScroll = await page.$eval('.panel[data-panel-id^="domain:"] .panel-body', body => { body.scrollTop = 140; return body.scrollTop; });
+  const currentTabs = await page.$$('.panel-tabs button'); await currentTabs[1].click();
+  const investigationScroll = await page.$eval('.panel[data-panel-id^="investigation:"] .panel-body', body => { body.scrollTop = 110; return body.scrollTop; });
+  assert.match(await page.$eval('.panel[data-panel-id^="investigation:"]', node => node.textContent), /Explainable scorecard.*Evidence and provenance.*Uncertainties and missing information.*No outreach recorded/is);
+  await page.click('#max-orb'); await page.type('#question', "What's holding us back?"); await page.click('#ask button');
+  await page.waitForFunction(() => [...document.querySelectorAll('.message.max p')].some(node => /Direct email and phone remain missing|marketing decision-maker is not established/.test(node.textContent)));
+  assert.deepEqual(await page.evaluate(() => window.livingWorkspace.getState().panels.map(({ id, dock, x, y, width, height, follow }) => ({ id, dock, x, y, width, height, follow }))), before);
+  assert.equal(await page.$eval('.panel[data-panel-id^="domain:"] .panel-body', body => body.scrollTop), detailScroll);
+  assert.equal(await page.$eval('.panel[data-panel-id^="investigation:"] .panel-body', body => body.scrollTop), investigationScroll);
+  assert.equal((await page.evaluate(() => window.livingWorkspace.getState())).layoutLocked, true);
+  assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true); assert.deepEqual(errors, []);
+});

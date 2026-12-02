@@ -68,6 +68,29 @@ V0.9.1 tablet acceptance (900×700 or 1024×768 landscape):
 7. In a fresh fixture session, prepare the proposal, open **Fixture diagnostics · test only**, choose **Pause after research starts**, then approve.
 8. Reload while the status is **Research in progress**. Return to the objective and confirm **Execution interrupted — recovery required**, one interrupted attempt, unverified evidence, and no retry control or duplicate attempt.
 
+## V1.0 — Unified business profile
+
+Selecting **Northgate Bakery** now recomposes the same Details and Investigation panels around one rich fictional business record. There is no route change or separate CRM screen. Details prioritizes what is happening, why it matters and what should happen next, then progressively exposes identity, location, industry, relationship, contacts, objectives, opportunities, notes and the reusable scorecard. Investigation coordinates the same record's score evidence, buying signals, uncertainties, missing information, outreach history and activity.
+
+The scorecard is calculated by `scoring.mjs` from fixture-declared factor criteria and configurable weights. It reports overall opportunity score, opportunity attractiveness and contact readiness separately, followed by Business fit, Buying urgency, Likelihood of outsourcing, Contact readiness and Evidence strength. Every factor exposes its weight, earned contribution, plain-language criterion explanation and supporting fixture evidence. Weights must sum to 1; invalid models are rejected rather than silently normalized.
+
+Northgate's baseline overall score is 83.1, with 92.4 opportunity attractiveness but only 15 contact readiness. After the related objective verifies its fictional decision-path evidence, only the declared evidence-dependent criteria change: overall becomes 95.5 and contact readiness 85. Direct email and phone remain explicitly missing, and the objective still requires operator qualification review. A higher score never authorizes outreach.
+
+Max supports bounded business questions: **Why is this prospect promising?**, **What's holding us back?**, **What do we know about the decision-maker?**, **What should we do next?**, and **Why did this score change?** Answers are composed from the selected record, score calculation and related objective workflow. Missing information is stated as missing.
+
+V1.0 tablet acceptance (900×700 or 1024×768 landscape):
+
+1. Choose **Entities**, type **bakery**, and tap **Northgate Bakery** in autocomplete.
+2. Confirm the URL does not change and both coordinated panels retain Northgate as their shared record.
+3. In Details, inspect identity, relationship, the 83.1 overall score, 92.4 attractiveness and 15 contact readiness.
+4. Expand **How this is calculated** and confirm weights, criterion points, explanations and fictional provenance are visible.
+5. Confirm the decision-maker, direct email and phone are missing—not inferred.
+6. Switch to Investigation and inspect evidence, buying signals, uncertainties, notes and the empty outreach history.
+7. Enable Layout Lock, set different scroll positions in Details and Investigation, and ask Max **What's holding us back?** Confirm geometry, selection and both offsets remain unchanged.
+8. Open the related objective, prepare and approve its bounded research action, and wait for verified evidence.
+9. Return to Northgate. Confirm the score is 95.5 with a +12.4 evidence change, Mara Venn's role is evidence-supported, and email/phone remain missing.
+10. Ask Max **Why did this score change?** and confirm he names only the three newly satisfied criteria while keeping attractiveness separate from contact readiness.
+
 ## V0.6 — Living Business Field
 
 The solar-system visuals (sun, planets, moons, rings, orbital tracks) are gone. The field is now a quiet spatial environment:

@@ -1101,6 +1101,31 @@ button:disabled { opacity:.45; cursor:default; }
 .diagnostic-controls summary { min-height:32px; cursor:pointer; color:#aebdca; font-size:10px; letter-spacing:.08em; text-transform:uppercase; }
 .diagnostic-actions button { min-height:38px; font-size:10px; }
 .diagnostic-actions button[aria-pressed=true] { border-color:#d9bd86; color:#f0ddb4; }
+.scorecard { display:grid; gap:12px; }
+.score-summary { display:grid; grid-template-columns:minmax(112px,.7fr) 1.3fr; gap:8px; }
+.score-overall,.score-mini { padding:10px; border:1px solid #3c5265; border-radius:9px; background:linear-gradient(145deg,#182f43,#0d2033); }
+.score-overall strong { display:block; color:#f0d9aa; font-size:30px; font-weight:500; line-height:1; }
+.score-overall span,.score-mini span { display:block; margin-top:5px; color:#9fb1c2; font-size:9.5px; }
+.score-distinction { display:grid; grid-template-columns:1fr 1fr; gap:8px; }
+.score-mini strong { color:#e5d5b5; font-size:20px; font-weight:500; }
+.score-factors { display:grid; gap:9px; }
+.score-factor { display:grid; gap:6px; padding:9px 10px; border:1px solid #293f54; border-radius:9px; background:#0f2236; }
+.score-factor-head { display:flex; justify-content:space-between; gap:10px; align-items:baseline; }
+.score-factor-head strong { color:#e5e9ec; font-size:11.5px; font-weight:500; }
+.score-factor-head span { color:#9fb1c2; font-size:9px; text-align:right; }
+.score-bar { height:7px; overflow:hidden; border-radius:999px; background:#071522; border:1px solid #354b5f; }
+.score-bar i { display:block; height:100%; background:linear-gradient(90deg,#897149,#dfc48b); }
+.score-factor-note { margin:0; color:#aebdca; font-size:10.5px; }
+.score-evidence { border-top:1px solid #253b50; padding-top:5px; }
+.score-evidence summary { min-height:30px; cursor:pointer; color:#d2bf98; font-size:10px; }
+.score-criterion { display:grid; grid-template-columns:18px 1fr; gap:3px 7px; padding:7px 0; border-top:1px solid #1f3448; }
+.score-criterion .mark { color:#bfe0d7; }.score-criterion.unmet .mark { color:#8fa3b6; }
+.score-criterion strong { color:#dce3e8; font-size:10.5px; font-weight:500; }
+.score-criterion>p { grid-column:2; margin:0; color:#9fb1c2; font-size:10px; }
+.contact-card { display:grid; grid-template-columns:1fr auto; gap:6px 10px; padding:10px; border:1px solid #2d455a; border-radius:9px; background:#0f2236; }
+.contact-card>strong { color:#e4e8eb; font-size:12px; }.contact-card .fact-grid,.contact-card>.provenance-note { grid-column:1/-1; }
+.business-note { margin:0; display:flex; gap:8px; color:#d3dce3; font-size:11.5px; }.business-note .mark { color:#d9bd86; }
+@media(max-width:700px) { .score-summary { grid-template-columns:1fr; }.score-factor-head { align-items:flex-start; }.score-factor-head span { max-width:55%; } }
 /* ── Max presence: translucent golden energy sphere ── */
 #max-orb { padding:0; width:48px; height:48px; border:0; border-radius:50%; background:none; min-height:0; position:relative; box-shadow:none; }
 #max-orb:hover { background:none; }

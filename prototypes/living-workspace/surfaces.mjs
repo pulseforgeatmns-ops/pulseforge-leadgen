@@ -66,7 +66,7 @@ export function recordButton(record, { relation, onSelect, current }) {
   if (current) b.setAttribute('aria-current', 'true');
   const main = el('span', '', 'record-main');
   if (relation) main.append(el('span', relation, 'relation'));
-  main.append(el('strong', record.name), el('span', record.kind === 'object' ? `${record.type} · ${record.stage}` : 'Domain', 'meta'));
+  main.append(el('strong', record.name), el('span', record.kind === 'object' ? `${record.type} · ${record.stage}` : record.kind === 'objective' ? `Objective · ${record.progress}% complete` : 'Domain', 'meta'));
   b.append(el('i', '', `status-dot status-${record.status || 'steady'}`, { 'aria-hidden': 'true' }), main);
   return b;
 }
@@ -160,4 +160,39 @@ export function metricRow(metrics) {
   const row = el('div', '', 'metric-row');
   for (const [label, value] of metrics) { const m = el('div', '', 'metric'); m.append(el('strong', String(value)), el('span', label)); row.append(m); }
   return row;
+}
+export function opportunityScorecard(scorecard) {
+  const card = el('section', '', 'scorecard', { 'aria-label': `Opportunity score ${scorecard.overall} out of 100` });
+  const summary = el('div', '', 'score-summary');
+  const overall = el('div', '', 'score-overall'); overall.append(el('strong', String(scorecard.overall)), el('span', 'Overall opportunity score'));
+  const distinction = el('div', '', 'score-distinction');
+  distinction.append(el('div', '', 'score-mini'), el('div', '', 'score-mini'));
+  distinction.children[0].append(el('strong', String(scorecard.attractiveness)), el('span', 'Opportunity attractiveness'));
+  distinction.children[1].append(el('strong', String(scorecard.contactReadiness)), el('span', 'Contact readiness'));
+  summary.append(overall, distinction); card.append(summary);
+  if (scorecard.delta) card.append(chip(`${scorecard.delta > 0 ? '+' : ''}${scorecard.delta} since baseline evidence`, scorecard.delta > 0 ? 'confidence-high' : 'muted'));
+  const factors = el('div', '', 'score-factors');
+  for (const factor of scorecard.factors) {
+    const row = el('article', '', 'score-factor');
+    const head = el('div', '', 'score-factor-head'); head.append(el('strong', factor.label), el('span', `${factor.score}/100 · ${Math.round(factor.weight * 100)}% weight · ${factor.contribution} points`));
+    const bar = el('div', '', 'score-bar', { role: 'progressbar', 'aria-valuemin': '0', 'aria-valuemax': '100', 'aria-valuenow': String(factor.score), 'aria-label': `${factor.label}: ${factor.score} out of 100` });
+    const fill = el('i'); fill.style.width = `${factor.score}%`; bar.append(fill);
+    const details = el('details', '', 'score-evidence'); details.append(el('summary', 'How this is calculated'), el('p', factor.explanation, 'provenance-note'));
+    for (const criterion of factor.criteria) {
+      const item = el('div', '', `score-criterion ${criterion.met ? 'met' : 'unmet'}`);
+      item.append(el('span', criterion.met ? '✓' : '—', 'mark'), el('strong', `${criterion.label} · ${criterion.met ? criterion.points : 0}/${criterion.points}`), el('p', criterion.explanation));
+      if (criterion.evidence.length) item.append(el('p', criterion.evidence.map(e => `${e.source}: ${e.text}`).join(' · '), 'provenance-note'));
+      details.append(item);
+    }
+    row.append(head, bar, el('p', factor.explanation, 'score-factor-note'), details); factors.append(row);
+  }
+  card.append(factors); return card;
+}
+export function contactList(contacts) {
+  return contacts.map(contact => { const card = el('article', '', `contact-card contact-${contact.status}`); card.append(
+    el('strong', contact.name || 'Contact not established'), chip(contact.status, contact.status === 'confirmed' ? 'confidence-high' : 'muted'),
+    factGrid([['Role', contact.role], ['Email', contact.email || 'Missing'], ['Phone', contact.phone || 'Missing']]), el('p', contact.note, 'provenance-note')); return card; });
+}
+export function noteList(items) {
+  return items.map(item => { const note = el('p', '', 'business-note'); note.append(el('span', '•', 'mark'), el('span', item)); return note; });
 }

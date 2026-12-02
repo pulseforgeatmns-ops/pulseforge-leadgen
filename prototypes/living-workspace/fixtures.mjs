@@ -54,6 +54,57 @@ export const pipelines = {
 const detail = {
   'harbor-acquisition-1': {
     status: 'attention',
+    businessProfile: {
+      identity: { tradingName: 'Northgate Bakery', legalName: 'Not established', location: 'Fictional Bay · Northgate district', industry: 'Independent bakery and food service', footprint: 'Two storefronts referenced; second opening not independently confirmed', context: 'Neighbourhood bakery showing expansion and digital-ordering signals.' },
+      contacts: [{ id: 'decision-maker', name: null, role: 'Marketing decision-maker', status: 'missing', email: null, phone: null, note: 'No confirmed person or direct contact channel in the baseline fixture.' }],
+      relationship: { status: 'Uncontacted research prospect', owner: 'Acquisition owner · fixture', lastTouch: null, outreachHistory: [] },
+      notes: ['Expansion indicators make this worth qualifying.', 'Do not prepare outreach until the decision path is supported and reviewed.'],
+      observations: ['Hours recently extended to 9pm.', 'A second address appears in the fictional website footer.', 'Two fictional reviews mention online-ordering friction.'],
+      relatedObjectives: ['harbor-objective-1'], opportunities: ['Local growth and ordering-experience support'],
+      recommendation: 'Verify who owns marketing decisions, then complete an operator qualification review before considering any outreach.',
+      scoreEvidence: [
+        { id: 'ng-local', text: 'Located in the Harbor Works local service area.', source: 'Workspace fixture', observed: '2026-11-19', confidence: 'high', verification: 'verified' },
+        { id: 'ng-independent', text: 'Presented as an independently operated neighbourhood bakery.', source: 'Business profile fixture', observed: '2026-11-19', confidence: 'medium', verification: 'verified' },
+        { id: 'ng-expansion', text: 'Website footer references a second storefront.', source: 'Website (fixture)', observed: '2026-11-18', confidence: 'high', verification: 'verified' },
+        { id: 'ng-hours', text: 'Opening hours extended to 9pm.', source: 'Listing (fixture)', observed: '2026-11-12', confidence: 'high', verification: 'verified' },
+        { id: 'ng-friction', text: 'Fictional reviews describe online-ordering friction.', source: 'Review site (fixture)', observed: '2026-10-30', confidence: 'medium', verification: 'assumption' },
+        { id: 'ng-no-partner', text: 'No marketing partner is named in available fixture material.', source: 'Fixture research note', observed: '2026-11-21', confidence: 'low', verification: 'unverified' },
+        { id: 'ng-generic-contact', text: 'A generic website contact route exists; no direct decision-maker channel is confirmed.', source: 'Website contact page (fixture)', observed: '2026-11-20', confidence: 'medium', verification: 'verified' },
+      ],
+      scorecard: { version: 'northgate-v1', weights: { businessFit: .28, buyingUrgency: .22, outsourcingLikelihood: .18, contactReadiness: .12, evidenceStrength: .20 }, factors: [
+        { id: 'businessFit', label: 'Business fit', explanation: 'How closely the business matches the fictional local-service profile.', criteria: [
+          { id: 'local', label: 'Inside the local service area', points: 20, met: true, evidenceIds: ['ng-local'], explanation: 'Local proximity supports a relevant operating relationship.' },
+          { id: 'independent', label: 'Independently operated', points: 15, met: true, evidenceIds: ['ng-independent'], explanation: 'The fixture suggests local ownership and a short decision path.' },
+          { id: 'multi-site', label: 'More than one storefront indicated', points: 25, met: true, evidenceIds: ['ng-expansion'], explanation: 'A second location increases operational complexity and potential value.' },
+          { id: 'service-need', label: 'Visible digital-ordering need', points: 25, met: true, evidenceIds: ['ng-friction'], explanation: 'Ordering friction indicates a problem worth understanding.' },
+          { id: 'active-business', label: 'Active customer demand signals', points: 15, met: true, evidenceIds: ['ng-hours'], explanation: 'Extended hours suggest an active operating business.' },
+        ] },
+        { id: 'buyingUrgency', label: 'Buying urgency', explanation: 'How strongly current change signals suggest a near-term need.', criteria: [
+          { id: 'expanding', label: 'Expansion signal', points: 35, met: true, evidenceIds: ['ng-expansion'], explanation: 'Expansion can create immediate coordination and acquisition needs.' },
+          { id: 'hours-change', label: 'Recent operating-hours change', points: 25, met: true, evidenceIds: ['ng-hours'], explanation: 'A recent operating change makes the signal timely.' },
+          { id: 'ordering-friction', label: 'Customer ordering friction', points: 25, met: true, evidenceIds: ['ng-friction'], explanation: 'Repeated friction may carry revenue impact, but remains fixture evidence.' },
+          { id: 'recent', label: 'Evidence observed recently', points: 15, met: true, evidenceIds: ['ng-expansion', 'ng-hours'], explanation: 'Recent observations are more actionable than stale ones.' },
+        ] },
+        { id: 'outsourcingLikelihood', label: 'Likelihood of outsourcing', explanation: 'Signals that outside help may be useful; this is attractiveness, not contact permission.', criteria: [
+          { id: 'no-partner', label: 'No partner visible', points: 35, met: true, evidenceIds: ['ng-no-partner'], explanation: 'No partner is named, but absence is not proof and confidence is low.' },
+          { id: 'complexity', label: 'Multi-location complexity', points: 25, met: true, evidenceIds: ['ng-expansion'], explanation: 'Multiple locations can increase the value of specialist support.' },
+          { id: 'digital-gap', label: 'Digital experience gap', points: 25, met: true, evidenceIds: ['ng-friction'], explanation: 'Ordering friction suggests a capability gap worth investigating.' },
+          { id: 'capacity', label: 'Owner capacity pressure', points: 15, met: false, evidenceIds: [], explanation: 'The fixture does not establish that owners lack internal capacity.' },
+        ] },
+        { id: 'contactReadiness', label: 'Contact readiness', explanation: 'Whether evidence supports responsible contact; scored separately from opportunity attractiveness.', criteria: [
+          { id: 'generic-route', label: 'Generic contact route exists', points: 15, met: true, evidenceIds: ['ng-generic-contact'], explanation: 'A generic route exists, but it does not identify the responsible person.' },
+          { id: 'named-owner', label: 'Decision owner identified', points: 35, condition: 'decisionMakerNamed', evidenceIds: [], explanation: 'A named decision owner is required before readiness improves.' },
+          { id: 'role-evidence', label: 'Decision role supported by evidence', points: 35, condition: 'decisionMakerEvidenceVerified', evidenceIds: [], explanation: 'The role must pass the objective evidence evaluation.' },
+          { id: 'direct-channel', label: 'Direct contact details confirmed', points: 15, met: false, evidenceIds: [], explanation: 'No direct email or phone is confirmed; this remains missing.' },
+        ] },
+        { id: 'evidenceStrength', label: 'Evidence strength', explanation: 'Coverage, independence and confidence of the fixture evidence.', criteria: [
+          { id: 'strong-signals', label: 'Two high-confidence operating signals', points: 40, met: true, evidenceIds: ['ng-expansion', 'ng-hours'], explanation: 'Expansion and hours are separate high-confidence fixture observations.' },
+          { id: 'timely', label: 'Evidence is timely', points: 20, met: true, evidenceIds: ['ng-expansion', 'ng-hours'], explanation: 'The core observations are recent within the fixture timeline.' },
+          { id: 'cross-source', label: 'Multiple source types', points: 20, met: true, evidenceIds: ['ng-expansion', 'ng-hours', 'ng-friction'], explanation: 'Website, listing and review fixtures reduce reliance on one source.' },
+          { id: 'decision-evidence', label: 'Decision-maker evidence verified', points: 20, condition: 'decisionMakerEvidenceVerified', evidenceIds: [], explanation: 'This remains zero until the related objective evaluation passes.' },
+        ] },
+      ] },
+    },
     signals: [['Expanded opening hours', 'strong', 'Listing changed in the last month (fixture).'], ['Second storefront', 'moderate', 'Mentioned on the website footer (fixture).'], ['Reviews mention slow online ordering', 'weak', 'Two fictional reviews.']],
     related: [['harbor-campaigns-1', 'Candidate audience for'], ['harbor-acquisition-2', 'Same neighbourhood as']],
     nextActions: [['Review the second-location evidence', 'workspace'], ['Ask Max what is still outstanding', 'max'], ['Draft an introduction', 'proposal']],
@@ -139,6 +190,7 @@ function enrich(obj) {
   const tuple = (rows, keys) => (rows || []).map(r => Object.fromEntries(keys.map((k, i) => [k, r[i]])));
   return {
     ...obj,
+    businessProfile: d.businessProfile || null,
     status: d.status || 'steady',
     signals: tuple(d.signals || [[obj.facts.at(-1)?.[1] || obj.summary, 'moderate', 'Fixture signal.']], ['label', 'strength', 'note']),
     related: tuple(d.related, ['recordId', 'relation']),

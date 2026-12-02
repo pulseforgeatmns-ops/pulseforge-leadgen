@@ -3,6 +3,7 @@
 // the current workspace context into registered dispatcher commands, and the
 // reply is composed afterwards from the *resulting* state, never from intent.
 import { tools } from './store.mjs';
+import { calculateScorecard, scoreExplanation } from './scoring.mjs';
 
 const DOCK_WORD = { left: 'on the left', right: 'on the right', top: 'across the top', bottom: 'across the bottom', floating: 'floating' };
 const toolTitle = id => tools[id]?.title || id;
@@ -166,6 +167,33 @@ export function planMaxTurn(utterance, state, fixture, env = {}) {
     }
   }
 
+  if (sel?.kind === 'object' && sel.businessProfile) {
+    const objective = sel.businessProfile.relatedObjectives.map(id => fixture.records.find(record => record.id === id)).find(Boolean);
+    const workflow = objective ? state.objectiveWorkflows[objective.id] : null;
+    const score = calculateScorecard(sel, workflow), verified = workflow?.proposal?.verification.qualificationRequirementSatisfied;
+    if (/why.*(promising|attractive|good)|what makes.*promising/.test(text)) {
+      const top = scoreExplanation(score).slice(0, 3).join(' ');
+      return say('business-promising', `${sel.name} has ${score.attractiveness}/100 opportunity attractiveness, based on the fixture criteria—not a prediction. ${top} Contact readiness is only ${score.contactReadiness}/100 and is a separate decision.`);
+    }
+    if (/what('s| is).*(holding|blocking)|hold.*back|risk|uncertain/.test(text)) {
+      const gaps = verified ? 'Direct email and phone remain missing, and operator qualification review is still required.' : 'The marketing decision-maker is not established, direct email and phone are missing, and the second storefront is not independently confirmed.';
+      return say('business-gaps', `${gaps} The lowest operational factor is contact readiness at ${score.contactReadiness}/100. No outreach has been recorded or authorized.`);
+    }
+    if (/decision[- ]?maker|who.*decid|contact person/.test(text)) {
+      const result = workflow?.proposal?.execution.result;
+      return say('business-contact', verified
+        ? `${result.summary} The related objective verified the role from its fictional evidence, but no direct email or phone is available. I cannot claim contact details that the fixture does not contain.`
+        : 'The fixture does not yet establish who makes marketing decisions. A generic contact route exists, but it is not evidence of the responsible person.');
+    }
+    if (/what should we do next|next action|recommend/.test(text)) return say('business-next', verified
+      ? 'Review the verified decision-path evidence and make the qualification decision. Direct contact details are still missing, so this is not ready for outreach.'
+      : sel.businessProfile.recommendation);
+    if (/why.*score.*change|score change|changed.*score/.test(text)) {
+      if (!score.delta) return say('business-score-change', `The score has not changed from its ${score.baselineOverall} fixture baseline. No newly verified criterion is available.`);
+      return say('business-score-change', `The overall score increased ${score.delta} points from ${score.baselineOverall} to ${score.overall}. ${score.changes.map(change => `${change.factor} gained ${change.points} criterion points because ${change.criterion.toLowerCase()}.`).join(' ')} Opportunity attractiveness and contact readiness remain separate.`);
+    }
+  }
+
   if (/\b(what|where)\b.*\b(looking at|am i|see|context|selected|in view)\b|^(status|context)$/.test(text)) {
     return say('context', `You’re in ${ctx.path.join(' › ')}. ${sel ? `Selected: ${sel.name}${sel.kind === 'object' ? ` (${sel.type}, ${sel.stage})` : ''}.` : 'Nothing is selected.'} Open: ${ctx.visible.length ? ctx.visible.map(p => `${p.title} ${DOCK_WORD[p.dock]} showing ${p.record.name}`).join('; ') : 'no panels'}. The spatial field is ${ctx.field}.`);
   }
@@ -306,6 +334,10 @@ export function suggestions(state, fixture) {
     const action = !proposal ? 'Prepare the next action' : proposal.status === 'proposed' ? 'What does approval authorize?'
       : ['not_started', 'queued', 'running'].includes(proposal.execution.status) || (proposal.execution.status === 'completed' && proposal.verification.status === 'unverified') ? 'What is the execution status?' : 'What should we do next?';
     return ["What's blocking this objective?", action, 'What is the execution status?'];
+  }
+  if (ctx.selected?.kind === 'object' && ctx.selected.businessProfile) {
+    const objectiveId = ctx.selected.businessProfile.relatedObjectives[0], workflow = state.objectiveWorkflows[objectiveId];
+    return [workflow?.proposal?.verification.qualificationRequirementSatisfied ? 'Why did this score change?' : 'Why is this prospect promising?', "What's holding us back?", 'What should we do next?'];
   }
   if (ctx.selected?.kind === 'object') {
     const out = [];
