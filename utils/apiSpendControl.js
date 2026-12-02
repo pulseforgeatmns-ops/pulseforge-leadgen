@@ -13,6 +13,17 @@ const defaultDb = () => require('../db');
 class ApiSpendError extends Error {
   constructor(code) { super(code); this.name = 'ApiSpendError'; this.code = code; }
 }
+
+function isHermeticOfflineDatabaseUrl() {
+  const url = String(process.env.DATABASE_URL || '');
+  return process.env.NODE_ENV === 'test' && /(?:localhost|127\.0\.0\.1):1\b/.test(url);
+}
+
+function offlineApiSpendError() {
+  const err = new ApiSpendError('api_usage_offline');
+  err.apiUsageNoNetwork = true;
+  return err;
+}
 function validProvider(provider) {
   if (!PROVIDERS.has(provider)) throw new ApiSpendError('invalid_api_provider');
   return provider;
@@ -25,6 +36,7 @@ function label(value, fallback) {
   return /^[a-zA-Z0-9_.:/ -]{1,120}$/.test(text) ? text : (fallback || 'unknown');
 }
 async function ensureApiUsageSchema(db = defaultDb()) {
+  if (isHermeticOfflineDatabaseUrl()) throw offlineApiSpendError();
   if (!ready.has(db)) {
     const promise = db.query(readFileSync(path.join(__dirname, '../migrations/2026-10-14-api-usage-control.sql'), 'utf8'))
       .catch(err => { ready.delete(db); throw err; });
@@ -85,6 +97,7 @@ async function assertApiUsageSchema(db = defaultDb()) {
   await db.query('SELECT provider,paused,daily_request_limit,monthly_request_limit,daily_usd_limit,monthly_usd_limit FROM api_spend_policies LIMIT 0');
 }
 async function reserveApiCall(metadata, { db = defaultDb(), existingSchemaOnly = false } = {}) {
+  if (isHermeticOfflineDatabaseUrl()) throw offlineApiSpendError();
   const provider = validProvider(metadata.provider);
   await (existingSchemaOnly ? assertApiUsageSchema(db) : ensureApiUsageSchema(db));
   return transaction(db, async c => {
