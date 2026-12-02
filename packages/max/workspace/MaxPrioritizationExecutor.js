@@ -155,7 +155,9 @@ async function qualifyPrioritizationPayload(prioritizationPayload, executionInpu
     || (executionInput.executionContext && executionInput.executionContext.mission)
     || null;
   const discovery = executionInput.specialistInput?.discovery;
-  const pool = executionInput.pool || executionInput.runtimeDependencies?.pool;
+  const pool = executionInput.pool
+    || executionInput.runtimeDependencies?.pool
+    || executionInput.store?.pool;
   if (!pool || String(mission?.tenantId) !== '10') return prioritizationPayload;
   const { applyFacilityBuyerQualification } = require('../../../services/acquisitionFacilityBuyerQualification');
   return applyFacilityBuyerQualification(prioritizationPayload, { mission, discovery, pool });
@@ -285,6 +287,7 @@ async function runMaxForAmoMission(mission, opts = {}) {
     run: () => runMaxPrioritization({
       ...input,
       mission,
+      pool: opts.pool,
       runtimeDependencies,
     }),
     treatErrorsAsBlocked: opts.treatErrorsAsBlocked !== false,
