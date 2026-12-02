@@ -614,11 +614,14 @@ async function run(t, part) {
   process.env.MAX_AUTONOMOUS_OBJECTIVES = 'true'; process.env.MAX_DURABLE_TASKS = 'true';
   policy.authorizeObjectiveAdmission = async (_db, a, tenant) => (a && a.id && String(a.authorizedTenantId) === String(tenant) ? { authorized: true, policy: 'isolated_postgres_fixture', actorId: String(a.id) } : { authorized: false });
   const flags = (on) => { process.env.MAX_AUTONOMOUS_OBJECTIVES = on ? 'true' : 'false'; process.env.MAX_DURABLE_TASKS = on ? 'true' : 'false'; };
-  const contractWith = (caps, extra = {}) => C.validateObjectiveContract({ successPredicates: [...PREDICATES], allowedSpecialists: ['scout'],
-    allowedProviders: ['deterministic_fixture', 'google_places'], evidenceFreshnessMs: 3_600_000, deadlineAt: new Date(Date.now() + 86_400_000).toISOString(),
-    plan: { maxSteps: 5, maxChildren: 6, maxReplans: 0, maxRetries: 2 }, budget: { caps }, wakeConditions: ['objective_accepted'],
-    verification: { initialPollMs: 3_600_000, maxPollMs: 21_600_000, maxAttempts: 48, backoffMultiplier: 2, deadlineAt: new Date(Date.now() + 86_400_000).toISOString() },
-    escalationPolicy: 'operator', ...extra });
+  const contractWith = (caps, extra = {}) => {
+    const deadlineAt = new Date(Date.now() + 86_400_000).toISOString();
+    return C.validateObjectiveContract({ successPredicates: [...PREDICATES], allowedSpecialists: ['scout'],
+      allowedProviders: ['deterministic_fixture', 'google_places'], evidenceFreshnessMs: 3_600_000, deadlineAt,
+      plan: { maxSteps: 5, maxChildren: 6, maxReplans: 0, maxRetries: 2 }, budget: { caps }, wakeConditions: ['objective_accepted'],
+      verification: { initialPollMs: 3_600_000, maxPollMs: 21_600_000, maxAttempts: 48, backoffMultiplier: 2, deadlineAt },
+      escalationPolicy: 'operator', ...extra });
+  };
   async function newRoot(caps, { tenantId = '10', contract = contractWith(caps) } = {}) {
     const objective = await operatorObjectives.createOperatorObjective({ tenantId, scope: 'operator', title: `caps-${Math.random()}`, objectiveText: 'Find durable leads.',
       context: { geography: ['Manchester NH'], segments: ['law_firm'] } }, { pool });
