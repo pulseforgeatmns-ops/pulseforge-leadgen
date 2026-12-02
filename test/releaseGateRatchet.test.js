@@ -4,7 +4,7 @@
 
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const { decide, DEFAULT_REQUIRED } = require('../scripts/ci/verifyReleaseCandidate');
+const { decide, DEFAULT_REQUIRED, runOnDeployBranch } = require('../scripts/ci/verifyReleaseCandidate');
 const { failingTests } = require('../scripts/ci/testRatchet');
 
 const SHA = 'a'.repeat(40);
@@ -44,6 +44,12 @@ test('a later successful re-run of the same workflow supersedes an earlier failu
 
 test('refuses a short or malformed SHA', () => {
   assert.equal(decide({ sha: 'abc123', branchTip: 'abc123', runs: [ok(DEFAULT_REQUIRED[0])] }).allowed, false);
+});
+
+test('runOnDeployBranch accepts matching branch and legacy rows without head_branch', () => {
+  assert.equal(runOnDeployBranch({ head_branch: 'migration/render-current-main' }, 'migration/render-current-main'), true);
+  assert.equal(runOnDeployBranch({ head_branch: 'main' }, 'migration/render-current-main'), false);
+  assert.equal(runOnDeployBranch({}, 'migration/render-current-main'), true);
 });
 
 test('ratchet parser keys nested failures and ignores TODO', () => {

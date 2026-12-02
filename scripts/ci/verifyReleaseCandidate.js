@@ -57,6 +57,47 @@ async function gh(path, token) {
   return res.json();
 }
 
+/** @param {string} repo @param {string} token @param {string} path */
+async function ghPaged(repo, token, path) {
+  const runs = [];
+  for (let page = 1; page <= 5; page += 1) {
+    const body = await gh(`/repos/${repo}${path}${path.includes('?') ? '&' : '?'}per_page=100&page=${page}`, token);
+    const chunk = body.workflow_runs || [];
+    runs.push(...chunk);
+    if (chunk.length < 100) break;
+  }
+  return runs;
+}
+
+function runOnDeployBranch(run, branch) {
+  const head = String(run.head_branch || '');
+  return !head || head === branch;
+}
+
+/**
+ * List workflow runs for an exact commit. Primary: Actions `head_sha` index.
+ * Fallback: per-workflow unscoped listing when force-push leaves the index empty
+ * or branch-filtered lists omit the run (observed for 3902c33a / run #324).
+ */
+async function listRunsForCommit(repo, token, sha, branch, required = DEFAULT_REQUIRED) {
+  let runs = await ghPaged(repo, token, `/actions/runs?head_sha=${sha}`);
+  const missingRequired = required.filter(name => !runs.some(r => r.name === name && r.head_sha === sha));
+  if (!missingRequired.length) return runs.filter(r => runOnDeployBranch(r, branch));
+
+  const { workflows = [] } = await gh(`/repos/${repo}/actions/workflows?per_page=100`, token);
+  const byName = new Map(workflows.map(w => [w.name, w]));
+  const byId = new Map(runs.map(r => [r.id, r]));
+  for (const name of missingRequired) {
+    const wf = byName.get(name);
+    if (!wf) continue;
+    const scoped = await ghPaged(repo, token, `/actions/workflows/${wf.id}/runs`);
+    for (const run of scoped) {
+      if (run.head_sha === sha && runOnDeployBranch(run, branch)) byId.set(run.id, run);
+    }
+  }
+  return [...byId.values()];
+}
+
 async function main(env = process.env) {
   const repo = env.GITHUB_REPOSITORY;
   const token = env.GITHUB_TOKEN;
@@ -71,12 +112,7 @@ async function main(env = process.env) {
   }
   try {
     const ref = await gh(`/repos/${repo}/branches/${encodeURIComponent(branch)}`, token);
-    const runs = [];
-    for (let page = 1; page <= 5; page += 1) {
-      const body = await gh(`/repos/${repo}/actions/runs?head_sha=${sha}&per_page=100&page=${page}`, token);
-      runs.push(...(body.workflow_runs || []));
-      if (!body.workflow_runs || body.workflow_runs.length < 100) break;
-    }
+    const runs = await listRunsForCommit(repo, token, sha, branch, required);
     // The gate's own run is in progress by definition; exclude it.
     const selfName = env.GITHUB_WORKFLOW || '';
     const verdict = decide({ sha, branchTip: ref.commit && ref.commit.sha, runs: runs.filter(r => r.name !== selfName), required });
@@ -90,4 +126,4 @@ async function main(env = process.env) {
 
 if (require.main === module) main().then(code => { process.exitCode = code; });
 
-module.exports = { decide, DEFAULT_REQUIRED, DEFAULT_BRANCH };
+module.exports = { decide, DEFAULT_REQUIRED, DEFAULT_BRANCH, listRunsForCommit, runOnDeployBranch };
