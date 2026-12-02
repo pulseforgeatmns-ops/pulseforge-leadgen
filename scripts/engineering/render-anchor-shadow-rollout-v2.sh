@@ -3,7 +3,7 @@ set -euo pipefail
 cd /app
 export NODE_PATH=/app/node_modules
 RELEASE_COMMIT_SHA=d87254a80fc02fb8cc2fe81728e578a06766004c
-ORCHESTRATOR_SHA256=2de4d0b49a7c4c14cc9dc9430681efb61a03b2729f2259d8ef90e322395c9ef2
+ORCHESTRATOR_SHA256=00ca6be931374207eaf83275ba84187b43bf28c4b8682c99316f53bd96b522ab
 ORCH=/tmp/render-anchor-shadow-rollout-orchestrator.cjs
 [[ -n "${DATABASE_URL:-}" ]] || { echo "DATABASE_URL missing"; exit 1; }
 [[ -f /app/server.js ]] || { echo "Expected /app deploy tree"; exit 1; }
@@ -34,6 +34,11 @@ const RELEASE_SHA = 'd87254a80fc02fb8cc2fe81728e578a06766004c';
 const APP_URL = process.env.APP_URL || 'https://pulseforge-api-migration.onrender.com';
 const APPROVAL_REF = (process.env.SUPERSEDE_APPROVAL_REF || `supersede-${SUPERSEDE_ENVELOPE_ID}-d87254a8`).trim();
 const BOUNCER_OK = new Set(['valid', 'deliverable', 'verified', 'accept_all']);
+/** Operator-approved shadow allowance (shell gate only; not read from runtime env). */
+const OPERATOR_BOUNCER_DAILY_CREDIT_ALLOWANCE = 20;
+const OPERATOR_BOUNCER_MONTHLY_CREDIT_ALLOWANCE = 200;
+const BOUNCER_CREDITS_API_URL = 'https://api.usebouncer.com/v1.1/credits';
+const CREDITS_PER_BOUNCER_VERIFY = 1;
 
 function die(message, detail, exitCode = 1) {
   const payload = { ok: false, code: 'operator_refused', message, ...(detail || {}) };
@@ -279,13 +284,6 @@ async function queryDailyApiUsageTotals(pool, provider) {
   )).rows[0];
 }
 
-function parsePositiveIntEnv(name) {
-  const raw = process.env[name];
-  if (raw == null || raw === '') return null;
-  const n = Number(raw);
-  return Number.isFinite(n) && n > 0 && Number.isInteger(n) ? n : null;
-}
-
 async function queryBouncerDailyTotals(pool) {
   return (await pool.query(
     `SELECT COALESCE(SUM(COALESCE(v.cost_credits, 0)), 0)::numeric(18,8) AS credits, count(*)::int AS n
@@ -295,6 +293,41 @@ async function queryBouncerDailyTotals(pool) {
        AND v.called_at >= date_trunc('day', NOW() AT TIME ZONE 'UTC')`,
     [CLIENT_ID],
   )).rows[0];
+}
+
+async function queryBouncerMonthlyTotals(pool) {
+  return (await pool.query(
+    `SELECT count(*)::int AS n,
+            COALESCE(SUM(COALESCE(v.cost_credits, 0)), 0)::numeric(18,8) AS credits
+     FROM verifier_call_log v
+     INNER JOIN prospects p ON p.id = v.prospect_id
+     WHERE p.client_id=$1 AND lower(v.vendor) LIKE '%bouncer%'
+       AND v.called_at >= date_trunc('month', NOW() AT TIME ZONE 'UTC')`,
+    [CLIENT_ID],
+  )).rows[0];
+}
+
+async function fetchBouncerAccountCredits() {
+  const apiKey = String(process.env.BOUNCER_API_KEY || '').trim();
+  if (!apiKey) return { ok: false, reason: 'missing_api_key' };
+  try {
+    const response = await fetch(BOUNCER_CREDITS_API_URL, {
+      method: 'GET',
+      headers: { 'x-api-key': apiKey },
+      signal: AbortSignal.timeout(15000),
+    });
+    const body = await response.json().catch(() => null);
+    if (!response.ok) {
+      return { ok: false, reason: 'credits_http_error', status: response.status, body };
+    }
+    const credits = Number(body?.credits);
+    if (!Number.isFinite(credits)) {
+      return { ok: false, reason: 'credits_payload_invalid', body };
+    }
+    return { ok: true, credits, source: BOUNCER_CREDITS_API_URL };
+  } catch (e) {
+    return { ok: false, reason: String(e.message || e).slice(0, 160) };
+  }
 }
 
 async function queryMonthlyApiUsageTotals(pool, provider) {
@@ -337,7 +370,12 @@ async function snapshotProviderUsage(pool, sinceIso) {
     [CLIENT_ID, sinceIso],
   )).rows;
   const bouncerDailyCredits = await queryBouncerDailyTotals(pool);
-  return { policyRowCount, apiProviders, bouncer: { events: bouncerEvents, dailyTotals: bouncerDailyCredits } };
+  const bouncerMonthlyCredits = await queryBouncerMonthlyTotals(pool);
+  return {
+    policyRowCount,
+    apiProviders,
+    bouncer: { events: bouncerEvents, dailyTotals: bouncerDailyCredits, monthlyTotals: bouncerMonthlyCredits },
+  };
 }
 
 async function establishApiProviderBudgets(pool) {
@@ -395,15 +433,33 @@ async function establishApiProviderBudgets(pool) {
 }
 
 async function establishBouncerVerificationBudget(pool) {
+  const applicationRuntime = {
+    enforcesBouncerCreditLimitsBeforeProviderCall: false,
+    preCallGates: [
+      'anchorResearchProviderPause.assertResearchProviderAllowed(bouncer)',
+      'BOUNCER_ENABLED',
+      'BOUNCER_API_KEY',
+      'emailVerifier.verifyEmailScoped in_process_cache_24h',
+    ],
+    notEnforcedByApplication: [
+      'api_spend_policies (bouncer not in utils/apiSpendControl.PROVIDERS)',
+      'verifier_call_log pre-reservation',
+      'BOUNCER_DAILY_* environment variables',
+    ],
+    postCallLedger: 'verifier_call_log (cost_credits often unset on live verify path)',
+  };
   const bouncerEnabled = String(process.env.BOUNCER_ENABLED || '').toLowerCase() === 'true';
   const apiKeyPresent = Boolean(String(process.env.BOUNCER_API_KEY || '').trim());
   const dailyTotals = await queryBouncerDailyTotals(pool);
+  const monthlyTotals = await queryBouncerMonthlyTotals(pool);
   if (!bouncerEnabled || !apiKeyPresent) {
     return {
       established: true,
       paidPath: false,
       mode: 'mx_fallback',
+      applicationRuntime,
       dailyTotals,
+      monthlyTotals,
       reconciliation: 'no_paid_bouncer_path',
     };
   }
@@ -418,46 +474,73 @@ async function establishBouncerVerificationBudget(pool) {
     return {
       established: false,
       blocker: 'bouncer_paid_verification_not_authorized',
+      applicationRuntime,
       paidAllowed,
       dailyTotals,
+      monthlyTotals,
     };
   }
-  const dailyCreditCap = parsePositiveIntEnv('BOUNCER_DAILY_CAP')
-    ?? parsePositiveIntEnv('BOUNCER_DAILY_CREDIT_CAP');
-  const dailyCallCap = parsePositiveIntEnv('BOUNCER_DAILY_CALL_CAP');
-  if (dailyCreditCap == null && dailyCallCap == null) {
+  const accountCreditsBefore = await fetchBouncerAccountCredits();
+  if (!accountCreditsBefore.ok) {
     return {
       established: false,
-      blocker: 'bouncer_verification_budget_unestablishable',
-      reason: 'missing_BOUNCER_DAILY_CAP_or_BOUNCER_DAILY_CREDIT_CAP_or_BOUNCER_DAILY_CALL_CAP',
+      blocker: 'bouncer_account_credits_unreadable',
+      applicationRuntime,
+      accountCreditsBefore,
+      dailyTotals,
+      monthlyTotals,
       paidAllowed,
-      dailyTotals,
     };
   }
-  const observedCalls = Number(dailyTotals.n);
-  const observedCredits = Number(dailyTotals.credits);
-  const headroomCalls = dailyCallCap != null ? dailyCallCap - observedCalls : null;
-  const headroomCredits = dailyCreditCap != null ? dailyCreditCap - observedCredits : null;
-  if ((headroomCalls != null && headroomCalls <= 0) || (headroomCredits != null && headroomCredits <= 0)) {
+  const dailyCalls = Number(dailyTotals.n);
+  const monthlyCalls = Number(monthlyTotals.n);
+  const headroomDaily = OPERATOR_BOUNCER_DAILY_CREDIT_ALLOWANCE - dailyCalls;
+  const headroomMonthly = OPERATOR_BOUNCER_MONTHLY_CREDIT_ALLOWANCE - monthlyCalls;
+  const operatorAllowance = {
+    daily: OPERATOR_BOUNCER_DAILY_CREDIT_ALLOWANCE,
+    monthly: OPERATOR_BOUNCER_MONTHLY_CREDIT_ALLOWANCE,
+    creditsPerVerify: CREDITS_PER_BOUNCER_VERIFY,
+    subjectToOperatorApproval: true,
+  };
+  if (headroomDaily < CREDITS_PER_BOUNCER_VERIFY || headroomMonthly < CREDITS_PER_BOUNCER_VERIFY) {
     return {
       established: false,
-      blocker: 'bouncer_verification_budget_exhausted',
+      blocker: 'operator_bouncer_allowance_exhausted',
+      applicationRuntime,
+      operatorAllowance,
       dailyTotals,
-      dailyCreditCap,
-      dailyCallCap,
+      monthlyTotals,
+      headroomDaily,
+      headroomMonthly,
+      paidAllowed,
+      accountCreditsBefore,
+    };
+  }
+  if (accountCreditsBefore.credits < CREDITS_PER_BOUNCER_VERIFY) {
+    return {
+      established: false,
+      blocker: 'bouncer_account_insufficient_credits',
+      applicationRuntime,
+      operatorAllowance,
+      accountCreditsBefore,
+      dailyTotals,
+      monthlyTotals,
+      paidAllowed,
     };
   }
   return {
     established: true,
     paidPath: true,
     mode: 'bouncer_paid',
+    applicationRuntime,
+    operatorAllowance,
     dailyTotals,
-    dailyCreditCap,
-    dailyCallCap,
-    headroomCalls,
-    headroomCredits,
+    monthlyTotals,
+    headroomDaily,
+    headroomMonthly,
+    accountCreditsBefore,
     paidAllowed,
-    reconciliation: 'authorized_verifier_ledger',
+    reconciliation: 'operator_allowance_plus_verifier_ledger_plus_account_credits',
   };
 }
 
@@ -544,14 +627,15 @@ function reconcileBouncerUsage(beforeSnap, afterSnap, bouncerBudget) {
       dailyTotals: afterSnap.bouncer.dailyTotals,
     };
   }
-  const afterCalls = Number(afterSnap.bouncer.dailyTotals.n);
-  const afterCredits = Number(afterSnap.bouncer.dailyTotals.credits);
+  const allowance = bouncerBudget.operatorAllowance;
+  const afterCallsDaily = Number(afterSnap.bouncer.dailyTotals.n);
+  const afterCallsMonthly = Number(afterSnap.bouncer.monthlyTotals?.n ?? 0);
   const violations = [];
-  if (bouncerBudget.dailyCallCap != null && afterCalls > bouncerBudget.dailyCallCap) {
-    violations.push('daily_call_cap_exceeded');
-  }
-  if (bouncerBudget.dailyCreditCap != null && afterCredits > bouncerBudget.dailyCreditCap) {
-    violations.push('daily_credit_cap_exceeded');
+  if (allowance) {
+    if (afterCallsDaily > allowance.daily) violations.push('operator_daily_allowance_exceeded');
+    if (afterCallsMonthly > allowance.monthly) violations.push('operator_monthly_allowance_exceeded');
+    if (deltaEvents > bouncerBudget.headroomDaily) violations.push('operator_daily_headroom_exceeded');
+    if (deltaEvents > bouncerBudget.headroomMonthly) violations.push('operator_monthly_headroom_exceeded');
   }
   return {
     reconciled: true,
@@ -560,15 +644,30 @@ function reconcileBouncerUsage(beforeSnap, afterSnap, bouncerBudget) {
     deltaCredits,
     withinLimits: violations.length === 0,
     violations,
-    authorizedCaps: {
-      dailyCallCap: bouncerBudget.dailyCallCap,
-      dailyCreditCap: bouncerBudget.dailyCreditCap,
-    },
+    operatorAllowance: allowance || null,
     dailyTotals: afterSnap.bouncer.dailyTotals,
+    monthlyTotals: afterSnap.bouncer.monthlyTotals,
+    accountCreditsAfter: null,
   };
 }
 
-function assertUsageWithinLimits(before, after, bouncerBudget) {
+async function finalizeBouncerReconciliation(bouncerRow, bouncerBudget) {
+  if (!bouncerBudget?.paidPath) return bouncerRow;
+  const accountCreditsAfter = await fetchBouncerAccountCredits();
+  const spent = Number(bouncerBudget.accountCreditsBefore?.credits) - Number(accountCreditsAfter?.credits);
+  const row = { ...bouncerRow, accountCreditsAfter };
+  if (accountCreditsAfter.ok && spent > bouncerRow.deltaEvents * CREDITS_PER_BOUNCER_VERIFY + 0.001) {
+    row.withinLimits = false;
+    row.violations = [...(row.violations || []), 'account_credits_delta_exceeds_observed_calls'];
+  }
+  if (accountCreditsAfter.ok && accountCreditsAfter.credits < 0) {
+    row.withinLimits = false;
+    row.violations = [...(row.violations || []), 'negative_account_credits'];
+  }
+  return row;
+}
+
+async function assertUsageWithinLimits(before, after, bouncerBudget) {
   if (after.policyRowCount > before.policyRowCount) {
     die('api_spend_policy_changed_during_preparation', { before: before.policyRowCount, after: after.policyRowCount });
   }
@@ -584,7 +683,8 @@ function assertUsageWithinLimits(before, after, bouncerBudget) {
       die('provider_usage_unreconciled', { provider, unreconciledProviders: [provider], providers: { [provider]: row } });
     }
   }
-  const bouncerRow = reconcileBouncerUsage(before, after, bouncerBudget);
+  let bouncerRow = reconcileBouncerUsage(before, after, bouncerBudget);
+  bouncerRow = await finalizeBouncerReconciliation(bouncerRow, bouncerBudget);
   reconciliation.providers.bouncer = bouncerRow;
   if (!bouncerRow.reconciled) reconciliation.unreconciledProviders.push('bouncer');
   if (bouncerRow.reconciled && !bouncerRow.withinLimits) {
@@ -631,7 +731,7 @@ async function runScopedShadowPreparation(pool, program, prerequisites) {
     logger: { log() {}, warn() {}, error() {} },
   });
   const usageAfter = await snapshotProviderUsage(pool, prepStart);
-  const providerReconciliation = assertUsageWithinLimits(
+  const providerReconciliation = await assertUsageWithinLimits(
     usageBefore,
     usageAfter,
     prerequisites.bouncerVerificationBudget,
