@@ -109,7 +109,7 @@ describe('Anchor acquisition AMO integration', { skip: pgSkip, timeout: 120000 }
   });
 
   it('runs qualification → governed Paige → same artifact evaluated → freeze (qualified path)', async () => {
-    const mission = { id: 'daily', tenantId: '10', clientId: 10, objective: 'Acquire facility buyers', stage: 'ready' };
+    const mission = { id: 'daily', tenantId: '10', clientId: 10, missionKind: 'facility_buyer', objective: 'Acquire facility buyers', stage: 'ready' };
     const maxPayload = {
       priorities: [goodPriority],
       recommendations: [],

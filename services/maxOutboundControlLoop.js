@@ -1569,7 +1569,7 @@ async function capturePreparationObservability({
   let lastSendAt = null;
   try {
     const day = clock(now).day;
-    const envelope = typeof store.envelope === 'function' ? await store.envelope(day) : null;
+    const envelope = typeof store.envelope === 'function' ? await store.envelope(day, null, { activeOnly: true }) : null;
     if (typeof store.envelope === 'function' && !envelope) pendingPreparedMeasured = true;
     if (envelope && typeof store.items === 'function') {
       const items = await store.items(envelope.id);

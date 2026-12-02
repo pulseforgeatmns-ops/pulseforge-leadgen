@@ -14,7 +14,7 @@ test('reconciliation attempt identity, dispatch exclusion and CAS on native Post
   const pool = new Pool({ connectionString: pg.connectionString, max: 10 });
   t.after(async () => { await pool.end(); await pg.stop(); });
   await pool.query(`
-    CREATE TABLE acquisition_outbound_envelopes(id text PRIMARY KEY,tenant_id text,mission_id text,local_day date,program_id text);
+    CREATE TABLE acquisition_outbound_envelopes(id text PRIMARY KEY,tenant_id text,mission_id text,local_day date,program_id text,created_at timestamptz DEFAULT now());
     CREATE TABLE acquisition_outbound_items(id text PRIMARY KEY,tenant_id text,envelope_id text,candidate_id text,prospect_id text,email text,status text,reason text,attempted_at timestamptz,provider_message_id text);
     CREATE TABLE acquisition_outbound_events(id text PRIMARY KEY,tenant_id text,program_id text,envelope_id text,item_id text,event_type text,payload jsonb,created_at timestamptz DEFAULT now());
     CREATE TABLE acquisition_mission_outbound_executions(id text PRIMARY KEY,tenant_id text,mission_id text,prospect_id text,status text,provider_message_id text,sent_at timestamptz,attempted_at timestamptz,provider_error_code text,provider_error_message text,payload jsonb,updated_at timestamptz);

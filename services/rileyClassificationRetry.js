@@ -19,28 +19,8 @@ async function hasHistoricalRecoveryAudit(pool, replyId) {
 
 async function classifyOneReply(db, row, { classify, tenantId, clientId, ctx }) {
   const result = await classify(row.payload || row.raw_payload || {});
-  const { nextAction } = require('../packages/acquisition-mission/DailyOutboundPolicy');
-  const [state, proposedAction] = nextAction(result.classification);
-  const action = proposedAction === 'ao_handoff' && !ctx.requiresAoOwners ? 'operator_handoff' : proposedAction;
-  await db.query('BEGIN');
-  await db.query(`UPDATE acquisition_outbound_lifecycle SET
-    state=CASE WHEN state='dnc' THEN state ELSE $2 END,
-    next_action=CASE WHEN state='dnc' OR $2='dnc' THEN 'stop' WHEN next_action='ao_owned' THEN 'ao_owned' ELSE $3 END,
-    classification=$4,last_event_at=now(),suppressed=true WHERE tenant_id=$5 AND email=$1`,
-  [row.email, state, action, result.classification, tenantId]);
-  if (state === 'dnc') {
-    await db.query('UPDATE prospects SET do_not_contact=true WHERE client_id=$2 AND lower(email)=$1', [row.email, clientId]);
-  }
-  await db.query(
-    `UPDATE acquisition_outbound_replies
-     SET classification = $2, classified_at = now(), last_error = NULL
-     WHERE id = $1 AND classified_at IS NULL`,
-    [row.id, result.classification || result.category || 'unknown'],
-  );
-  await db.query(`INSERT INTO acquisition_outbound_events(id,tenant_id,event_type,payload)
-    VALUES($1,$3,'reply_classified',$2) ON CONFLICT DO NOTHING`,
-  [`classified:${row.id}`, { replyId: row.id, prospectId: row.prospect_id, classification: result.classification, recovery: true }, tenantId]);
-  await db.query('COMMIT');
+  const { commitGovernedReplyClassification } = require('./governedOutboundReplies');
+  await commitGovernedReplyClassification(db, row, result, { tenantId, clientId, ctx, recovery: true });
   return { id: row.id, ok: true, classification: result.classification };
 }
 

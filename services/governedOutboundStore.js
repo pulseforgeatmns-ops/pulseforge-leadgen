@@ -100,18 +100,19 @@ class GovernedOutboundStore {
       db.release();
     }
   }
-  async envelope(day, programId = null) {
+  async envelope(day, programId = null, options = {}) {
     const args = [this.tenantId, day];
     let programClause = '';
     if (programId) {
       args.push(programId);
       programClause = ` AND program_id=$${args.length}`;
     }
+    const activeOnly = options.activeOnly === true;
+    const statusClause = activeOnly ? " AND status NOT IN ('cancelled','expired')" : '';
     return this.one(
       `SELECT * FROM acquisition_outbound_envelopes
-       WHERE tenant_id=$1 AND local_day=$2::date${programClause}
-         AND status NOT IN ('cancelled','expired')
-       ORDER BY created_at DESC
+       WHERE tenant_id=$1 AND local_day=$2::date${programClause}${statusClause}
+       ORDER BY created_at DESC NULLS LAST, id DESC
        LIMIT 1`,
       args,
     );

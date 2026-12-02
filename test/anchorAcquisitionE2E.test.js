@@ -80,6 +80,13 @@ describe('Anchor acquisition local preparation chain', () => {
       true,
     );
     assert.equal(requireGovernedPaigeComposition({ tenantId: '10' }), false);
+    assert.equal(
+      requireGovernedPaigeComposition({
+        tenantId: '10',
+        objective: 'Acquire new customers for Anchor Cleaning: facility buyers in Greater Manchester.',
+      }),
+      false,
+    );
     assert.equal(requireGovernedPaigeComposition({ tenantId: '13' }), false);
   });
 });

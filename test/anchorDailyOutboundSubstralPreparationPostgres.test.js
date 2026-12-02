@@ -17,7 +17,7 @@ test('Substral preparation commit locks and lifetime budgets on PostgreSQL', {
       mode TEXT, policy_hash TEXT, scope_hash TEXT);
     CREATE TABLE acquisition_outbound_envelopes(id TEXT PRIMARY KEY, program_id TEXT,
       tenant_id TEXT, local_day DATE, mission_id TEXT, revision TEXT, manifest JSONB,
-      manifest_hash TEXT, status TEXT, approval_id TEXT);
+      manifest_hash TEXT, status TEXT, approval_id TEXT, created_at TIMESTAMPTZ DEFAULT now());
     CREATE TABLE acquisition_outbound_items(id TEXT PRIMARY KEY, envelope_id TEXT,
       tenant_id TEXT, candidate_id TEXT, prospect_id TEXT, company_id TEXT, email TEXT,
       snapshot JSONB, status TEXT DEFAULT 'pending');
