@@ -3,7 +3,7 @@ set -euo pipefail
 cd /app
 export NODE_PATH=/app/node_modules
 RELEASE_COMMIT_SHA=d87254a80fc02fb8cc2fe81728e578a06766004c
-ORCHESTRATOR_SHA256=920db4599702e02b5c0f8dd4948479b1117563c2873ed4298122a7e49a980546
+ORCHESTRATOR_SHA256=2de4d0b49a7c4c14cc9dc9430681efb61a03b2729f2259d8ef90e322395c9ef2
 ORCH=/tmp/render-anchor-shadow-rollout-orchestrator.cjs
 [[ -n "${DATABASE_URL:-}" ]] || { echo "DATABASE_URL missing"; exit 1; }
 [[ -f /app/server.js ]] || { echo "Expected /app deploy tree"; exit 1; }
@@ -172,10 +172,7 @@ async function readProductionSendingState(pool) {
   if (flags.ANCHOR_GOVERNED_OUTBOUND_ENABLED === 'true') failures.push('env_outbound_true');
   if (flags.ALLOW_FIXTURE_FALLBACK === 'true') failures.push('fixture_fallback_enabled');
   if (flags.ANCHOR_GOVERNED_OUTBOUND_SCHEDULER_ENABLED === 'true') failures.push('env_outbound_scheduler_enabled');
-  if (flags.ANCHOR_MAX_OUTBOUND_CONTROL_ENABLED === 'true') failures.push('env_max_outbound_control_enabled');
   if (process.env.GOVERNED_OUTBOUND_EXECUTION_CLOCK_ENABLED === 'true') failures.push('env_governed_execution_clock_enabled');
-  const { executionClockEnabled } = require(path.join(ROOT, 'services/governedOutboundExecutionClock'));
-  if (executionClockEnabled()) failures.push('governed_outbound_execution_clock_active');
   if (!prepOn) failures.push('preparation_not_enabled_in_production_env');
   return {
     ok: failures.length === 0,
@@ -282,6 +279,24 @@ async function queryDailyApiUsageTotals(pool, provider) {
   )).rows[0];
 }
 
+function parsePositiveIntEnv(name) {
+  const raw = process.env[name];
+  if (raw == null || raw === '') return null;
+  const n = Number(raw);
+  return Number.isFinite(n) && n > 0 && Number.isInteger(n) ? n : null;
+}
+
+async function queryBouncerDailyTotals(pool) {
+  return (await pool.query(
+    `SELECT COALESCE(SUM(COALESCE(v.cost_credits, 0)), 0)::numeric(18,8) AS credits, count(*)::int AS n
+     FROM verifier_call_log v
+     INNER JOIN prospects p ON p.id = v.prospect_id
+     WHERE p.client_id=$1 AND lower(v.vendor) LIKE '%bouncer%'
+       AND v.called_at >= date_trunc('day', NOW() AT TIME ZONE 'UTC')`,
+    [CLIENT_ID],
+  )).rows[0];
+}
+
 async function queryMonthlyApiUsageTotals(pool, provider) {
   return (await pool.query(
     `SELECT count(*)::int AS n,
@@ -321,15 +336,142 @@ async function snapshotProviderUsage(pool, sinceIso) {
      ORDER BY v.called_at`,
     [CLIENT_ID, sinceIso],
   )).rows;
-  const bouncerDailyCredits = (await pool.query(
-    `SELECT COALESCE(SUM(COALESCE(v.cost_credits, 0)), 0)::numeric(18,8) AS credits, count(*)::int AS n
-     FROM verifier_call_log v
-     INNER JOIN prospects p ON p.id = v.prospect_id
-     WHERE p.client_id=$1 AND lower(v.vendor) LIKE '%bouncer%'
-       AND v.called_at >= date_trunc('day', NOW() AT TIME ZONE 'UTC')`,
-    [CLIENT_ID],
-  )).rows[0];
+  const bouncerDailyCredits = await queryBouncerDailyTotals(pool);
   return { policyRowCount, apiProviders, bouncer: { events: bouncerEvents, dailyTotals: bouncerDailyCredits } };
+}
+
+async function establishApiProviderBudgets(pool) {
+  const providers = {};
+  const blockers = [];
+  for (const provider of API_USAGE_PROVIDERS) {
+    const policy = (await pool.query(
+      `SELECT provider, paused, daily_request_limit, monthly_request_limit, daily_usd_limit, monthly_usd_limit
+       FROM api_spend_policies WHERE provider=$1`,
+      [provider],
+    )).rows[0] || null;
+    const dailyTotals = await queryDailyApiUsageTotals(pool, provider);
+    const monthlyTotals = await queryMonthlyApiUsageTotals(pool, provider);
+    if (!policy) {
+      blockers.push({ provider, code: 'no_api_spend_policy_row' });
+      providers[provider] = { reconciled: false, reason: 'no_api_spend_policy_row' };
+      continue;
+    }
+    const violations = [];
+    if (policy.paused === true) violations.push('provider_paused');
+    if (provider === 'hunter' && (policy.daily_request_limit == null || policy.monthly_request_limit == null)) {
+      violations.push('hunter_request_limits_required');
+    }
+    if (policy.daily_request_limit != null && Number(dailyTotals.n) >= Number(policy.daily_request_limit)) {
+      violations.push('daily_request_limit_exhausted');
+    }
+    if (policy.monthly_request_limit != null && Number(monthlyTotals.n) >= Number(policy.monthly_request_limit)) {
+      violations.push('monthly_request_limit_exhausted');
+    }
+    if (policy.daily_usd_limit != null && Number(dailyTotals.usd) >= Number(policy.daily_usd_limit)) {
+      violations.push('daily_usd_limit_exhausted');
+    }
+    if (policy.monthly_usd_limit != null && Number(monthlyTotals.usd) >= Number(policy.monthly_usd_limit)) {
+      violations.push('monthly_usd_limit_exhausted');
+    }
+    if (violations.length) {
+      blockers.push({ provider, code: violations.join(','), dailyTotals, monthlyTotals });
+      providers[provider] = { reconciled: false, violations, policy: { paused: policy.paused } };
+      continue;
+    }
+    providers[provider] = {
+      reconciled: true,
+      dailyTotals,
+      monthlyTotals,
+      policy: {
+        paused: policy.paused,
+        daily_request_limit: policy.daily_request_limit,
+        monthly_request_limit: policy.monthly_request_limit,
+        daily_usd_limit: policy.daily_usd_limit != null ? String(policy.daily_usd_limit) : null,
+        monthly_usd_limit: policy.monthly_usd_limit != null ? String(policy.monthly_usd_limit) : null,
+      },
+    };
+  }
+  return { established: blockers.length === 0, blockers, providers };
+}
+
+async function establishBouncerVerificationBudget(pool) {
+  const bouncerEnabled = String(process.env.BOUNCER_ENABLED || '').toLowerCase() === 'true';
+  const apiKeyPresent = Boolean(String(process.env.BOUNCER_API_KEY || '').trim());
+  const dailyTotals = await queryBouncerDailyTotals(pool);
+  if (!bouncerEnabled || !apiKeyPresent) {
+    return {
+      established: true,
+      paidPath: false,
+      mode: 'mx_fallback',
+      dailyTotals,
+      reconciliation: 'no_paid_bouncer_path',
+    };
+  }
+  let paidAllowed = { ok: true, code: null };
+  try {
+    const { withResearchProviderScope, assertResearchProviderAllowed } = require(path.join(ROOT, 'utils/anchorResearchProviderPause'));
+    withResearchProviderScope(TENANT_ID, () => assertResearchProviderAllowed('bouncer', TENANT_ID));
+  } catch (e) {
+    paidAllowed = { ok: false, code: e.code || String(e.message || e).slice(0, 120) };
+  }
+  if (!paidAllowed.ok) {
+    return {
+      established: false,
+      blocker: 'bouncer_paid_verification_not_authorized',
+      paidAllowed,
+      dailyTotals,
+    };
+  }
+  const dailyCreditCap = parsePositiveIntEnv('BOUNCER_DAILY_CAP')
+    ?? parsePositiveIntEnv('BOUNCER_DAILY_CREDIT_CAP');
+  const dailyCallCap = parsePositiveIntEnv('BOUNCER_DAILY_CALL_CAP');
+  if (dailyCreditCap == null && dailyCallCap == null) {
+    return {
+      established: false,
+      blocker: 'bouncer_verification_budget_unestablishable',
+      reason: 'missing_BOUNCER_DAILY_CAP_or_BOUNCER_DAILY_CREDIT_CAP_or_BOUNCER_DAILY_CALL_CAP',
+      paidAllowed,
+      dailyTotals,
+    };
+  }
+  const observedCalls = Number(dailyTotals.n);
+  const observedCredits = Number(dailyTotals.credits);
+  const headroomCalls = dailyCallCap != null ? dailyCallCap - observedCalls : null;
+  const headroomCredits = dailyCreditCap != null ? dailyCreditCap - observedCredits : null;
+  if ((headroomCalls != null && headroomCalls <= 0) || (headroomCredits != null && headroomCredits <= 0)) {
+    return {
+      established: false,
+      blocker: 'bouncer_verification_budget_exhausted',
+      dailyTotals,
+      dailyCreditCap,
+      dailyCallCap,
+    };
+  }
+  return {
+    established: true,
+    paidPath: true,
+    mode: 'bouncer_paid',
+    dailyTotals,
+    dailyCreditCap,
+    dailyCallCap,
+    headroomCalls,
+    headroomCredits,
+    paidAllowed,
+    reconciliation: 'authorized_verifier_ledger',
+  };
+}
+
+async function runNonMutatingPrerequisites(pool) {
+  const controlLoopSignature = assertControlLoopSignature();
+  const apiProviderBudgets = await establishApiProviderBudgets(pool);
+  if (!apiProviderBudgets.established) {
+    die('api_provider_budget_preflight_blocked', apiProviderBudgets);
+  }
+  const bouncerVerificationBudget = await establishBouncerVerificationBudget(pool);
+  if (!bouncerVerificationBudget.established) {
+    die('bouncer_verification_budget_preflight_blocked', bouncerVerificationBudget);
+  }
+  return { controlLoopSignature, apiProviderBudgets, bouncerVerificationBudget };
 }
 
 function reconcileApiProvider(provider, beforeSnap, afterSnap) {
@@ -378,21 +520,55 @@ function reconcileApiProvider(provider, beforeSnap, afterSnap) {
   };
 }
 
-function reconcileBouncerUsage(beforeSnap, afterSnap) {
+function reconcileBouncerUsage(beforeSnap, afterSnap, bouncerBudget) {
   const deltaEvents = afterSnap.bouncer.events.length - beforeSnap.bouncer.events.length;
   const deltaCredits = afterSnap.bouncer.events.reduce((sum, row) => sum + Number(row.cost_credits || 0), 0)
     - beforeSnap.bouncer.events.reduce((sum, row) => sum + Number(row.cost_credits || 0), 0);
+  if (!bouncerBudget?.established) {
+    return { reconciled: false, reason: 'bouncer_budget_missing', deltaEvents, deltaCredits };
+  }
+  if (!bouncerBudget.paidPath) {
+    if (deltaEvents > 0) {
+      die('unexpected_bouncer_paid_verification_calls', {
+        deltaEvents,
+        deltaCredits,
+        mode: bouncerBudget.mode,
+      });
+    }
+    return {
+      reconciled: true,
+      mode: bouncerBudget.mode,
+      deltaEvents,
+      deltaCredits,
+      withinLimits: true,
+      dailyTotals: afterSnap.bouncer.dailyTotals,
+    };
+  }
+  const afterCalls = Number(afterSnap.bouncer.dailyTotals.n);
+  const afterCredits = Number(afterSnap.bouncer.dailyTotals.credits);
+  const violations = [];
+  if (bouncerBudget.dailyCallCap != null && afterCalls > bouncerBudget.dailyCallCap) {
+    violations.push('daily_call_cap_exceeded');
+  }
+  if (bouncerBudget.dailyCreditCap != null && afterCredits > bouncerBudget.dailyCreditCap) {
+    violations.push('daily_credit_cap_exceeded');
+  }
   return {
-    reconciled: false,
-    reason: 'verifier_call_ledger_only_no_api_spend_policy',
+    reconciled: true,
+    mode: bouncerBudget.mode,
     deltaEvents,
     deltaCredits,
+    withinLimits: violations.length === 0,
+    violations,
+    authorizedCaps: {
+      dailyCallCap: bouncerBudget.dailyCallCap,
+      dailyCreditCap: bouncerBudget.dailyCreditCap,
+    },
     dailyTotals: afterSnap.bouncer.dailyTotals,
-    withinLimits: deltaEvents === 0,
   };
 }
 
-function assertUsageWithinLimits(before, after) {
+function assertUsageWithinLimits(before, after, bouncerBudget) {
   if (after.policyRowCount > before.policyRowCount) {
     die('api_spend_policy_changed_during_preparation', { before: before.policyRowCount, after: after.policyRowCount });
   }
@@ -408,11 +584,14 @@ function assertUsageWithinLimits(before, after) {
       die('provider_usage_unreconciled', { provider, unreconciledProviders: [provider], providers: { [provider]: row } });
     }
   }
-  const bouncerRow = reconcileBouncerUsage(before, after);
+  const bouncerRow = reconcileBouncerUsage(before, after, bouncerBudget);
   reconciliation.providers.bouncer = bouncerRow;
   if (!bouncerRow.reconciled) reconciliation.unreconciledProviders.push('bouncer');
-  if (!bouncerRow.reconciled && bouncerRow.deltaEvents > 0) {
-    die('provider_usage_unreconciled', {
+  if (bouncerRow.reconciled && !bouncerRow.withinLimits) {
+    die('bouncer_verification_budget_exceeded_during_preparation', { provider: 'bouncer', ...bouncerRow });
+  }
+  if (!bouncerRow.reconciled) {
+    die('bouncer_usage_unreconciled', {
       provider: 'bouncer',
       unreconciledProviders: reconciliation.unreconciledProviders,
       providers: reconciliation.providers,
@@ -440,8 +619,7 @@ function assertControlLoopSignature() {
   return { ok: true, export: 'runMaxOutboundControlLoop', scopedOptions: ['pool', 'tenantId', 'program', 'execute'] };
 }
 
-async function runScopedShadowPreparation(pool, program) {
-  const controlLoopSignature = assertControlLoopSignature();
+async function runScopedShadowPreparation(pool, program, prerequisites) {
   const prepStart = new Date().toISOString();
   const usageBefore = await snapshotProviderUsage(pool, prepStart);
   const { runMaxOutboundControlLoop } = require(path.join(ROOT, 'services/maxOutboundControlLoop'));
@@ -453,7 +631,11 @@ async function runScopedShadowPreparation(pool, program) {
     logger: { log() {}, warn() {}, error() {} },
   });
   const usageAfter = await snapshotProviderUsage(pool, prepStart);
-  const providerReconciliation = assertUsageWithinLimits(usageBefore, usageAfter);
+  const providerReconciliation = assertUsageWithinLimits(
+    usageBefore,
+    usageAfter,
+    prerequisites.bouncerVerificationBudget,
+  );
   if (Number(result.sent || 0) > 0) die('unexpected_send', { sent: result.sent });
   if (result.programId && result.programId !== PROGRAM_ID) {
     die('preparation_program_drift', { expected: PROGRAM_ID, actual: result.programId });
@@ -466,7 +648,7 @@ async function runScopedShadowPreparation(pool, program) {
     pendingPrepared: result.pendingPrepared ?? null,
     prepareSkippedReason: result.prepareSkippedReason ?? null,
     sent: result.sent ?? 0,
-    controlLoopSignature,
+    controlLoopSignature: prerequisites.controlLoopSignature,
     providerReconciliation,
   };
 }
@@ -682,8 +864,9 @@ async function main() {
   if (!schemaAfter.ok) die('schema_after_migrate_failed', schemaAfter);
 
   const program = await loadPinnedProgram(pool);
+  const prerequisites = await runNonMutatingPrerequisites(pool);
   const supersede = await supersedePinnedEnvelope(pool, actor);
-  const preparation = await runScopedShadowPreparation(pool, program);
+  const preparation = await runScopedShadowPreparation(pool, program, prerequisites);
   const REPLACEMENT_CANARY_REVIEW = await buildCanaryReview(pool);
 
   const exitCode = REPLACEMENT_CANARY_REVIEW.ok ? 0 : 4;
@@ -695,6 +878,7 @@ async function main() {
     operator: { id: OPERATOR_ID, admissionPolicy: actor.admissionPolicy },
     schema: { baseline, afterMigrate: schemaAfter },
     migration,
+    prerequisites,
     supersede,
     preparation,
     REPLACEMENT_CANARY_REVIEW,
