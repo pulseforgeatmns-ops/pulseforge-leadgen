@@ -1,0 +1,553 @@
+#!/usr/bin/env bash
+set -euo pipefail
+cd /app
+export NODE_PATH=/app/node_modules
+RELEASE_COMMIT_SHA=d87254a80fc02fb8cc2fe81728e578a06766004c
+ORCHESTRATOR_SHA256=f33c87427f68451084cdda989eaf7c243f76a9fd8b4434144032077edfadb71f
+ORCH=/tmp/render-anchor-shadow-rollout-orchestrator.cjs
+[[ -n "${DATABASE_URL:-}" ]] || { echo "DATABASE_URL missing"; exit 1; }
+[[ -f /app/server.js ]] || { echo "Expected /app deploy tree"; exit 1; }
+if [[ -n "${RENDER_GIT_COMMIT:-}" && "${RENDER_GIT_COMMIT}" != "$RELEASE_COMMIT_SHA" ]]; then
+  echo "RENDER_GIT_COMMIT mismatch: ${RENDER_GIT_COMMIT} != $RELEASE_COMMIT_SHA"; exit 1
+fi
+export SUPERSEDE_APPROVAL_REF="${SUPERSEDE_APPROVAL_REF:-supersede-daily_54ebcd884d30551f19cc0c8a-d87254a8}"
+cat > "$ORCH" <<'ANCHOR_SHADOW_ORCHESTRATOR_EOF'
+#!/usr/bin/env node
+'use strict';
+/**
+ * Immutable operator orchestrator — app commit d87254a80fc02fb8cc2fe81728e578a06766004c, ROOT /app.
+ * NODE_PATH must include /app/node_modules (set by wrapper).
+ */
+process.env.DOTENV_CONFIG_QUIET = 'true';
+require('dotenv').config({ quiet: true });
+
+const fs = require('node:fs');
+const path = require('node:path');
+
+const ROOT = '/app';
+const TENANT_ID = '10';
+const CLIENT_ID = 10;
+const OPERATOR_ID = 33;
+const PROGRAM_ID = 'outbound_9efe7a42b887124b7533c6d5';
+const SUPERSEDE_ENVELOPE_ID = 'daily_54ebcd884d30551f19cc0c8a';
+const RELEASE_SHA = 'd87254a80fc02fb8cc2fe81728e578a06766004c';
+const APP_URL = process.env.APP_URL || 'https://pulseforge-api-migration.onrender.com';
+const APPROVAL_REF = (process.env.SUPERSEDE_APPROVAL_REF || `supersede-${SUPERSEDE_ENVELOPE_ID}-d87254a8`).trim();
+const BOUNCER_OK = new Set(['valid', 'deliverable', 'verified', 'accept_all']);
+
+function die(message, detail, exitCode = 1) {
+  const payload = { ok: false, code: 'operator_refused', message, ...(detail || {}) };
+  console.error(JSON.stringify(payload, null, 2));
+  process.exit(exitCode);
+}
+
+function requireFlag(argv) {
+  if (!argv.includes('--confirm-production')) {
+    console.log('Usage: node render-anchor-shadow-rollout-orchestrator.cjs --confirm-production');
+    process.exit(2);
+  }
+}
+
+async function remoteChecks() {
+  const checks = [];
+  const add = (name, ok, detail) => checks.push({ name, ok: Boolean(ok), ...(detail !== undefined ? { detail } : {}) });
+  try {
+    const r = await fetch(`${APP_URL}/api/status`, { signal: AbortSignal.timeout(15000) });
+    add('http_api_status', r.ok, { status: r.status });
+  } catch (e) {
+    add('http_api_status', false, { error: String(e.message || e).slice(0, 120) });
+  }
+  const { resolveDeployedRevision } = require(path.join(ROOT, 'services/maxReliability/platformRevision'));
+  const rev = resolveDeployedRevision(process.env);
+  const revisionOk = rev.ok === true && rev.revision === RELEASE_SHA;
+  add('deployed_revision', revisionOk, rev.ok ? rev : { expected: RELEASE_SHA, reason: rev.reason });
+  const httpOk = checks.filter((c) => c.name.startsWith('http_')).every((c) => c.ok);
+  return { ok: httpOk && revisionOk, checks, revision: rev };
+}
+
+async function schemaBaselineReadOnly(pool) {
+  const baseline = [
+    'acquisition_outbound_programs',
+    'acquisition_outbound_envelopes',
+    'acquisition_outbound_items',
+    'prospects',
+    'companies',
+  ];
+  const rows = (await pool.query(
+    `SELECT relname, to_regclass('public.' || relname) IS NOT NULL AS present FROM unnest($1::text[]) relname`,
+    [baseline],
+  )).rows;
+  const missing = rows.filter((r) => !r.present).map((r) => r.relname);
+  return {
+    ok: missing.length === 0,
+    missingTables: missing,
+    candidateDecisionsPresent: (await pool.query(
+      "SELECT to_regclass('public.acquisition_candidate_decisions') IS NOT NULL AS p",
+    )).rows[0]?.p === true,
+    activeEnvelopeIndex: (await pool.query(
+      `SELECT indexname FROM pg_indexes WHERE schemaname='public'
+       AND indexname IN ('acquisition_outbound_one_active_envelope_program_day','acquisition_outbound_one_active_envelope_day')`,
+    )).rows.map((r) => r.indexname),
+  };
+}
+
+async function schemaRequiredAfterMigrate(pool) {
+  await require(path.join(ROOT, 'utils/emailVerificationSchema')).ensureEmailVerificationColumns();
+  const requiredTables = [
+    'acquisition_candidate_decisions',
+    'api_spend_policies',
+    'api_usage_events',
+    'verifier_call_log',
+  ];
+  const rows = (await pool.query(
+    `SELECT relname, to_regclass('public.' || relname) IS NOT NULL AS present FROM unnest($1::text[]) relname`,
+    [requiredTables],
+  )).rows;
+  const missing = rows.filter((r) => !r.present).map((r) => r.relname);
+  const idx = (await pool.query(
+    `SELECT 1 FROM pg_indexes WHERE indexname='acquisition_outbound_one_active_envelope_program_day'`,
+  )).rows.length === 1;
+  const decisionsCols = (await pool.query(
+    `SELECT column_name FROM information_schema.columns
+     WHERE table_name='acquisition_candidate_decisions'
+       AND column_name IN ('record','record_hash','disposition')`,
+  )).rows.map((r) => r.column_name);
+  return {
+    ok: missing.length === 0 && idx && decisionsCols.length === 3,
+    missingTables: missing,
+    activeEnvelopeProgramDayIndex: idx,
+    acquisitionCandidateDecisionsColumns: decisionsCols.sort(),
+  };
+}
+
+async function applyMigrations(pool) {
+  const applied = [];
+  for (const file of [
+    '2026-12-02-anchor-acquisition-candidate-decisions.sql',
+    '2026-12-02-anchor-envelope-program-day-index.sql',
+  ]) {
+    const sql = fs.readFileSync(path.join(ROOT, 'migrations', file), 'utf8');
+    await pool.query(sql);
+    applied.push(file);
+  }
+  const ao = (await pool.query("SELECT to_regclass('public.ao_communication_identities') IS NOT NULL AS p")).rows[0]?.p;
+  if (!ao && fs.existsSync(path.join(ROOT, 'migrations/2026-10-06-ao-mailbox-001.sql'))) {
+    await pool.query(fs.readFileSync(path.join(ROOT, 'migrations/2026-10-06-ao-mailbox-001.sql'), 'utf8'));
+    applied.push('2026-10-06-ao-mailbox-001.sql');
+  }
+  return { applied };
+}
+
+async function readProductionSendingState(pool) {
+  const flags = {
+    ANCHOR_GOVERNED_OUTBOUND_ENABLED: process.env.ANCHOR_GOVERNED_OUTBOUND_ENABLED,
+    ANCHOR_GOVERNED_PREPARATION_ENABLED: process.env.ANCHOR_GOVERNED_PREPARATION_ENABLED,
+    ANCHOR_GOVERNED_OUTBOUND_SCHEDULER_ENABLED: process.env.ANCHOR_GOVERNED_OUTBOUND_SCHEDULER_ENABLED,
+    ANCHOR_MAX_OUTBOUND_CONTROL_ENABLED: process.env.ANCHOR_MAX_OUTBOUND_CONTROL_ENABLED,
+    ALLOW_FIXTURE_FALLBACK: process.env.ALLOW_FIXTURE_FALLBACK,
+  };
+  const client = (await pool.query(
+    'SELECT id, autosend_enabled, enabled_agents FROM clients WHERE id=$1',
+    [CLIENT_ID],
+  )).rows[0];
+  const program = (await pool.query(
+    'SELECT id, tenant_id, mode, policy FROM acquisition_outbound_programs WHERE id=$1 AND tenant_id=$2',
+    [PROGRAM_ID, TENANT_ID],
+  )).rows[0];
+  if (!program) return { ok: false, failures: ['program_not_found'], flags, client, program: null };
+  const policy = typeof program.policy === 'string' ? JSON.parse(program.policy) : program.policy;
+  const prepOnly = policy?.preparationOnly === true;
+  const {
+    governedOutboundEnabledForTenant,
+    governedOutboundPreparationEnabledForTenant,
+  } = require(path.join(ROOT, 'services/governedOutboundTenant'));
+  const outboundOn = governedOutboundEnabledForTenant(TENANT_ID);
+  const prepOn = governedOutboundPreparationEnabledForTenant(TENANT_ID);
+  const failures = [];
+  if (outboundOn) failures.push('governed_outbound_send_enabled');
+  if (client?.autosend_enabled === true) failures.push('client_autosend_enabled');
+  if (program.mode !== 'shadow') failures.push(`program_mode_${program.mode}`);
+  if (!prepOnly) failures.push('program_not_preparation_only');
+  if (program.id !== PROGRAM_ID) failures.push('program_id_mismatch');
+  if (flags.ANCHOR_GOVERNED_OUTBOUND_ENABLED === 'true') failures.push('env_outbound_true');
+  if (flags.ALLOW_FIXTURE_FALLBACK === 'true') failures.push('fixture_fallback_enabled');
+  if (!prepOn) failures.push('preparation_not_enabled_in_production_env');
+  return {
+    ok: failures.length === 0,
+    failures,
+    flags,
+    client: { autosend_enabled: client?.autosend_enabled, enabled_agents: client?.enabled_agents },
+    program: { id: program.id, mode: program.mode, preparationOnly: prepOnly },
+    preparationEnabled: prepOn,
+    outboundEnabled: outboundOn,
+  };
+}
+
+async function assertOperator33(pool) {
+  const authz = require(path.join(ROOT, 'services/maxReliability/objectiveAdmissionAuthorization'));
+  const user = (await pool.query(
+    'SELECT id, role, active, client_id FROM users WHERE id=$1',
+    [OPERATOR_ID],
+  )).rows[0];
+  if (!user || !user.active || Number(user.client_id) !== CLIENT_ID) {
+    die('operator_33_invalid', { userId: OPERATOR_ID });
+  }
+  if (!['admin', 'manager'].includes(String(user.role || '').toLowerCase())) {
+    die('operator_33_role', { role: user.role });
+  }
+  const admission = await authz.authorizeObjectiveAdmission(pool, { id: OPERATOR_ID }, TENANT_ID);
+  if (!admission.authorized) {
+    die('operator_33_not_allowlisted', { reason: admission.reason || 'objective_admission_permission_absent' });
+  }
+  return {
+    id: OPERATOR_ID,
+    role: user.role,
+    authorizedTenantId: TENANT_ID,
+    admissionPolicy: admission.policy,
+  };
+}
+
+async function loadPinnedProgram(pool) {
+  const row = (await pool.query(
+    'SELECT * FROM acquisition_outbound_programs WHERE id=$1 AND tenant_id=$2',
+    [PROGRAM_ID, TENANT_ID],
+  )).rows[0];
+  if (!row) die('pinned_program_missing', { programId: PROGRAM_ID });
+  return { ...row, policy: typeof row.policy === 'string' ? JSON.parse(row.policy) : row.policy };
+}
+
+async function supersedePinnedEnvelope(pool, actor) {
+  const env = (await pool.query(
+    `SELECT * FROM acquisition_outbound_envelopes WHERE id=$1 AND tenant_id=$2 FOR SHARE`,
+    [SUPERSEDE_ENVELOPE_ID, TENANT_ID],
+  )).rows[0];
+  if (!env) die('envelope_not_found', { envelopeId: SUPERSEDE_ENVELOPE_ID });
+  if (env.program_id !== PROGRAM_ID) die('envelope_program_mismatch', { expected: PROGRAM_ID, actual: env.program_id });
+  if (env.status === 'cancelled') {
+    return { skipped: true, reason: 'envelope_already_superseded', envelopeId: SUPERSEDE_ENVELOPE_ID };
+  }
+  if (env.status !== 'frozen') die('envelope_not_frozen', { status: env.status });
+  if (env.approval_id) die('envelope_already_authorized', { approvalId: env.approval_id });
+  const { GovernedOutboundStore } = require(path.join(ROOT, 'services/governedOutboundStore'));
+  const { supersedeFrozenEnvelope } = require(path.join(ROOT, 'services/governedEnvelopeSupersession'));
+  const store = new GovernedOutboundStore(pool, TENANT_ID);
+  const result = await supersedeFrozenEnvelope(store, {
+    envelopeId: SUPERSEDE_ENVELOPE_ID,
+    actor,
+    approvalRef: APPROVAL_REF,
+    reason: 'operator_supersede_rejected_canary',
+    preserveManifest: true,
+  });
+  return {
+    envelopeId: SUPERSEDE_ENVELOPE_ID,
+    programId: PROGRAM_ID,
+    approvalRef: APPROVAL_REF,
+    itemCount: result.itemCount,
+  };
+}
+
+async function snapshotProviderUsage(pool, sinceIso) {
+  const gemini = (await pool.query(
+    `SELECT id, status, reserved_usd::text, estimated_usd::text, operation, created_at
+     FROM api_usage_events
+     WHERE provider='google_gemini' AND tenant_id=$1 AND created_at >= $2
+     ORDER BY created_at`,
+    [CLIENT_ID, sinceIso],
+  )).rows;
+  const places = (await pool.query(
+    `SELECT id, status, reserved_usd::text, estimated_usd::text, operation, created_at
+     FROM api_usage_events
+     WHERE provider='google_places' AND tenant_id=$1 AND created_at >= $2
+     ORDER BY created_at`,
+    [CLIENT_ID, sinceIso],
+  )).rows;
+  const policyRowCount = (await pool.query(
+    'SELECT count(*)::int n FROM api_spend_policy_changes WHERE created_at >= $1',
+    [sinceIso],
+  )).rows[0]?.n ?? 0;
+  const dailyGemini = (await pool.query(
+    `SELECT COALESCE(SUM(COALESCE(estimated_usd, reserved_usd)),0)::numeric(18,8) AS usd,
+            count(*)::int AS n
+     FROM api_usage_events
+     WHERE provider='google_gemini' AND tenant_id=$1
+       AND created_at >= date_trunc('day', NOW() AT TIME ZONE 'UTC')`,
+    [CLIENT_ID],
+  )).rows[0];
+  const geminiPolicy = (await pool.query(
+    "SELECT daily_usd_limit, monthly_usd_limit, paused FROM api_spend_policies WHERE provider='google_gemini'",
+  )).rows[0];
+  return { gemini, places, policyRowCount, dailyGemini, geminiPolicy };
+}
+
+function assertUsageWithinLimits(before, after) {
+  if (after.policyRowCount > before.policyRowCount) {
+    die('api_spend_policy_changed_during_preparation', { before: before.policyRowCount, after: after.policyRowCount });
+  }
+  const stuck = [...after.gemini, ...after.places].filter((r) => r.status === 'reserved');
+  if (stuck.length) die('unresolved_api_reservations_after_preparation', { count: stuck.length, ids: stuck.map((r) => r.id) });
+  const policy = after.geminiPolicy;
+  if (policy?.paused === true) die('google_gemini_provider_paused');
+  if (policy?.daily_usd_limit != null && Number(after.dailyGemini.usd) > Number(policy.daily_usd_limit)) {
+    die('google_gemini_daily_usd_exceeds_policy', {
+      observed: String(after.dailyGemini.usd),
+      limit: String(policy.daily_usd_limit),
+    });
+  }
+}
+
+async function runScopedShadowPreparation(pool, program) {
+  const prepStart = new Date().toISOString();
+  const usageBefore = await snapshotProviderUsage(pool, prepStart);
+  const { runMaxOutboundControlLoop } = require(path.join(ROOT, 'services/maxOutboundControlLoop'));
+  const result = await runMaxOutboundControlLoop({
+    pool,
+    tenantId: TENANT_ID,
+    program,
+    execute: true,
+    logger: { log() {}, warn() {}, error() {} },
+  });
+  const usageAfter = await snapshotProviderUsage(pool, prepStart);
+  assertUsageWithinLimits(usageBefore, usageAfter);
+  if (Number(result.sent || 0) > 0) die('unexpected_send', { sent: result.sent });
+  if (result.programId && result.programId !== PROGRAM_ID) {
+    die('preparation_program_drift', { expected: PROGRAM_ID, actual: result.programId });
+  }
+  return {
+    programId: PROGRAM_ID,
+    tenantId: TENANT_ID,
+    halted: result.halted || null,
+    preparedAdded: result.preparedAdded ?? null,
+    pendingPrepared: result.pendingPrepared ?? null,
+    prepareSkippedReason: result.prepareSkippedReason ?? null,
+    sent: result.sent ?? 0,
+    providerUsageDelta: {
+      geminiEvents: usageAfter.gemini.length - usageBefore.gemini.length,
+      placesEvents: usageAfter.places.length - usageBefore.places.length,
+      dailyGeminiUsdAfter: usageAfter.dailyGemini,
+    },
+  };
+}
+
+async function correlatedBouncerEvidence(pool, prospect, itemEmail) {
+  const { evaluateEmailVerificationFreshness } = require(path.join(ROOT, 'utils/emailVerificationFreshness'));
+  const targetEmail = String(itemEmail || prospect?.email || '').trim().toLowerCase();
+  if (!prospect?.id || !targetEmail) {
+    return { ok: false, code: 'recipient_missing' };
+  }
+  if (String(prospect.email || '').trim().toLowerCase() !== targetEmail) {
+    return { ok: false, code: 'prospect_item_email_mismatch', itemEmail: targetEmail, prospectEmail: prospect.email };
+  }
+  const freshness = evaluateEmailVerificationFreshness(prospect, { now: Date.now() });
+  const logs = (await pool.query(
+    `SELECT id, vendor, email, status, called_at, cost_credits::text, prospect_id
+     FROM verifier_call_log
+     WHERE prospect_id=$1 AND lower(email)=lower($2) AND lower(vendor) LIKE '%bouncer%'
+     ORDER BY called_at DESC LIMIT 10`,
+    [prospect.id, targetEmail],
+  )).rows;
+  const successLog = logs.find((l) => BOUNCER_OK.has(String(l.status || '').toLowerCase()));
+  const verifiedAt = freshness.verifiedAt ? Date.parse(freshness.verifiedAt) : null;
+  const logAt = successLog?.called_at ? Date.parse(successLog.called_at) : null;
+  const timestampsAlign = verifiedAt && logAt && Math.abs(verifiedAt - logAt) <= 120000;
+  const ok = freshness.eligible === true && Boolean(successLog) && timestampsAlign;
+  return {
+    ok,
+    freshness,
+    successLog: successLog || null,
+    correlatedLogs: logs,
+    timestampsAlign,
+  };
+}
+
+async function buildCanaryReview(pool) {
+  const envelope = (await pool.query(
+    `SELECT * FROM acquisition_outbound_envelopes
+     WHERE tenant_id=$1 AND program_id=$2 AND status='frozen' AND approval_id IS NULL
+     ORDER BY created_at DESC LIMIT 1`,
+    [TENANT_ID, PROGRAM_ID],
+  )).rows[0];
+  if (!envelope) return { ok: false, reason: 'no_replacement_frozen_envelope' };
+  if (envelope.id === SUPERSEDE_ENVELOPE_ID) {
+    return { ok: false, reason: 'superseded_envelope_still_active', envelopeId: envelope.id };
+  }
+
+  const items = (await pool.query(
+    `SELECT * FROM acquisition_outbound_items WHERE envelope_id=$1 AND status='pending' ORDER BY id`,
+    [envelope.id],
+  )).rows;
+  const primary = items[0];
+  if (!primary) return { ok: false, reason: 'no_pending_items', envelopeId: envelope.id };
+
+  const prospect = (await pool.query(
+    `SELECT p.*, c.name AS company_name, c.industry
+     FROM prospects p LEFT JOIN companies c ON c.id=p.company_id
+     WHERE p.id::text=$1 OR p.id=$1::uuid LIMIT 1`,
+    [String(primary.prospect_id)],
+  )).rows[0];
+
+  const { latestDecision } = require(path.join(ROOT, 'services/acquisitionCandidateDecision'));
+  const { retrieveAcquisitionCandidateExplanation } = require(path.join(ROOT, 'packages/max/workspace/AcquisitionCandidateExplainability'));
+  const { evaluateOutreachMessage } = require(path.join(ROOT, 'services/outreachMessageEvaluation'));
+  const { resolveOutboundSenderForProspect } = require(path.join(ROOT, 'utils/aoCommunicationIdentity'));
+  const { getTenantBusinessKnowledge } = require(path.join(ROOT, 'services/tenantBusinessKnowledge'));
+
+  let qualification = null;
+  let maxExplain = null;
+  if (primary.candidate_id) {
+    qualification = await latestDecision(pool, { tenantId: TENANT_ID, candidateId: String(primary.candidate_id) });
+    try {
+      maxExplain = await retrieveAcquisitionCandidateExplanation(pool, {
+        tenantId: TENANT_ID,
+        candidateId: String(primary.candidate_id),
+      });
+    } catch (e) {
+      maxExplain = { error: e.code || String(e.message || e).slice(0, 160) };
+    }
+  }
+
+  const snap = primary.snapshot || {};
+  const message = snap.message || snap;
+  const paigeSubject = String(message.subject || snap.subject || '').trim();
+  const paigeBody = String(message.body || message.text || snap.body || '').trim();
+  const snapHash = message.qualificationRecordHash || snap.qualificationRecordHash || null;
+  const recordHash = qualification?.record_hash || null;
+  const hashMatch = snapHash && recordHash && snapHash === recordHash;
+
+  const record = qualification?.record || {};
+  const facilityContext = record.facilityContext || prospect?.acquisition_metadata?.facilityContext || {};
+  const messageEval = evaluateOutreachMessage(
+    { subject: paigeSubject, body: paigeBody },
+    {
+      targetingRationale: record.targetingRationale || prospect?.acquisition_metadata?.targetingRationale,
+      facilityContext,
+      facilityType: facilityContext.vertical,
+      greetingName: prospect?.first_name,
+      tenantKnowledge: getTenantBusinessKnowledge(TENANT_ID),
+      evidenceStatements: (record.evidence || []).map((e) => e.statement).filter(Boolean),
+    },
+  );
+
+  const bouncer = await correlatedBouncerEvidence(pool, prospect, primary.email);
+  const clientSender = (await pool.query(
+    'SELECT name, sender_email, sending_domain FROM clients WHERE id=$1',
+    [CLIENT_ID],
+  )).rows[0];
+  const senderResolution = prospect
+    ? await resolveOutboundSenderForProspect(pool, {
+      assignedAoId: prospect.assigned_ao_id,
+      tenantId: TENANT_ID,
+      fallbackSender: clientSender ? {
+        senderEmail: clientSender.sender_email,
+        senderName: clientSender.name,
+        sendingDomain: clientSender.sending_domain,
+      } : null,
+    })
+    : null;
+  const resolvedSender = senderResolution?.sender?.senderEmail || senderResolution?.sender?.from
+    || snap.sender?.senderEmail || null;
+
+  const pursue = qualification?.disposition === 'pursue';
+  const reviewOk = pursue
+    && bouncer.ok === true
+    && messageEval.ok === true
+    && hashMatch === true
+    && paigeSubject.length > 0
+    && paigeBody.length > 0
+    && Boolean(resolvedSender);
+
+  return {
+    ok: reviewOk,
+    stop: 'replacement_canary_review',
+    sendingAuthorized: false,
+    envelope: {
+      id: envelope.id,
+      programId: envelope.program_id,
+      localDay: envelope.local_day,
+      revision: envelope.revision,
+      status: envelope.status,
+    },
+    prospect: prospect && {
+      id: prospect.id,
+      name: [prospect.first_name, prospect.last_name].filter(Boolean).join(' ') || null,
+      email: prospect.email,
+      company: prospect.company_name,
+      industry: prospect.industry,
+      jobTitle: prospect.job_title,
+    },
+    maxQualification: qualification && {
+      disposition: qualification.disposition,
+      recordHash: qualification.record_hash,
+      targetingRationale: record.targetingRationale,
+      evidence: record.evidence,
+      facilityContext,
+    },
+    maxExplain,
+    bouncer,
+    messageEvaluation: messageEval,
+    artifactHashes: { snapshotQualificationRecordHash: snapHash, persistedRecordHash: recordHash, match: hashMatch },
+    sender: {
+      resolvedAuthorizedSenderEmail: resolvedSender,
+      resolution: senderResolution,
+      envelopeSnapshotSender: snap.sender || null,
+      clientProgramSender: clientSender,
+    },
+    paigeEmail: { subject: paigeSubject, body: paigeBody },
+    gates: {
+      pursue,
+      bouncerOk: bouncer.ok,
+      messageEvalOk: messageEval.ok,
+      hashesMatch: hashMatch,
+      paigeComplete: paigeSubject.length > 0 && paigeBody.length > 0,
+      senderResolved: Boolean(resolvedSender),
+    },
+  };
+}
+
+async function main() {
+  requireFlag(process.argv);
+  if (!process.env.DATABASE_URL) die('database_url_missing');
+  if (!fs.existsSync(path.join(ROOT, 'server.js'))) die('app_root_invalid', { expected: ROOT });
+
+  const remote = await remoteChecks();
+  if (!remote.ok) die('remote_preflight_failed', { remote });
+
+  const pool = require(path.join(ROOT, 'db'));
+  const sendingBefore = await readProductionSendingState(pool);
+  if (!sendingBefore.ok) die('production_sending_enabled', sendingBefore);
+
+  const baseline = await schemaBaselineReadOnly(pool);
+  if (!baseline.ok) die('baseline_schema_missing', baseline);
+
+  const actor = await assertOperator33(pool);
+  const migration = await applyMigrations(pool);
+  const schemaAfter = await schemaRequiredAfterMigrate(pool);
+  if (!schemaAfter.ok) die('schema_after_migrate_failed', schemaAfter);
+
+  const program = await loadPinnedProgram(pool);
+  const supersede = await supersedePinnedEnvelope(pool, actor);
+  const preparation = await runScopedShadowPreparation(pool, program);
+  const REPLACEMENT_CANARY_REVIEW = await buildCanaryReview(pool);
+
+  const exitCode = REPLACEMENT_CANARY_REVIEW.ok ? 0 : 4;
+  console.log(JSON.stringify({
+    ok: REPLACEMENT_CANARY_REVIEW.ok === true,
+    releaseSha: RELEASE_SHA,
+    remote,
+    sendingGuards: { verifiedBeforeOverrides: true, ...sendingBefore },
+    operator: { id: OPERATOR_ID, admissionPolicy: actor.admissionPolicy },
+    schema: { baseline, afterMigrate: schemaAfter },
+    migration,
+    supersede,
+    preparation,
+    REPLACEMENT_CANARY_REVIEW,
+  }, null, 2));
+  process.exit(exitCode);
+}
+
+main().catch((e) => {
+  die('unhandled', { message: String(e.message || e).slice(0, 200), code: e.code });
+});
+ANCHOR_SHADOW_ORCHESTRATOR_EOF
+printf "%s  %s\n" "$ORCHESTRATOR_SHA256" "$ORCH" | sha256sum -c -
+node "$ORCH" --confirm-production | tee "/tmp/replacement-canary-review-${RELEASE_COMMIT_SHA:0:8}.json"
+echo "STOP: replacement canary review only — do not authorize send."
