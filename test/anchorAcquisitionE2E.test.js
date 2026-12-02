@@ -71,8 +71,15 @@ describe('Anchor acquisition local preparation chain', () => {
     }), []);
   });
 
-  it('requires governed Paige composition for tenant 10 missions', () => {
-    assert.equal(requireGovernedPaigeComposition({ tenantId: '10' }), true);
+  it('requires governed Paige composition only for governed facility-buyer acquisition', () => {
+    assert.equal(
+      requireGovernedPaigeComposition(
+        { tenantId: '10', missionKind: 'facility_buyer' },
+        { mode: 'shadow', policy: { preparationOnly: true, missionKind: 'facility_buyer' } },
+      ),
+      true,
+    );
+    assert.equal(requireGovernedPaigeComposition({ tenantId: '10' }), false);
     assert.equal(requireGovernedPaigeComposition({ tenantId: '13' }), false);
   });
 });

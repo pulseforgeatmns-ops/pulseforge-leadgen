@@ -5,13 +5,14 @@ const { evaluateOutreachMessage } = require('./outreachMessageEvaluation');
 const { buildVerifiedAnchorKnowledge } = require('../utils/anchorVerifiedBusinessKnowledge');
 const { latestDecision } = require('./acquisitionCandidateDecision');
 const { portalRelevantForContext } = require('./tenantBusinessKnowledge');
+const { anchorAcquisitionGatesActive } = require('../utils/anchorAcquisitionGates');
 
 const MAX_ATTEMPTS = 3;
 
-function requireGovernedPaigeComposition(mission = {}) {
+function requireGovernedPaigeComposition(mission = {}, program = {}) {
   if (process.env.GOVERNED_ANCHOR_PAIGE === 'false') return false;
   const tenantId = String(mission.tenantId || mission.clientId || '');
-  return tenantId === '10';
+  return anchorAcquisitionGatesActive(tenantId, mission, program);
 }
 
 async function buildComposeContext({ variant, crmRecord, mission, qualification, commercialApproach }) {
@@ -83,7 +84,12 @@ async function materializeGovernedVariant(variant, context, opts = {}) {
 }
 
 async function applyAnchorGovernedPaigeComposition(executionInput, payload, opts = {}) {
-  if (!requireGovernedPaigeComposition(executionInput.mission || {})) {
+  const mission = executionInput.mission || {};
+  const program = executionInput.program
+    || executionInput.specialistInput?.program
+    || mission.program
+    || {};
+  if (!requireGovernedPaigeComposition(mission, program)) {
     return { payload, blocked: false };
   }
   const pool = opts.pool;

@@ -193,7 +193,8 @@ function buildPerProspectVariants(input = {}) {
     } else if (useAnchorLifecycle) {
       const { requireGovernedPaigeComposition } = require('../../../services/anchorGovernedPaigePipeline');
       const crmRecord = resolveCandidateCrmRecord(candidate, identity, crmByProspectId);
-      if (requireGovernedPaigeComposition(mission) && !lookupApprovedCopy(input.approvedCopies, identity)) {
+      const anchorProgram = input.program || input.specialistInput?.program || mission.program || {};
+      if (requireGovernedPaigeComposition(mission, anchorProgram) && !lookupApprovedCopy(input.approvedCopies, identity)) {
         copy = {
           subject: 'PENDING_GOVERNED_COMPOSE',
           body: 'PENDING_GOVERNED_COMPOSE',
@@ -504,12 +505,19 @@ async function runPaigeVariants(executionInput = {}, opts = {}) {
 
   const anchorPipeline = require('../../../services/anchorGovernedPaigePipeline');
   const { requireGovernedPaigeComposition, applyAnchorGovernedPaigeComposition } = anchorPipeline;
-  if (clientId === ANCHOR_CLIENT_ID && requireGovernedPaigeComposition(executionInput.mission || {})) {
+  const anchorMission = executionInput.mission || {};
+  const anchorProgram = executionInput.program
+    || executionInput.specialistInput?.program
+    || anchorMission.program
+    || {};
+  const governedAcquisitionPaige = clientId === ANCHOR_CLIENT_ID
+    && requireGovernedPaigeComposition(anchorMission, anchorProgram);
+  if (governedAcquisitionPaige) {
     executionInput = { ...executionInput, approvedCopies: null };
   }
   const { payload, learningInfluence } = buildPaigeVariantsPayload(executionInput);
   const governed = await applyAnchorGovernedPaigeComposition(
-    { ...executionInput, deps: opts.deps },
+    { ...executionInput, program: anchorProgram, deps: opts.deps },
     payload,
     opts,
   );
@@ -524,7 +532,7 @@ async function runPaigeVariants(executionInput = {}, opts = {}) {
     });
   }
   const governedPayload = governed.payload;
-  if (clientId === ANCHOR_CLIENT_ID && requireGovernedPaigeComposition(executionInput.mission || {}) && executionInput.approvedCopies) {
+  if (governedAcquisitionPaige && executionInput.approvedCopies) {
     for (const variant of governedPayload.variants || []) {
       const evaluation = require('../../../services/outreachMessageEvaluation').evaluateOutreachMessage(variant, {
         tenantKnowledge: require('../../../utils/anchorVerifiedBusinessKnowledge').buildVerifiedAnchorKnowledge(),

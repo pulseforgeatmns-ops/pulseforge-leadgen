@@ -160,13 +160,24 @@ async function qualifyPrioritizationPayload(prioritizationPayload, executionInpu
   const mission = executionInput.mission
     || (executionInput.executionContext && executionInput.executionContext.mission)
     || null;
-  const discovery = executionInput.specialistInput?.discovery;
   const pool = executionInput.pool
     || executionInput.runtimeDependencies?.pool
     || executionInput.store?.pool;
-  if (!pool || String(mission?.tenantId) !== '10') return prioritizationPayload;
+  const program = executionInput.program
+    || executionInput.specialistInput?.program
+    || mission?.program
+    || {};
+  const tenantId = String(mission?.tenantId || mission?.clientId || '');
+  const { anchorAcquisitionGatesActive } = require('../../../utils/anchorAcquisitionGates');
+  if (!pool || !anchorAcquisitionGatesActive(tenantId, mission || {}, program)) {
+    return prioritizationPayload;
+  }
   const { applyFacilityBuyerQualification } = require('../../../services/acquisitionFacilityBuyerQualification');
-  return applyFacilityBuyerQualification(prioritizationPayload, { mission, pool });
+  return applyFacilityBuyerQualification(prioritizationPayload, {
+    mission,
+    pool,
+    programId: program.id || program.programId || null,
+  });
 }
 
 async function runMaxPrioritization(executionInput = {}) {
