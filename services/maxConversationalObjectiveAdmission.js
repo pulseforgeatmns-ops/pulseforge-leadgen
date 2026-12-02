@@ -53,7 +53,7 @@ function defaultChatObjectiveContract() {
   });
 }
 
-async function establishObjectiveFromChat(pool, { tenantId, question, actor }) {
+async function establishObjectiveFromChat(pool, { tenantId, question, actor, contextExtra = {} }) {
   const establish = operatorObjectives.detectObjectiveEstablishment(question);
   if (!establish || establish.kind !== 'establish') return null;
   let clientId = null;
@@ -79,9 +79,8 @@ async function establishObjectiveFromChat(pool, { tenantId, question, actor }) {
       currentPhase: establish.currentPhase || 'Thesis / problem exposure',
       aliases: establish.aliases,
       context: {
-        geography: ['Manchester NH'],
-        segments: ['managed_facilities'],
         ...(establish.context || {}),
+        ...(contextExtra && typeof contextExtra === 'object' ? contextExtra : {}),
       },
       createdBy: `max_chat_operator_${actor.id}`,
     },
@@ -159,7 +158,8 @@ async function maybeAdmitObjectiveFromChat(req, { tenantId, question, objectiveI
 
   if (establishCue) {
     try {
-      const created = await establishObjectiveFromChat(pool, { tenantId, question: text, actor });
+      const contextExtra = req.body?.context && typeof req.body.context === 'object' ? req.body.context : {};
+      const created = await establishObjectiveFromChat(pool, { tenantId, question: text, actor, contextExtra });
       if (created?.handled === true) return created;
       establishedObjective = created;
     } catch (error) {

@@ -61,16 +61,22 @@ test('governed transport only authorizes and executes the bound durable schedule
  const r=await send({toEmail:f.item.email,...f.item.snapshot.message,idempotencyKey:'execution'});
  assert.equal(calls,1);assert.equal(received.prospectId,'p');assert.equal(received.missionId,'m');assert.equal(received.governed.programId,'program');assert.equal(received.governed.mailboxIntegrationId,'mb');assert.equal(r.canonicalMessageId,'message');
 });
+function replyClassificationPool(onSql, queries=[]){
+ const route=async(sql,args=[])=>{queries.push({sql,args});const custom=onSql?await onSql(sql,args):undefined;if(custom!==undefined)return custom;
+  if(sql.includes('classification_failed')||sql.includes('classification_historical_recovery'))return {rows:[]};
+  if(sql.includes('acquisition_outbound_events')&&sql.includes('reply_classified'))return {rows:[]};
+  if(sql.includes('pg_try_advisory_lock'))return {rows:[{locked:true}]};
+  if(sql.includes('SELECT * FROM acquisition_outbound_replies')&&sql.includes('classified_at IS NULL'))return {rows:[{id:`reply-${args[0]}`,email:'owner@business.example',prospect_id:'p',payload:{body:'remove me'},attempts:0,tenant_id:String(args[0])}]};
+  if(sql.includes('SELECT * FROM acquisition_outbound_lifecycle'))return {rows:[{state:'dnc',next_action:'stop'}]};
+  return {rows:[]};};
+ return {query:route,connect:async()=>({release(){},query:route})};
+}
 test('reply classification scopes both tenant queries and never creates an AO handoff for mailbox tenant',async()=>{
  const queries=[];
- const pool={connect:async()=>({release(){},async query(sql,args=[]){queries.push({sql,args});
-  if(sql.includes('pg_try_advisory_lock'))return {rows:[{locked:true}]};
-  if(sql.includes('SELECT * FROM acquisition_outbound_replies'))return {rows:[{id:`reply-${args[0]}`,email:'owner@business.example',prospect_id:'p',payload:{body:'remove me'},attempts:0}]};
-  if(sql.includes('SELECT * FROM acquisition_outbound_lifecycle'))return {rows:[{state:'dnc',next_action:'stop'}]};
-  return {rows:[]};}})};
+ const pool=replyClassificationPool(null,queries);
  const result=await classifyPending(pool,{tenantIds:['10','13'],classify:async()=>({classification:'unsubscribe'})});
  assert.equal(result.classified,2);
- assert.deepEqual(queries.filter(q=>q.sql.includes('SELECT * FROM acquisition_outbound_replies')).map(q=>q.args[0]),['10','13']);
+ assert.deepEqual(queries.filter(q=>q.sql.includes('SELECT * FROM acquisition_outbound_replies')&&q.sql.includes('attempts<3')).map(q=>q.args[0]),['10','13']);
  assert.deepEqual(queries.filter(q=>q.sql.includes('UPDATE prospects SET do_not_contact')).map(q=>q.args[1]),[10,13]);
  assert.ok(!queries.some(q=>q.sql.includes('INSERT INTO ao_leads')));
 });
@@ -82,10 +88,8 @@ test('tenant mailbox suppression lookup cannot read another governed tenant',asy
  assert.ok(governed);assert.equal(governed.args[1],'13');assert.ok(!governed.sql.includes("tenant_id='10'"));
 });
 test('interested mailbox replies go to the tenant operator without Anchor AO writes',async()=>{
- const queries=[];const pool={connect:async()=>({release(){},async query(sql,args=[]){queries.push({sql,args});
- if(sql.includes('pg_try_advisory_lock'))return {rows:[{locked:true}]};
- if(sql.includes('SELECT * FROM acquisition_outbound_replies'))return {rows:[{id:'reply',email:'owner@business.example',prospect_id:'p',payload:{body:'interested'},attempts:0}]};
- if(sql.includes('SELECT * FROM acquisition_outbound_lifecycle'))return {rows:[{state:'interested',next_action:'operator_handoff'}]};return {rows:[]};}})};
+ const queries=[];
+ const pool=replyClassificationPool(async(sql)=>{if(sql.includes('SELECT * FROM acquisition_outbound_lifecycle'))return {rows:[{state:'interested',next_action:'operator_handoff'}]};},queries);
  const r=await classifyPending(pool,{tenantId:'13',classify:async()=>({classification:'interested'})});assert.equal(r.classified,1);
  const action=queries.find(q=>q.sql.includes('INSERT INTO agent_actions'));assert.equal(action.args[3],13);assert.equal(action.args[2].nextAction,'operator_handoff');assert.ok(!queries.some(q=>q.sql.includes('ao_leads')));
 });
