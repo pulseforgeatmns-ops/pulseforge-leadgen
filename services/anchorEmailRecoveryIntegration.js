@@ -10,18 +10,22 @@ const { fail, windowReason } = require('../packages/acquisition-mission/DailyOut
 async function uncertaintyState(db, tenantId, options = {}) {
   if (String(tenantId) !== '10') return null;
   const state = await loadRecoveryState(db, options);
-  if (state.mode === 'legacy') return null;
+  if (state.mode === 'legacy' && state.retired !== true) return null;
   const rows = await listUnresolved(db, String(tenantId));
   let quarantines = [];
-  const scopedActive = ['active','scoped_resume'].includes(state.mode) && String(tenantId) === '10'
-    && options.programId === state.manifest.programId;
-  if (scopedActive) {
+  // A retired latch keeps every historical quarantine and treats any unquarantined attempted/uncertain row as blocking.
+  const retired = state.mode === 'legacy' && state.retired === true;
+  const scopedActive = retired || (['active','scoped_resume'].includes(state.mode) && String(tenantId) === '10'
+    && options.programId === state.manifest.programId);
+  if (retired) {
+    quarantines = (await db.query('SELECT * FROM anchor_email_quarantines WHERE tenant_id=$1', ['10'])).rows;
+  } else if (scopedActive) {
     await requireQuarantine(db, state.manifest.quarantineDecisionHash);
     quarantines = (await db.query('SELECT * FROM anchor_email_quarantines WHERE tenant_id=$1', ['10'])).rows;
   }
   const classified = classifyBlockingRows(rows, quarantines, { ownAttempt: options.ownAttempt });
   return {
-    recovery_mode: state.mode,
+    recovery_mode: retired ? 'retired' : state.mode,
     uncertain: classified.rawCount,
     quarantined_uncertain: classified.quarantinedCount,
     own_attempt_uncertain: classified.ownAttemptCount,
@@ -37,7 +41,7 @@ function blockingUncertainty(counts) {
 async function assertNotQuarantinedWhenInstalled(db, identity, options = {}) {
   if (String(identity?.tenantId) !== '10') return { mode: 'legacy' };
   const state = await loadRecoveryState(db);
-  if (state.mode !== 'legacy') await assertNotQuarantined(db, { ...identity, ...options });
+  if (state.mode !== 'legacy' || state.retired === true) await assertNotQuarantined(db, { ...identity, ...options });
   return state;
 }
 
@@ -160,10 +164,14 @@ async function scopedAttemptBudget(db, programId, day) {
   if (!row || !Number.isSafeInteger(row.today) || !Number.isSafeInteger(row.total)) fail('anchor_scoped_resume_budget_unavailable');
   return row;
 }
+async function assertEntryNotQuarantined(db, entry) {
+  await assertNotQuarantined(db, { tenantId: '10', prospectId: String(entry.prospectId || entry.prospect_id),
+    companyId: String(entry.companyId || entry.company_id), email: String(entry.email).toLowerCase(), lockCompanyRows: true });
+}
 async function assertScopedPreparedIdentity(db, program, entry, options = {}) {
   if (String(program?.tenant_id) !== '10') return { mode: 'legacy' };
   const state = await loadRecoveryState(db, options);
-  if (state.mode === 'legacy') return state;
+  if (state.mode === 'legacy') { if (state.retired === true) await assertEntryNotQuarantined(db, entry); return state; }
   if (state.mode !== 'scoped_resume' || state.manifest.programId !== program.id) fail('anchor_scoped_resume_closed');
   const scoped = require('./anchorScopedResume');
   const admission = state.manifest.admissions.find(a => a.prospectId === String(entry.prospectId || entry.prospect_id)
@@ -180,7 +188,7 @@ async function reserveScopedPreparation(pool, { tenantId, program, operation, en
   if (String(tenantId) !== '10') return { mode: 'legacy' };
   if (String(program?.tenant_id) !== '10') fail('anchor_recovery_tenant_mismatch');
   const state = await loadRecoveryState(pool, options);
-  if (state.mode === 'legacy') return state;
+  if (state.mode === 'legacy') { if (state.retired === true) for (const entry of entries) await assertEntryNotQuarantined(pool, entry); return state; }
   const bound = await require('./anchorScopedResume').assertScopedResumeCapability(pool, { program, capability: 'preparation', operation }, options);
   const identities = [];
   for (const entry of entries) {
@@ -199,7 +207,7 @@ async function reserveScopedPreparation(pool, { tenantId, program, operation, en
 async function checkScopedPreparation(db, program, operation, entries, options = {}) {
   if (String(program?.tenant_id) !== '10') return { mode: 'legacy' };
   const state = await loadRecoveryState(db, options);
-  if (state.mode === 'legacy') return state;
+  if (state.mode === 'legacy') { if (state.retired === true) for (const entry of entries) await assertEntryNotQuarantined(db, entry); return state; }
   const bound = await require('./anchorScopedResume').assertScopedResumeCapability(db, { program, capability: 'preparation', operation }, options);
   for (const entry of entries) await assertScopedPreparedIdentity(db, program, entry, options);
   return bound;

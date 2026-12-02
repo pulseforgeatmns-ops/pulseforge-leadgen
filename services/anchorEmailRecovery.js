@@ -102,7 +102,13 @@ async function readState(db, { env = process.env, now = new Date(), lockControl 
     if (![undefined, '', 'false'].includes(env.ANCHOR_EMAIL_RECOVERY_MAINTENANCE)) {
       return { mode: 'maintenance', reason: 'recovery_kill_switch' };
     }
-    if (row.manifest == null) return { mode: 'maintenance', reason: 'recovery_manifest_missing' };
+    if (row.manifest == null) {
+      // The latch is never cleared. An audited, immutable retirement record (services/anchorEmailRecoveryRetirement.js)
+      // ends the tenant-10 maintenance posture while every quarantine and unresolved-attempt protection stays enforced.
+      // The environment kill switch above still takes precedence, so an operator can always re-close tenant 10.
+      const retirement = await require('./anchorEmailRecoveryRetirement').readRetirement(db, { lockControl });
+      return retirement ? { mode: 'legacy', retired: true, retirement } : { mode: 'maintenance', reason: 'recovery_manifest_missing' };
+    }
     if (row.manifest?.kind === 'scoped_resume') {
       const manifest = require('./anchorScopedResume').validateScopedResumeManifest(row.manifest, { now });
       if (env.ANCHOR_EMAIL_SCOPED_RESUME_ID !== manifest.id

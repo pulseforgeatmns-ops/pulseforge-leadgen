@@ -247,7 +247,7 @@ class GovernedOutboundStore {
       await db.query('BEGIN');
       if (this.tenantId === '10') await db.query("SELECT pg_advisory_xact_lock(hashtextextended('anchor-email-recovery:10',0))");
       const state = await require('./anchorEmailRecovery').loadRecoveryState(db);
-      const notQuarantined = state.mode === 'legacy' ? '' : ` AND NOT EXISTS
+      const notQuarantined = state.mode === 'legacy' && state.retired !== true ? '' : ` AND NOT EXISTS
         (SELECT 1 FROM anchor_email_quarantines q WHERE q.tenant_id=i.tenant_id AND q.item_id=i.id)`;
       const expired = await db.query(`UPDATE acquisition_outbound_items i SET status='expired',reason='day_expired'
         FROM acquisition_outbound_envelopes e WHERE i.envelope_id=e.id AND e.local_day<$1::date AND i.tenant_id=$2 AND i.status='pending'${notQuarantined} RETURNING i.*`, [day, this.tenantId]);
