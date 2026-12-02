@@ -25,7 +25,7 @@ test('desktop Northgate profile stays in one workspace and score changes only af
   assert.equal(new URL(page.url()).pathname, '/');
   assert.equal(await page.$$eval('.panel', nodes => nodes.every(node => node.dataset.panelId.endsWith('harbor-acquisition-1'))), true);
   const details = await page.$eval('.panel[data-panel-id^="domain:"]', node => node.textContent);
-  for (const phrase of ['Unified business profile', "What's happening", 'Fictional Bay', 'Independent bakery', 'Opportunity scorecard', '83.1', 'Opportunity attractiveness', '92.4', 'Contact readiness', '15', 'Contact not established', 'EmailMissing', 'What should happen next']) assert.match(details, new RegExp(phrase, 'i'));
+  for (const phrase of ['Unified business profile', 'What matters right now', 'About the business', 'Fictional Bay', 'Independent bakery', 'Opportunity scorecard', '83.1', 'Opportunity potential', '92.4', 'Readiness to contact', '15', 'Contact not established', 'EmailMissing', 'Recommended next step']) assert.match(details, new RegExp(phrase, 'i'));
   assert.equal(await page.$$eval('.panel[data-panel-id^="domain:"] .score-factor', nodes => nodes.length), 5);
   await page.click('.panel[data-panel-id^="domain:"] .score-evidence summary');
   assert.match(await page.$eval('.panel[data-panel-id^="domain:"] .score-evidence', node => node.textContent), /Inside the local service area.*Workspace fixture/is);
@@ -42,7 +42,7 @@ test('desktop Northgate profile stays in one workspace and score changes only af
   await page.waitForFunction(() => window.livingWorkspace.getState().objectiveWorkflows['harbor-objective-1'].proposal?.verification.status === 'verified');
   await page.evaluate(() => [...document.querySelectorAll('.panel[data-panel-id^="domain:"] .record-row')].find(button => /Northgate Bakery/.test(button.textContent)).click());
   await page.waitForFunction(() => window.livingWorkspace.getState().selected === 'harbor-acquisition-1');
-  assert.match(await page.$eval('.panel[data-panel-id^="domain:"]', node => node.textContent), /95.5.*\+12.4 since baseline evidence.*Mara Venn.*EmailMissing.*PhoneMissing/is);
+  assert.match(await page.$eval('.panel[data-panel-id^="domain:"]', node => node.textContent), /96.9.*Opportunity potential.*85.*Readiness to contact.*Not ready for outreach.*\+12.4 since baseline evidence.*95.5.*Mara Venn.*EmailMissing.*PhoneMissing/is);
   await page.click('#question'); await page.type('#question', 'Why did this score change?'); await page.click('#ask button');
   await page.waitForFunction(() => [...document.querySelectorAll('.message.max p')].some(node => /increased 12.4 points/.test(node.textContent)));
   assert.match(await page.$eval('.message.max:last-of-type', node => node.textContent), /83.1 to 95.5.*Decision owner identified/i);

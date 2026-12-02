@@ -78,6 +78,25 @@ Northgate's baseline overall score is 83.1, with 92.4 opportunity attractiveness
 
 Max supports bounded business questions: **Why is this prospect promising?**, **What's holding us back?**, **What do we know about the decision-maker?**, **What should we do next?**, and **Why did this score change?** Answers are composed from the selected record, score calculation and related objective workflow. Missing information is stated as missing.
 
+## V1.0.1 — Intuitive operator experience
+
+Northgate now opens with **Max’s assessment** in ordinary business language: why the opportunity is interesting, what the fixtures confirm, what remains uncertain, and the recommended next step. The assessment is calculated from the same selected business, scorecard, and related objective workflow—there is no separate summary store and no invented contact information.
+
+The primary scorecard compares **Opportunity potential** with **Readiness to contact**, then shows Buying urgency, Likelihood of outsourcing, and Evidence strength as labelled bars. It explicitly says that potential is not qualification and that Northgate is not ready for outreach while direct details are missing. Configurable weights, criterion points, explanations, and evidence remain intact under **Why this assessment?**.
+
+One prominent, state-aware action routes through the existing objective selection, Max planning, and registered command dispatcher. Before research it says **Ask Max to investigate** and prepares only a reviewable bounded proposal. With a proposal or result already present it says **Review Max’s proposal** or **Review what Max found**; it never contacts the business or bypasses approval. Search selection closes autocomplete, dismisses the tablet keyboard, and focuses the selected spatial record without changing panel geometry.
+
+V1.0.1 tablet acceptance (900×700 or 1024×768 landscape):
+
+1. Choose **Entities**, focus Search, type **bakery**, and tap **Northgate Bakery**. Confirm suggestions close, the keyboard dismisses, and Northgate remains the shared selection.
+2. In Details, read **Max’s assessment** and identify the confirmed expansion signals, missing decision-maker and contact details, and recommended next step without opening technical controls.
+3. Compare 92.4 **Opportunity potential** with 15 **Readiness to contact**. Confirm the view says potential is not qualification and **Not ready for outreach**.
+4. Expand **Why this assessment?** and verify the weighted 83.1 assessment, factor weights, criteria, explanations, and fictional supporting evidence.
+5. Enable Layout Lock, give Details and Investigation different scroll positions, then tap **Ask Max to investigate**.
+6. Confirm the related objective is selected, a proposal is prepared but not approved or executed, and locked panel geometry is unchanged.
+7. Return to Northgate. Confirm the action is now **Review Max’s proposal**, missing contact information remains missing, and the recommendation stays easy to find.
+8. Approve through the objective workflow only if testing orchestration. After completion, return to Northgate and confirm **Review what Max found**, the evidence-backed score change, and **Not ready for outreach** while direct contact details remain absent.
+
 V1.0 tablet acceptance (900×700 or 1024×768 landscape):
 
 1. Choose **Entities**, type **bakery**, and tap **Northgate Bakery** in autocomplete.

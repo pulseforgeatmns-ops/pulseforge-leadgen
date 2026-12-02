@@ -164,13 +164,22 @@ export function metricRow(metrics) {
 export function opportunityScorecard(scorecard) {
   const card = el('section', '', 'scorecard', { 'aria-label': `Opportunity score ${scorecard.overall} out of 100` });
   const summary = el('div', '', 'score-summary');
-  const overall = el('div', '', 'score-overall'); overall.append(el('strong', String(scorecard.overall)), el('span', 'Overall opportunity score'));
-  const distinction = el('div', '', 'score-distinction');
-  distinction.append(el('div', '', 'score-mini'), el('div', '', 'score-mini'));
-  distinction.children[0].append(el('strong', String(scorecard.attractiveness)), el('span', 'Opportunity attractiveness'));
-  distinction.children[1].append(el('strong', String(scorecard.contactReadiness)), el('span', 'Contact readiness'));
-  summary.append(overall, distinction); card.append(summary);
+  const overall = el('div', '', 'score-overall'); overall.append(el('strong', String(scorecard.attractiveness)), el('span', 'Opportunity potential'), el('small', 'Potential, not qualification'));
+  const readiness = el('div', '', 'score-readiness'); readiness.append(el('strong', String(scorecard.contactReadiness)), el('span', 'Readiness to contact'), el('small', scorecard.contactReadiness < 100 ? 'Not ready for outreach' : 'Operator review still required'));
+  summary.append(overall, readiness); card.append(summary);
   if (scorecard.delta) card.append(chip(`${scorecard.delta > 0 ? '+' : ''}${scorecard.delta} since baseline evidence`, scorecard.delta > 0 ? 'confidence-high' : 'muted'));
+  const primaryIds = ['buyingUrgency', 'outsourcingLikelihood', 'evidenceStrength'];
+  const indicators = el('div', '', 'score-indicators');
+  for (const factor of scorecard.factors.filter(item => primaryIds.includes(item.id))) {
+    const item = el('div', '', 'score-indicator');
+    const label = factor.id === 'outsourcingLikelihood' ? 'Likelihood of outsourcing' : factor.label;
+    const top = el('div', '', 'score-factor-head'); top.append(el('strong', label), el('span', `${factor.score}/100`));
+    const bar = el('div', '', 'score-bar', { role: 'progressbar', 'aria-valuemin': '0', 'aria-valuemax': '100', 'aria-valuenow': String(factor.score), 'aria-label': `${label}: ${factor.score} out of 100` });
+    const fill = el('i'); fill.style.width = `${factor.score}%`; bar.append(fill);
+    item.append(top, bar, el('p', factor.explanation, 'score-factor-note')); indicators.append(item);
+  }
+  card.append(indicators);
+  const disclosure = el('details', '', 'score-breakdown'); disclosure.append(el('summary', 'Why this assessment?'), el('p', `Weighted overall assessment: ${scorecard.overall}/100. Opportunity potential and readiness to contact are intentionally separate.`, 'provenance-note'));
   const factors = el('div', '', 'score-factors');
   for (const factor of scorecard.factors) {
     const row = el('article', '', 'score-factor');
@@ -186,7 +195,26 @@ export function opportunityScorecard(scorecard) {
     }
     row.append(head, bar, el('p', factor.explanation, 'score-factor-note'), details); factors.append(row);
   }
-  card.append(factors); return card;
+  disclosure.append(factors); card.append(disclosure); return card;
+}
+
+export function businessSummary(assessment) {
+  const wrap = el('section', '', 'business-assessment', { 'aria-label': 'Max business assessment' });
+  wrap.append(el('p', 'Max’s assessment', 'eyebrow'), el('h3', 'What matters right now'));
+  const interesting = el('div', '', 'assessment-lead'); interesting.append(el('strong', 'Why this is interesting'), el('p', assessment.interesting)); wrap.append(interesting);
+  const grid = el('div', '', 'assessment-grid');
+  for (const [title, items, tone] of [['Confirmed', assessment.confirmed, 'confirmed'], ['Still uncertain', assessment.uncertain, 'uncertain']]) {
+    const group = el('div', '', `assessment-group ${tone}`); group.append(el('h4', title));
+    const list = el('ul'); for (const item of items) list.append(el('li', item)); group.append(list); grid.append(group);
+  }
+  const next = el('div', '', 'assessment-next'); next.append(el('strong', 'Recommended next step'), el('p', assessment.next));
+  wrap.append(grid, next); return wrap;
+}
+
+export function primaryBusinessAction(label, description, onClick) {
+  const wrap = el('div', '', 'primary-business-action');
+  const text = el('div'); text.append(el('span', 'Next action', 'eyebrow'), el('p', description));
+  wrap.append(text, action(label, label, onClick, 'primary')); return wrap;
 }
 export function contactList(contacts) {
   return contacts.map(contact => { const card = el('article', '', `contact-card contact-${contact.status}`); card.append(

@@ -56,3 +56,24 @@ export function scoreExplanation(scorecard) {
   return [...scorecard.factors].sort((a, b) => b.contribution - a.contribution).map(factor =>
     `${factor.label}: ${factor.score}/100, contributing ${factor.contribution} weighted points (${Math.round(factor.weight * 100)}% weight). ${factor.explanation}`);
 }
+
+// Business-language assessment derived only from the same fixture inputs and
+// governed workflow state used by the scorecard. This keeps the primary view
+// concise without creating a second source of truth.
+export function businessAssessment(record, workflow = null) {
+  const score = calculateScorecard(record, workflow);
+  if (!score || !record.businessProfile) return null;
+  const verified = Boolean(workflow?.proposal?.verification?.qualificationRequirementSatisfied);
+  return {
+    interesting: `${record.name} shows strong local fit and timely growth signals. Its ${score.attractiveness}/100 opportunity potential reflects the second-storefront, extended-hours, and ordering-friction evidence; it is not a qualification or conversion prediction.`,
+    confirmed: verified
+      ? ['The fixture evidence supports a named marketing decision owner.', 'Expansion and extended-hours signals are supported by recent fictional sources.', 'No outreach has been recorded or authorized.']
+      : ['Expansion and extended-hours signals are supported by recent fictional sources.', 'A generic contact route exists.', 'No outreach has been recorded or authorized.'],
+    uncertain: verified
+      ? ['Direct email and phone are still missing.', 'The second storefront has not been independently confirmed.', 'An operator qualification decision is still required.']
+      : ['The marketing decision-maker is not established.', 'Direct email and phone are missing.', 'The second storefront has not been independently confirmed.'],
+    next: verified
+      ? 'Review what Max found, then decide whether the opportunity meets the qualification standard. It is not ready for outreach.'
+      : 'Ask Max to investigate the missing decision path. This prepares a bounded research proposal for review; it does not contact the business.',
+  };
+}

@@ -97,6 +97,16 @@ const toolApi = () => ({
     if (other) return selectObject(other);
     return openInvestigation(record);
   },
+  runBusinessAction(record, objective) {
+    if (!objective) return false;
+    const workflow = workspace.getState().objectiveWorkflows[objective.id];
+    selectObjective(objective);
+    if (!workflow?.proposal) {
+      if (!workspace.getState().maxOpen) toggleMax();
+      return askMax('Prepare the next action');
+    }
+    return true;
+  },
 });
 
 function gesture(handle, node, panelId, resize) {
@@ -434,7 +444,11 @@ function chooseEntitySuggestion(record) {
   // Selection and domain focus are navigation only. Store reconciliation updates
   // following panels in place and leaves pinned panels and layout geometry alone.
   batch([{ type: 'focus_domain', domainId: record.domain }, { type: 'select_entity', recordId: record.id }]);
-  closeEntitySuggestions(); entitySearch.focus({ preventScroll: true });
+  closeEntitySuggestions();
+  // Dismiss touch keyboards after a committed selection. Keyboard users land
+  // on the selected record in the field instead of remaining in a closed list.
+  entitySearch.blur();
+  requestAnimationFrame(() => document.querySelector(`[data-object-id="${record.id}"]`)?.focus({ preventScroll: true }));
 }
 function renderEntitySuggestions() {
   const query = entitySearch.value.trim(), matches = entityMatches();
@@ -459,7 +473,7 @@ entitySearch.addEventListener('keydown', event => {
   if (event.key === 'ArrowDown' && options.length) { event.preventDefault(); if (entitySuggestions.hidden) renderEntitySuggestions(); setEntitySuggestion(entitySuggestionIndex + 1); }
   else if (event.key === 'ArrowUp' && options.length) { event.preventDefault(); setEntitySuggestion(entitySuggestionIndex < 0 ? options.length - 1 : entitySuggestionIndex - 1); }
   else if (event.key === 'Enter' && entitySuggestionIndex >= 0) { event.preventDefault(); options[entitySuggestionIndex].click(); }
-  else if (event.key === 'Escape' && !entitySuggestions.hidden) { event.preventDefault(); closeEntitySuggestions(); }
+  else if (event.key === 'Escape') { event.preventDefault(); closeEntitySuggestions(); entitySearch.blur(); }
 });
 entitySearchWrap.addEventListener('focusout', event => { if (!entitySearchWrap.contains(event.relatedTarget)) closeEntitySuggestions(); });
 entityDomain.addEventListener('change', () => { send('set_entity_filter', { query: entitySearch.value, domain: entityDomain.value }); renderEntitySuggestions(); });
