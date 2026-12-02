@@ -18,7 +18,7 @@ const ENV_KEYS = [...Object.keys(ENV), 'ANCHOR_EMAIL_SCOPED_RESUME_ID', 'ANCHOR_
 const MIGRATIONS = ['2026-10-17-scout-query-checkpoints.sql', '2026-10-19-scout-query-pages.sql',
   '2026-10-19-scout-candidate-tickets.sql', '2026-10-19-scout-query-coverage-epochs.sql', '2026-10-20-scout-coverage-grants.sql',
   '2026-10-14-api-usage-control.sql', '2026-10-20-scout-bounded-acquisition.sql', '2026-10-26-scout-bounded-research-authority.sql',
-  '2026-10-27-scout-tenant-search-memory.sql', '2026-10-28-scout-research-only-grants.sql', '2026-10-30-scout-research-cycle-releases.sql'];
+  '2026-10-27-scout-tenant-search-memory.sql', '2026-10-28-scout-research-only-grants.sql', '2026-10-28-scout-research-only-grants_queue-id-text.sql', '2026-10-30-scout-research-cycle-releases.sql'];
 const SESSION_ID = 'synthetic-research-admin-session';
 const ADMIN_ID = '71';
 const MISSION_ID = 'synthetic-anchor-research-mission';
@@ -56,7 +56,7 @@ async function startResearchOnlyHarness() {
       ALTER TABLE users ADD COLUMN email_verified boolean DEFAULT true,ADD COLUMN password_change_required boolean DEFAULT false;
       ALTER TABLE clients ADD COLUMN operator_switchable boolean DEFAULT true;
       CREATE TABLE "session"(sid text PRIMARY KEY,sess json NOT NULL,expire timestamp NOT NULL);
-      CREATE TABLE scout_unenriched(id serial PRIMARY KEY,client_id int,company text,website_url text,domain text,vertical text,location text,source text,enrichment_attempts int,last_attempt_at timestamptz,notes text);
+      CREATE TABLE scout_unenriched(id uuid PRIMARY KEY DEFAULT gen_random_uuid(),client_id int,company text,website_url text,domain text,vertical text,location text,source text,enrichment_attempts int,last_attempt_at timestamptz,notes text);
       CREATE TABLE agent_actions(id serial PRIMARY KEY,created_by text,action_type text,title text,description text,payload jsonb,status text,client_id int,created_at timestamptz DEFAULT now());`);
     for (const name of MIGRATIONS) await pool.query(fs.readFileSync(path.join(__dirname, '../../migrations', name), 'utf8'));
     await require('../../utils/placesCostAttribution').ensurePlacesAttributionSchema(pool);

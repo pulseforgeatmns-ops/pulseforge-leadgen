@@ -81,3 +81,12 @@ test('CLI reconciliation needs an exact plan hash', () => {
   for (const args of [['--reconcile-apply', id], ['--reconcile-apply', id, '--approval-ref', 'r-1', '--confirm', 'x'], ['--reconcile-plan', 'mission_x']])
     assert.throws(() => invocation(args), { code: 'research_only_explicit_invocation_required' });
 });
+
+test('database failures are reported with a safe class, not the generic stop', () => {
+  const { errorLine } = require('../scripts/scout-research-only/run.cjs');
+  assert.equal(errorLine({ code: 'research_reconcile_plan_changed' }), 'research_reconcile_plan_changed');
+  assert.equal(errorLine(Object.assign(new Error('invalid input syntax for type bigint: "secret-value"'), { code: '22P02', table: 'scout_research_candidates', column: 'reconciled_queue_id' })),
+    'research_only_stopped pg=22P02 table=scout_research_candidates column=reconciled_queue_id');
+  assert.equal(errorLine(new TypeError('x y z')), 'research_only_stopped error=TypeError');
+  assert.doesNotMatch(errorLine(Object.assign(new Error('secret-value'), { code: '23505', constraint: 'a b' })), /secret|a b/);
+});

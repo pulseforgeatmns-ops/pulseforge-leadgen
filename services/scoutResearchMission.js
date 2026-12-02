@@ -239,6 +239,14 @@ async function applyReconciliation(pool, { researchMissionId, approvalRef, confi
     const { GovernedOutboundStore } = require('./governedOutboundStore');
     const { classifyInventoryOwnership, OWNERSHIP_KINDS } = require('./outboundInventory');
     const store = new GovernedOutboundStore({ query: (sql, values) => db.query(sql, values) }, '10');
+    // The provenance column must be able to hold the queue row's real identity (production scout_unenriched.id is uuid).
+    // Refuse before any write rather than cast or drop the identifier.
+    const types = (await db.query(`SELECT table_name,data_type FROM information_schema.columns WHERE table_schema=current_schema()
+      AND ((table_name='scout_research_candidates' AND column_name='reconciled_queue_id') OR (table_name='scout_unenriched' AND column_name='id'))`)).rows;
+    const provenance = types.find(r => r.table_name === 'scout_research_candidates')?.data_type;
+    const queueId = types.find(r => r.table_name === 'scout_unenriched')?.data_type;
+    const intLike = new Set(['integer', 'bigint', 'smallint']);
+    if (!provenance || !queueId || !(provenance === 'text' || (intLike.has(provenance) && intLike.has(queueId)))) fail('research_reconcile_queue_id_type_mismatch');
     const outcome = { queued: 0, alreadyQueued: 0, ownershipHeld: 0 };
     for (const candidate of (await db.query(`SELECT * FROM scout_research_candidates WHERE tenant_id='10' AND research_mission_id=$1
       AND reconciled_at IS NULL AND id::text=ANY($2::text[]) ORDER BY id FOR UPDATE`, [researchMissionId, plan.candidateIds])).rows) {
@@ -258,7 +266,7 @@ async function applyReconciliation(pool, { researchMissionId, approvalRef, confi
         `${candidate.notes || ''} | reconciled from research mission ${researchMissionId}`.trim()]);
       if (queued.rows.length) outcome.queued += 1; else outcome.alreadyQueued += 1;
       await db.query(`UPDATE scout_research_candidates SET reconciled_at=clock_timestamp(),reconciled_mission_id=$2,reconciled_queue_id=$3,
-        reconcile_approval_ref=$4 WHERE id=$1 AND reconciled_at IS NULL`, [candidate.id, plan.targetMissionId, queued.rows[0]?.id ?? null, approvalRef]);
+        reconcile_approval_ref=$4 WHERE id=$1 AND reconciled_at IS NULL`, [candidate.id, plan.targetMissionId, queued.rows[0]?.id == null ? null : String(queued.rows[0].id), approvalRef]);
     }
     return { ...plan, ...outcome, applied: true, prospectsCreated: 0, preparationInvoked: false, sent: 0 };
   });

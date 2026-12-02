@@ -3,6 +3,7 @@
 // Real recovery/quarantine schema, a still-pending prepared envelope item, real
 // native Scout discovery (PlacesProvider -> utils/placesApi), synthetic HTTP.
 const deny = require('./helpers/denyExternalProviders.cjs');
+const fs = require('node:fs'), path = require('node:path');
 const test = require('node:test'), assert = require('node:assert/strict');
 const { startResearchOnlyHarness, placesFetch, ENV, ADMIN_ID, OWNED_DOMAIN } = require('./helpers/scoutResearchOnlyFixture');
 const { releaseNextResearchCycle } = require('./helpers/releaseResearchCycle');
@@ -483,12 +484,28 @@ async function run(t, part) {
         VALUES('late-owned-p',10,'late-owned',$1,false,false,false,7,now())`, [`a@${candidates[0].domain}`]);
       await pool.query(`INSERT INTO scout_unenriched(client_id,company,website_url,domain,vertical,source,enrichment_attempts)
         VALUES(10,'Already Queued',$1,$2,'managed_facilities','max_buffer_replenishment',0)`, [`https://${candidates[1].domain}`, candidates[1].domain]);
+      // Unmigrated production shape (bigint provenance vs uuid queue id) is refused before any write, never cast.
+      await pool.query('ALTER TABLE scout_research_candidates ALTER COLUMN reconciled_queue_id TYPE bigint USING NULL');
+      try {
+        const pre = await crm();
+        await assert.rejects(missions.applyReconciliation(pool, { ...reconcile, approvalRef: 'synthetic-reconcile', confirm: plan.planHash }),
+          { code: 'research_reconcile_queue_id_type_mismatch' });
+        assert.deepEqual(await crm(), pre);
+      } finally {
+        await pool.query(fs.readFileSync(path.join(__dirname, '../migrations/2026-10-28-scout-research-only-grants_queue-id-text.sql'), 'utf8'));
+      }
+      assert.equal(await count("SELECT count(*)::int n FROM information_schema.columns WHERE table_name='scout_research_candidates' AND column_name='reconciled_queue_id' AND data_type='text'"), 1);
       const before = await crm();
       await assert.rejects(missions.applyReconciliation(pool, { ...reconcile, approvalRef: 'synthetic-reconcile', confirm: '0'.repeat(64) }),
         { code: 'research_reconcile_plan_changed' });
       const applied = await missions.applyReconciliation(pool, { ...reconcile, approvalRef: 'synthetic-reconcile', confirm: plan.planHash });
       assert.equal(applied.ownershipHeld, 1); assert.equal(applied.alreadyQueued, 1);
       assert.equal(applied.queued, candidates.length - 2); assert.equal(applied.prospectsCreated, 0); assert.equal(applied.sent, 0);
+      // Provenance records the real (uuid) queue identity of every queued row, and nothing else changes on the candidate.
+      const link = (await pool.query(`SELECT c.reconciled_queue_id q,u.id::text u,c.domain d,u.domain ud FROM scout_research_candidates c
+        JOIN scout_unenriched u ON u.id::text=c.reconciled_queue_id WHERE c.reconciled_at IS NOT NULL`)).rows;
+      assert.equal(link.length, applied.queued); assert.ok(link.every(r => /^[0-9a-f-]{36}$/.test(r.q) && r.q === r.u && r.d.toLowerCase() === r.ud.toLowerCase()));
+      assert.equal(await count("SELECT count(*)::int n FROM scout_research_candidates WHERE reconciled_at IS NOT NULL AND reconciled_queue_id IS NULL"), 1, 'already-queued row keeps null queue id');
       const after = await crm();
       assert.equal(after.queue, before.queue + applied.queued); assert.equal(after.prospects, before.prospects); assert.equal(after.companies, before.companies);
       // One-time and idempotent: a second pass queues nothing and duplicates nothing.
