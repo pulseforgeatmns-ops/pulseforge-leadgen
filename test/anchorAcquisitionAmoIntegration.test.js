@@ -161,6 +161,7 @@ describe('Anchor acquisition AMO integration', { skip: pgSkip, timeout: 120000 }
         email_verified: true,
         email_status: 'valid',
         email_verification_provider: 'bouncer',
+        email_verification_method: 'bouncer',
         email_verified_at: new Date().toISOString(),
       },
     };

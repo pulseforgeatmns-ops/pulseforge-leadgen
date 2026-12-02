@@ -82,6 +82,11 @@ function deterministicChecks(message, context = {}) {
   if (context.facilityContext?.vertical === 'property_management' && /office interiors/i.test(blob)) {
     failures.push('vertical_language_mismatch');
   }
+  const evidenceStatements = context.evidenceStatements || [];
+  for (const statement of evidenceStatements) {
+    const text = clean(statement);
+    if (text.length >= 28 && body.includes(text)) failures.push('verbatim_evidence_fragment_in_body');
+  }
   return failures;
 }
 

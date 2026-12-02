@@ -174,18 +174,19 @@ class GovernedOutboundStore {
   // expired/unsent ones, so a new day cannot reset the lifetime preparation cap.
   async assertPreparationBudget(db, program, day, added) {
     const budget = (await db.query(`SELECT count(*)::int AS total,
-      count(*) FILTER (WHERE e.local_day=$3::date)::int AS today
+      count(*) FILTER (WHERE e.local_day=$3::date AND e.status NOT IN ('cancelled','expired'))::int AS today
       FROM acquisition_outbound_items i JOIN acquisition_outbound_envelopes e ON e.id=i.envelope_id
-      WHERE e.tenant_id=$1 AND e.program_id=$2 AND e.status NOT IN ('cancelled','expired')`,
+      WHERE e.tenant_id=$1 AND e.program_id=$2`,
     [this.tenantId, program.id, day])).rows[0];
     if (!budget || !Number.isSafeInteger(budget.today) || !Number.isSafeInteger(budget.total)
       || budget.today + added > program.policy.dailyCap || budget.total + added > program.policy.totalCap) fail('preparation_budget_exhausted');
   }
   async preparationCounts(program, day) {
     return this.one(`SELECT count(*)::int AS total,
-      count(*) FILTER (WHERE e.local_day=$3::date)::int AS today
+      count(*) FILTER (WHERE e.local_day=$3::date AND e.status NOT IN ('cancelled','expired'))::int AS today,
+      count(*) FILTER (WHERE e.status IN ('expired') AND i.attempted_at IS NOT NULL)::int AS expired_consumed
       FROM acquisition_outbound_items i JOIN acquisition_outbound_envelopes e ON e.id=i.envelope_id
-      WHERE e.tenant_id=$1 AND e.program_id=$2 AND e.status NOT IN ('cancelled','expired')`,
+      WHERE e.tenant_id=$1 AND e.program_id=$2`,
     [this.tenantId, program.id, day]);
   }
   async appendToEnvelope(envelope, extraManifest = [], revision = null, options = {}) {

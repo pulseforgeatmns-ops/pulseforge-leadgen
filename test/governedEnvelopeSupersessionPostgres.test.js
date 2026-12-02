@@ -23,18 +23,21 @@ describe('governed envelope supersession (Postgres)', { skip: pgSkip, timeout: 9
     return;
   }
   const tenantId = '10';
-  const actor = { id: 'jake', role: 'admin' };
+  const actor = { id: 1, role: 'admin', authorizedTenantId: '10' };
   let supersessionProgram;
 
   async function bootstrap() {
     await pool.query(`CREATE EXTENSION IF NOT EXISTS pgcrypto;
       CREATE TABLE acquisition_missions(id TEXT PRIMARY KEY,tenant_id TEXT,stage TEXT,status TEXT,objective TEXT,target_segment TEXT,payload JSONB);
       CREATE TABLE acquisition_mission_contributions(id TEXT PRIMARY KEY, tenant_id TEXT, mission_id TEXT, payload JSONB);
+      CREATE TABLE users(id INT PRIMARY KEY,client_id INT,active BOOLEAN,role TEXT,name TEXT);
+      INSERT INTO users VALUES(1,10,true,'admin','Jake');
       INSERT INTO acquisition_missions(id,tenant_id,stage) VALUES('source','10','execute'),('daily','10','ready') ON CONFLICT DO NOTHING;`);
     const migration = fs.readFileSync(path.join(__dirname, '../migrations/2026-09-18-anchor-daily-outbound.sql'), 'utf8');
     await pool.query(migration);
     await pool.query(fs.readFileSync(path.join(__dirname, '../migrations/2026-09-28-governed-outbound-tenants.sql'), 'utf8'));
     await pool.query(fs.readFileSync(path.join(__dirname, '../migrations/2026-12-02-anchor-acquisition-candidate-decisions.sql'), 'utf8'));
+    await pool.query(fs.readFileSync(path.join(__dirname, '../migrations/2026-12-02-anchor-envelope-program-day-index.sql'), 'utf8'));
     const policy = { tenantId, dailyCap: 2, totalCap: 10, preparationOnly: true };
     const policyHash = hash(policy);
     const scopeHash = hash({ tenantId, structuredMission: { immutable: true } });

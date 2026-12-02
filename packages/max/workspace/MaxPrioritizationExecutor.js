@@ -166,7 +166,7 @@ async function qualifyPrioritizationPayload(prioritizationPayload, executionInpu
     || executionInput.store?.pool;
   if (!pool || String(mission?.tenantId) !== '10') return prioritizationPayload;
   const { applyFacilityBuyerQualification } = require('../../../services/acquisitionFacilityBuyerQualification');
-  return applyFacilityBuyerQualification(prioritizationPayload, { mission, discovery, pool });
+  return applyFacilityBuyerQualification(prioritizationPayload, { mission, pool });
 }
 
 async function runMaxPrioritization(executionInput = {}) {

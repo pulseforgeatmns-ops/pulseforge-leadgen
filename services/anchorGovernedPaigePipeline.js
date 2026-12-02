@@ -97,7 +97,11 @@ async function applyAnchorGovernedPaigeComposition(executionInput, payload, opts
     const qualification = pool
       ? await latestDecision(pool, { tenantId: '10', candidateId: variant.candidateId })
       : null;
-  if (qualification?.disposition && qualification.disposition !== 'pursue') {
+    if (!qualification) {
+      blockers.push({ candidateId: variant.candidateId, code: 'qualification_record_missing' });
+      continue;
+    }
+    if (qualification.disposition && qualification.disposition !== 'pursue') {
       blockers.push({
         candidateId: variant.candidateId,
         code: `qualification_${qualification.disposition}`,

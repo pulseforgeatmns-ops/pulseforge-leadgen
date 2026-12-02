@@ -58,6 +58,7 @@ describe('Anchor acquisition rollout gates', () => {
   it('rejects stale Bouncer verification and mx-only fallback', () => {
     const stale = evaluateEmailVerificationFreshness({
       email_verification_provider: 'bouncer',
+      email_verification_method: 'bouncer',
       email_status: 'valid',
       email_verified_at: '2025-10-19T12:00:00.000Z',
     }, { now: Date.parse('2026-12-02T12:00:00.000Z') });
@@ -70,6 +71,31 @@ describe('Anchor acquisition rollout gates', () => {
     });
     assert.equal(mx.eligible, false);
     assert.equal(mx.code, 'mx_only_not_bouncer');
+
+    const statusOnly = evaluateEmailVerificationFreshness({
+      email_status: 'valid',
+      email_verified_at: new Date().toISOString(),
+    });
+    assert.equal(statusOnly.eligible, false);
+    assert.equal(statusOnly.code, 'bouncer_provenance_missing');
+  });
+
+  it('skips facility-buyer targeting gate for non-anchor tenants', () => {
+    const gate = evaluateTargetingRationale({
+      tenantId: '13',
+      disposition: 'pursue',
+      record: { targetingAlignment: { facilityBuyer: true } },
+    });
+    assert.equal(gate.allowed, true);
+  });
+
+  it('flags verbatim evidence pasted into outreach copy', () => {
+    const statement = 'Signs annual janitorial outsourcing RFP every spring';
+    const failures = deterministicChecks(
+      { subject: 'Cleaning help', body: `Hi Jamie,\n\n${statement}\n\nOpen to a chat?` },
+      { greetingName: 'Jamie', evidenceStatements: [statement] },
+    );
+    assert.ok(failures.includes('verbatim_evidence_fragment_in_body'));
   });
 
   it('flags property-manager language for office-interiors contexts', () => {
@@ -103,16 +129,16 @@ describe('Anchor acquisition rollout gates', () => {
     assert.equal(standalone.relevant, false);
   });
 
-  it('rejects lengthy rationale without source alignment', () => {
+  it('rejects rationale without source alignment', () => {
     const evidence = [
       { statement: 'Outsources nightly cleaning', source: 'scout', kind: 'outsourcing_signal' },
       { statement: 'Facilities director on staff page', source: 'scout', kind: 'facility_operator' },
     ];
-    assert.equal(rationaleSupported({ targetingRationale: 'x'.repeat(80) }, evidence), false);
+    assert.equal(rationaleSupported({ targetingRationale: 'Generic unrelated vendor pitch text.' }, evidence), false);
     const gate = evaluateTargetingRationale({
       disposition: 'pursue',
       record: {
-        targetingRationale: 'x'.repeat(80),
+        targetingRationale: 'Generic unrelated vendor pitch text.',
         targetingAlignment: { facilityBuyer: true },
         evidence,
         facilityContext: { vertical: 'medical_clinic' },

@@ -18,7 +18,10 @@ function evaluateOutreachMessage(message, context = {}) {
   }
   const portal = portalRelevantForContext(
     { available: true, ...(context.tenantKnowledge || {}) },
-    context,
+  {
+    ...context,
+    facilityType: context.facilityType || context.facilityContext?.vertical,
+  },
   );
   if (!portal.relevant && /client portal|customer portal/i.test(body)) {
     failures.push('irrelevant_portal_mention');

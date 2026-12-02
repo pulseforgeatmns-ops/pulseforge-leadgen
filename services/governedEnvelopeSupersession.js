@@ -1,6 +1,7 @@
 'use strict';
 
 const { hash, fail } = require('../packages/acquisition-mission/DailyOutboundPolicy');
+const { assertGovernedEnvelopeOperator } = require('./governedEnvelopeOperatorAuth');
 
 async function supersedeFrozenEnvelope(store, {
   envelopeId,
@@ -16,6 +17,7 @@ async function supersedeFrozenEnvelope(store, {
   const db = await store.pool.connect();
   try {
     await db.query('BEGIN');
+    await assertGovernedEnvelopeOperator(db, store, actor);
     const envelope = (await db.query(
       `SELECT * FROM acquisition_outbound_envelopes
        WHERE id = $1 AND tenant_id = $2 FOR UPDATE`,

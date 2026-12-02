@@ -18,7 +18,7 @@ describe('same-day envelope supersession and replacement', { skip: pgSkip, timeo
   let program;
   const tenantId = '10';
   const day = '2026-12-02';
-  const actor = { id: 'jake', role: 'admin' };
+  const actor = { id: 1, role: 'admin', authorizedTenantId: '10' };
 
   try {
     pg = await startDisposablePostgres('same-day-supersede-');
@@ -31,11 +31,14 @@ describe('same-day envelope supersession and replacement', { skip: pgSkip, timeo
   async function bootstrap() {
     await pool.query(`CREATE EXTENSION IF NOT EXISTS pgcrypto;
       CREATE TABLE acquisition_missions(id TEXT PRIMARY KEY,tenant_id TEXT,stage TEXT,status TEXT,objective TEXT,target_segment TEXT,payload JSONB);
+      CREATE TABLE users(id INT PRIMARY KEY,client_id INT,active BOOLEAN,role TEXT,name TEXT);
+      INSERT INTO users VALUES(1,10,true,'admin','Jake');
       INSERT INTO acquisition_missions(id,tenant_id,stage) VALUES('source','10','execute'),('daily','10','ready') ON CONFLICT DO NOTHING;`);
     for (const file of [
       '2026-09-18-anchor-daily-outbound.sql',
       '2026-09-28-governed-outbound-tenants.sql',
       '2026-12-02-anchor-acquisition-candidate-decisions.sql',
+      '2026-12-02-anchor-envelope-program-day-index.sql',
     ]) {
       await pool.query(fs.readFileSync(path.join(__dirname, '../migrations', file), 'utf8'));
     }
@@ -138,12 +141,21 @@ describe('same-day envelope supersession and replacement', { skip: pgSkip, timeo
 
   it('refuses concurrent second active envelope while first remains frozen', async () => {
     const store = new GovernedOutboundStore(pool, tenantId);
-    const first = entry('only', 'only@example.com');
-    await store.freeze(program, day, 'daily', 'rev-1', [first], { requireShadow: true });
-    await assert.rejects(
-      () => store.freeze(program, day, 'daily', 'rev-2', [entry('dup', 'dup@example.com')], { requireShadow: true }),
-      (err) => err.code === 'active_envelope_exists',
-    );
+    const results = await Promise.allSettled([
+      store.freeze(program, day, 'daily', 'rev-1', [entry('race-a', 'a@example.com')], { requireShadow: true }),
+      store.freeze(program, day, 'daily', 'rev-2', [entry('race-b', 'b@example.com')], { requireShadow: true }),
+    ]);
+    const frozenCount = results.filter((r) => r.status === 'fulfilled').length;
+    const rejectedCount = results.filter((r) => r.status === 'rejected').length;
+    assert.equal(frozenCount, 1);
+    assert.equal(rejectedCount, 1);
+    const active = (await pool.query(
+      `SELECT count(*)::int AS n FROM acquisition_outbound_envelopes
+       WHERE tenant_id=$1 AND local_day=$2::date AND program_id=$3
+         AND status NOT IN ('cancelled','expired')`,
+      [tenantId, day, program.id],
+    )).rows[0].n;
+    assert.equal(active, 1);
   });
 
   it('rejects supersession when an item was attempted', async () => {

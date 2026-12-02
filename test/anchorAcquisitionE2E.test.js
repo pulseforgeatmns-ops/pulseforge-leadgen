@@ -31,9 +31,9 @@ describe('Anchor acquisition local preparation chain', () => {
     assert.match(String(evaluation.code), /not_facility_buyer|insufficient_qualification_evidence/);
   });
 
-  it('blocks unsupported lengthy rationale even when disposition pursue is attempted', () => {
+  it('blocks unsupported rationale even when disposition pursue is attempted', () => {
     const record = {
-      targetingRationale: 'A'.repeat(120),
+      targetingRationale: 'Unrelated vendor marketing copy without facility evidence.',
       targetingAlignment: { facilityBuyer: true },
       evidence: goodEvidence,
       facilityContext: { vertical: 'medical_clinic', facilityBuyer: true },
@@ -54,16 +54,21 @@ describe('Anchor acquisition local preparation chain', () => {
     assert.equal(gate.allowed, true);
     const message = {
       subject: 'Cleaning quotes for your Manchester clinic',
-      body: `Hi Jamie,\n\nWe help medical clinics around Greater Manchester with recurring janitorial service. ${goodEvidence[0].statement}\n\nWould you be open to a quick conversation?`,
+      body: 'Hi Jamie,\n\nWe help medical clinics around Greater Manchester with recurring janitorial service and can quote on a steady schedule.\n\nWould you be open to a quick conversation?',
     };
     const evaluation = evaluateOutreachMessage(message, {
       targetingRationale: record.targetingRationale,
       facilityContext: record.facilityContext,
+      facilityType: 'medical_clinic',
       greetingName: 'Jamie',
       tenantKnowledge: buildVerifiedAnchorKnowledge(),
+      evidenceStatements: goodEvidence.map((e) => e.statement),
     });
     assert.equal(evaluation.ok, true);
-    assert.deepEqual(deterministicChecks(message, { greetingName: 'Jamie' }), []);
+    assert.deepEqual(deterministicChecks(message, {
+      greetingName: 'Jamie',
+      evidenceStatements: goodEvidence.map((e) => e.statement),
+    }), []);
   });
 
   it('requires governed Paige composition for tenant 10 missions', () => {

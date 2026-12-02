@@ -3,7 +3,6 @@
 const { persistDecision, buildRecord, latestDecision } = require('./acquisitionCandidateDecision');
 
 const BUYER_EVIDENCE_KINDS = new Set([
-  'facility_buyer',
   'facility_operator',
   'outsourcing_signal',
   'purchasing_signal',
@@ -12,55 +11,84 @@ const BUYER_EVIDENCE_KINDS = new Set([
   'verified_role',
 ]);
 
+const BUYER_STATEMENT_RE = /outsourc|facilit|janitorial|cleaning contract|property manag|operations director|facilities director|maintenance director|RFP/i;
+
 function asText(value) {
   return typeof value === 'string' ? value.trim() : '';
 }
 
-function normalizedEvidenceRows(row = {}, discovery = {}) {
+function dedupeEvidence(items = []) {
+  const seen = new Set();
   const out = [];
-  const push = (item) => {
-    if (!item || typeof item !== 'object') return;
+  for (const item of items) {
+    if (!item || typeof item !== 'object') continue;
     const statement = asText(item.statement || item.summary || item.label || item.text);
     const source = asText(item.source || item.sourceType || item.provider || item.origin);
     const observedAt = item.observedAt || item.observed_at || item.timestamp || null;
     const kind = asText(item.kind || item.type).toLowerCase();
-    if (!statement && !source) return;
-    out.push({ statement, source, observedAt, kind });
-  };
-  for (const item of row.evidence || []) push(item);
-  for (const item of row.signals || []) push(item);
-  for (const item of discovery.evidence || []) push(item);
-  if (row.intelligenceBrief?.summary) {
-    push({ statement: row.intelligenceBrief.summary, source: row.intelligenceBrief.source || 'scout_intelligence', kind: 'intelligence_brief' });
+    const subjectId = asText(item.candidateId || item.companyId || item.prospectId);
+    if (!statement || !source) continue;
+    const key = `${source.toLowerCase()}|${statement.toLowerCase()}|${subjectId}`;
+    if (seen.has(key)) continue;
+    seen.add(key);
+    out.push({ statement, source, observedAt, kind, candidateId: subjectId || null });
   }
-  const meta = row.acquisition_metadata || row.metadata || {};
-  for (const item of meta.evidence || []) push(item);
   return out;
+}
+
+function normalizedEvidenceRows(row = {}) {
+  const out = [];
+  const pushRow = (item) => {
+    if (!item || typeof item !== 'object') return;
+    const base = { ...item };
+    if (row.candidateId && !base.candidateId) base.candidateId = row.candidateId;
+    if (row.companyId && !base.companyId) base.companyId = row.companyId;
+    if (row.prospectId && !base.prospectId) base.prospectId = row.prospectId;
+    out.push(base);
+  };
+  for (const item of row.evidence || []) pushRow(item);
+  for (const item of row.signals || []) pushRow(item);
+  const meta = row.acquisition_metadata || row.metadata || {};
+  for (const item of meta.evidence || []) pushRow(item);
+  if (row.intelligenceBrief?.summary) {
+    pushRow({
+      statement: row.intelligenceBrief.summary,
+      source: row.intelligenceBrief.source || 'scout_intelligence',
+      kind: 'intelligence_brief',
+      candidateId: row.candidateId,
+      companyId: row.companyId,
+    });
+  }
+  return dedupeEvidence(out);
+}
+
+function isSourcedBuyerEvidence(item = {}) {
+  if (!item.source || !item.statement) return false;
+  if (BUYER_EVIDENCE_KINDS.has(item.kind)) return true;
+  if (item.kind === 'facility_buyer' && /google_places|places/i.test(item.source)) return false;
+  return BUYER_STATEMENT_RE.test(item.statement);
 }
 
 function hasSubstantiveBuyerEvidence(evidence = []) {
   const sourced = evidence.filter((e) => e.source && e.statement);
-  const buyerHits = evidence.filter((e) => BUYER_EVIDENCE_KINDS.has(e.kind));
-  return sourced.length >= 2 && buyerHits.length >= 1;
+  const buyerSourced = sourced.filter(isSourcedBuyerEvidence);
+  return sourced.length >= 2 && buyerSourced.length >= 1;
 }
 
 function rationaleSupported(record = {}, evidence = []) {
   const rationale = asText(record.targetingRationale);
-  if (rationale.length < 40) return false;
-  // Long generic text without sourced evidence must not pass.
-  const sourcedStatements = evidence.map((e) => e.statement).filter(Boolean);
+  if (!rationale) return false;
+  const sourcedStatements = evidence.map((e) => asText(e.statement)).filter(Boolean);
   if (!sourcedStatements.length) return false;
-  const match = sourcedStatements.some((statement) =>
-    rationale.toLowerCase().includes(statement.slice(0, Math.min(24, statement.length)).toLowerCase()));
-  return match;
-}
-
-function buyerHitsCount(evidence = []) {
-  return evidence.filter((e) => BUYER_EVIDENCE_KINDS.has(e.kind)).length;
+  const lower = rationale.toLowerCase();
+  return sourcedStatements.some((statement) => {
+    const snippet = statement.slice(0, Math.min(24, statement.length)).toLowerCase();
+    return snippet.length >= 8 && lower.includes(snippet);
+  });
 }
 
 function evaluateFacilityBuyerCandidate(row = {}, context = {}) {
-  const evidence = normalizedEvidenceRows(row, context.discovery || {});
+  const evidence = normalizedEvidenceRows(row);
   const facilityContext = {
     vertical: asText(row.vertical || row.industry || row.segment).toLowerCase(),
     facilityBuyer: row.facilityBuyer === true || row.targetingAlignment?.facilityBuyer === true,
@@ -74,9 +102,12 @@ function evaluateFacilityBuyerCandidate(row = {}, context = {}) {
       summary: row.targetingAlignment?.summary || null,
     },
     evidence,
-    purchasingSignals: evidence.filter((e) => ['purchasing_signal', 'contract_renewal'].includes(e.kind)),
+    purchasingSignals: evidence.filter((e) => ['purchasing_signal', 'contract_renewal', 'outsourcing_signal'].includes(e.kind)),
     uncertainties: [],
     disqualifiers: [],
+    commercialApproach: row.commercialApproach || 'relationship_and_quote',
+    scoreFactors: row.scoreFactors || null,
+    contactEvidence: row.contactEvidence || null,
   };
 
   if (/office.?interior|interior.?design|furniture/i.test(`${row.name || ''} ${facilityContext.vertical}`)) {
@@ -103,21 +134,17 @@ function evaluateFacilityBuyerCandidate(row = {}, context = {}) {
     return { disposition: 'defer', eligible: false, code: 'rationale_unsupported', record };
   }
 
-  record.commercialApproach = row.commercialApproach || 'relationship_and_quote';
   return { disposition: 'pursue', eligible: true, code: null, record };
 }
 
-async function applyFacilityBuyerQualification(prioritizationPayload, { mission, discovery, pool, programId = null } = {}) {
+async function applyFacilityBuyerQualification(prioritizationPayload, { mission, pool, programId = null } = {}) {
   const tenantId = String(mission?.tenantId || '');
   if (tenantId !== '10') return prioritizationPayload;
   const priorities = Array.isArray(prioritizationPayload.priorities) ? prioritizationPayload.priorities : [];
   const rankedTargets = [];
   const held = [];
   for (const row of priorities) {
-    const evaluation = evaluateFacilityBuyerCandidate(row, {
-      discovery,
-      allowHistoricalInvestigation: true,
-    });
+    const evaluation = evaluateFacilityBuyerCandidate(row, { allowHistoricalInvestigation: true });
     await persistDecision(pool, {
       tenantId,
       candidateId: row.candidateId || row.id,
@@ -181,4 +208,6 @@ module.exports = {
   requalifyHistoricalCandidate,
   hasSubstantiveBuyerEvidence,
   rationaleSupported,
+  isSourcedBuyerEvidence,
+  normalizedEvidenceRows,
 };

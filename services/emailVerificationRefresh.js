@@ -25,11 +25,16 @@ async function refreshEmailVerificationIfStale(pool, crm = {}, opts = {}) {
          WHERE id = $1 AND client_id = $5`,
         [crm.id || crm.prospect_id, result.status || 'valid', result.method || result.vendor || 'bouncer', verifiedAt, Number(opts.tenantId || crm.client_id || 10)],
       );
+      const vendor = String(result.vendor || result.method || '').toLowerCase();
+      if (!vendor.includes('bouncer')) {
+        return { refreshed: true, accepted: false, freshness, verifier: result, reason: 'non_bouncer_verifier' };
+      }
       const updatedCrm = {
         ...crm,
         email_verified: true,
         email_status: result.status || 'valid',
-        email_verification_provider: result.vendor || 'bouncer',
+        email_verification_provider: 'bouncer',
+        email_verification_method: 'bouncer',
         email_verified_at: verifiedAt,
       };
       return {

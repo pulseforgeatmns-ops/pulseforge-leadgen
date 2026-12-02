@@ -222,6 +222,8 @@ function service({
     const { evaluateOutreachMessage } = require('./outreachMessageEvaluation');
     const { getTenantBusinessKnowledge } = require('./tenantBusinessKnowledge');
     const { requalifyHistoricalCandidate } = require('./acquisitionFacilityBuyerQualification');
+    const { anchorAcquisitionGatesActive } = require('../utils/anchorAcquisitionGates');
+    const anchorGates = anchorAcquisitionGatesActive(resolvedTenantId, snapshot.mission, program);
     for (const row of prepared.candidates) {
       let crm = await adapters.contact(row.candidateId);
       const reason = candidateReason(row.item, crm, row.message, program.policy);
@@ -230,20 +232,34 @@ function service({
         tenantId: resolvedTenantId,
         fallbackSender: prepared.sender,
       });
+      const senderForEntry = (crm?.assigned_ao_id && !senderResolution.usedAoSender)
+        ? null
+        : senderResolution.sender;
       const entry = { candidateId: String(row.candidateId), prospectId: String(crm?.prospect_id || crm?.id || ''),
         companyId: String(crm?.company_id || ''), email: String(row.item.email || '').toLowerCase(),
-        message: row.message, sender: senderResolution.sender, revision: prepared.revision,
+        message: row.message, sender: senderForEntry, revision: prepared.revision,
         senderResolution: { usedAoSender: senderResolution.usedAoSender, reason: senderResolution.reason } };
       let scopedReason = null;
       try { await require('./anchorEmailRecoveryIntegration').assertScopedPreparedIdentity(pool, program, entry, { now: now() }); }
       catch (error) { scopedReason = error.code || 'anchor_scoped_resume_identity_unavailable'; }
       let gateReason = reason || scopedReason || null;
-      if (!gateReason) {
+      if (!gateReason && crm?.assigned_ao_id && !senderResolution.usedAoSender) {
+        gateReason = senderResolution.reason || 'ao_sender_unavailable';
+      }
+      let qualificationBinding = null;
+      if (!gateReason && anchorGates) {
         let verification = evaluateEmailVerificationFreshness(crm, { now: +now() });
-        if (!verification.eligible && ['verification_stale', 'verification_timestamp_missing'].includes(verification.code)) {
+        if (!verification.eligible && ['verification_stale', 'verification_timestamp_missing', 'bouncer_provenance_missing'].includes(verification.code)) {
           const refresh = await refreshEmailVerificationIfStale(pool, crm, { tenantId: resolvedTenantId, now: +now() });
           if (refresh.refreshed && refresh.accepted) {
-            crm = { ...crm, ...refresh.verifier, email_verified_at: refresh.freshness?.verifiedAt || crm.email_verified_at };
+            crm = {
+              ...crm,
+              email_verified: true,
+              email_status: refresh.verifier?.status || 'valid',
+              email_verification_provider: 'bouncer',
+              email_verification_method: 'bouncer',
+              email_verified_at: refresh.freshness?.verifiedAt || crm.email_verified_at,
+            };
             verification = refresh.freshness || evaluateEmailVerificationFreshness(crm, { now: +now() });
           } else if (refresh.refreshed && refresh.accepted === false) {
             gateReason = 'verification_refresh_rejected';
@@ -251,7 +267,7 @@ function service({
         }
         if (!gateReason && !verification.eligible) gateReason = verification.code;
       }
-      if (!gateReason) {
+      if (!gateReason && anchorGates) {
         let prior = await latestDecision(pool, {
           tenantId: resolvedTenantId,
           candidateId: entry.candidateId,
@@ -278,24 +294,44 @@ function service({
             disposition: prior.disposition,
             record,
             facilityType: record.facilityContext?.vertical,
+            tenantId: resolvedTenantId,
+            missionKind: program.policy?.missionKind || 'facility_buyer',
           });
           if (!targeting.allowed) gateReason = targeting.code;
           else if (prior.disposition !== 'pursue') gateReason = `disposition_${prior.disposition}`;
+          else {
+            qualificationBinding = {
+              disposition: prior.disposition,
+              recordHash: prior.record_hash,
+              targetingRationale: record.targetingRationale,
+            };
+          }
         }
       }
-      if (!gateReason) {
+      if (!gateReason && anchorGates) {
         const prior = await latestDecision(pool, { tenantId: resolvedTenantId, candidateId: entry.candidateId });
         const record = prior?.record || {};
+        const facilityContext = record.facilityContext || crm?.acquisition_metadata?.facilityContext || {};
         const evaluation = evaluateOutreachMessage(row.message, {
           targetingRationale: record.targetingRationale || crm?.acquisition_metadata?.targetingRationale,
-          facilityContext: record.facilityContext || crm?.acquisition_metadata?.facilityContext,
+          facilityContext,
+          facilityType: facilityContext.vertical,
           greetingName: crm?.first_name || crm?.contact_name,
           tenantKnowledge: getTenantBusinessKnowledge(resolvedTenantId),
+          evidenceStatements: (record.evidence || []).map((e) => e.statement).filter(Boolean),
         });
         if (!evaluation.ok) gateReason = evaluation.failures[0] || 'message_evaluation_failed';
+        else if (qualificationBinding) {
+          entry.message = {
+            ...row.message,
+            qualificationRecordHash: qualificationBinding.recordHash,
+            qualificationDisposition: qualificationBinding.disposition,
+          };
+          entry.qualification = qualificationBinding;
+        }
       }
       const suppressed = !gateReason && await store.suppression(entry);
-      if (gateReason || suppressed || !entry.companyId || emails.has(entry.email) || companies.has(entry.companyId)) {
+      if (gateReason || suppressed || !entry.companyId || !entry.sender || emails.has(entry.email) || companies.has(entry.companyId)) {
         const excludeReason = gateReason || suppressed || 'duplicate_or_missing_company';
         excluded.push({ candidateId: entry.candidateId, reason: excludeReason });
         continue;

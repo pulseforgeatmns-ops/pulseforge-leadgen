@@ -18,21 +18,17 @@ function asText(value) {
 
 function facilityBuyerRationaleFromRecord(record = {}) {
   const rationale = asText(record.targetingRationale);
-  if (rationale.length >= 40) return { ok: true, rationale };
+  if (rationale) return { ok: true, rationale };
   const parts = [];
   if (asText(record.targetingAlignment?.summary)) parts.push(record.targetingAlignment.summary);
   const evidence = Array.isArray(record.evidence) ? record.evidence : [];
   for (const item of evidence) {
     const statement = asText(item.statement || item.summary || item.label);
     if (statement) parts.push(statement);
-    const kind = asText(item.kind || item.type).toLowerCase();
-    if (['facility_buyer', 'outsourcing_signal', 'purchasing_signal', 'contract_renewal'].includes(kind)) {
-      parts.push(statement || kind.replace(/_/g, ' '));
-    }
   }
   const combined = parts.join(' ').trim();
-  if (combined.length >= 40) return { ok: true, rationale: combined };
-  return { ok: false, rationale: combined || null };
+  if (combined) return { ok: true, rationale: combined };
+  return { ok: false, rationale: null };
 }
 
 function evaluateTargetingRationale({
@@ -40,7 +36,11 @@ function evaluateTargetingRationale({
   record = {},
   facilityType = null,
   missionKind = 'facility_buyer',
+  tenantId = null,
 } = {}) {
+  if (tenantId != null && String(tenantId) !== '10') {
+    return { allowed: true, code: null, rationale: null };
+  }
   if (missionKind !== 'facility_buyer') {
     return { allowed: true, code: null, rationale: null };
   }
