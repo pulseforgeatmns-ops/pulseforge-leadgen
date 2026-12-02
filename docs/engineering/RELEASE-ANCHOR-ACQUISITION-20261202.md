@@ -40,7 +40,8 @@ git diff migration/render-current-main..HEAD  # should match shipped .patch
 
 1. Existing governed outbound schema (must already be on DB).
 2. `migrations/2026-12-02-anchor-acquisition-candidate-decisions.sql` (partial unique index: one active envelope per tenant/program/local day).
-3. `migrations/2026-10-06-ao-mailbox-001.sql` only if `ao_communication_identities` is not already present (Tony seed remains non-sending until mailbox ready).
+3. `migrations/2026-12-02-anchor-envelope-program-day-index.sql` (unique tenant+program+local day for active envelopes).
+4. `migrations/2026-10-06-ao-mailbox-001.sql` only if `ao_communication_identities` is not already present (Tony seed remains non-sending until mailbox ready).
 
 Do **not** modify `migration/render-current-main` from this package.
 
@@ -63,14 +64,24 @@ Operators may reject an **unsent, unauthorized** frozen envelope and freeze a **
 | `test/anchorAcquisitionAmoIntegration.test.js` | PASS |
 | `test/governedEnvelopeSupersessionPostgres.test.js` | PASS (same-day replacement) |
 | `test/governedEnvelopeSameDayReplacementPostgres.test.js` | PASS (cancel → replace, caps, races) |
+| `test/anchorAcquisitionMaxPrepareAcceptancePostgres.test.js` | PASS (control loop observability → governed refill → same-day supersession) |
+| `test/anchorAcquisitionBouncerSchemaPostgres.test.js` | PASS (schema preflight) |
+| `test/maxConversationalObjectiveAdmissionPostgres.test.js` | PASS (chat create + durable admit) |
 
 ```sh
 export PATH="/usr/lib/postgresql/16/bin:$PATH"
 ANCHOR_OUTBOUND_TEST_POSTGRES=true node --test \
   test/anchorAcquisitionRollout.test.js \
+  test/anchorAcquisitionE2E.test.js \
+  test/anchorAcquisitionQualification.test.js \
   test/anchorAcquisitionAmoIntegration.test.js \
   test/governedEnvelopeSupersessionPostgres.test.js \
-  test/governedEnvelopeSameDayReplacementPostgres.test.js
+  test/governedEnvelopeSameDayReplacementPostgres.test.js \
+  test/anchorAcquisitionMaxPrepareAcceptancePostgres.test.js \
+  test/anchorAcquisitionBouncerSchemaPostgres.test.js \
+  test/maxConversationalObjectiveAdmissionPostgres.test.js \
+  test/governedOutboundContextInvariant.test.js \
+  test/babrunMaxOutboundPreparation.test.js
 ```
 
 Integration baseline (qualification → governed Paige → evaluation → freeze) and Josh rejection remain as accepted at `7c0b7593` and subsequent same-day commit.
