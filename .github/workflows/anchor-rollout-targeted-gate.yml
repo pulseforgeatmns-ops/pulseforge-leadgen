@@ -37,4 +37,5 @@ jobs:
           node --test \
             test/replacementCanaryExpiredEnvelopeRollout.test.js \
             test/replacementCanaryResumeFrozenEnvelope.test.js \
+            test/replacementCanaryAcquisitionRepair.test.js \
             test/anchorShadowPreparationOnlyGrantMigration.test.js

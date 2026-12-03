@@ -164,4 +164,5 @@ module.exports = {
   requireGovernedPaigeComposition,
   applyAnchorGovernedPaigeComposition,
   materializeGovernedVariant,
+  buildComposeContext,
 };

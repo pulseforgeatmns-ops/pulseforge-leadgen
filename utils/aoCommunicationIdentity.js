@@ -152,6 +152,22 @@ function identityToCanonicalSenderShape(identity, fallbackIdentity) {
  * Resolve outbound sender for a prospect assigned to an AO.
  * Falls back to tenant canonical (Jake/Anchor) unless AO mailbox is ready AND sending is enabled.
  */
+const CANONICAL_FALLBACK_REASONS = new Set([
+  'no_ao_identity',
+  'ao_identity_not_configured',
+  'ao_mailbox_not_ready',
+  'ao_sender_disabled',
+  'no_ao_assignment',
+]);
+
+/** Tenant canonical sender is authorized when AO mailbox is absent or not yet ready. */
+function isAuthorizedOutboundSenderResolution(senderResolution) {
+  const email = clean(senderResolution?.sender?.senderEmail);
+  if (!email) return false;
+  if (senderResolution?.reason == null) return true;
+  return CANONICAL_FALLBACK_REASONS.has(senderResolution.reason);
+}
+
 function resolveOutboundSenderForAssignment({ identity, fallbackSender }) {
   if (!fallbackSender || typeof fallbackSender !== 'object') {
     return { sender: null, usedAoSender: false, reason: 'missing_fallback' };
@@ -322,6 +338,8 @@ module.exports = {
   identityToCanonicalSenderShape,
   resolveOutboundSenderForAssignment,
   resolveOutboundSenderForProspect,
+  isAuthorizedOutboundSenderResolution,
+  CANONICAL_FALLBACK_REASONS,
   loadAoCommunicationIdentity,
   loadIdentityForAssignedAo,
   listAoCommunicationIdentities,

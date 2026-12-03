@@ -281,7 +281,7 @@ function service({
     const selected = [];
     const emails = new Set(); const companies = new Set();
     const excluded = [];
-    const { resolveOutboundSenderForProspect } = require('../utils/aoCommunicationIdentity');
+    const { resolveOutboundSenderForProspect, isAuthorizedOutboundSenderResolution } = require('../utils/aoCommunicationIdentity');
     const { latestDecision, buildRecord } = require('./acquisitionCandidateDecision');
     const { evaluateTargetingRationale } = require('../utils/targetingRationaleGate');
     const { evaluateEmailVerificationFreshness } = require('../utils/emailVerificationFreshness');
@@ -310,7 +310,8 @@ function service({
       try { await require('./anchorEmailRecoveryIntegration').assertScopedPreparedIdentity(pool, program, entry, { now: now() }); }
       catch (error) { scopedReason = error.code || 'anchor_scoped_resume_identity_unavailable'; }
       let gateReason = reason || scopedReason || null;
-      if (!gateReason && crm?.assigned_ao_id && !senderResolution.usedAoSender) {
+      if (!gateReason && crm?.assigned_ao_id && !senderResolution.usedAoSender
+        && !isAuthorizedOutboundSenderResolution(senderResolution)) {
         gateReason = senderResolution.reason || 'ao_sender_unavailable';
       }
       let qualificationBinding = null;

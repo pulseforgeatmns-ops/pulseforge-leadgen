@@ -10,11 +10,10 @@ function evaluateOutreachMessage(message, context = {}) {
   if (!safety.safe) failures.push(...(safety.reasons || ['unsafe_paige_copy']));
   failures.push(...deterministicChecks(message, context));
   const body = String(message?.body || '');
-  if (context.targetingRationale) {
-    const rationale = String(context.targetingRationale).toLowerCase();
-    if (context.facilityContext?.vertical === 'commercial_office' && /property manag/i.test(body) && !/property manag/i.test(rationale)) {
-      failures.push('property_manager_language_without_evidence');
-    }
+  const rationale = String(context.targetingRationale || '').toLowerCase();
+  const evidenceBlob = (context.evidenceStatements || []).join(' ').toLowerCase();
+  if (/property manag/i.test(body) && !/property manag/i.test(rationale) && !/property manag/i.test(evidenceBlob)) {
+    failures.push('property_manager_language_without_evidence');
   }
   const portal = portalRelevantForContext(
     { available: true, ...(context.tenantKnowledge || {}) },
