@@ -65,7 +65,8 @@ jobs:
             test/anchorGovernedOperatingDayTenantScope.test.js \
             test/anchorPlanningCapacityAuthorizationSeparation.test.js \
             test/anchorPreparationOnlyScoutSeparation.test.js \
-            test/anchorReplenishmentBottleneckAudit.test.js
+            test/anchorReplenishmentBottleneckAudit.test.js \
+            test/reconcileLegacyMaxReplenishment.test.js
       - name: Verify required checks for the candidate
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
