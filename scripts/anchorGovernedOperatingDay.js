@@ -16,6 +16,7 @@ process.env.DOTENV_CONFIG_QUIET = 'true';
 require('dotenv').config({ quiet: true });
 
 const pool = require('../db');
+const { createGovernedOutboundContext } = require('../services/governedOutboundContext');
 const { runMaxOutboundControlLoop } = require('../services/maxOutboundControlLoop');
 const { productionService } = require('../services/governedOutbound');
 
@@ -23,6 +24,25 @@ const NY = 'America/New_York';
 
 /** Anchor Cleaning governed outbound authorization tenant (explicit; never implicit). */
 const ANCHOR_GOVERNED_TENANT_ID = '10';
+
+/**
+ * One governed authorization context for every Anchor operating-day outbound call.
+ * Caller supplies program when already loaded; otherwise tenant-only binding is enough for status.
+ */
+function createAnchorGovernedOutboundContext(program = null) {
+  return createGovernedOutboundContext({
+    tenantId: ANCHOR_GOVERNED_TENANT_ID,
+    program,
+  });
+}
+
+function anchorGovernedServiceOptions(program = null) {
+  const governedContext = createAnchorGovernedOutboundContext(program);
+  return Object.freeze({
+    tenantId: governedContext.tenantId,
+    governedContext,
+  });
+}
 
 function parseArgs(argv = process.argv.slice(2)) {
   const phase = argv[0];
@@ -142,11 +162,11 @@ async function loadDayControlEvents(dayBounds) {
   const { rows } = await pool.query(`
     SELECT payload, created_at
     FROM acquisition_outbound_events
-    WHERE tenant_id = '10'
+    WHERE tenant_id = $3
       AND event_type = 'max_outbound_control'
       AND created_at >= $1 AND created_at < $2
     ORDER BY created_at ASC
-  `, [dayBounds.start.toISOString(), dayBounds.end.toISOString()]);
+  `, [dayBounds.start.toISOString(), dayBounds.end.toISOString(), ANCHOR_GOVERNED_TENANT_ID]);
   return rows.map(r => ({ at: r.created_at, ...(r.payload || {}) }));
 }
 
@@ -155,10 +175,10 @@ async function loadSentToday(dayBounds) {
     SELECT count(*)::int AS sent
     FROM acquisition_outbound_items i
     JOIN acquisition_outbound_envelopes e ON e.id = i.envelope_id
-    WHERE e.tenant_id = '10'
+    WHERE e.tenant_id = $3
       AND i.status = 'sent'
       AND i.attempted_at >= $1 AND i.attempted_at < $2
-  `, [dayBounds.start.toISOString(), dayBounds.end.toISOString()]);
+  `, [dayBounds.start.toISOString(), dayBounds.end.toISOString(), ANCHOR_GOVERNED_TENANT_ID]);
   return Number(rows[0]?.sent || 0);
 }
 
@@ -174,9 +194,11 @@ function largestLossBucket(lossBuckets) {
 }
 
 async function runPreflight(options) {
+  const governed = anchorGovernedServiceOptions();
   const result = await runMaxOutboundControlLoop({
     pool,
-    tenantId: ANCHOR_GOVERNED_TENANT_ID,
+    tenantId: governed.tenantId,
+    governedContext: governed.governedContext,
     execute: options.execute,
     logger: console,
   });
@@ -185,7 +207,7 @@ async function runPreflight(options) {
   }
   const checks = pickPreflightChecks(result);
   const failures = assertPreflight(checks, { requireScout: options.execute !== false });
-  const status = await productionService(pool).status().catch(err => ({ error: err.code || err.message }));
+  const status = await productionService(pool, governed).status().catch(err => ({ error: err.code || err.message }));
   return {
     phase: 'preflight',
     ok: failures.length === 0,
@@ -297,6 +319,8 @@ if (require.main === module) {
 
 module.exports = {
   ANCHOR_GOVERNED_TENANT_ID,
+  createAnchorGovernedOutboundContext,
+  anchorGovernedServiceOptions,
   parseArgs,
   nyLocalDayBounds,
   pickPreflightChecks,
