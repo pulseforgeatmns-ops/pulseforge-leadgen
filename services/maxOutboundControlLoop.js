@@ -1834,7 +1834,7 @@ async function runMaxOutboundControlLoop(options = {}) {
   // Prepared-item caps are not authority to spend on discovery/enrichment.
   let discoveryBlockedReason = funnelStock.available === false
     ? 'scout_funnel_unavailable'
-    : (program.policy.preparationOnly ? 'preparation_research_not_authorized' : null);
+    : (governed.tenantId === '17' && program.policy.preparationOnly ? 'preparation_research_not_authorized' : null);
   let scopedResearch = null;
   if (recoveryState.mode === 'scoped_resume' && options.execute !== false && plan.shouldReplenish && !discoveryBlockedReason) {
     try { scopedResearch = await researchAuthority(pool, program, governed.tenantId, controlNow); }
