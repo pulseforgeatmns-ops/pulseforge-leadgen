@@ -6,7 +6,7 @@ const { evaluateEmailVerificationFreshness } = require('../utils/emailVerificati
 async function refreshEmailVerificationIfStale(pool, crm = {}, opts = {}) {
   const freshness = evaluateEmailVerificationFreshness(crm, opts);
   if (freshness.eligible) return { refreshed: false, freshness };
-  if (!['verification_stale', 'verification_timestamp_missing'].includes(freshness.code)) {
+  if (!['verification_stale', 'verification_timestamp_missing', 'bouncer_provenance_missing'].includes(freshness.code)) {
     return { refreshed: false, freshness, skipped: true };
   }
   const email = String(crm.email || '').trim().toLowerCase();
@@ -19,11 +19,23 @@ async function refreshEmailVerificationIfStale(pool, crm = {}, opts = {}) {
         return { refreshed: true, accepted: false, freshness, verifier: result };
       }
       const verifiedAt = new Date().toISOString();
+      const bouncerMeta = {
+        email_verification_provider: 'bouncer',
+        bouncer_verified_at: verifiedAt,
+      };
       await pool.query(
         `UPDATE prospects SET email_verified = true, email_status = $2, email_verification_method = $3,
-          email_verified_at = $4::timestamptz, verifier_checked_at = $4::timestamptz
+          email_verified_at = $4::timestamptz, verifier_checked_at = $4::timestamptz,
+          acquisition_metadata = COALESCE(acquisition_metadata, '{}'::jsonb) || $6::jsonb
          WHERE id = $1 AND client_id = $5`,
-        [crm.id || crm.prospect_id, result.status || 'valid', result.method || result.vendor || 'bouncer', verifiedAt, Number(opts.tenantId || crm.client_id || 10)],
+        [
+          crm.id || crm.prospect_id,
+          result.status || 'valid',
+          'bouncer',
+          verifiedAt,
+          Number(opts.tenantId || crm.client_id || 10),
+          JSON.stringify(bouncerMeta),
+        ],
       );
       const vendor = String(result.vendor || result.method || '').toLowerCase();
       if (!vendor.includes('bouncer')) {

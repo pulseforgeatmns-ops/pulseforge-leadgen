@@ -947,9 +947,10 @@ async function buildCanaryReview(pool) {
       } : null,
     })
     : null;
+  const { isAuthorizedOutboundSenderResolution } = require(path.join(ROOT, 'utils/aoCommunicationIdentity'));
   const resolvedSenderShape = senderResolution?.sender || null;
   const resolvedSenderEmail = normalizeEmailAddress(resolvedSenderShape?.senderEmail);
-  const authorizedSenderResolution = Boolean(resolvedSenderEmail) && senderResolution?.reason == null;
+  const authorizedSenderResolution = isAuthorizedOutboundSenderResolution(senderResolution);
   const frozenSenderEmail = normalizeEmailAddress(frozenSender.senderEmail);
   const frozenSenderName = String(frozenSender.senderName || '').trim();
   const frozenSendingDomain = normalizeSendingDomain(frozenSender.sendingDomain);
@@ -1087,6 +1088,16 @@ async function main() {
   } else {
     preparation = await runScopedShadowPreparation(pool, program, prerequisites);
   }
+  let acquisitionRepair = null;
+  if (prepareOnly) {
+    const { repairReplacementCanaryAcquisitionPath } = require(path.join(ROOT, 'services/replacementCanaryAcquisitionRepair'));
+    acquisitionRepair = await repairReplacementCanaryAcquisitionPath(pool, {
+      tenantId: TENANT_ID,
+      programId: PROGRAM_ID,
+      clientId: CLIENT_ID,
+      supersedeEnvelopeId: SUPERSEDE_ENVELOPE_ID,
+    });
+  }
   const REPLACEMENT_CANARY_REVIEW = await buildCanaryReview(pool);
 
   const exitCode = REPLACEMENT_CANARY_REVIEW.ok ? 0 : 4;
@@ -1109,6 +1120,7 @@ async function main() {
     prerequisites,
     supersede,
     preparation,
+    acquisitionRepair,
     REPLACEMENT_CANARY_REVIEW,
   }, null, 2));
   process.exit(exitCode);
