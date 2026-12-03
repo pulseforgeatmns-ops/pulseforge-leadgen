@@ -14,7 +14,12 @@ async function refreshEmailVerificationIfStale(pool, crm = {}, opts = {}) {
   try {
     return await withResearchProviderScope(String(opts.tenantId || crm.client_id || '10'), async () => {
       const { verifyEmail } = require('../utils/emailVerifier');
-      const result = await verifyEmail(email, { forceBouncer: true, tenantId: opts.tenantId || '10' });
+      const prospectId = crm.id || crm.prospect_id || null;
+      const result = await verifyEmail(email, {
+        forceBouncer: true,
+        tenantId: opts.tenantId || '10',
+        prospectId,
+      });
       if (!result?.valid) {
         return { refreshed: true, accepted: false, freshness, verifier: result };
       }
@@ -29,8 +34,8 @@ async function refreshEmailVerificationIfStale(pool, crm = {}, opts = {}) {
           acquisition_metadata = COALESCE(acquisition_metadata, '{}'::jsonb) || $6::jsonb
          WHERE id = $1 AND client_id = $5`,
         [
-          crm.id || crm.prospect_id,
-          result.status || 'valid',
+          prospectId,
+          result.status === 'valid' || result.valid ? 'valid' : (result.status || 'valid'),
           'bouncer',
           verifiedAt,
           Number(opts.tenantId || crm.client_id || 10),
