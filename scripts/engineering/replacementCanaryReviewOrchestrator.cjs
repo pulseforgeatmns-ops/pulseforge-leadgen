@@ -1062,6 +1062,14 @@ async function main() {
   process.exit(exitCode);
 }
 
-main().catch((e) => {
-  die('unhandled', { message: String(e.message || e).slice(0, 200), code: e.code });
-});
+if (require.main === module) {
+  main().catch((e) => {
+    die('unhandled', { message: String(e.message || e).slice(0, 200), code: e.code });
+  });
+} else {
+  module.exports = {
+    supersedePinnedEnvelope,
+    parseMode,
+    summarizeProgramPreparationEligibility,
+  };
+}
