@@ -6,6 +6,7 @@ const { buildEnrichmentEligibilitySql } = require('../utils/scoutEnrichmentEligi
 const {
   shouldTerminalizeQueueRow,
   deferPaidVerificationBeforeBouncer,
+  blockPaidVerificationBeforeBouncer,
   permanentMissionMismatch,
   parseNotesPayload,
   terminalizeEnrichmentQueueRow,
@@ -20,6 +21,12 @@ describe('scout unenriched queue hygiene', () => {
     assert.match(ELIGIBILITY_SQL, /terminal_excluded/);
     assert.equal(shouldTerminalizeQueueRow('outside_geography'), true);
     assert.equal(shouldTerminalizeQueueRow('email_unresolved'), false);
+  });
+
+  it('blocks operator and synthetic addresses before Bouncer', () => {
+    assert.equal(blockPaidVerificationBeforeBouncer('jacob@gopulseforge.com')?.reason, 'operator_email_domain');
+    assert.equal(blockPaidVerificationBeforeBouncer('test@testtesty.com')?.reason, 'synthetic_test_domain');
+    assert.equal(blockPaidVerificationBeforeBouncer('owner.person@gmail.com'), null);
   });
 
   it('defers paid verification when facility admission is deferred without buyer evidence', () => {

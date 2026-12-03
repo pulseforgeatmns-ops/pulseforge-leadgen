@@ -9,6 +9,11 @@ const {
   hasSubstantiveBuyerEvidence,
 } = require('../services/acquisitionFacilityBuyerQualification');
 const { LONG_HOLD_AFTER_ATTEMPT } = require('./scoutEnrichmentEligibility');
+const { invalidOutreachEmailReason } = require('./emailGuard');
+const {
+  isLocationInMissionGeography,
+  resolveMissionAllowedCities,
+} = require('./missionGeography');
 
 const EJECT_AFTER_PROMOTION_REASONS = Object.freeze([
   'outside_geography',
@@ -89,6 +94,62 @@ function permanentMissionMismatch(record, clientConfig, missionPayload) {
  * Skip metered Bouncer on replenishment when facility-buyer substantiation is
  * not yet recorded — same ordering as replacement-canary preparation repair.
  */
+function blockPaidVerificationBeforeBouncer(email) {
+  const reason = invalidOutreachEmailReason(email);
+  if (!reason) return null;
+  if (reason === 'operator_email_domain' || reason === 'synthetic_test_domain' || reason === 'placeholder_domain') {
+    return { reason, terminalize: false };
+  }
+  return { reason, terminalize: false };
+}
+
+function archiveQueueTerminalMarker(notes) {
+  const text = String(notes || '');
+  if (!text.includes('| queue_terminal:')) return text;
+  return text.replace(/\|\s*queue_terminal:/g, '| queue_terminal_archived:');
+}
+
+function parseQueueTerminalReason(notes) {
+  const payload = parseNotesPayload(notes, 'queue_terminal')
+    || parseNotesPayload(notes, 'queue_terminal_archived');
+  return payload?.reason || null;
+}
+
+function appendGeographyTerminalRepairNote(notes, payload) {
+  const base = String(notes || '').trim();
+  const marker = ` | geography_terminal_repair: ${JSON.stringify(payload)}`;
+  return base.includes('| geography_terminal_repair:') ? base : (base ? `${base}${marker}` : marker.trim());
+}
+
+/**
+ * Rows terminalized as outside_geography by stale client service_area may still
+ * fall inside the active mission. Repair only when mission admission agrees.
+ */
+function planStalePromotionGeographyTerminalRepair(row, admissionContext) {
+  const terminalReason = parseQueueTerminalReason(row.notes);
+  if (terminalReason !== 'outside_geography') {
+    return { repair: false, reason: 'not_geography_terminal' };
+  }
+  const candidate = queueRecordToCandidate(row);
+  const admission = evaluateReplenishmentAdmission(candidate, admissionContext);
+  if (!admission.admitted) {
+    return { repair: false, reason: admission.reason || 'mission_admission_denied' };
+  }
+  const allowedCities = resolveMissionAllowedCities(admissionContext);
+  if (!allowedCities.length) return { repair: false, reason: 'no_mission_geography' };
+  if (!isLocationInMissionGeography({ location: row.location, allowedCities })) {
+    return { repair: false, reason: 'still_outside_mission_geography' };
+  }
+  return {
+    repair: true,
+    reason: 'stale_promotion_service_area_terminal',
+    terminalReason,
+    allowedCities,
+    company: row.company,
+    location: row.location,
+  };
+}
+
 function deferPaidVerificationBeforeBouncer(record = {}) {
   if (Number(record.client_id) !== 10) return null;
 
@@ -186,9 +247,14 @@ module.exports = {
   shouldTerminalizeQueueRow,
   shouldEjectQueueRow,
   permanentMissionMismatch,
+  blockPaidVerificationBeforeBouncer,
   deferPaidVerificationBeforeBouncer,
   admissionContextFromConfig,
   queueRecordToCandidate,
   terminalizeEnrichmentQueueRow,
   finalizeScoutUnenrichedPromotion,
+  archiveQueueTerminalMarker,
+  parseQueueTerminalReason,
+  appendGeographyTerminalRepairNote,
+  planStalePromotionGeographyTerminalRepair,
 };
