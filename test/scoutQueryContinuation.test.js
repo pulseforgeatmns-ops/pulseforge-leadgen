@@ -67,8 +67,13 @@ function fixture() {
     },
     fail: async (plan, failure) => {
       if (failure.noNetwork === true) { pages.delete(plan.key); return; }
-      Object.assign(pages.get(plan.key), { state: 'blocked', blocked_reason:
-        failure.googleStatus === 'INVALID_REQUEST' ? 'continuation_token_invalid' : 'page_provider_failure' });
+      const allowed = new Set(['continuation_token_invalid', 'page_provider_denied', 'page_provider_failure',
+        'page_enrichment_failed', 'page_checkpoint_failed']);
+      const reason = allowed.has(failure.blockedReason) ? failure.blockedReason
+        : failure.googleStatus === 'INVALID_REQUEST' ? 'continuation_token_invalid'
+          : failure.googleStatus === 'REQUEST_DENIED' ? 'page_provider_denied'
+            : 'page_provider_failure';
+      Object.assign(pages.get(plan.key), { state: 'blocked', blocked_reason: reason });
     },
   };
   const ticketStore = { tenantId: '13', transferQuery: async key => {
@@ -87,7 +92,10 @@ function fixture() {
       const url = new URL(input); providerCalls.push(url.pathname);
       if (url.pathname.includes('details')) {
         const id = url.searchParams.get('place_id');
-        if (options.partialDetailsFailure && id === 'p1') throw Error('synthetic detail failure');
+        if (options.partialDetailsFailure && id === 'p0') throw Error('synthetic detail failure');
+        if (options.detailFailPlaceId === id) {
+          return { status: 404, ok: false, json: async () => ({ status: 'NOT_FOUND' }) };
+        }
         return { status: 200, ok: true, json: async () => ({ status: 'OK', result: {
           place_id: id, name: options.unknownBusiness ? `Fixture Company ${id}` : `Fixture Painting Contractor ${id}`, website: `https://${id}.example`,
           formatted_address: 'Denver, Colorado, United States', types: options.unknownBusiness ? [] : ['painter'],
@@ -280,12 +288,27 @@ test('mismatched tenant prevents page allocation or HTTP and missing page schema
   assert.equal(f.providerCalls.length, 0);
 });
 
-test('partial details failure cannot emit unstaged page candidates or bypass durable tickets', async () => {
+test('partial details failure after successful search classifies enrichment failure, not provider search failure', async () => {
   const f = fixture(); const provider = f.makeProvider(f.newSession(), { partialDetailsFailure: true });
   assert.deepEqual(await provider.collectEvidence(request), []);
   assert.equal(f.checkpoints.size, 0); assert.equal(f.tickets.size, 0);
-  assert.equal(f.pages.values().next().value.state, 'blocked');
-  assert.equal(f.providerCalls.length, 3);
+  const page = f.pages.values().next().value;
+  assert.equal(page.state, 'blocked');
+  assert.equal(page.blocked_reason, 'page_enrichment_failed');
+  assert.equal(f.providerCalls.length, 2);
+});
+
+test('successful search with later non-denial detail failure stages partial candidates', async () => {
+  const f = fixture(); const provider = f.makeProvider(f.newSession(), { detailFailPlaceId: 'p9' });
+  const hits = await provider.collectEvidence(request);
+  assert.equal(hits.length, 19);
+  assert.equal(f.pages.values().next().value.state, 'fetched');
+  assert.equal(f.checkpoints.size, 1);
+  assert.equal(f.tickets.size, 19);
+  assert.equal(provider.lastExecution.pageContinuity.partialEnrichment, true);
+  assert.equal(provider.lastExecution.pageContinuity.failureStage, 'place_details_partial');
+  assert.equal(provider.lastExecution.pageContinuity.durableBlockedReason, null);
+  assert.equal(provider.lastExecution.errors[0].code, 'google_places_details_failed');
 });
 
 test('concurrent workloads sharing one session cannot race past the one-page cycle budget', async () => {

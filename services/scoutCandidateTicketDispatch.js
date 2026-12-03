@@ -122,7 +122,8 @@ function queryProgressionDiagnostic(value) {
   if (value.continuation) {
     const statuses = ['finite_query_exhausted', 'provider_page_limit_reached', 'legacy_continuation_unknown',
       'page_token_not_ready', 'page_fetch_in_progress', 'page_fetch_outcome_unknown',
-      'continuation_token_invalid', 'page_provider_failure', 'page_provider_denied', 'cycle_page_budget_reached',
+      'continuation_token_invalid', 'page_provider_failure', 'page_provider_denied', 'page_enrichment_failed',
+      'page_checkpoint_failed', 'cycle_page_budget_reached',
       'coverage_epoch_permission_required', 'coverage_epoch_not_started', 'coverage_epoch_expired',
       'coverage_epoch_manifest_changed', 'coverage_epoch_legacy_required'];
     statuses.push('tenant_query_previously_searched','tenant_query_outcome_unconfirmed','tenant_query_low_novelty',
