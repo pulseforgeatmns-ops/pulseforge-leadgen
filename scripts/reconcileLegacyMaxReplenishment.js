@@ -325,9 +325,15 @@ async function applyLegacyReconciliation(db, plan) {
   };
 }
 
+function resolveReconcileCliArgs(options = {}) {
+  if (options.args) return options.args;
+  const argv = options.argv !== undefined ? options.argv : process.argv.slice(2);
+  return parseArgs(argv);
+}
+
 async function runLegacyMaxReplenishmentReconciliation(options = {}) {
   const db = options.db || pool;
-  const args = options.args || parseArgs(options.argv);
+  const args = resolveReconcileCliArgs(options);
   if (options.skipEnsureTable !== true) {
     await ensureScoutUnenrichedTable();
   }
@@ -347,7 +353,14 @@ async function runLegacyMaxReplenishmentReconciliation(options = {}) {
 }
 
 async function main() {
-  const report = await runLegacyMaxReplenishmentReconciliation();
+  if (process.env.RECONCILE_CLI_SELFTEST === '1') {
+    const args = resolveReconcileCliArgs({ argv: process.argv.slice(2) });
+    console.log(JSON.stringify({ cliResolution: args }));
+    return;
+  }
+  const report = await runLegacyMaxReplenishmentReconciliation({
+    argv: process.argv.slice(2),
+  });
   console.log(JSON.stringify(report, null, 2));
 }
 
@@ -364,6 +377,7 @@ module.exports = {
   applyLegacyReconciliation,
   resolveLegacyReconciliationOutcome,
   runLegacyMaxReplenishmentReconciliation,
+  resolveReconcileCliArgs,
 };
 
 if (require.main === module) {
