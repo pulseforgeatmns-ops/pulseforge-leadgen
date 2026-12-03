@@ -688,12 +688,13 @@ async function loadScoutDiscoveryBackoff(pool, tenantId, fingerprint, now = new 
   if (+retryAt <= +now) {
     // SPEC-SCOUT-P0-007: an expired cooldown resumes at the next approved
     // generation; it never returns to the generation that just yielded zero.
-    // Past the last generation the legacy retry applies: handled queries are
-    // never repurchased (durable checkpoints), so it re-observes only.
+    // At max generation, re-observe that generation (diversify) instead of
+    // returning null and letting the ramp default to generation 0.
     return latestGeneration < SCOUT_DISCOVERY_MAX_GENERATION
       ? { reason: 'repeated_zero_yield_rotate_search_resume', fingerprint, consecutiveZeroYieldAttempts: rows.length,
         searchGeneration: latestGeneration + 1, diversify: true, lastAttemptAt: lastAttemptAt.toISOString() }
-      : null;
+      : { reason: 'repeated_zero_yield_generation_limit_recheck', fingerprint, consecutiveZeroYieldAttempts: rows.length,
+        searchGeneration: latestGeneration, diversify: true, lastAttemptAt: lastAttemptAt.toISOString() };
   }
   return {
     reason: latestGeneration < SCOUT_DISCOVERY_MAX_GENERATION
@@ -1415,7 +1416,8 @@ async function defaultScoutRampResearchScoped({
           programId: program.id,
           ...discoveryBackoff,
           reason: ['search_generation_exhausted_advance', 'approved_search_plan_exhausted_recheck',
-            'repeated_zero_yield_rotate_search_resume'].includes(discoveryBackoff.reason)
+            'repeated_zero_yield_rotate_search_resume', 'repeated_zero_yield_generation_limit_recheck']
+            .includes(discoveryBackoff.reason)
             ? discoveryBackoff.reason : 'repeated_zero_yield_reconsider_plan',
         });
       }

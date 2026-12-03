@@ -66,9 +66,12 @@ test('an expired zero-yield cooldown resumes at the next generation, never gener
   const pool = rows => ({ query: async () => ({ rows }) });
   const resumed = await loadScoutDiscoveryBackoff(pool([zero(1, 120), zero(1, 135), zero(0, 150)]), '13', 'fp', now);
   assert.deepEqual([resumed.reason, resumed.searchGeneration, resumed.diversify], ['repeated_zero_yield_rotate_search_resume', 2, true]);
-  // Past the final generation the legacy retry remains: durable checkpoints
-  // already forbid repurchasing handled queries.
-  assert.equal(await loadScoutDiscoveryBackoff(pool([zero(3, 120), zero(3, 135), zero(3, 150)]), '13', 'fp', now), null);
+  // Past the final generation, re-observe that generation (never generation 0).
+  const finalResume = await loadScoutDiscoveryBackoff(pool([zero(3, 120), zero(3, 135), zero(3, 150)]), '13', 'fp', now);
+  assert.deepEqual(
+    [finalResume.reason, finalResume.searchGeneration, finalResume.diversify],
+    ['repeated_zero_yield_generation_limit_recheck', 3, true],
+  );
   // Within the cooldown the existing rotation is unchanged.
   const rotating = await loadScoutDiscoveryBackoff(pool([zero(1, 10), zero(1, 20), zero(0, 30)]), '13', 'fp', now);
   assert.deepEqual([rotating.reason, rotating.searchGeneration], ['repeated_zero_yield_rotate_search', 2]);
