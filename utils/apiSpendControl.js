@@ -38,11 +38,13 @@ function label(value, fallback) {
 async function ensureApiUsageSchema(db = defaultDb()) {
   if (isHermeticOfflineDatabaseUrl()) throw offlineApiSpendError();
   if (!ready.has(db)) {
-    const promise = Promise.all([
-      db.query(readFileSync(path.join(__dirname, '../migrations/2026-10-14-api-usage-control.sql'), 'utf8')),
-      db.query(readFileSync(path.join(__dirname, '../migrations/2026-12-03-bouncer-api-spend.sql'), 'utf8')),
-    ])
-      .catch(err => { ready.delete(db); throw err; });
+    const promise = (async () => {
+      await db.query(readFileSync(path.join(__dirname, '../migrations/2026-10-14-api-usage-control.sql'), 'utf8'));
+      await db.query(readFileSync(path.join(__dirname, '../migrations/2026-12-03-bouncer-api-spend.sql'), 'utf8'));
+    })().catch((err) => {
+      ready.delete(db);
+      throw err;
+    });
     ready.set(db, promise);
   }
   return ready.get(db);

@@ -68,7 +68,11 @@ Migration order (before code that depends on new indexes):
   1. Existing governed outbound schema (already on DB)
   2. migrations/2026-12-02-anchor-acquisition-candidate-decisions.sql
   3. migrations/2026-12-02-anchor-envelope-program-day-index.sql (if not in (2))
-  4. migrations/2026-10-06-ao-mailbox-001.sql — only if ao_communication_identities missing
+  4. migrations/2026-12-03-bouncer-api-spend.sql (Bouncer api_usage reservation policy 20/200)
+  5. migrations/2026-10-06-ao-mailbox-001.sql — only if ao_communication_identities missing
+
+Post-deploy replacement canary (Render shell, survives instance replacement):
+  node scripts/engineering/replacementCanaryReviewOrchestrator.cjs --confirm-production
 
 EOF
   git_tip_matches || echo "WARN: checkout $DEPLOY_BRANCH @ $RELEASE_SHA before migrate/deploy"
@@ -97,7 +101,8 @@ cmd_migrate() {
   local f
   for f in \
     migrations/2026-12-02-anchor-acquisition-candidate-decisions.sql \
-    migrations/2026-12-02-anchor-envelope-program-day-index.sql
+    migrations/2026-12-02-anchor-envelope-program-day-index.sql \
+    migrations/2026-12-03-bouncer-api-spend.sql
   do
   if [[ -f "$f" ]]; then
     info "Applying $f"
@@ -158,7 +163,7 @@ cmd_post_deploy_shadow() {
   export APP_URL
   export SUPERSEDE_APPROVAL_REF="${SUPERSEDE_APPROVAL_REF:-anchor-post-deploy-shadow-${RELEASE_SHA:0:8}}"
   info "Running post-deploy shadow rollout (sending stays OFF). Approval ref: $SUPERSEDE_APPROVAL_REF"
-  node scripts/engineering/postDeployShadowRolloutComplete.cjs --confirm-production
+  node scripts/engineering/replacementCanaryReviewOrchestrator.cjs --confirm-production
 }
 
 SUB="${1:-plan}"
