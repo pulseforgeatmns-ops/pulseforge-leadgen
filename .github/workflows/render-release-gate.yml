@@ -50,6 +50,9 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: '22'
+      - name: Install dependencies for targeted tests
+        if: inputs.authorization_mode == 'anchor_fix_forward_rollout'
+        run: npm ci --ignore-scripts
       - name: Anchor fix-forward targeted tests (candidate SHA)
         if: inputs.authorization_mode == 'anchor_fix_forward_rollout'
         run: |
