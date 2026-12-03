@@ -77,7 +77,7 @@ function service({
       const reason = require('../utils/pulseforgeCashflowOffer').pulseforgeMissionReason(source.mission);
       if (reason) fail(reason);
     }
-    if (program.policy.preparationOnly) {
+    if (program.policy.preparationOnly && String(resolvedTenantId) === '17') {
       const reason = substralPreparationGrantReason(program, source.mission, now());
       if (reason) fail(reason);
     }
@@ -169,6 +169,68 @@ function service({
       recordedAt: review.authorizationInstant,
       actor: String(actor.id),
       note: input.authorizationNote || 'Emmett-authoritative dynamic outbound capacity migration',
+    };
+    return store.migrateProgramPolicy(program, review.policy, String(actor.id), authorization);
+  }
+  function buildAnchorShadowPreparationOnlyMigrationReview(program, authorizationNow) {
+    if (String(program.tenant_id) !== '10') fail('invalid_tenant');
+    if (program.mode !== 'shadow') fail('shadow_program_required');
+    const current = program.policy || {};
+    if (current.preparationOnly === true) fail('preparation_only_already_granted');
+    if (hash(current) !== program.policy_hash) fail('policy_changed');
+    if (governedOutboundEnabledForTenant('10')) fail('sending_must_remain_disabled');
+    const nextPolicy = { ...current, preparationOnly: true };
+    const authorizationInstant = authorizationNow.toISOString();
+    const reviewHash = hash({
+      policy: nextPolicy,
+      scopeHash: program.scope_hash,
+      authorizationInstant,
+      migration: 'anchor_shadow_preparation_only_grant',
+      programId: program.id,
+    });
+    return {
+      reviewHash,
+      policy: nextPolicy,
+      scopeHash: program.scope_hash,
+      programId: program.id,
+      tenantId: '10',
+      authorizationInstant,
+      migration: 'anchor_shadow_preparation_only_grant',
+      priorGrant: {
+        hadPreparationOnly: false,
+        policyHash: program.policy_hash,
+        authorizedAt: program.authorized_at ?? null,
+        predatesPreparationOnlyRequirement: true,
+        note: 'Legacy Anchor shadow program authorized before replacement-canary preparationOnly guard.',
+      },
+    };
+  }
+  async function migrateAnchorShadowPreparationOnlyGrant(input, actor) {
+    if (!actor?.id || !['admin', 'manager'].includes(actor.role)) fail('operator_required');
+    let program = input.programId
+      ? await store.one('SELECT * FROM acquisition_outbound_programs WHERE id=$1 AND tenant_id=$2 AND mode<>\'revoked\'', [input.programId, resolvedTenantId])
+      : await store.program();
+    if (!program) fail('program_not_found');
+    if (input.programId && program.id !== input.programId) fail('program_id_mismatch');
+    const applyAttempt = input.reviewHash != null && String(input.reviewHash).length > 0;
+    if (applyAttempt && !input.authorizationInstant) fail('policy_review_stale');
+    const authorizationNow = applyAttempt
+      ? new Date(input.authorizationInstant)
+      : now();
+    if (applyAttempt && Number.isNaN(authorizationNow.getTime())) fail('policy_review_stale');
+    const review = buildAnchorShadowPreparationOnlyMigrationReview(program, authorizationNow);
+    if (input.reviewHash !== review.reviewHash) {
+      if (applyAttempt) fail('policy_review_stale');
+      return { reviewRequired: true, ...review };
+    }
+    if (hash(review.policy) === program.policy_hash) return program;
+    const authorization = {
+      kind: 'anchor_shadow_preparation_only_grant',
+      preparationOnly: true,
+      previousPolicyHash: program.policy_hash,
+      recordedAt: review.authorizationInstant,
+      actor: String(actor.id),
+      note: input.authorizationNote || 'Replacement canary: preparationOnly on existing Tenant 10 shadow program.',
     };
     return store.migrateProgramPolicy(program, review.policy, String(actor.id), authorization);
   }
@@ -957,6 +1019,8 @@ function service({
     authorize,
     bindRecoveryApproval: (input, actor) => require('./anchorEmailRecoveryApproval').bindRecoveryApproval(pool, input, actor, adapters, { now }),
     migrateOperatorDelegatedCapacity,
+    migrateAnchorShadowPreparationOnlyGrant,
+    buildAnchorShadowPreparationOnlyMigrationReview,
     setMode,
     tick,
     runPreparationRefill,
