@@ -115,6 +115,35 @@ function parseQueueTerminalReason(notes) {
   return payload?.reason || null;
 }
 
+function hasGeographyReconsiderationPending(record = {}) {
+  const text = String(record?.notes || '');
+  return text.includes('geography_terminal_repair:')
+    && !text.includes('geography_reconsideration_consumed:');
+}
+
+function appendGeographyReconsiderationConsumed(notes, payload = {}) {
+  const base = String(notes || '').trim();
+  const marker = ` | geography_reconsideration_consumed: ${JSON.stringify({
+    version: 'geography-reconsideration-v1',
+    at: new Date().toISOString(),
+    ...payload,
+  })}`;
+  return base.includes('geography_reconsideration_consumed:') ? base : (base ? `${base}${marker}` : marker.trim());
+}
+
+async function consumeGeographyReconsideration(db, record) {
+  if (!db?.query || !record?.id || !hasGeographyReconsiderationPending(record)) return false;
+  const notes = appendGeographyReconsiderationConsumed(record.notes);
+  const { rowCount } = await db.query(`
+    UPDATE scout_unenriched
+    SET notes = $3
+    WHERE id = $1 AND client_id = $2
+      AND COALESCE(notes, '') LIKE '%geography_terminal_repair:%'
+      AND COALESCE(notes, '') NOT LIKE '%geography_reconsideration_consumed:%'
+  `, [record.id, record.client_id, notes]);
+  return rowCount > 0;
+}
+
 function appendGeographyTerminalRepairNote(notes, payload) {
   const base = String(notes || '').trim();
   const marker = ` | geography_terminal_repair: ${JSON.stringify(payload)}`;
@@ -257,4 +286,7 @@ module.exports = {
   parseQueueTerminalReason,
   appendGeographyTerminalRepairNote,
   planStalePromotionGeographyTerminalRepair,
+  hasGeographyReconsiderationPending,
+  appendGeographyReconsiderationConsumed,
+  consumeGeographyReconsideration,
 };

@@ -12,8 +12,13 @@ function buildEnrichmentEligibilitySql({ alias = '', verticals = '$5::text[]',
   const vertical = `${alias}vertical = ANY(${verticals})`;
   const allowed = unrestrictedVerticals ? `(${verticals} IS NULL OR ${vertical})` : vertical;
   const notes = `${alias}notes`;
+  const geographyReconsideration = `(
+    COALESCE(${notes}, '') LIKE '%geography_terminal_repair:%'
+    AND COALESCE(${notes}, '') NOT LIKE '%geography_reconsideration_consumed:%'
+  )`;
   return `CASE
   WHEN COALESCE(${notes}, '') LIKE '%${QUEUE_TERMINAL_MARKER}%' THEN 'terminal_excluded'
+  WHEN ${geographyReconsideration} AND (${allowed}) IS TRUE THEN 'eligible_now'
   WHEN (${allowed}) IS NOT TRUE THEN 'unsupported_vertical'
   WHEN (${attempts} < ${maxAttempts}
     OR ${alias}last_attempt_at <= NOW() - ${longInterval}) IS NOT TRUE THEN 'attempt_limit_hold'

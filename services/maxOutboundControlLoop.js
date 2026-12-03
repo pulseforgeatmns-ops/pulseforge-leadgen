@@ -622,6 +622,14 @@ function scoutSearchFingerprint(program, source) {
   });
 }
 
+function admissionSaturatedRediscovery(admission = {}) {
+  const evaluated = Number(admission.evaluated || 0);
+  const alreadyQueued = Number(admission.alreadyQueued || 0);
+  const admitted = Number(admission.admittedToEnrichment || 0);
+  const netNew = Number(admission.netNewQualified || 0);
+  return evaluated > 0 && netNew === 0 && admitted === 0 && alreadyQueued >= evaluated;
+}
+
 async function loadScoutDiscoveryBackoff(pool, tenantId, fingerprint, now = new Date(), opts = {}) {
   const threshold = Number(opts.threshold || SCOUT_DISCOVERY_BACKOFF_THRESHOLD);
   const cooldownMinutes = Number(opts.cooldownMinutes || SCOUT_DISCOVERY_BACKOFF_MINUTES);
@@ -669,7 +677,7 @@ async function loadScoutDiscoveryBackoff(pool, tenantId, fingerprint, now = new 
     && Number(row.payload?.newPromotions || 0) === 0
     && Number(row.payload?.recoveredExisting || 0) === 0
     && !(row.payload?.researchOnly === true && Number(row.payload?.researchRetained || 0) > 0)
-  );
+  ) || rows.some(row => row.payload?.scoutAdmissionSaturatedRediscovery === true);
   if (!repeatedZeroYield) return continueGeneration();
   const latestGeneration = rows.reduce((max, row) => Math.max(
     max,
@@ -713,7 +721,8 @@ async function persistDiscoveredCompanies(pool, store, {
   });
   let inserted = 0;
   const counters = createReplenishmentAdmissionCounters();
-    counters.discovered = companies.length;
+  counters.observedPlacesResults = companies.length;
+  counters.discovered = 0;
   counters.recovered = 0;
   counters.alreadyQueued = 0;
   const queueAccounting = require('./scoutQueueAccounting').createQueueAccounting();
@@ -1132,6 +1141,7 @@ async function persistDiscoveredCompanies(pool, store, {
     }
   }
 
+  counters.discovered = Math.max(0, Number(counters.evaluated || 0) - Number(counters.alreadyQueued || 0));
   counters.queueMatches = queueAccounting.snapshot();
   // Net-new = a durable row this pass created (enrichment queue or research
   // ledger). Qualified-but-known identities are reported as previouslyKnown.
@@ -2059,6 +2069,9 @@ async function runMaxOutboundControlLoop(options = {}) {
     scoutQueued: Number(scout?.discoveredQueued || 0),
     scoutPreviouslyKnown: Number(scout?.admission?.previouslyKnown || 0),
     scoutNetNewQualified: Number(scout?.admission?.netNewQualified || 0),
+    scoutAdmissionSaturatedRediscovery: scout?.admissionMeasured
+      ? admissionSaturatedRediscovery(scout?.admission || {})
+      : null,
     scoutRecovered: recoveredExisting,
     discoveryBlockedReason,
     scoutSearchFingerprint: searchFingerprint,
@@ -2213,5 +2226,6 @@ module.exports = {
     scoutSearchFingerprint,
     loadScoutDiscoveryBackoff,
     loadSource,
+    admissionSaturatedRediscovery,
   },
 };

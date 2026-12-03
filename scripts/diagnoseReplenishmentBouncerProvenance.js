@@ -29,15 +29,17 @@ function parseArgs(argv = process.argv.slice(2)) {
   return { days, email };
 }
 
-async function diagnose({ days, email }) {
-  const params = [days, CLIENT_ID, TENANT_ID];
+async function diagnose({ days, email, pool: poolOverride }) {
+  const db = poolOverride || pool;
+  const tenantId = Number(TENANT_ID);
+  const params = [days, tenantId];
   let emailFilter = '';
   if (email) {
     params.push(email);
-    emailFilter = `AND lower(trim(coalesce(e.usage->>'email', v.email, ''))) = $${params.length}`;
+    emailFilter = `AND lower(trim(coalesce(e.usage->>'email', ''))) = $${params.length}`;
   }
 
-  const bouncerEvents = (await pool.query(`
+  const bouncerEvents = (await db.query(`
     SELECT
       e.id AS api_usage_id,
       e.created_at AS bouncer_at,
@@ -52,7 +54,7 @@ async function diagnose({ days, email }) {
       v.duration_ms
     FROM api_usage_events e
     LEFT JOIN LATERAL (
-      SELECT vl.*
+      SELECT vl.id, vl.called_at, vl.status, vl.prospect_id, vl.duration_ms, vl.vendor, vl.email
       FROM verifier_call_log vl
       WHERE vl.vendor = 'bouncer'
         AND lower(vl.email) = lower(trim(coalesce(e.usage->>'email', '')))
@@ -61,13 +63,13 @@ async function diagnose({ days, email }) {
       LIMIT 1
     ) v ON true
     WHERE e.provider = 'bouncer'
-      AND e.tenant_id = $3::int
+      AND e.tenant_id = $2::int
       AND e.created_at > NOW() - ($1::int * INTERVAL '1 day')
       ${emailFilter}
     ORDER BY e.created_at DESC
   `, params)).rows;
 
-  const enrichedRuns = (await pool.query(`
+  const enrichedRuns = (await db.query(`
     SELECT id, ran_at, payload
     FROM agent_log
     WHERE client_id = $2
@@ -77,7 +79,7 @@ async function diagnose({ days, email }) {
   `, [days, CLIENT_ID])).rows;
 
   const prospects = email
-    ? (await pool.query(`
+    ? (await db.query(`
         SELECT p.id, p.email, p.client_id, p.discovery_method, p.source, p.company_id,
                c.name AS company_name, c.domain, c.location AS company_location, p.created_at
         FROM prospects p
@@ -90,7 +92,7 @@ async function diagnose({ days, email }) {
   for (const event of bouncerEvents) {
     const em = event.email;
     if (!em) continue;
-    const q = (await pool.query(`
+    const q = (await db.query(`
       SELECT u.id, u.company, u.domain, u.location, u.vertical, u.enrichment_attempts,
              u.last_attempt_at, u.source,
              substring(u.notes from 1 for 240) AS notes_preview
@@ -128,7 +130,7 @@ async function diagnose({ days, email }) {
       bouncer: event,
       queue_rows: q,
       prospect: event.prospect_id
-        ? (await pool.query(`SELECT id, email, client_id, company_id FROM prospects WHERE id = $1`, [event.prospect_id])).rows[0] || null
+        ? (await db.query(`SELECT id, email, client_id, company_id FROM prospects WHERE id = $1`, [event.prospect_id])).rows[0] || null
         : prospects.find(p => p.email?.toLowerCase() === em) || null,
       enrichment_outcome: outcome,
     });
