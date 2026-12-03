@@ -170,22 +170,48 @@ async function promoteRecord(record, options = {}) {
   return withResearchProviderScope(record.client_id, () => promoteRecordScoped(record, options));
 }
 
+async function loadAnchorMissionPayload(db, clientId) {
+  if (Number(clientId) !== 10) return null;
+  const row = (await db.query(`
+    SELECT m.payload
+    FROM acquisition_outbound_programs p
+    JOIN acquisition_missions m ON m.id = p.source_mission_id AND m.tenant_id = p.tenant_id
+    WHERE p.tenant_id = '10' AND p.mode <> 'revoked'
+    ORDER BY p.authorized_at DESC NULLS LAST
+    LIMIT 1
+  `)).rows[0];
+  return row?.payload || null;
+}
+
 async function promoteRecordScoped(record, {
   db = pool,
   enrich = runEnrichmentChain,
   verify = resolveEmailVerification,
   loadClientConfig = getClientConfig,
 } = {}) {
+  const queueHygiene = require('../utils/scoutUnenrichedQueueHygiene');
   const domain = require('../utils/canonicalEmailEligibility').resolveOfficialEnrichmentDomain(record);
-  if (!domain) return { promoted: false, recovered: false, emailResolved: false, emailVerified: false, reason: 'official_company_domain_required' };
+  if (!domain) return queueHygiene.finalizeScoutUnenrichedPromotion(db, record,
+    { promoted: false, recovered: false, emailResolved: false, emailVerified: false, reason: 'official_company_domain_required' });
 
   const clientConfig = await loadClientConfig(record.client_id);
   if (!clientConfig) throw new Error(`Active client not found: ${record.client_id}`);
+  if (Number(record.client_id) === 10) {
+    const missionPayload = await loadAnchorMissionPayload(db, record.client_id);
+    const mismatch = queueHygiene.permanentMissionMismatch(record, clientConfig, missionPayload);
+    if (mismatch) {
+      return queueHygiene.finalizeScoutUnenrichedPromotion(db, record, {
+        promoted: false, recovered: false, emailResolved: false, emailVerified: false, reason: mismatch,
+      });
+    }
+  }
   const allowedServiceAreas = configuredServiceAreas(clientConfig);
   const serviceAreaMatch = promotionServiceAreaMatch(record, clientConfig);
   if (allowedServiceAreas.length > 0 && serviceAreaMatch === null) {
     console.log(`[promoteUnenriched] Out-of-area location rejected: ${record.location || 'no location'}`);
-    return { promoted: false, recovered: false, emailResolved: false, emailVerified: false, reason: 'outside_geography' };
+    return queueHygiene.finalizeScoutUnenrichedPromotion(db, record, {
+      promoted: false, recovered: false, emailResolved: false, emailVerified: false, reason: 'outside_geography',
+    });
   }
 
   console.log(`[promoteUnenriched] Re-enriching ${record.company || domain} (${domain})...`);
@@ -207,7 +233,21 @@ async function promoteRecordScoped(record, {
     contact: enriched.contact || '',
     source: enriched.source || ['manual_promote'],
     url: record.website_url,
+    client_id: record.client_id,
   };
+  const verificationDeferral = queueHygiene.deferPaidVerificationBeforeBouncer(record);
+  if (verificationDeferral?.terminalize) {
+    return queueHygiene.finalizeScoutUnenrichedPromotion(db, record, {
+      promoted: false, recovered: false, emailResolved: true, emailVerified: false,
+      reason: verificationDeferral.reason,
+    });
+  }
+  if (verificationDeferral) {
+    return {
+      promoted: false, recovered: false, emailResolved: true, emailVerified: false,
+      reason: verificationDeferral.reason,
+    };
+  }
   const verification = await verify(enriched.email, lead);
   if (verification.reject) {
     console.log(`[promoteUnenriched] Email rejected (${verification.rejectReason}) — not promoted.`);

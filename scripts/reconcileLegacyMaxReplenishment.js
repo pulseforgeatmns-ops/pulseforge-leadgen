@@ -256,6 +256,10 @@ function planLegacyReconciliation(rows, admissionContext, options = {}) {
       id: row.id,
       company: row.company,
       domain: row.domain,
+      website_url: row.website_url,
+      location: row.location,
+      notes: row.notes,
+      client_id: row.client_id,
       previousVertical: row.vertical,
       reason,
       detail: decision.detail || null,
@@ -297,17 +301,20 @@ async function applyLegacyReconciliation(db, plan) {
     canonicalized += result.rowCount;
   }
 
+  const { terminalizeEnrichmentQueueRow } = require('../utils/scoutUnenrichedQueueHygiene');
   for (const item of plan.remove) {
-    const result = await db.query(`
-      DELETE FROM scout_unenriched
-      WHERE id = $1
-        AND client_id = $2
-        AND source = $3
-        AND COALESCE(enrichment_attempts, 0) = 0
-        AND vertical = $4
-      RETURNING id
-    `, [item.id, CLIENT_ID, SOURCE, item.previousVertical]);
-    removed += result.rowCount;
+    if (await terminalizeEnrichmentQueueRow(db, {
+      id: item.id,
+      client_id: CLIENT_ID,
+      company: item.company,
+      domain: item.domain,
+      website_url: item.website_url,
+      location: item.location,
+      vertical: item.previousVertical,
+      notes: item.notes,
+    }, item.reason, { legacyReconciliation: item.reconciliation })) {
+      removed += 1;
+    }
   }
 
   return {

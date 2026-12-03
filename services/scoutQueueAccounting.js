@@ -1,6 +1,6 @@
 'use strict';
 
-const BUCKETS = Object.freeze(['eligible_now', 'unsupported_vertical', 'attempt_limit_hold', 'retry_cooldown', 'unknown']);
+const BUCKETS = Object.freeze(['eligible_now', 'unsupported_vertical', 'terminal_excluded', 'attempt_limit_hold', 'retry_cooldown', 'unknown']);
 const { buildEnrichmentEligibilitySql, buildEnrichmentRetryAfterSql } = require('../utils/scoutEnrichmentEligibility');
 const ELIGIBILITY_SQL = buildEnrichmentEligibilitySql({ alias: 'u.', verticals: '$5::text[]' });
 const RETRY_AFTER_SQL = buildEnrichmentRetryAfterSql();
