@@ -3,11 +3,26 @@
 const { withResearchProviderScope } = require('../utils/anchorResearchProviderPause');
 const { evaluateEmailVerificationFreshness } = require('../utils/emailVerificationFreshness');
 
+async function qualificationBlocksBouncerRefresh(pool, crm = {}, tenantId) {
+  if (!pool) return false;
+  const { latestDecision } = require('./acquisitionCandidateDecision');
+  const candidateId = crm.candidate_id || crm.candidateId || crm.id;
+  const decision = await latestDecision(pool, {
+    tenantId: String(tenantId || crm.client_id || '10'),
+    candidateId: candidateId != null ? String(candidateId) : null,
+    prospectId: crm.id || crm.prospect_id,
+  });
+  return decision?.disposition === 'reject';
+}
+
 async function refreshEmailVerificationIfStale(pool, crm = {}, opts = {}) {
   const freshness = evaluateEmailVerificationFreshness(crm, opts);
   if (freshness.eligible) return { refreshed: false, freshness };
   if (!['verification_stale', 'verification_timestamp_missing', 'bouncer_provenance_missing'].includes(freshness.code)) {
     return { refreshed: false, freshness, skipped: true };
+  }
+  if (await qualificationBlocksBouncerRefresh(pool, crm, opts.tenantId)) {
+    return { refreshed: false, freshness, skipped: true, code: 'qualification_rejected' };
   }
   const email = String(crm.email || '').trim().toLowerCase();
   if (!email || !pool) return { refreshed: false, freshness, reason: 'refresh_unavailable' };
@@ -68,4 +83,5 @@ async function refreshEmailVerificationIfStale(pool, crm = {}, opts = {}) {
 
 module.exports = {
   refreshEmailVerificationIfStale,
+  qualificationBlocksBouncerRefresh,
 };
