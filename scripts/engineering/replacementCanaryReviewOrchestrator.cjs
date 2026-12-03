@@ -844,7 +844,8 @@ async function correlatedBouncerEvidence(pool, prospect, itemEmail) {
   const logs = (await pool.query(
     `SELECT id, vendor, email, status, called_at, cost_credits::text, prospect_id
      FROM verifier_call_log
-     WHERE prospect_id=$1 AND lower(email)=lower($2) AND lower(vendor) LIKE '%bouncer%'
+     WHERE lower(email)=lower($2) AND lower(vendor) LIKE '%bouncer%'
+       AND (prospect_id=$1 OR prospect_id IS NULL)
      ORDER BY called_at DESC LIMIT 10`,
     [prospect.id, targetEmail],
   )).rows;

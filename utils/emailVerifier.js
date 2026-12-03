@@ -44,17 +44,17 @@ function mapBouncerResponse(raw) {
   return { status: 'unknown', valid: false, reason: reason || rawStatus || 'unknown', raw, vendor: 'bouncer' };
 }
 
-async function logVerifierCall({ email, status, raw, durationMs }) {
+async function logVerifierCall({ email, status, raw, durationMs, prospectId = null }) {
   const method = raw?.method || raw?.vendor || 'unknown';
   console.log(`[EmailVerifier] method=${method} status=${status} email=${email} duration_ms=${durationMs}`);
 
-  if (logOverride) return logOverride({ email, status, raw, durationMs, method });
+  if (logOverride) return logOverride({ email, status, raw, durationMs, method, prospectId });
 
   try {
     await pool.query(`
-      INSERT INTO verifier_call_log (vendor, email, status, response_payload, duration_ms)
-      VALUES ($1, $2, $3, $4::jsonb, $5)
-    `, [method, email, status, JSON.stringify(raw || null), durationMs]);
+      INSERT INTO verifier_call_log (vendor, email, status, response_payload, duration_ms, prospect_id)
+      VALUES ($1, $2, $3, $4::jsonb, $5, $6)
+    `, [method, email, status, JSON.stringify(raw || null), durationMs, prospectId || null]);
   } catch (err) {
     rethrowResearchProviderControl(err);
     console.error(`[EmailVerifier] verifier_call_log insert failed: ${err.message}`);
@@ -121,6 +121,7 @@ async function verifyEmail(email, options = {}) {
 
 async function verifyEmailScoped(email, options = {}) {
   assertResearchProviderAllowed('bouncer');
+  const prospectId = options.prospectId || options.prospect_id || null;
   const normalizedEmail = normalizeEmail(email);
   if (!normalizedEmail || !normalizedEmail.includes('@')) {
     const result = {
@@ -136,6 +137,7 @@ async function verifyEmailScoped(email, options = {}) {
       status: result.status,
       raw: result.raw,
       durationMs: 0,
+      prospectId,
     });
     return result;
   }
@@ -147,6 +149,7 @@ async function verifyEmailScoped(email, options = {}) {
       status: cached.status,
       raw: { ...(cached.raw || {}), cached: true },
       durationMs: 0,
+      prospectId,
     });
     return cached;
   }
@@ -202,6 +205,7 @@ async function verifyEmailScoped(email, options = {}) {
       status: result.status,
       raw: { ...raw, method: result.method },
       durationMs: Date.now() - startedAt,
+      prospectId,
     });
     setCached(normalizedEmail, result);
     return result;
@@ -216,6 +220,7 @@ async function verifyEmailScoped(email, options = {}) {
         status: result.status,
         raw,
         durationMs: Date.now() - startedAt,
+        prospectId,
       });
       return result;
     }
@@ -227,6 +232,7 @@ async function verifyEmailScoped(email, options = {}) {
       status: result.status,
       raw,
       durationMs: Date.now() - startedAt,
+      prospectId,
     });
     setCached(normalizedEmail, result);
     return result;

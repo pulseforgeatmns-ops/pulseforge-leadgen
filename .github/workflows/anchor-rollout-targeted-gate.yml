@@ -38,4 +38,5 @@ jobs:
             test/replacementCanaryExpiredEnvelopeRollout.test.js \
             test/replacementCanaryResumeFrozenEnvelope.test.js \
             test/replacementCanaryAcquisitionRepair.test.js \
+            test/replacementCanaryContinuity.test.js \
             test/anchorShadowPreparationOnlyGrantMigration.test.js
