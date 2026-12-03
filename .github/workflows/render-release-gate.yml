@@ -63,7 +63,8 @@ jobs:
             test/replacementCanaryContinuity.test.js \
             test/anchorShadowPreparationOnlyGrantMigration.test.js \
             test/anchorGovernedOperatingDayTenantScope.test.js \
-            test/anchorPlanningCapacityAuthorizationSeparation.test.js
+            test/anchorPlanningCapacityAuthorizationSeparation.test.js \
+            test/anchorPreparationOnlyScoutSeparation.test.js
       - name: Verify required checks for the candidate
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
