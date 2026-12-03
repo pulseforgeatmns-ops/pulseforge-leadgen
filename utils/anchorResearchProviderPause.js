@@ -49,5 +49,13 @@ function withResearchProviderScope(tenantId, fn) {
 function isResearchProviderControlError(error) { return CONTROL_CODES.has(error?.code); }
 function rethrowResearchProviderControl(error) { if (isResearchProviderControlError(error)) throw error; }
 
+function resolveScopedTenantId(explicitTenant) {
+  const explicit = normalize(explicitTenant);
+  if (explicit) return Number(explicit);
+  const scoped = [...(authority.getStore()?.tenants || [])].map(normalize).filter(Boolean);
+  if (scoped.length === 1) return Number(scoped[0]);
+  return null;
+}
+
 module.exports = { armed, hasResearchProviderScope, assertResearchProviderAllowed, assertPilotPaidResearchAllowed, withResearchProviderScope,
-  isResearchProviderControlError, rethrowResearchProviderControl };
+  isResearchProviderControlError, rethrowResearchProviderControl, resolveScopedTenantId };
