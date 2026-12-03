@@ -311,6 +311,8 @@ test('promoteRecord recovers an existing same-tenant verified prospect without d
     query: async (sql, params) => {
       queries.push(sql);
       if (/to_regclass/.test(sql)) return { rows: [{ control_table: null }] };
+      if (/acquisition_outbound_programs/i.test(sql)) return { rows: [{ payload: {} }] };
+      if (/GovernedOutbound|governed_outbound/i.test(sql)) return { rows: [], rowCount: 0 };
       if (/ALTER TABLE companies/i.test(sql)) return { rows: [], rowCount: 0 };
       if (/SELECT id, domain, website FROM companies/i.test(sql)) return { rows: [{ id: 3 }], rowCount: 1 };
       if (/INSERT INTO prospects/i.test(sql)) return { rows: [], rowCount: 0 };
@@ -335,6 +337,12 @@ test('promoteRecord recovers an existing same-tenant verified prospect without d
       return { rows: [], rowCount: 0 };
     },
   };
+  const qualificationNotes = [
+    '| business_evidence: {"evidence":[',
+    '{"source":"website","statement":"Manages short-term rental properties in NH","kind":"facility_buyer"},',
+    '{"source":"website","statement":"Offers full-service STR management","kind":"purchasing_signal"}',
+    ']}',
+  ].join('');
   const result = await promoteRecord({
     id: 'unenriched-9',
     client_id: 10,
@@ -343,6 +351,8 @@ test('promoteRecord recovers an existing same-tenant verified prospect without d
     website_url: 'https://existing-str.example',
     location: 'Manchester, NH',
     vertical: 'str_manager',
+    targetingRationale: 'Manages short-term rental properties in NH',
+    notes: qualificationNotes,
   }, {
     db,
     enrich: async () => ({ email: 'ops@existing-str.example', contact: 'Owner', source: ['website_email'] }),
