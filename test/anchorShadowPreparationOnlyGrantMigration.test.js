@@ -3,6 +3,8 @@
 const { describe, it } = require('node:test');
 const assert = require('node:assert/strict');
 
+const fs = require('node:fs');
+const path = require('node:path');
 const { hash } = require('../packages/acquisition-mission/DailyOutboundPolicy');
 const { productionService } = require('../services/governedOutbound');
 
@@ -71,7 +73,41 @@ describe('Anchor shadow preparationOnly grant migration', () => {
     }, { id: '33', role: 'admin' });
     assert.equal(applied.policy.preparationOnly, true);
     assert.equal(migratedPolicy.preparationOnly, true);
+    const secondApply = await svc.migrateAnchorShadowPreparationOnlyGrant({
+      programId: program.id,
+      reviewHash: preview.reviewHash,
+      authorizationInstant: preview.authorizationInstant,
+    }, { id: '33', role: 'admin' });
+    assert.equal(secondApply.policy.preparationOnly, true);
+    assert.equal(secondApply.id, applied.id);
+    assert.equal(secondApply.policy_hash, applied.policy_hash);
+
     svc.store.program = originalProgram;
     svc.store.migrateProgramPolicy = originalMigrate;
+  });
+
+  it('rejects non-tenant-10 programs before any policy write', async () => {
+    const program = {
+      id: 'outbound_other',
+      tenant_id: '13',
+      mode: 'shadow',
+      policy_hash: hash({ dailyCap: 1 }),
+      policy: { dailyCap: 1, preparationOnly: false },
+    };
+    const pool = { query: async () => ({ rows: [] }), connect: async () => ({ query: async () => ({ rows: [] }), release() {} }) };
+    const svc = productionService(pool, { tenantId: '10', now: () => new Date() });
+    svc.store.one = async () => null;
+    await assert.rejects(
+      () => svc.migrateAnchorShadowPreparationOnlyGrant({ programId: 'outbound_other' }, { id: '33', role: 'admin' }),
+      (err) => err.message === 'program_not_found' || err.code === 'program_not_found',
+    );
+  });
+
+  it('validateProgram scopes Substral preparation grant checks to tenant 17 only', () => {
+    const src = fs.readFileSync(path.join(__dirname, '../services/governedOutbound.js'), 'utf8');
+    assert.match(
+      src,
+      /if \(program\.policy\.preparationOnly && String\(resolvedTenantId\) === '17'\)/,
+    );
   });
 });

@@ -212,6 +212,11 @@ function service({
       : await store.program();
     if (!program) fail('program_not_found');
     if (input.programId && program.id !== input.programId) fail('program_id_mismatch');
+    const existingPolicy = program.policy || {};
+    if (existingPolicy.preparationOnly === true) {
+      if (hash(existingPolicy) !== program.policy_hash) fail('policy_changed');
+      return program;
+    }
     const applyAttempt = input.reviewHash != null && String(input.reviewHash).length > 0;
     if (applyAttempt && !input.authorizationInstant) fail('policy_review_stale');
     const authorizationNow = applyAttempt

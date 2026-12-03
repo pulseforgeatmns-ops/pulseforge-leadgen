@@ -3,12 +3,9 @@
 /**
  * Anchor acquisition replacement canary (Tenant 10). Lives in the deploy tree so it survives Render instance replacement.
  *
- * Prerequisite (legacy shadow program missing preparationOnly):
- *   node scripts/engineering/migrateAnchorShadowPreparationOnlyGrant.cjs --confirm-production --operator=33 --program-id=outbound_9efe7a42b887124b7533c6d5
- *
- * Render shell:
+ * Render shell (migration then canary; sending stays off):
  *   cd /opt/render/project/src   # or repo root
- *   node scripts/engineering/replacementCanaryReviewOrchestrator.cjs --confirm-production
+ *   node scripts/engineering/migrateAnchorShadowPreparationOnlyGrant.cjs --confirm-production --operator=33 --program-id=outbound_9efe7a42b887124b7533c6d5 && node scripts/engineering/replacementCanaryReviewOrchestrator.cjs --confirm-production
  *
  * Sends nothing; stops after REPLACEMENT_CANARY_REVIEW JSON.
  */
