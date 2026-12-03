@@ -8,7 +8,7 @@ const {
   evaluateFacilityBuyerCandidate,
   hasSubstantiveBuyerEvidence,
 } = require('../services/acquisitionFacilityBuyerQualification');
-const { resolveMissionAllowedCities } = require('./missionGeography');
+const { LONG_HOLD_AFTER_ATTEMPT } = require('./scoutEnrichmentEligibility');
 
 const EJECT_AFTER_PROMOTION_REASONS = Object.freeze([
   'outside_geography',
@@ -29,6 +29,12 @@ function parseNotesPayload(notes, marker) {
   }
 }
 
+function appendQueueTerminalNote(notes, payload) {
+  const base = String(notes || '').trim();
+  const marker = ` | queue_terminal: ${JSON.stringify(payload)}`;
+  return base.includes('| queue_terminal:') ? base : (base ? `${base}${marker}` : marker.trim());
+}
+
 function queueRecordToCandidate(record = {}) {
   const discovery = parseNotesPayload(record.notes, 'discovery') || {};
   return {
@@ -46,7 +52,7 @@ function queueRecordToCandidate(record = {}) {
   };
 }
 
-function shouldEjectQueueRow(reason) {
+function shouldTerminalizeQueueRow(reason) {
   return EJECT_AFTER_PROMOTION_REASONS.includes(reason)
     || isLegacyReconciliationRemoveReason(reason);
 }
@@ -93,7 +99,7 @@ function deferPaidVerificationBeforeBouncer(record = {}) {
     : (Array.isArray(businessEvidence) ? businessEvidence : []);
 
   if (facilityDecision?.admission?.status === 'rejected') {
-    return { reason: 'qualification_rejected', eject: true };
+    return { reason: 'qualification_rejected', terminalize: true };
   }
 
   const evaluation = evaluateFacilityBuyerCandidate({
@@ -106,45 +112,83 @@ function deferPaidVerificationBeforeBouncer(record = {}) {
   });
 
   if (evaluation.disposition === 'reject') {
-    return { reason: 'qualification_rejected', eject: true };
+    return { reason: 'qualification_rejected', terminalize: true };
   }
 
   if (evaluation.disposition === 'defer' && !hasSubstantiveBuyerEvidence(evidence)) {
-    return { reason: 'qualification_evidence_deferred', eject: false };
+    return { reason: 'qualification_evidence_deferred', terminalize: false };
   }
 
   const procurementMissing = facilityDecision?.procurement?.missingEvidence;
   if (Array.isArray(procurementMissing) && procurementMissing.length
     && !hasSubstantiveBuyerEvidence(evidence)) {
-    return { reason: 'qualification_evidence_deferred', eject: false };
+    return { reason: 'qualification_evidence_deferred', terminalize: false };
   }
 
   return null;
 }
 
-async function ejectFromEnrichmentQueue(db, record, reason) {
-  if (!record?.id || !db?.query) return false;
-  const { rowCount } = await db.query(
-    'DELETE FROM scout_unenriched WHERE id = $1 AND client_id = $2',
-    [record.id, record.client_id],
-  );
+function buildTerminalPayload(record, reason, extra = {}) {
+  const discovery = parseNotesPayload(record.notes, 'discovery');
+  const facilityDecision = parseNotesPayload(record.notes, 'facility_decision');
+  const placeId = facilityDecision?.facilityDecision?.recognition?.evidence
+    ?.find(x => x?.field === 'google_place_type')?.value ?? null;
+  return {
+    version: 'queue-terminal-v1',
+    reason,
+    at: new Date().toISOString(),
+    domain: record.domain || null,
+    company: record.company || null,
+    vertical: record.vertical || null,
+    location: record.location || null,
+    discovery,
+    facilityDecision: facilityDecision || null,
+    placeId: record.place_id || placeId || null,
+    ...extra,
+  };
+}
+
+/**
+ * Terminal queue lifecycle: keep the row for identity dedupe and audit notes,
+ * exclude it from enrichment selection, and block new queue INSERTs for the
+ * same domain or company name.
+ */
+async function terminalizeEnrichmentQueueRow(db, record, reason, extra = {}) {
+  if (!record?.id || !db?.query || !shouldTerminalizeQueueRow(reason)) return false;
+  const payload = buildTerminalPayload(record, reason, extra);
+  const notes = appendQueueTerminalNote(record.notes, payload);
+  const { rowCount } = await db.query(`
+    UPDATE scout_unenriched
+    SET notes = $3,
+        enrichment_attempts = GREATEST(COALESCE(enrichment_attempts, 0), $4),
+        last_attempt_at = NOW()
+    WHERE id = $1
+      AND client_id = $2
+      AND COALESCE(notes, '') NOT LIKE '%| queue_terminal:%'
+  `, [record.id, record.client_id, notes, LONG_HOLD_AFTER_ATTEMPT]);
   return rowCount > 0;
 }
 
 async function finalizeScoutUnenrichedPromotion(db, record, result) {
-  if (!shouldEjectQueueRow(result?.reason)) return result;
-  await ejectFromEnrichmentQueue(db, record, result.reason);
-  return { ...result, ejected: true };
+  if (!shouldTerminalizeQueueRow(result?.reason)) return result;
+  const terminalized = await terminalizeEnrichmentQueueRow(db, record, result.reason);
+  return { ...result, terminalized: terminalized === true };
 }
+
+// Back-compat alias for earlier review terminology.
+const shouldEjectQueueRow = shouldTerminalizeQueueRow;
 
 module.exports = {
   EJECT_AFTER_PROMOTION_REASONS,
   parseNotesPayload,
+  appendQueueTerminalNote,
+  buildTerminalPayload,
+  shouldTerminalizeQueueRow,
   shouldEjectQueueRow,
   permanentMissionMismatch,
   deferPaidVerificationBeforeBouncer,
   admissionContextFromConfig,
   queueRecordToCandidate,
-  ejectFromEnrichmentQueue,
+  terminalizeEnrichmentQueueRow,
   finalizeScoutUnenrichedPromotion,
 };

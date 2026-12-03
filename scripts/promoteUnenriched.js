@@ -236,7 +236,7 @@ async function promoteRecordScoped(record, {
     client_id: record.client_id,
   };
   const verificationDeferral = queueHygiene.deferPaidVerificationBeforeBouncer(record);
-  if (verificationDeferral?.eject) {
+  if (verificationDeferral?.terminalize) {
     return queueHygiene.finalizeScoutUnenrichedPromotion(db, record, {
       promoted: false, recovered: false, emailResolved: true, emailVerified: false,
       reason: verificationDeferral.reason,
