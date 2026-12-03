@@ -94,6 +94,8 @@ async function run(t, part) {
   // policy row research-only never touches; it is in every history snapshot.
   await pool.query(`INSERT INTO api_spend_policies(provider,daily_request_limit,monthly_request_limit,daily_usd_limit,monthly_usd_limit,paused,updated_by)
     VALUES('google_places',NULL,NULL,50,500,false,'operator')`);
+  const { ensureApiUsageSchema } = require('../utils/apiSpendControl');
+  await ensureApiUsageSchema(pool);
   assert.equal(await count("SELECT count(*)::int n FROM acquisition_outbound_items WHERE tenant_id='10' AND status='pending'"), 1,
     'fixture mirrors production: prepared envelope not drained');
   assert.equal(await count("SELECT count(*)::int n FROM anchor_email_quarantines WHERE tenant_id='10'"), 1);
