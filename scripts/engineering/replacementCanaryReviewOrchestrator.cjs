@@ -35,9 +35,17 @@ function die(message, detail, exitCode = 1) {
   process.exit(exitCode);
 }
 
+function parseMode(argv) {
+  const prepareOnly = argv.includes('--prepare-replacement-canary');
+  return { prepareOnly };
+}
+
 function requireFlag(argv) {
   if (!argv.includes('--confirm-production')) {
-    console.log('Usage: node scripts/engineering/replacementCanaryReviewOrchestrator.cjs --confirm-production');
+    console.log(`Usage: node scripts/engineering/replacementCanaryReviewOrchestrator.cjs --confirm-production
+
+After policy migration and provider budgets (skips DDL migrations and API budget bootstrap):
+  node scripts/engineering/replacementCanaryReviewOrchestrator.cjs --confirm-production --prepare-replacement-canary`);
     process.exit(2);
   }
 }
@@ -220,6 +228,39 @@ async function loadPinnedProgram(pool) {
   return { ...row, policy: typeof row.policy === 'string' ? JSON.parse(row.policy) : row.policy };
 }
 
+async function summarizeProgramPreparationEligibility(pool, program) {
+  const { windowReason, clock } = require(path.join(ROOT, 'packages/acquisition-mission/DailyOutboundPolicy'));
+  const now = new Date();
+  const windowBlock = windowReason(program.policy, now, false);
+  const { GovernedOutboundStore } = require(path.join(ROOT, 'services/governedOutboundStore'));
+  const store = new GovernedOutboundStore(pool, TENANT_ID);
+  const day = clock(now).day;
+  const counts = await store.preparationCounts(program, day);
+  const active = (await pool.query(
+    `SELECT id, status, local_day FROM acquisition_outbound_envelopes
+     WHERE tenant_id=$1 AND program_id=$2 AND status NOT IN ('cancelled','expired')
+     ORDER BY created_at DESC LIMIT 3`,
+    [TENANT_ID, PROGRAM_ID],
+  )).rows;
+  const policy = program.policy || {};
+  const dailyCap = Number(policy.dailyCap);
+  const totalCap = Number(policy.totalCap);
+  const todayRemaining = Number.isFinite(dailyCap) ? Math.max(0, dailyCap - Number(counts?.today || 0)) : null;
+  const totalRemaining = Number.isFinite(totalCap) ? Math.max(0, totalCap - Number(counts?.total || 0)) : null;
+  const eligible = !windowBlock && todayRemaining > 0 && totalRemaining > 0;
+  return {
+    eligible,
+    windowBlock,
+    policyWindow: { startsAt: policy.startsAt, expiresAt: policy.expiresAt },
+    localDay: day,
+    preparationCounts: counts,
+    caps: { dailyCap, totalCap, todayRemaining, totalRemaining },
+    activeEnvelopes: active,
+    mode: program.mode,
+    preparationOnly: policy.preparationOnly === true,
+  };
+}
+
 async function supersedePinnedEnvelope(pool, actor) {
   const env = (await pool.query(
     `SELECT * FROM acquisition_outbound_envelopes WHERE id=$1 AND tenant_id=$2 FOR SHARE`,
@@ -229,6 +270,15 @@ async function supersedePinnedEnvelope(pool, actor) {
   if (env.program_id !== PROGRAM_ID) die('envelope_program_mismatch', { expected: PROGRAM_ID, actual: env.program_id });
   if (env.status === 'cancelled') {
     return { skipped: true, reason: 'envelope_already_superseded', envelopeId: SUPERSEDE_ENVELOPE_ID };
+  }
+  if (env.status === 'expired') {
+    return {
+      skipped: true,
+      reason: 'envelope_expired_preserved',
+      envelopeId: SUPERSEDE_ENVELOPE_ID,
+      localDay: env.local_day,
+      status: env.status,
+    };
   }
   if (env.status !== 'frozen') die('envelope_not_frozen', { status: env.status });
   if (env.approval_id) die('envelope_already_authorized', { approvalId: env.approval_id });
@@ -943,14 +993,9 @@ async function buildCanaryReview(pool) {
 
 async function main() {
   requireFlag(process.argv);
+  const { prepareOnly } = parseMode(process.argv);
   if (!process.env.DATABASE_URL) die('database_url_missing');
   if (!fs.existsSync(path.join(ROOT, 'server.js'))) die('app_root_invalid', { expected: ROOT });
-
-  const remote = await remoteChecks();
-  if (!remote.ok) die('remote_preflight_failed', { remote });
-  const releaseSha = remote.revision.revision;
-  const approvalRef = approvalRefForRevision(releaseSha);
-  process.env.SUPERSEDE_APPROVAL_REF = approvalRef;
 
   const pool = require(path.join(ROOT, 'db'));
   const { ensureApiUsageSchema } = require(path.join(ROOT, 'utils/apiSpendControl'));
@@ -962,11 +1007,36 @@ async function main() {
   if (!baseline.ok) die('baseline_schema_missing', baseline);
 
   const actor = await assertOperator33(pool);
-  const migration = await applyMigrations(pool);
-  const schemaAfter = await schemaRequiredAfterMigrate(pool);
-  if (!schemaAfter.ok) die('schema_after_migrate_failed', schemaAfter);
+  let remote = null;
+  let releaseSha = null;
+  let approvalRef = null;
+  let migration = { skipped: true, reason: 'prepare_replacement_canary' };
+  let schemaAfter = null;
+
+  if (prepareOnly) {
+    schemaAfter = await schemaRequiredAfterMigrate(pool);
+    if (!schemaAfter.ok) die('schema_incomplete', schemaAfter);
+    const { resolveDeployedRevision } = require(path.join(ROOT, 'services/maxReliability/platformRevision'));
+    const rev = resolveDeployedRevision(process.env);
+    releaseSha = rev.ok ? rev.revision : null;
+    approvalRef = releaseSha ? approvalRefForRevision(releaseSha) : null;
+    if (approvalRef) process.env.SUPERSEDE_APPROVAL_REF = approvalRef;
+  } else {
+    remote = await remoteChecks();
+    if (!remote.ok) die('remote_preflight_failed', { remote });
+    releaseSha = remote.revision.revision;
+    approvalRef = approvalRefForRevision(releaseSha);
+    process.env.SUPERSEDE_APPROVAL_REF = approvalRef;
+    migration = await applyMigrations(pool);
+    schemaAfter = await schemaRequiredAfterMigrate(pool);
+    if (!schemaAfter.ok) die('schema_after_migrate_failed', schemaAfter);
+  }
 
   const program = await loadPinnedProgram(pool);
+  const programEligibility = await summarizeProgramPreparationEligibility(pool, program);
+  if (!programEligibility.eligible) {
+    die('program_not_eligible_for_preparation', { programEligibility });
+  }
   const prerequisites = await runNonMutatingPrerequisites(pool);
   const supersede = await supersedePinnedEnvelope(pool, actor);
   const preparation = await runScopedShadowPreparation(pool, program, prerequisites);
@@ -975,6 +1045,7 @@ async function main() {
   const exitCode = REPLACEMENT_CANARY_REVIEW.ok ? 0 : 4;
   console.log(JSON.stringify({
     ok: REPLACEMENT_CANARY_REVIEW.ok === true,
+    mode: prepareOnly ? 'prepare_replacement_canary' : 'full_rollout',
     releaseSha,
     approvalRef,
     remote,
@@ -982,6 +1053,7 @@ async function main() {
     operator: { id: OPERATOR_ID, admissionPolicy: actor.admissionPolicy },
     schema: { baseline, afterMigrate: schemaAfter },
     migration,
+    programEligibility,
     prerequisites,
     supersede,
     preparation,
