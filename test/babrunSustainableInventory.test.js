@@ -313,5 +313,8 @@ test('generation-limit backoff does not claim provider failures exhaust the mark
   assert.equal(backoff.reason, 'repeated_zero_yield_generation_limit_reached');
   assert.equal(backoff.diversify, false);
   assert.equal(backoff.retryAt, '2026-10-06T14:45:00.000Z');
-  assert.equal(await loadScoutDiscoveryBackoff(pool, '13', 'same-search', new Date(backoff.retryAt)), null);
+  const resumed = await loadScoutDiscoveryBackoff(pool, '13', 'same-search', new Date(backoff.retryAt));
+  assert.equal(resumed.reason, 'repeated_zero_yield_generation_limit_recheck');
+  assert.equal(resumed.diversify, true);
+  assert.equal(resumed.searchGeneration, 100);
 });
