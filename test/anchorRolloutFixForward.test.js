@@ -76,6 +76,7 @@ test('verifyEmail blocks Bouncer for deferred qualification without provider cal
     });
     assert.equal(bouncerCalled, false);
     assert.equal(result.verificationBlocked, true);
+    assert.equal(result.method, 'verification_blocked');
     assert.equal(result.reason, 'qualification_evidence_deferred');
   } finally {
     globalThis.fetch = originalFetch;
