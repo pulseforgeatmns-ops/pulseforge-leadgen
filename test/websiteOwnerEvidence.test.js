@@ -103,15 +103,31 @@ test('actual promotion opts in only for Babrun, independently of shared Scout CO
   const filename = path.join(__dirname, '../scripts/promoteUnenriched.js');
   const source = fs.readFileSync(filename, 'utf8');
   const body = source.slice(source.indexOf('async function promoteRecord('), source.indexOf('\nasync function run()'));
-  const context = { ...require('../utils/anchorResearchProviderPause'), module: { exports: {} }, console: { log() {} }, require: createRequire(filename),
-    configuredServiceAreas: () => [], promotionServiceAreaMatch: () => null };
+  const queueHygieneForPromotion = createRequire(filename)('../utils/scoutUnenrichedQueueHygiene');
+  const missionGeography = createRequire(filename)('../utils/missionGeography');
+  const context = {
+    ...require('../utils/anchorResearchProviderPause'),
+    module: { exports: {} },
+    console: { log() {} },
+    require: createRequire(filename),
+    configuredServiceAreas: () => [],
+    promotionServiceAreaMatch: () => null,
+    promotionAdmissionContext(clientConfig, missionPayload) {
+      return queueHygieneForPromotion.admissionContextFromConfig(clientConfig, missionPayload || {});
+    },
+    resolveMissionAllowedCities: missionGeography.resolveMissionAllowedCities,
+  };
   vm.runInNewContext(body + '\nmodule.exports = promoteRecord;', context);
   for (const clientId of [10, 13, 17]) await t.test(`tenant ${clientId}`, async () => {
     const calls = [];
     const result = await context.module.exports({ id: 1, client_id: clientId, domain }, {
       loadClientConfig: async () => ({}), verify: async () => { throw new Error('unexpected verification'); },
       enrich: async (...args) => { calls.push(args); return null; },
-      db: { query: async sql => { assert.match(sql, /UPDATE scout_unenriched/); return { rows: [] }; } },
+      db: { query: async sql => {
+        if (/FROM acquisition_outbound_programs/.test(sql)) return { rows: [] };
+        assert.match(sql, /UPDATE scout_unenriched/);
+        return { rows: [] };
+      } },
     });
     assert.equal(result.reason, 'email_unresolved');
     assert.equal(calls.length, 1); assert.equal(calls[0][0], domain); assert.equal(calls[0][1], 'owner');
