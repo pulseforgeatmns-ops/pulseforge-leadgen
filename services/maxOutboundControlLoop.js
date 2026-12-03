@@ -244,16 +244,28 @@ function buildControlPlan({
   const dispatchCapacityNow = Math.max(0, Number(
     operating.dispatchCapacityNow ?? operating.dispatchableDailyCapacity ?? 0
   ));
+  const recommendedSafeDailyCapacity = Math.max(0, Number(operating.recommendedSafeDailyCapacity || 0));
   let planningDailyCapacity = Math.max(0, Number(operating.planningDailyCapacity ?? NaN));
   if (!Number.isFinite(planningDailyCapacity)) {
     const legacyDispatchable = Math.max(0, Number(operating.dispatchableDailyCapacity ?? 0));
-    if (legacyDispatchable > 0) {
+    if (legacyDispatchable > 0 && authorizationLimitedCapacity > 0) {
       planningDailyCapacity = Math.min(authorizationLimitedCapacity, legacyDispatchable);
-    } else if (authorizationLimitedCapacity > 0 && nextEligibleScheduleCapacity > 0) {
-      planningDailyCapacity = Math.min(authorizationLimitedCapacity, nextEligibleScheduleCapacity);
+    } else if (authorizationLimitedCapacity > 0 && nextEligibleScheduleCapacity > 0 && recommendedSafeDailyCapacity > 0) {
+      planningDailyCapacity = Math.min(recommendedSafeDailyCapacity, nextEligibleScheduleCapacity);
+    } else if (authorizationLimitedCapacity > 0 && recommendedSafeDailyCapacity > 0) {
+      planningDailyCapacity = Math.min(recommendedSafeDailyCapacity, authorizationLimitedCapacity);
     } else {
-      planningDailyCapacity = Math.max(0, authorizationLimitedCapacity);
+      planningDailyCapacity = 0;
     }
+  } else if (
+    authorizationLimitedCapacity > 0
+    && recommendedSafeDailyCapacity > 0
+    && nextEligibleScheduleCapacity > 0
+    && planningDailyCapacity < Math.min(recommendedSafeDailyCapacity, nextEligibleScheduleCapacity)
+    && planningDailyCapacity <= authorizationLimitedCapacity
+  ) {
+    // Legacy snapshots tied planning to authorization; decouple when schedule headroom exists.
+    planningDailyCapacity = Math.min(recommendedSafeDailyCapacity, nextEligibleScheduleCapacity);
   }
   const dispatchableDailyCapacity = dispatchCapacityNow;
   const buffer = planningDailyCapacity * boundedInt(targetDays, DEFAULT_TARGET_DAYS, 1, 7);

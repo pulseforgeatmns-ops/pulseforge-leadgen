@@ -24,15 +24,18 @@ test('Max derives a three-day inventory target from Emmett effective capacity, e
     now: inWindow,
   });
   assert.equal(authorizationBound.state, 'critical');
-  assert.equal(authorizationBound.safeDailyCapacity, 5);
+  assert.equal(authorizationBound.authorizationLimitedCapacity, 5);
+  assert.equal(authorizationBound.safeDailyCapacity, 8);
+  assert.equal(authorizationBound.planningDailyCapacity, 8);
   assert.equal(authorizationBound.dispatchableDailyCapacity, 5);
+  assert.equal(authorizationBound.dispatchCapacityNow, 5);
   assert.equal(authorizationBound.effectiveDailyCapacity, 5);
   assert.equal(authorizationBound.recommendedSafeDailyCapacity, 16);
   assert.equal(authorizationBound.limitingFactor, 'authorization_daily_cap');
   assert.equal(authorizationBound.todayRemaining, 4);
-  assert.equal(authorizationBound.targetInventory, 15);
+  assert.equal(authorizationBound.targetInventory, 24);
   assert.equal(authorizationBound.cleanInventory, 2);
-  assert.equal(authorizationBound.deficit, 13);
+  assert.equal(authorizationBound.deficit, 22);
   assert.equal(authorizationBound.shouldReplenish, true);
   assert.match(authorizationBound.capacityReason, /authorization limits daily sends to 5/i);
 
