@@ -269,7 +269,11 @@ function buildControlPlan({
   }
   const dispatchableDailyCapacity = dispatchCapacityNow;
   const buffer = planningDailyCapacity * boundedInt(targetDays, DEFAULT_TARGET_DAYS, 1, 7);
-  const target = policy?.totalCap != null ? Math.min(buffer, Math.max(0, policy.totalCap - Number(totalAttempted || 0))) : buffer;
+  const remainingTotalSendAuthorization = policy?.totalCap != null
+    ? Math.max(0, policy.totalCap - Number(totalAttempted || 0))
+    : null;
+  // Inventory buffer follows planning headroom; remaining total grant bounds sends/preparation, not Scout research targets.
+  const target = buffer;
   const clean = Math.max(0, Number(cleanInventory || 0));
   const deficit = Math.max(0, target - clean);
   const todayRemaining = Math.max(0, dispatchCapacityNow - Math.max(0, Number(sentToday || 0)));
@@ -300,6 +304,11 @@ function buildControlPlan({
     todayRemaining,
     targetDays: boundedInt(targetDays, DEFAULT_TARGET_DAYS, 1, 7),
     targetInventory: target,
+    inventoryBufferTarget: buffer,
+    remainingTotalSendAuthorization,
+    sendBoundedInventoryTarget: remainingTotalSendAuthorization != null
+      ? Math.min(buffer, remainingTotalSendAuthorization)
+      : null,
     cleanInventory: clean,
     deficit,
     shouldReplenish: deficit > 0 && planningDailyCapacity > 0,
