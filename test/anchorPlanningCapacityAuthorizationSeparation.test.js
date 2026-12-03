@@ -51,6 +51,35 @@ test('production auth cap 1 with Emmett 16 and schedule 8 plans inventory at 8 n
   assert.equal(plan.shouldReplenish, true);
 });
 
+test('remaining total send grant does not collapse inventory buffer target', () => {
+  const preWindow = new Date('2026-09-28T12:51:00.000Z');
+  const plan = buildControlPlan({
+    operatingCapacity: {
+      recommendedSafeDailyCapacity: 16,
+      authorizationLimitedCapacity: 1,
+      scheduleLimitedCapacity: 8,
+      nextEligibleScheduleCapacity: 8,
+      dispatchCapacityNow: 0,
+      planningDailyCapacity: 8,
+      dispatchableDailyCapacity: 0,
+      effectiveDailyCapacity: 1,
+      governor: 'proceed',
+      healthScore: 82,
+    },
+    cleanInventory: 1,
+    targetDays: 3,
+    totalAttempted: 0,
+    policy: { dailyCap: 1, totalCap: 1 },
+    now: preWindow,
+  });
+  assert.equal(plan.planningDailyCapacity, 8);
+  assert.equal(plan.targetInventory, 24);
+  assert.equal(plan.remainingTotalSendAuthorization, 1);
+  assert.equal(plan.sendBoundedInventoryTarget, 1);
+  assert.equal(plan.deficit, 23);
+  assert.equal(plan.shouldReplenish, true);
+});
+
 test('legacy planning snapshot collapsed to authorization is upgraded for replenishment', () => {
   const preWindow = new Date('2026-09-28T12:51:00.000Z');
   const plan = buildControlPlan({
@@ -76,4 +105,30 @@ test('legacy planning snapshot collapsed to authorization is upgraded for replen
   assert.equal(plan.deficit, 23);
   assert.equal(plan.shouldReplenish, true);
   assert.equal(plan.dispatchCapacityNow, 0);
+});
+
+test('buildControlPlan matches production path after Emmett + infrastructure operating snapshot', () => {
+  const preWindow = new Date('2026-09-28T12:51:00.000Z');
+  const operating = assessOperatingCapacity({
+    assessed: ASSESSED,
+    policy: POLICY,
+    now: preWindow,
+  });
+  const plan = buildControlPlan({
+    dailyCap: POLICY.dailyCap,
+    emmettCapacity: ASSESSED.capacity.recommended,
+    operatingCapacity: operating,
+    assessed: ASSESSED,
+    sentToday: 0,
+    totalAttempted: 99,
+    cleanInventory: 1,
+    targetDays: 3,
+    policy: POLICY,
+    now: preWindow,
+  });
+  assert.equal(plan.planningDailyCapacity, 8);
+  assert.equal(plan.targetInventory, 24);
+  assert.equal(plan.remainingTotalSendAuthorization, 1);
+  assert.equal(plan.deficit, 23);
+  assert.equal(plan.shouldReplenish, true);
 });
