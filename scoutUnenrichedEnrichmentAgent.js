@@ -118,6 +118,7 @@ async function runScoped(params = {}) {
       if (promoted) summary.promoted++;
       else if (recovered) summary.recovered++;
       else summary.unresolved++;
+      await require('./utils/scoutUnenrichedQueueHygiene').finalizeScoutUnenrichedPromotion(db, record, result);
     } catch (error) {
       controlRejected = isResearchProviderControlError(error);
       if (controlRejected) throw error;
