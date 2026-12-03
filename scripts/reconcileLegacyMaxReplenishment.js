@@ -20,17 +20,11 @@ const {
   resolveLegacyReconciliationOutcome,
 } = require('../utils/replenishmentVertical');
 const { ensureScoutUnenrichedTable } = require('../utils/scoutUnenrichedSchema');
+const { admissionContextFromConfig } = require('../utils/scoutUnenrichedQueueHygiene');
+const { resolveMissionAllowedCities } = require('../utils/missionGeography');
 
 const CLIENT_ID = 10;
 const SOURCE = 'max_buffer_replenishment';
-const DEFAULT_SERVICE_AREAS = [
-  'Manchester',
-  'Bedford',
-  'Goffstown',
-  'Hooksett',
-  'Londonderry',
-  'Auburn',
-];
 
 function parseArgs(argv = process.argv.slice(2)) {
   const apply = argv.includes('--apply');
@@ -114,7 +108,7 @@ async function loadMissionAdmissionContext(db) {
     LIMIT 1
   `, [String(CLIENT_ID)])).rows[0];
 
-  let missionSegment = 'short_term_rental';
+  let missionPayload = {};
   if (program?.source_mission_id) {
     const source = (await db.query(`
       SELECT payload
@@ -122,9 +116,7 @@ async function loadMissionAdmissionContext(db) {
       WHERE tenant_id = $1 AND id = $2
       LIMIT 1
     `, [String(CLIENT_ID), program.source_mission_id])).rows[0];
-    const structured = source?.payload?.structuredMission || {};
-    missionSegment = normalizeVertical(structured.market?.segment || structured.market?.industry || missionSegment)
-      || missionSegment;
+    missionPayload = source?.payload && typeof source.payload === 'object' ? source.payload : {};
   }
 
   const client = (await db.query(`
@@ -134,14 +126,17 @@ async function loadMissionAdmissionContext(db) {
     LIMIT 1
   `, [CLIENT_ID])).rows[0];
 
-  const serviceAreas = Array.isArray(client?.service_area) && client.service_area.length
-    ? client.service_area
-    : DEFAULT_SERVICE_AREAS;
+  const clientConfig = {
+    service_area: Array.isArray(client?.service_area) ? client.service_area : [],
+  };
+
+  const admissionContext = admissionContextFromConfig(clientConfig, missionPayload);
+  const allowedCities = resolveMissionAllowedCities(admissionContext);
 
   return {
-    missionSegment,
-    service_area: serviceAreas,
-    clientConfig: { service_area: serviceAreas },
+    ...admissionContext,
+    allowedCities,
+    sourceMissionId: program?.source_mission_id || null,
   };
 }
 
@@ -168,6 +163,9 @@ function planLegacyReconciliation(rows, admissionContext, options = {}) {
     clientId: CLIENT_ID,
     source: SOURCE,
     missionSegment: admissionContext.missionSegment,
+    allowedCities: admissionContext.allowedCities
+      || resolveMissionAllowedCities(admissionContext),
+    sourceMissionId: admissionContext.sourceMissionId || null,
     dryRun: options.dryRun !== false,
     scanned: rows.length,
     canonicalize: [],
