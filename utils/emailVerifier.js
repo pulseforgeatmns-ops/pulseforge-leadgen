@@ -156,6 +156,25 @@ async function verifyEmailScoped(email, options = {}) {
 
   const startedAt = Date.now();
 
+  const paidGate = require('./replenishmentPaidVerification').replenishmentPaidVerificationGate(
+    normalizedEmail,
+    options,
+  );
+  if (!paidGate.allowed) {
+    const blocked = require('./replenishmentPaidVerification').replenishmentVerificationBlockedResult(
+      paidGate.reason,
+      { method: 'bouncer' },
+    );
+    await logVerifierCall({
+      email: normalizedEmail,
+      status: blocked.status,
+      raw: blocked.raw,
+      durationMs: 0,
+      prospectId,
+    });
+    return blocked;
+  }
+
   if (!isBouncerEnabled()) {
     const result = await verifyWithMx(normalizedEmail, startedAt);
     setCached(normalizedEmail, result);

@@ -2164,7 +2164,28 @@ async function resolveEmailVerification(email, lead) {
 }
 
 async function resolveEmailVerificationScoped(email, lead) {
-  const result = await verifyEmail(email);
+  const result = await verifyEmail(email, {
+    clientId: lead?.client_id ?? lead?.clientId,
+    client_id: lead?.client_id ?? lead?.clientId,
+    tenantId: lead?.tenantId,
+    scoutUnenrichedRecord: lead?.scoutUnenrichedRecord,
+    record: lead?.scoutUnenrichedRecord || lead?.record,
+  });
+  if (result.verificationBlocked) {
+    return {
+      emailVerified: false,
+      emailVerificationMethod: result.method || result.vendor || 'bouncer',
+      verifiedAt: new Date(),
+      doNotContact: false,
+      emailStatus: result.status,
+      verifierResponse: result.raw,
+      verifierCheckedAt: new Date(),
+      note: `Paid verification blocked (${result.reason}).`,
+      reject: false,
+      verificationBlocked: true,
+      reason: result.reason,
+    };
+  }
   const doNotContact = ['invalid', 'catchall', 'risky'].includes(result.status);
 
   return {

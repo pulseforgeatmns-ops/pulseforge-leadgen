@@ -224,6 +224,13 @@ async function promoteRecordScoped(record, {
     });
   }
 
+  if (Number(record.client_id) === 10 && queueHygiene.hasGeographyReconsiderationPending(record)) {
+    const consumed = await queueHygiene.consumeGeographyReconsideration(db, record);
+    if (consumed) {
+      record.notes = queueHygiene.appendGeographyReconsiderationConsumed(record.notes);
+    }
+  }
+
   console.log(`[promoteUnenriched] Re-enriching ${record.company || domain} (${domain})...`);
   const enriched = await enrich(domain, 'owner', { ownerEvidence: Number(record.client_id) === 13 });
   if (!enriched?.email) {
@@ -265,7 +272,13 @@ async function promoteRecordScoped(record, {
       reason: verificationDeferral.reason,
     };
   }
-  const verification = await verify(enriched.email, lead);
+  const verification = await verify(enriched.email, { ...lead, scoutUnenrichedRecord: record, clientId: record.client_id });
+  if (verification.verificationBlocked) {
+    return {
+      promoted: false, recovered: false, emailResolved: true, emailVerified: false,
+      reason: verification.reason || 'verification_blocked',
+    };
+  }
   if (verification.reject) {
     console.log(`[promoteUnenriched] Email rejected (${verification.rejectReason}) — not promoted.`);
     return { promoted: false, recovered: false, emailResolved: true, emailVerified: false, reason: verification.rejectReason || 'verification_rejected' };
