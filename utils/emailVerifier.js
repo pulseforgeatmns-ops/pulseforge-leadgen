@@ -1,8 +1,8 @@
-const { withResearchProviderScope, assertResearchProviderAllowed, rethrowResearchProviderControl } = require('./anchorResearchProviderPause');
+const { withResearchProviderScope, assertResearchProviderAllowed, rethrowResearchProviderControl, resolveScopedTenantId } = require('./anchorResearchProviderPause');
+const { ApiSpendError } = require('./apiSpendControl');
+const { meteredBouncerEmailVerify } = require('./bouncerSpend');
 const pool = require('../db');
 const { validateEmail } = require('./emailValidation');
-
-const BOUNCER_VERIFY_URL = 'https://api.usebouncer.com/v1.1/email/verify';
 const CACHE_TTL_MS = 24 * 60 * 60 * 1000;
 const TIMEOUT_MS = 5000;
 const cache = new Map();
@@ -115,11 +115,11 @@ async function verifyEmail(email, options = {}) {
   const tenants = [options?.tenantId, options?.clientId, options?.client_id].filter(value => value != null);
   return withResearchProviderScope(tenants[0], () => {
     for (const tenant of tenants) assertResearchProviderAllowed('bouncer', tenant);
-    return verifyEmailScoped(email);
+    return verifyEmailScoped(email, options);
   });
 }
 
-async function verifyEmailScoped(email) {
+async function verifyEmailScoped(email, options = {}) {
   assertResearchProviderAllowed('bouncer');
   const normalizedEmail = normalizeEmail(email);
   if (!normalizedEmail || !normalizedEmail.includes('@')) {
@@ -172,24 +172,16 @@ async function verifyEmailScoped(email) {
 
   try {
     const fetchImpl = fetchOverride || globalThis.fetch;
-    if (typeof fetchImpl !== 'function') throw new Error('fetch_unavailable');
-
-    const verifyUrl = new URL(BOUNCER_VERIFY_URL);
-    verifyUrl.searchParams.set('email', normalizedEmail);
     assertResearchProviderAllowed('bouncer');
-    const response = await fetchImpl(verifyUrl.toString(), {
-      method: 'GET',
-      headers: {
-        'x-api-key': apiKey,
-      },
+    const tenantId = resolveScopedTenantId(options.tenantId ?? options.clientId ?? options.client_id);
+    const { response, raw: body } = await meteredBouncerEmailVerify({
+      email: normalizedEmail,
+      tenantId,
+      apiKey,
+      fetchImpl,
       signal: controller.signal,
     });
-
-    raw = await response.json().catch(() => ({
-      status: 'unknown',
-      reason: 'invalid_json_response',
-      http_status: response.status,
-    }));
+    raw = body;
 
     if (!response.ok) {
       raw = {
@@ -215,6 +207,18 @@ async function verifyEmailScoped(email) {
     return result;
   } catch (err) {
     rethrowResearchProviderControl(err);
+    if (err instanceof ApiSpendError) {
+      const reason = err.code || 'api_spend_denied';
+      raw = { status: 'unknown', reason, method: 'bouncer', spend_denied: true };
+      const result = { status: 'unknown', valid: false, reason, raw, vendor: 'bouncer', method: 'bouncer' };
+      await logVerifierCall({
+        email: normalizedEmail,
+        status: result.status,
+        raw,
+        durationMs: Date.now() - startedAt,
+      });
+      return result;
+    }
     const reason = err?.name === 'AbortError' ? 'verifier_timeout' : 'verifier_timeout';
     raw = { status: 'unknown', reason, error: err?.message || reason, method: 'bouncer' };
     const result = { status: 'unknown', valid: false, reason, raw, vendor: 'bouncer', method: 'bouncer' };

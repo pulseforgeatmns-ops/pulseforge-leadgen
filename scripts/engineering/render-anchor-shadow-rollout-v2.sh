@@ -253,7 +253,7 @@ async function supersedePinnedEnvelope(pool, actor) {
   };
 }
 
-const API_USAGE_PROVIDERS = ['google_gemini', 'google_places', 'hunter'];
+const API_USAGE_PROVIDERS = ['google_gemini', 'google_places', 'hunter', 'bouncer'];
 
 function normalizeEmailAddress(value) {
   return String(value || '').trim().toLowerCase();
@@ -434,7 +434,7 @@ async function establishApiProviderBudgets(pool) {
 
 async function establishBouncerVerificationBudget(pool) {
   const applicationRuntime = {
-    enforcesBouncerCreditLimitsBeforeProviderCall: false,
+    enforcesBouncerCreditLimitsBeforeProviderCall: true,
     preCallGates: [
       'anchorResearchProviderPause.assertResearchProviderAllowed(bouncer)',
       'BOUNCER_ENABLED',
@@ -442,7 +442,6 @@ async function establishBouncerVerificationBudget(pool) {
       'emailVerifier.verifyEmailScoped in_process_cache_24h',
     ],
     notEnforcedByApplication: [
-      'api_spend_policies (bouncer not in utils/apiSpendControl.PROVIDERS)',
       'verifier_call_log pre-reservation',
       'BOUNCER_DAILY_* environment variables',
     ],
