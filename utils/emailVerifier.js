@@ -163,7 +163,6 @@ async function verifyEmailScoped(email, options = {}) {
   if (!paidGate.allowed) {
     const blocked = require('./replenishmentPaidVerification').replenishmentVerificationBlockedResult(
       paidGate.reason,
-      { method: 'bouncer' },
     );
     await logVerifierCall({
       email: normalizedEmail,

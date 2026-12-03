@@ -2167,14 +2167,17 @@ async function resolveEmailVerificationScoped(email, lead) {
   const result = await verifyEmail(email, {
     clientId: lead?.client_id ?? lead?.clientId,
     client_id: lead?.client_id ?? lead?.clientId,
-    tenantId: lead?.tenantId,
+    tenantId: lead?.tenantId ?? lead?.client_id ?? lead?.clientId,
+    prospectId: lead?.prospectId ?? lead?.prospect_id ?? lead?.id,
     scoutUnenrichedRecord: lead?.scoutUnenrichedRecord,
     record: lead?.scoutUnenrichedRecord || lead?.record,
+    source: lead?.source,
+    replenishmentPolicyScope: lead?.replenishmentPolicyScope,
   });
   if (result.verificationBlocked) {
     return {
       emailVerified: false,
-      emailVerificationMethod: result.method || result.vendor || 'bouncer',
+      emailVerificationMethod: result.method || result.vendor || 'verification_blocked',
       verifiedAt: new Date(),
       doNotContact: false,
       emailStatus: result.status,

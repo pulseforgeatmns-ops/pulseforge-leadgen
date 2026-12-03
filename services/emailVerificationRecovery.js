@@ -52,6 +52,7 @@ function emptyVerificationRetryTelemetry() {
     // A failed candidate read happens before attempts, so it must not inflate
     // verificationRetryFailed or the per-attempt failure reason totals.
     verificationRetryLoadFailed: 0,
+    verificationRetryPolicyBlocked: 0,
     skipped: {
       verification_never_attempted: 0,
       verifier_unavailable: 0,
@@ -74,6 +75,7 @@ function mergeVerificationRetryTelemetry(target, delta = {}) {
     'verificationRetryInvalid',
     'verificationRetryFailed',
     'verificationRetryLoadFailed',
+    'verificationRetryPolicyBlocked',
   ]) {
     target[key] = Number(target[key] || 0) + Number(delta[key] || 0);
   }
@@ -132,6 +134,7 @@ function isRetryableUnverifiedReason(reason) {
 }
 
 function classifyRetryOutcome(verification = {}) {
+  if (verification.verificationBlocked === true) return 'policy_blocked';
   const status = String(verification.emailStatus || '').toLowerCase();
   if (verification.emailVerified === true && verification.reject !== true) return 'valid';
   if (status === 'invalid' || status === 'undeliverable') return 'invalid';
@@ -164,6 +167,38 @@ async function loadUnverifiedProspects(pool, { clientId, limit = 15 } = {}) {
     LIMIT $2
   `, [clientId, Math.max(1, Number(limit) || 15)]);
   return rows;
+}
+
+async function loadScoutUnenrichedRecordForProspect(pool, { clientId, companyId, email } = {}) {
+  const tenantId = validatedClientId(clientId);
+  const emailNorm = String(email || '').trim().toLowerCase();
+  if (companyId) {
+    const { rows } = await pool.query(`
+      SELECT u.*
+      FROM scout_unenriched u
+      JOIN companies c ON c.id = $1 AND c.client_id = u.client_id
+      WHERE u.client_id = $2
+        AND (
+          (COALESCE(c.domain, '') <> '' AND lower(u.domain) = lower(c.domain))
+          OR (c.name IS NOT NULL AND lower(trim(u.company)) = lower(trim(c.name)))
+        )
+      ORDER BY u.last_attempt_at DESC NULLS LAST
+      LIMIT 1
+    `, [companyId, tenantId]);
+    if (rows[0]) return rows[0];
+  }
+  if (emailNorm) {
+    const { rows } = await pool.query(`
+      SELECT *
+      FROM scout_unenriched
+      WHERE client_id = $1
+        AND notes ILIKE $2
+      ORDER BY last_attempt_at DESC NULLS LAST
+      LIMIT 1
+    `, [tenantId, `%${emailNorm}%`]);
+    if (rows[0]) return rows[0];
+  }
+  return null;
 }
 
 async function persistVerifiedRetry(pool, clientId, row, email, verification) {
@@ -256,13 +291,35 @@ async function retryUnverifiedEmailsScoped(pool, {
         continue;
       }
       failureReason = 'verification_exception';
+      let scoutUnenrichedRecord = null;
+      if (tenantId === 10) {
+        scoutUnenrichedRecord = await loadScoutUnenrichedRecordForProspect(pool, {
+          clientId: tenantId,
+          companyId: row.company_id,
+          email,
+        }).catch(() => null);
+      }
       const verification = await withResearchProviderScope(row.client_id, () => verify(email, {
+        id: row.id,
+        prospectId: row.id,
+        prospect_id: row.id,
+        client_id: tenantId,
+        clientId: tenantId,
+        tenantId,
         email,
+        scoutUnenrichedRecord,
+        replenishmentPolicyScope: tenantId === 10,
         source: ['verification_retry'],
         now,
       }));
       failureReason = 'unexpected_exception';
       const outcome = classifyRetryOutcome(verification);
+      if (outcome === 'policy_blocked') {
+        telemetry.verificationRetryPolicyBlocked += 1;
+        const blockReason = String(verification.reason || 'verification_blocked');
+        telemetry.skipped[blockReason] = Number(telemetry.skipped[blockReason] || 0) + 1;
+        continue;
+      }
       if (outcome === 'failed') {
         recordRetryFailure(telemetry, 'verification_failed');
         continue;
