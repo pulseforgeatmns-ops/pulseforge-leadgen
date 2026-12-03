@@ -58,6 +58,7 @@ jobs:
         run: |
           node --test \
             test/replacementCanaryExpiredEnvelopeRollout.test.js \
+            test/replacementCanaryResumeFrozenEnvelope.test.js \
             test/anchorShadowPreparationOnlyGrantMigration.test.js
       - name: Verify required checks for the candidate
         env:

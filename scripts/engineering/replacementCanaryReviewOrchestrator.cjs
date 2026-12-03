@@ -228,6 +228,36 @@ async function loadPinnedProgram(pool) {
   return { ...row, policy: typeof row.policy === 'string' ? JSON.parse(row.policy) : row.policy };
 }
 
+function capsBlockNewPreparation(programEligibility) {
+  if (!programEligibility || programEligibility.eligible) return false;
+  if (programEligibility.windowBlock) return false;
+  const caps = programEligibility.caps || {};
+  return caps.todayRemaining === 0 || caps.totalRemaining === 0;
+}
+
+async function findResumableReplacementEnvelope(pool, programEligibility) {
+  if (!capsBlockNewPreparation(programEligibility)) return null;
+  const localDay = programEligibility.localDay;
+  if (!localDay) return null;
+  const row = (await pool.query(
+    `SELECT id, status, local_day, program_id, approval_id, created_at
+     FROM acquisition_outbound_envelopes
+     WHERE tenant_id=$1 AND program_id=$2 AND status='frozen' AND approval_id IS NULL
+       AND local_day=$3 AND id <> $4
+     ORDER BY created_at DESC
+     LIMIT 1`,
+    [TENANT_ID, PROGRAM_ID, localDay, SUPERSEDE_ENVELOPE_ID],
+  )).rows[0];
+  if (!row) return null;
+  const pending = (await pool.query(
+    `SELECT COUNT(*)::int AS n FROM acquisition_outbound_items
+     WHERE envelope_id=$1 AND status='pending'`,
+    [row.id],
+  )).rows[0];
+  if (!pending?.n) return null;
+  return { ...row, pendingItemCount: pending.n };
+}
+
 async function summarizeProgramPreparationEligibility(pool, program) {
   const { windowReason, clock } = require(path.join(ROOT, 'packages/acquisition-mission/DailyOutboundPolicy'));
   const now = new Date();
@@ -1034,12 +1064,29 @@ async function main() {
 
   const program = await loadPinnedProgram(pool);
   const programEligibility = await summarizeProgramPreparationEligibility(pool, program);
+  let resumableEnvelope = null;
   if (!programEligibility.eligible) {
-    die('program_not_eligible_for_preparation', { programEligibility });
+    if (prepareOnly) {
+      resumableEnvelope = await findResumableReplacementEnvelope(pool, programEligibility);
+    }
+    if (!resumableEnvelope) {
+      die('program_not_eligible_for_preparation', { programEligibility });
+    }
   }
   const prerequisites = await runNonMutatingPrerequisites(pool);
   const supersede = await supersedePinnedEnvelope(pool, actor);
-  const preparation = await runScopedShadowPreparation(pool, program, prerequisites);
+  let preparation;
+  if (resumableEnvelope) {
+    preparation = {
+      skipped: true,
+      reason: 'resume_existing_frozen_envelope',
+      envelopeId: resumableEnvelope.id,
+      localDay: resumableEnvelope.local_day,
+      pendingItemCount: resumableEnvelope.pendingItemCount,
+    };
+  } else {
+    preparation = await runScopedShadowPreparation(pool, program, prerequisites);
+  }
   const REPLACEMENT_CANARY_REVIEW = await buildCanaryReview(pool);
 
   const exitCode = REPLACEMENT_CANARY_REVIEW.ok ? 0 : 4;
@@ -1054,6 +1101,11 @@ async function main() {
     schema: { baseline, afterMigrate: schemaAfter },
     migration,
     programEligibility,
+    resumeEnvelope: resumableEnvelope ? {
+      id: resumableEnvelope.id,
+      localDay: resumableEnvelope.local_day,
+      pendingItemCount: resumableEnvelope.pendingItemCount,
+    } : null,
     prerequisites,
     supersede,
     preparation,
@@ -1062,6 +1114,17 @@ async function main() {
   process.exit(exitCode);
 }
 
-main().catch((e) => {
-  die('unhandled', { message: String(e.message || e).slice(0, 200), code: e.code });
-});
+if (require.main === module) {
+  main().catch((e) => {
+    die('unhandled', { message: String(e.message || e).slice(0, 200), code: e.code });
+  });
+} else {
+  module.exports = {
+    capsBlockNewPreparation,
+    findResumableReplacementEnvelope,
+    summarizeProgramPreparationEligibility,
+    SUPERSEDE_ENVELOPE_ID,
+    PROGRAM_ID,
+    TENANT_ID,
+  };
+}
