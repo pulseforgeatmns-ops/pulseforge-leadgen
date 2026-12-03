@@ -29,4 +29,12 @@ describe('replacement canary governed continuity', () => {
     assert.match(src, /prospect_id\)/);
     assert.match(src, /prospectId = options\.prospectId/);
   });
+
+  it('skips Bouncer refresh when Max disposition is reject', () => {
+    const refreshSrc = fs.readFileSync(path.join(__dirname, '../services/emailVerificationRefresh.js'), 'utf8');
+    assert.match(refreshSrc, /qualificationBlocksBouncerRefresh/);
+    assert.match(refreshSrc, /qualification_rejected/);
+    const repairSrc = fs.readFileSync(path.join(__dirname, '../services/replacementCanaryAcquisitionRepair.js'), 'utf8');
+    assert.match(repairSrc, /bouncer_skipped_qualification_gate/);
+  });
 });

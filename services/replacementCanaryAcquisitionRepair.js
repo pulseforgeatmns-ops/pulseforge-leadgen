@@ -368,7 +368,16 @@ async function repairReplacementCanaryAcquisitionPath(pool, {
     }
   }
 
-  const bouncer = await ensureProspectBouncerVerification(pool, prospect, { tenantId, now });
+  const qualificationRejected = !qualification.ok
+    && ['reject', 'defer'].includes(String(qualification.decision?.disposition || ''));
+  const bouncer = (qualificationRejected || (continuation && !continuation.ok))
+    ? {
+      ok: false,
+      skipped: true,
+      code: 'bouncer_skipped_qualification_gate',
+      refresh: { skipped: true, code: qualificationRejected ? 'qualification_rejected' : 'no_pursue_candidate' },
+    }
+    : await ensureProspectBouncerVerification(pool, prospect, { tenantId, now });
   const paige = qualification.ok
     ? await recomposeFrozenItemSnapshot({
       pool,
