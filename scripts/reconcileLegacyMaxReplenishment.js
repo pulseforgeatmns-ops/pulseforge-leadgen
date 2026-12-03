@@ -327,7 +327,7 @@ async function applyLegacyReconciliation(db, plan) {
 
 async function runLegacyMaxReplenishmentReconciliation(options = {}) {
   const db = options.db || pool;
-  const args = options.args || parseArgs(options.argv || []);
+  const args = options.args || parseArgs(options.argv);
   if (options.skipEnsureTable !== true) {
     await ensureScoutUnenrichedTable();
   }

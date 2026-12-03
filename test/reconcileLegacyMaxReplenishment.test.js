@@ -62,6 +62,24 @@ test('parseArgs defaults to dry-run and requires confirm-production for apply', 
   );
 });
 
+test('runLegacyMaxReplenishmentReconciliation reads process.argv when args not passed', async () => {
+  const saved = process.argv;
+  process.argv = ['node', 'scripts/reconcileLegacyMaxReplenishment.js', '--confirm-production', '--apply'];
+  try {
+    const report = await runLegacyMaxReplenishmentReconciliation({
+      db: { query: async () => ({ rows: [], rowCount: 0 }) },
+      rows: [],
+      admissionContext: ADMISSION_CONTEXT,
+      skipEnsureTable: true,
+    });
+    assert.equal(report.dryRun, false);
+    assert.equal(report.applied, true);
+    assert.deepEqual(report.appliedCounts, { canonicalized: 0, removed: 0 });
+  } finally {
+    process.argv = saved;
+  }
+});
+
 test('isNonCanonicalVertical flags legacy query slugs and accepts canonical values', () => {
   for (const vertical of [null, '', 'unsupported', 'short_term_rental_management_manchester_nh']) {
     assert.equal(isNonCanonicalVertical(vertical), true, String(vertical));
