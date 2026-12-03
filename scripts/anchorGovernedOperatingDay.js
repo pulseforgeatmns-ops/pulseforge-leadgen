@@ -21,6 +21,9 @@ const { productionService } = require('../services/governedOutbound');
 
 const NY = 'America/New_York';
 
+/** Anchor Cleaning governed outbound authorization tenant (explicit; never implicit). */
+const ANCHOR_GOVERNED_TENANT_ID = '10';
+
 function parseArgs(argv = process.argv.slice(2)) {
   const phase = argv[0];
   const options = { execute: true };
@@ -173,6 +176,7 @@ function largestLossBucket(lossBuckets) {
 async function runPreflight(options) {
   const result = await runMaxOutboundControlLoop({
     pool,
+    tenantId: ANCHOR_GOVERNED_TENANT_ID,
     execute: options.execute,
     logger: console,
   });
@@ -292,6 +296,7 @@ if (require.main === module) {
 }
 
 module.exports = {
+  ANCHOR_GOVERNED_TENANT_ID,
   parseArgs,
   nyLocalDayBounds,
   pickPreflightChecks,
