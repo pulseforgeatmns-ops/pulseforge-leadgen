@@ -124,8 +124,14 @@ async function findOrCreateCompanyForClient({ name, domain, websiteUrl, vertical
   return inserted.rows[0]?.id || null;
 }
 
-function promotionServiceAreaMatch(record, clientConfig) {
-  const allowedCities = resolveMissionAllowedCities({ clientConfig });
+function promotionAdmissionContext(clientConfig, missionPayload) {
+  const queueHygiene = require('../utils/scoutUnenrichedQueueHygiene');
+  return queueHygiene.admissionContextFromConfig(clientConfig, missionPayload || {});
+}
+
+function promotionServiceAreaMatch(record, clientConfig, missionPayload = null) {
+  const admissionCtx = promotionAdmissionContext(clientConfig, missionPayload);
+  const allowedCities = resolveMissionAllowedCities(admissionCtx);
   if (!allowedCities.length) return true;
   const inScope = isLocationInMissionGeography({
     location: record?.location,
@@ -196,8 +202,10 @@ async function promoteRecordScoped(record, {
 
   const clientConfig = await loadClientConfig(record.client_id);
   if (!clientConfig) throw new Error(`Active client not found: ${record.client_id}`);
+  const missionPayload = Number(record.client_id) === 10
+    ? await loadAnchorMissionPayload(db, record.client_id)
+    : null;
   if (Number(record.client_id) === 10) {
-    const missionPayload = await loadAnchorMissionPayload(db, record.client_id);
     const mismatch = queueHygiene.permanentMissionMismatch(record, clientConfig, missionPayload);
     if (mismatch) {
       return queueHygiene.finalizeScoutUnenrichedPromotion(db, record, {
@@ -206,8 +214,10 @@ async function promoteRecordScoped(record, {
     }
   }
   const allowedServiceAreas = configuredServiceAreas(clientConfig);
-  const serviceAreaMatch = promotionServiceAreaMatch(record, clientConfig);
-  if (allowedServiceAreas.length > 0 && serviceAreaMatch === null) {
+  const serviceAreaMatch = promotionServiceAreaMatch(record, clientConfig, missionPayload);
+  const missionAuthorizedCities = resolveMissionAllowedCities(promotionAdmissionContext(clientConfig, missionPayload));
+  const geographyGateActive = missionAuthorizedCities.length > 0 || allowedServiceAreas.length > 0;
+  if (geographyGateActive && serviceAreaMatch === null) {
     console.log(`[promoteUnenriched] Out-of-area location rejected: ${record.location || 'no location'}`);
     return queueHygiene.finalizeScoutUnenrichedPromotion(db, record, {
       promoted: false, recovered: false, emailResolved: false, emailVerified: false, reason: 'outside_geography',
@@ -235,6 +245,13 @@ async function promoteRecordScoped(record, {
     url: record.website_url,
     client_id: record.client_id,
   };
+  const paidVerificationBlock = queueHygiene.blockPaidVerificationBeforeBouncer(enriched.email);
+  if (paidVerificationBlock) {
+    return {
+      promoted: false, recovered: false, emailResolved: true, emailVerified: false,
+      reason: paidVerificationBlock.reason,
+    };
+  }
   const verificationDeferral = queueHygiene.deferPaidVerificationBeforeBouncer(record);
   if (verificationDeferral?.terminalize) {
     return queueHygiene.finalizeScoutUnenrichedPromotion(db, record, {
@@ -434,6 +451,8 @@ async function run() {
 module.exports = {
   promoteRecord,
   promotionServiceAreaMatch,
+  promotionAdmissionContext,
+  loadAnchorMissionPayload,
   findOrCreateCompanyForClient,
   babrunPromotionContactResolution,
 };
