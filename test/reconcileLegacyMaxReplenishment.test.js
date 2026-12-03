@@ -198,15 +198,17 @@ test('applyLegacyReconciliation preserves held rows and only writes canonicalize
   const db = {
     query: async (sql, params) => {
       if (/UPDATE scout_unenriched/i.test(sql)) {
-        const id = params[0] ?? params[2];
-        const row = store.get(id);
-        if (!row) return { rowCount: 0, rows: [] };
         if (sql.includes('queue_terminal')) {
+          const id = params[0];
+          const row = store.get(id);
+          if (!row) return { rowCount: 0, rows: [] };
           row.notes = params[2];
           row.enrichment_attempts = params[3];
           return { rowCount: 1, rows: [{ id }] };
         }
-        if (row.vertical !== params[5]) return { rowCount: 0, rows: [] };
+        const id = params[2];
+        const row = store.get(id);
+        if (!row || row.vertical !== params[5]) return { rowCount: 0, rows: [] };
         row.vertical = params[0];
         row.notes = params[1];
         return { rowCount: 1, rows: [{ id }] };
@@ -244,15 +246,17 @@ test('applyLegacyReconciliation is idempotent for already-canonical rows', async
   const db = {
     query: async (sql, params) => {
       if (/UPDATE scout_unenriched/i.test(sql)) {
-        const id = params[0] ?? params[2];
-        const row = store.get(id);
-        if (!row) return { rowCount: 0, rows: [] };
         if (sql.includes('queue_terminal')) {
+          const id = params[0];
+          const row = store.get(id);
+          if (!row) return { rowCount: 0, rows: [] };
           row.notes = params[2];
           row.enrichment_attempts = params[3];
           return { rowCount: 1, rows: [{ id }] };
         }
-        if (row.vertical !== params[5]) return { rowCount: 0, rows: [] };
+        const id = params[2];
+        const row = store.get(id);
+        if (!row || row.vertical !== params[5]) return { rowCount: 0, rows: [] };
         row.vertical = params[0];
         row.notes = params[1];
         return { rowCount: 1, rows: [{ id }] };
