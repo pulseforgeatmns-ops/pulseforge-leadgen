@@ -9,6 +9,13 @@ const file = path.join(__dirname, '../scripts/promoteUnenriched.js');
 const source = fs.readFileSync(file, 'utf8');
 const body = source.slice(source.indexOf('function babrunPromotionContactResolution('), source.indexOf('\nasync function promoteRecord('));
 const localRequire = createRequire(file);
+// Modules promoteRecordScoped may require while still using injected verify/enrich (real policy path).
+const PROMOTE_RECORD_SANDBOX_MODULES = Object.freeze([
+  '../utils/canonicalEmailEligibility',
+  '../utils/governedContactEligibility',
+  '../utils/scoutUnenrichedQueueHygiene',
+  '../utils/replenishmentPaidVerification',
+]);
 const resolve = new Function('require', body + '; return babrunPromotionContactResolution;')(module => {
   assert.ok(['../utils/babrunContactClassification', '../utils/canonicalEmailEligibility', '../utils/babrunScoutContactEvidence'].includes(module));
   return localRequire(module);
@@ -62,24 +69,49 @@ test('first-party source for another company is not attribution for the selected
 
 for (const tenantId of [10, 13, 17]) test(`actual promotion persists classification only for Babrun (tenant ${tenantId})`, async () => {
   const vm = require('node:vm');
+  const missionGeography = localRequire('../utils/missionGeography');
+  const queueHygieneForPromotion = localRequire('../utils/scoutUnenrichedQueueHygiene');
   const promoteBody = source.slice(source.indexOf('async function promoteRecord('), source.indexOf('\nasync function run()'));
-  const context = { ...require('../utils/anchorResearchProviderPause'), babrunPromotionContactResolution: resolve, configuredServiceAreas: () => [],
-    promotionServiceAreaMatch: () => null, normalizeVertical: value => value,
+  const context = {
+    ...require('../utils/anchorResearchProviderPause'),
+    babrunPromotionContactResolution: resolve,
+    configuredServiceAreas: () => [],
+    promotionServiceAreaMatch: () => null,
+    promotionAdmissionContext(clientConfig, missionPayload) {
+      return queueHygieneForPromotion.admissionContextFromConfig(clientConfig, missionPayload || {});
+    },
+    resolveMissionAllowedCities: missionGeography.resolveMissionAllowedCities,
+    normalizeVertical: value => value,
     findOrCreateCompanyForClient: async () => 'company-fixture',
     console: { log() {} },
     require(module) {
       if (module === '../services/governedOutboundStore') return { GovernedOutboundStore: class {
         async candidateOwnership() { return null; } async suppression() { return null; }
       } };
-      assert.ok(['../utils/canonicalEmailEligibility', '../utils/governedContactEligibility'].includes(module));
+      assert.ok(PROMOTE_RECORD_SANDBOX_MODULES.includes(module), `unexpected promote sandbox require: ${module}`);
       return localRequire(module);
     },
   };
   vm.runInNewContext(promoteBody + '; this.promote = promoteRecord;', context);
   let metadata;
-  const result = await context.promote({ id: 1, client_id: tenantId, domain: 'sampleco.example',
-    website_url: 'https://sampleco.example', company: 'Sample', vertical: 'cleaning' }, {
+  const record = {
+    id: 1,
+    client_id: tenantId,
+    domain: 'sampleco.example',
+    website_url: 'https://sampleco.example',
+    company: 'Sample',
+    vertical: 'cleaning',
+  };
+  if (tenantId === 10) {
+    record.notes = ' | facility_decision: {"admission":{"status":"admitted","downstreamAuthorized":true}}'
+      + ' | business_evidence: {"evidence":['
+      + '{"kind":"facility_buyer","source":"website","statement":"manages multiple commercial facilities"},'
+      + '{"kind":"contract_renewal","source":"website","statement":"outsources facility cleaning contracts"}'
+      + ']}';
+  }
+  const result = await context.promote(record, {
     db: { query: async (sql, params) => {
+      if (/FROM acquisition_outbound_programs/.test(sql)) return { rows: [] };
       if (/INSERT INTO prospects/.test(sql)) { metadata = JSON.parse(params[16]); return { rows: [{ id: 'prospect-fixture' }] }; }
       assert.match(sql, /DELETE FROM scout_unenriched/); return { rows: [] };
     } }, enrich: async () => owner, verify: async () => verification, loadClientConfig: async () => ({}),
