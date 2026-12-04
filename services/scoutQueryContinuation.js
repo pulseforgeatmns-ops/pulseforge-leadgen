@@ -51,7 +51,8 @@ function selectPage(rootKey, rows, legacy, now = Date.now()) {
         ? 'page_fetch_outcome_unknown' : 'page_fetch_in_progress', terminal: false,
     };
     if (row.state === 'blocked') {
-      if (!['continuation_token_invalid', 'page_provider_denied', 'page_provider_failure'].includes(row.blocked_reason)) throw Error('Invalid Scout page failure');
+      if (!['continuation_token_invalid', 'page_provider_denied', 'page_provider_failure',
+        'page_enrichment_failed', 'page_checkpoint_failed'].includes(row.blocked_reason)) throw Error('Invalid Scout page failure');
       return { status: row.blocked_reason, terminal: true };
     }
     if (row.state !== 'fetched' || !['fetched','handled'].includes(row.checkpoint_state)) throw Error('Incomplete Scout page checkpoint');
@@ -171,8 +172,12 @@ function createBasePageCheckpointStore({ db, tenantId, fingerprint, now = () => 
           AND query_key=$3 AND reservation_id=$4 AND state='reserved'`, [...scope, plan.key, plan.reservationId]);
         return;
       }
-      const reason = failure.googleStatus === 'INVALID_REQUEST' ? 'continuation_token_invalid'
-        : failure.googleStatus === 'REQUEST_DENIED' ? 'page_provider_denied' : 'page_provider_failure';
+      const allowed = new Set(['continuation_token_invalid', 'page_provider_denied', 'page_provider_failure',
+        'page_enrichment_failed', 'page_checkpoint_failed']);
+      const reason = allowed.has(failure.blockedReason) ? failure.blockedReason
+        : failure.googleStatus === 'INVALID_REQUEST' ? 'continuation_token_invalid'
+          : failure.googleStatus === 'REQUEST_DENIED' ? 'page_provider_denied'
+            : 'page_provider_failure';
       const { rows } = await failureDb.query(`UPDATE scout_query_pages SET state='blocked',blocked_reason=$5,raw_results=$6::jsonb
         WHERE tenant_id=$1 AND search_fingerprint=$2 AND query_key=$3 AND reservation_id=$4 AND state='reserved'
         RETURNING query_key`, [...scope, plan.key, plan.reservationId, reason, JSON.stringify(rawResults(failure.rawResults || []))]);

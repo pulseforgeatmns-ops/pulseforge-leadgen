@@ -3,8 +3,8 @@
 // Synthetic snapshots only. No outbound adapter or provider is used.
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const { Pool } = require('pg');
 const { startDisposablePostgres } = require('./helpers/disposablePostgres');
+const { createTrackedPostgresPool, closePostgresFixture } = require('./helpers/closePostgresPool');
 const { prepareOnlyPreview, validatePreviewConfig } = require('../services/anchorEmailRecoveryPreview');
 const { validateManifest } = require('../services/anchorEmailRecovery');
 const { recoveryFixture } = require('./helpers/anchorRecoveryManifestFixture');
@@ -98,8 +98,9 @@ test('PREPARE_ONLY unknown rows, snapshot/approval changes and current CRM holds
 });
 
 test('PREPARE_ONLY remains SELECT-only under native PostgreSQL READ ONLY and cannot fabricate fresh work', {timeout:60000}, async t => {
-  const instance=await startDisposablePostgres('anchor-preview-');const pool=new Pool({connectionString:instance.connectionString,max:3});
-  t.after(async()=>{await pool.end();await instance.stop();});
+  const instance=await startDisposablePostgres('anchor-preview-');
+  const pool=createTrackedPostgresPool({connectionString:instance.connectionString,max:3});
+  t.after(async()=>{await closePostgresFixture(pool,instance);});
   const f=fixture();
   await pool.query(`
     CREATE TABLE anchor_email_recovery_control(singleton boolean,maintenance_armed boolean,manifest jsonb);

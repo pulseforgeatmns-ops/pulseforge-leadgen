@@ -51,6 +51,59 @@ function createProviderExecution(partial = {}) {
     },
     errors: Array.isArray(partial.errors) ? partial.errors : [],
     quota: partial.quota || null,
+    ...(partial.pageContinuity ? { pageContinuity: partial.pageContinuity } : {}),
+  };
+}
+
+const DURABLE_PAGE_BLOCK_REASONS = new Set([
+  'continuation_token_invalid',
+  'page_provider_denied',
+  'page_provider_failure',
+  'page_enrichment_failed',
+  'page_checkpoint_failed',
+]);
+
+function textSearchSucceeded(attempts) {
+  return (attempts || []).some((attempt) => SUCCESS_GOOGLE_STATUS.has(attempt.googleStatus));
+}
+
+function resolveDurablePageBlockReason(error, { searchSucceeded, candidatesBuilt }) {
+  if (!error) return null;
+  if (error.googleStatus === 'INVALID_REQUEST') return 'continuation_token_invalid';
+  if (error.googleStatus === 'REQUEST_DENIED') return 'page_provider_denied';
+  if (searchSucceeded && candidatesBuilt > 0) return null;
+  if (searchSucceeded && candidatesBuilt === 0) return 'page_enrichment_failed';
+  return 'page_provider_failure';
+}
+
+function resolveFailureStage(error, { searchSucceeded, candidatesBuilt, blockedReason }) {
+  if (blockedReason === 'continuation_token_invalid') return 'continuation_token';
+  if (blockedReason === 'page_provider_denied') return 'provider_denial';
+  if (blockedReason === 'page_provider_failure') return 'text_search';
+  if (blockedReason === 'page_enrichment_failed') return 'place_enrichment';
+  if (blockedReason === 'page_checkpoint_failed') return 'checkpoint_stage';
+  if (!error) return null;
+  if (!searchSucceeded) return 'text_search';
+  if (candidatesBuilt > 0) return 'place_details_partial';
+  return 'place_enrichment';
+}
+
+function buildPageContinuity({
+  searchSucceeded,
+  candidatesBuilt,
+  candidatesStaged,
+  error,
+  blockedReason,
+}) {
+  return {
+    searchSucceeded: searchSucceeded === true,
+    candidatesStaged: Number.isInteger(candidatesStaged) ? candidatesStaged : 0,
+    candidatesDiscardedDueToError: blockedReason && searchSucceeded ? candidatesBuilt : 0,
+    durableBlockedReason: blockedReason || null,
+    failureStage: resolveFailureStage(error, { searchSucceeded, candidatesBuilt, blockedReason }),
+    ...(error?.code ? { errorCode: String(error.code).slice(0, 128) } : {}),
+    ...(error && searchSucceeded && candidatesBuilt > 0 && !blockedReason
+      ? { partialEnrichment: true } : {}),
   };
 }
 
@@ -147,6 +200,7 @@ function createPlacesProvider(deps = {}) {
       let checkpointSkipped = 0;
       let checkpointReplayed = 0;
       let continuationStatus = null;
+      let pageContinuity = null;
       for (const query of queries) {
         const prior = checkpoint ? await checkpoint.lookup(query, requireWebsite) : null;
         deps.facilityResearchCoverage?.note(query, prior);
@@ -174,11 +228,36 @@ function createPlacesProvider(deps = {}) {
             apiDeps: deps.placesApiDeps, useCache: deps.useCache, tenantMemory }
         );
         if (checkpoint) {
-          const rows = !searchResult.error
-            ? await checkpoint.stage(prior.key, queryOut, prior.singlePage ? {
+          const searchSucceeded = textSearchSucceeded(searchResult.attempts);
+          const candidatesBuilt = queryOut.length;
+          const blockedReason = resolveDurablePageBlockReason(searchResult.error, { searchSucceeded, candidatesBuilt });
+          const shouldStage = !searchResult.error || (searchSucceeded && candidatesBuilt > 0);
+          let rows = [];
+          let candidatesStaged = 0;
+          if (shouldStage) {
+            rows = await checkpoint.stage(prior.key, queryOut, prior.singlePage ? {
               nextPageToken: searchResult.nextPageToken, rawResults: searchResult.rawResults,
-            } : null) : prior.singlePage ? [] : queryOut;
-          if (searchResult.error && typeof checkpoint.fail === 'function') await checkpoint.fail(prior.key, { ...searchResult.error, rawResults: searchResult.rawResults });
+            } : null);
+            candidatesStaged = Array.isArray(rows) ? rows.length : 0;
+          } else if (prior.singlePage) {
+            rows = [];
+          } else {
+            rows = queryOut;
+          }
+          if (blockedReason && typeof checkpoint.fail === 'function') {
+            await checkpoint.fail(prior.key, {
+              ...searchResult.error,
+              rawResults: searchResult.rawResults,
+              blockedReason,
+            });
+          }
+          pageContinuity = buildPageContinuity({
+            searchSucceeded,
+            candidatesBuilt,
+            candidatesStaged,
+            error: searchResult.error,
+            blockedReason,
+          });
           for (const hit of rows) {
             const existing = out.find(row => row.placeId === hit.placeId);
             if (existing) mergeTicketRefs(existing, hit);
@@ -190,7 +269,13 @@ function createPlacesProvider(deps = {}) {
         totalRetries += searchResult.retries || 0;
         totalLatency += searchResult.latencyMs || 0;
         if (searchResult.quota) quota = searchResult.quota;
-        if (searchResult.error) errors.push(searchResult.error);
+        if (searchResult.error) {
+          const searchSucceededForError = textSearchSucceeded(searchResult.attempts);
+          errors.push({
+            ...searchResult.error,
+            ...(searchSucceededForError && queryOut.length > 0 ? { partialEnrichment: true } : {}),
+          });
+        }
         // Authorization failure applies to this provider invocation, not one business.
         if (searchResult.error?.googleStatus === 'REQUEST_DENIED') break;
       }
@@ -210,6 +295,7 @@ function createPlacesProvider(deps = {}) {
         },
         errors,
         quota,
+        ...(pageContinuity ? { pageContinuity } : {}),
       });
 
       return out;
@@ -421,14 +507,14 @@ async function searchWithRetry(querySpec, apiKey, fetchImpl, opts = {}) {
         error = { code: 'google_places_details_failed', message: 'Place details request failed', noNetwork: false };
         break;
       }
-      if (detailResult.error && detailClaim) {
-        await opts.tenantMemory.finishPlace(detailClaim,null);
-        detailClaim = null;
-      }
-      if (detailResult.error && !error) error = detailResult.error;
-      if (detailResult.error?.googleStatus === 'REQUEST_DENIED') {
-        error = detailResult.error;
-        break;
+      if (detailResult.error) {
+        if (detailClaim) await opts.tenantMemory.finishPlace(detailClaim, null);
+        if (!error) error = detailResult.error;
+        if (detailResult.error?.googleStatus === 'REQUEST_DENIED') {
+          error = detailResult.error;
+          break;
+        }
+        continue;
       }
       const details = detailResult.result;
       if (detailClaim && (!details || details.place_id!==hit.place_id)) {
@@ -468,7 +554,7 @@ async function searchWithRetry(querySpec, apiKey, fetchImpl, opts = {}) {
     if (typeof page.commitRecord === 'function') {
       await page.commitRecord({
         businessesAccepted: pageAccepted,
-        candidatesCreated: opts.singlePage && error ? 0 : pageAccepted,
+        candidatesCreated: pageAccepted,
       });
     }
 
@@ -659,5 +745,8 @@ module.exports = {
   normalizeDomain,
   buildQueriesForEvidence,
   createProviderExecution,
+  textSearchSucceeded,
+  resolveDurablePageBlockReason,
+  DURABLE_PAGE_BLOCK_REASONS,
 };
 
