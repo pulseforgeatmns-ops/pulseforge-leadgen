@@ -237,7 +237,9 @@ test('persistDiscoveredCompanies rejects query-slug-only candidates', async () =
   });
 
   assert.equal(result.inserted, 0);
-  assert.equal(result.admission.rejected.unclassifiable_vertical, 1);
+  assert.equal(result.admission.retainedForResearch, 1);
+  assert.equal(result.admission.rejected.unclassifiable_vertical, 0);
+  assert.equal(result.admission.terminallyRejected, 0);
 });
 
 test('admission counters track discovered/evaluated/fit/admitted/rejected', async () => {

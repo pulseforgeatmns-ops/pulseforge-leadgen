@@ -217,7 +217,7 @@ jobs:
         env:
           DATABASE_URL: postgresql://localhost:1/pulseforge_test_only
           DATABASE_SSL: 'false'
-        run: node --require ./test/helpers/denyWebsiteEvidenceNetwork.cjs --test test/scoutBusinessEvidenceCursor.test.js test/scoutBusinessEvidenceCursorRamp.test.js test/scoutCheckpointStallDiagnosis.test.js test/scoutCandidateEvidenceLifecycle.test.js test/scoutCandidateEvidenceLifecycleDispatchPostgres.test.js
+        run: node --require ./test/helpers/denyWebsiteEvidenceNetwork.cjs --test test/scoutBusinessEvidenceCursor.test.js test/scoutBusinessEvidenceCursorRamp.test.js test/scoutCheckpointStallDiagnosis.test.js test/scoutCandidateEvidenceLifecycle.test.js test/scoutCandidateEvidenceLifecycleDispatchPostgres.test.js test/scoutResearchInProgressAdmissionAccounting.test.js
       - name: Scout evidence cursor required disposable PostgreSQL CAS contract (no providers)
         env:
           DATABASE_URL: postgresql://localhost:1/pulseforge_test_only
