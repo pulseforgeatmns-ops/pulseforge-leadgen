@@ -93,5 +93,6 @@ test('the scorecard counts only durable net-new rows and never calls research ou
   assert.equal(none.costPerNetNewQualifiedUsdMicros, null, 'no cost-per-prospect without a positive denominator');
   assert.equal(replenishmentScorecard(null, 0).netNewQualified, null, 'unmeasured admission is unknown, not zero');
   assert.equal(replenishmentOutcome({ plan: { shouldReplenish: true }, execute: true,
-    scout: { discoveryAttempted: true, admission }, newCleanInventoryAdded: 0 }).status, 'zero_yield');
+    scout: { discoveryAttempted: true, admissionMeasured: true, admission }, newCleanInventoryAdded: 0 }).status,
+  'evidence_progress');
 });

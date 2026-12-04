@@ -24,6 +24,10 @@ const {
   recordReplenishmentRejection,
   missionCompatibleVerticals,
 } = require('../utils/replenishmentVertical');
+const {
+  recordUnclassifiableVerticalAccounting,
+  scoutCycleHadProductiveGovernedWork,
+} = require('../utils/replenishmentAdmissionAccounting');
 const { GovernedOutboundStore } = require('./governedOutboundStore');
 const { adapters: createGovernedAdapters } = require('./governedOutboundAdapters');
 const {
@@ -125,6 +129,9 @@ function replenishmentOutcome({ plan, execute, discoveryBlockedReason, scout, ne
   if (newCleanInventoryAdded > 0) return { status: 'replenished', reason: null };
   if (scout.discoveryBackoff?.reason === 'approved_search_plan_exhausted') {
     return { status: 'search_plan_exhausted', reason: 'approved_search_plan_exhausted' };
+  }
+  if (scoutCycleHadProductiveGovernedWork(scout)) {
+    return { status: 'evidence_progress', reason: 'governed_evidence_progression' };
   }
   if (scout.discovery?.kind === 'blocked') return { status: 'zero_yield', reason: scout.discovery.reason || 'discovery_blocked' };
   return { status: 'zero_yield', reason: scout.discoveryAttempted ? 'no_new_qualified_inventory' : 'discovery_not_attempted' };
@@ -627,6 +634,9 @@ function admissionSaturatedRediscovery(admission = {}) {
   const alreadyQueued = Number(admission.alreadyQueued || 0);
   const admitted = Number(admission.admittedToEnrichment || 0);
   const netNew = Number(admission.netNewQualified || 0);
+  const researchRetained = Number(admission.retainedForResearch || 0);
+  const evidenceInvestigations = Number(admission.websiteInvestigations || 0);
+  if (researchRetained > 0 || evidenceInvestigations > 0) return false;
   return evaluated > 0 && netNew === 0 && admitted === 0 && alreadyQueued >= evaluated;
 }
 
@@ -677,6 +687,10 @@ async function loadScoutDiscoveryBackoff(pool, tenantId, fingerprint, now = new 
     && Number(row.payload?.newPromotions || 0) === 0
     && Number(row.payload?.recoveredExisting || 0) === 0
     && !(row.payload?.researchOnly === true && Number(row.payload?.researchRetained || 0) > 0)
+    && !(Number(row.payload?.scoutRetainedForResearch || 0) > 0)
+    && !(Number(row.payload?.scoutWebsiteInvestigations || 0) > 0)
+    && row.payload?.scoutEvidenceProgressed !== true
+    && row.payload?.replenishment?.status !== 'evidence_progress'
   ) || rows.some(row => row.payload?.scoutAdmissionSaturatedRediscovery === true);
   if (!repeatedZeroYield) return continueGeneration();
   const latestGeneration = rows.reduce((max, row) => Math.max(
@@ -785,13 +799,17 @@ async function persistDiscoveredCompanies(pool, store, {
     }
     const reject = reason => {
       recordReplenishmentRejection(counters, reason);
-      decisions.push({ name: company.name, domain: company.domain || company.website, location: company.location, reason });
+      counters.terminallyRejected = Number(counters.terminallyRejected || 0) + 1;
+      decisions.push({ name: company.name, domain: company.domain || company.website, location: company.location, reason,
+        lifecycleDisposition: 'rejected', accountingBucket: 'terminallyRejected' });
     };
     counters.evaluated += 1;
     if (admissionContext.facilityResearchRecovery && company.researchDeferredReviewRequired === true) {
-      checkpointDeferred = true; reject('unclassifiable_vertical');
-      await finishTicket(company, { state: 'blocked', reason: 'business_evidence_not_authorized',
-        evidence: { reviewRequired: true, reason: 'historical_research_deferral_requires_separate_review' } });
+      checkpointDeferred = true;
+      const ticketOutcome = { state: 'blocked', reason: 'business_evidence_not_authorized',
+        evidence: { reviewRequired: true, reason: 'historical_research_deferral_requires_separate_review' } };
+      recordUnclassifiableVerticalAccounting(counters, { ticketOutcome, company, decisions });
+      await finishTicket(company, ticketOutcome);
       continue;
     }
     const name = String(company.name || '').trim();
@@ -986,8 +1004,8 @@ async function persistDiscoveredCompanies(pool, store, {
       // Missing website evidence may reflect the per-run investigation cap or
       // a temporary fetch failure. Retain replay until this is resolved.
       if (admission.reason === 'unclassifiable_vertical') checkpointDeferred = true;
-      reject(admission.reason);
       let ticketOutcome;
+      let classificationDisposition = null;
       if (admission.reason === 'unclassifiable_vertical') {
         if (!investigatedThisCandidate && scoutContext.businessEvidenceNotAuthorized === true) {
           ticketOutcome = { state: 'blocked', reason: 'business_evidence_not_authorized',
@@ -1007,6 +1025,7 @@ async function persistDiscoveredCompanies(pool, store, {
             company,
             admissionContext,
           });
+          classificationDisposition = classification.disposition;
           if (classification.disposition === 'operator_review_required') {
             const operatorPackage = {
               ...classification.operatorPackage,
@@ -1039,11 +1058,20 @@ async function persistDiscoveredCompanies(pool, store, {
           evidence: { outcome: evidenceOutcome?.outcome || 'unknown', reason: evidenceOutcome?.reason || 'unreported_crawl_outcome',
             durableCrawl: evidenceOutcome?.durableCrawl || null } };
         }
-      } else if (['contradictory_business_type', 'segment_mismatch'].includes(admission.reason)) {
+        recordUnclassifiableVerticalAccounting(counters, {
+          ticketOutcome,
+          classificationDisposition,
+          company,
+          decisions,
+        });
+      } else {
+        reject(admission.reason);
+      }
+      if (admission.reason !== 'unclassifiable_vertical' && ['contradictory_business_type', 'segment_mismatch'].includes(admission.reason)) {
         ticketOutcome = { state: 'handled', reason: 'policy_excluded', evidence: { admissionReason: admission.reason,
           provenance: admission.provenance || null, tenantId: tenant.tenantId,
           ...(admission.facilityDecision ? { facilityDecision: admission.facilityDecision } : {}) } };
-      } else {
+      } else if (admission.reason !== 'unclassifiable_vertical') {
         ticketOutcome = { state: 'blocked', reason: admission.reason === 'outside_geography' ? 'geography_unresolved' : 'identity_incomplete',
           ...(admission.facilityDecision ? { evidence: { facilityDecision: admission.facilityDecision } } : {}) };
       }
@@ -2152,6 +2180,11 @@ async function runMaxOutboundControlLoop(options = {}) {
     scoutAdmissionSaturatedRediscovery: scout?.admissionMeasured
       ? admissionSaturatedRediscovery(scout?.admission || {})
       : null,
+    scoutRetainedForResearch: Number(scout?.admission?.retainedForResearch || 0),
+    scoutWebsiteInvestigations: Number(scout?.admission?.websiteInvestigations || 0),
+    scoutEvidenceProgressed: scout?.evidenceProgression?.advanced === true
+      || scout?.evidenceProgression?.status === 'advanced'
+      || Number(scout?.admission?.websiteInvestigations || 0) > 0,
     scoutRecovered: recoveredExisting,
     discoveryBlockedReason,
     scoutSearchFingerprint: searchFingerprint,
@@ -2307,5 +2340,6 @@ module.exports = {
     loadScoutDiscoveryBackoff,
     loadSource,
     admissionSaturatedRediscovery,
+    scoutCycleHadProductiveGovernedWork,
   },
 };

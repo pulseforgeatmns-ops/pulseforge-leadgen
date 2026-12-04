@@ -483,6 +483,7 @@ function createReplenishmentAdmissionCounters() {
     fit: 0,
     admittedToEnrichment: 0,
     retainedForResearch: 0,
+    terminallyRejected: 0,
     previouslyKnown: 0,
     identityCollisions: 0,
     netNewQualified: 0,

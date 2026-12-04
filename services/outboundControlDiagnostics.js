@@ -105,7 +105,7 @@ function admissionReceiptDiagnostic(tenantId, cycleId, admission, measured = fal
     existingQueueCandidateMatches: available ? count(admission.alreadyQueued) : null,
     queueMatches: queueMatchesDiagnostic(available ? admission.queueMatches : null),
     counts: Object.fromEntries(['discovered', 'evaluated', 'fit', 'admittedToEnrichment', 'retainedForResearch',
-      'alreadyUsable', 'alreadyQueued', 'recoveryBackoff', 'recovered'].map(k => [k, available ? count(admission[k]) : null])),
+      'terminallyRejected', 'alreadyUsable', 'alreadyQueued', 'recoveryBackoff', 'recovered'].map(k => [k, available ? count(admission[k]) : null])),
     rejected: Object.fromEntries(keys.map(k => [k, count(rejected?.[k])])),
     recordedRejectedTotal: total,
     // Preserve the sum without exposing arbitrary reason text or inventing a cause.

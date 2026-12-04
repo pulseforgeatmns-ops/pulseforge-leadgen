@@ -95,7 +95,8 @@ test('unresolved website evidence and the investigation cap retain staged candid
   });
   assert.equal(siteCalls, 20, 'the existing per-run investigation cap is unchanged');
   assert.equal(receipt.inserted, 0);
-  assert.equal(receipt.admission.rejected.unclassifiable_vertical, 21);
+  assert.equal(receipt.admission.retainedForResearch, 21);
+  assert.equal(receipt.admission.rejected.unclassifiable_vertical, 0);
   assert.equal(receipt.checkpointComplete, false);
   assert.deepEqual(universe.discoveryErrors, []);
   assert.equal(acknowledged, 0);

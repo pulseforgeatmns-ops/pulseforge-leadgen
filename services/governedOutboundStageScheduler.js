@@ -41,7 +41,7 @@ function scopedDurableControlTenantIds(tenantIds, env = process.env) {
 }
 // A completed control cycle says the cycle ran, not that inventory grew. Carry
 // the cycle's own replenishment answer so zero yield never reads as success.
-const REPLENISHMENT_STATUSES=new Set(['not_required','not_executed','blocked','failed','replenished','zero_yield','search_plan_exhausted']);
+const REPLENISHMENT_STATUSES=new Set(['not_required','not_executed','blocked','failed','replenished','zero_yield','search_plan_exhausted','evidence_progress']);
 function replenishmentReason(result) {
   const status=result?.replenishment?.status;
   return REPLENISHMENT_STATUSES.has(status)?`replenishment_${status}`:null;
