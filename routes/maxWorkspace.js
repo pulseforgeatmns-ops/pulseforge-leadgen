@@ -132,6 +132,41 @@ router.post(
         return res.json(navigation);
       }
 
+      const admission = await require('../services/maxConversationalObjectiveAdmission').maybeAdmitObjectiveFromChat(req, {
+        tenantId: String(tenantId),
+        question,
+      });
+      if (admission?.handled) {
+        res.set('Cache-Control', 'no-store');
+        return res.json({
+          ok: admission.ok !== false,
+          answer: admission.prose,
+          reply: admission.prose,
+          prose: admission.prose,
+          route: 'objective_admission',
+          admission: admission.admission || null,
+          error: admission.error || null,
+        });
+      }
+
+      const explain = await require('../services/maxCandidateExplainChat').maybeAnswerCandidateExplainQuestion(req, {
+        tenantId: String(tenantId),
+        question,
+        context: req.body?.context || null,
+      });
+      if (explain) {
+        res.set('Cache-Control', 'no-store');
+        return res.json({
+          ok: explain.ok !== false,
+          answer: explain.prose || explain.message,
+          reply: explain.prose || explain.message,
+          prose: explain.prose || explain.message,
+          route: 'acquisition_candidate_explain',
+          sources: ['acquisition_candidate_decisions'],
+          context: explain,
+        });
+      }
+
       if (isApiUsageQuestion(question) || parseApiSpendCommand(question)) {
         if (parseApiSpendCommand(question)) {
           try {

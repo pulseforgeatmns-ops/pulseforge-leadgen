@@ -77,7 +77,7 @@ function service({
       const reason = require('../utils/pulseforgeCashflowOffer').pulseforgeMissionReason(source.mission);
       if (reason) fail(reason);
     }
-    if (program.policy.preparationOnly) {
+    if (program.policy.preparationOnly && String(resolvedTenantId) === '17') {
       const reason = substralPreparationGrantReason(program, source.mission, now());
       if (reason) fail(reason);
     }
@@ -172,6 +172,73 @@ function service({
     };
     return store.migrateProgramPolicy(program, review.policy, String(actor.id), authorization);
   }
+  function buildAnchorShadowPreparationOnlyMigrationReview(program, authorizationNow) {
+    if (String(program.tenant_id) !== '10') fail('invalid_tenant');
+    if (program.mode !== 'shadow') fail('shadow_program_required');
+    const current = program.policy || {};
+    if (current.preparationOnly === true) fail('preparation_only_already_granted');
+    if (hash(current) !== program.policy_hash) fail('policy_changed');
+    if (governedOutboundEnabledForTenant('10')) fail('sending_must_remain_disabled');
+    const nextPolicy = { ...current, preparationOnly: true };
+    const authorizationInstant = authorizationNow.toISOString();
+    const reviewHash = hash({
+      policy: nextPolicy,
+      scopeHash: program.scope_hash,
+      authorizationInstant,
+      migration: 'anchor_shadow_preparation_only_grant',
+      programId: program.id,
+    });
+    return {
+      reviewHash,
+      policy: nextPolicy,
+      scopeHash: program.scope_hash,
+      programId: program.id,
+      tenantId: '10',
+      authorizationInstant,
+      migration: 'anchor_shadow_preparation_only_grant',
+      priorGrant: {
+        hadPreparationOnly: false,
+        policyHash: program.policy_hash,
+        authorizedAt: program.authorized_at ?? null,
+        predatesPreparationOnlyRequirement: true,
+        note: 'Legacy Anchor shadow program authorized before replacement-canary preparationOnly guard.',
+      },
+    };
+  }
+  async function migrateAnchorShadowPreparationOnlyGrant(input, actor) {
+    if (!actor?.id || !['admin', 'manager'].includes(actor.role)) fail('operator_required');
+    let program = input.programId
+      ? await store.one('SELECT * FROM acquisition_outbound_programs WHERE id=$1 AND tenant_id=$2 AND mode<>\'revoked\'', [input.programId, resolvedTenantId])
+      : await store.program();
+    if (!program) fail('program_not_found');
+    if (input.programId && program.id !== input.programId) fail('program_id_mismatch');
+    const existingPolicy = program.policy || {};
+    if (existingPolicy.preparationOnly === true) {
+      if (hash(existingPolicy) !== program.policy_hash) fail('policy_changed');
+      return program;
+    }
+    const applyAttempt = input.reviewHash != null && String(input.reviewHash).length > 0;
+    if (applyAttempt && !input.authorizationInstant) fail('policy_review_stale');
+    const authorizationNow = applyAttempt
+      ? new Date(input.authorizationInstant)
+      : now();
+    if (applyAttempt && Number.isNaN(authorizationNow.getTime())) fail('policy_review_stale');
+    const review = buildAnchorShadowPreparationOnlyMigrationReview(program, authorizationNow);
+    if (input.reviewHash !== review.reviewHash) {
+      if (applyAttempt) fail('policy_review_stale');
+      return { reviewRequired: true, ...review };
+    }
+    if (hash(review.policy) === program.policy_hash) return program;
+    const authorization = {
+      kind: 'anchor_shadow_preparation_only_grant',
+      preparationOnly: true,
+      previousPolicyHash: program.policy_hash,
+      recordedAt: review.authorizationInstant,
+      actor: String(actor.id),
+      note: input.authorizationNote || 'Replacement canary: preparationOnly on existing Tenant 10 shadow program.',
+    };
+    return store.migrateProgramPolicy(program, review.policy, String(actor.id), authorization);
+  }
   async function setMode(id, mode, reviewHash, actor) {
     if (!actor?.id || !['admin', 'manager'].includes(actor.role)) fail('operator_required');
     const program = await store.program();
@@ -214,25 +281,127 @@ function service({
     const selected = [];
     const emails = new Set(); const companies = new Set();
     const excluded = [];
-    const { resolveOutboundSenderForProspect } = require('../utils/aoCommunicationIdentity');
+    const { resolveOutboundSenderForProspect, isAuthorizedOutboundSenderResolution } = require('../utils/aoCommunicationIdentity');
+    const { latestDecision, buildRecord } = require('./acquisitionCandidateDecision');
+    const { evaluateTargetingRationale } = require('../utils/targetingRationaleGate');
+    const { evaluateEmailVerificationFreshness } = require('../utils/emailVerificationFreshness');
+    const { refreshEmailVerificationIfStale } = require('./emailVerificationRefresh');
+    const { evaluateOutreachMessage } = require('./outreachMessageEvaluation');
+    const { getTenantBusinessKnowledge } = require('./tenantBusinessKnowledge');
+    const { requalifyHistoricalCandidate } = require('./acquisitionFacilityBuyerQualification');
+    const { anchorAcquisitionGatesActive } = require('../utils/anchorAcquisitionGates');
+    const anchorGates = anchorAcquisitionGatesActive(resolvedTenantId, snapshot.mission, program);
     for (const row of prepared.candidates) {
-      const crm = await adapters.contact(row.candidateId);
+      let crm = await adapters.contact(row.candidateId);
       const reason = candidateReason(row.item, crm, row.message, program.policy);
       const senderResolution = await resolveOutboundSenderForProspect(pool, {
         assignedAoId: crm?.assigned_ao_id,
         tenantId: resolvedTenantId,
         fallbackSender: prepared.sender,
       });
+      const senderForEntry = (crm?.assigned_ao_id && !senderResolution.usedAoSender)
+        ? null
+        : senderResolution.sender;
       const entry = { candidateId: String(row.candidateId), prospectId: String(crm?.prospect_id || crm?.id || ''),
         companyId: String(crm?.company_id || ''), email: String(row.item.email || '').toLowerCase(),
-        message: row.message, sender: senderResolution.sender, revision: prepared.revision,
+        message: row.message, sender: senderForEntry, revision: prepared.revision,
         senderResolution: { usedAoSender: senderResolution.usedAoSender, reason: senderResolution.reason } };
       let scopedReason = null;
       try { await require('./anchorEmailRecoveryIntegration').assertScopedPreparedIdentity(pool, program, entry, { now: now() }); }
       catch (error) { scopedReason = error.code || 'anchor_scoped_resume_identity_unavailable'; }
-      const suppressed = !reason && (scopedReason || await store.suppression(entry));
-      if (reason || suppressed || !entry.companyId || emails.has(entry.email) || companies.has(entry.companyId)) {
-        excluded.push({ candidateId: entry.candidateId, reason: reason || suppressed || 'duplicate_or_missing_company' });
+      let gateReason = reason || scopedReason || null;
+      if (!gateReason && crm?.assigned_ao_id && !senderResolution.usedAoSender
+        && !isAuthorizedOutboundSenderResolution(senderResolution)) {
+        gateReason = senderResolution.reason || 'ao_sender_unavailable';
+      }
+      let qualificationBinding = null;
+      if (!gateReason && anchorGates) {
+        let verification = evaluateEmailVerificationFreshness(crm, { now: +now() });
+        if (!verification.eligible && ['verification_stale', 'verification_timestamp_missing', 'bouncer_provenance_missing'].includes(verification.code)) {
+          const refresh = await refreshEmailVerificationIfStale(pool, crm, { tenantId: resolvedTenantId, now: +now() });
+          if (refresh.refreshed && refresh.accepted) {
+            crm = {
+              ...crm,
+              email_verified: true,
+              email_status: refresh.verifier?.status || 'valid',
+              email_verification_provider: 'bouncer',
+              email_verification_method: 'bouncer',
+              email_verified_at: refresh.freshness?.verifiedAt || crm.email_verified_at,
+            };
+            verification = refresh.freshness || evaluateEmailVerificationFreshness(crm, { now: +now() });
+          } else if (refresh.refreshed && refresh.accepted === false) {
+            gateReason = 'verification_refresh_rejected';
+          }
+        }
+        if (!gateReason && !verification.eligible) gateReason = verification.code;
+      }
+      if (!gateReason && anchorGates) {
+        let prior = await latestDecision(pool, {
+          tenantId: resolvedTenantId,
+          candidateId: entry.candidateId,
+        });
+        if (!prior && requalifyHistoricalCandidate) {
+          prior = await requalifyHistoricalCandidate(pool, {
+            tenantId: resolvedTenantId,
+            candidateId: entry.candidateId,
+            crm,
+            missionId: snapshot.mission.id,
+            programId: program.id,
+          });
+        }
+        if (!prior) {
+          gateReason = 'qualification_record_missing';
+        } else {
+          const record = prior.record || buildRecord({
+            tenantId: resolvedTenantId,
+            candidateId: entry.candidateId,
+            disposition: prior.disposition || 'defer',
+            ...prior,
+          });
+          const targeting = evaluateTargetingRationale({
+            disposition: prior.disposition,
+            record,
+            facilityType: record.facilityContext?.vertical,
+            tenantId: resolvedTenantId,
+            missionKind: program.policy?.missionKind || 'facility_buyer',
+          });
+          if (!targeting.allowed) gateReason = targeting.code;
+          else if (prior.disposition !== 'pursue') gateReason = `disposition_${prior.disposition}`;
+          else {
+            qualificationBinding = {
+              disposition: prior.disposition,
+              recordHash: prior.record_hash,
+              targetingRationale: record.targetingRationale,
+            };
+          }
+        }
+      }
+      if (!gateReason && anchorGates) {
+        const prior = await latestDecision(pool, { tenantId: resolvedTenantId, candidateId: entry.candidateId });
+        const record = prior?.record || {};
+        const facilityContext = record.facilityContext || crm?.acquisition_metadata?.facilityContext || {};
+        const evaluation = evaluateOutreachMessage(row.message, {
+          targetingRationale: record.targetingRationale || crm?.acquisition_metadata?.targetingRationale,
+          facilityContext,
+          facilityType: facilityContext.vertical,
+          greetingName: crm?.first_name || crm?.contact_name,
+          tenantKnowledge: getTenantBusinessKnowledge(resolvedTenantId),
+          evidenceStatements: (record.evidence || []).map((e) => e.statement).filter(Boolean),
+        });
+        if (!evaluation.ok) gateReason = evaluation.failures[0] || 'message_evaluation_failed';
+        else if (qualificationBinding) {
+          entry.message = {
+            ...row.message,
+            qualificationRecordHash: qualificationBinding.recordHash,
+            qualificationDisposition: qualificationBinding.disposition,
+          };
+          entry.qualification = qualificationBinding;
+        }
+      }
+      const suppressed = !gateReason && await store.suppression(entry);
+      if (gateReason || suppressed || !entry.companyId || !entry.sender || emails.has(entry.email) || companies.has(entry.companyId)) {
+        const excludeReason = gateReason || suppressed || 'duplicate_or_missing_company';
+        excluded.push({ candidateId: entry.candidateId, reason: excludeReason });
         continue;
       }
       const operatorDailyCeiling = resolveOperatorDelegatedMaximumDailyCapacity(program.policy) ?? program.policy.dailyCap;
@@ -322,7 +491,7 @@ function service({
         || progress.attempts > program.policy.preparationAttemptsPerDay
         || (progress.last_error && !['Query read timeout','Connection terminated unexpectedly'].includes(progress.last_error))) fail('reserved_preparation_changed');
       if (await store.one('SELECT id FROM acquisition_missions WHERE tenant_id=$1 AND id=$2', [resolvedTenantId, reserved.missionId])) fail('reserved_mission_already_created');
-      if (await store.envelope(day)) fail('replenishment_envelope_exists');
+      if (await store.envelope(day, null, { activeOnly: true })) fail('replenishment_envelope_exists');
       const counts = await store.counts(program,day);
       if (counts.today || counts.total || blockingUncertainty(counts)) fail('replenishment_attempt_exists');
       for (const candidate of review.research) if (await store.candidateOwnership({company:candidate.name,domain:candidate.domain})) fail('research_candidate_ao_owned');
@@ -393,13 +562,13 @@ function service({
         if (changed.rows.length !== 1) fail('anchor_scoped_resume_envelope_changed');
         await store.event('envelope_authorized', envelope.id, { envelopeId: envelope.id, approvalId: approval.id }, db);
         await db.query('COMMIT'); begun = false;
-        return store.envelope(clock(now()).day);
+        return store.envelope(clock(now()).day, null, { activeOnly: true });
       } finally { if (begun) await db.query('ROLLBACK'); db.release(); }
     }
     const approval = await adapters.approve(snapshot, program, binding);
     if (hash(approval?.payload?.dailyEnvelope) !== hash(binding)) fail('approval_binding_mismatch');
     await store.approve(envelope, approval.id);
-    return store.envelope(clock(now()).day);
+    return store.envelope(clock(now()).day, null, { activeOnly: true });
   }
   async function finishPreProviderAttempt(item, envelope, error, tracker) {
     const reason = terminalPreProviderReason(error);
@@ -422,7 +591,7 @@ function service({
       const current = await store.program();
       if (current?.id !== program.id || current.mode !== 'active' || !isEnabled()) fail('kill_switch');
       await validateProgram(current, true);
-      const liveEnvelope = await store.envelope(clock(now()).day);
+      const liveEnvelope = await store.envelope(clock(now()).day, null, { activeOnly: true });
       if (liveEnvelope?.id !== envelope.id || liveEnvelope.status !== 'authorized'
         || liveEnvelope.approval_id !== envelope.approval_id || hash(liveEnvelope.manifest) !== envelope.manifest_hash) fail('envelope_invalid');
       const live = (await store.items(envelope.id)).find(x => x.id === item.id);
@@ -688,7 +857,7 @@ function service({
         const operatorDailyCeiling = resolveOperatorDelegatedMaximumDailyCapacity(program.policy) ?? program.policy.dailyCap;
         if (counts.total >= program.policy.totalCap || counts.today >= operatorDailyCeiling) fail('cap_reached');
         if (!isPreparationEnabled()) fail('environment_kill_switch');
-        let envelope = await store.envelope(day);
+        let envelope = await store.envelope(day, null, { activeOnly: true });
         const initialCount = envelope ? (await store.items(envelope.id)).filter(row => row.status === 'pending').length : 0;
         knownPending = initialCount;
         if (!envelope) {
@@ -760,7 +929,7 @@ function service({
         if (blockingUncertainty(counts)) fail('uncertain_send_requires_reconciliation');
         const operatorDailyCeiling = resolveOperatorDelegatedMaximumDailyCapacity(program.policy) ?? program.policy.dailyCap;
         if (counts.total >= program.policy.totalCap || counts.today >= operatorDailyCeiling) fail('cap_reached');
-        let envelope = await store.envelope(day);
+        let envelope = await store.envelope(day, null, { activeOnly: true });
         if (!envelope) envelope = await prepare(program, source, day);
         if (envelope.program_id !== program.id) fail('daily_envelope_already_used');
         if (program.mode === 'shadow') {
@@ -856,6 +1025,8 @@ function service({
     authorize,
     bindRecoveryApproval: (input, actor) => require('./anchorEmailRecoveryApproval').bindRecoveryApproval(pool, input, actor, adapters, { now }),
     migrateOperatorDelegatedCapacity,
+    migrateAnchorShadowPreparationOnlyGrant,
+    buildAnchorShadowPreparationOnlyMigrationReview,
     setMode,
     tick,
     runPreparationRefill,
@@ -864,6 +1035,7 @@ function service({
     initializePreparation,
     replenish,
     resumeReservedPreparation,
+    supersedeFrozenEnvelope: (input, actor) => require('./governedEnvelopeSupersession').supersedeFrozenEnvelope(store, { ...input, actor }),
     status: () => store.status(),
     store,
   };

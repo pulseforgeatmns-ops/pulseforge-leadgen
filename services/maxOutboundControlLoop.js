@@ -244,20 +244,36 @@ function buildControlPlan({
   const dispatchCapacityNow = Math.max(0, Number(
     operating.dispatchCapacityNow ?? operating.dispatchableDailyCapacity ?? 0
   ));
+  const recommendedSafeDailyCapacity = Math.max(0, Number(operating.recommendedSafeDailyCapacity || 0));
   let planningDailyCapacity = Math.max(0, Number(operating.planningDailyCapacity ?? NaN));
   if (!Number.isFinite(planningDailyCapacity)) {
     const legacyDispatchable = Math.max(0, Number(operating.dispatchableDailyCapacity ?? 0));
-    if (legacyDispatchable > 0) {
+    if (legacyDispatchable > 0 && authorizationLimitedCapacity > 0) {
       planningDailyCapacity = Math.min(authorizationLimitedCapacity, legacyDispatchable);
-    } else if (authorizationLimitedCapacity > 0 && nextEligibleScheduleCapacity > 0) {
-      planningDailyCapacity = Math.min(authorizationLimitedCapacity, nextEligibleScheduleCapacity);
+    } else if (authorizationLimitedCapacity > 0 && nextEligibleScheduleCapacity > 0 && recommendedSafeDailyCapacity > 0) {
+      planningDailyCapacity = Math.min(recommendedSafeDailyCapacity, nextEligibleScheduleCapacity);
+    } else if (authorizationLimitedCapacity > 0 && recommendedSafeDailyCapacity > 0) {
+      planningDailyCapacity = Math.min(recommendedSafeDailyCapacity, authorizationLimitedCapacity);
     } else {
-      planningDailyCapacity = Math.max(0, authorizationLimitedCapacity);
+      planningDailyCapacity = 0;
     }
+  } else if (
+    authorizationLimitedCapacity > 0
+    && recommendedSafeDailyCapacity > 0
+    && nextEligibleScheduleCapacity > 0
+    && planningDailyCapacity < Math.min(recommendedSafeDailyCapacity, nextEligibleScheduleCapacity)
+    && planningDailyCapacity <= authorizationLimitedCapacity
+  ) {
+    // Legacy snapshots tied planning to authorization; decouple when schedule headroom exists.
+    planningDailyCapacity = Math.min(recommendedSafeDailyCapacity, nextEligibleScheduleCapacity);
   }
   const dispatchableDailyCapacity = dispatchCapacityNow;
   const buffer = planningDailyCapacity * boundedInt(targetDays, DEFAULT_TARGET_DAYS, 1, 7);
-  const target = policy?.totalCap != null ? Math.min(buffer, Math.max(0, policy.totalCap - Number(totalAttempted || 0))) : buffer;
+  const remainingTotalSendAuthorization = policy?.totalCap != null
+    ? Math.max(0, policy.totalCap - Number(totalAttempted || 0))
+    : null;
+  // Inventory buffer follows planning headroom; remaining total grant bounds sends/preparation, not Scout research targets.
+  const target = buffer;
   const clean = Math.max(0, Number(cleanInventory || 0));
   const deficit = Math.max(0, target - clean);
   const todayRemaining = Math.max(0, dispatchCapacityNow - Math.max(0, Number(sentToday || 0)));
@@ -288,6 +304,11 @@ function buildControlPlan({
     todayRemaining,
     targetDays: boundedInt(targetDays, DEFAULT_TARGET_DAYS, 1, 7),
     targetInventory: target,
+    inventoryBufferTarget: buffer,
+    remainingTotalSendAuthorization,
+    sendBoundedInventoryTarget: remainingTotalSendAuthorization != null
+      ? Math.min(buffer, remainingTotalSendAuthorization)
+      : null,
     cleanInventory: clean,
     deficit,
     shouldReplenish: deficit > 0 && planningDailyCapacity > 0,
@@ -601,6 +622,14 @@ function scoutSearchFingerprint(program, source) {
   });
 }
 
+function admissionSaturatedRediscovery(admission = {}) {
+  const evaluated = Number(admission.evaluated || 0);
+  const alreadyQueued = Number(admission.alreadyQueued || 0);
+  const admitted = Number(admission.admittedToEnrichment || 0);
+  const netNew = Number(admission.netNewQualified || 0);
+  return evaluated > 0 && netNew === 0 && admitted === 0 && alreadyQueued >= evaluated;
+}
+
 async function loadScoutDiscoveryBackoff(pool, tenantId, fingerprint, now = new Date(), opts = {}) {
   const threshold = Number(opts.threshold || SCOUT_DISCOVERY_BACKOFF_THRESHOLD);
   const cooldownMinutes = Number(opts.cooldownMinutes || SCOUT_DISCOVERY_BACKOFF_MINUTES);
@@ -648,7 +677,7 @@ async function loadScoutDiscoveryBackoff(pool, tenantId, fingerprint, now = new 
     && Number(row.payload?.newPromotions || 0) === 0
     && Number(row.payload?.recoveredExisting || 0) === 0
     && !(row.payload?.researchOnly === true && Number(row.payload?.researchRetained || 0) > 0)
-  );
+  ) || rows.some(row => row.payload?.scoutAdmissionSaturatedRediscovery === true);
   if (!repeatedZeroYield) return continueGeneration();
   const latestGeneration = rows.reduce((max, row) => Math.max(
     max,
@@ -659,12 +688,13 @@ async function loadScoutDiscoveryBackoff(pool, tenantId, fingerprint, now = new 
   if (+retryAt <= +now) {
     // SPEC-SCOUT-P0-007: an expired cooldown resumes at the next approved
     // generation; it never returns to the generation that just yielded zero.
-    // Past the last generation the legacy retry applies: handled queries are
-    // never repurchased (durable checkpoints), so it re-observes only.
+    // At max generation, re-observe that generation (diversify) instead of
+    // returning null and letting the ramp default to generation 0.
     return latestGeneration < SCOUT_DISCOVERY_MAX_GENERATION
       ? { reason: 'repeated_zero_yield_rotate_search_resume', fingerprint, consecutiveZeroYieldAttempts: rows.length,
         searchGeneration: latestGeneration + 1, diversify: true, lastAttemptAt: lastAttemptAt.toISOString() }
-      : null;
+      : { reason: 'repeated_zero_yield_generation_limit_recheck', fingerprint, consecutiveZeroYieldAttempts: rows.length,
+        searchGeneration: latestGeneration, diversify: true, lastAttemptAt: lastAttemptAt.toISOString() };
   }
   return {
     reason: latestGeneration < SCOUT_DISCOVERY_MAX_GENERATION
@@ -692,7 +722,8 @@ async function persistDiscoveredCompanies(pool, store, {
   });
   let inserted = 0;
   const counters = createReplenishmentAdmissionCounters();
-    counters.discovered = companies.length;
+  counters.observedPlacesResults = companies.length;
+  counters.discovered = 0;
   counters.recovered = 0;
   counters.alreadyQueued = 0;
   const queueAccounting = require('./scoutQueueAccounting').createQueueAccounting();
@@ -887,8 +918,36 @@ async function persistDiscoveredCompanies(pool, store, {
     let businessEvidence = null;
     let investigatedThisCandidate = false;
     let evidenceOutcome = null;
-    const initialAdmission = evaluateReplenishmentAdmission(company, admissionContext);
-    if (initialAdmission.reason === 'unclassifiable_vertical' && scoutContext.investigateBusinessEvidence && websiteInvestigations < 20
+    let evidenceReusedWithoutHttp = false;
+    const evidenceLifecycle = require('./scoutCandidateEvidenceLifecycle');
+    const priorWorkEvidence = company._scoutWorkMeta?.outcomeEvidence || null;
+    const durableCrawl = priorWorkEvidence?.durableCrawl;
+    const reconsidering = company._scoutWorkMeta?.reason === require('./scoutBusinessEvidenceReconsideration').RECONSIDER_DEFER_REASON
+      || ['business_evidence_dependency', 'unresolved_business_evidence'].includes(company._scoutWorkMeta?.reason);
+    if (ticketPass && reconsidering && durableCrawl?.quote) {
+      investigatedThisCandidate = true;
+      evidenceReusedWithoutHttp = true;
+      company = evidenceLifecycle.applyReusableCrawlToCandidate(company, durableCrawl);
+      businessEvidence = {
+        source: durableCrawl.source || 'company_website',
+        quote: durableCrawl.quote,
+        vertical: durableCrawl.vertical,
+        source_url: durableCrawl.source_url,
+        observed_at: durableCrawl.observed_at,
+        reused: true,
+      };
+    }
+    let investigationAdmission = evaluateReplenishmentAdmission(company, admissionContext);
+    if (evidenceReusedWithoutHttp && !investigationAdmission.admitted) {
+      evidenceOutcome = {
+        outcome: priorWorkEvidence?.evidenceOutcome || 'no_evidence',
+        reason: 'reused_durable_crawl',
+        durableCrawl,
+        reused: true,
+      };
+    }
+    if (investigationAdmission.reason === 'unclassifiable_vertical' && scoutContext.investigateBusinessEvidence && !evidenceReusedWithoutHttp
+      && websiteInvestigations < 20
       && (!evidenceCursor || (ownership.kind === OWNERSHIP_KINDS.CLEAR && evidenceCursor.take(company)))) {
       // SPEC-SCOUT-P0-007: a business already in the enrichment queue is known.
       // Resolve it from discovery memory instead of crawling its website again.
@@ -900,7 +959,13 @@ async function persistDiscoveredCompanies(pool, store, {
         ticketPass ? { reportOutcome: true } : undefined);
       evidenceOutcome = ticketPass ? response : null;
       const observed = ticketPass ? response?.result : response;
-      if (observed) { company = observed.candidate; businessEvidence = observed.evidence; }
+      if (observed) {
+        company = observed.candidate;
+        businessEvidence = observed.evidence;
+        if (evidenceOutcome && observed) {
+          evidenceOutcome.durableCrawl = evidenceLifecycle.durableCrawlFromWebsiteResult(observed);
+        }
+      }
     }
     const admission = evaluateReplenishmentAdmission(company, admissionContext);
     if (!admission.admitted) {
@@ -922,26 +987,70 @@ async function persistDiscoveredCompanies(pool, store, {
       // a temporary fetch failure. Retain replay until this is resolved.
       if (admission.reason === 'unclassifiable_vertical') checkpointDeferred = true;
       reject(admission.reason);
-      // A pass that may not investigate websites (research-only) cannot resolve
-      // this ticket. Park it on this pass's dependency key instead of replaying
-      // it every cycle; a pass with different authority sees it due again.
-      await finishTicket(company, admission.reason === 'unclassifiable_vertical'
-        ? !investigatedThisCandidate && scoutContext.businessEvidenceNotAuthorized === true
-          ? { state: 'blocked', reason: 'business_evidence_not_authorized',
+      let ticketOutcome;
+      if (admission.reason === 'unclassifiable_vertical') {
+        if (!investigatedThisCandidate && scoutContext.businessEvidenceNotAuthorized === true) {
+          ticketOutcome = { state: 'blocked', reason: 'business_evidence_not_authorized',
             evidence: { admissionReason: admission.reason, websiteInvestigation: 'not_authorized',
-              ...(admission.facilityDecision ? { facilityDecision: admission.facilityDecision } : {}) } }
-          : !investigatedThisCandidate ? { state: 'deferred', reason: 'evidence_budget_deferred', retryAfterMs: 0 }
-          : evidenceOutcome?.outcome === 'fetch_failed' && evidenceOutcome.retryable === true
-            ? { state: 'deferred', reason: 'transient_business_evidence_failure', retryAfterMs: 24 * 60 * 60_000 }
-            : { state: 'blocked', reason: evidenceOutcome?.outcome === 'no_evidence'
-              ? 'unresolved_business_evidence' : 'business_evidence_dependency',
-            evidence: { outcome: evidenceOutcome?.outcome || 'unknown', reason: evidenceOutcome?.reason || 'unreported_crawl_outcome' } }
-        : ['contradictory_business_type', 'segment_mismatch'].includes(admission.reason)
-          ? { state: 'handled', reason: 'policy_excluded', evidence: { admissionReason: admission.reason,
-            provenance: admission.provenance || null, tenantId: tenant.tenantId,
-            ...(admission.facilityDecision ? { facilityDecision: admission.facilityDecision } : {}) } }
-          : { state: 'blocked', reason: admission.reason === 'outside_geography' ? 'geography_unresolved' : 'identity_incomplete',
-            ...(admission.facilityDecision ? { evidence: { facilityDecision: admission.facilityDecision } } : {}) });
+              ...(admission.facilityDecision ? { facilityDecision: admission.facilityDecision } : {}) } };
+        } else if (!investigatedThisCandidate) {
+          ticketOutcome = { state: 'deferred', reason: 'evidence_budget_deferred', retryAfterMs: 0 };
+        } else if (evidenceOutcome?.outcome === 'fetch_failed' && evidenceOutcome.retryable === true) {
+          ticketOutcome = { state: 'deferred', reason: 'transient_business_evidence_failure', retryAfterMs: 24 * 60 * 60_000 };
+        } else if (ticketPass && investigatedThisCandidate) {
+          const classification = evidenceLifecycle.classifyInsufficientEvidenceOutcome({
+            admission,
+            evidenceOutcome: { ...(evidenceOutcome || {}),
+              durableCrawl: evidenceOutcome?.durableCrawl || null },
+            priorEvidence: priorWorkEvidence,
+            reconsiderCount: evidenceLifecycle.reconsiderCountFromEvidence(priorWorkEvidence),
+            company,
+            admissionContext,
+          });
+          if (classification.disposition === 'operator_review_required') {
+            const operatorPackage = {
+              ...classification.operatorPackage,
+              candidateKey: company._scoutWorkMeta?.candidateKey || null,
+              provenance: {
+                ...classification.operatorPackage.provenance,
+                searchFingerprint: scoutContext.searchFingerprint || null,
+              },
+            };
+            company._pendingOperatorReview = operatorPackage;
+            ticketOutcome = { state: 'operator_review', reason: 'operator_review_required', evidence: operatorPackage };
+          } else if (classification.finish) {
+            ticketOutcome = {
+              ...classification.finish,
+              evidence: {
+                ...classification.finish.evidence,
+                durableCrawl: evidenceOutcome?.durableCrawl || classification.finish.evidence?.durableCrawl || null,
+                outcome: evidenceOutcome?.outcome || classification.finish.evidence?.evidenceOutcome,
+                reason: evidenceOutcome?.reason || null,
+                reused: evidenceOutcome?.reused === true,
+              },
+            };
+          } else {
+            ticketOutcome = { state: 'blocked', reason: 'business_evidence_dependency',
+              evidence: { outcome: evidenceOutcome?.outcome || 'unknown' } };
+          }
+        } else {
+          ticketOutcome = { state: 'blocked', reason: evidenceOutcome?.outcome === 'no_evidence'
+            ? 'unresolved_business_evidence' : 'business_evidence_dependency',
+          evidence: { outcome: evidenceOutcome?.outcome || 'unknown', reason: evidenceOutcome?.reason || 'unreported_crawl_outcome',
+            durableCrawl: evidenceOutcome?.durableCrawl || null } };
+        }
+      } else if (['contradictory_business_type', 'segment_mismatch'].includes(admission.reason)) {
+        ticketOutcome = { state: 'handled', reason: 'policy_excluded', evidence: { admissionReason: admission.reason,
+          provenance: admission.provenance || null, tenantId: tenant.tenantId,
+          ...(admission.facilityDecision ? { facilityDecision: admission.facilityDecision } : {}) } };
+      } else {
+        ticketOutcome = { state: 'blocked', reason: admission.reason === 'outside_geography' ? 'geography_unresolved' : 'identity_incomplete',
+          ...(admission.facilityDecision ? { evidence: { facilityDecision: admission.facilityDecision } } : {}) };
+      }
+      const operatorWrite = company._pendingOperatorReview
+        ? db => evidenceLifecycle.persistOperatorReviewAction(db, tenant.clientId, company._pendingOperatorReview)
+        : undefined;
+      await finishTicket(company, ticketOutcome, operatorWrite);
       continue;
     }
     if (tenant.tenantId === '1') {
@@ -1111,6 +1220,7 @@ async function persistDiscoveredCompanies(pool, store, {
     }
   }
 
+  counters.discovered = Math.max(0, Number(counters.evaluated || 0) - Number(counters.alreadyQueued || 0));
   counters.queueMatches = queueAccounting.snapshot();
   // Net-new = a durable row this pass created (enrichment queue or research
   // ledger). Qualified-but-known identities are reported as previouslyKnown.
@@ -1317,7 +1427,7 @@ async function defaultScoutRampResearchScoped({
         scoutContext: { scope, source, allowedCities, serviceAreas: allowedCities,
           clientId: tenant.clientId, authorizedTenantId: tenant.tenantId, governedContext: governed,
           program, investigateBusinessEvidence: !researchOnly, businessEvidenceNotAuthorized: Boolean(researchOnly),
-          evidenceCursor, ticketPass, researchCandidateSink },
+          evidenceCursor, ticketPass, researchCandidateSink, searchFingerprint: fingerprint },
       });
       if (input.companies?.length) {
         const createCursor = createBusinessEvidenceCursorStore
@@ -1384,7 +1494,8 @@ async function defaultScoutRampResearchScoped({
           programId: program.id,
           ...discoveryBackoff,
           reason: ['search_generation_exhausted_advance', 'approved_search_plan_exhausted_recheck',
-            'repeated_zero_yield_rotate_search_resume'].includes(discoveryBackoff.reason)
+            'repeated_zero_yield_rotate_search_resume', 'repeated_zero_yield_generation_limit_recheck']
+            .includes(discoveryBackoff.reason)
             ? discoveryBackoff.reason : 'repeated_zero_yield_reconsider_plan',
         });
       }
@@ -1569,7 +1680,7 @@ async function capturePreparationObservability({
   let lastSendAt = null;
   try {
     const day = clock(now).day;
-    const envelope = typeof store.envelope === 'function' ? await store.envelope(day) : null;
+    const envelope = typeof store.envelope === 'function' ? await store.envelope(day, null, { activeOnly: true }) : null;
     if (typeof store.envelope === 'function' && !envelope) pendingPreparedMeasured = true;
     if (envelope && typeof store.items === 'function') {
       const items = await store.items(envelope.id);
@@ -1813,7 +1924,7 @@ async function runMaxOutboundControlLoop(options = {}) {
   // Prepared-item caps are not authority to spend on discovery/enrichment.
   let discoveryBlockedReason = funnelStock.available === false
     ? 'scout_funnel_unavailable'
-    : (program.policy.preparationOnly ? 'preparation_research_not_authorized' : null);
+    : (governed.tenantId === '17' && program.policy.preparationOnly ? 'preparation_research_not_authorized' : null);
   let scopedResearch = null;
   if (recoveryState.mode === 'scoped_resume' && options.execute !== false && plan.shouldReplenish && !discoveryBlockedReason) {
     try { scopedResearch = await researchAuthority(pool, program, governed.tenantId, controlNow); }
@@ -2038,6 +2149,9 @@ async function runMaxOutboundControlLoop(options = {}) {
     scoutQueued: Number(scout?.discoveredQueued || 0),
     scoutPreviouslyKnown: Number(scout?.admission?.previouslyKnown || 0),
     scoutNetNewQualified: Number(scout?.admission?.netNewQualified || 0),
+    scoutAdmissionSaturatedRediscovery: scout?.admissionMeasured
+      ? admissionSaturatedRediscovery(scout?.admission || {})
+      : null,
     scoutRecovered: recoveredExisting,
     discoveryBlockedReason,
     scoutSearchFingerprint: searchFingerprint,
@@ -2192,5 +2306,6 @@ module.exports = {
     scoutSearchFingerprint,
     loadScoutDiscoveryBackoff,
     loadSource,
+    admissionSaturatedRediscovery,
   },
 };

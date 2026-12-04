@@ -20,17 +20,11 @@ const {
   resolveLegacyReconciliationOutcome,
 } = require('../utils/replenishmentVertical');
 const { ensureScoutUnenrichedTable } = require('../utils/scoutUnenrichedSchema');
+const { admissionContextFromConfig } = require('../utils/scoutUnenrichedQueueHygiene');
+const { resolveMissionAllowedCities } = require('../utils/missionGeography');
 
 const CLIENT_ID = 10;
 const SOURCE = 'max_buffer_replenishment';
-const DEFAULT_SERVICE_AREAS = [
-  'Manchester',
-  'Bedford',
-  'Goffstown',
-  'Hooksett',
-  'Londonderry',
-  'Auburn',
-];
 
 function parseArgs(argv = process.argv.slice(2)) {
   const apply = argv.includes('--apply');
@@ -114,7 +108,7 @@ async function loadMissionAdmissionContext(db) {
     LIMIT 1
   `, [String(CLIENT_ID)])).rows[0];
 
-  let missionSegment = 'short_term_rental';
+  let missionPayload = {};
   if (program?.source_mission_id) {
     const source = (await db.query(`
       SELECT payload
@@ -122,9 +116,7 @@ async function loadMissionAdmissionContext(db) {
       WHERE tenant_id = $1 AND id = $2
       LIMIT 1
     `, [String(CLIENT_ID), program.source_mission_id])).rows[0];
-    const structured = source?.payload?.structuredMission || {};
-    missionSegment = normalizeVertical(structured.market?.segment || structured.market?.industry || missionSegment)
-      || missionSegment;
+    missionPayload = source?.payload && typeof source.payload === 'object' ? source.payload : {};
   }
 
   const client = (await db.query(`
@@ -134,14 +126,17 @@ async function loadMissionAdmissionContext(db) {
     LIMIT 1
   `, [CLIENT_ID])).rows[0];
 
-  const serviceAreas = Array.isArray(client?.service_area) && client.service_area.length
-    ? client.service_area
-    : DEFAULT_SERVICE_AREAS;
+  const clientConfig = {
+    service_area: Array.isArray(client?.service_area) ? client.service_area : [],
+  };
+
+  const admissionContext = admissionContextFromConfig(clientConfig, missionPayload);
+  const allowedCities = resolveMissionAllowedCities(admissionContext);
 
   return {
-    missionSegment,
-    service_area: serviceAreas,
-    clientConfig: { service_area: serviceAreas },
+    ...admissionContext,
+    allowedCities,
+    sourceMissionId: program?.source_mission_id || null,
   };
 }
 
@@ -168,6 +163,9 @@ function planLegacyReconciliation(rows, admissionContext, options = {}) {
     clientId: CLIENT_ID,
     source: SOURCE,
     missionSegment: admissionContext.missionSegment,
+    allowedCities: admissionContext.allowedCities
+      || resolveMissionAllowedCities(admissionContext),
+    sourceMissionId: admissionContext.sourceMissionId || null,
     dryRun: options.dryRun !== false,
     scanned: rows.length,
     canonicalize: [],
@@ -256,6 +254,10 @@ function planLegacyReconciliation(rows, admissionContext, options = {}) {
       id: row.id,
       company: row.company,
       domain: row.domain,
+      website_url: row.website_url,
+      location: row.location,
+      notes: row.notes,
+      client_id: row.client_id,
       previousVertical: row.vertical,
       reason,
       detail: decision.detail || null,
@@ -297,17 +299,20 @@ async function applyLegacyReconciliation(db, plan) {
     canonicalized += result.rowCount;
   }
 
+  const { terminalizeEnrichmentQueueRow } = require('../utils/scoutUnenrichedQueueHygiene');
   for (const item of plan.remove) {
-    const result = await db.query(`
-      DELETE FROM scout_unenriched
-      WHERE id = $1
-        AND client_id = $2
-        AND source = $3
-        AND COALESCE(enrichment_attempts, 0) = 0
-        AND vertical = $4
-      RETURNING id
-    `, [item.id, CLIENT_ID, SOURCE, item.previousVertical]);
-    removed += result.rowCount;
+    if (await terminalizeEnrichmentQueueRow(db, {
+      id: item.id,
+      client_id: CLIENT_ID,
+      company: item.company,
+      domain: item.domain,
+      website_url: item.website_url,
+      location: item.location,
+      vertical: item.previousVertical,
+      notes: item.notes,
+    }, item.reason, { legacyReconciliation: item.reconciliation })) {
+      removed += 1;
+    }
   }
 
   return {
@@ -320,9 +325,15 @@ async function applyLegacyReconciliation(db, plan) {
   };
 }
 
+function resolveReconcileCliArgs(options = {}) {
+  if (options.args) return options.args;
+  const argv = options.argv !== undefined ? options.argv : process.argv.slice(2);
+  return parseArgs(argv);
+}
+
 async function runLegacyMaxReplenishmentReconciliation(options = {}) {
   const db = options.db || pool;
-  const args = options.args || parseArgs(options.argv || []);
+  const args = resolveReconcileCliArgs(options);
   if (options.skipEnsureTable !== true) {
     await ensureScoutUnenrichedTable();
   }
@@ -342,7 +353,14 @@ async function runLegacyMaxReplenishmentReconciliation(options = {}) {
 }
 
 async function main() {
-  const report = await runLegacyMaxReplenishmentReconciliation();
+  if (process.env.RECONCILE_CLI_SELFTEST === '1') {
+    const args = resolveReconcileCliArgs({ argv: process.argv.slice(2) });
+    console.log(JSON.stringify({ cliResolution: args }));
+    return;
+  }
+  const report = await runLegacyMaxReplenishmentReconciliation({
+    argv: process.argv.slice(2),
+  });
   console.log(JSON.stringify(report, null, 2));
 }
 
@@ -359,6 +377,7 @@ module.exports = {
   applyLegacyReconciliation,
   resolveLegacyReconciliationOutcome,
   runLegacyMaxReplenishmentReconciliation,
+  resolveReconcileCliArgs,
 };
 
 if (require.main === module) {

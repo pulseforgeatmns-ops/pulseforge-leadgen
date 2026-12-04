@@ -20,7 +20,7 @@ async function seedRecovery(db, { pending = false, heldStatus } = {}) {
     acquisition_outbound_events,acquisition_outbound_lifecycle,acquisition_mission_contributions,acquisition_mission_outbound_executions,
     acquisition_outbound_items,acquisition_outbound_envelopes,acquisition_outbound_programs,prospects,companies,clients,tenant_mailbox_integrations CASCADE;
     CREATE TABLE acquisition_outbound_programs(id text PRIMARY KEY,tenant_id text,mode text,source_mission_id text,policy jsonb,policy_hash text,authorized_by text,authorized_at timestamptz);
-    CREATE TABLE acquisition_outbound_envelopes(id text PRIMARY KEY,program_id text,tenant_id text,local_day date,mission_id text,revision text,manifest jsonb,manifest_hash text,approval_id text,status text);
+    CREATE TABLE acquisition_outbound_envelopes(id text PRIMARY KEY,program_id text,tenant_id text,local_day date,mission_id text,revision text,manifest jsonb,manifest_hash text,approval_id text,status text,created_at timestamptz DEFAULT now());
     CREATE TABLE acquisition_outbound_items(id text PRIMARY KEY,tenant_id text,envelope_id text,candidate_id text,prospect_id text,company_id text,email text,snapshot jsonb,status text,attempted_at timestamptz,provider_message_id text,reason text);
     CREATE TABLE acquisition_mission_outbound_executions(id text PRIMARY KEY,tenant_id text,mission_id text,prospect_id text,status text,prepared_artifact_revision text,payload jsonb,provider_message_id text,sent_at timestamptz,attempted_at timestamptz);
     CREATE TABLE acquisition_mission_contributions(id text PRIMARY KEY,tenant_id text,mission_id text,specialist text,kind text,payload jsonb);

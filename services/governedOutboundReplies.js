@@ -43,11 +43,84 @@ async function markHealthy(pool, integration) {
     VALUES($1,$2,now()) ON CONFLICT(integration_id) DO UPDATE SET last_success_at=now()`, [integration.id, tenantId]);
 }
 
+const MAX_CLASSIFICATION_ATTEMPTS = 3;
+
+async function emitReplyClassificationAttention(db, row, { tenantId, clientId, reason = 'classification_failed' }) {
+  const event = await db.query(`INSERT INTO acquisition_outbound_events(id,tenant_id,event_type,payload)
+    VALUES($1,$3,'reply_classification_failed',$2) ON CONFLICT DO NOTHING RETURNING id`,
+  [`reply-failed:${row.id}`, { replyId: row.id, prospectId: row.prospect_id, reason }, tenantId]);
+  if (event.rows.length) {
+    await db.query(`INSERT INTO agent_actions(created_by,action_type,title,description,payload,status,client_id)
+      VALUES('max','governed_outbound_attention','Governed reply needs manual review',
+      'Riley classification failed three times. Contact remains suppressed.',$1,'pending',$2)`,
+    [{ replyId: row.id, prospectId: row.prospect_id }, clientId]);
+  }
+}
+
+async function commitGovernedReplyClassification(db, row, result, { tenantId, clientId, ctx, recovery = false }) {
+  const classification = result.classification || result.category || 'unknown';
+  const [state, proposedAction] = nextAction(classification);
+  const action = proposedAction === 'ao_handoff' && !ctx.requiresAoOwners ? 'operator_handoff' : proposedAction;
+  await db.query('BEGIN');
+  await db.query(`UPDATE acquisition_outbound_lifecycle SET
+    state=CASE WHEN state='dnc' THEN state ELSE $2 END,
+    next_action=CASE WHEN state='dnc' OR $2='dnc' THEN 'stop' WHEN next_action='ao_owned' THEN 'ao_owned' ELSE $3 END,
+    classification=$4,last_event_at=now(),suppressed=true WHERE tenant_id=$5 AND email=$1`,
+  [row.email, state, action, classification, tenantId]);
+  if (state === 'dnc') await db.query('UPDATE prospects SET do_not_contact=true WHERE client_id=$2 AND lower(email)=$1', [row.email, clientId]);
+  const current = (await db.query('SELECT * FROM acquisition_outbound_lifecycle WHERE tenant_id=$2 AND email=$1', [row.email, tenantId])).rows[0];
+  const next = current?.next_action || action;
+  if (next !== 'stop') {
+    await db.query(`INSERT INTO agent_actions(created_by,action_type,title,description,payload,status,client_id)
+      VALUES('max','governed_outbound_handoff',$1,$2,$3,'pending',$4)`,
+    [`Tenant ${tenantId} reply: ${classification}`, `Max next action: ${next}. Generic follow-up is suppressed.`,
+      { replyId: row.id, prospectId: row.prospect_id, email: row.email, classification, nextAction: next }, clientId]);
+    if (ctx.requiresAoOwners && next === 'ao_handoff') {
+      const program = (await db.query(
+        `SELECT * FROM acquisition_outbound_programs WHERE tenant_id=$1 ORDER BY (mode<>'revoked') DESC,authorized_at DESC LIMIT 1`,
+        [tenantId],
+      )).rows[0];
+      const existing = (await db.query(
+        'SELECT id,ao_owner_id FROM ao_leads WHERE client_id=$2 AND crm_prospect_id::text=$1 LIMIT 1',
+        [row.prospect_id, clientId],
+      )).rows[0];
+      const owner = existing?.ao_owner_id || (await db.query(
+        `SELECT id FROM users WHERE client_id=$2 AND active=true
+          AND id=ANY($1::int[]) ORDER BY (SELECT count(*) FROM ao_follow_up_tasks WHERE ao_owner_id=users.id AND status='open'),id LIMIT 1`,
+        [program?.policy.aoOwnerIds || [], clientId],
+      )).rows[0]?.id;
+      if (owner) {
+        const lead = existing || (await db.query(
+          `INSERT INTO ao_leads(client_id,business_name,ao_owner_id,crm_prospect_id,attribution_source,original_visit_note)
+            SELECT $2,COALESCE(c.name,p.email),$3,p.id,'governed_outbound',$4 FROM prospects p
+            LEFT JOIN companies c ON c.id=p.company_id AND c.client_id=$2 WHERE p.id::text=$1 AND p.client_id=$2 RETURNING id`,
+          [row.prospect_id, clientId, owner, `Email reply classified by Riley: ${classification}`],
+        )).rows[0];
+        await db.query(
+          `INSERT INTO ao_follow_up_tasks(lead_id,ao_owner_id,due_date,next_action,last_interaction_summary)
+            VALUES($1,$2,(now() AT TIME ZONE 'America/New_York')::date,$3,$4)`,
+          [lead.id, owner, 'Review the reply and personally continue the conversation.', result.reason || classification],
+        );
+      }
+    }
+  }
+  const eventPayload = { replyId: row.id, prospectId: row.prospect_id, classification, state: current?.state || state, nextAction: next };
+  if (recovery) eventPayload.recovery = true;
+  await db.query(`INSERT INTO acquisition_outbound_events(id,tenant_id,event_type,payload)
+    VALUES($1,$3,'reply_classified',$2) ON CONFLICT DO NOTHING`,
+  [`classified:${row.id}`, eventPayload, tenantId]);
+  await db.query('UPDATE acquisition_outbound_replies SET classification=$2,classified_at=now(),last_error=NULL WHERE id=$1', [row.id, classification]);
+  await db.query('COMMIT');
+}
+
 async function classifyTenantPending(pool, options = {}) {
   const tenantId = assertGovernedOutboundTenantId(options.tenantId);
   const clientId = Number(tenantId);
   const ctx = createGovernedOutboundTenantContext(tenantId);
   const classify = options.classify || (email => require('../rileyAgent').classifyReply(email, { anchor: ctx.requiresAoOwners, governed: true }));
+  if (options.geminiRetry !== false) {
+    await require('./rileyClassificationRetry').reprocessClassificationFailedReplies(pool, tenantId, { classify, limit: options.retryLimit || 6 });
+  }
   const db = await pool.connect();
   let locked = false;
   let classified = 0;
@@ -56,58 +129,18 @@ async function classifyTenantPending(pool, options = {}) {
     if (!locked) return { classified, halted: 'overlap' };
     const rows = (await db.query("SELECT * FROM acquisition_outbound_replies WHERE tenant_id=$1 AND classified_at IS NULL AND attempts<3 ORDER BY created_at LIMIT 20", [tenantId])).rows;
     for (const row of rows) {
+      const nextAttempt = Number(row.attempts || 0) + 1;
       await db.query('UPDATE acquisition_outbound_replies SET attempts=attempts+1 WHERE id=$1', [row.id]);
       try {
         const result = await classify(row.payload);
-        const [state, proposedAction] = nextAction(result.classification);
-        const action = proposedAction === 'ao_handoff' && !ctx.requiresAoOwners ? 'operator_handoff' : proposedAction;
-        await db.query('BEGIN');
-        await db.query(`UPDATE acquisition_outbound_lifecycle SET
-          state=CASE WHEN state='dnc' THEN state ELSE $2 END,
-          next_action=CASE WHEN state='dnc' OR $2='dnc' THEN 'stop' WHEN next_action='ao_owned' THEN 'ao_owned' ELSE $3 END,
-          classification=$4,last_event_at=now(),suppressed=true WHERE tenant_id=$5 AND email=$1`,
-        [row.email, state, action, result.classification, tenantId]);
-        if (state === 'dnc') await db.query('UPDATE prospects SET do_not_contact=true WHERE client_id=$2 AND lower(email)=$1', [row.email, clientId]);
-        const current = (await db.query("SELECT * FROM acquisition_outbound_lifecycle WHERE tenant_id=$2 AND email=$1", [row.email, tenantId])).rows[0];
-        const next = current?.next_action || action;
-        if (next !== 'stop') {
-          await db.query(`INSERT INTO agent_actions(created_by,action_type,title,description,payload,status,client_id)
-            VALUES('max','governed_outbound_handoff',$1,$2,$3,'pending',$4)`,
-          [`Tenant ${tenantId} reply: ${result.classification}`, `Max next action: ${next}. Generic follow-up is suppressed.`,
-            { replyId: row.id, prospectId: row.prospect_id, email: row.email, classification: result.classification, nextAction: next }, clientId]);
-          if (ctx.requiresAoOwners && next === 'ao_handoff') {
-            const program = (await db.query("SELECT * FROM acquisition_outbound_programs WHERE tenant_id='10' ORDER BY (mode<>'revoked') DESC,authorized_at DESC LIMIT 1")).rows[0];
-            const existing = (await db.query('SELECT id,ao_owner_id FROM ao_leads WHERE client_id=10 AND crm_prospect_id::text=$1 LIMIT 1', [row.prospect_id])).rows[0];
-            const owner = existing?.ao_owner_id || (await db.query(`SELECT id FROM users WHERE client_id=10 AND active=true
-              AND id=ANY($1::int[]) ORDER BY (SELECT count(*) FROM ao_follow_up_tasks WHERE ao_owner_id=users.id AND status='open'),id LIMIT 1`,
-            [program?.policy.aoOwnerIds || []])).rows[0]?.id;
-            if (owner) {
-              const lead = existing || (await db.query(`INSERT INTO ao_leads(client_id,business_name,ao_owner_id,crm_prospect_id,attribution_source,original_visit_note)
-                SELECT 10,COALESCE(c.name,p.email),$2,p.id,'governed_outbound',$3 FROM prospects p
-                LEFT JOIN companies c ON c.id=p.company_id AND c.client_id=10 WHERE p.id::text=$1 AND p.client_id=10 RETURNING id`,
-              [row.prospect_id, owner, `Email reply classified by Riley: ${result.classification}`])).rows[0];
-              await db.query(`INSERT INTO ao_follow_up_tasks(lead_id,ao_owner_id,due_date,next_action,last_interaction_summary)
-                VALUES($1,$2,(now() AT TIME ZONE 'America/New_York')::date,$3,$4)`,
-              [lead.id, owner, 'Review the reply and personally continue the conversation.', result.reason || result.classification]);
-            }
-          }
-        }
-        await db.query(`INSERT INTO acquisition_outbound_events(id,tenant_id,event_type,payload)
-          VALUES($1,$3,'reply_classified',$2) ON CONFLICT DO NOTHING`,
-        [`classified:${row.id}`, { replyId: row.id, prospectId: row.prospect_id, classification: result.classification, state: current?.state || state, nextAction: next }, tenantId]);
-        await db.query('UPDATE acquisition_outbound_replies SET classification=$2,classified_at=now(),last_error=NULL WHERE id=$1', [row.id, result.classification]);
-        await db.query('COMMIT');
+        await commitGovernedReplyClassification(db, row, result, { tenantId, clientId, ctx });
         classified++;
       } catch (e) {
-        await db.query('ROLLBACK');
-        await db.query('UPDATE acquisition_outbound_replies SET last_error=$2 WHERE id=$1', [row.id, e.code || 'classification_failed']);
-        if (row.attempts >= 2) {
-          const event = await db.query(`INSERT INTO acquisition_outbound_events(id,tenant_id,event_type,payload)
-            VALUES($1,$3,'reply_classification_failed',$2) ON CONFLICT DO NOTHING RETURNING id`,
-          [`reply-failed:${row.id}`, { replyId: row.id, prospectId: row.prospect_id, reason: e.code || 'classification_failed' }, tenantId]);
-          if (event.rows.length) await db.query(`INSERT INTO agent_actions(created_by,action_type,title,description,payload,status,client_id)
-            VALUES('max','governed_outbound_attention','Governed reply needs manual review',
-            'Riley classification failed three times. Contact remains suppressed.',$1,'pending',$2)`, [{ replyId: row.id, prospectId: row.prospect_id }, clientId]);
+        await db.query('ROLLBACK').catch(() => {});
+        const reason = e.code || 'classification_failed';
+        await db.query('UPDATE acquisition_outbound_replies SET last_error=$2 WHERE id=$1', [row.id, reason]);
+        if (nextAttempt >= MAX_CLASSIFICATION_ATTEMPTS) {
+          await emitReplyClassificationAttention(db, row, { tenantId, clientId, reason });
         }
         // The reply remains suppressed even when Riley or AO projection fails.
       }
@@ -125,4 +158,13 @@ async function classifyPending(pool, options = {}) {
   for (const tenantId of [...new Set(ids)]) tenants[tenantId] = await classifyTenantPending(pool, { ...options, tenantId });
   return { classified: Object.values(tenants).reduce((n, r) => n + r.classified, 0), tenants };
 }
-module.exports = { installed, address, captureRaw, markHealthy, classifyPending, classifyTenantPending };
+module.exports = {
+  installed,
+  address,
+  captureRaw,
+  markHealthy,
+  commitGovernedReplyClassification,
+  emitReplyClassificationAttention,
+  classifyPending,
+  classifyTenantPending,
+};

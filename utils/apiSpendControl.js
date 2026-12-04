@@ -5,13 +5,24 @@ const { readFileSync } = require('fs');
 const path = require('path');
 const { PLACES_UPPER_BOUND } = require('./apiPricing');
 const ready = new WeakMap();
-const PROVIDERS = new Set(['google_places', 'anthropic', 'google_gemini']);
+const PROVIDERS = new Set(['google_places', 'anthropic', 'google_gemini', 'hunter', 'bouncer']);
 const LIMITS = ['daily_request_limit', 'monthly_request_limit', 'daily_usd_limit', 'monthly_usd_limit'];
 const COST_SQL = `CASE endpoint ${Object.entries(PLACES_UPPER_BOUND).map(([k, v]) => `WHEN '${k}' THEN ${v}`).join(' ')} ELSE NULL END`;
 const defaultDb = () => require('../db');
 
 class ApiSpendError extends Error {
   constructor(code) { super(code); this.name = 'ApiSpendError'; this.code = code; }
+}
+
+function isHermeticOfflineDatabaseUrl() {
+  const url = String(process.env.DATABASE_URL || '');
+  return process.env.NODE_ENV === 'test' && /(?:localhost|127\.0\.0\.1):1\b/.test(url);
+}
+
+function offlineApiSpendError() {
+  const err = new ApiSpendError('api_usage_offline');
+  err.apiUsageNoNetwork = true;
+  return err;
 }
 function validProvider(provider) {
   if (!PROVIDERS.has(provider)) throw new ApiSpendError('invalid_api_provider');
@@ -25,9 +36,15 @@ function label(value, fallback) {
   return /^[a-zA-Z0-9_.:/ -]{1,120}$/.test(text) ? text : (fallback || 'unknown');
 }
 async function ensureApiUsageSchema(db = defaultDb()) {
+  if (isHermeticOfflineDatabaseUrl()) throw offlineApiSpendError();
   if (!ready.has(db)) {
-    const promise = db.query(readFileSync(path.join(__dirname, '../migrations/2026-10-14-api-usage-control.sql'), 'utf8'))
-      .catch(err => { ready.delete(db); throw err; });
+    const promise = (async () => {
+      await db.query(readFileSync(path.join(__dirname, '../migrations/2026-10-14-api-usage-control.sql'), 'utf8'));
+      await db.query(readFileSync(path.join(__dirname, '../migrations/2026-12-03-bouncer-api-spend.sql'), 'utf8'));
+    })().catch((err) => {
+      ready.delete(db);
+      throw err;
+    });
     ready.set(db, promise);
   }
   return ready.get(db);
@@ -85,6 +102,7 @@ async function assertApiUsageSchema(db = defaultDb()) {
   await db.query('SELECT provider,paused,daily_request_limit,monthly_request_limit,daily_usd_limit,monthly_usd_limit FROM api_spend_policies LIMIT 0');
 }
 async function reserveApiCall(metadata, { db = defaultDb(), existingSchemaOnly = false } = {}) {
+  if (isHermeticOfflineDatabaseUrl()) throw offlineApiSpendError();
   const provider = validProvider(metadata.provider);
   await (existingSchemaOnly ? assertApiUsageSchema(db) : ensureApiUsageSchema(db));
   return transaction(db, async c => {
@@ -96,6 +114,9 @@ async function reserveApiCall(metadata, { db = defaultDb(), existingSchemaOnly =
     // Any configured limit (including zero) retains the full shared calculation.
     let totals = {};
     if (!existingSchemaOnly || LIMITS.some(key => policy?.[key] != null)) {
+      const tenantId = provider === 'bouncer' ? positiveTenant(metadata.tenantId) : null;
+      const tenantClause = tenantId == null ? '' : ' AND tenant_id = $2';
+      const params = tenantId == null ? [provider] : [provider, tenantId];
       const { rows } = await c.query(`
         SELECT COUNT(*) FILTER (WHERE created_at >= date_trunc('day', NOW() AT TIME ZONE 'UTC') AT TIME ZONE 'UTC') AS daily_calls,
           COUNT(*) AS monthly_calls,
@@ -103,9 +124,10 @@ async function reserveApiCall(metadata, { db = defaultDb(), existingSchemaOnly =
           COALESCE(SUM(COALESCE(estimated_usd, reserved_usd)), 0) AS monthly_usd,
           COUNT(*) FILTER (WHERE COALESCE(estimated_usd, reserved_usd) IS NULL AND created_at >= date_trunc('day', NOW() AT TIME ZONE 'UTC') AT TIME ZONE 'UTC') AS daily_unknown,
           COUNT(*) FILTER (WHERE COALESCE(estimated_usd, reserved_usd) IS NULL) AS monthly_unknown
-        FROM api_usage_events WHERE provider = $1
+        FROM api_usage_events WHERE provider = $1${tenantClause}
           AND created_at >= date_trunc('month', NOW() AT TIME ZONE 'UTC') AT TIME ZONE 'UTC'
-      `, [provider]);
+      `, params);
+      if (provider === 'bouncer' && tenantId == null) throw new ApiSpendError('bouncer_tenant_required');
       totals = { ...rows[0] };
       if (provider === 'google_places') {
         const historic = await historicalPlacesTotals(c);
@@ -114,6 +136,11 @@ async function reserveApiCall(metadata, { db = defaultDb(), existingSchemaOnly =
     }
     const estimate = metadata.estimatedUsd == null ? null : Number(metadata.estimatedUsd);
     if (estimate != null && (!Number.isFinite(estimate) || estimate < 0)) throw new ApiSpendError('invalid_api_estimate');
+    // Fail closed for providers whose cost cannot be priced per call: a durable
+    // policy with BOTH request limits must exist, checked under the provider lock.
+    if (metadata.requireRequestLimits && (!policy || policy.daily_request_limit == null || policy.monthly_request_limit == null)) {
+      throw new ApiSpendError(`${provider}_spend_policy_required`);
+    }
     enforcePolicy(policy, totals, estimate);
     const id = randomUUID();
     await c.query(`INSERT INTO api_usage_events

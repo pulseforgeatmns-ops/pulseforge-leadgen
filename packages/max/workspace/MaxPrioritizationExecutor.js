@@ -71,8 +71,14 @@ function buildPrioritiesFromDiscovery(discoveryPayload, plan) {
     confidence: row.confidence != null ? Number(row.confidence) : null,
     rationale:
       row.rationale
+      || row.targetingRationale
       || (row.intelligenceBrief && row.intelligenceBrief.summary)
       || null,
+    targetingRationale: row.targetingRationale || row.rationale || null,
+    targetingAlignment: row.targetingAlignment || null,
+    evidence: Array.isArray(row.evidence) ? row.evidence : [],
+    vertical: row.vertical || null,
+    facilityBuyer: row.facilityBuyer === true,
   };
   });
 }
@@ -150,6 +156,30 @@ function findLatestScoutDiscovery(contributions = [], mission = null) {
   return findLatestDiscoveryContribution(contributions, mission);
 }
 
+async function qualifyPrioritizationPayload(prioritizationPayload, executionInput) {
+  const mission = executionInput.mission
+    || (executionInput.executionContext && executionInput.executionContext.mission)
+    || null;
+  const pool = executionInput.pool
+    || executionInput.runtimeDependencies?.pool
+    || executionInput.store?.pool;
+  const program = executionInput.program
+    || executionInput.specialistInput?.program
+    || mission?.program
+    || {};
+  const tenantId = String(mission?.tenantId || mission?.clientId || '');
+  const { anchorAcquisitionGatesActive } = require('../../../utils/anchorAcquisitionGates');
+  if (!pool || !anchorAcquisitionGatesActive(tenantId, mission || {}, program)) {
+    return prioritizationPayload;
+  }
+  const { applyFacilityBuyerQualification } = require('../../../services/acquisitionFacilityBuyerQualification');
+  return applyFacilityBuyerQualification(prioritizationPayload, {
+    mission,
+    pool,
+    programId: program.id || program.programId || null,
+  });
+}
+
 async function runMaxPrioritization(executionInput = {}) {
   const specialistInput = executionInput.specialistInput || {};
   const plan = specialistInput.structuredMission;
@@ -198,6 +228,7 @@ async function runMaxPrioritization(executionInput = {}) {
     prioritizationPayload,
     priorLearningEvaluation
   );
+  prioritizationPayload = await qualifyPrioritizationPayload(prioritizationPayload, executionInput);
 
   const learningInfluence = priorLearningEvaluation.learningInfluence || [];
   const evidence = (discovery.evidence || discovery.evidenceRefs || []).slice(0, 12);
@@ -273,6 +304,7 @@ async function runMaxForAmoMission(mission, opts = {}) {
     run: () => runMaxPrioritization({
       ...input,
       mission,
+      pool: opts.pool,
       runtimeDependencies,
     }),
     treatErrorsAsBlocked: opts.treatErrorsAsBlocked !== false,

@@ -1,0 +1,213 @@
+'use strict';
+
+const { persistDecision, buildRecord, latestDecision } = require('./acquisitionCandidateDecision');
+
+const BUYER_EVIDENCE_KINDS = new Set([
+  'facility_operator',
+  'outsourcing_signal',
+  'purchasing_signal',
+  'contract_renewal',
+  'multi_site_operations',
+  'verified_role',
+]);
+
+const BUYER_STATEMENT_RE = /outsourc|facilit|janitorial|cleaning contract|property manag|operations director|facilities director|maintenance director|RFP/i;
+
+function asText(value) {
+  return typeof value === 'string' ? value.trim() : '';
+}
+
+function dedupeEvidence(items = []) {
+  const seen = new Set();
+  const out = [];
+  for (const item of items) {
+    if (!item || typeof item !== 'object') continue;
+    const statement = asText(item.statement || item.summary || item.label || item.text);
+    const source = asText(item.source || item.sourceType || item.provider || item.origin);
+    const observedAt = item.observedAt || item.observed_at || item.timestamp || null;
+    const kind = asText(item.kind || item.type).toLowerCase();
+    const subjectId = asText(item.candidateId || item.companyId || item.prospectId);
+    if (!statement || !source) continue;
+    const key = `${source.toLowerCase()}|${statement.toLowerCase()}|${subjectId}`;
+    if (seen.has(key)) continue;
+    seen.add(key);
+    out.push({ statement, source, observedAt, kind, candidateId: subjectId || null });
+  }
+  return out;
+}
+
+function normalizedEvidenceRows(row = {}) {
+  const out = [];
+  const pushRow = (item) => {
+    if (!item || typeof item !== 'object') return;
+    const base = { ...item };
+    if (row.candidateId && !base.candidateId) base.candidateId = row.candidateId;
+    if (row.companyId && !base.companyId) base.companyId = row.companyId;
+    if (row.prospectId && !base.prospectId) base.prospectId = row.prospectId;
+    out.push(base);
+  };
+  for (const item of row.evidence || []) pushRow(item);
+  for (const item of row.signals || []) pushRow(item);
+  const meta = row.acquisition_metadata || row.metadata || {};
+  for (const item of meta.evidence || []) pushRow(item);
+  if (row.intelligenceBrief?.summary) {
+    pushRow({
+      statement: row.intelligenceBrief.summary,
+      source: row.intelligenceBrief.source || 'scout_intelligence',
+      kind: 'intelligence_brief',
+      candidateId: row.candidateId,
+      companyId: row.companyId,
+    });
+  }
+  return dedupeEvidence(out);
+}
+
+function isSourcedBuyerEvidence(item = {}) {
+  if (!item.source || !item.statement) return false;
+  if (BUYER_EVIDENCE_KINDS.has(item.kind)) return true;
+  if (item.kind === 'facility_buyer' && /google_places|places/i.test(item.source)) return false;
+  return BUYER_STATEMENT_RE.test(item.statement);
+}
+
+function hasSubstantiveBuyerEvidence(evidence = []) {
+  const sourced = evidence.filter((e) => e.source && e.statement);
+  const buyerSourced = sourced.filter(isSourcedBuyerEvidence);
+  return sourced.length >= 2 && buyerSourced.length >= 1;
+}
+
+function rationaleSupported(record = {}, evidence = []) {
+  const rationale = asText(record.targetingRationale);
+  if (!rationale) return false;
+  const sourcedStatements = evidence.map((e) => asText(e.statement)).filter(Boolean);
+  if (!sourcedStatements.length) return false;
+  const lower = rationale.toLowerCase();
+  return sourcedStatements.some((statement) => {
+    const snippet = statement.slice(0, Math.min(24, statement.length)).toLowerCase();
+    return snippet.length >= 8 && lower.includes(snippet);
+  });
+}
+
+function evaluateFacilityBuyerCandidate(row = {}, context = {}) {
+  const evidence = normalizedEvidenceRows(row);
+  const facilityContext = {
+    vertical: asText(row.vertical || row.industry || row.segment).toLowerCase(),
+    facilityBuyer: row.facilityBuyer === true || row.targetingAlignment?.facilityBuyer === true,
+  };
+  const targetingRationale = asText(row.rationale || row.targetingRationale || row.reason);
+  const record = {
+    targetingRationale,
+    facilityContext,
+    targetingAlignment: {
+      facilityBuyer: facilityContext.facilityBuyer,
+      summary: row.targetingAlignment?.summary || null,
+    },
+    evidence,
+    purchasingSignals: evidence.filter((e) => ['purchasing_signal', 'contract_renewal', 'outsourcing_signal'].includes(e.kind)),
+    uncertainties: [],
+    disqualifiers: [],
+    commercialApproach: row.commercialApproach || 'relationship_and_quote',
+    scoreFactors: row.scoreFactors || null,
+    contactEvidence: row.contactEvidence || null,
+  };
+
+  if (/office.?interior|interior.?design|furniture/i.test(`${row.name || ''} ${facilityContext.vertical}`)) {
+    if (!hasSubstantiveBuyerEvidence(evidence)) {
+      record.disqualifiers.push('misclassified_office_interiors_without_buyer_evidence');
+      return { disposition: 'reject', eligible: false, code: 'not_facility_buyer', record };
+    }
+  }
+
+  if (!hasSubstantiveBuyerEvidence(evidence)) {
+    const historical = context.allowHistoricalInvestigation === true;
+    record.uncertainties.push('insufficient_sourced_facility_buyer_evidence');
+    return {
+      disposition: historical ? 'investigate' : 'defer',
+      eligible: false,
+      code: 'insufficient_qualification_evidence',
+      record,
+      investigate: historical,
+    };
+  }
+
+  if (!rationaleSupported(record, evidence)) {
+    record.disqualifiers.push('targeting_rationale_not_evidence_backed');
+    return { disposition: 'defer', eligible: false, code: 'rationale_unsupported', record };
+  }
+
+  return { disposition: 'pursue', eligible: true, code: null, record };
+}
+
+async function applyFacilityBuyerQualification(prioritizationPayload, { mission, pool, programId = null } = {}) {
+  const tenantId = String(mission?.tenantId || '');
+  if (tenantId !== '10') return prioritizationPayload;
+  const priorities = Array.isArray(prioritizationPayload.priorities) ? prioritizationPayload.priorities : [];
+  const rankedTargets = [];
+  const held = [];
+  for (const row of priorities) {
+    const evaluation = evaluateFacilityBuyerCandidate(row, { allowHistoricalInvestigation: true });
+    await persistDecision(pool, {
+      tenantId,
+      candidateId: row.candidateId || row.id,
+      prospectId: row.prospectId,
+      companyId: row.companyId,
+      missionId: mission?.id,
+      programId,
+      disposition: evaluation.disposition,
+      ...evaluation.record,
+      disqualifiers: [...(evaluation.record.disqualifiers || []), ...(evaluation.code ? [evaluation.code] : [])],
+    });
+    if (evaluation.eligible) rankedTargets.push({ ...row, qualificationDisposition: 'pursue' });
+    else held.push({ candidateId: row.candidateId || row.id, reason: evaluation.code, disposition: evaluation.disposition });
+  }
+  return {
+    ...prioritizationPayload,
+    priorities: rankedTargets.length ? rankedTargets : [],
+    rankedTargets,
+    qualificationHeld: held,
+  };
+}
+
+async function requalifyHistoricalCandidate(pool, {
+  tenantId,
+  candidateId,
+  crm = {},
+  missionId = null,
+  programId = null,
+} = {}) {
+  if (!pool) return null;
+  const row = {
+    candidateId,
+    prospectId: crm.prospect_id || crm.id,
+    companyId: crm.company_id,
+    name: crm.company_name || crm.name,
+    vertical: crm.vertical,
+    rationale: crm.acquisition_metadata?.targetingRationale,
+    targetingRationale: crm.acquisition_metadata?.targetingRationale,
+    targetingAlignment: crm.acquisition_metadata?.targetingAlignment,
+    acquisition_metadata: crm.acquisition_metadata,
+    evidence: crm.acquisition_metadata?.evidence,
+  };
+  const evaluation = evaluateFacilityBuyerCandidate(row, { allowHistoricalInvestigation: true });
+  await persistDecision(pool, {
+    tenantId: String(tenantId),
+    candidateId,
+    prospectId: row.prospectId,
+    companyId: row.companyId,
+    missionId,
+    programId,
+    disposition: evaluation.disposition,
+    ...evaluation.record,
+    disqualifiers: [...(evaluation.record.disqualifiers || []), ...(evaluation.code ? [evaluation.code] : [])],
+  });
+  return latestDecision(pool, { tenantId: String(tenantId), candidateId });
+}
+
+module.exports = {
+  evaluateFacilityBuyerCandidate,
+  applyFacilityBuyerQualification,
+  requalifyHistoricalCandidate,
+  hasSubstantiveBuyerEvidence,
+  rationaleSupported,
+  isSourcedBuyerEvidence,
+  normalizedEvidenceRows,
+};

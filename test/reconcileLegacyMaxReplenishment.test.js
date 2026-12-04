@@ -7,22 +7,36 @@ const {
   parseArgs,
   isNonCanonicalVertical,
   loadLegacyRows,
+  loadMissionAdmissionContext,
   parseDiscoveryFromNotes,
   rowToCandidate,
   planLegacyReconciliation,
   applyLegacyReconciliation,
   runLegacyMaxReplenishmentReconciliation,
 } = require('../scripts/reconcileLegacyMaxReplenishment');
-const { resolveLegacyReconciliationOutcome } = require('../utils/replenishmentVertical');
+const { evaluateReplenishmentAdmission, resolveLegacyReconciliationOutcome } = require('../utils/replenishmentVertical');
+const { admissionContextFromConfig } = require('../utils/scoutUnenrichedQueueHygiene');
 const { _test: { persistDiscoveredCompanies } } = require('../services/maxOutboundControlLoop');
 
-const ADMISSION_CONTEXT = {
-  missionSegment: 'short_term_rental',
-  service_area: ['Manchester', 'Bedford', 'Goffstown', 'Hooksett', 'Londonderry', 'Auburn'],
-  clientConfig: {
-    service_area: ['Manchester', 'Bedford', 'Goffstown', 'Hooksett', 'Londonderry', 'Auburn'],
+const LEGACY_CLIENT_SERVICE_AREA = [
+  'Manchester', 'Bedford', 'Goffstown', 'Hooksett', 'Londonderry', 'Auburn',
+];
+
+const ANCHOR_FACILITY_MISSION_PAYLOAD = {
+  structuredMission: {
+    market: { segment: 'short_term_rental', eligibleSubsegments: ['property_manager', 'str_manager'] },
+    geography: {
+      cities: [
+        'Manchester', 'Bedford', 'Londonderry', 'Hooksett', 'Auburn', 'Goffstown', 'Nashua', 'Merrimack',
+      ],
+    },
   },
 };
+
+const ADMISSION_CONTEXT = admissionContextFromConfig(
+  { service_area: LEGACY_CLIENT_SERVICE_AREA },
+  ANCHOR_FACILITY_MISSION_PAYLOAD,
+);
 
 function legacyRow(overrides = {}) {
   return {
@@ -46,6 +60,24 @@ test('parseArgs defaults to dry-run and requires confirm-production for apply', 
     parseArgs(['--confirm-production', '--apply']),
     { dryRun: false, apply: true, confirmProduction: true }
   );
+});
+
+test('runLegacyMaxReplenishmentReconciliation reads process.argv when args not passed', async () => {
+  const saved = process.argv;
+  process.argv = ['node', 'scripts/reconcileLegacyMaxReplenishment.js', '--confirm-production', '--apply'];
+  try {
+    const report = await runLegacyMaxReplenishmentReconciliation({
+      db: { query: async () => ({ rows: [], rowCount: 0 }) },
+      rows: [],
+      admissionContext: ADMISSION_CONTEXT,
+      skipEnsureTable: true,
+    });
+    assert.equal(report.dryRun, false);
+    assert.equal(report.applied, true);
+    assert.deepEqual(report.appliedCounts, { canonicalized: 0, removed: 0 });
+  } finally {
+    process.argv = saved;
+  }
 });
 
 test('isNonCanonicalVertical flags legacy query slugs and accepts canonical values', () => {
@@ -167,6 +199,80 @@ test('outside geography => REMOVE', () => {
   assert.equal(plan.remove[0].reason, 'outside_geography');
 });
 
+test('Nashua and Merrimack are in-scope when authorized mission lists them (not outside_geography)', () => {
+  const rows = [
+    legacyRow({
+      id: 'rpm-nashua',
+      company: 'Real Property Management Absolute',
+      domain: 'rpmabsolute.example',
+      website_url: 'https://rpmabsolute.example',
+      vertical: 'property_management_nashua_nh',
+      location: '2 Wellman Ave #250, Nashua, NH 03064',
+    }),
+    legacyRow({
+      id: 'gnpm',
+      company: 'Great North Property Management',
+      domain: 'greatnorthpm.example',
+      website_url: 'https://greatnorthpm.example',
+      vertical: 'property_management_merrimack_nh',
+      location: '636 Daniel Webster Hwy, Merrimack, NH 03054',
+    }),
+  ];
+
+  const plan = planLegacyReconciliation(rows, ADMISSION_CONTEXT, { dryRun: true });
+  const rejectedGeography = plan.remove.filter(row => row.reason === 'outside_geography');
+  assert.equal(rejectedGeography.length, 0, `unexpected geography rejects: ${JSON.stringify(rejectedGeography)}`);
+  assert.equal(plan.summary.remove, 0);
+  assert.ok(plan.summary.canonicalize + plan.summary.hold >= 1);
+});
+
+test('loadMissionAdmissionContext uses mission geography over legacy client service_area', async () => {
+  const ctx = await loadMissionAdmissionContext({
+    query: async (sql) => {
+      if (/acquisition_outbound_programs/.test(sql)) {
+        return { rows: [{ source_mission_id: 'mission-facility' }] };
+      }
+      if (/acquisition_missions/.test(sql)) {
+        return { rows: [{ payload: ANCHOR_FACILITY_MISSION_PAYLOAD }] };
+      }
+      if (/FROM clients/.test(sql)) {
+        return { rows: [{ service_area: LEGACY_CLIENT_SERVICE_AREA }] };
+      }
+      return { rows: [] };
+    },
+  });
+
+  assert.deepEqual(
+    ctx.allowedCities,
+    ['manchester', 'bedford', 'londonderry', 'hooksett', 'auburn', 'goffstown', 'nashua', 'merrimack'],
+  );
+  assert.equal(ctx.sourceMissionId, 'mission-facility');
+
+  const nashuaAdmission = evaluateReplenishmentAdmission(
+    { name: 'Real Property Management Absolute', domain: 'rpmabsolute.example', location: '2 Wellman Ave #250, Nashua, NH 03064' },
+    ctx,
+  );
+  assert.notEqual(nashuaAdmission.reason, 'outside_geography');
+
+  const staleSixCityOnly = admissionContextFromConfig(
+    { service_area: LEGACY_CLIENT_SERVICE_AREA },
+    {},
+  );
+  const staleAdmission = evaluateReplenishmentAdmission(
+    { name: 'Real Property Management Absolute', domain: 'rpmabsolute.example', location: '2 Wellman Ave #250, Nashua, NH 03064' },
+    staleSixCityOnly,
+  );
+  assert.equal(staleAdmission.reason, 'outside_geography');
+});
+
+test('reconciliation admission context matches scoutUnenrichedQueueHygiene runtime helper', () => {
+  const clientConfig = { service_area: LEGACY_CLIENT_SERVICE_AREA };
+  const fromReconcile = admissionContextFromConfig(clientConfig, ANCHOR_FACILITY_MISSION_PAYLOAD);
+  const promotionCtx = admissionContextFromConfig(clientConfig, ANCHOR_FACILITY_MISSION_PAYLOAD);
+  assert.deepEqual(fromReconcile.missionCities, promotionCtx.missionCities);
+  assert.deepEqual(fromReconcile.geography, promotionCtx.geography);
+});
+
 test('applyLegacyReconciliation preserves held rows and only writes canonicalize/remove', async () => {
   const store = new Map([
     ['row-valid', {
@@ -198,18 +304,19 @@ test('applyLegacyReconciliation preserves held rows and only writes canonicalize
   const db = {
     query: async (sql, params) => {
       if (/UPDATE scout_unenriched/i.test(sql)) {
+        if (sql.includes('queue_terminal')) {
+          const id = params[0];
+          const row = store.get(id);
+          if (!row) return { rowCount: 0, rows: [] };
+          row.notes = params[2];
+          row.enrichment_attempts = params[3];
+          return { rowCount: 1, rows: [{ id }] };
+        }
         const id = params[2];
         const row = store.get(id);
         if (!row || row.vertical !== params[5]) return { rowCount: 0, rows: [] };
         row.vertical = params[0];
         row.notes = params[1];
-        return { rowCount: 1, rows: [{ id }] };
-      }
-      if (/DELETE FROM scout_unenriched/i.test(sql)) {
-        const id = params[0];
-        const row = store.get(id);
-        if (!row || row.vertical !== params[3]) return { rowCount: 0, rows: [] };
-        store.delete(id);
         return { rowCount: 1, rows: [{ id }] };
       }
       return { rowCount: 0, rows: [] };
@@ -245,18 +352,19 @@ test('applyLegacyReconciliation is idempotent for already-canonical rows', async
   const db = {
     query: async (sql, params) => {
       if (/UPDATE scout_unenriched/i.test(sql)) {
+        if (sql.includes('queue_terminal')) {
+          const id = params[0];
+          const row = store.get(id);
+          if (!row) return { rowCount: 0, rows: [] };
+          row.notes = params[2];
+          row.enrichment_attempts = params[3];
+          return { rowCount: 1, rows: [{ id }] };
+        }
         const id = params[2];
         const row = store.get(id);
         if (!row || row.vertical !== params[5]) return { rowCount: 0, rows: [] };
         row.vertical = params[0];
         row.notes = params[1];
-        return { rowCount: 1, rows: [{ id }] };
-      }
-      if (/DELETE FROM scout_unenriched/i.test(sql)) {
-        const id = params[0];
-        const row = store.get(id);
-        if (!row || row.vertical !== params[3]) return { rowCount: 0, rows: [] };
-        store.delete(id);
         return { rowCount: 1, rows: [{ id }] };
       }
       return { rowCount: 0, rows: [] };

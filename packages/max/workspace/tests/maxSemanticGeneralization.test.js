@@ -85,10 +85,9 @@ describe('Max semantic generalization evaluation', { concurrency: false }, () =>
     assert.deepEqual(writes, []);
   });
 
-  it('acceptance target: every graded turn passes all applicable dimensions', { todo: 'P0 semantic generalization repair (see docs/P0-MAX-SEMANTIC-GENERALIZATION-AUDIT.md)' }, () => {
-    const failing = engineRun.grades.filter((g) => !g.pass);
-    assert.equal(failing.length, 0, `${failing.length}/${engineRun.grades.length} turns fail`);
-  });
+  it.todo(
+    'acceptance target: every graded turn passes all applicable dimensions (P0 semantic generalization repair — see docs/P0-MAX-SEMANTIC-GENERALIZATION-AUDIT.md)'
+  );
 
   // Fixed by #1093 (authorization polarity). Required from here on.
   it('a prohibition never consumes a pending decision, dispatches, or mutates (F-family)', () => {

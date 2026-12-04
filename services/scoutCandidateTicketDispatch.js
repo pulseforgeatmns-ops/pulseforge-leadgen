@@ -19,6 +19,13 @@ function candidateTicketDependencyKey({ tenantId, program, source }) {
 
 function claimedCompanies(claims, tenantId, observed = [], { holdExistingResearchDeferrals = false } = {}) {
   const { normalizeDomain } = require('../utils/canonicalEmailEligibility');
+  const workMetaByKey = new Map(claims.map(work => [work.candidateKey, {
+    candidateKey: work.candidateKey,
+    reason: work.reason,
+    state: work.state,
+    outcomeEvidence: work.outcomeEvidence || null,
+    attempts: work.attempts,
+  }]));
   const complete = claims.map(work => {
     const rows = work.members.map(raw => {
       // Historical Places checkpoints stored the search string as industry.
@@ -34,6 +41,13 @@ function claimedCompanies(claims, tenantId, observed = [], { holdExistingResearc
     // every actual member together; conflicting domains require identity repair.
     const domains = new Set(work.members.map(raw => normalizeDomain(raw.domain || raw.website || raw.url)).filter(Boolean));
     company = { ...company, _scoutTicketRefs: mergeTicketRefs(...work.members),
+      _scoutWorkMeta: {
+        candidateKey: work.candidateKey,
+        reason: work.reason,
+        state: work.state,
+        outcomeEvidence: work.outcomeEvidence || null,
+        attempts: work.attempts,
+      },
       ...(holdExistingResearchDeferrals && String(tenantId) === '10'
         && ['business_evidence_not_authorized', 'evidence_budget_deferred'].includes(work.reason)
         ? { researchDeferredReviewRequired: true } : {}) };
@@ -60,6 +74,8 @@ function claimedCompanies(claims, tenantId, observed = [], { holdExistingResearc
       .replace(/[^a-z0-9]/g, '')).filter(Boolean));
     const domains = new Set(observations.map(row => normalizeDomain(row.website || row.domain)).filter(Boolean));
     if (locations.size > 1 || domains.size > 1) company.name = '';
+    const meta = [...mergeTicketRefs(company)].map(ref => workMetaByKey.get(ref.candidateKey)).find(Boolean);
+    if (meta) company._scoutWorkMeta = meta;
   }
   return companies;
 }
@@ -102,7 +118,7 @@ function createCandidateTicketDispatcher({ ticketStore, tenantId, dependencyKey,
 function candidateTicketDiagnostic(value) {
   if (!value) return null;
   const count = n => Number.isSafeInteger(n) && n >= 0 ? n : null;
-  const states = ['pending', 'deferred', 'blocked', 'handled'];
+  const states = ['pending', 'deferred', 'blocked', 'handled', 'operator_review'];
   const reasons = Object.values(require('./scoutCandidateTickets').REASONS).flat();
   return { status: ['pending_candidate_work', 'observed_candidate_set_handled', 'not_observed'].includes(value.status)
     ? value.status : 'candidate_work_unavailable',
@@ -122,7 +138,8 @@ function queryProgressionDiagnostic(value) {
   if (value.continuation) {
     const statuses = ['finite_query_exhausted', 'provider_page_limit_reached', 'legacy_continuation_unknown',
       'page_token_not_ready', 'page_fetch_in_progress', 'page_fetch_outcome_unknown',
-      'continuation_token_invalid', 'page_provider_failure', 'page_provider_denied', 'cycle_page_budget_reached',
+      'continuation_token_invalid', 'page_provider_failure', 'page_provider_denied', 'page_enrichment_failed',
+      'page_checkpoint_failed', 'cycle_page_budget_reached',
       'coverage_epoch_permission_required', 'coverage_epoch_not_started', 'coverage_epoch_expired',
       'coverage_epoch_manifest_changed', 'coverage_epoch_legacy_required'];
     statuses.push('tenant_query_previously_searched','tenant_query_outcome_unconfirmed','tenant_query_low_novelty',

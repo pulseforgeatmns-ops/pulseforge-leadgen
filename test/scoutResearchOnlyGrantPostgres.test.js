@@ -3,6 +3,7 @@
 // Real recovery/quarantine schema, a still-pending prepared envelope item, real
 // native Scout discovery (PlacesProvider -> utils/placesApi), synthetic HTTP.
 const deny = require('./helpers/denyExternalProviders.cjs');
+const fs = require('node:fs'), path = require('node:path');
 const test = require('node:test'), assert = require('node:assert/strict');
 const { startResearchOnlyHarness, placesFetch, ENV, ADMIN_ID, OWNED_DOMAIN } = require('./helpers/scoutResearchOnlyFixture');
 const { releaseNextResearchCycle } = require('./helpers/releaseResearchCycle');
@@ -93,6 +94,8 @@ async function run(t, part) {
   // policy row research-only never touches; it is in every history snapshot.
   await pool.query(`INSERT INTO api_spend_policies(provider,daily_request_limit,monthly_request_limit,daily_usd_limit,monthly_usd_limit,paused,updated_by)
     VALUES('google_places',NULL,NULL,50,500,false,'operator')`);
+  const { ensureApiUsageSchema } = require('../utils/apiSpendControl');
+  await ensureApiUsageSchema(pool);
   assert.equal(await count("SELECT count(*)::int n FROM acquisition_outbound_items WHERE tenant_id='10' AND status='pending'"), 1,
     'fixture mirrors production: prepared envelope not drained');
   assert.equal(await count("SELECT count(*)::int n FROM anchor_email_quarantines WHERE tenant_id='10'"), 1);
@@ -483,12 +486,28 @@ async function run(t, part) {
         VALUES('late-owned-p',10,'late-owned',$1,false,false,false,7,now())`, [`a@${candidates[0].domain}`]);
       await pool.query(`INSERT INTO scout_unenriched(client_id,company,website_url,domain,vertical,source,enrichment_attempts)
         VALUES(10,'Already Queued',$1,$2,'managed_facilities','max_buffer_replenishment',0)`, [`https://${candidates[1].domain}`, candidates[1].domain]);
+      // Unmigrated production shape (bigint provenance vs uuid queue id) is refused before any write, never cast.
+      await pool.query('ALTER TABLE scout_research_candidates ALTER COLUMN reconciled_queue_id TYPE bigint USING NULL');
+      try {
+        const pre = await crm();
+        await assert.rejects(missions.applyReconciliation(pool, { ...reconcile, approvalRef: 'synthetic-reconcile', confirm: plan.planHash }),
+          { code: 'research_reconcile_queue_id_type_mismatch' });
+        assert.deepEqual(await crm(), pre);
+      } finally {
+        await pool.query(fs.readFileSync(path.join(__dirname, '../migrations/2026-10-28-scout-research-only-grants_queue-id-text.sql'), 'utf8'));
+      }
+      assert.equal(await count("SELECT count(*)::int n FROM information_schema.columns WHERE table_name='scout_research_candidates' AND column_name='reconciled_queue_id' AND data_type='text'"), 1);
       const before = await crm();
       await assert.rejects(missions.applyReconciliation(pool, { ...reconcile, approvalRef: 'synthetic-reconcile', confirm: '0'.repeat(64) }),
         { code: 'research_reconcile_plan_changed' });
       const applied = await missions.applyReconciliation(pool, { ...reconcile, approvalRef: 'synthetic-reconcile', confirm: plan.planHash });
       assert.equal(applied.ownershipHeld, 1); assert.equal(applied.alreadyQueued, 1);
       assert.equal(applied.queued, candidates.length - 2); assert.equal(applied.prospectsCreated, 0); assert.equal(applied.sent, 0);
+      // Provenance records the real (uuid) queue identity of every queued row, and nothing else changes on the candidate.
+      const link = (await pool.query(`SELECT c.reconciled_queue_id q,u.id::text u,c.domain d,u.domain ud FROM scout_research_candidates c
+        JOIN scout_unenriched u ON u.id::text=c.reconciled_queue_id WHERE c.reconciled_at IS NOT NULL`)).rows;
+      assert.equal(link.length, applied.queued); assert.ok(link.every(r => /^[0-9a-f-]{36}$/.test(r.q) && r.q === r.u && r.d.toLowerCase() === r.ud.toLowerCase()));
+      assert.equal(await count("SELECT count(*)::int n FROM scout_research_candidates WHERE reconciled_at IS NOT NULL AND reconciled_queue_id IS NULL"), 1, 'already-queued row keeps null queue id');
       const after = await crm();
       assert.equal(after.queue, before.queue + applied.queued); assert.equal(after.prospects, before.prospects); assert.equal(after.companies, before.companies);
       // One-time and idempotent: a second pass queues nothing and duplicates nothing.
@@ -597,11 +616,14 @@ async function run(t, part) {
   process.env.MAX_AUTONOMOUS_OBJECTIVES = 'true'; process.env.MAX_DURABLE_TASKS = 'true';
   policy.authorizeObjectiveAdmission = async (_db, a, tenant) => (a && a.id && String(a.authorizedTenantId) === String(tenant) ? { authorized: true, policy: 'isolated_postgres_fixture', actorId: String(a.id) } : { authorized: false });
   const flags = (on) => { process.env.MAX_AUTONOMOUS_OBJECTIVES = on ? 'true' : 'false'; process.env.MAX_DURABLE_TASKS = on ? 'true' : 'false'; };
-  const contractWith = (caps, extra = {}) => C.validateObjectiveContract({ successPredicates: [...PREDICATES], allowedSpecialists: ['scout'],
-    allowedProviders: ['deterministic_fixture', 'google_places'], evidenceFreshnessMs: 3_600_000, deadlineAt: new Date(Date.now() + 86_400_000).toISOString(),
-    plan: { maxSteps: 5, maxChildren: 6, maxReplans: 0, maxRetries: 2 }, budget: { caps }, wakeConditions: ['objective_accepted'],
-    verification: { initialPollMs: 3_600_000, maxPollMs: 21_600_000, maxAttempts: 48, backoffMultiplier: 2, deadlineAt: new Date(Date.now() + 86_400_000).toISOString() },
-    escalationPolicy: 'operator', ...extra });
+  const contractWith = (caps, extra = {}) => {
+    const deadlineAt = new Date(Date.now() + 86_400_000).toISOString();
+    return C.validateObjectiveContract({ successPredicates: [...PREDICATES], allowedSpecialists: ['scout'],
+      allowedProviders: ['deterministic_fixture', 'google_places'], evidenceFreshnessMs: 3_600_000, deadlineAt,
+      plan: { maxSteps: 5, maxChildren: 6, maxReplans: 0, maxRetries: 2 }, budget: { caps }, wakeConditions: ['objective_accepted'],
+      verification: { initialPollMs: 3_600_000, maxPollMs: 21_600_000, maxAttempts: 48, backoffMultiplier: 2, deadlineAt },
+      escalationPolicy: 'operator', ...extra });
+  };
   async function newRoot(caps, { tenantId = '10', contract = contractWith(caps) } = {}) {
     const objective = await operatorObjectives.createOperatorObjective({ tenantId, scope: 'operator', title: `caps-${Math.random()}`, objectiveText: 'Find durable leads.',
       context: { geography: ['Manchester NH'], segments: ['law_firm'] } }, { pool });

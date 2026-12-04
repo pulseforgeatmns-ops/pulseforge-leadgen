@@ -13,6 +13,16 @@ function correlation(tenantId, cycleId) {
   };
 }
 function choice(value, allowed) { return allowed.includes(value) ? value : 'unknown'; }
+function boundedErrorCode(code, allowed) {
+  if (typeof code !== 'string' || !code) return 'unknown';
+  if (allowed.includes(code)) return code;
+  if (code.startsWith('google_places_') && code.length <= 128) return code;
+  return 'unknown';
+}
+const PAGE_CONTINUITY_STAGES = ['text_search', 'place_details_partial', 'place_enrichment',
+  'continuation_token', 'provider_denial', 'checkpoint_stage'];
+const PAGE_BLOCK_REASONS = ['continuation_token_invalid', 'page_provider_denied', 'page_provider_failure',
+  'page_enrichment_failed', 'page_checkpoint_failed'];
 function evidenceProgressionDiagnostic(value) {
   const status = value == null ? 'not_observed' : value.status
     || (value.advanced === true ? 'advanced' : value.selected === 0 ? 'no_candidates' : 'failed');
@@ -111,11 +121,12 @@ function providerReceiptDiagnostic(tenantId, cycleId, discovery, options = {}) {
     ? require('./scoutResearchProviderSummary').summarizeResearchProviderIssues(result, reports) : null;
   const statuses = ['completed', 'partial', 'blocked', 'failed', 'skipped', 'success', 'empty'];
   const providers = ['google_places', 'google_maps', 'county_records', 'linkedin', 'facebook', 'website', 'news', 'prospeo', 'existing_pf', 'apollo'];
-  const codes = ['OK', 'ZERO_RESULTS', 'REQUEST_DENIED', 'OVER_QUERY_LIMIT', 'RESOURCE_EXHAUSTED', 'INVALID_REQUEST', 'UNKNOWN_ERROR', 'UNKNOWN_STATUS', 'insufficient_coverage', 'provider_error', 'provider_failed', 'provider_unavailable', 'external_discovery_capability_unavailable', 'adapter_unavailable', 'discovery_provider_failed', 'invalid_target', 'enrichment_unavailable', 'facility_research_identity_only', 'facility_research_request_scope_mismatch', 'google_places_status_REQUEST_DENIED', 'google_places_status_OVER_QUERY_LIMIT'];
+  const codes = ['OK', 'ZERO_RESULTS', 'REQUEST_DENIED', 'OVER_QUERY_LIMIT', 'RESOURCE_EXHAUSTED', 'INVALID_REQUEST', 'UNKNOWN_ERROR', 'UNKNOWN_STATUS', 'insufficient_coverage', 'provider_error', 'provider_failed', 'provider_unavailable', 'external_discovery_capability_unavailable', 'adapter_unavailable', 'discovery_provider_failed', 'invalid_target', 'enrichment_unavailable', 'facility_research_identity_only', 'facility_research_request_scope_mismatch', 'google_places_status_REQUEST_DENIED', 'google_places_status_OVER_QUERY_LIMIT', 'google_places_details_failed', 'google_places_fetch_failed', 'unexpected_page_size', 'page_checkpoint_stage_failed'];
   const boolean = v => typeof v === 'boolean' ? v : null;
   const time = v => typeof v === 'string' && /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{1,3})?Z$/.test(v) && Number.isFinite(Date.parse(v)) ? v : null;
   const array = (v, limit) => Array.isArray(v) ? v.slice(0, limit) : [];
-  const errors = v => array(v, 20).map(e => ({ code: choice(e?.code, codes), status: choice(e?.googleStatus, codes),
+  const errors = v => array(v, 20).map(e => ({ code: boundedErrorCode(e?.code, codes), status: choice(e?.googleStatus, codes),
+    ...(e?.partialEnrichment === true ? { partialEnrichment: true } : {}),
     ...(['facility_research_identity_only', 'facility_research_request_scope_mismatch'].includes(e?.causeCode)
       ? { cause: e.causeCode } : {}) }));
   const providerErrors = report => {
@@ -123,10 +134,23 @@ function providerReceiptDiagnostic(tenantId, cycleId, discovery, options = {}) {
     return normalized.filter((error, i) => normalized.findIndex(other =>
       other.code === error.code && other.status === error.status && other.cause === error.cause) === i);
   };
+  const primaryExecution = array(reports, 20)[0]?.execution || {};
+  const pageContinuity = primaryExecution.pageContinuity && typeof primaryExecution.pageContinuity === 'object'
+    ? {
+      failureStage: choice(primaryExecution.pageContinuity.failureStage, PAGE_CONTINUITY_STAGES),
+      errorCode: boundedErrorCode(primaryExecution.pageContinuity.errorCode, codes),
+      durableBlockedReason: choice(primaryExecution.pageContinuity.durableBlockedReason, PAGE_BLOCK_REASONS),
+      searchSucceeded: typeof primaryExecution.pageContinuity.searchSucceeded === 'boolean'
+        ? primaryExecution.pageContinuity.searchSucceeded : null,
+      candidatesStaged: count(primaryExecution.pageContinuity.candidatesStaged),
+      candidatesDiscardedDueToError: count(primaryExecution.pageContinuity.candidatesDiscardedDueToError),
+      ...(primaryExecution.pageContinuity.partialEnrichment === true ? { partialEnrichment: true } : {}),
+    } : null;
   return {
     ...correlation(tenantId, cycleId), schemaVersion: 1,
     discovery: researchAnalysis ? researchDiscoveryDiagnostic(discovery, researchAnalysis) : discoveryDiagnostic(discovery, options),
     ...(researchAnalysis ? { providerIssueSummary: researchAnalysis.summary } : {}),
+    ...(pageContinuity ? { pageContinuity } : {}),
     reportsAvailable: Array.isArray(reports),
     reportsTruncated: Array.isArray(reports) && reports.length > 20,
     startedAt: time(result.startedAt), completedAt: time(result.completedAt),

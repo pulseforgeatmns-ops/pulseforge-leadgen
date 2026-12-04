@@ -18,6 +18,14 @@ on:
         description: Full 40-character commit SHA to deploy (must be the branch tip)
         required: true
         type: string
+      authorization_mode:
+        description: standard requires green Full platform regression; fix-forward requires targeted gate success on this SHA
+        required: true
+        type: choice
+        default: standard
+        options:
+          - standard
+          - anchor_fix_forward_rollout
 
 permissions:
   contents: read
@@ -34,17 +42,39 @@ jobs:
     timeout-minutes: 10
     environment: production
     steps:
+      # Gate logic must track migration/render-current-main tip so discovery fixes
+      # apply before deploy; Render still receives inputs.sha via the deploy hook.
       - uses: actions/checkout@v4
         with:
           ref: ${{ inputs.sha }}
       - uses: actions/setup-node@v4
         with:
           node-version: '22'
+      - name: Install dependencies for targeted tests
+        if: inputs.authorization_mode == 'anchor_fix_forward_rollout'
+        run: npm ci --ignore-scripts
+      - name: Anchor fix-forward targeted tests (candidate SHA)
+        if: inputs.authorization_mode == 'anchor_fix_forward_rollout'
+        run: |
+          node --test \
+            test/replacementCanaryExpiredEnvelopeRollout.test.js \
+            test/replacementCanaryResumeFrozenEnvelope.test.js \
+            test/replacementCanaryAcquisitionRepair.test.js \
+            test/replacementCanaryContinuity.test.js \
+            test/anchorShadowPreparationOnlyGrantMigration.test.js \
+            test/anchorGovernedOperatingDayTenantScope.test.js \
+            test/anchorPlanningCapacityAuthorizationSeparation.test.js \
+            test/anchorPreparationOnlyScoutSeparation.test.js \
+            test/anchorReplenishmentBottleneckAudit.test.js \
+            test/reconcileLegacyMaxReplenishment.test.js \
+            test/reconcileLegacyCliEntrypoint.test.js
       - name: Verify required checks for the candidate
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           CANDIDATE_SHA: ${{ inputs.sha }}
           DEPLOY_BRANCH: migration/render-current-main
+          GITHUB_WORKFLOW: Render production release gate
+          ROLLOUT_AUTHORIZATION: ${{ inputs.authorization_mode == 'anchor_fix_forward_rollout' && 'anchor_fix_forward_rollout' || '' }}
         run: node scripts/ci/verifyReleaseCandidate.js
       - name: Trigger Render deploy of exactly this commit
         env:

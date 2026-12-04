@@ -46,11 +46,22 @@ async function main(args = process.argv.slice(2), env = process.env) {
   } finally { await pool.end(); }
 }
 
+// Named guards print their code. Anything else prints a safe class (never message text or row values): the PostgreSQL
+// SQLSTATE plus object names, or the error name, so a database failure is not reported as a generic stop.
+function errorLine(error) {
+  if (/^research_(only|mission|reconcile)_[a-z_]+$/.test(error?.code || '')) return error.code;
+  const parts = ['research_only_stopped'];
+  if (/^[0-9A-Z]{5}$/.test(error?.code || '')) parts.push(`pg=${error.code}`);
+  for (const key of ['table', 'column', 'constraint']) if (/^[A-Za-z0-9_]{1,63}$/.test(error?.[key] || '')) parts.push(`${key}=${error[key]}`);
+  if (parts.length === 1 && /^[A-Za-z]{1,40}$/.test(error?.name || '')) parts.push(`error=${error.name}`);
+  return parts.join(' ');
+}
+
 if (require.main === module) {
   main().then(result => process.stdout.write(`${JSON.stringify(result, null, 2)}\n`))
     .catch(error => {
-      process.stderr.write(`${/^research_(only|mission|reconcile)_[a-z_]+$/.test(error.code || '') ? error.code : 'research_only_stopped'}\n`);
+      process.stderr.write(`${errorLine(error)}\n`);
       process.exitCode = 1;
     });
 }
-module.exports = { invocation, main };
+module.exports = { invocation, main, errorLine };

@@ -29,6 +29,8 @@ test('eight native research cycles diversify without widening authority, paid pa
   assert.equal(dispatch.candidateTicketDependencyKey({ tenantId: '10', program, source }), dependency,
     'turning on the new implementation does not rearm the 34 parked tickets');
   await pool.query("INSERT INTO api_spend_policies(provider,daily_usd_limit,paused,updated_by) VALUES('google_places',50,false,'operator')");
+  const { ensureApiUsageSchema } = require('../utils/apiSpendControl');
+  await ensureApiUsageSchema(pool);
   const protectedTables = ['anchor_email_recovery_control', 'anchor_email_quarantines', 'anchor_scoped_resume_grants',
     'acquisition_outbound_items', 'acquisition_outbound_envelopes', 'acquisition_missions', 'api_spend_policies', 'scout_unenriched', 'companies', 'prospects'];
   const snapshot = async () => Object.fromEntries(await Promise.all(protectedTables.map(async table => [table,

@@ -302,6 +302,8 @@ test('same-company direct Hunter transport rechecks pause and rethrows instead o
     const service = load('services/sameCompanyContactRecovery.js', {
       '../leadgen': {},
       axios: { get: async () => { paid++; return { data: { data: { emails: [] } } }; } },
+      // The durable ledger is covered by hunterSpendControl.test.js; this test is about the pause recheck only.
+      '../utils/hunterSpend': { meteredHunterDomainSearch: ({ axiosImpl, params, timeout }) => axiosImpl.get('https://api.hunter.io/v2/domain-search', { params, timeout }) },
     });
     await rejectsPause(() => pause.withResearchProviderScope(10, () => service._test.resolveAlternateContacts({
       domain: 'firm.example', sources: {

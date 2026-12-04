@@ -1,8 +1,8 @@
-const { withResearchProviderScope, assertResearchProviderAllowed, rethrowResearchProviderControl } = require('./anchorResearchProviderPause');
+const { withResearchProviderScope, assertResearchProviderAllowed, rethrowResearchProviderControl, resolveScopedTenantId } = require('./anchorResearchProviderPause');
+const { ApiSpendError } = require('./apiSpendControl');
+const { meteredBouncerEmailVerify } = require('./bouncerSpend');
 const pool = require('../db');
 const { validateEmail } = require('./emailValidation');
-
-const BOUNCER_VERIFY_URL = 'https://api.usebouncer.com/v1.1/email/verify';
 const CACHE_TTL_MS = 24 * 60 * 60 * 1000;
 const TIMEOUT_MS = 5000;
 const cache = new Map();
@@ -44,17 +44,17 @@ function mapBouncerResponse(raw) {
   return { status: 'unknown', valid: false, reason: reason || rawStatus || 'unknown', raw, vendor: 'bouncer' };
 }
 
-async function logVerifierCall({ email, status, raw, durationMs }) {
+async function logVerifierCall({ email, status, raw, durationMs, prospectId = null }) {
   const method = raw?.method || raw?.vendor || 'unknown';
   console.log(`[EmailVerifier] method=${method} status=${status} email=${email} duration_ms=${durationMs}`);
 
-  if (logOverride) return logOverride({ email, status, raw, durationMs, method });
+  if (logOverride) return logOverride({ email, status, raw, durationMs, method, prospectId });
 
   try {
     await pool.query(`
-      INSERT INTO verifier_call_log (vendor, email, status, response_payload, duration_ms)
-      VALUES ($1, $2, $3, $4::jsonb, $5)
-    `, [method, email, status, JSON.stringify(raw || null), durationMs]);
+      INSERT INTO verifier_call_log (vendor, email, status, response_payload, duration_ms, prospect_id)
+      VALUES ($1, $2, $3, $4::jsonb, $5, $6)
+    `, [method, email, status, JSON.stringify(raw || null), durationMs, prospectId || null]);
   } catch (err) {
     rethrowResearchProviderControl(err);
     console.error(`[EmailVerifier] verifier_call_log insert failed: ${err.message}`);
@@ -115,12 +115,13 @@ async function verifyEmail(email, options = {}) {
   const tenants = [options?.tenantId, options?.clientId, options?.client_id].filter(value => value != null);
   return withResearchProviderScope(tenants[0], () => {
     for (const tenant of tenants) assertResearchProviderAllowed('bouncer', tenant);
-    return verifyEmailScoped(email);
+    return verifyEmailScoped(email, options);
   });
 }
 
-async function verifyEmailScoped(email) {
+async function verifyEmailScoped(email, options = {}) {
   assertResearchProviderAllowed('bouncer');
+  const prospectId = options.prospectId || options.prospect_id || null;
   const normalizedEmail = normalizeEmail(email);
   if (!normalizedEmail || !normalizedEmail.includes('@')) {
     const result = {
@@ -136,6 +137,7 @@ async function verifyEmailScoped(email) {
       status: result.status,
       raw: result.raw,
       durationMs: 0,
+      prospectId,
     });
     return result;
   }
@@ -147,11 +149,30 @@ async function verifyEmailScoped(email) {
       status: cached.status,
       raw: { ...(cached.raw || {}), cached: true },
       durationMs: 0,
+      prospectId,
     });
     return cached;
   }
 
   const startedAt = Date.now();
+
+  const paidGate = require('./replenishmentPaidVerification').replenishmentPaidVerificationGate(
+    normalizedEmail,
+    options,
+  );
+  if (!paidGate.allowed) {
+    const blocked = require('./replenishmentPaidVerification').replenishmentVerificationBlockedResult(
+      paidGate.reason,
+    );
+    await logVerifierCall({
+      email: normalizedEmail,
+      status: blocked.status,
+      raw: blocked.raw,
+      durationMs: 0,
+      prospectId,
+    });
+    return blocked;
+  }
 
   if (!isBouncerEnabled()) {
     const result = await verifyWithMx(normalizedEmail, startedAt);
@@ -172,24 +193,16 @@ async function verifyEmailScoped(email) {
 
   try {
     const fetchImpl = fetchOverride || globalThis.fetch;
-    if (typeof fetchImpl !== 'function') throw new Error('fetch_unavailable');
-
-    const verifyUrl = new URL(BOUNCER_VERIFY_URL);
-    verifyUrl.searchParams.set('email', normalizedEmail);
     assertResearchProviderAllowed('bouncer');
-    const response = await fetchImpl(verifyUrl.toString(), {
-      method: 'GET',
-      headers: {
-        'x-api-key': apiKey,
-      },
+    const tenantId = resolveScopedTenantId(options.tenantId ?? options.clientId ?? options.client_id);
+    const { response, raw: body } = await meteredBouncerEmailVerify({
+      email: normalizedEmail,
+      tenantId,
+      apiKey,
+      fetchImpl,
       signal: controller.signal,
     });
-
-    raw = await response.json().catch(() => ({
-      status: 'unknown',
-      reason: 'invalid_json_response',
-      http_status: response.status,
-    }));
+    raw = body;
 
     if (!response.ok) {
       raw = {
@@ -210,11 +223,25 @@ async function verifyEmailScoped(email) {
       status: result.status,
       raw: { ...raw, method: result.method },
       durationMs: Date.now() - startedAt,
+      prospectId,
     });
     setCached(normalizedEmail, result);
     return result;
   } catch (err) {
     rethrowResearchProviderControl(err);
+    if (err instanceof ApiSpendError) {
+      const reason = err.code || 'api_spend_denied';
+      raw = { status: 'unknown', reason, method: 'bouncer', spend_denied: true };
+      const result = { status: 'unknown', valid: false, reason, raw, vendor: 'bouncer', method: 'bouncer' };
+      await logVerifierCall({
+        email: normalizedEmail,
+        status: result.status,
+        raw,
+        durationMs: Date.now() - startedAt,
+        prospectId,
+      });
+      return result;
+    }
     const reason = err?.name === 'AbortError' ? 'verifier_timeout' : 'verifier_timeout';
     raw = { status: 'unknown', reason, error: err?.message || reason, method: 'bouncer' };
     const result = { status: 'unknown', valid: false, reason, raw, vendor: 'bouncer', method: 'bouncer' };
@@ -223,6 +250,7 @@ async function verifyEmailScoped(email) {
       status: result.status,
       raw,
       durationMs: Date.now() - startedAt,
+      prospectId,
     });
     setCached(normalizedEmail, result);
     return result;

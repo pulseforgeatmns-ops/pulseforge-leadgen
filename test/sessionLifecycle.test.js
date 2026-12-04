@@ -269,6 +269,51 @@ test('every sign-in path rotates the session before authenticating it', () => {
   assert.match(source('routes/pilotOnboarding.js'), /revokeUserSessions\(pool, userId, \{ exceptSid: req\.sessionID \|\| null \}\)/);
 });
 
+test('skipRepeatSave collapses duplicate authenticated saves when only cookie rolling changes', () => {
+  const session = fakeSession({
+    authenticated: true,
+    user: { id: null, name: 'Legacy Admin', email: 'legacy@pulseforge.local', role: 'admin' },
+    active_client_id: 1,
+  });
+  let writes = 0;
+  Object.defineProperty(session, 'save', {
+    configurable: true,
+    enumerable: false,
+    writable: true,
+    value(callback) {
+      writes += 1;
+      if (callback) process.nextTick(() => callback());
+      return this;
+    },
+  });
+  remembered.skipRepeatSave(session);
+  session.save(() => {});
+  session.cookie.maxAge -= 60_000;
+  session.touch = () => {};
+  session.save(() => {});
+  assert.equal(writes, 1);
+});
+
+test('skipRepeatSave still writes when authenticated session content changes', () => {
+  const session = fakeSession({ authenticated: true, user: { id: 73, role: 'admin' } });
+  let writes = 0;
+  Object.defineProperty(session, 'save', {
+    configurable: true,
+    enumerable: false,
+    writable: true,
+    value(callback) {
+      writes += 1;
+      if (callback) process.nextTick(() => callback());
+      return this;
+    },
+  });
+  remembered.skipRepeatSave(session);
+  session.save(() => {});
+  session.user.role = 'setter';
+  session.save(() => {});
+  assert.equal(writes, 2);
+});
+
 test('the env-password fallback never matches an unset password', async () => {
   const fs = require('node:fs'), path = require('node:path'), vm = require('node:vm');
   const server = fs.readFileSync(path.join(__dirname, '../server.js'), 'utf8');

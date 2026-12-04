@@ -46,7 +46,7 @@ test('SPEC-261 quarantine, schema guards and preflight on native PostgreSQL', { 
     await pool.query(`DROP SCHEMA public CASCADE; CREATE SCHEMA public;
       CREATE TABLE companies(id text PRIMARY KEY,client_id integer NOT NULL,name text,domain text,website text);
       CREATE TABLE prospects(id text PRIMARY KEY,client_id integer NOT NULL,company_id text,email text${review ? ',ao_outreach_review_required boolean' : ''});
-      CREATE TABLE acquisition_outbound_envelopes(id text PRIMARY KEY,tenant_id text,program_id text,mission_id text,revision text);
+      CREATE TABLE acquisition_outbound_envelopes(id text PRIMARY KEY,tenant_id text,program_id text,mission_id text,revision text,local_day date,created_at timestamptz DEFAULT now());
       CREATE TABLE acquisition_outbound_items(id text PRIMARY KEY,tenant_id text,envelope_id text,candidate_id text,prospect_id text,company_id text,email text,status text,reason text,attempted_at timestamptz,provider_message_id text);
       CREATE TABLE acquisition_mission_outbound_executions(id text PRIMARY KEY,tenant_id text,mission_id text,prospect_id text,status text,prepared_artifact_revision text,provider_message_id text,sent_at timestamptz,attempted_at timestamptz,payload jsonb);
       INSERT INTO companies VALUES('test-company',10,'Held Business LLC','held-business.test','https://www.held-business.test'),('fresh-company',10,'Fresh Business Inc','fresh-business.test','https://fresh-business.test'),('other-tenant-company',13,'Other Tenant Ltd','other.test',NULL);

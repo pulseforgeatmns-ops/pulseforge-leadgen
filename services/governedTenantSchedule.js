@@ -27,7 +27,7 @@ async function validateGovernedSchedule(schedule, opts = {}) {
   if (reason) fail(reason);
   if (schedule.sendingIdentityId !== program.policy.sendingIdentityId
     || binding.mailboxIntegrationId !== program.policy.inboxIntegrationId) fail('governed_identity_changed');
-  const envelope = await store.envelope(clock(now).day);
+  const envelope = await store.envelope(clock(now).day, null, { activeOnly: true });
   const item = envelope && (await store.items(envelope.id)).find(x => x.id === binding.itemId);
   if (!envelope || envelope.id !== binding.envelopeId || envelope.program_id !== program.id
     || envelope.status !== 'authorized' || envelope.approval_id !== binding.approvalId

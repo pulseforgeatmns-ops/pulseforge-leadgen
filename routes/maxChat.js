@@ -175,6 +175,22 @@ router.post('/api/max/ask', requireDashboardAuth, async (req, res) => {
     }
 
     const clientId = getRequestClientId(req);
+
+    const explain = await require('../services/maxCandidateExplainChat').maybeAnswerCandidateExplainQuestion(req, {
+      tenantId: String(clientId),
+      question,
+      context: req.body?.context || null,
+    });
+    if (explain) {
+      res.set('Cache-Control', 'no-store');
+      return res.json({
+        answer: explain.prose || explain.message,
+        reply: explain.prose || explain.message,
+        route: 'acquisition_candidate_explain',
+        sources: ['acquisition_candidate_decisions'],
+        context: explain,
+      });
+    }
     observeLegacyChat(req, res, undefined, clientId);
 
     const conversationSubject = detectConversationSubject(question);

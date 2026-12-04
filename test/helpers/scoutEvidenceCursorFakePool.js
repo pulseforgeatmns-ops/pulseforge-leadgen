@@ -51,6 +51,9 @@ function createFakePool({ capacity = 1, onQuery = null } = {}) {
         && row.payload.searchFingerprint === fingerprint && row.payload.cursorVersion === version
         ? [{ id: row.id, payload: structuredClone(row.payload) }] : [] };
     }
+    if (/clock_timestamp\(\)/.test(sql)) {
+      return { rows: [{ ts: new Date() }] };
+    }
     if (/INSERT INTO acquisition_outbound_events/.test(sql)) {
       assert.ok(client?.transaction);
       if (faults.insertFailure) throw Error('synthetic cursor insert failure');

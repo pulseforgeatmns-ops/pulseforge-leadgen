@@ -1,6 +1,8 @@
 const ASSET_EXTENSION_RE = /\.(?:webp|png|jpe?g|gif|svg|pdf)(?:$|[?#])/i;
 const URL_ENCODED_RE = /%[0-9a-f]{2}/i;
 const PLACEHOLDER_DOMAIN_RE = /^(?:mail\.com|example(?:\.[a-z0-9-]+)*|test(?:\.[a-z0-9-]+)*)$/i;
+const OPERATOR_EMAIL_DOMAIN_RE = /^(?:gopulseforge\.com|goanchorcleaning\.com)$/i;
+const SYNTHETIC_TEST_DOMAIN_RE = /^testtesty\.com$/i;
 
 function normalizeEmailAddress(value) {
   return String(value || '').trim();
@@ -22,6 +24,8 @@ function invalidOutreachEmailReason(value) {
   if (domain.startsWith('www.')) return 'leading_www_domain';
   if (domain.includes('..')) return 'malformed_domain';
   if (PLACEHOLDER_DOMAIN_RE.test(domain)) return 'placeholder_domain';
+  if (OPERATOR_EMAIL_DOMAIN_RE.test(domain)) return 'operator_email_domain';
+  if (SYNTHETIC_TEST_DOMAIN_RE.test(domain)) return 'synthetic_test_domain';
   if (!/^[a-z0-9](?:[a-z0-9-]*[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]*[a-z0-9])?)+$/i.test(domain)) {
     return 'malformed_domain';
   }

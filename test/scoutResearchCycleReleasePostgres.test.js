@@ -19,6 +19,8 @@ test('durable per-cycle execution allowance (native PostgreSQL, synthetic provid
   const mp = await missions.previewResearchMission(pool, { approvalRef: 'synthetic-cycle-release-mission' }, h.actor);
   const mission = await missions.installResearchMission(pool, { approvalRef: 'synthetic-cycle-release-mission', mission: mp.mission, missionHash: mp.missionHash }, h.actor);
   await pool.query("INSERT INTO api_spend_policies(provider,daily_usd_limit,paused,updated_by) VALUES('google_places',50,false,'operator')");
+  const { ensureApiUsageSchema } = require('../utils/apiSpendControl');
+  await ensureApiUsageSchema(pool);
   const program = (await pool.query("SELECT * FROM acquisition_outbound_programs WHERE tenant_id='10' ORDER BY authorized_at DESC LIMIT 1")).rows[0];
   const source = await control._test.loadSource(pool, program, '10');
   let sequence = 0;

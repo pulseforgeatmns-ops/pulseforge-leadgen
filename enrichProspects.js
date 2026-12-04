@@ -113,17 +113,13 @@ async function logEnrichmentAttempt(clientId, payload, status = 'success') {
   }
 }
 
-async function hunterDomainSearch(domain) {
+async function hunterDomainSearch(domain, { tenantId = null } = {}) {
   const apiKey = process.env.HUNTER_API_KEY;
   if (!apiKey) throw new Error('HUNTER_API_KEY is not set');
-  const res = await axios.get('https://api.hunter.io/v2/domain-search', {
-    params: {
-      domain,
-      api_key: apiKey,
-      limit: 10,
-      type: 'personal',
-    },
-    timeout: 15000,
+  // Durable, fail-closed request limits (api_spend_policies 'hunter') apply before any HTTP.
+  const res = await require('./utils/hunterSpend').meteredHunterDomainSearch({
+    axiosImpl: axios, tenantId, agentName: 'scout_enrichment', timeout: 15000,
+    params: { domain, api_key: apiKey, limit: 10, type: 'personal' },
   });
   return res.data?.data || null;
 }
@@ -150,7 +146,7 @@ async function enrichProspectRow(row, clientId) {
 
   let data;
   try {
-    data = await hunterDomainSearch(domain);
+    data = await hunterDomainSearch(domain, { tenantId: clientId });
   } catch (err) {
     await logEnrichmentAttempt(clientId, { ...attemptPayload, error: err.message }, 'failed');
     return { failed: true };

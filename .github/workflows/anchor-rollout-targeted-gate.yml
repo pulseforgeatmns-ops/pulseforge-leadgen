@@ -1,0 +1,42 @@
+name: Anchor rollout targeted gate
+
+# Operator-invoked proof that narrow Anchor rollout tests passed for an exact commit.
+# Used with Render production release gate authorization_mode=anchor_fix_forward_rollout.
+
+on:
+  workflow_dispatch:
+    inputs:
+      sha:
+        description: Full 40-character commit SHA (must be migration/render-current-main tip)
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+concurrency:
+  group: anchor-rollout-targeted-gate-${{ inputs.sha }}
+  cancel-in-progress: false
+
+jobs:
+  targeted:
+    name: Anchor rollout targeted tests
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.sha }}
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Install dependencies
+        run: npm ci --ignore-scripts
+      - name: Targeted rollout safety tests
+        run: |
+          node --test \
+            test/replacementCanaryExpiredEnvelopeRollout.test.js \
+            test/replacementCanaryResumeFrozenEnvelope.test.js \
+            test/replacementCanaryAcquisitionRepair.test.js \
+            test/replacementCanaryContinuity.test.js \
+            test/anchorShadowPreparationOnlyGrantMigration.test.js

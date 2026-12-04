@@ -486,3 +486,27 @@ it('native login persistence is covered by identity and Anchor CI with PostgreSQ
     assert.match(workflow, /setup-postgres-environment/);
   }
 });
+
+it('full platform regression is off the pull_request critical path', () => {
+  const fs = require('node:fs');
+  const path = require('node:path');
+  const workflow = fs.readFileSync(path.join(__dirname, '../.github/workflows/full-regression.yml'), 'utf8');
+  const triggerBlock = workflow.match(/^on:\n([\s\S]*?)(?=^permissions:)/m);
+  assert.ok(triggerBlock, 'full-regression must declare triggers');
+  assert.doesNotMatch(triggerBlock[0], /^\s*pull_request:/m,
+    'narrow PR gates use ci-plan-pr affected suites; full regression runs post-merge/schedule/dispatch');
+  assert.match(triggerBlock[0], /^\s*push:/m);
+  assert.match(triggerBlock[0], /^\s*schedule:/m);
+});
+
+it('Scout evidence lifecycle edits select anchor-outbound with lifecycle regressions in PR CI', () => {
+  for (const file of ['services/scoutCandidateEvidenceLifecycle.js', 'test/scoutCandidateEvidenceLifecycle.test.js']) {
+    assert.ok(buildPlan([file]).suites.includes('anchor-outbound'), file);
+  }
+  const workflow = require('node:fs').readFileSync(
+    require('node:path').join(__dirname, '../.github/workflows/pr-ci-lean.yml'),
+    'utf8',
+  );
+  assert.match(workflow, /test\/scoutCandidateEvidenceLifecycle\.test\.js/);
+  assert.match(workflow, /test\/scoutCandidateEvidenceLifecycleDispatchPostgres\.test\.js/);
+});

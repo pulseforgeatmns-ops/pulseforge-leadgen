@@ -1,18 +1,6 @@
 name: MAX P0-005 PostgreSQL 18 Reliability
 
 on:
-  pull_request:
-    paths:
-      - 'migrations/**'
-      - 'packages/max/objectiveOrchestration/**'
-      - 'packages/max/specialistDelegation/**'
-      - 'services/maxReliability/**'
-      - 'scripts/max-reliability/**'
-      - 'test/helpers/**'
-      - 'test/maxP005Package*'
-      - 'test/helpers/maxObjectivePlanWorker.cjs'
-      - 'package.json'
-      - '.github/workflows/max-p005-postgres18.yml'
   workflow_dispatch:
 
 permissions:

@@ -24,15 +24,18 @@ test('Max derives a three-day inventory target from Emmett effective capacity, e
     now: inWindow,
   });
   assert.equal(authorizationBound.state, 'critical');
-  assert.equal(authorizationBound.safeDailyCapacity, 5);
+  assert.equal(authorizationBound.authorizationLimitedCapacity, 5);
+  assert.equal(authorizationBound.safeDailyCapacity, 8);
+  assert.equal(authorizationBound.planningDailyCapacity, 8);
   assert.equal(authorizationBound.dispatchableDailyCapacity, 5);
+  assert.equal(authorizationBound.dispatchCapacityNow, 5);
   assert.equal(authorizationBound.effectiveDailyCapacity, 5);
   assert.equal(authorizationBound.recommendedSafeDailyCapacity, 16);
   assert.equal(authorizationBound.limitingFactor, 'authorization_daily_cap');
   assert.equal(authorizationBound.todayRemaining, 4);
-  assert.equal(authorizationBound.targetInventory, 15);
+  assert.equal(authorizationBound.targetInventory, 24);
   assert.equal(authorizationBound.cleanInventory, 2);
-  assert.equal(authorizationBound.deficit, 13);
+  assert.equal(authorizationBound.deficit, 22);
   assert.equal(authorizationBound.shouldReplenish, true);
   assert.match(authorizationBound.capacityReason, /authorization limits daily sends to 5/i);
 
@@ -457,9 +460,23 @@ test('governed scheduler dispatches before Max replenishment on the control cycl
   scheduler.stop();
 });
 
-test('inventory buffer never exceeds the remaining reviewed total grant',()=>{
- const plan=buildControlPlan({dailyCap:1,emmettCapacity:4,cleanInventory:2,targetDays:3,totalAttempted:0,policy:{dailyCap:1,totalCap:2},operatingCapacity:{planningDailyCapacity:1,dispatchCapacityNow:0,effectiveDailyCapacity:1}});
- assert.equal(plan.targetInventory,2);assert.equal(plan.shouldReplenish,false);
+test('inventory buffer uses planning headroom while total grant remains a send bound', () => {
+  const plan = buildControlPlan({
+    dailyCap: 1,
+    emmettCapacity: 4,
+    cleanInventory: 2,
+    targetDays: 3,
+    totalAttempted: 0,
+    policy: { dailyCap: 1, totalCap: 2 },
+    operatingCapacity: {
+      planningDailyCapacity: 1,
+      dispatchCapacityNow: 0,
+      effectiveDailyCapacity: 1,
+    },
+  });
+  assert.equal(plan.targetInventory, 3);
+  assert.equal(plan.sendBoundedInventoryTarget, 2);
+  assert.equal(plan.shouldReplenish, true);
 });
 
 test('explicit restaurant FOH mission accepts evidenced restaurants without widening STR scope', () => {

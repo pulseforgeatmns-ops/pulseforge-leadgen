@@ -351,8 +351,19 @@ function assessOperatingCapacity(input = {}) {
     })
     : 0;
   let planningDailyCapacity = 0;
-  if (nextEligibleDispatchDay && allowedSendWindow && authorizationLimitedCapacity > 0) {
-    planningDailyCapacity = Math.min(authorizationLimitedCapacity, nextEligibleScheduleCapacity);
+  // Inventory/research planning follows schedule + deliverability headroom,
+  // not the operator authorization daily cap (that binds dispatch/preparation only).
+  if (
+    nextEligibleDispatchDay
+    && allowedSendWindow
+    && authorizationLimitedCapacity > 0
+    && emmett.recommendedSafeDailyCapacity > 0
+  ) {
+    if (nextEligibleScheduleCapacity > 0) {
+      planningDailyCapacity = Math.min(emmett.recommendedSafeDailyCapacity, nextEligibleScheduleCapacity);
+    } else {
+      planningDailyCapacity = Math.min(emmett.recommendedSafeDailyCapacity, authorizationLimitedCapacity);
+    }
   }
 
   let dispatchableDailyCapacity = dispatchCapacityNow;

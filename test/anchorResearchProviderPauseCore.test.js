@@ -79,7 +79,22 @@ test('Bouncer rejects pause before HTTP, cache and false verification log', asyn
   const calls = [], logs = []; const oldEnabled = process.env.BOUNCER_ENABLED, oldKey = process.env.BOUNCER_API_KEY;
   process.env.BOUNCER_ENABLED = 'true'; process.env.BOUNCER_API_KEY = 'synthetic';
   try {
-    const verifier = load('utils/emailVerifier.js', { '../db': { query: async () => { throw new Error('unexpected DB'); } }, './emailValidation': { validateEmail: async () => { throw new Error('unexpected MX'); } } });
+    const verifier = load('utils/emailVerifier.js', {
+      '../db': { query: async () => { throw new Error('unexpected DB'); } },
+      './emailValidation': { validateEmail: async () => { throw new Error('unexpected MX'); } },
+      './bouncerSpend': {
+        meteredBouncerEmailVerify: async ({ fetchImpl }) => {
+          const response = await fetchImpl();
+          const raw = await response.json();
+          return { response, raw };
+        },
+      },
+      './apiSpendControl': {
+        ApiSpendError: class ApiSpendError extends Error {
+          constructor(code) { super(code); this.name = 'ApiSpendError'; this.code = code; }
+        },
+      },
+    });
     verifier._test.setTestHooks({ fetchImpl: async () => { calls.push('http'); return { ok: true, json: async () => ({ status: 'deliverable' }) }; }, logImpl: async data => logs.push(data) });
     pause(); await assert.rejects(verifier.verifyEmail('fresh@synthetic.example', { tenantId: 10 }), /anchor_research_provider_paused/);
     assert.equal(calls.length, 0); assert.equal(logs.length, 0);

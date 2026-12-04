@@ -33,6 +33,10 @@ function loadRouter(auth, runtime, guard) {
     '../services/tenantWorkspace': { getTenantWorkspace: async () => ({ status: {}, client: { name: 'Synthetic tenant' } }) },
     '../services/pilotOnboarding': { maxAcquisitionReply: () => null },
     '../services/aicPersistence': { loadPublishedAimForClient: async () => null },
+    // Anchor chat paths (b41dc451) are dynamically required inside ask; the VM
+    // sandbox must stub them so continuity tests exercise WorkspaceEngine only.
+    '../services/maxConversationalObjectiveAdmission': { maybeAdmitObjectiveFromChat: async () => null },
+    '../services/maxCandidateExplainChat': { maybeAnswerCandidateExplainQuestion: async () => null },
   };
   const module = { exports: {} };
   vm.runInNewContext(fs.readFileSync(require('node:path').join(__dirname, '../../routes/maxWorkspace.js'), 'utf8'), {

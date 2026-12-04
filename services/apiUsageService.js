@@ -5,7 +5,7 @@ const DAY = 86400000;
 const midnight = date => new Date(`${date.toISOString().slice(0, 10)}T00:00:00Z`);
 const money = value => value == null ? 'unknown' : `$${Number(value).toFixed(2)}`;
 const num = value => Number(value || 0);
-const UNMETERED = ['google_custom_search', 'prospeo', 'hunter', 'serpapi', 'brevo', 'twilio', 'bland'];
+const UNMETERED = ['google_custom_search', 'prospeo', 'serpapi', 'brevo', 'twilio', 'bland'];
 
 function aggregate(rows) {
   const requests = rows.reduce((n, r) => n + num(r.requests), 0);

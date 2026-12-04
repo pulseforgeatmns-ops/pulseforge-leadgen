@@ -3,8 +3,8 @@
 // Synthetic snapshots only. No outbound adapter or provider is used.
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const { Pool } = require('pg');
 const { startDisposablePostgres } = require('./helpers/disposablePostgres');
+const { createTrackedPostgresPool, closePostgresFixture } = require('./helpers/closePostgresPool');
 const { prepareOnlyPreview, validatePreviewConfig } = require('../services/anchorEmailRecoveryPreview');
 const { validateManifest } = require('../services/anchorEmailRecovery');
 const { recoveryFixture } = require('./helpers/anchorRecoveryManifestFixture');
@@ -98,15 +98,16 @@ test('PREPARE_ONLY unknown rows, snapshot/approval changes and current CRM holds
 });
 
 test('PREPARE_ONLY remains SELECT-only under native PostgreSQL READ ONLY and cannot fabricate fresh work', {timeout:60000}, async t => {
-  const instance=await startDisposablePostgres('anchor-preview-');const pool=new Pool({connectionString:instance.connectionString,max:3});
-  t.after(async()=>{await pool.end();await instance.stop();});
+  const instance=await startDisposablePostgres('anchor-preview-');
+  const pool=createTrackedPostgresPool({connectionString:instance.connectionString,max:3});
+  t.after(async()=>{await closePostgresFixture(pool,instance);});
   const f=fixture();
   await pool.query(`
     CREATE TABLE anchor_email_recovery_control(singleton boolean,maintenance_armed boolean,manifest jsonb);
     CREATE TABLE anchor_email_quarantines(id text,tenant_id text,item_id text,envelope_id text,program_id text,mission_id text,canonical_id text,candidate_id text,expected_revision text,attempt_token text,recipient_email text,prospect_id text,company_id text,company_name_key text,company_domain text,expected_status text,expected_reason text,approval_ref text,decision_hash text,created_at timestamptz);
     CREATE TABLE anchor_email_recovery_reservations(item_id text);
     CREATE TABLE acquisition_outbound_programs(id text,tenant_id text,mode text,source_mission_id text,policy jsonb,policy_hash text,authorized_by text);
-    CREATE TABLE acquisition_outbound_envelopes(id text,program_id text,tenant_id text,local_day date,mission_id text,revision text,manifest jsonb,manifest_hash text,approval_id text,status text);
+    CREATE TABLE acquisition_outbound_envelopes(id text,program_id text,tenant_id text,local_day date,mission_id text,revision text,manifest jsonb,manifest_hash text,approval_id text,status text,created_at timestamptz DEFAULT now());
     CREATE TABLE acquisition_outbound_items(id text,tenant_id text,envelope_id text,candidate_id text,prospect_id text,company_id text,email text,snapshot jsonb,status text,attempted_at timestamptz,provider_message_id text,reason text);
     CREATE TABLE acquisition_mission_outbound_executions(id text,tenant_id text,mission_id text,prospect_id text);
     CREATE TABLE acquisition_mission_contributions(id text,tenant_id text,mission_id text,specialist text,kind text,payload jsonb);
