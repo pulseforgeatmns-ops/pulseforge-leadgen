@@ -66,16 +66,33 @@ function rotateSession(req) {
 // of the request (and could recreate a row a concurrent logout just deleted).
 // Skip a repeat save whose content is unchanged apart from the cookie's
 // rolling expiry; any real change is still written.
+function stableSessionContent(sess) {
+  if (!sess) return '';
+  return JSON.stringify({
+    user: sess.user ?? null,
+    authenticated: sess.authenticated === true,
+    active_client_id: sess.active_client_id ?? null,
+    remembered: sess.remembered ?? null,
+    credentialTag: sess.credentialTag ?? null,
+    cookie: {
+      originalMaxAge: sess.cookie?.originalMaxAge ?? null,
+      secure: sess.cookie?.secure === true,
+    },
+  });
+}
+
 function skipRepeatSave(session) {
   const save = session.save;
   if (typeof save !== 'function') return;
-  const content = sess => JSON.stringify({ ...sess, cookie: { originalMaxAge: sess.cookie?.originalMaxAge,
-    secure: sess.cookie?.secure } });
   let persisted = null;
   Object.defineProperty(session, 'save', { configurable: true, enumerable: false, writable: true, value(callback) {
-    const snapshot = content(this);
+    const snapshot = stableSessionContent(this);
     if (persisted !== null && snapshot === persisted) { if (callback) process.nextTick(callback); return this; }
-    return save.call(this, error => { if (!error) persisted = snapshot; if (callback) callback(error); });
+    persisted = snapshot;
+    return save.call(this, error => {
+      if (error) persisted = null;
+      if (callback) callback(error);
+    });
   } });
 }
 
@@ -158,6 +175,8 @@ module.exports = {
   isSecureRequest,
   credentialTag,
   rotateSession,
+  skipRepeatSave,
+  stableSessionContent,
   applyLoginPersistence,
   createSessionAccountGuard,
   revokeUserSessions,
