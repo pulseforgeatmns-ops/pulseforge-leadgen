@@ -2,8 +2,8 @@
 // Real SQL against a disposable loopback instance. No runtime/provider imports.
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const { Pool } = require('pg');
 const { startDisposablePostgres } = require('./helpers/disposablePostgres');
+const { createTrackedPostgresPool, closePostgresFixture } = require('./helpers/closePostgresPool');
 const { seedPrepareExisting } = require('./helpers/anchorRecoveryPrepareExistingPostgresFixture');
 const { hash } = require('../packages/acquisition-mission/DailyOutboundPolicy');
 const prepare = require('../services/anchorEmailRecoveryPrepareExisting');
@@ -24,8 +24,8 @@ function intercept(pool, callback) {
 }
 test('native approved existing-artifact freeze remains closed and atomic', { timeout: 120000 }, async t => {
   const pg = await startDisposablePostgres('anchor-recovery-prepare-');
-  const pool = new Pool({ connectionString: pg.connectionString, max: 12 });
-  t.after(async () => { await pool.end(); await pg.stop(); });
+  const pool = createTrackedPostgresPool({ connectionString: pg.connectionString, max: 12 });
+  t.after(async () => { await closePostgresFixture(pool, pg); });
   await t.test('read-only review then exact three-row freeze never creates send authority', async () => {
     const f = await seedPrepareExisting(pool);
     const review = await prepare.reviewExistingPreparation(pool,f.config,options(f));

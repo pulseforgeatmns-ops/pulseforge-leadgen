@@ -87,7 +87,8 @@ test('mobile/desktop candles, marker taps, notes, intervals, offline poll recove
  assert.match(await page.$eval('#portfolioSummary',e=>e.textContent),/Value still held|Money received back|Original money at risk/);
  await page.type('#positionSearch','does-not-exist');await page.waitForFunction(()=>!document.querySelector('.position-card'));assert.match(await page.$eval('#positions',e=>e.textContent),/No positions match/);
  await page.$eval('#positionSearch',e=>{e.value='';e.dispatchEvent(new Event('input'));});await page.waitForSelector('.position-card');
- await page.click('#positionFilters button[data-filter="closed"]');assert.match(await page.$eval('#positions',e=>e.textContent),/No positions match/);
+ await clickSelector(page, '#positionFilters button[data-filter="closed"]');
+ await page.waitForFunction(() => /No positions match/.test(document.querySelector('#positions')?.textContent || ''));
  await page.click('#positionFilters button[data-filter="holding"]');await page.waitForSelector('.position-card');
  await page.setViewport({width:375,height:812,isMobile:true,hasTouch:true});await page.waitForSelector('.position-card');await page.evaluate(()=>scrollTo({top:0,behavior:'instant'}));assert.equal(await page.$eval('body',e=>e.scrollWidth<=375),true);await page.screenshot({path:'/tmp/signal-dashboard-qa/home-mobile.png',fullPage:true});
  await page.setViewport({width:1440,height:1000});await page.waitForSelector('.position-card');await page.evaluate(()=>scrollTo({top:0,behavior:'instant'}));await page.screenshot({path:'/tmp/signal-dashboard-qa/home-desktop.png',fullPage:true});assert.deepEqual(errors,[]);
