@@ -119,6 +119,8 @@ function createBusinessEvidenceCursorStore({ pool, tenantId, fingerprint }) {
       const db = await pool.connect();
       let transaction = false;
       let broken = false;
+      let postAdvanceSchedule = null;
+      let successReturn = null;
       try {
         await db.query('BEGIN');
         transaction = true;
@@ -143,20 +145,13 @@ function createBusinessEvidenceCursorStore({ pool, tenantId, fingerprint }) {
         }
         await db.query('COMMIT');
         transaction = false;
-        if (progress.investigated > 0 || progress.selected > 0) {
-          const { scheduleEvidenceReconsiderationAfterCursorAdvance } = require('./scoutBusinessEvidenceReconsideration');
-          const { PLAN_VERSION } = require('./scoutQueryCheckpoints');
-          const { TICKET_VERSION } = require('./scoutCandidateTickets');
-          await scheduleEvidenceReconsiderationAfterCursorAdvance(pool, {
-            tenantId: tenant,
-            fingerprint: mission,
-            planVersion: PLAN_VERSION,
-            ticketVersion: TICKET_VERSION,
-            cursorSequence: sequence,
-            scheduleNotBefore: passStartedAt,
-          });
-        }
-        return { result, progression: { selected: progress.selected, investigated: progress.investigated,
+        postAdvanceSchedule = {
+          tenantId: tenant,
+          fingerprint: mission,
+          cursorSequence: sequence,
+          scheduleNotBefore: passStartedAt,
+        };
+        successReturn = { result, progression: { selected: progress.selected, investigated: progress.investigated,
           advanced: true, sequence } };
       } catch (error) {
         error.evidenceProgression = { status: ['busy', 'stale'].includes(error.cursorCode) ? error.cursorCode : 'failed',
@@ -169,6 +164,23 @@ function createBusinessEvidenceCursorStore({ pool, tenantId, fingerprint }) {
       } finally {
         db.release(broken);
       }
+      if (postAdvanceSchedule && (progress.investigated > 0 || progress.selected > 0)) {
+        try {
+          const { scheduleEvidenceReconsiderationAfterCursorAdvance } = require('./scoutBusinessEvidenceReconsideration');
+          const { PLAN_VERSION } = require('./scoutQueryCheckpoints');
+          const { TICKET_VERSION } = require('./scoutCandidateTickets');
+          await scheduleEvidenceReconsiderationAfterCursorAdvance(pool, {
+            ...postAdvanceSchedule,
+            planVersion: PLAN_VERSION,
+            ticketVersion: TICKET_VERSION,
+          });
+        } catch (scheduleError) {
+          // Bounded reconsideration is post-commit only; a scheduling failure must never
+          // replace or invalidate an already-confirmed cursor receipt/progression result.
+          if (scheduleError && typeof scheduleError === 'object') scheduleError.cursorReconsiderScheduleFailed = true;
+        }
+      }
+      if (successReturn) return successReturn;
     },
   };
 }

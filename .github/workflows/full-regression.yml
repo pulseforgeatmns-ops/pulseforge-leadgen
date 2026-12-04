@@ -4,9 +4,9 @@ on:
   push:
     # MAX-P0-002: production deploys from migration/render-current-main (Render,
     # manual deploy). Full regression must run on the actual deployment candidate.
+    # Post-merge push runs are the async broad diagnostic; PR merge blocking uses
+    # PR CI (SPEC-CI-LEAN-001) affected-suite selection only (dependency-aware gate).
     branches: [main, migration/render-current-main]
-  pull_request:
-    branches: [migration/render-current-main]
   schedule:
     - cron: '0 6 * * *'
   workflow_dispatch:
