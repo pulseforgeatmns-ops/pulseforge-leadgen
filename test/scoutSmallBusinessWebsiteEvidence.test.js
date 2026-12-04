@@ -182,7 +182,7 @@ test('opt-in outcomes distinguish a completed bounded crawl with facts from one 
     const fetchPage = async url => { calls++; return { ok: true, status: 200, url, text: html }; };
     const result = await acquireBusinessEvidence(candidate, context, { reportOutcome: true, fetchPage });
     assert.equal(result.outcome, expected);
-    assert.deepEqual(result.crawl, { attempts: 3, successfulPages: 3, partial: false });
+    assert.deepEqual(result.crawl, { attempts: 3, successfulPages: 3, failedPages: 0, partial: false });
     assert.equal(calls, 3);
     assert.equal(Object.hasOwn(result, 'retryable'), false, 'completed negative evidence must not grant a timed retry');
     if (expected === 'evidence') assert.equal(result.result.admission.vertical, 'cleaning');
@@ -202,7 +202,7 @@ test('opt-in ineligible outcomes never acquire pages', async () => {
     const result = await acquireBusinessEvidence(business, mission, { reportOutcome: true,
       fetchPage: async () => { throw Error('Ineligible candidate must not fetch'); } });
     assert.equal(result.outcome, 'ineligible'); assert.equal(result.reason, reason); assert.equal(result.result, null);
-    assert.deepEqual(result.crawl, { attempts: 0, successfulPages: 0, partial: false });
+    assert.deepEqual(result.crawl, { attempts: 0, successfulPages: 0, failedPages: 0, partial: false });
   }
 });
 
@@ -228,31 +228,59 @@ test('only allowlisted transient failures request a bounded retry, without leaki
     } });
     assert.equal(result.outcome, 'fetch_failed'); assert.equal(result.result, null);
     assert.equal(result.reason, reason); assert.equal(result.retryable, retryable);
-    assert.deepEqual(result.crawl, { attempts: 6, successfulPages: 0, partial: false });
+    assert.equal(result.crawl.attempts, 6);
+    assert.equal(result.crawl.successfulPages, 0);
+    assert.equal(result.crawl.failedPages, 6);
+    assert.equal(result.crawl.partial, false);
+    assert.ok(result.crawl.failedReasons.includes(reason));
     assert.equal(calls, 6, 'failure reporting never raises the original logical request cap');
     assert.doesNotMatch(JSON.stringify(result), /private|bluedoor|https:/);
   });
 });
 
-test('partial positive or contradictory batches stay unknown; permanent failure wins over transient retry', async () => {
-  for (const contradictory of [false, true]) {
-    let calls = 0;
-    const result = await acquireBusinessEvidence(candidate, context, { reportOutcome: true, fetchPage: async url => {
-      calls++;
-      if (calls === 1) return { ok: true, url, text: '<html><h1>Cleaning Services</h1></html>' };
-      if (calls === 2 && contradictory) return { ok: true, url, text: '<html><h1>Software for cleaning businesses</h1></html>' };
-      throw Object.assign(Error('private timeout'), { name: 'AbortError' });
-    } });
-    assert.equal(result.outcome, 'fetch_failed'); assert.equal(result.result, null); assert.equal(result.retryable, true);
-    assert.deepEqual(result.crawl, { attempts: 6, successfulPages: contradictory ? 2 : 1, partial: true });
-    assert.equal(calls, 6);
-  }
+test('affirmative evidence on a successful page survives unrelated auxiliary failures', async () => {
+  let calls = 0;
+  const result = await acquireBusinessEvidence(candidate, context, { reportOutcome: true, fetchPage: async url => {
+    calls++;
+    if (calls === 1) return { ok: true, status: 200, url, text: '<html><h1>Cleaning Services</h1></html>' };
+    throw Object.assign(Error('private timeout'), { name: 'AbortError' });
+  } });
+  assert.equal(result.outcome, 'evidence');
+  assert.equal(result.result.admission.vertical, 'cleaning');
+  assert.equal(result.result.evidence.quote, 'Cleaning Services');
+  assert.equal(result.crawl.successfulPages, 1);
+  assert.equal(result.crawl.partial, true);
+  assert.ok(result.crawl.failedPages >= 1);
+  assert.ok(result.crawl.failedReasons.includes('fetch_timeout'));
+  assert.equal(Object.hasOwn(result, 'retryable'), false);
+  assert.equal(calls, 6);
+});
+
+test('contradictory successful pages yield no_evidence even when later paths fail', async () => {
+  let calls = 0;
+  const result = await acquireBusinessEvidence(candidate, context, { reportOutcome: true, fetchPage: async url => {
+    calls++;
+    if (calls === 1) return { ok: true, status: 200, url, text: '<html><h1>Cleaning Services</h1></html>' };
+    if (calls === 2) return { ok: true, status: 200, url, text: '<html><h1>Software for cleaning businesses</h1></html>' };
+    throw Object.assign(Error('private timeout'), { name: 'AbortError' });
+  } });
+  assert.equal(result.outcome, 'no_evidence');
+  assert.equal(result.result, null);
+  assert.equal(result.crawl.successfulPages, 2);
+  assert.equal(result.crawl.partial, true);
+  assert.equal(Object.hasOwn(result, 'retryable'), false);
+  assert.equal(calls, 6);
+});
+
+test('permanent failure still wins over transient retry when no page succeeds', async () => {
   let calls = 0;
   const mixed = await acquireBusinessEvidence(candidate, context, { reportOutcome: true, fetchPage: async url => ({
     ok: false, status: ++calls === 1 ? 503 : 403, url, text: '<html>unavailable</html>',
   }) });
   assert.equal(mixed.outcome, 'fetch_failed'); assert.equal(mixed.retryable, false);
   assert.equal(mixed.reason, 'http_access_denied'); assert.equal(calls, 6);
+  assert.equal(mixed.crawl.successfulPages, 0);
+  assert.equal(mixed.crawl.partial, false);
 });
 
 test('offsite or malformed successful responses are held without automatic retry', async () => {
@@ -276,4 +304,121 @@ test('structured completeness gating is opt-in and does not change legacy partia
     assert.equal(result?.admission.vertical, 'cleaning'); assert.equal(result.outcome, undefined);
     assert.equal(calls, 6);
   }
+});
+
+test('SPEC: homepage manufacturer/PM evidence survives guessed-path 404s; missing evidence stays unresolved', async t => {
+  await t.test('property-management homepage evidence survives /about-us 404', async () => {
+    const pmCandidate = { name: 'North End PM', website: 'https://northendpm.example', location: 'Manchester, NH' };
+    const pmContext = {
+      tenantId: '10',
+      missionSegment: 'property_manager',
+      missionSegments: ['property_manager', 'str_manager'],
+      allowedCities: ['Manchester'],
+    };
+    const result = await acquireBusinessEvidence(pmCandidate, pmContext, {
+      reportOutcome: true,
+      fetchPage: async url => {
+        const path = new URL(url).pathname;
+        if (path === '/' || path === '') {
+          return {
+            ok: true, status: 200, url,
+            text: '<html><h1>Residential Property Management</h1><p>We provide property management in Manchester.</p></html>',
+          };
+        }
+        return { ok: false, status: 404, url, text: 'not found' };
+      },
+    });
+    assert.equal(result.outcome, 'evidence');
+    assert.equal(result.result.admission.vertical, 'property_manager');
+    assert.match(result.result.evidence.quote, /property management/i);
+    assert.equal(result.crawl.partial, true);
+    assert.ok(result.crawl.failedPages >= 1);
+    assert.ok(result.crawl.failedReasons.includes('http_not_found'));
+  });
+
+  await t.test('homepage cleaning evidence survives /team-style auxiliary 404', async () => {
+    const result = await acquireBusinessEvidence(candidate, context, {
+      reportOutcome: true,
+      fetchPage: async url => {
+        const path = new URL(url).pathname;
+        if (path === '/' || path === '') {
+          return { ok: true, status: 200, url, text: '<html><p>We provide residential cleaning services in Manchester.</p></html>' };
+        }
+        return { ok: false, status: 404, url, text: 'not found' };
+      },
+    });
+    assert.equal(result.outcome, 'evidence');
+    assert.equal(result.result.admission.vertical, 'cleaning');
+    assert.equal(result.crawl.partial, true);
+    assert.ok(result.crawl.failedReasons.includes('http_not_found'));
+  });
+
+  await t.test('successful homepage without classification evidence is no_evidence despite 404s', async () => {
+    const result = await acquireBusinessEvidence(candidate, context, {
+      reportOutcome: true,
+      fetchPage: async url => {
+        const path = new URL(url).pathname;
+        if (path === '/' || path === '') {
+          return { ok: true, status: 200, url, text: '<html><h1>Blue Door</h1><p>Contact us in Manchester.</p></html>' };
+        }
+        return { ok: false, status: 404, url, text: 'not found' };
+      },
+    });
+    assert.equal(result.outcome, 'no_evidence');
+    assert.equal(result.result, null);
+    assert.equal(result.crawl.successfulPages, 1);
+    assert.equal(result.crawl.partial, true);
+    assert.equal(Object.hasOwn(result, 'retryable'), false);
+  });
+
+  await t.test('search-query manufacturer label never becomes independent website evidence', async () => {
+    const result = await acquireBusinessEvidence(candidate, {
+      ...context,
+      discoveryQuery: 'Manufacturer Manchester NH',
+      discoveryConcept: 'Manufacturer',
+    }, {
+      reportOutcome: true,
+      fetchPage: async url => ({
+        ok: true, status: 200, url,
+        text: '<html><h1>Blue Door</h1><p>Contact us in Manchester.</p></html>',
+      }),
+    });
+    assert.equal(result.outcome, 'no_evidence');
+    assert.equal(result.result, null);
+  });
+
+  await t.test('page fetch success alone never admits without classifier acceptance', async () => {
+    const result = await acquireBusinessEvidence(candidate, context, {
+      reportOutcome: true,
+      fetchPage: async url => ({
+        ok: true, status: 200, url,
+        text: '<html><body><p>Welcome to our website.</p></body></html>',
+      }),
+    });
+    assert.equal(result.outcome, 'no_evidence');
+    assert.equal(result.crawl.successfulPages, 3);
+    assert.equal(result.crawl.partial, false);
+  });
+
+  await t.test('valid evidence remains durable for reconsideration reuse', async () => {
+    const { durableCrawlFromWebsiteResult, applyReusableCrawlToCandidate } = require('../services/scoutCandidateEvidenceLifecycle');
+    const result = await acquireBusinessEvidence(candidate, context, {
+      reportOutcome: true,
+      fetchPage: async url => {
+        if (new URL(url).pathname === '/') {
+          return { ok: true, status: 200, url, text: '<html><p>We are a landscaping company serving Manchester.</p></html>' };
+        }
+        return { ok: false, status: 404, url, text: 'missing' };
+      },
+    });
+    assert.equal(result.outcome, 'evidence');
+    const durable = durableCrawlFromWebsiteResult(result.result);
+    assert.equal(durable.quote, 'We are a landscaping company serving Manchester.');
+    assert.equal(durable.vertical, 'landscaping');
+    assert.ok(durable.source_url);
+    assert.ok(durable.observed_at);
+    const reused = applyReusableCrawlToCandidate({ name: 'Blue Door', website: candidate.website }, durable);
+    assert.equal(reused.description, durable.quote);
+    assert.equal(reused.classificationObservations.at(-1).reused, true);
+  });
 });

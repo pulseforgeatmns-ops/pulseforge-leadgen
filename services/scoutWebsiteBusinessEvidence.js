@@ -1,6 +1,6 @@
 'use strict';
 const axios = require('axios');
-const { crawlWebsite, normalizeDomain, resolveEnrichmentDomain } = require('../utils/websiteEnrichmentCrawl');
+const { crawlWebsite, normalizeDomain, resolveEnrichmentDomain, CRAWL_PURPOSE } = require('../utils/websiteEnrichmentCrawl');
 const { isLocationInMissionGeography, resolveMissionAllowedCities } = require('../utils/missionGeography');
 const { evaluateReplenishmentAdmission, isFounderLedSmallBusinessMission } = require('../utils/replenishmentVertical');
 const { isSmallBusinessOwnerSegment } = require('../utils/canonicalBusinessTaxonomy');
@@ -30,13 +30,34 @@ function exceptionFailure(error) {
   return { reason: 'unknown_fetch_failure', retryable: false };
 }
 
+function crawlDiagnostics({ fetchCounts, pages, errors, failures }) {
+  const failedReasons = [];
+  const seen = new Set();
+  for (const item of failures) {
+    if (!item?.reason || seen.has(item.reason)) continue;
+    seen.add(item.reason);
+    failedReasons.push(item.reason);
+  }
+  return {
+    attempts: fetchCounts.size,
+    successfulPages: pages.length,
+    failedPages: errors.length,
+    partial: pages.length > 0 && errors.length > 0,
+    ...(failedReasons.length ? { failedReasons } : {}),
+  };
+}
+
 // Observe official-site business facts only for local, otherwise unresolved
 // candidates. Search wording is never accepted as business or location evidence.
 // reportOutcome:true returns { outcome, result, reason, crawl }, with retryable
 // only for fetch_failed. It never schedules retries. A caller must bound them;
 // no_evidence, ineligible and retryable:false must await a changed dependency.
+//
+// Crawl completeness is diagnostic only. Affirmative evidence on a successfully
+// fetched official-site page is evaluated even when an unrelated auxiliary path
+// 404s or otherwise fails. Lack of evidence is not evidence of disqualification.
 async function acquireBusinessEvidence(candidate, context, { fetchPage, reportOutcome = false } = {}) {
-  let crawl = { attempts: 0, successfulPages: 0, partial: false };
+  let crawl = { attempts: 0, successfulPages: 0, failedPages: 0, partial: false };
   const finish = (outcome, result = null, reason = 'no_supported_business_evidence', extra = {}) =>
     reportOutcome === true ? { outcome, result, reason, crawl, ...extra } : result;
   const domain = resolveEnrichmentDomain({ domain: candidate.domain, website: candidate.website });
@@ -53,7 +74,7 @@ async function acquireBusinessEvidence(candidate, context, { fetchPage, reportOu
       url: response.request?.res?.responseURL || url };
   });
   const failures = [];
-  const observedFetcher = reportOutcome === true ? async url => {
+  const observedFetcher = async url => {
     try {
       const response = await fetcher(url);
       const failure = responseFailure(response, url, domain);
@@ -63,17 +84,25 @@ async function acquireBusinessEvidence(candidate, context, { fetchPage, reportOu
       failures.push(exceptionFailure(error));
       throw error;
     }
-  } : fetcher;
-  const { pages, errors, fetchCounts } = await crawlWebsite(domain, observedFetcher, { maxSuccessfulPages: 3, maxRequests: 6 });
-  crawl = { attempts: fetchCounts.size, successfulPages: pages.length, partial: pages.length > 0 && errors.length > 0 };
-  // A favorable page cannot hide an unavailable contrary page. Preserve legacy
-  // return semantics by applying this stricter completeness check only opt-in.
-  // Even a guessed-path 404 holds the attempt; do not claim complete evidence.
-  if (reportOutcome === true && errors.length) {
-    const failure = failures.find(item => !item.retryable) || failures[0]
-      || { reason: 'unknown_fetch_failure', retryable: false };
-    return finish('fetch_failed', null, failure.reason, { retryable: failure.retryable });
+  };
+  const { pages, errors, fetchCounts } = await crawlWebsite(domain, observedFetcher, {
+    maxSuccessfulPages: 3,
+    maxRequests: 6,
+    purpose: CRAWL_PURPOSE.BUSINESS_CLASSIFICATION,
+  });
+  crawl = crawlDiagnostics({ fetchCounts, pages, errors, failures });
+
+  // No usable official-site page: preserve transient retry only when every
+  // attempt failed before any page could be evaluated.
+  if (pages.length === 0) {
+    if (reportOutcome === true && (errors.length || failures.length)) {
+      const failure = failures.find(item => !item.retryable) || failures[0]
+        || { reason: 'unknown_fetch_failure', retryable: false };
+      return finish('fetch_failed', null, failure.reason, { retryable: failure.retryable });
+    }
+    return finish('no_evidence');
   }
+
   const smallBusinessEvidenceEnabled = process.env.SCOUT_DURABLE_CANDIDATES_ENABLED === 'true'
     && ['string', 'number'].includes(typeof context.tenantId) && ['10', '13'].includes(String(context.tenantId));
   if (smallBusinessEvidenceEnabled && (isFounderLedSmallBusinessMission(context)
