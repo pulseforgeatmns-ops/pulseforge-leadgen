@@ -179,14 +179,31 @@ function planStalePromotionGeographyTerminalRepair(row, admissionContext) {
   };
 }
 
+function extractQualificationEvidenceFromNotes(notes) {
+  const businessEvidence = parseNotesPayload(notes, 'business_evidence');
+  let evidence = Array.isArray(businessEvidence?.evidence)
+    ? businessEvidence.evidence
+    : (Array.isArray(businessEvidence) ? businessEvidence : []);
+  if (!evidence.length && businessEvidence && typeof businessEvidence === 'object' && !Array.isArray(businessEvidence)) {
+    const statement = String(businessEvidence.quote || businessEvidence.statement || '').trim();
+    const source = String(businessEvidence.source || 'company_website').trim();
+    if (statement && source) {
+      evidence = [{
+        statement,
+        source,
+        kind: String(businessEvidence.kind || businessEvidence.vertical || 'website_observation').trim().toLowerCase(),
+        observed_at: businessEvidence.observed_at || null,
+      }];
+    }
+  }
+  return evidence;
+}
+
 function deferPaidVerificationBeforeBouncer(record = {}) {
   if (Number(record.client_id) !== 10) return null;
 
   const facilityDecision = parseNotesPayload(record.notes, 'facility_decision');
-  const businessEvidence = parseNotesPayload(record.notes, 'business_evidence');
-  const evidence = Array.isArray(businessEvidence?.evidence)
-    ? businessEvidence.evidence
-    : (Array.isArray(businessEvidence) ? businessEvidence : []);
+  const evidence = extractQualificationEvidenceFromNotes(record.notes);
 
   if (facilityDecision?.admission?.status === 'rejected') {
     return { reason: 'qualification_rejected', terminalize: true };
@@ -277,6 +294,7 @@ module.exports = {
   shouldEjectQueueRow,
   permanentMissionMismatch,
   blockPaidVerificationBeforeBouncer,
+  extractQualificationEvidenceFromNotes,
   deferPaidVerificationBeforeBouncer,
   admissionContextFromConfig,
   queueRecordToCandidate,
