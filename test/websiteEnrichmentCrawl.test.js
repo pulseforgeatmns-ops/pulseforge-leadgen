@@ -124,6 +124,38 @@ describe('websiteEnrichmentCrawl', () => {
     assert.equal(queue.dequeue().url, 'https://example.com/about.html');
     assert.equal(queue.dequeue().url, 'https://example.com/contact');
   });
+
+  it('business_classification purpose prefers services links and skips contact/person seeds', async () => {
+    const {
+      CRAWL_PURPOSE,
+      BUSINESS_CLASSIFICATION_SEED_PATHS,
+      isRelevantLink: relevant,
+    } = require('../utils/websiteEnrichmentCrawl');
+    assert.equal(relevant('/team', 'Our Team'), true, 'contact enrichment still matches team by default');
+    assert.equal(relevant('/team', 'Our Team', require('../utils/websiteEnrichmentCrawl').BUSINESS_CLASSIFICATION_LINK_RE), false);
+    assert.equal(relevant('/services', 'Our Services', require('../utils/websiteEnrichmentCrawl').BUSINESS_CLASSIFICATION_LINK_RE), true);
+    assert.ok(!BUSINESS_CLASSIFICATION_SEED_PATHS.includes('/team'));
+    assert.ok(BUSINESS_CLASSIFICATION_SEED_PATHS.includes('/services'));
+
+    const homepage = `<html><body>
+      <a href="/services">Our Services</a>
+      <a href="/team">Our Team</a>
+    </body></html>`;
+    const { fetchPage, fetchCounts } = mockSiteResponses({
+      '/': homepage,
+      '/services': '<html>We manufacture industrial parts.</html>',
+      '/team': '<html>Meet the staff</html>',
+    });
+    const result = await crawlWebsite('examplemfg.com', fetchPage, {
+      maxSuccessfulPages: 3,
+      purpose: CRAWL_PURPOSE.BUSINESS_CLASSIFICATION,
+    });
+    const paths = result.pages.map((page) => new URL(page.url).pathname);
+    assert.ok(paths.includes('/'));
+    assert.ok(paths.includes('/services'));
+    assert.equal(paths.includes('/team'), false);
+    assert.equal(fetchCounts.get('/team') || 0, 0);
+  });
 });
 
 describe('tiered scrapeWebsite crawl integration', () => {
