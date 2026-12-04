@@ -918,8 +918,36 @@ async function persistDiscoveredCompanies(pool, store, {
     let businessEvidence = null;
     let investigatedThisCandidate = false;
     let evidenceOutcome = null;
-    const initialAdmission = evaluateReplenishmentAdmission(company, admissionContext);
-    if (initialAdmission.reason === 'unclassifiable_vertical' && scoutContext.investigateBusinessEvidence && websiteInvestigations < 20
+    let evidenceReusedWithoutHttp = false;
+    const evidenceLifecycle = require('./scoutCandidateEvidenceLifecycle');
+    const priorWorkEvidence = company._scoutWorkMeta?.outcomeEvidence || null;
+    const durableCrawl = priorWorkEvidence?.durableCrawl;
+    const reconsidering = company._scoutWorkMeta?.reason === require('./scoutBusinessEvidenceReconsideration').RECONSIDER_DEFER_REASON
+      || ['business_evidence_dependency', 'unresolved_business_evidence'].includes(company._scoutWorkMeta?.reason);
+    if (ticketPass && reconsidering && durableCrawl?.quote) {
+      investigatedThisCandidate = true;
+      evidenceReusedWithoutHttp = true;
+      company = evidenceLifecycle.applyReusableCrawlToCandidate(company, durableCrawl);
+      businessEvidence = {
+        source: durableCrawl.source || 'company_website',
+        quote: durableCrawl.quote,
+        vertical: durableCrawl.vertical,
+        source_url: durableCrawl.source_url,
+        observed_at: durableCrawl.observed_at,
+        reused: true,
+      };
+    }
+    let investigationAdmission = evaluateReplenishmentAdmission(company, admissionContext);
+    if (evidenceReusedWithoutHttp && !investigationAdmission.admitted) {
+      evidenceOutcome = {
+        outcome: priorWorkEvidence?.evidenceOutcome || 'no_evidence',
+        reason: 'reused_durable_crawl',
+        durableCrawl,
+        reused: true,
+      };
+    }
+    if (investigationAdmission.reason === 'unclassifiable_vertical' && scoutContext.investigateBusinessEvidence && !evidenceReusedWithoutHttp
+      && websiteInvestigations < 20
       && (!evidenceCursor || (ownership.kind === OWNERSHIP_KINDS.CLEAR && evidenceCursor.take(company)))) {
       // SPEC-SCOUT-P0-007: a business already in the enrichment queue is known.
       // Resolve it from discovery memory instead of crawling its website again.
@@ -931,7 +959,13 @@ async function persistDiscoveredCompanies(pool, store, {
         ticketPass ? { reportOutcome: true } : undefined);
       evidenceOutcome = ticketPass ? response : null;
       const observed = ticketPass ? response?.result : response;
-      if (observed) { company = observed.candidate; businessEvidence = observed.evidence; }
+      if (observed) {
+        company = observed.candidate;
+        businessEvidence = observed.evidence;
+        if (evidenceOutcome && observed) {
+          evidenceOutcome.durableCrawl = evidenceLifecycle.durableCrawlFromWebsiteResult(observed);
+        }
+      }
     }
     const admission = evaluateReplenishmentAdmission(company, admissionContext);
     if (!admission.admitted) {
@@ -953,26 +987,70 @@ async function persistDiscoveredCompanies(pool, store, {
       // a temporary fetch failure. Retain replay until this is resolved.
       if (admission.reason === 'unclassifiable_vertical') checkpointDeferred = true;
       reject(admission.reason);
-      // A pass that may not investigate websites (research-only) cannot resolve
-      // this ticket. Park it on this pass's dependency key instead of replaying
-      // it every cycle; a pass with different authority sees it due again.
-      await finishTicket(company, admission.reason === 'unclassifiable_vertical'
-        ? !investigatedThisCandidate && scoutContext.businessEvidenceNotAuthorized === true
-          ? { state: 'blocked', reason: 'business_evidence_not_authorized',
+      let ticketOutcome;
+      if (admission.reason === 'unclassifiable_vertical') {
+        if (!investigatedThisCandidate && scoutContext.businessEvidenceNotAuthorized === true) {
+          ticketOutcome = { state: 'blocked', reason: 'business_evidence_not_authorized',
             evidence: { admissionReason: admission.reason, websiteInvestigation: 'not_authorized',
-              ...(admission.facilityDecision ? { facilityDecision: admission.facilityDecision } : {}) } }
-          : !investigatedThisCandidate ? { state: 'deferred', reason: 'evidence_budget_deferred', retryAfterMs: 0 }
-          : evidenceOutcome?.outcome === 'fetch_failed' && evidenceOutcome.retryable === true
-            ? { state: 'deferred', reason: 'transient_business_evidence_failure', retryAfterMs: 24 * 60 * 60_000 }
-            : { state: 'blocked', reason: evidenceOutcome?.outcome === 'no_evidence'
-              ? 'unresolved_business_evidence' : 'business_evidence_dependency',
-            evidence: { outcome: evidenceOutcome?.outcome || 'unknown', reason: evidenceOutcome?.reason || 'unreported_crawl_outcome' } }
-        : ['contradictory_business_type', 'segment_mismatch'].includes(admission.reason)
-          ? { state: 'handled', reason: 'policy_excluded', evidence: { admissionReason: admission.reason,
-            provenance: admission.provenance || null, tenantId: tenant.tenantId,
-            ...(admission.facilityDecision ? { facilityDecision: admission.facilityDecision } : {}) } }
-          : { state: 'blocked', reason: admission.reason === 'outside_geography' ? 'geography_unresolved' : 'identity_incomplete',
-            ...(admission.facilityDecision ? { evidence: { facilityDecision: admission.facilityDecision } } : {}) });
+              ...(admission.facilityDecision ? { facilityDecision: admission.facilityDecision } : {}) } };
+        } else if (!investigatedThisCandidate) {
+          ticketOutcome = { state: 'deferred', reason: 'evidence_budget_deferred', retryAfterMs: 0 };
+        } else if (evidenceOutcome?.outcome === 'fetch_failed' && evidenceOutcome.retryable === true) {
+          ticketOutcome = { state: 'deferred', reason: 'transient_business_evidence_failure', retryAfterMs: 24 * 60 * 60_000 };
+        } else if (ticketPass && investigatedThisCandidate) {
+          const classification = evidenceLifecycle.classifyInsufficientEvidenceOutcome({
+            admission,
+            evidenceOutcome: { ...(evidenceOutcome || {}),
+              durableCrawl: evidenceOutcome?.durableCrawl || null },
+            priorEvidence: priorWorkEvidence,
+            reconsiderCount: evidenceLifecycle.reconsiderCountFromEvidence(priorWorkEvidence),
+            company,
+            admissionContext,
+          });
+          if (classification.disposition === 'operator_review_required') {
+            const operatorPackage = {
+              ...classification.operatorPackage,
+              candidateKey: company._scoutWorkMeta?.candidateKey || null,
+              provenance: {
+                ...classification.operatorPackage.provenance,
+                searchFingerprint: scoutContext.searchFingerprint || null,
+              },
+            };
+            company._pendingOperatorReview = operatorPackage;
+            ticketOutcome = { state: 'operator_review', reason: 'operator_review_required', evidence: operatorPackage };
+          } else if (classification.finish) {
+            ticketOutcome = {
+              ...classification.finish,
+              evidence: {
+                ...classification.finish.evidence,
+                durableCrawl: evidenceOutcome?.durableCrawl || classification.finish.evidence?.durableCrawl || null,
+                outcome: evidenceOutcome?.outcome || classification.finish.evidence?.evidenceOutcome,
+                reason: evidenceOutcome?.reason || null,
+                reused: evidenceOutcome?.reused === true,
+              },
+            };
+          } else {
+            ticketOutcome = { state: 'blocked', reason: 'business_evidence_dependency',
+              evidence: { outcome: evidenceOutcome?.outcome || 'unknown' } };
+          }
+        } else {
+          ticketOutcome = { state: 'blocked', reason: evidenceOutcome?.outcome === 'no_evidence'
+            ? 'unresolved_business_evidence' : 'business_evidence_dependency',
+          evidence: { outcome: evidenceOutcome?.outcome || 'unknown', reason: evidenceOutcome?.reason || 'unreported_crawl_outcome',
+            durableCrawl: evidenceOutcome?.durableCrawl || null } };
+        }
+      } else if (['contradictory_business_type', 'segment_mismatch'].includes(admission.reason)) {
+        ticketOutcome = { state: 'handled', reason: 'policy_excluded', evidence: { admissionReason: admission.reason,
+          provenance: admission.provenance || null, tenantId: tenant.tenantId,
+          ...(admission.facilityDecision ? { facilityDecision: admission.facilityDecision } : {}) } };
+      } else {
+        ticketOutcome = { state: 'blocked', reason: admission.reason === 'outside_geography' ? 'geography_unresolved' : 'identity_incomplete',
+          ...(admission.facilityDecision ? { evidence: { facilityDecision: admission.facilityDecision } } : {}) };
+      }
+      const operatorWrite = company._pendingOperatorReview
+        ? db => evidenceLifecycle.persistOperatorReviewAction(db, tenant.clientId, company._pendingOperatorReview)
+        : undefined;
+      await finishTicket(company, ticketOutcome, operatorWrite);
       continue;
     }
     if (tenant.tenantId === '1') {
@@ -1349,7 +1427,7 @@ async function defaultScoutRampResearchScoped({
         scoutContext: { scope, source, allowedCities, serviceAreas: allowedCities,
           clientId: tenant.clientId, authorizedTenantId: tenant.tenantId, governedContext: governed,
           program, investigateBusinessEvidence: !researchOnly, businessEvidenceNotAuthorized: Boolean(researchOnly),
-          evidenceCursor, ticketPass, researchCandidateSink },
+          evidenceCursor, ticketPass, researchCandidateSink, searchFingerprint: fingerprint },
       });
       if (input.companies?.length) {
         const createCursor = createBusinessEvidenceCursorStore

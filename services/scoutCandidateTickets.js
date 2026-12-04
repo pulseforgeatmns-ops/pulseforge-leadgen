@@ -11,7 +11,8 @@ const REASONS = Object.freeze({
   handled: ['queued', 'already_queued', 'already_usable', 'recovered', 'policy_excluded'],
   deferred: ['evidence_budget_deferred', 'unresolved_business_evidence', 'recovery_backoff', 'recovery_failed',
     'queue_retry_cooldown', 'queue_attempt_cooldown', 'contact_policy_hold', 'ownership_unresolved',
-    'already_usable_observed', 'ownership_policy_observed', 'transient_business_evidence_failure'],
+    'already_usable_observed', 'ownership_policy_observed', 'transient_business_evidence_failure',
+    'business_evidence_reconsider'],
   blocked: ['contact_policy_hold', 'recovery_tenant_unsupported', 'provider_unavailable',
     'ownership_unresolved', 'identity_incomplete', 'queue_attempt_limit',
     'queue_unsupported_vertical', 'recovery_reservation_required', 'geography_unresolved',
@@ -19,6 +20,7 @@ const REASONS = Object.freeze({
     // SPEC-SCOUT-P0-007: a distinct same-name business the research ledger's
     // name uniqueness cannot hold; diagnostic only, never counted as retained.
     'research_identity_collision'],
+  operator_review: ['operator_review_required'],
 });
 const SCOPE_SQL = 'tenant_id=$1 AND search_fingerprint=$2 AND plan_version=$3 AND ticket_version=$4';
 const HEX = /^[a-f0-9]{64}$/;
@@ -116,6 +118,11 @@ function normalizeOutcome(outcome) {
     || Array.isArray(evidence) || !Object.keys(evidence).length)) {
     throw fail('Terminal policy exclusion requires supporting evidence', 'invalid_outcome');
   }
+  if (outcome.state === 'operator_review' && (!evidence || typeof evidence !== 'object'
+    || typeof evidence.unresolvedQuestion !== 'string' || !evidence.unresolvedQuestion.trim()
+    || typeof evidence.company !== 'string' || !evidence.company.trim())) {
+    throw fail('Operator review requires structured review evidence', 'invalid_outcome');
+  }
   let retryAfterMs = outcome.retryAfterMs;
   if (retryAfterMs != null && (!Number.isSafeInteger(retryAfterMs) || retryAfterMs < 0)) {
     throw fail('Invalid Scout ticket retry delay', 'invalid_outcome');
@@ -123,7 +130,8 @@ function normalizeOutcome(outcome) {
   if (outcome.state === 'deferred') {
     retryAfterMs = outcome.reason === 'evidence_budget_deferred' ? (retryAfterMs || 0)
       : Math.max(CRASH_RETRY_MS, retryAfterMs || 0);
-  } else retryAfterMs = null;
+  } else if (outcome.state === 'operator_review') retryAfterMs = null;
+  else retryAfterMs = null;
   return { state: outcome.state, reason: outcome.reason, dependencyKey, retryAfterMs, evidence };
 }
 
@@ -291,6 +299,7 @@ function createCandidateTicketStore({ pool, tenantId, fingerprint, planVersion =
         if (!own.length) throw fail('Scout ticket has no raw membership', 'invalid_membership');
         return { candidateKey: row.candidate_key, membershipRevision: String(row.claim_revision),
           claimToken: row.claim_token, leaseUntil: row.lease_until, state: row.state, reason: row.reason,
+          outcomeEvidence: row.outcome_evidence, attempts: row.attempts,
           members: own.map(member => decorate(member, row)), refs: own.map(member => memberRef(member, row)) };
       });
     };
@@ -439,7 +448,7 @@ function createCandidateTicketStore({ pool, tenantId, fingerprint, planVersion =
           AND (next_attempt_at IS NULL OR next_attempt_at <= clock_timestamp())
           AND (state IN ('pending','deferred') OR (state='blocked' AND $5::text IS NOT NULL AND dependency_key IS DISTINCT FROM $5)))::int AS due
         FROM scout_candidate_work WHERE ${SCOPE_SQL} GROUP BY state,reason ORDER BY state,reason`, [...scope, dependencyKey]);
-      const byState = { pending: 0, deferred: 0, blocked: 0, handled: 0 };
+      const byState = { pending: 0, deferred: 0, blocked: 0, handled: 0, operator_review: 0 };
       const byReason = {};
       let due = 0; let claimed = 0; let total = 0;
       for (const row of rows) {

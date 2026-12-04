@@ -106,6 +106,7 @@ function createBusinessEvidenceCursorStore({ pool, tenantId, fingerprint }) {
       const prior = await load(pool);
       const previousSequence = prior?.sequence || 0;
       if (previousSequence >= Number.MAX_SAFE_INTEGER) throw Error('Scout evidence cursor sequence limit reached');
+      const passStartedAt = (await pool.query('SELECT clock_timestamp() AS ts')).rows[0]?.ts;
       const selection = createSelection({ tenantId: tenant, afterKey: prior?.afterKey });
       let result;
       let progress;
@@ -142,6 +143,19 @@ function createBusinessEvidenceCursorStore({ pool, tenantId, fingerprint }) {
         }
         await db.query('COMMIT');
         transaction = false;
+        if (progress.investigated > 0 || progress.selected > 0) {
+          const { scheduleEvidenceReconsiderationAfterCursorAdvance } = require('./scoutBusinessEvidenceReconsideration');
+          const { PLAN_VERSION } = require('./scoutQueryCheckpoints');
+          const { TICKET_VERSION } = require('./scoutCandidateTickets');
+          await scheduleEvidenceReconsiderationAfterCursorAdvance(pool, {
+            tenantId: tenant,
+            fingerprint: mission,
+            planVersion: PLAN_VERSION,
+            ticketVersion: TICKET_VERSION,
+            cursorSequence: sequence,
+            scheduleNotBefore: passStartedAt,
+          });
+        }
         return { result, progression: { selected: progress.selected, investigated: progress.investigated,
           advanced: true, sequence } };
       } catch (error) {
