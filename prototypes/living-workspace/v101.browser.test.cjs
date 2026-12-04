@@ -21,12 +21,13 @@ test('nontechnical operator can understand Northgate and prepare only the govern
   const { page, errors } = await setup(t); await selectNorthgate(page);
   const panel = '.panel[data-panel-id^="domain:"]';
   const text = await page.$eval(panel, node => node.textContent);
-  for (const phrase of ['Max’s assessment', 'Why this is interesting', 'Confirmed', 'Still uncertain', 'Recommended next step', 'Opportunity potential', 'Readiness to contact', 'Buying urgency', 'Likelihood of outsourcing', 'Evidence strength', 'Ask Max to investigate']) assert.match(text, new RegExp(phrase, 'i'));
-  assert.match(text, /marketing decision-maker is not established.*direct email and phone are missing/is);
+  for (const phrase of ['Max recommends', 'Research needed', 'Opportunity potential', 'Evidence confidence', 'Contact intelligence', 'Not ready for outreach', 'Authorization status', 'Ask Max to investigate']) assert.match(text, new RegExp(phrase, 'i'));
+  assert.match(text, /decision path still needs evidence.*direct email and phone remain missing/is);
+  await page.click('[data-workspace-view="explore"]');
   assert.equal(await page.$eval(`${panel} .score-breakdown`, node => node.open), false);
   await page.click(`${panel} .score-breakdown summary`);
   assert.match(await page.$eval(`${panel} .score-breakdown`, node => node.textContent), /Weighted overall assessment: 83.1.*28% weight/is);
-  await page.click(`${panel} .primary-business-action button`);
+  await page.click('[data-workspace-view="focus"]'); await page.click(`${panel} .primary-business-action button`);
   await page.waitForFunction(() => window.livingWorkspace.getState().objectiveWorkflows['harbor-objective-1'].proposal?.status === 'proposed');
   const state = await page.evaluate(() => window.livingWorkspace.getState());
   assert.equal(state.selected, 'harbor-objective-1');
@@ -48,6 +49,7 @@ test('tablet search dismissal and governed action preserve locked geometry and p
   const scrolls = await page.evaluate(({ details, investigation }) => {
     const d = document.querySelector(details), i = document.querySelector(investigation); d.scrollTop = 180; i.scrollTop = 120; return [d.scrollTop, i.scrollTop];
   }, { details, investigation });
+  await page.tap('[data-workspace-view="focus"]');
   await page.tap('.panel[data-panel-id^="domain:"] .primary-business-action button');
   await page.waitForFunction(() => window.livingWorkspace.getState().objectiveWorkflows['harbor-objective-1'].proposal?.status === 'proposed');
   const after = await page.evaluate(() => window.livingWorkspace.getState());

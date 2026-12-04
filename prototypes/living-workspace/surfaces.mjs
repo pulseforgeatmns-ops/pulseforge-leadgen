@@ -165,7 +165,7 @@ export function opportunityScorecard(scorecard) {
   const card = el('section', '', 'scorecard', { 'aria-label': `Opportunity score ${scorecard.overall} out of 100` });
   const summary = el('div', '', 'score-summary');
   const overall = el('div', '', 'score-overall'); overall.append(el('strong', String(scorecard.attractiveness)), el('span', 'Opportunity potential'), el('small', 'Potential, not qualification'));
-  const readiness = el('div', '', 'score-readiness'); readiness.append(el('strong', String(scorecard.contactReadiness)), el('span', 'Readiness to contact'), el('small', scorecard.contactReadiness < 100 ? 'Not ready for outreach' : 'Operator review still required'));
+  const readiness = el('div', '', 'score-readiness'); readiness.append(el('strong', String(scorecard.contactReadiness)), el('span', 'Contact intelligence'), el('small', 'Research coverage · not outreach eligibility'));
   summary.append(overall, readiness); card.append(summary);
   if (scorecard.delta) card.append(chip(`${scorecard.delta > 0 ? '+' : ''}${scorecard.delta} since baseline evidence`, scorecard.delta > 0 ? 'confidence-high' : 'muted'));
   const primaryIds = ['buyingUrgency', 'outsourcingLikelihood', 'evidenceStrength'];
@@ -222,6 +222,35 @@ export function workflowNarrative(narrative) {
   card.append(el('p', 'Workflow progress', 'eyebrow'), el('h3', narrative.stage));
   const rows = [['Max has completed', narrative.completed], ['Needs your attention', narrative.attention], ['What happens next', narrative.next], ['Current blocker', narrative.blocker]];
   const dl = el('dl'); for (const [name, value] of rows) dl.append(el('dt', name), el('dd', value)); card.append(dl); return card;
+}
+
+export function focusBriefing({ record, profile, decision, onAction }) {
+  const wrap = el('section', '', 'focus-briefing', { 'aria-label': `${record.name} decision briefing` });
+  const identity = el('div', '', 'focus-identity');
+  const title = el('div'); title.append(el('p', `${profile.relationship.status} · ${record.stage}`, 'eyebrow'), el('h2', record.name), el('p', `${profile.identity.industry} · ${profile.identity.location}`, 'focus-meta'));
+  identity.append(title, statusChip(record.status));
+  const assessment = el('div', '', 'focus-assessment'); assessment.append(el('p', `${decision.stage} · Max recommends`, 'eyebrow'), el('h3', decision.recommendation), el('p', decision.potential.conclusion));
+  const concepts = el('div', '', 'decision-concepts');
+  for (const concept of [decision.potential, decision.evidenceConfidence, decision.contactIntelligence]) {
+    const card = el('article', '', 'decision-concept');
+    const top = el('div'); top.append(el('strong', String(concept.score)), el('span', concept.label));
+    const bar = el('div', '', 'score-bar', { role: 'progressbar', 'aria-valuemin': '0', 'aria-valuemax': '100', 'aria-valuenow': String(concept.score), 'aria-label': `${concept.label}: ${concept.score} out of 100` });
+    const fill = el('i'); fill.style.width = `${concept.score}%`; bar.append(fill); card.append(top, bar, el('small', concept.conclusion)); concepts.append(card);
+  }
+  const readiness = el('article', '', 'decision-readiness');
+  readiness.append(el('strong', decision.operationalReadiness.label), el('span', 'Operational readiness'), el('p', decision.operationalReadiness.gates.filter(gate => !gate.satisfied).map(gate => gate.detail).join(' ')));
+  const authorization = el('article', '', 'decision-authorization'); authorization.append(el('strong', decision.authorization.label), el('span', 'Authorization status'), el('p', decision.authorization.detail));
+  const progress = el('div', '', 'focus-progress');
+  const completed = el('div'); completed.append(el('h4', 'Completed'), ...decision.completed.map(item => el('p', item)));
+  const blockers = el('div'); blockers.append(el('h4', 'Still required'), ...decision.blockers.slice(0, 4).map(item => el('p', item)));
+  progress.append(completed, blockers);
+  const next = primaryBusinessAction(decision.action.label, decision.action.effect, onAction); next.classList.add('focus-next');
+  const disclosure = el('details', '', 'focus-explanation'); disclosure.append(el('summary', 'How this decision is determined'),
+    el('p', `Opportunity potential: ${decision.potential.conclusion}`, 'provenance-note'),
+    el('p', `Evidence confidence: ${decision.evidenceConfidence.conclusion}`, 'provenance-note'),
+    el('p', `Contact intelligence: ${decision.contactIntelligence.conclusion}`, 'provenance-note'),
+    el('p', 'Operational readiness uses the explicit requirements shown in Explore. Authorization is checked separately.', 'provenance-note'));
+  wrap.append(identity, assessment, concepts, readiness, authorization, progress, next, disclosure); return wrap;
 }
 export function contactList(contacts) {
   return contacts.map(contact => { const card = el('article', '', `contact-card contact-${contact.status}`); card.append(

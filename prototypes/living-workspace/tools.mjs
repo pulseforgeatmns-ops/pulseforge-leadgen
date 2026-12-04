@@ -4,6 +4,7 @@
 import { tools } from './store.mjs';
 import { pipelines } from './fixtures.mjs';
 import { businessAssessment, businessWorkflowNarrative, calculateScorecard } from './scoring.mjs';
+import { deriveBusinessDecision } from './decision-model.mjs';
 import * as ui from './surfaces.mjs';
 
 const registry = new Map();
@@ -51,39 +52,34 @@ registerTool('domain', (body, record, api) => {
       const profile = record.businessProfile, objective = profile.relatedObjectives.map(api.recordFor).find(Boolean), workflow = objective ? api.workflowFor(objective.id) : null;
       const score = calculateScorecard(record, workflow);
       const assessment = businessAssessment(record, workflow);
+      const decision = deriveBusinessDecision(record, workflow);
       const verifiedDecisionMaker = workflow?.proposal?.verification.qualificationRequirementSatisfied;
       const contacts = verifiedDecisionMaker ? [{ id: 'decision-maker', name: 'Mara Venn', role: 'Fictional co-owner and marketing decision owner', status: 'role verified', email: null, phone: null, note: 'Name and role are supported by the simulated objective evidence. Direct contact details remain missing.' }] : profile.contacts;
       const recommendation = verifiedDecisionMaker ? 'Review the verified decision-path evidence and make the qualification decision. Do not treat the missing direct contact details as permission to reach out.' : profile.recommendation;
       body.append(ui.header({ eyebrow: `${record.type} · unified business profile`, title: record.name,
         chips: [ui.chip(record.stage, 'stage'), ui.statusChip(record.status)], lede: profile.identity.context }));
-      const proposal = workflow?.proposal;
-      const actionState = !proposal ? ['Ask Max to investigate', 'Max will prepare a bounded research proposal for you to review.']
-        : proposal.status === 'proposed' ? ['Review Max’s proposal', 'Review the exact research scope and decide whether to approve it.']
-          : proposal.status === 'rejected' ? ['Review the decision', 'The research proposal was rejected and nothing ran.']
-            : ['not_started', 'queued', 'running'].includes(proposal.execution.status) ? ['Review research progress', 'See what was authorized and the current research checkpoint.']
-              : proposal.execution.status === 'failed' || proposal.execution.status === 'interrupted' ? ['Review what happened', 'Research stopped and requires a new operator decision.']
-                : ['Review what Max found', proposal.verification.status === 'verified' ? 'Review the evidence and the remaining qualification decision.' : 'Review the current research result and what is still missing.'];
-      body.append(ui.primaryBusinessAction(...actionState, () => api.runBusinessAction(record, objective)));
-      body.append(ui.businessSummary(assessment));
-      body.append(ui.workflowNarrative(businessWorkflowNarrative(workflow)));
-      body.append(investigate);
-      body.append(ui.section('About the business', [ui.factGrid([['Trading name', profile.identity.tradingName], ['Legal name', profile.identity.legalName], ['Location', profile.identity.location], ['Industry', profile.identity.industry], ['Footprint', profile.identity.footprint], ['Relationship', profile.relationship.status]]), ui.el('p', record.summary, 'checkpoint')]));
-      body.append(ui.section('Opportunity scorecard', ui.opportunityScorecard(score)));
-      body.append(ui.section('Opportunities and buying signals', [...ui.noteList(profile.observations), ...ui.signalList(record.signals)]));
-      body.append(ui.section('Stage', ui.stageTrack(pipelines[record.type], record.stage)));
-      body.append(ui.section('Qualification signals', ui.signalList(record.signals), { count: record.signals.length }));
-      body.append(ui.section('What should happen next', [ui.el('p', recommendation, 'next-objective-action'), ui.el('p', 'Opportunity attractiveness and contact readiness are deliberately scored separately.', 'provenance-note')]));
-      body.append(ui.section('People and contact information', ui.contactList(contacts), { count: contacts.length }));
-      body.append(ui.section('Related objectives and opportunities', [
+      body.append(ui.focusBriefing({ record, profile, decision, onAction: () => api.runBusinessAction(record, objective) }));
+      const details = ui.el('div', '', 'explore-details');
+      details.append(ui.businessSummary(assessment), ui.workflowNarrative(businessWorkflowNarrative(workflow)), investigate);
+      details.append(ui.section('About the business', [ui.factGrid([['Trading name', profile.identity.tradingName], ['Legal name', profile.identity.legalName], ['Location', profile.identity.location], ['Industry', profile.identity.industry], ['Footprint', profile.identity.footprint], ['Relationship', profile.relationship.status]]), ui.el('p', record.summary, 'checkpoint')]));
+      details.append(ui.section('Opportunity scorecard', ui.opportunityScorecard(score)));
+      details.append(ui.section('Decision requirements', decision.gates.map(gate => { const row = ui.el('p', '', `criterion ${gate.satisfied ? 'met' : 'unmet'}`); row.append(ui.el('span', gate.satisfied ? '✓' : '—', 'mark'), ui.el('span', `${gate.label} · ${gate.detail}`)); return row; }), { count: decision.gates.length }));
+      details.append(ui.section('Opportunities and buying signals', [...ui.noteList(profile.observations), ...ui.signalList(record.signals)]));
+      details.append(ui.section('Stage', ui.stageTrack(pipelines[record.type], record.stage)));
+      details.append(ui.section('Qualification signals', ui.signalList(record.signals), { count: record.signals.length }));
+      details.append(ui.section('What should happen next', [ui.el('p', recommendation, 'next-objective-action'), ui.el('p', 'Opportunity potential, evidence confidence, operational readiness, and authorization are evaluated separately.', 'provenance-note')]));
+      details.append(ui.section('People and contact information', ui.contactList(contacts), { count: contacts.length }));
+      details.append(ui.section('Related objectives and opportunities', [
         ...profile.relatedObjectives.map(api.recordFor).filter(Boolean).map(item => ui.recordButton(item, { relation: 'Objective', onSelect: () => api.select(item) })),
         ...profile.opportunities.map(item => ui.el('p', item, 'business-note')),
       ]));
       const relationships = record.related.map(rel => ({ rel, rec: api.recordFor(rel.recordId) })).filter(item => item.rec);
-      body.append(ui.section('Relationships', relationships.map(({ rel, rec }) => ui.recordButton(rec, { relation: rel.relation, onSelect: () => api.select(rec) })), { count: relationships.length }));
-      body.append(ui.section('Suggested next actions', ui.actionList(record.nextActions, action => api.runAction(record, action))));
-      body.append(ui.section('Notes and relationship history', [...ui.noteList(profile.notes), ...(profile.relationship.outreachHistory.length ? ui.timeline(profile.relationship.outreachHistory) : [ui.el('p', 'No outreach recorded.', 'empty')])], { count: profile.notes.length }));
+      details.append(ui.section('Relationships', relationships.map(({ rel, rec }) => ui.recordButton(rec, { relation: rel.relation, onSelect: () => api.select(rec) })), { count: relationships.length }));
+      details.append(ui.section('Suggested next actions', ui.actionList(record.nextActions, action => api.runAction(record, action))));
+      details.append(ui.section('Notes and relationship history', [...ui.noteList(profile.notes), ...(profile.relationship.outreachHistory.length ? ui.timeline(profile.relationship.outreachHistory) : [ui.el('p', 'No outreach recorded.', 'empty')])], { count: profile.notes.length }));
       const siblings = objectsOf(api, record.domain);
-      if (siblings.length > 1) body.append(ui.section(`Also in ${label(api, record.domain)}`, siblings.map(item => ui.recordButton(item, { current: item.id === record.id, onSelect: () => api.select(item) })), { count: siblings.length }));
+      if (siblings.length > 1) details.append(ui.section(`Also in ${label(api, record.domain)}`, siblings.map(item => ui.recordButton(item, { current: item.id === record.id, onSelect: () => api.select(item) })), { count: siblings.length }));
+      body.append(details);
       return;
     }
     body.append(ui.header({ eyebrow: `${record.type} · ${label(api, record.domain)}`, title: record.name,

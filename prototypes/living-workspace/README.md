@@ -118,6 +118,32 @@ V1.0.2 tablet acceptance (900×700 landscape, matching the Android acceptance vi
 7. Open and close Max, ask **Show me the evidence**, adjust panel scroll positions in Explore, then reload. Confirm Northgate, Explore, Layout Lock, workflow result, and saved composition recover coherently.
 8. Using **Fixture diagnostics · test only**, repeat with insufficient evidence. Confirm **More information needed**, no qualification claim, one attempt, and no automatic retry.
 
+## V1.0.3 — Focus compression and decision clarity
+
+Focus now compresses the existing spatial field to 22% of the workspace without changing the saved Explore geometry. The selected business briefing receives the remaining working region and fits its identity, current workflow stage, Max recommendation, decision semantics, concise completed work, unresolved requirements, and primary action in the initial 900×700 tablet viewport. Explore restores the full spatial composition and detailed panels.
+
+`decision-model.mjs` provides a reusable presentation contract for rich business entities. It keeps four concepts independent:
+
+- **Opportunity potential** is the weighted attractiveness assessment, not qualification or a conversion prediction.
+- **Evidence confidence** measures provenance, coverage, freshness, and uncertainty; it does not prove every requirement.
+- **Operational readiness** is determined by explicit action requirements, not an aggregate score.
+- **Authorization status** describes approval for the displayed governed action and never implies outreach permission.
+
+The existing numeric `contactReadiness` factor is preserved internally for calculation compatibility but presented as **Contact intelligence**: how much is known about the decision path. After verified research it can correctly reach 85 while operational readiness remains **Not ready for outreach** because direct contact information, operator qualification, and outreach authorization are still absent. Exact score weights, criteria, and evidence remain under Explore → **Why this assessment?**.
+
+Max’s Focus recommendation and deterministic business answers use this same decision contract. For the verified Northgate fixture, Max recommends reviewing the research and deciding whether to qualify the opportunity. **Review what Max found** continues to keep Northgate selected while revealing findings, verified changes, uncertainties, and the next decision in Explore.
+
+V1.0.3 tablet acceptance (900×700 landscape):
+
+1. Select Northgate Bakery and confirm the spatial field remains navigable but occupies roughly 22% of the working height.
+2. Without scrolling, identify Northgate, its current workflow stage, Max’s recommendation, opportunity potential, evidence confidence, contact intelligence, operational readiness, authorization, completed work, remaining requirements, and the primary action.
+3. Confirm initial state says **Not ready for outreach**, **Not requested**, and **No outreach is authorized**, even though opportunity potential is high.
+4. Choose Explore and expand **Why this assessment?**. Confirm the exact 83.1 weighted assessment, 92.4 potential, 15 contact intelligence, weights, criteria, and fictional evidence remain available.
+5. Prepare and approve the bounded research once. After automatic evaluation, return to Northgate and confirm 96.9 opportunity potential, 100 evidence confidence, and 85 contact intelligence coexist with **Not ready for outreach**.
+6. Confirm the explicit unmet gates are direct contact details, operator qualification, and outreach authorization. Research authorization must say **Approved for this research only**.
+7. Select **Review what Max found** and confirm Northgate remains selected while Explore reveals verified evidence and remaining uncertainty.
+8. Exercise insufficient, rejected, failed, interrupted, and stale-approval fixture paths. Confirm truthful business stages, no false success, no unauthorized retry, and no duplicate attempt.
+
 V1.0 tablet acceptance (900×700 or 1024×768 landscape):
 
 1. Choose **Entities**, type **bakery**, and tap **Northgate Bakery** in autocomplete.
@@ -191,6 +217,7 @@ New store commands: `batch { commands }`, `checkpoint_layout` (Max only), `resto
 - `spatial-field.mjs`: prototype-only orbital renderer (sun, planets, moons, orbit paths), domain focus camera, pan/zoom, accessible list view, and shared selection.
 - `index.html` / `workspace.css`: isolated desktop shell, touch fallback, golden Max presence, and reduced-motion treatment.
 - `tools.mjs` / `surfaces.mjs`: registered tool renderers and the reusable surface components they compose.
+- `decision-model.mjs`: reusable business presentation contract separating scored assessment, evidence confidence, explicit operational gates, authorization, and the recommended next decision.
 - `max-sim.mjs`: simulated Max — context description, phrase → command planning, verified reporting, suggestions.
 - `server.cjs`: dependency-free static server with an explicit asset allowlist, no application routes, and CSP `connect-src 'none'`.
 

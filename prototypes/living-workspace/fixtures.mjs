@@ -91,7 +91,7 @@ const detail = {
           { id: 'digital-gap', label: 'Digital experience gap', points: 25, met: true, evidenceIds: ['ng-friction'], explanation: 'Ordering friction suggests a capability gap worth investigating.' },
           { id: 'capacity', label: 'Owner capacity pressure', points: 15, met: false, evidenceIds: [], explanation: 'The fixture does not establish that owners lack internal capacity.' },
         ] },
-        { id: 'contactReadiness', label: 'Contact readiness', explanation: 'Whether evidence supports responsible contact; scored separately from opportunity attractiveness.', criteria: [
+        { id: 'contactReadiness', label: 'Contact intelligence', explanation: 'How much is known about the decision path; this is not outreach eligibility or permission.', criteria: [
           { id: 'generic-route', label: 'Generic contact route exists', points: 15, met: true, evidenceIds: ['ng-generic-contact'], explanation: 'A generic route exists, but it does not identify the responsible person.' },
           { id: 'named-owner', label: 'Decision owner identified', points: 35, condition: 'decisionMakerNamed', evidenceIds: [], explanation: 'A named decision owner is required before readiness improves.' },
           { id: 'role-evidence', label: 'Decision role supported by evidence', points: 35, condition: 'decisionMakerEvidenceVerified', evidenceIds: [], explanation: 'The role must pass the objective evidence evaluation.' },

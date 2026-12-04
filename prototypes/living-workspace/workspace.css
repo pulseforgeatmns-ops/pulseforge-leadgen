@@ -807,6 +807,39 @@ button:disabled { opacity:.45; cursor:default; }
 body[data-workspace-view=focus] .panel[data-tool-id=domain] { border-color:#9c8358; box-shadow:0 16px 44px #0008; }
 body[data-workspace-view=focus] .panel[data-tool-id=domain] .panel-body { padding:18px 20px 28px; }
 body[data-workspace-view=focus] .surface-section:not(:has(.scorecard)) { border-color:#34495b88; }
+body[data-workspace-view=focus] .panel[data-tool-id=domain]>.panel-body>.surface-head,
+body[data-workspace-view=focus] .explore-details,
+body[data-workspace-view=focus] #field-splitter { display:none; }
+body[data-workspace-view=explore] .focus-briefing { display:none; }
+.focus-briefing { display:grid; grid-template-columns:1.1fr .9fr; gap:9px 12px; padding:12px; border:1px solid #8e76504f; border-radius:10px; background:linear-gradient(145deg,#172e42,#0d2032); }
+.focus-identity { display:flex; align-items:flex-start; justify-content:space-between; gap:12px; }
+.focus-identity h2,.focus-assessment h3,.focus-identity p,.focus-assessment p { margin:0; }
+.focus-identity h2 { font-size:19px; color:#f3ead9; }
+.focus-meta { color:#b5c3cf; font-size:11px; }
+.focus-assessment { display:grid; gap:3px; }
+.focus-assessment h3 { color:#f0dfbd; font-size:14px; line-height:1.3; }
+.focus-assessment>p:last-child { color:#9fb0be; font-size:9px; }
+.decision-concepts { grid-column:1/-1; display:grid; grid-template-columns:repeat(3,1fr); gap:7px; }
+.decision-concept { display:grid; grid-template-columns:auto 1fr; gap:4px 8px; align-items:center; padding:7px 9px; border:1px solid #40576b; border-radius:7px; background:#091a2a99; }
+.decision-concept>div:first-child { display:contents; }
+.decision-concept strong { color:#efd39b; font-size:20px; }
+.decision-concept span { color:#e6dfd1; font-size:10px; font-weight:700; }
+.decision-concept .score-bar,.decision-concept small { grid-column:1/-1; }
+.decision-concept small { color:#96a8b7; font-size:8.5px; line-height:1.25; }
+.decision-readiness,.decision-authorization { display:grid; grid-template-columns:1fr auto; gap:2px 8px; padding:7px 9px; border-left:3px solid #d4a259; background:#0a1b2b99; }
+.decision-readiness strong,.decision-authorization strong { color:#f0dfbd; font-size:12px; }
+.decision-readiness span,.decision-authorization span { color:#9fb1c0; font-size:9px; }
+.decision-readiness p,.decision-authorization p { grid-column:1/-1; margin:0; color:#b9c6d0; font-size:9px; line-height:1.3; }
+.decision-authorization { border-left-color:#8ea8bb; }
+.focus-progress { grid-column:1/-1; display:grid; grid-template-columns:1fr 1fr; gap:8px; }
+.focus-progress>div { padding:7px 9px; border-radius:6px; background:#0a1b2b88; }
+.focus-progress h4 { margin:0 0 3px; color:#d9c293; font-size:9px; text-transform:uppercase; letter-spacing:.05em; }
+.focus-progress p { margin:1px 0; color:#b9c6d0; font-size:9px; line-height:1.3; }
+.focus-next { grid-column:1/-1; margin:0; padding:8px 10px; }
+.focus-next p { font-size:10px; }
+.focus-next button { min-height:40px; }
+.focus-explanation { grid-column:1/-1; color:#b9c6d0; font-size:9px; }
+.focus-explanation summary { cursor:pointer; color:#d7c49c; min-height:28px; display:flex; align-items:center; }
 .score-summary { display:grid; grid-template-columns:1.2fr 1fr; gap:8px; }
 .score-overall,.score-readiness { display:grid; gap:2px; align-content:center; min-height:96px; padding:12px; border:1px solid #8f795044; border-radius:8px; background:#0b1c2d; }
 .score-overall strong,.score-readiness strong { color:#f0d49b; font-size:30px; line-height:1; }
@@ -825,6 +858,16 @@ body[data-workspace-view=focus] .surface-section:not(:has(.scorecard)) { border-
   .workflow-narrative dl { grid-template-columns:1fr; gap:3px; }
   .workflow-narrative dd { margin-bottom:6px; }
   body[data-workspace-view=focus] .panel[data-tool-id=domain] .panel-body { padding:14px 14px 24px; }
+}
+@media(max-width:980px) {
+  body[data-workspace-view=focus] .panel[data-tool-id=domain] .panel-body { padding:10px; }
+  .focus-briefing { gap:5px 7px; padding:8px; }
+  .focus-identity h2 { font-size:17px; }
+  .focus-assessment h3 { font-size:12px; }
+  .decision-concept small,.decision-readiness p,.focus-explanation { display:none; }
+  .focus-progress>div:nth-child(2) p:nth-of-type(n+4) { display:none; }
+  .focus-next { padding:4px 8px; }
+  .focus-next button { min-height:36px; }
 }
 
 

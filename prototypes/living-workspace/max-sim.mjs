@@ -4,6 +4,7 @@
 // reply is composed afterwards from the *resulting* state, never from intent.
 import { tools } from './store.mjs';
 import { calculateScorecard, scoreExplanation } from './scoring.mjs';
+import { deriveBusinessDecision } from './decision-model.mjs';
 
 const DOCK_WORD = { left: 'on the left', right: 'on the right', top: 'across the top', bottom: 'across the bottom', floating: 'floating' };
 const toolTitle = id => tools[id]?.title || id;
@@ -170,10 +171,9 @@ export function planMaxTurn(utterance, state, fixture, env = {}) {
   if (sel?.kind === 'object' && sel.businessProfile) {
     const objective = sel.businessProfile.relatedObjectives.map(id => fixture.records.find(record => record.id === id)).find(Boolean);
     const workflow = objective ? state.objectiveWorkflows[objective.id] : null;
-    const score = calculateScorecard(sel, workflow), verified = workflow?.proposal?.verification.qualificationRequirementSatisfied;
+    const score = calculateScorecard(sel, workflow), decision = deriveBusinessDecision(sel, workflow), verified = workflow?.proposal?.verification.qualificationRequirementSatisfied;
     if (/show me what matters|what matters( right now)?/.test(text)) {
-      const gaps = verified ? 'Direct contact details and the operator qualification decision remain open.' : 'The decision-maker and direct contact details remain unconfirmed.';
-      return say('business-matters', `${sel.name} has strong opportunity potential but is not ready for outreach. ${gaps} ${verified ? 'Review Max’s findings next.' : 'The next useful step is a bounded decision-path investigation.'}`);
+      return say('business-matters', `${sel.name} has ${decision.potential.score}/100 opportunity potential. ${decision.operationalReadiness.label}: ${decision.blockers.slice(0, 3).join(' ')} Max recommends: ${decision.recommendation}`);
     }
     if (/show me (the )?(evidence|what max found|findings)|review what max found/.test(text)) {
       return plan('business-evidence', [{ type: 'set_workspace_view', mode: 'explore' }], after => after.selected === sel.id
@@ -182,11 +182,10 @@ export function planMaxTurn(utterance, state, fixture, env = {}) {
     }
     if (/why.*(promising|attractive|good)|what makes.*promising/.test(text)) {
       const top = scoreExplanation(score).slice(0, 3).join(' ');
-      return say('business-promising', `${sel.name} has ${score.attractiveness}/100 opportunity attractiveness, based on the fixture criteria—not a prediction. ${top} Contact readiness is only ${score.contactReadiness}/100 and is a separate decision.`);
+      return say('business-promising', `${sel.name} has ${decision.potential.score}/100 opportunity potential, based on the fixture criteria—not a prediction. ${top} Contact intelligence is ${decision.contactIntelligence.score}/100, but ${decision.operationalReadiness.label.toLowerCase()} because explicit requirements remain open. ${decision.authorization.detail}`);
     }
     if (/what('s| is).*(holding|blocking)|hold.*back|risk|uncertain/.test(text)) {
-      const gaps = verified ? 'Direct email and phone remain missing, and operator qualification review is still required.' : 'The marketing decision-maker is not established, direct email and phone are missing, and the second storefront is not independently confirmed.';
-      return say('business-gaps', `${gaps} The lowest operational factor is contact readiness at ${score.contactReadiness}/100. No outreach has been recorded or authorized.`);
+      return say('business-gaps', `${decision.blockers.join(' ')} Contact intelligence is ${decision.contactIntelligence.score}/100, but it does not determine outreach eligibility. ${decision.authorization.detail}`);
     }
     if (/decision[- ]?maker|who.*decid|contact person/.test(text)) {
       const result = workflow?.proposal?.execution.result;
@@ -194,12 +193,10 @@ export function planMaxTurn(utterance, state, fixture, env = {}) {
         ? `${result.summary} The related objective verified the role from its fictional evidence, but no direct email or phone is available. I cannot claim contact details that the fixture does not contain.`
         : 'The fixture does not yet establish who makes marketing decisions. A generic contact route exists, but it is not evidence of the responsible person.');
     }
-    if (/what should we do next|next action|recommend/.test(text)) return say('business-next', verified
-      ? 'Review the verified decision-path evidence and make the qualification decision. Direct contact details are still missing, so this is not ready for outreach.'
-      : sel.businessProfile.recommendation);
+    if (/what should we do next|next action|recommend/.test(text)) return say('business-next', `${decision.recommendation} ${decision.operationalReadiness.label}. ${decision.authorization.detail}`);
     if (/why.*score.*change|score change|changed.*score/.test(text)) {
       if (!score.delta) return say('business-score-change', `The score has not changed from its ${score.baselineOverall} fixture baseline. No newly verified criterion is available.`);
-      return say('business-score-change', `The overall score increased ${score.delta} points from ${score.baselineOverall} to ${score.overall}. ${score.changes.map(change => `${change.factor} gained ${change.points} criterion points because ${change.criterion.toLowerCase()}.`).join(' ')} Opportunity attractiveness and contact readiness remain separate.`);
+      return say('business-score-change', `The weighted assessment increased ${score.delta} points from ${score.baselineOverall} to ${score.overall}. ${score.changes.map(change => `${change.factor} gained ${change.points} criterion points because ${change.criterion.toLowerCase()}.`).join(' ')} Opportunity potential is ${decision.potential.score}/100 and contact intelligence is ${decision.contactIntelligence.score}/100; neither changes the explicit operational or authorization gates.`);
     }
   }
 

@@ -49,6 +49,7 @@ test('reviewing completed findings keeps Northgate selected and explains the rem
   await page.waitForFunction(() => window.livingWorkspace.getState().objectiveWorkflows['harbor-objective-1'].proposal?.verification.status === 'verified');
   await page.click('#nav-back'); await page.waitForFunction(() => window.livingWorkspace.getState().selected === 'harbor-acquisition-1');
   assert.match(await page.$eval('.panel[data-tool-id="domain"] .workflow-narrative', node => node.textContent), /Ready for your review.*Direct contact details are still missing.*qualification remains your decision/is);
+  if (await page.evaluate(() => window.livingWorkspace.getState().maxOpen)) await page.tap('#close-max');
   await page.tap('.panel[data-tool-id="domain"] .primary-business-action button');
   await page.waitForFunction(() => window.livingWorkspace.getState().workspaceView === 'explore');
   const after = await page.evaluate(() => window.livingWorkspace.getState());

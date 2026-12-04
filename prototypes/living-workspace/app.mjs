@@ -324,9 +324,11 @@ function render(state) {
   $('zoom-level').textContent = `${Math.round(state.fieldView.zoom * 100)}%`;
   for (const [id, node] of panelNodes) if (!state.panels.some(p => p.id === id)) { node.remove(); panelNodes.delete(id); }
   const area = $('work-area').getBoundingClientRect();
-  const layout = workspaceGeometry(state, area.width, area.height);
   const selectedRecord = recordFor(state.selected);
   const focusBusiness = state.workspaceView === 'focus' && selectedRecord?.kind === 'object' && selectedRecord.businessProfile;
+  // Focus is a reversible presentation composition: it compresses the field
+  // without mutating the operator's saved Explore geometry or Layout Lock.
+  const layout = workspaceGeometry(focusBusiness && state.fieldMode === 'docked' ? { ...state, fieldRatio: Math.min(state.fieldRatio, .22) } : state, area.width, area.height);
   const field = innerWidth <= 700 && state.fieldMode === 'docked' ? { x: 0, y: 0, width: area.width, height: area.height } : layout.field;
   Object.assign($('field').style, { left: `${field.x}px`, top: `${field.y}px`, width: `${field.width}px`, height: `${field.height}px` });
   placeSplitter(state, field, area);

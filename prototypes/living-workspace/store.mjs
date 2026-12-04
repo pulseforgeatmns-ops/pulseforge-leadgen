@@ -206,7 +206,7 @@ export function createWorkspace(fixtures, initialTenant = Object.keys(fixtures)[
       if (!from.length) return reject('empty_navigation_history');
       to.push(Object.fromEntries(navKeys.map(k => [k, state[k]])));
       const target = from.pop();
-      state.selected = target.selected; state.fieldFocus = target.fieldFocus; state.fieldView = { x: 0, y: 0, zoom: 1 };
+      Object.assign(state, target); state.fieldView = { x: 0, y: 0, zoom: 1 };
       if (target.selected) state.trail = [...state.trail.filter(id => id !== target.selected), target.selected].slice(-20);
       reconcile(state);
       state.canBack = navPast.length > 0; state.canForward = navFuture.length > 0;
