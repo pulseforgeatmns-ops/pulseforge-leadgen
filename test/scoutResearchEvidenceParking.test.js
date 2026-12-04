@@ -42,7 +42,8 @@ test('research-only pass parks a business that needs website evidence, with evid
   const { finished, receipt } = await outcomes({ investigateBusinessEvidence: false, businessEvidenceNotAuthorized: true }, [unclassifiable]);
   assert.deepEqual(finished, [{ state: 'blocked', reason: 'business_evidence_not_authorized',
     evidence: { admissionReason: 'unclassifiable_vertical', websiteInvestigation: 'not_authorized' } }]);
-  assert.equal(receipt.admission.rejected.unclassifiable_vertical, 1);
+  assert.equal(receipt.admission.retainedForResearch, 1);
+  assert.equal(receipt.admission.rejected.unclassifiable_vertical, 0);
   assert.equal(receipt.inserted, 0);
 });
 

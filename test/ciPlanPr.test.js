@@ -500,7 +500,12 @@ it('full platform regression is off the pull_request critical path', () => {
 });
 
 it('Scout evidence lifecycle edits select anchor-outbound with lifecycle regressions in PR CI', () => {
-  for (const file of ['services/scoutCandidateEvidenceLifecycle.js', 'test/scoutCandidateEvidenceLifecycle.test.js']) {
+  for (const file of [
+    'services/scoutCandidateEvidenceLifecycle.js',
+    'test/scoutCandidateEvidenceLifecycle.test.js',
+    'utils/replenishmentAdmissionAccounting.js',
+    'test/scoutResearchInProgressAdmissionAccounting.test.js',
+  ]) {
     assert.ok(buildPlan([file]).suites.includes('anchor-outbound'), file);
   }
   const workflow = require('node:fs').readFileSync(
@@ -509,4 +514,5 @@ it('Scout evidence lifecycle edits select anchor-outbound with lifecycle regress
   );
   assert.match(workflow, /test\/scoutCandidateEvidenceLifecycle\.test\.js/);
   assert.match(workflow, /test\/scoutCandidateEvidenceLifecycleDispatchPostgres\.test\.js/);
+  assert.match(workflow, /test\/scoutResearchInProgressAdmissionAccounting\.test\.js/);
 });
