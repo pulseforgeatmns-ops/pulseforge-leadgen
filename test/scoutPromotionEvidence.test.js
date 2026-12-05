@@ -15,6 +15,7 @@ const PROMOTE_RECORD_SANDBOX_MODULES = Object.freeze([
   '../utils/governedContactEligibility',
   '../utils/scoutUnenrichedQueueHygiene',
   '../utils/replenishmentPaidVerification',
+  '../services/scoutFacilityBuyerEvidenceCompletion',
 ]);
 const resolve = new Function('require', body + '; return babrunPromotionContactResolution;')(module => {
   assert.ok(['../utils/babrunContactClassification', '../utils/canonicalEmailEligibility', '../utils/babrunScoutContactEvidence'].includes(module));
@@ -71,6 +72,10 @@ for (const tenantId of [10, 13, 17]) test(`actual promotion persists classificat
   const vm = require('node:vm');
   const missionGeography = localRequire('../utils/missionGeography');
   const queueHygieneForPromotion = localRequire('../utils/scoutUnenrichedQueueHygiene');
+  const mergeBuyerEvidenceTelemetrySource = source.slice(
+    source.indexOf('function mergeBuyerEvidenceTelemetry('),
+    source.indexOf('\nasync function promoteRecord('),
+  );
   const promoteBody = source.slice(source.indexOf('async function promoteRecord('), source.indexOf('\nasync function run()'));
   const context = {
     ...require('../utils/anchorResearchProviderPause'),
@@ -92,7 +97,7 @@ for (const tenantId of [10, 13, 17]) test(`actual promotion persists classificat
       return localRequire(module);
     },
   };
-  vm.runInNewContext(promoteBody + '; this.promote = promoteRecord;', context);
+  vm.runInNewContext(`${mergeBuyerEvidenceTelemetrySource}${promoteBody}; this.promote = promoteRecord;`, context);
   let metadata;
   const record = {
     id: 1,
