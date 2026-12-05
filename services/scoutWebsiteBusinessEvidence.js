@@ -108,6 +108,11 @@ async function acquireBusinessEvidence(candidate, context, { fetchPage, reportOu
   if (smallBusinessEvidenceEnabled && (isFounderLedSmallBusinessMission(context)
     || isSmallBusinessOwnerSegment(context.missionSegment || context.segment))) {
     const observations = require('../utils/websiteSmallBusinessEvidence').extractSmallBusinessEvidence(pages, domain, context, candidate);
+    crawl = {
+      ...crawl,
+      observationsExtracted: Array.isArray(observations) ? observations.length : 0,
+      classificationAttempted: Boolean(observations?.length),
+    };
     if (!observations) return finish('no_evidence');
     const { classificationObservations, ...original } = candidate;
     // Preserve every original observation and flattened descriptive fact. Do not
@@ -119,29 +124,58 @@ async function acquireBusinessEvidence(candidate, context, { fetchPage, reportOu
         description: item.quote, vertical: item.vertical, discoverySource: 'company_website',
       }))] };
     const admission = evaluateReplenishmentAdmission(observed, context);
-    if (!admission.admitted) return finish('no_evidence');
+    if (!admission.admitted) {
+      return finish('no_evidence', null, 'no_supported_business_evidence', { classificationAdmitted: false });
+    }
     return finish('evidence', { candidate: observed, admission, evidence: { source: 'company_website',
       source_url: observations[0].source_url, observed_at: new Date().toISOString(),
-      quote: observations[0].quote, vertical: admission.vertical, observations } }, 'supported_business_evidence');
+      quote: observations[0].quote, vertical: admission.vertical, observations } }, 'supported_business_evidence',
+    { classificationAdmitted: true });
   }
-  for (const page of pages) {
-    if (normalizeDomain(page.url) !== domain) continue;
-    const text = String(page.text).replace(/<(script|style|nav|footer)\b[^>]*>[\s\S]*?<\/\1>/gi, ' ')
-      .replace(/<[^>]+>/g, ' ').replace(/&nbsp;|&#160;/gi, ' ').replace(/&amp;/gi, '&')
-      .replace(/\s+/g, ' ').trim().slice(0, 20000);
-    const heading = [...String(page.text).matchAll(/<(?:title|h[12])\b[^>]*>([\s\S]*?)<\/(?:title|h[12])>/gi)]
-      .map(match => match[1].replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').trim())
-      .find(value => /^(?:(?:residential|commercial|professional|full.service|vacation|rental)\s+)*(?:property management|vacation rental management|short.term rental management)\b/i.test(value));
-    const declaration = text.match(/\b(?:we (?:provide|offer|specialize in)|(?:is|are) (?:an? |the )?(?:full.service |professional )?)(?:residential |commercial |and |\s)*(?:property management|vacation rental management|short.term rental management)\b[^.!?]{0,200}/i);
-    const statement = heading || declaration?.[0];
-    if (!statement) continue;
-    const observed = { ...candidate, description: statement };
-    const admission = evaluateReplenishmentAdmission(observed, context);
-    if (!admission.admitted) continue;
 
-    return finish('evidence', { candidate: observed, admission, evidence: { source: 'company_website', source_url: page.url,
-      observed_at: new Date().toISOString(), quote: statement.slice(0, 400), vertical: admission.vertical } }, 'supported_business_evidence');
+  // Mission-compatible facilities / general path: gather first-party descriptive
+  // observations only. The canonical replenishment classifier decides vertical.
+  const observations = require('../utils/websiteFirstPartyBusinessEvidence')
+    .extractFirstPartyBusinessObservations(pages, domain);
+  crawl = {
+    ...crawl,
+    observationsExtracted: Array.isArray(observations) ? observations.length : 0,
+    classificationAttempted: Boolean(observations?.length),
+  };
+  if (!observations) return finish('no_evidence');
+
+  const { classificationObservations, ...original } = candidate;
+  const { industry, vertical, segment, category, ...descriptive } = original;
+  const prior = classificationObservations?.length ? [...classificationObservations, descriptive] : [original];
+  const observedAt = new Date().toISOString();
+  const observed = {
+    ...candidate,
+    description: observations[0].quote,
+    classificationObservations: [
+      ...prior,
+      ...observations.map(item => ({
+        description: item.quote,
+        discoverySource: 'company_website',
+        source_url: item.source_url,
+        observed_at: observedAt,
+      })),
+    ],
+  };
+  const admission = evaluateReplenishmentAdmission(observed, context);
+  if (!admission.admitted) {
+    return finish('no_evidence', null, 'no_supported_business_evidence', { classificationAdmitted: false });
   }
-  return finish('no_evidence');
+  return finish('evidence', {
+    candidate: observed,
+    admission,
+    evidence: {
+      source: 'company_website',
+      source_url: observations[0].source_url,
+      observed_at: observedAt,
+      quote: observations[0].quote,
+      vertical: admission.vertical,
+      observations,
+    },
+  }, 'supported_business_evidence', { classificationAdmitted: true });
 }
 module.exports = { acquireBusinessEvidence, BUSINESS_EVIDENCE_VERSION };
