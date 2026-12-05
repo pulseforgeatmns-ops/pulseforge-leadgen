@@ -4,10 +4,10 @@
 /**
  * SPEC-PENNY-GADS-003 — Production Google Ads credential wiring and read-only smoke test.
  *
- * Railway (after env vars are set on the service):
+ * Render production (pulseforge-api-migration), after env vars are set on the service:
  *   cd /app && node scripts/verifySpecPennyGads003ProductionWiring.js --confirm-production
  *
- * Optional one-time account binding (requires ANCHOR_GOOGLE_ADS_* env on Railway, never commit):
+ * Optional one-time account binding (requires ANCHOR_GOOGLE_ADS_* env on Render, never commit):
  *   cd /app && node scripts/verifySpecPennyGads003ProductionWiring.js --confirm-production --apply-binding
  *
  * Read-only toward Google Ads API (googleAds:search + OAuth token refresh only).
@@ -35,7 +35,9 @@ const {
 const CLIENT_ID = 10;
 const OTHER_CLIENT_ID = 1;
 const DEPLOY_FLOOR_SHA = 'd54b6a52976e9a3a4afa1ebf9522a5d0a988b770';
-const PRODUCTION_LOGIN_URL = 'https://pulseforge-leadgen-production.up.railway.app/login';
+const GITHUB_REPO = 'pulseforgeatmns-ops/pulseforge-leadgen';
+const RELEASE_BRANCH = 'migration/render-current-main';
+const DEFAULT_PRODUCTION_APP_URL = 'https://pulseforge-api-migration.onrender.com';
 
 const REQUIRED_GOOGLE_ENV_KEYS = Object.freeze([
   'GOOGLE_ADS_CLIENT_ID',
@@ -84,6 +86,22 @@ function envPresence(keys) {
   return Object.fromEntries(keys.map((key) => [key, Boolean(String(process.env[key] || '').trim())]));
 }
 
+function asText(value) {
+  return value == null ? '' : String(value).trim();
+}
+
+function resolveProductionAppBase() {
+  for (const key of ['PULSEFORGE_APP_URL', 'APP_URL', 'DASHBOARD_URL']) {
+    const base = asText(process.env[key]).replace(/\/$/, '');
+    if (base) return base;
+  }
+  return DEFAULT_PRODUCTION_APP_URL;
+}
+
+function productionLoginUrl(appBase = resolveProductionAppBase()) {
+  return `${appBase.replace(/\/$/, '')}/login`;
+}
+
 function httpStatus(url) {
   return new Promise((resolve, reject) => {
     https.get(url, (res) => {
@@ -124,8 +142,9 @@ function githubJson(path) {
   });
 }
 
-async function fetchMainHeadSha() {
-  const parsed = await githubJson('/repos/pulseforgeatmns-ops/pulseforge-leadgen/commits/main');
+async function fetchReleaseBranchHeadSha(branch = RELEASE_BRANCH) {
+  const path = `/repos/${GITHUB_REPO}/commits/${encodeURIComponent(branch)}`;
+  const parsed = await githubJson(path);
   return parsed.sha || null;
 }
 
@@ -259,6 +278,8 @@ function summarizeEvidence(evidence) {
   return {
     availability: evidence.availability,
     apiVersion: evidence.apiVersion || null,
+    authFailureStage: evidence.authFailureStage || evidence.readiness?.authFailureStage || null,
+    authFailureKind: evidence.authFailureKind || evidence.readiness?.authFailureKind || null,
     campaignEvidenceStatus: evidence.campaignEvidenceStatus || evidence.readiness?.campaignEvidenceStatus || null,
     conversionEvidenceStatus: evidence.conversionEvidenceStatus || evidence.readiness?.conversionEvidenceStatus || null,
     currency: evidence.account?.currency || evidence.readiness?.currency || null,
@@ -286,12 +307,15 @@ async function run(options = {}) {
   }
 
   const db = options.pool || pool;
-  const loginStatus = await httpStatus(PRODUCTION_LOGIN_URL);
-  let mainSha = null;
+  const productionAppUrl = resolveProductionAppBase();
+  const productionLogin = productionLoginUrl(productionAppUrl);
+  const loginStatus = await httpStatus(productionLogin);
+  const runtimeDeployedSha = asText(process.env.RENDER_GIT_COMMIT) || null;
+  let releaseBranchHeadSha = null;
   try {
-    mainSha = await fetchMainHeadSha();
+    releaseBranchHeadSha = await fetchReleaseBranchHeadSha(options.releaseBranch || RELEASE_BRANCH);
   } catch {
-    mainSha = null;
+    releaseBranchHeadSha = null;
   }
 
   const googleEnv = envPresence(REQUIRED_GOOGLE_ENV_KEYS);
@@ -343,10 +367,10 @@ async function run(options = {}) {
   }
 
   const googleAdsRows = adAccountsBeforeProbe.filter((row) => row.platform === 'google_ads');
-  const mainAtOrAfterFloor = await shaAtOrAfter(mainSha, DEPLOY_FLOOR_SHA);
+  const releaseAtOrAfterFloor = await shaAtOrAfter(releaseBranchHeadSha, DEPLOY_FLOOR_SHA);
   const pass =
     loginStatus === 200
-    && mainAtOrAfterFloor
+    && releaseAtOrAfterFloor
     && missingGoogleEnv.length === 0
     && googleAdsRows.some((row) => row.is_active && row.has_refresh)
     && tenantIsolation.crossTenantLeak === false
@@ -358,10 +382,13 @@ async function run(options = {}) {
   return {
     spec: 'SPEC-PENNY-GADS-003',
     deployment: {
+      releaseBranch: RELEASE_BRANCH,
       floorSha: DEPLOY_FLOOR_SHA,
-      mainHeadSha: mainSha,
-      mainAtOrAfterFloor,
-      productionLoginUrl: PRODUCTION_LOGIN_URL,
+      releaseBranchHeadSha,
+      releaseAtOrAfterFloor,
+      runtimeDeployedSha,
+      productionAppUrl,
+      productionLoginUrl: productionLogin,
       productionLoginStatus: loginStatus,
     },
     googleAdsEnv: {
@@ -387,8 +414,8 @@ async function run(options = {}) {
     blockers: pass
       ? []
       : [
-        loginStatus !== 200 ? `production login HTTP ${loginStatus}` : null,
-        !mainAtOrAfterFloor ? 'main HEAD before deploy floor SHA' : null,
+        loginStatus !== 200 ? `production login HTTP ${loginStatus} (${productionLogin})` : null,
+        !releaseAtOrAfterFloor ? `${RELEASE_BRANCH} HEAD before deploy floor SHA` : null,
         missingGoogleEnv.length ? `missing Google Ads env: ${missingGoogleEnv.join(', ')}` : null,
         !googleAdsRows.some((row) => row.is_active && row.has_refresh)
           ? 'no active google_ads ad_accounts row with refresh_token for client_id=10'
@@ -405,6 +432,11 @@ async function run(options = {}) {
 module.exports = {
   CLIENT_ID,
   DEPLOY_FLOOR_SHA,
+  RELEASE_BRANCH,
+  DEFAULT_PRODUCTION_APP_URL,
+  resolveProductionAppBase,
+  productionLoginUrl,
+  fetchReleaseBranchHeadSha,
   parseArgs,
   envPresence,
   sameSha,
