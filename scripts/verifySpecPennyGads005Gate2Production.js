@@ -6,6 +6,7 @@
  *
  * Render (after merge/deploy):
  *   cd /app && node scripts/verifySpecPennyGads005Gate2Production.js --confirm-production
+ *   cd /app && node scripts/verifySpecPennyGads005Gate2Production.js --confirm-production --summary
  *
  * Read-only: Google Ads googleAds:search + OAuth token refresh + SELECT on agent_actions.
  * No Ads mutate, no website changes, no attribution backfill.
@@ -21,22 +22,25 @@ const {
   DEFAULT_WINDOW_DAYS,
 } = require('../packages/penny-paid-acquisition/googleAdsGate2Audit');
 const { PLATFORM, resolveAdAccountsForClient } = require('../packages/penny-paid-acquisition');
+const { buildProductionGate2Verdict } = require('../packages/penny-paid-acquisition/gate2ProductionVerdict');
+const { buildGate2OperatorSummary } = require('../packages/penny-paid-acquisition/gate2OperatorSummary');
 
 const EXPECTED_CUSTOMER_ID = '4171164743';
 
 function parseArgs(argv = process.argv.slice(2)) {
   const confirmProduction = argv.includes('--confirm-production');
+  const summary = argv.includes('--summary');
   const windowDaysArg = argv.find((row) => row.startsWith('--window-days='));
   const windowDays = windowDaysArg
     ? Number(windowDaysArg.split('=')[1])
     : DEFAULT_WINDOW_DAYS;
   const help = argv.includes('--help') || argv.includes('-h');
   const unknown = argv.filter(
-    (arg) => !['--confirm-production', '--help', '-h'].includes(arg)
+    (arg) => !['--confirm-production', '--summary', '--help', '-h'].includes(arg)
       && !arg.startsWith('--window-days=')
   );
   if (unknown.length) throw new Error(`Unknown argument(s): ${unknown.join(', ')}`);
-  return { confirmProduction, windowDays, help };
+  return { confirmProduction, summary, windowDays, help };
 }
 
 function printUsage() {
@@ -45,10 +49,12 @@ function printUsage() {
 Usage:
   node scripts/verifySpecPennyGads005Gate2Production.js --confirm-production
   node scripts/verifySpecPennyGads005Gate2Production.js --confirm-production --window-days=30
+  node scripts/verifySpecPennyGads005Gate2Production.js --confirm-production --summary
 
 Safety:
   Refuses without --confirm-production.
   Read-only Google Ads search + read-only DB SELECT on agent_actions.
+  --summary emits compact operator evidence (no full search-term dump).
 `);
 }
 
@@ -94,7 +100,6 @@ async function run(options = {}) {
   });
   const active = accounts.find((row) => row.is_active !== false);
   const customerNorm = String(active?.account_id || '').replace(/-/g, '');
-  const customerOk = customerNorm === EXPECTED_CUSTOMER_ID;
 
   const report = await runGoogleAdsGate2Audit({
     clientId: ANCHOR_CLIENT_ID,
@@ -104,30 +109,30 @@ async function run(options = {}) {
     redact: true,
   });
 
-  const platform = report.platformEvidence || {};
-  const pass = Boolean(
-    report.safety?.tenantIsolation
-    && report.safety?.googleAdsMutateEndpointsUsed === false
-    && customerOk
-    && platform.availability === 'AVAILABLE'
-    && platform.campaigns?.length > 0
-  );
+  const production = {
+    expectedCustomerId: EXPECTED_CUSTOMER_ID,
+    linkedCustomerId: customerNorm || null,
+    customerIdMatches: customerNorm === EXPECTED_CUSTOMER_ID,
+  };
+
+  const verdict = buildProductionGate2Verdict({ ...report, production }, production);
+
+  const fullReport = {
+    ...report,
+    production,
+    ...verdict,
+  };
+
+  if (options.summary) {
+    return buildGate2OperatorSummary(fullReport, {
+      pool: db,
+      windowDays: options.windowDays,
+    });
+  }
 
   return {
-    ...report,
-    production: {
-      expectedCustomerId: EXPECTED_CUSTOMER_ID,
-      linkedCustomerId: customerNorm || null,
-      customerIdMatches: customerOk,
-    },
-    pass,
-    blockers: pass
-      ? []
-      : [
-        !customerOk ? `linked customer_id ${customerNorm || 'missing'} !== ${EXPECTED_CUSTOMER_ID}` : null,
-        platform.availability !== 'AVAILABLE' ? `platform availability ${platform.availability}` : null,
-        !(platform.campaigns?.length > 0) ? 'no campaign evidence returned' : null,
-      ].filter(Boolean),
+    ...fullReport,
+    platformEvidence: fullReport.platformEvidence,
   };
 }
 
@@ -136,6 +141,7 @@ module.exports = {
   EXPECTED_CUSTOMER_ID,
   parseArgs,
   run,
+  buildProductionGate2Verdict,
 };
 
 if (require.main === module) {
@@ -144,7 +150,9 @@ if (require.main === module) {
     .then((report) => {
       if (report.help) return;
       console.log(JSON.stringify(report, null, 2));
-      process.exitCode = report.pass ? 0 : 2;
+      const executionFailed = report.executionStatus === 'FAILED' || report.error;
+      const infraPass = report.pass !== false;
+      process.exitCode = executionFailed ? 1 : (infraPass ? 0 : 2);
     })
     .catch((err) => {
       console.log(JSON.stringify({
