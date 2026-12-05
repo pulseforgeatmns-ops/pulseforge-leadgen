@@ -13,6 +13,8 @@ const firstPartyAttribution = require('./FirstPartyAttributionEvidence');
 const campaignLeadEconomics = require('./CampaignLeadEconomics');
 const googleAds = require('./adapters/googleAds');
 const googleAdsOperatorBrief = require('./googleAdsOperatorBrief');
+const googleAdsGate2Evidence = require('./adapters/googleAdsGate2Evidence');
+const googleAdsGate2Audit = require('./googleAdsGate2Audit');
 const metaAds = require('./adapters/metaAds');
 const chatgptAds = require('./adapters/chatgptAds');
 const stubPlatform = require('./adapters/stubPlatform');
@@ -38,6 +40,8 @@ module.exports = {
   buildGoogleAdsOperatorBrief: googleAdsOperatorBrief.buildGoogleAdsOperatorBrief,
   formatGoogleAdsOperatorBriefText: googleAdsOperatorBrief.formatGoogleAdsOperatorBriefText,
   loadGoogleAdsOperatorBriefSection: googleAdsOperatorBrief.loadGoogleAdsOperatorBriefSection,
+  readGoogleAdsGate2PlatformEvidence: googleAdsGate2Evidence.readGoogleAdsGate2PlatformEvidence,
+  runGoogleAdsGate2Audit: googleAdsGate2Audit.runGoogleAdsGate2Audit,
   readMetaAdsEvidence: metaAds.readMetaAdsEvidence,
   readChatGptAdsEvidence: chatgptAds.readChatGptAdsEvidence,
   assessChatGptAdsProductionReadiness: chatgptAds.assessChatGptAdsProductionReadiness,
