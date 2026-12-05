@@ -282,8 +282,7 @@ jobs:
       - name: Rollout preflight unit and non-skipping PostgreSQL gate
         run: npm run test:rollout-preflight && npm run test:rollout-preflight:postgres
       - run: npm run test:outcome-ingestion
-      - name: Gate 006/007 revenue attribution contracts
-        run: node --test packages/penny-paid-acquisition/tests/specPennyGads006RevenueAttribution.test.js packages/penny-paid-acquisition/tests/specPennyGads007PerformanceDiagnosis.test.js
+      - run: npm run test:penny-paid-acquisition
       - run: npm run test:revenue:postgres
       - run: npm run test:revenue:phase16b
       - run: npm run test:anchor-phone-setter:postgres
