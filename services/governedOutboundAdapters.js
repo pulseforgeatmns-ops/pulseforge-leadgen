@@ -163,11 +163,17 @@ function adapters(pool, dependencies = {}) {
       const dispatchNow = calendarOpen && authorizedRemaining > 0 && (envelope.remainingCapacity > 0 || Boolean(ignoreItem))
         ? Math.min(operatingBase.dispatchCapacityNow, authorizedRemaining)
         : 0;
-      const planningDailyCapacity = Math.min(
-        operatingBase.planningDailyCapacity,
-        Math.max(0, operatingBase.authorizationLimitedCapacity - otherReserved),
-      );
-      if (!Number.isFinite(planningDailyCapacity) || planningDailyCapacity <= 0) fail('emmett_capacity_exhausted');
+      const acquisitionControl = opts.purpose === 'acquisition_control';
+      const planningDailyCapacity = acquisitionControl
+        ? Math.max(0, Number(operatingBase.planningDailyCapacity || 0))
+        : Math.min(
+          operatingBase.planningDailyCapacity,
+          Math.max(0, operatingBase.authorizationLimitedCapacity - otherReserved),
+        );
+      if (!acquisitionControl
+        && (!Number.isFinite(planningDailyCapacity) || planningDailyCapacity <= 0)) {
+        fail('emmett_capacity_exhausted');
+      }
       if (opts.mode === 'dispatch' && dispatchNow <= 0) fail('dispatch_unavailable_now');
       Object.assign(snapshot, sender, { sentToday: envelope.currentSentCount, inboxId: sender.senderEmail, domain: sender.sendingDomain });
       const operating = {
@@ -219,9 +225,11 @@ function adapters(pool, dependencies = {}) {
       },
     });
     const mode = opts.mode || 'planning';
+    const acquisitionControl = opts.purpose === 'acquisition_control';
     const planningCap = operating.planningDailyCapacity;
     const dispatchNow = operating.dispatchCapacityNow;
-    if (!Number.isFinite(planningCap) || planningCap <= 0) fail('emmett_capacity_exhausted');
+    if (!acquisitionControl
+      && (!Number.isFinite(planningCap) || planningCap <= 0)) fail('emmett_capacity_exhausted');
     if (mode === 'dispatch') {
       if (!Number.isFinite(dispatchNow) || dispatchNow <= 0 || dispatchNow <= snapshot.sentToday) {
         fail('dispatch_unavailable_now');
