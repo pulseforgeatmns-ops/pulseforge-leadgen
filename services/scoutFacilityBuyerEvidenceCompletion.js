@@ -1,0 +1,443 @@
+'use strict';
+
+const axios = require('axios');
+const crypto = require('crypto');
+const {
+  crawlWebsite,
+  normalizeDomain,
+  resolveEnrichmentDomain,
+  CRAWL_PURPOSE,
+} = require('../utils/websiteEnrichmentCrawl');
+const { isResearchProviderControlError } = require('../utils/anchorResearchProviderPause');
+const {
+  parseNotesPayload,
+  extractQualificationEvidenceFromNotes,
+  deferPaidVerificationBeforeBouncer,
+} = require('../utils/scoutUnenrichedQueueHygiene');
+const {
+  hasSubstantiveBuyerEvidence,
+  isSourcedBuyerEvidence,
+  evaluateFacilityBuyerCandidate,
+} = require('./acquisitionFacilityBuyerQualification');
+const {
+  MAX_AUTONOMOUS_EVIDENCE_RECONSIDERS,
+  buildOperatorReviewPackage,
+  persistOperatorReviewAction,
+} = require('./scoutCandidateEvidenceLifecycle');
+const { resolveMissionAllowedCities } = require('../utils/missionGeography');
+
+const COMPLETION_VERSION = 'scout-facility-buyer-evidence-completion-v1';
+const MARKER = 'buyer_evidence_completion';
+const PENDING_CONTACT_MARKER = 'pending_contact_resolution';
+
+const BUYER_SENTENCE_RE = /outsourc|facilit|janitorial|cleaning contract|property manag|operations director|facilities director|maintenance director|\bRFP\b|distribution operations|warehouse operations|facilities team|vendor portal|procurement|our facilities/i;
+
+const GENERIC_MARKETING_RE = /(?:^|\s)(?:welcome to|your trusted|leading provider|best in class|customer service excellence|innovative solutions)(?:\s|$)/i;
+
+function emptyTelemetry() {
+  return {
+    candidatesDeferred: 0,
+    researchAttempted: 0,
+    pagesFetched: 0,
+    evidenceStatementsFound: 0,
+    candidatesWithNewEvidence: 0,
+    qualificationReevaluated: 0,
+    qualificationPassed: 0,
+    qualificationStillDeferred: 0,
+    qualificationRejected: 0,
+    durableEvidenceProduced: 0,
+    durableEvidenceReused: 0,
+    proceededToVerification: 0,
+    reasonCounts: {},
+  };
+}
+
+function bumpReason(telemetry, reason) {
+  if (!reason) return;
+  telemetry.reasonCounts[reason] = (telemetry.reasonCounts[reason] || 0) + 1;
+}
+
+function replaceNotesMarker(notes, marker, payload) {
+  const base = String(notes || '').trim();
+  const escaped = marker.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  const without = base.replace(new RegExp(`\\|\\s*${escaped}:\\s*\\{[\\s\\S]*?\\}(?=\\s*(?:\\||$))`, 'g'), '').trim();
+  const addition = ` | ${marker}: ${JSON.stringify(payload)}`;
+  return without ? `${without}${addition}` : addition.trim();
+}
+
+function parseCompletionState(notes) {
+  const payload = parseNotesPayload(notes, MARKER) || {};
+  const attempts = Number.isInteger(payload.attempts) && payload.attempts >= 0 ? payload.attempts : 0;
+  return {
+    attempts,
+    autonomousExhausted: payload.autonomousExhausted === true,
+    lastResearchAt: payload.lastResearchAt || null,
+    crawlComplete: payload.crawlComplete === true,
+    pathsAttempted: Array.isArray(payload.pathsAttempted) ? payload.pathsAttempted : [],
+  };
+}
+
+function mergeBusinessEvidenceIntoNotes(notes, incoming = []) {
+  const evidence = extractQualificationEvidenceFromNotes(notes);
+  const seen = new Set(evidence.map((row) => `${String(row.source).toLowerCase()}|${String(row.statement).toLowerCase()}`));
+  let added = 0;
+  for (const item of incoming) {
+    if (!item?.statement || !item?.source) continue;
+    const key = `${String(item.source).toLowerCase()}|${String(item.statement).toLowerCase()}`;
+    if (seen.has(key)) continue;
+    seen.add(key);
+    evidence.push(item);
+    added += 1;
+  }
+  const payload = {
+    version: COMPLETION_VERSION,
+    evidence,
+  };
+  return { notes: replaceNotesMarker(notes, 'business_evidence', payload), added, evidence };
+}
+
+function appendPendingContactResolution(notes, enriched = {}) {
+  if (!enriched.email) return notes;
+  const payload = {
+    version: COMPLETION_VERSION,
+    email: enriched.email,
+    contact: enriched.contact || null,
+    source: enriched.source || null,
+    sourceUrl: enriched.sourceUrl || null,
+    resolved_at: new Date().toISOString(),
+  };
+  return replaceNotesMarker(notes, PENDING_CONTACT_MARKER, payload);
+}
+
+function readPendingContactResolution(notes) {
+  const payload = parseNotesPayload(notes, PENDING_CONTACT_MARKER);
+  if (!payload?.email) return null;
+  return {
+    email: payload.email,
+    contact: payload.contact || '',
+    source: Array.isArray(payload.source) ? payload.source : (payload.source ? [payload.source] : ['pending_contact_resolution']),
+    sourceUrl: payload.sourceUrl || null,
+  };
+}
+
+function inferBuyerEvidenceKind(statement) {
+  const text = String(statement || '');
+  if (/\bRFP\b|procurement|vendor|supplier|bid/i.test(text)) return 'purchasing_signal';
+  if (/outsourc|janitorial|cleaning contract/i.test(text)) return 'outsourcing_signal';
+  if (/facilities director|maintenance director|operations director|facilities team/i.test(text)) return 'verified_role';
+  if (/property manag|multi.site|several locations/i.test(text)) return 'multi_site_operations';
+  if (/contract renew/i.test(text)) return 'contract_renewal';
+  return 'facility_operator';
+}
+
+function htmlToSentences(html) {
+  const text = String(html || '')
+    .replace(/<(script|style|nav|footer)\b[^>]*>[\s\S]*?<\/\1>/gi, ' ')
+    .replace(/<[^>]+>/g, ' ')
+    .replace(/&nbsp;|&#160;/gi, ' ')
+    .replace(/&amp;/gi, '&')
+    .replace(/\s+/g, ' ')
+    .trim();
+  return text.split(/(?<=[.!?])\s+/).map((sentence) => sentence.trim()).filter((sentence) => sentence.length >= 24);
+}
+
+function extractFacilityBuyerStatements(pages, domain) {
+  const statements = [];
+  const seen = new Set();
+  for (const page of pages) {
+    if (normalizeDomain(page.url) !== domain) continue;
+    for (const sentence of htmlToSentences(page.text)) {
+      if (GENERIC_MARKETING_RE.test(sentence) && !BUYER_SENTENCE_RE.test(sentence)) continue;
+      if (!BUYER_SENTENCE_RE.test(sentence)) continue;
+      const normalized = sentence.slice(0, 400);
+      const key = normalized.toLowerCase();
+      if (seen.has(key)) continue;
+      seen.add(key);
+      statements.push({
+        statement: normalized,
+        source: 'company_website',
+        source_url: page.url,
+        kind: inferBuyerEvidenceKind(normalized),
+        observed_at: new Date().toISOString(),
+      });
+    }
+  }
+  return statements;
+}
+
+function responseFailure(response, requestedUrl, domain) {
+  if (normalizeDomain(response?.url || requestedUrl) !== domain) return { reason: 'offsite_redirect', retryable: false };
+  const status = response?.status;
+  if ([408, 425, 429].includes(status) || (Number.isInteger(status) && status >= 500 && status <= 599)) {
+    return { reason: 'transient_http_failure', retryable: true };
+  }
+  if ([401, 403].includes(status)) return { reason: 'http_access_denied', retryable: false };
+  if ([404, 410].includes(status)) return { reason: 'http_not_found', retryable: false };
+  if (response?.ok === false || (status != null && status >= 400)) return { reason: 'http_failure', retryable: false };
+  if (!/html|text/i.test(String(response?.text ?? '').slice(0, 300))) return { reason: 'invalid_page_content', retryable: false };
+  return null;
+}
+
+function exceptionFailure(error) {
+  if (error?.name === 'AbortError' || ['ETIMEDOUT', 'ECONNABORTED'].includes(error?.code)) {
+    return { reason: 'fetch_timeout', retryable: true };
+  }
+  if (['ECONNRESET', 'ECONNREFUSED', 'EAI_AGAIN', 'ENETUNREACH', 'EHOSTUNREACH'].includes(error?.code)) {
+    return { reason: 'transient_network_failure', retryable: true };
+  }
+  return { reason: 'unknown_fetch_failure', retryable: false };
+}
+
+async function acquireFacilityBuyerEvidence(candidate, context, { fetchPage, reportOutcome = false } = {}) {
+  let crawl = { attempts: 0, successfulPages: 0, failedPages: 0, partial: false };
+  const finish = (outcome, result = null, reason = 'no_buyer_evidence_found', extra = {}) =>
+    (reportOutcome === true ? { outcome, result, reason, crawl, ...extra } : result);
+
+  const domain = resolveEnrichmentDomain({ domain: candidate.domain, website: candidate.website_url || candidate.website });
+  if (!domain) return finish('ineligible', null, 'no_official_domain');
+
+  const fetcher = fetchPage || (async (url) => {
+    const response = await axios.get(url, {
+      timeout: 5000,
+      maxContentLength: 1500000,
+      maxRedirects: 3,
+      headers: { 'User-Agent': 'Mozilla/5.0' },
+      validateStatus: () => true,
+    });
+    return {
+      ok: response.status === 200,
+      status: response.status,
+      text: response.data,
+      url: response.request?.res?.responseURL || url,
+    };
+  });
+
+  const failures = [];
+  const observedFetcher = async (url) => {
+    try {
+      const response = await fetcher(url);
+      const failure = responseFailure(response, url, domain);
+      if (failure) failures.push(failure);
+      return response;
+    } catch (error) {
+      failures.push(exceptionFailure(error));
+      throw error;
+    }
+  };
+
+  const { pages, errors, fetchCounts } = await crawlWebsite(domain, observedFetcher, {
+    maxSuccessfulPages: 4,
+    maxRequests: 8,
+    purpose: CRAWL_PURPOSE.FACILITY_BUYER_EVIDENCE,
+  });
+  crawl = {
+    attempts: fetchCounts.size,
+    successfulPages: pages.length,
+    failedPages: errors.length,
+    partial: pages.length > 0 && errors.length > 0,
+    ...(failures.length ? { failedReasons: [...new Set(failures.map((item) => item.reason))] } : {}),
+  };
+
+  if (pages.length === 0) {
+    const failure = failures.find((item) => !item.retryable) || failures[0]
+      || { reason: 'unknown_fetch_failure', retryable: false };
+    return finish('fetch_failed', null, failure.reason, { retryable: failure.retryable });
+  }
+
+  const statements = extractFacilityBuyerStatements(pages, domain);
+  if (!statements.length) return finish('no_evidence', null, 'no_buyer_evidence_found');
+
+  return finish('evidence', { statements, crawl }, 'buyer_evidence_acquired');
+}
+
+function domainCandidateKey(domain) {
+  return crypto.createHash('sha256').update(`10:${String(domain || '').toLowerCase()}`).digest('hex');
+}
+
+function shouldAttemptResearch(state) {
+  if (state.autonomousExhausted) return false;
+  return state.attempts < MAX_AUTONOMOUS_EVIDENCE_RECONSIDERS;
+}
+
+function evaluateRecordQualification(record) {
+  return deferPaidVerificationBeforeBouncer(record);
+}
+
+/**
+ * Bounded facility-buyer evidence research before paid Bouncer verification.
+ */
+async function attemptBuyerEvidenceCompletionBeforeBouncer(db, record, {
+  admissionContext = {},
+  clientId = 10,
+  fetchPage = null,
+} = {}) {
+  const telemetry = emptyTelemetry();
+  if (Number(record?.client_id ?? clientId) !== 10) {
+    return { record, notes: record?.notes, deferral: null, telemetry };
+  }
+
+  const initialDeferral = evaluateRecordQualification(record);
+  if (!initialDeferral || initialDeferral.reason !== 'qualification_evidence_deferred') {
+    return { record, notes: record?.notes, deferral: initialDeferral, telemetry };
+  }
+
+  telemetry.candidatesDeferred += 1;
+  let notes = String(record.notes || '');
+  const completionState = parseCompletionState(notes);
+
+  if (hasSubstantiveBuyerEvidence(extractQualificationEvidenceFromNotes(notes))) {
+    telemetry.durableEvidenceReused += 1;
+    bumpReason(telemetry, 'durable_evidence_reused');
+    const deferral = evaluateRecordQualification({ ...record, notes });
+    telemetry.qualificationReevaluated += 1;
+    if (!deferral) telemetry.qualificationPassed += 1;
+    return { record: { ...record, notes }, notes, deferral, telemetry };
+  }
+
+  if (completionState.crawlComplete && !shouldAttemptResearch(completionState)) {
+    telemetry.durableEvidenceReused += 1;
+    bumpReason(telemetry, 'research_paths_exhausted');
+  }
+
+  let researchOutcome = null;
+  if (shouldAttemptResearch(completionState)) {
+    telemetry.researchAttempted += 1;
+    try {
+      researchOutcome = await acquireFacilityBuyerEvidence({
+        domain: record.domain,
+        website_url: record.website_url,
+        company: record.company,
+        location: record.location,
+      }, admissionContext, { reportOutcome: true, ...(fetchPage ? { fetchPage } : {}) });
+      telemetry.pagesFetched += Number(researchOutcome?.crawl?.attempts || 0);
+    } catch (error) {
+      if (isResearchProviderControlError(error)) {
+        bumpReason(telemetry, 'research_provider_blocked');
+        return {
+          record: { ...record, notes },
+          notes,
+          deferral: initialDeferral,
+          telemetry,
+          blocked: true,
+        };
+      }
+      bumpReason(telemetry, 'research_fetch_error');
+      researchOutcome = { outcome: 'fetch_failed', reason: 'unknown_fetch_failure', retryable: true, crawl: {} };
+    }
+  } else {
+    bumpReason(telemetry, 'autonomous_research_exhausted');
+  }
+
+  let addedEvidence = 0;
+  if (researchOutcome?.outcome === 'evidence' && Array.isArray(researchOutcome.result?.statements)) {
+    telemetry.evidenceStatementsFound += researchOutcome.result.statements.length;
+    const merged = mergeBusinessEvidenceIntoNotes(notes, researchOutcome.result.statements);
+    notes = merged.notes;
+    addedEvidence = merged.added;
+    if (addedEvidence > 0) {
+      telemetry.candidatesWithNewEvidence += 1;
+      telemetry.durableEvidenceProduced += addedEvidence;
+    }
+  }
+
+  const nextAttempts = completionState.attempts + (telemetry.researchAttempted > 0 ? 1 : 0);
+  const completionPayload = {
+    version: COMPLETION_VERSION,
+    attempts: nextAttempts,
+    lastResearchAt: new Date().toISOString(),
+    crawlComplete: researchOutcome?.outcome === 'evidence'
+      || researchOutcome?.outcome === 'no_evidence'
+      || (researchOutcome?.outcome === 'fetch_failed' && researchOutcome.retryable === false)
+      || completionState.crawlComplete,
+    autonomousExhausted: nextAttempts >= MAX_AUTONOMOUS_EVIDENCE_RECONSIDERS,
+    lastOutcome: researchOutcome?.outcome || null,
+    lastReason: researchOutcome?.reason || null,
+    pathsAttempted: [
+      ...completionState.pathsAttempted,
+      ...(telemetry.researchAttempted > 0 ? [researchOutcome?.outcome || 'skipped'] : []),
+    ].filter(Boolean).slice(-8),
+  };
+  notes = replaceNotesMarker(notes, MARKER, completionPayload);
+
+  const workingRecord = { ...record, notes };
+  telemetry.qualificationReevaluated += 1;
+  const facilityDecision = parseNotesPayload(notes, 'facility_decision');
+  const evidence = extractQualificationEvidenceFromNotes(notes);
+  const evaluation = evaluateFacilityBuyerCandidate({
+    vertical: record.vertical,
+    name: record.company,
+    evidence,
+    facilityBuyer: facilityDecision?.recognition?.vertical != null,
+    targetingAlignment: { facilityBuyer: facilityDecision?.admission?.downstreamAuthorized === true },
+    acquisition_metadata: { evidence },
+  });
+
+  let deferral = evaluateRecordQualification(workingRecord);
+  if (evaluation.disposition === 'reject') {
+    deferral = { reason: 'qualification_rejected', terminalize: true };
+    telemetry.qualificationRejected += 1;
+    bumpReason(telemetry, 'qualification_rejected');
+  } else if (!deferral) {
+    telemetry.qualificationPassed += 1;
+    telemetry.proceededToVerification += 1;
+    bumpReason(telemetry, 'qualification_passed');
+  } else {
+    telemetry.qualificationStillDeferred += 1;
+    bumpReason(telemetry, deferral.reason || 'qualification_evidence_deferred');
+    if (completionPayload.autonomousExhausted && deferral.reason === 'qualification_evidence_deferred') {
+      const operatorPackage = buildOperatorReviewPackage({
+        company: {
+          name: record.company,
+          domain: record.domain,
+          location: record.location,
+          vertical: record.vertical,
+          _operatorReviewCandidateKey: domainCandidateKey(record.domain),
+        },
+        admissionContext: {
+          ...admissionContext,
+          tenantId: '10',
+          cities: admissionContext.cities || resolveMissionAllowedCities(admissionContext),
+        },
+        admission: { admitted: true, reason: null },
+        evidenceOutcome: researchOutcome,
+        priorEvidence: {
+          autonomousReconsiderCount: nextAttempts,
+          autonomousPathsAttempted: completionPayload.pathsAttempted,
+          durableCrawl: researchOutcome?.result?.statements?.[0]
+            ? {
+              source: researchOutcome.result.statements[0].source,
+              source_url: researchOutcome.result.statements[0].source_url,
+              observed_at: researchOutcome.result.statements[0].observed_at,
+              quote: researchOutcome.result.statements[0].statement,
+            }
+            : null,
+        },
+      });
+      if (db?.query) {
+        await persistOperatorReviewAction(db, 10, operatorPackage);
+      }
+      bumpReason(telemetry, 'operator_review_required');
+      deferral = { reason: 'operator_review_required', terminalize: false };
+    }
+  }
+
+  return { record: workingRecord, notes, deferral, telemetry };
+}
+
+module.exports = {
+  COMPLETION_VERSION,
+  MARKER,
+  PENDING_CONTACT_MARKER,
+  emptyTelemetry,
+  parseCompletionState,
+  mergeBusinessEvidenceIntoNotes,
+  appendPendingContactResolution,
+  readPendingContactResolution,
+  extractFacilityBuyerStatements,
+  acquireFacilityBuyerEvidence,
+  attemptBuyerEvidenceCompletionBeforeBouncer,
+  inferBuyerEvidenceKind,
+  shouldAttemptResearch,
+  isUsefulBuyerStatement: (statement) => BUYER_SENTENCE_RE.test(statement) && !GENERIC_MARKETING_RE.test(statement),
+  isSourcedBuyerEvidence,
+};
