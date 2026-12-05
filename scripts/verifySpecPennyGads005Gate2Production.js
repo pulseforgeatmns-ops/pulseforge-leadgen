@@ -13,8 +13,8 @@
 
 require('dotenv').config({ quiet: true });
 
-const { execFileSync } = require('node:child_process');
 const pool = require('../db');
+const { assertGate2SourcesExcludeMutateEndpoints } = require('../packages/penny-paid-acquisition/gate2SourceSafety');
 const {
   runGoogleAdsGate2Audit,
   ANCHOR_CLIENT_ID,
@@ -53,19 +53,7 @@ Safety:
 }
 
 function assertNoMutateInGate2Code() {
-  const targets = [
-    'packages/penny-paid-acquisition/adapters/googleAdsGate2Evidence.js',
-    'packages/penny-paid-acquisition/googleAdsGate2Audit.js',
-    'scripts/verifySpecPennyGads005Gate2Production.js',
-  ];
-  const mutatePattern = ['googleAds', ':mutate'].join('');
-  const out = execFileSync('rg', ['-n', `${mutatePattern}|mutateGoogleAds`, ...targets], {
-    encoding: 'utf8',
-    stdio: ['pipe', 'pipe', 'ignore'],
-  });
-  if (out.trim()) {
-    throw new Error('Gate 2 sources must not reference googleAds:mutate');
-  }
+  return assertGate2SourcesExcludeMutateEndpoints();
 }
 
 async function run(options = {}) {
@@ -135,6 +123,7 @@ module.exports = {
   ANCHOR_CLIENT_ID,
   EXPECTED_CUSTOMER_ID,
   parseArgs,
+  assertNoMutateInGate2Code,
   run,
 };
 
