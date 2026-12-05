@@ -92,6 +92,10 @@ const toolApi = () => ({
   businessSection: () => workspace.getState().businessSection,
   setBusinessSection: section => send('set_business_section', { section }),
   openScoreDetails,
+  workingCellFor: (type, recordId) => workspace.getState().workingCells[`${type}:${recordId}`],
+  editEmail: (cellId, field, value) => send('edit_email_draft', { cellId, field, value }),
+  undoEmail: cellId => send('undo_email_revision', { cellId }),
+  openWorkingCell: (toolId, record) => batch([{ type: 'set_workspace_view', mode: 'explore' }, ...panelSteps(workspace.getState(), toolId, record.id, 'right')]),
   decideObjective(record, proposal, decision) {
     return send('decide_objective_proposal', { recordId: record.id, objectiveId: record.id, proposalId: proposal.id, proposalRevision: proposal.revision, decision });
   },
@@ -208,7 +212,8 @@ function panelContentSignature(panel, state) {
   const record = recordFor(panel.recordId);
   const relatedWorkflow = record?.kind === 'objective' ? state.objectiveWorkflows[panel.recordId]
     : record?.businessProfile?.relatedObjectives?.map(id => state.objectiveWorkflows[id]).filter(Boolean);
-  return `${panel.recordId}|${relatedWorkflow ? JSON.stringify(relatedWorkflow) : ''}`;
+  const working = panel.toolId === 'email' ? state.workingCells[`email:${panel.recordId}`] : null;
+  return `${panel.recordId}|${relatedWorkflow ? JSON.stringify(relatedWorkflow) : ''}|${working ? JSON.stringify(working) : ''}`;
 }
 function refreshPanelContent(node, panel) {
   const body = node.querySelector('.panel-body');
@@ -729,8 +734,9 @@ function setFieldRatio(ratio, scope = workspace.scope()) {
 function openDemonstration() {
   const state = workspace.getState(), restored = recordFor(state.selected);
   const record = restored?.kind === 'object' && restored.businessProfile ? restored : domainRecord('acquisition');
+  const activeEmail = state.workingCells[`email:${record.id}`]?.lifecycle !== 'closed' && state.workingCells[`email:${record.id}`];
   const commands = [{ type: 'select_entity', recordId: record.id }, ...(restored ? [{ type: 'set_workspace_view', mode: state.workspaceView }] : []), ...panelSteps(state, 'domain', record.id, 'left'),
-    ...panelSteps(state, 'investigation', record.id, 'right'), { type: 'set_field_mode', mode: 'docked' }];
+    ...panelSteps(state, 'investigation', record.id, 'right'), ...(activeEmail ? panelSteps(state, 'email', record.id, 'right') : []), { type: 'set_field_mode', mode: 'docked' }];
   // First composition of a fresh session is a system step (no undo entry); later requests are operator actions.
   if (!workspace.getState().panels.length && !workspace.getState().history.length) workspace.initialize(commands); else batch(commands);
 }

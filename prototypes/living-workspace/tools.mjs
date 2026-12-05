@@ -20,6 +20,18 @@ export function renderTool(id, body, record, api) {
 
 const objectsOf = (api, domain) => api.fixture.records.filter(r => r.kind === 'object' && r.domain === domain);
 const label = (api, domain) => api.fixture.overview.domains.find(d => d.id === domain).label;
+function workingCellTabs(sections) {
+  const root = ui.el('div', '', 'working-cell');
+  const tabs = ui.el('div', '', 'working-cell-tabs'); tabs.setAttribute('role', 'tablist');
+  const panes = ui.el('div', '', 'working-cell-panes');
+  sections.forEach(([name, content], index) => {
+    const id = name.toLowerCase(), tab = ui.action(name, `${name} section`, () => activate(id), 'quiet'); tab.dataset.cellSection = id; tab.setAttribute('role', 'tab');
+    const pane = ui.el('section', '', 'working-cell-pane'); pane.dataset.cellPane = id; pane.setAttribute('role', 'tabpanel'); pane.append(...(Array.isArray(content) ? content : [content]));
+    tabs.append(tab); panes.append(pane); if (index) pane.hidden = true;
+  });
+  const activate = id => { tabs.querySelectorAll('[data-cell-section]').forEach(tab => { const on = tab.dataset.cellSection === id; tab.setAttribute('aria-selected', String(on)); tab.tabIndex = on ? 0 : -1; }); panes.querySelectorAll('[data-cell-pane]').forEach(pane => { pane.hidden = pane.dataset.cellPane !== id; }); };
+  root.append(tabs, panes); activate(sections[0][0].toLowerCase()); return root;
+}
 
 registerTool('domain', (body, record, api) => {
   const investigate = ui.action('Investigate →', `Investigate ${record.name}`, () => api.investigate(record), 'primary');
@@ -56,8 +68,10 @@ registerTool('domain', (body, record, api) => {
       body.append(ui.focusBriefing({ record, profile, decision, onAction: () => api.runBusinessAction(record, objective) }));
       body.append(ui.compactBusinessHeader({ record, profile, decision, onScore: () => api.openScoreDetails(record) }));
       body.append(ui.dossierTabs(api.businessSection(), section => api.setBusinessSection(section)));
+      const email = api.workingCellFor('email', record.id);
       const overview = [ui.el('p', record.summary, 'checkpoint'), ui.section('Max’s assessment', [ui.el('p', decision.recommendation, 'next-objective-action'), ui.el('p', decision.potential.conclusion, 'provenance-note')]),
         ui.section('Confirmed', ui.noteList(decision.completed), { count: decision.completed.length }), ui.section('Current blockers', ui.questionList(decision.blockers.slice(0, 4)), { count: decision.blockers.length }),
+        ui.section('Active work', [ui.action('Open research', 'Open Investigation working cell', () => api.openWorkingCell('investigation', record), 'quiet'), ...(email ? [ui.action('Open email draft', 'Open Email working cell', () => api.openWorkingCell('email', record), 'quiet')] : [])], { count: email ? 2 : 1 }),
         ui.primaryBusinessAction(decision.action.label, decision.action.effect, () => api.runBusinessAction(record, objective))];
       const contactPane = [ui.section('People and contact information', ui.contactList(contacts), { count: contacts.length }), ui.section('Relationship context', [ui.factGrid([['Relationship', profile.relationship.status], ['Owner', profile.relationship.owner], ['Last interaction', profile.relationship.lastTouch || 'No interaction recorded']]), ui.el('p', 'Missing values remain missing; inferred roles are labelled separately.', 'provenance-note')])];
       const workflowActivity = workflow ? [...workflow.activity].reverse() : [];
@@ -114,6 +128,18 @@ registerTool('investigation', (body, record, api) => {
     if (record.businessProfile) {
       const profile = record.businessProfile, objective = profile.relatedObjectives.map(api.recordFor).find(Boolean), workflow = objective ? api.workflowFor(objective.id) : null;
       const score = calculateScorecard(record, workflow), resultEvidence = workflow?.proposal?.execution.result?.evidence || [];
+      const result = workflow?.proposal?.execution.result, verification = workflow?.proposal?.verification;
+      const conclusion = result?.summary || record.findings[0]?.text || 'Max has reviewed the available fictional business evidence.';
+      body.append(ui.header({ eyebrow: 'Investigation working cell', title: record.name, chips: [ui.chip(record.stage, 'stage'), ui.statusChip(record.status)], lede: 'Research for the current business decision.' }));
+      body.append(workingCellTabs([
+        ['Findings', [ui.section('Conclusion', ui.el('p', conclusion, 'checkpoint')), ui.section('What changed', ui.el('p', verification?.summary || 'No evaluated research change is recorded yet.', 'business-note')), ui.section('Confirmed findings', ui.findingList(record.findings), { count: record.findings.length }), ui.section('Remaining uncertainty', ui.questionList(result?.gaps || record.questions), { count: (result?.gaps || record.questions).length }), ui.section('Next decision', ui.el('p', workflow ? businessWorkflowNarrative(workflow).next : 'Decide whether another bounded investigation is worthwhile.', 'next-objective-action'))]],
+        ['Evidence', [ui.section('Evidence records', ui.evidenceList([...profile.scoreEvidence, ...resultEvidence]), { count: profile.scoreEvidence.length + resultEvidence.length }), ui.el('p', 'Each item identifies its fictional source, date, confidence, and supported claim.', 'provenance-note')]],
+        ['Gaps', [ui.section('Missing information', ui.questionList([...record.questions, ...profile.contacts.filter(contact => !contact.email || !contact.phone).map(contact => `${contact.role}: direct contact information is incomplete.`)])), ui.section('Can another investigation help?', ui.el('p', 'A new bounded investigation may address a named gap, but it requires a separate proposal and approval. Nothing starts automatically.', 'business-note'))]],
+        ['History', [ui.section('Research and decision history', ui.timeline([...(workflow?.activity || []), ...record.activity].reverse()), { count: (workflow?.activity.length || 0) + record.activity.length }), ui.el('p', `Working revision · ${workflow?.revision || 0}`, 'provenance-note')]],
+      ]));
+      body.append(ui.action('Score details', `Open score details for ${record.name}`, () => api.openScoreDetails(record), 'quiet'));
+      body.append(ui.el('p', 'Fictional fixture data. Investigation never contacts the business or starts additional research.', 'provenance-note'));
+      return;
       body.append(ui.header({ eyebrow: 'Business investigation', title: record.name, chips: [ui.chip(record.stage, 'stage'), ui.statusChip(record.status)], lede: 'Evidence, uncertainties, notes and score support for the same selected business.' }));
       body.append(ui.section('Explainable scorecard', ui.opportunityScorecard(score)));
       if (workflow?.proposal?.execution.result) {
@@ -149,4 +175,21 @@ registerTool('investigation', (body, record, api) => {
   }
   if (record.kind !== 'objective') body.append(ui.el('p', 'Fictional fixture data. Nothing here contacts anyone or runs anything.', 'provenance-note'));
   body.append(ui.action('Select this record', `Select ${record.name}`, () => api.select(record), 'quiet'));
+});
+
+registerTool('email', (body, record, api) => {
+  const cell = api.workingCellFor('email', record.id);
+  if (!cell) { body.append(ui.header({ eyebrow: 'Email working cell', title: record.name, lede: 'No draft exists for this business.' })); return; }
+  body.append(ui.header({ eyebrow: 'Email working cell · fictional draft', title: record.name, chips: [ui.chip(cell.status, 'stage'), ui.chip(`revision ${cell.revision}`, 'muted')], lede: 'Operator and Max edit the same current artifact.' }));
+  const form = ui.el('div', '', 'email-editor');
+  const field = (label, key, control) => { const wrap = ui.el('label', '', 'email-field'); wrap.append(ui.el('span', label), control); control.value = cell[key]; control.addEventListener('change', () => api.editEmail(cell.id, key, control.value)); return wrap; };
+  const recipient = ui.el('input'); recipient.type = 'email'; recipient.placeholder = 'No verified direct email';
+  const subject = ui.el('input'); const message = ui.el('textarea'); message.rows = 12;
+  form.append(field('Recipient', 'recipient', recipient), ui.el('p', cell.recipientStatus === 'missing' ? 'No verified direct email is available. Recipient remains missing.' : 'Operator-entered recipient · not verified by fixture evidence.', 'provenance-note'), field('Subject', 'subject', subject), field('Message', 'body', message));
+  body.append(form);
+  const last = cell.revisions.at(-1);
+  body.append(ui.section('Draft state', ui.factGrid([['Status', 'Draft only · not sent'], ['Revision', cell.revision], ['Saved state', cell.dirty ? 'Saved locally · edited' : 'Saved locally'], ['Context', record.name], ['Updated', cell.updatedAt]])));
+  body.append(ui.action('Undo Max revision', 'Undo the last Max email revision', () => api.undoEmail(cell.id), last?.actor === 'max' ? 'quiet' : 'quiet'));
+  body.append(ui.el('p', last?.actor === 'max' ? 'Undo restores the operator-edited version before Max’s latest change.' : 'No Max revision is available to undo.', 'provenance-note'));
+  body.append(ui.el('p', 'Sending is not available in this prototype. This cell creates and edits a fictional draft only.', 'cell-governance'));
 });

@@ -9,6 +9,7 @@
 export const tools = Object.freeze({
   domain: Object.freeze({ title: 'Details' }),
   investigation: Object.freeze({ title: 'Investigation' }),
+  email: Object.freeze({ title: 'Email draft' }),
 });
 const clone = value => structuredClone(value);
 const clamp = (n, min, max) => Math.max(min, Math.min(max, n));
@@ -26,6 +27,17 @@ export function createWorkspace(fixtures, initialTenant = Object.keys(fixtures)[
   const preferenceKey = id => `pulseforge.fixture.workspace.v1.${id}`;
   const workflowKey = id => `pulseforge.fixture.objectives.v1.${id}`;
   const contextKey = id => `pulseforge.fixture.context.v1.${id}`;
+  const workingKey = id => `pulseforge.fixture.working-cells.v1.${id}`;
+  const readWorkingCells = id => {
+    try {
+      const saved = JSON.parse(storage?.getItem(workingKey(id)) || '{}');
+      return Object.fromEntries(Object.entries(saved).filter(([key, cell]) => key === cell?.id && cell.tenantId === id && cell.type === 'email' && typeof cell.subject === 'string' && typeof cell.body === 'string'));
+    } catch { return {}; }
+  };
+  const persistWorkingCells = s => {
+    try { if (!storage) { s.storageWarning = true; return true; } storage.setItem(workingKey(s.tenantId), JSON.stringify(s.workingCells)); return true; }
+    catch { s.storageWarning = true; return false; }
+  };
   const defaultWorkflows = id => Object.fromEntries(fixtures[id].objectives.map(objective => [objective.id, {
     revision: 0, proposal: null, decisions: [], checkpoint: objective.checkpoint, activity: [], lastChangedAt: null,
   }]));
@@ -146,7 +158,7 @@ export function createWorkspace(fixtures, initialTenant = Object.keys(fixtures)[
       // Lens/context are navigation, never composition. Lock therefore never blocks them.
       lens: context?.lens || 'operations', entityQuery: '', entityDomain: 'all', nodeBudget: 18, workspaceView: context?.workspaceView || 'explore', businessSection: context?.businessSection || 'overview',
       layoutLocked: !!preference?.locked, compositionRevision: preference?.revision || 0,
-      objectiveWorkflows: workflow.objectives, lastObjectiveId: workflow.lastObjectiveId };
+      objectiveWorkflows: workflow.objectives, lastObjectiveId: workflow.lastObjectiveId, workingCells: readWorkingCells(tenantId) };
     // Switching tenants restores protected logical field geometry immediately;
     // panels are re-associated only when the normal startup/opening flow runs.
     if (preference?.template) {
@@ -215,7 +227,7 @@ export function createWorkspace(fixtures, initialTenant = Object.keys(fixtures)[
     }
     const before = capture();
     const next = clone(state);
-    let changedLayout = false, touchedSaved = false, changedWorkflow = false;
+    let changedLayout = false, touchedSaved = false, changedWorkflow = false, changedWorking = false;
     // A batch applies registered commands in order to one draft: all or nothing,
     // one undo step. Max plans run this way so the operator never sees half a plan.
     const list = command.type === 'batch' ? command.commands : [command];
@@ -243,6 +255,7 @@ export function createWorkspace(fixtures, initialTenant = Object.keys(fixtures)[
       if (['save_layout', 'delete_layout'].includes(step.type)) touchedSaved = true;
       if (['prepare_objective_action', 'configure_objective_diagnostic', 'decide_objective_proposal', 'queue_objective_action', 'start_objective_action', 'complete_objective_action', 'evaluate_objective_result'].includes(step.type)
         || (step.type === 'select_entity' && fixtures[next.tenantId].records.find(r => r.id === step.recordId)?.kind === 'objective')) changedWorkflow = true;
+      if (['create_email_cell', 'edit_email_draft', 'revise_email_draft', 'undo_email_revision', 'set_working_cell_lifecycle'].includes(step.type)) changedWorking = true;
     }
     next.history = next.history.slice(-60);
     reconcile(next);
@@ -256,6 +269,7 @@ export function createWorkspace(fixtures, initialTenant = Object.keys(fixtures)[
     next.canUndo = past.length > 0; next.canRedo = future.length > 0;
     const prefChanged = prefSignature(next) !== prefSignature(state);
     if (changedWorkflow && !persistWorkflow(next)) return reject('persistence_failed');
+    if (changedWorking && !persistWorkingCells(next)) return reject('persistence_failed');
     state = next;
     if (changedLayout) state.compositionRevision++;
     if (touchedSaved && !persist()) return reject('persistence_failed');
@@ -363,6 +377,44 @@ export function createWorkspace(fixtures, initialTenant = Object.keys(fixtures)[
       case 'set_business_section':
         if (!['overview', 'contacts', 'activity', 'research'].includes(command.section)) return false;
         next.businessSection = command.section; break;
+      case 'create_email_cell': {
+        if (!record?.businessProfile || record.type !== 'Prospect') return false;
+        const id = `email:${record.id}`;
+        if (!next.workingCells[id]) next.workingCells[id] = { id, type: 'email', tenantId: next.tenantId, context: { recordId: record.id, objectiveId: record.businessProfile.relatedObjectives[0] || null },
+          status: 'draft', lifecycle: 'active', recipient: '', recipientStatus: 'missing', subject: `A quick idea for ${record.name}`,
+          body: `Hello Northgate Bakery team,\n\nI noticed the fictional signs of growth around your second storefront and online ordering experience. I would welcome a conversation about whether focused support could help.\n\nBest,\nHarbor Works`,
+          revision: 1, dirty: false, createdAt: '2026-12-05T12:00:00Z', updatedAt: '2026-12-05T12:00:00Z', revisions: [] };
+        next.workingCells[id].lifecycle = 'active'; break;
+      }
+      case 'edit_email_draft': {
+        const cell = next.workingCells[command.cellId];
+        if (command.source !== 'human' || !cell || cell.type !== 'email') return false;
+        if (!['recipient', 'subject', 'body'].includes(command.field) || typeof command.value !== 'string' || command.value.length > 5000) return false;
+        if (cell[command.field] === command.value) break;
+        cell.revisions.push({ revision: cell.revision, actor: 'operator', recipient: cell.recipient, subject: cell.subject, body: cell.body, at: cell.updatedAt });
+        cell.revisions = cell.revisions.slice(-20); cell[command.field] = command.value; cell.revision++; cell.dirty = true; cell.updatedAt = '2026-12-05T12:01:00Z';
+        if (command.field === 'recipient') cell.recipientStatus = command.value.trim() ? 'operator entered · unverified' : 'missing';
+        break;
+      }
+      case 'revise_email_draft': {
+        const cell = next.workingCells[command.cellId];
+        if (command.source !== 'max' || !cell || cell.type !== 'email' || !['shorter', 'direct', 'warmer', 'subject'].includes(command.transformation)) return false;
+        cell.revisions.push({ revision: cell.revision, actor: 'max', recipient: cell.recipient, subject: cell.subject, body: cell.body, at: cell.updatedAt });
+        if (command.transformation === 'shorter') cell.body = cell.body.split(/\n\s*\n/).filter(Boolean).slice(0, 2).join('\n\n').slice(0, 420);
+        if (command.transformation === 'direct') cell.body = `Hello Northgate Bakery team,\n\n${cell.body.split(/\n\s*\n/).filter(Boolean).at(-2) || cell.body}\n\nWould a short conversation be useful?`;
+        if (command.transformation === 'warmer') cell.body = cell.body.replace(/^Hello[^,]*,/i, 'Hello Northgate Bakery team,').replace(/I would welcome/i, 'I’d be glad to have');
+        if (command.transformation === 'subject') cell.subject = `Northgate Bakery — a practical growth idea`;
+        cell.revisions = cell.revisions.slice(-20); cell.revision++; cell.dirty = true; cell.updatedAt = '2026-12-05T12:02:00Z'; break;
+      }
+      case 'undo_email_revision': {
+        const cell = next.workingCells[command.cellId], prior = cell?.revisions.at(-1);
+        if (!cell || prior?.actor !== 'max') return false;
+        cell.revisions.pop(); Object.assign(cell, { recipient: prior.recipient, subject: prior.subject, body: prior.body, revision: cell.revision + 1, dirty: true, updatedAt: '2026-12-05T12:03:00Z' }); break;
+      }
+      case 'set_working_cell_lifecycle': {
+        const cell = next.workingCells[command.cellId]; if (!cell || !['active', 'minimized', 'closed', 'needs_attention'].includes(command.lifecycle)) return false;
+        cell.lifecycle = command.lifecycle; cell.updatedAt = '2026-12-05T12:04:00Z'; break;
+      }
       case 'set_entity_filter':
         if (typeof command.query !== 'string' || command.query.length > 80 || !['all', ...fixtures[next.tenantId].overview.domains.map(d => d.id)].includes(command.domain)) return false;
         next.entityQuery = command.query; next.entityDomain = command.domain; break;
@@ -488,7 +540,7 @@ export function createWorkspace(fixtures, initialTenant = Object.keys(fixtures)[
         if (!Object.hasOwn(tools, command.toolId) || !record) return false;
         const id = `${command.toolId}:${record.id}`;
         if (!next.panels.some(p => p.id === id)) {
-          next.panels.push({ id, toolId: command.toolId, recordId: record.id, follow: record.id === next.selected, dock: 'floating',
+          next.panels.push({ id, toolId: command.toolId, recordId: record.id, follow: command.toolId === 'email' ? false : record.id === next.selected, dock: 'floating',
             x: 30 + next.panels.length * 24, y: 40 + next.panels.length * 24, width: 360, height: 420, maximized: false, minimized: false });
         }
         next.panels.find(p => p.id === id).minimized = false;

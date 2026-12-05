@@ -80,7 +80,7 @@ async function scenario(t, { name, viewport, touch }) {
   for (const part of ['Northgate Bakery', 'Max’s assessment', 'Current blockers', 'Autumn reactivation', 'Next action']) assert.ok(details.includes(part), part);
   assert.match(details, /Research needed|Research/);
   const inv = await page.$eval('.panel[data-panel-id="investigation:harbor-acquisition-1"]', n => n.textContent);
-  for (const part of ['Evidence', 'Website (fixture)', 'Research findings', 'Outstanding questions', 'Is the second storefront open yet?', 'Activity']) assert.ok(inv.includes(part), part);
+  for (const part of ['Evidence', 'Website (fixture)', 'Confirmed findings', 'Remaining uncertainty', 'Is the second storefront open yet?', 'History']) assert.ok(inv.includes(part), part);
   assert.equal(await page.$$eval('.relation-link', n => n.length), 2, 'selection relationships are drawn');
   assert.equal(await page.$eval('.domain-node[data-domain-id="campaigns"]', n => n.dataset.related), 'true');
   assert.equal(await page.$eval('#max-orb', n => n.dataset.attention), 'true', 'Max signals open questions without opening');

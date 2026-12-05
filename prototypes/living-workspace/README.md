@@ -163,6 +163,12 @@ V1.0.4 tablet acceptance (run at 1180×820, 1024×768, and 900×700 landscape):
 7. Ask Max **Show me the contacts**, **What happened with this business?**, **Show me the evidence**, and **Show me what matters**. Confirm each reveals the matching section/view without changing the business or granting layout authority.
 8. Reload in each standard view and confirm the tenant-scoped business context and chosen view recover without leaking to Cedar Studio.
 
+## V1.1 — Working Cell foundation
+
+A **Working Cell** is a stable tenant-owned work surface carried by the existing panel and composition engine. Investigation is now a compact cell with Findings, Evidence, Gaps, and History tabs; the complete assessment remains in canonical **Score details**. The Email Working Cell is the first editable artifact: recipient, subject, and body are edited directly, revisioned, persisted locally per tenant, and shared with deterministic Max transformations. Max can create/reveal one draft, make it shorter/direct/warmer, rewrite its subject, and undo his latest revision using the operator-edited current draft. No email sending exists.
+
+Tablet acceptance at 1180×820, 1024×768, and 900×700: select Northgate; open Investigation and switch its four tabs; ask Max **Write an email to Northgate Bakery**; confirm the missing verified recipient; edit subject/body and blur to save; ask **Make this email shorter**, then **Undo that change**; move/resize the cell, switch Explore → Focus → Spatial → Explore, and reload; confirm draft and geometry continuity; switch to Cedar and confirm isolation, then return to Harbor. Keep Investigation and Email open together and verify neither action sends or contacts anyone.
+
 V1.0 tablet acceptance (900×700 or 1024×768 landscape):
 
 1. Choose **Entities**, type **bakery**, and tap **Northgate Bakery** in autocomplete.

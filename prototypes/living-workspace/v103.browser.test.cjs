@@ -53,6 +53,6 @@ test('verified research raises contact intelligence without changing outreach el
   if (await page.evaluate(() => window.livingWorkspace.getState().maxOpen)) await page.tap('#close-max');
   await page.tap('.focus-briefing .primary-business-action button'); await page.waitForFunction(() => window.livingWorkspace.getState().workspaceView === 'explore');
   assert.equal(await page.evaluate(() => window.livingWorkspace.getState().selected), 'harbor-acquisition-1');
-  assert.match(await page.$eval('.panel[data-tool-id="investigation"]', node => node.textContent), /What Max found.*Still unresolved/i);
+  assert.match(await page.$eval('.panel[data-tool-id="investigation"]', node => node.textContent), /Conclusion.*Remaining uncertainty/i);
   assert.deepEqual(errors, []);
 });

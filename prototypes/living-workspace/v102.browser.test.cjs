@@ -56,7 +56,7 @@ test('reviewing completed findings keeps Northgate selected and explains the rem
   const after = await page.evaluate(() => window.livingWorkspace.getState());
   assert.equal(after.selected, 'harbor-acquisition-1'); assert.equal(after.layoutLocked, true);
   assert.deepEqual(after.panels.map(({ dock, x, y, width, height }) => ({ dock, x, y, width, height })), geometry);
-  assert.match(await page.$eval('.panel[data-tool-id="investigation"]', node => node.textContent), /What Max found.*Mara Venn.*Still unresolved.*qualification decision/is);
+  assert.match(await page.$eval('.panel[data-tool-id="investigation"]', node => node.textContent), /Conclusion.*Mara Venn.*Remaining uncertainty.*qualification decision/is);
   await page.reload(); await page.waitForFunction(() => window.livingWorkspace?.getState().selected === 'harbor-acquisition-1');
   const restored = await page.evaluate(() => window.livingWorkspace.getState());
   assert.equal(restored.workspaceView, 'explore'); assert.equal(restored.layoutLocked, true); assert.equal(new URL(page.url()).pathname, '/'); assert.deepEqual(errors, []);

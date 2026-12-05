@@ -62,7 +62,7 @@ test('tablet touch profile preserves locked composition, scrolling and coordinat
   const detailScroll = await page.$eval('.panel[data-panel-id^="domain:"] .panel-body', body => { body.scrollTop = 140; return body.scrollTop; });
   const currentTabs = await page.$$('.panel-tabs button'); await currentTabs[1].click();
   const investigationScroll = await page.$eval('.panel[data-panel-id^="investigation:"] .panel-body', body => { body.scrollTop = 110; return body.scrollTop; });
-  assert.match(await page.$eval('.panel[data-panel-id^="investigation:"]', node => node.textContent), /Explainable scorecard.*Evidence and provenance.*Uncertainties and missing information.*No outreach recorded/is);
+  assert.match(await page.$eval('.panel[data-panel-id^="investigation:"]', node => node.textContent), /Investigation working cell.*Findings.*Evidence.*Gaps.*History.*Nothing starts automatically/is);
   await page.click('#max-orb'); await page.type('#question', "What's holding us back?"); await page.click('#ask button');
   await page.waitForFunction(() => [...document.querySelectorAll('.message.max p')].some(node => /Direct email and phone remain missing|marketing decision-maker is not established/.test(node.textContent)));
   assert.deepEqual(await page.evaluate(() => window.livingWorkspace.getState().panels.map(({ id, dock, x, y, width, height, follow }) => ({ id, dock, x, y, width, height, follow }))), before);

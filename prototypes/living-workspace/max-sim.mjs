@@ -172,6 +172,26 @@ export function planMaxTurn(utterance, state, fixture, env = {}) {
     const objective = sel.businessProfile.relatedObjectives.map(id => fixture.records.find(record => record.id === id)).find(Boolean);
     const workflow = objective ? state.objectiveWorkflows[objective.id] : null;
     const score = calculateScorecard(sel, workflow), decision = deriveBusinessDecision(sel, workflow), verified = workflow?.proposal?.verification.qualificationRequirementSatisfied;
+    const emailId = `email:${sel.id}`, email = state.workingCells?.[emailId];
+    if (/write|draft|compose/.test(text) && /email/.test(text)) {
+      const steps = explicitLayout([{ type: 'create_email_cell', recordId: sel.id }, { type: 'set_workspace_view', mode: 'explore' }, ...panelSteps(state, 'email', sel.id, 'right')]);
+      return plan('email-create', steps, after => after.workingCells?.[emailId]
+        ? `${email ? 'Opened the existing' : 'Created a'} fictional email draft for ${sel.name}. The recipient is still missing because no verified direct email exists. Nothing was sent.`
+        : 'I could not confirm a draft, so nothing was sent.');
+    }
+    if (/open|show|reveal/.test(text) && /(email|draft)/.test(text)) {
+      if (!email) return say('email-open', 'There is no email draft for this business yet. Ask me to write one.');
+      return plan('email-open', explicitLayout([{ type: 'set_workspace_view', mode: 'explore' }, ...panelSteps(state, 'email', sel.id, 'right')]), after => panelFor(after, 'email', sel.id) ? `Opened the current revision ${email.revision} draft. Nothing was sent.` : 'I could not reveal the draft.');
+    }
+    const transform = /make (this |the )?(email )?shorter/.test(text) ? 'shorter' : /make (this |the )?(email )?more direct/.test(text) ? 'direct' : /make (this |the )?(email )?warmer/.test(text) ? 'warmer' : /rewrite (the )?subject/.test(text) ? 'subject' : null;
+    if (transform) {
+      if (!email) return say('email-revise', 'There is no current email draft to revise.');
+      return plan('email-revise', [{ type: 'revise_email_draft', cellId: emailId, transformation: transform }], after => `Updated the current edited draft to be ${transform === 'subject' ? 'clearer in the subject' : transform}. Revision ${after.workingCells[emailId].revision}; nothing was sent.`);
+    }
+    if (/undo (that|the) change|undo email|undo draft/.test(text)) {
+      if (!email) return say('email-undo', 'There is no current email draft to undo.');
+      return plan('email-undo', [{ type: 'undo_email_revision', cellId: emailId }], after => `Restored the version immediately before Max’s last revision. Current revision ${after.workingCells[emailId].revision}; the working cell remains open.`);
+    }
     if (/show me what matters|what matters( right now)?/.test(text)) {
       return plan('business-matters', [{ type: 'set_workspace_view', mode: 'focus' }, { type: 'set_business_section', section: 'overview' }], after => after.selected === sel.id
         ? `${sel.name} has ${decision.potential.score}/100 opportunity potential. ${decision.operationalReadiness.label}: ${decision.blockers.slice(0, 3).join(' ')} Max recommends: ${decision.recommendation}`
