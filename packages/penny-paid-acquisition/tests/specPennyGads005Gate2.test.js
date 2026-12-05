@@ -33,7 +33,12 @@ const {
 } = require('../pulseforgeOutcomeLinkageAudit');
 const { redactGate2Report } = require('../gate2Redaction');
 const { buildVisualWorkspaceGate2Contract, METRIC_STATUS } = require('../visualWorkspaceGate2Contract');
+const { buildProductionGate2Verdict } = require('../gate2ProductionVerdict');
+const { buildGate2OperatorSummary } = require('../gate2OperatorSummary');
+const { classifySearchTermTrafficQuality, CATEGORY } = require('../gate2SearchTermTrafficQuality');
+const { diagnoseConversionTrackingDiscrepancy, HYPOTHESIS } = require('../gate2ConversionTrackingDiagnosis');
 const { AVAILABILITY } = require('../types');
+const productionScript = require('../../../scripts/verifySpecPennyGads005Gate2Production');
 
 const REPO_ROOT = path.join(__dirname, '..', '..', '..');
 
@@ -267,7 +272,134 @@ describe('SPEC-PENNY-GADS-005 — Gate 2 orchestrator', () => {
   });
 });
 
+describe('SPEC-PENNY-GADS-005 — production pass semantics', () => {
+  it('lists safety failures in blockers (no pass=false with empty blockers)', () => {
+    const verdict = buildProductionGate2Verdict({
+      safety: { tenantIsolation: false, googleAdsMutateEndpointsUsed: false },
+      platformEvidence: {
+        availability: AVAILABILITY.AVAILABLE,
+        campaigns: [{ id: '1' }],
+      },
+      production: { customerIdMatches: true, expectedCustomerId: '4171164743', linkedCustomerId: '4171164743' },
+    });
+    assert.equal(verdict.pass, false);
+    assert.ok(verdict.blockers.includes('safety_contract_failed'));
+    assert.equal(verdict.executionStatus, 'SUCCESS');
+  });
+
+  it('separates infra pass from attribution partial', () => {
+    const verdict = buildProductionGate2Verdict({
+      safety: { tenantIsolation: true, googleAdsMutateEndpointsUsed: false },
+      platformEvidence: { availability: AVAILABILITY.AVAILABLE, campaigns: [{ id: '1' }] },
+      pulseforgeLinkage: { revenueAttribution: { classification: REVENUE_ATTRIBUTION_CLASS.PARTIAL_ATTRIBUTION } },
+      diagnoses: [{ code: DIAGNOSIS.DOWNSTREAM_REVENUE_LINKAGE_MISSING }],
+      production: { customerIdMatches: true },
+    });
+    assert.equal(verdict.pass, true);
+    assert.equal(verdict.attributionStatus, 'PARTIAL');
+    assert.ok(verdict.attributionBlockers.length > 0);
+  });
+
+  it('parseArgs accepts --summary', () => {
+    const opts = productionScript.parseArgs(['--confirm-production', '--summary', '--window-days=30']);
+    assert.equal(opts.summary, true);
+    assert.equal(opts.windowDays, 30);
+  });
+});
+
+describe('SPEC-PENNY-GADS-005 — operator summary mode', () => {
+  it('omits full search term dumps and includes traffic-quality aggregates', async () => {
+    const terms = Array.from({ length: 120 }, (_, i) => ({
+      searchTerm: `term ${i}`,
+      clicks: 1,
+      spend: 1,
+    }));
+    const summary = await buildGate2OperatorSummary({
+      spec: 'SPEC-PENNY-GADS-005',
+      tenantId: ANCHOR_CLIENT_ID,
+      observedAt: new Date().toISOString(),
+      safety: { tenantIsolation: true, googleAdsMutateEndpointsUsed: false },
+      production: { expectedCustomerId: '4171164743', linkedCustomerId: '4171164743', customerIdMatches: true },
+      platformEvidence: {
+        availability: AVAILABILITY.AVAILABLE,
+        apiVersion: 'v17',
+        aggregates: { spend: 10, clicks: 2, impressions: 20, platformConversions: 0, zeroVsUnknown: 'ZERO_IS_OBSERVED' },
+        campaigns: [{ externalCampaignId: '1', name: 'Search', spend: 10, clicks: 2 }],
+        dailyTimeSeries: [{ date: '2026-11-01', spend: 10, clicks: 2, platformConversions: 0 }],
+        conversionActions: [{ id: '1', name: 'Lead', status: 'ENABLED', category: 'SUBMIT_LEAD_FORM', includeInConversionsMetric: true, recentConversions: 0 }],
+        conversionTrackingState: 'CONFIGURED_NO_RECENT_CONVERSIONS',
+        searchTerms: terms,
+      },
+      firstPartyLeads: {
+        availability: AVAILABILITY.AVAILABLE,
+        observedCount: 1,
+        reconciliation: [{
+          leadSource: 'google_ads',
+          googleAttributionConfidence: GOOGLE_CONFIDENCE.GOOGLE_CONFIRMED,
+          googleClickIds: { gclid: 'x' },
+          utm: { source: 'google', medium: 'cpc' },
+        }],
+      },
+      pulseforgeLinkage: { revenueAttribution: { classification: REVENUE_ATTRIBUTION_CLASS.PARTIAL_ATTRIBUTION } },
+      websiteAttribution: buildAnchorWebsiteAttributionAudit(),
+      diagnoses: [{ code: DIAGNOSIS.ADS_TRAFFIC_WITH_ATTRIBUTED_LEADS, confidence: 0.7, boundary: 'pulseforge_lead', evidence: 'x' }],
+      attributionGapMap: { boundaries: [] },
+    });
+    assert.equal(summary.mode, 'operator_summary');
+    assert.ok(summary.trafficQuality.categories.length > 0);
+    assert.equal(summary.trafficQuality.rowsOmittedFromSummary, 120);
+    assert.ok(!('searchTerms' in summary.platform));
+    assert.equal(summary.executionStatus, 'SUCCESS');
+    assert.equal(summary.attributionStatus, 'PARTIAL');
+  });
+});
+
+describe('SPEC-PENNY-GADS-005 — traffic quality classification', () => {
+  it('classifies known negative phrases as unsupported/informational', () => {
+    const result = classifySearchTermTrafficQuality([
+      { searchTerm: 'move out cleaning checklist', clicks: 2, spend: 4.5 },
+      { searchTerm: 'commercial office cleaning manchester', clicks: 1, spend: 8 },
+    ]);
+    const unsupported = result.categories.find((row) => row.category === CATEGORY.INFORMATIONAL_RESEARCH);
+    const highIntent = result.categories.find((row) => row.category === CATEGORY.HIGH_INTENT_SERVICE);
+    assert.ok(unsupported.spend > 0);
+    assert.ok(highIntent.spend > 0);
+    assert.ok(result.proposedNegativeCandidatesReadOnly.length > 0);
+  });
+});
+
+describe('SPEC-PENNY-GADS-005 — conversion tracking diagnosis', () => {
+  it('ranks label/id misconfiguration when repo guards block gtag conversion', () => {
+    const diag = diagnoseConversionTrackingDiscrepancy({
+      platform: {
+        aggregates: { platformConversions: 0, zeroVsUnknown: 'ZERO_IS_OBSERVED' },
+        conversionActions: [{ id: '1', status: 'ENABLED', category: 'SUBMIT_LEAD_FORM', includeInConversionsMetric: true, recentConversions: 0 }],
+        conversionTrackingState: CONVERSION_TRACKING_STATE.CONFIGURED_NO_RECENT_CONVERSIONS,
+      },
+      firstParty: { evidence: [{ leadSource: 'google_ads' }] },
+      website: buildAnchorWebsiteAttributionAudit(),
+    });
+    assert.ok(diag.likelyBreakRanked.includes(HYPOTHESIS.EVENT_WRONG_CONVERSION_ID_LABEL)
+      || diag.likelyBreakRanked.includes(HYPOTHESIS.GTAG_SUBMIT_EVENT_NOT_FIRING));
+    assert.equal(diag.semanticRule.includes('platformConversions=0'), true);
+  });
+});
+
 describe('SPEC-PENNY-GADS-005 — visual metric contract', () => {
+  it('exposes Living Workspace objects with observed-zero semantics', () => {
+    const contract = buildVisualWorkspaceGate2Contract({
+      platform: { availability: AVAILABILITY.AVAILABLE, aggregates: { spend: 10, clicks: 1, impressions: 10, platformConversions: 0, zeroVsUnknown: 'ZERO_IS_OBSERVED' }, campaigns: [], observationWindow: { start: '2026-11-01', end: '2026-11-14' }, conversionTrackingState: 'CONFIGURED_NO_RECENT_CONVERSIONS', keywords: [], searchTerms: [] },
+      firstParty: { availability: AVAILABILITY.AVAILABLE, observedCount: 1, evidence: [{ leadSource: 'google_ads' }] },
+      pulseforge: classifyRevenueAttributionCapability(),
+      gapMap: { boundaries: [] },
+      observationWindow: { start: '2026-11-01', end: '2026-11-14' },
+      leadSummary: { googleAttributedLeads: 1 },
+    });
+    assert.ok(contract.objects.kpiStrip);
+    assert.equal(contract.objects.kpiStrip.googlePlatformConversions.status, METRIC_STATUS.AVAILABLE);
+    assert.equal(contract.objects.kpiStrip.googlePlatformConversions.observedZeroSemantics, 'OBSERVED_ZERO');
+  });
+
   it('uses UNKNOWN for revenue ROAS and does not fabricate zeros for unknown leads', () => {
     const contract = buildVisualWorkspaceGate2Contract({
       platform: { availability: AVAILABILITY.AVAILABLE, aggregates: { spend: 10, clicks: 1, impressions: 10, platformConversions: 0 }, campaigns: [], observationWindow: { start: '2026-11-01', end: '2026-11-14' }, conversionTrackingState: 'CONFIGURED_NO_RECENT_CONVERSIONS', keywords: [], searchTerms: [] },

@@ -34,6 +34,13 @@ function metric({
   };
 }
 
+function valueStatus(value, unknownWhenNull = true) {
+  if (value === null || value === undefined) {
+    return unknownWhenNull ? METRIC_STATUS.UNKNOWN : METRIC_STATUS.AVAILABLE;
+  }
+  return METRIC_STATUS.AVAILABLE;
+}
+
 function buildVisualWorkspaceGate2Contract(input = {}) {
   const {
     platform,
@@ -42,6 +49,11 @@ function buildVisualWorkspaceGate2Contract(input = {}) {
     pulseforge,
     gapMap,
     observationWindow,
+    trafficQuality,
+    conversionDiagnosis,
+    leadSummary,
+    downstreamSummary,
+    attributionPipeline,
   } = input;
 
   const windowLabel = observationWindow
@@ -57,6 +69,76 @@ function buildVisualWorkspaceGate2Contract(input = {}) {
 
   const spend = platformOk ? agg.spend : null;
   const platformConversions = platformOk ? agg.platformConversions : null;
+  const ctr = platformOk && agg.impressions > 0 ? agg.clicks / agg.impressions : null;
+  const cpc = platformOk && agg.clicks > 0 && agg.spend != null ? agg.spend / agg.clicks : null;
+  const qualifiedCount = downstreamSummary?.qualificationReviews ?? null;
+  const wonCount = downstreamSummary?.bookedOrWon ?? null;
+  const attributedRevenue = null;
+
+  const objects = {
+    kpiStrip: {
+      spend: { value: spend, status: valueStatus(spend) },
+      clicks: { value: platformOk ? agg.clicks : null, status: valueStatus(platformOk ? agg.clicks : null) },
+      ctr: { value: ctr, status: ctr != null ? METRIC_STATUS.AVAILABLE : METRIC_STATUS.UNKNOWN },
+      cpc: { value: cpc, status: cpc != null ? METRIC_STATUS.AVAILABLE : METRIC_STATUS.UNKNOWN },
+      googlePlatformConversions: {
+        value: platformConversions,
+        status: platformOk
+          ? (platformConversions === 0 && agg.zeroVsUnknown === 'ZERO_IS_OBSERVED'
+            ? METRIC_STATUS.AVAILABLE
+            : valueStatus(platformConversions))
+          : METRIC_STATUS.UNKNOWN,
+        observedZeroSemantics: platformConversions === 0 ? 'OBSERVED_ZERO' : null,
+      },
+      pulseforgeAttributedLeads: {
+        value: leadSummary?.googleAttributedLeads ?? googleLeadCount,
+        status: firstPartyOk ? METRIC_STATUS.AVAILABLE : METRIC_STATUS.UNKNOWN,
+      },
+      qualifiedLeads: { value: qualifiedCount, status: valueStatus(qualifiedCount) },
+      wonJobs: { value: wonCount, status: valueStatus(wonCount) },
+      attributedRevenue: { value: attributedRevenue, status: METRIC_STATUS.UNKNOWN },
+      roasConfidence: {
+        value: pulseforge?.revenueAttribution?.classification || null,
+        status: pulseforge ? METRIC_STATUS.AVAILABLE : METRIC_STATUS.UNKNOWN,
+      },
+    },
+    spendLeadTrendChart: {
+      status: platformOk && firstPartyOk ? METRIC_STATUS.AVAILABLE : METRIC_STATUS.UNKNOWN,
+      spendSeriesRef: 'platform.dailyTimeSeries',
+      leadCountInWindow: firstPartyOk ? firstParty.observedCount : null,
+      googleLeadsInWindow: firstPartyOk ? googleLeadCount : null,
+    },
+    campaignComparison: {
+      status: platformOk ? METRIC_STATUS.AVAILABLE : METRIC_STATUS.UNKNOWN,
+      campaigns: platformOk ? platform.campaigns : null,
+    },
+    funnel: {
+      clicks: { value: platformOk ? agg.clicks : null, status: valueStatus(platformOk ? agg.clicks : null) },
+      attributedLeads: { value: leadSummary?.googleAttributedLeads ?? googleLeadCount, status: firstPartyOk ? METRIC_STATUS.AVAILABLE : METRIC_STATUS.UNKNOWN },
+      qualified: { value: qualifiedCount, status: valueStatus(qualifiedCount) },
+      opportunity: { value: downstreamSummary?.opportunities ?? null, status: valueStatus(downstreamSummary?.opportunities) },
+      won: { value: wonCount, status: valueStatus(wonCount) },
+      revenue: { value: attributedRevenue, status: METRIC_STATUS.UNKNOWN },
+    },
+    trafficQualitySpendChart: {
+      status: trafficQuality ? METRIC_STATUS.AVAILABLE : METRIC_STATUS.UNKNOWN,
+      categories: trafficQuality?.categories || null,
+      totals: trafficQuality?.totals || null,
+    },
+    attributionConfidenceGap: {
+      status: attributionPipeline || gapMap ? METRIC_STATUS.AVAILABLE : METRIC_STATUS.UNKNOWN,
+      revenueAttributionConfidence: pulseforge?.revenueAttribution?.classification || null,
+      pipelineHops: attributionPipeline?.hops || null,
+      firstBrokenOrIncompleteHop: attributionPipeline?.firstBrokenOrIncompleteHop || null,
+      gapBoundaries: gapMap?.boundaries || null,
+    },
+    conversionTrackingHealth: {
+      status: conversionDiagnosis || platformOk ? METRIC_STATUS.AVAILABLE : METRIC_STATUS.UNKNOWN,
+      conversionTrackingState: platform?.conversionTrackingState || null,
+      diagnosis: conversionDiagnosis?.conversionTrackingHealth || null,
+      likelyBreakRanked: conversionDiagnosis?.likelyBreakRanked || null,
+    },
+  };
 
   const metrics = [
     metric({
@@ -185,9 +267,11 @@ function buildVisualWorkspaceGate2Contract(input = {}) {
   return {
     spec: SPEC,
     visualFirst: true,
+    objects,
     metrics,
     rules: {
       zeroVsUnknown: 'Platform conversion 0 is not equivalent to unknown; unattributed leads must not display as zero Google leads.',
+      observedZeroNotUnknown: 'Observed zero platform conversions must render as AVAILABLE zero, not UNKNOWN.',
       provenanceRequired: true,
     },
   };
