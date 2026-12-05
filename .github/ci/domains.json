@@ -327,7 +327,6 @@
       "services/revenueService.js",
       "services/operatorOutcomeIngestion.js",
       "packages/outcome-ingestion/",
-      "packages/penny-paid-acquisition/",
       "scripts/rebuildRevenueProjections.js",
       "scripts/preflightRevenue",
       "scripts/executeRevenue",
