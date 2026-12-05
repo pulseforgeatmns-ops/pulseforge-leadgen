@@ -144,12 +144,37 @@ function filterByHints(candidates, hints = {}) {
   return list;
 }
 
+function canonicalTypeForSubjectKind(kind) {
+  if (kind === SUBJECT_KIND.PROSPECT_ID || kind === SUBJECT_KIND.LEAD) {
+    return ENTITY_TYPE.PROSPECT;
+  }
+  if (kind === SUBJECT_KIND.OPPORTUNITY_ID) return ENTITY_TYPE.OPPORTUNITY;
+  if (kind === SUBJECT_KIND.WALKTHROUGH_ACTION_ID) return ENTITY_TYPE.WALKTHROUGH_REQUEST;
+  if (kind === SUBJECT_KIND.COMPANY_ID) return ENTITY_TYPE.COMPANY;
+  if (kind === SUBJECT_KIND.JOB_ID) return ENTITY_TYPE.JOB;
+  return null;
+}
+
+/**
+ * When an exact id matches both the canonical row and linked satellites
+ * (e.g. prospect_id hits the prospect AND a walkthrough that references it),
+ * keep the canonical entity type. Satellite-only matches remain when the
+ * canonical row is absent from the catalog.
+ */
+function preferCanonicalIdMatches(matches, subject) {
+  if (!matches || matches.length <= 1) return matches || [];
+  const preferredType = canonicalTypeForSubjectKind(subject.kind);
+  if (!preferredType) return matches;
+  const preferred = matches.filter((entity) => entity.entityType === preferredType);
+  return preferred.length ? preferred : matches;
+}
+
 function resolveById(catalog, subject) {
   const id = asText(subject.id);
   if (!id) return [];
 
   const kind = subject.kind;
-  return (catalog.entities || []).filter((entity) => {
+  const matches = (catalog.entities || []).filter((entity) => {
     if (asText(entity.entityId) !== id
       && asText(entity.prospectId) !== id
       && asText(entity.opportunityId) !== id
@@ -176,6 +201,7 @@ function resolveById(catalog, subject) {
     }
     return true;
   });
+  return preferCanonicalIdMatches(matches, subject);
 }
 
 /**
@@ -244,4 +270,6 @@ module.exports = {
   resolveSubject,
   uniqueCandidates,
   normalizeKey,
+  preferCanonicalIdMatches,
+  canonicalTypeForSubjectKind,
 };
