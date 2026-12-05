@@ -22,6 +22,25 @@ const DEFAULT_WINDOW_DAYS = 7;
 const SUPPORTED_API_VERSIONS = Object.freeze(['v24', 'v25']);
 const DEFAULT_API_VERSION = 'v25';
 
+/** Where an authentication failure occurred (never implies mutate authority). */
+const AUTH_FAILURE_STAGE = Object.freeze({
+  OAUTH_TOKEN_REFRESH: 'oauth_token_refresh',
+  GOOGLE_ADS_API: 'google_ads_api',
+});
+
+/** Safe, non-secret failure codes for operators and verifiers. */
+const AUTH_FAILURE_KIND = Object.freeze({
+  MISSING_ENV_CREDENTIALS: 'missing_env_credentials',
+  MISSING_REFRESH_TOKEN: 'missing_refresh_token',
+  OAUTH_CLIENT_REJECTED: 'oauth_client_rejected',
+  OAUTH_REFRESH_REJECTED: 'oauth_refresh_rejected',
+  GOOGLE_ADS_API_UNAUTHORIZED: 'google_ads_api_unauthorized',
+  GOOGLE_ADS_API_PERMISSION_DENIED: 'google_ads_api_permission_denied',
+  API_ERROR: 'api_error',
+});
+
+const SECRET_LIKE_PATTERN = /\b(refresh_token|access_token|client_secret|authorization)[=:]\s*\S+/gi;
+
 function asText(value) {
   return value == null ? '' : String(value).trim();
 }
@@ -69,14 +88,132 @@ function normalizeCustomerId(raw) {
   return asText(raw).replace(/-/g, '');
 }
 
+function sanitizeAuthPublicMessage(err) {
+  const oauthError = asText(err.response?.data?.error);
+  const oauthDescription = asText(err.response?.data?.error_description);
+  const adsMessage = asText(err.response?.data?.error?.message);
+  const message = oauthDescription || adsMessage || oauthError || asText(err.message);
+  return message.replace(SECRET_LIKE_PATTERN, '$1=[redacted]').trim();
+}
+
+function classifyGoogleAdsHttpFailure(err, stage) {
+  const status = err.response?.status;
+  const oauthError = asText(err.response?.data?.error).toLowerCase();
+  const message = sanitizeAuthPublicMessage(err);
+  const lower = message.toLowerCase();
+
+  if (stage === AUTH_FAILURE_STAGE.OAUTH_TOKEN_REFRESH) {
+    if (status === 401 || oauthError === 'invalid_client' || oauthError === 'unauthorized_client') {
+      return {
+        stage,
+        kind: AUTH_FAILURE_KIND.OAUTH_CLIENT_REJECTED,
+        credentialStatus: READINESS_STATE.AUTH_FAILED,
+        accountStatus: READINESS_STATE.AUTH_FAILED,
+        publicMessage: message || 'Google OAuth token refresh rejected the client credentials.',
+        nextRequiredAction:
+          'Verify GOOGLE_ADS_CLIENT_ID and GOOGLE_ADS_CLIENT_SECRET match the Google Cloud OAuth client that issued the tenant refresh token.',
+      };
+    }
+    if (
+      status === 400
+      || oauthError === 'invalid_grant'
+      || /invalid_grant|token has been expired|token has been revoked/i.test(lower)
+    ) {
+      return {
+        stage,
+        kind: AUTH_FAILURE_KIND.OAUTH_REFRESH_REJECTED,
+        credentialStatus: READINESS_STATE.AUTH_FAILED,
+        accountStatus: READINESS_STATE.AUTH_FAILED,
+        publicMessage: message || 'Google OAuth rejected the tenant refresh token.',
+        nextRequiredAction:
+          'Reauthorize Google Ads for tenant 10 and store a new refresh_token on the ad_accounts row (OAuth client must match GOOGLE_ADS_CLIENT_ID).',
+      };
+    }
+    return {
+      stage,
+      kind: AUTH_FAILURE_KIND.OAUTH_REFRESH_REJECTED,
+      credentialStatus: READINESS_STATE.AUTH_FAILED,
+      accountStatus: READINESS_STATE.AUTH_FAILED,
+      publicMessage: message || `Google OAuth token refresh failed (HTTP ${status || 'unknown'}).`,
+      nextRequiredAction:
+        'Verify GOOGLE_ADS_CLIENT_ID, GOOGLE_ADS_CLIENT_SECRET, and the tenant refresh_token, then reauthorize if refresh remains rejected.',
+    };
+  }
+
+  if (status === 403 || /permission|authorization|developer token|login-customer-id/i.test(lower)) {
+    return {
+      stage: AUTH_FAILURE_STAGE.GOOGLE_ADS_API,
+      kind: AUTH_FAILURE_KIND.GOOGLE_ADS_API_PERMISSION_DENIED,
+      credentialStatus: READINESS_STATE.READY,
+      accountStatus: READINESS_STATE.PERMISSION_DENIED,
+      publicMessage: message || 'Google Ads API denied access to this customer account.',
+      nextRequiredAction:
+        'Verify Google Ads customer account access for the OAuth principal and login-customer-id (manager) configuration if applicable.',
+    };
+  }
+  if (status === 401 || /unauthorized|invalid credentials/i.test(lower)) {
+    return {
+      stage: AUTH_FAILURE_STAGE.GOOGLE_ADS_API,
+      kind: AUTH_FAILURE_KIND.GOOGLE_ADS_API_UNAUTHORIZED,
+      credentialStatus: READINESS_STATE.READY,
+      accountStatus: READINESS_STATE.AUTH_FAILED,
+      publicMessage: message || 'Google Ads API rejected the access token.',
+      nextRequiredAction:
+        'OAuth refresh succeeded; verify Google Ads API project access, optional developer token, and manager login-customer-id for this customer.',
+    };
+  }
+  if (/unsupported|sunset|deprecated.*version|invalid.*version/i.test(lower)) {
+    return {
+      stage: AUTH_FAILURE_STAGE.GOOGLE_ADS_API,
+      kind: AUTH_FAILURE_KIND.API_ERROR,
+      credentialStatus: READINESS_STATE.API_VERSION_UNSUPPORTED,
+      accountStatus: READINESS_STATE.API_VERSION_UNSUPPORTED,
+      publicMessage: message,
+      nextRequiredAction: `Set GOOGLE_ADS_API_VERSION to one of: ${SUPPORTED_API_VERSIONS.join(', ')}`,
+    };
+  }
+  if (status === 404 || /not found|no customer/i.test(lower)) {
+    return {
+      stage: AUTH_FAILURE_STAGE.GOOGLE_ADS_API,
+      kind: AUTH_FAILURE_KIND.API_ERROR,
+      credentialStatus: READINESS_STATE.READY,
+      accountStatus: READINESS_STATE.ACCOUNT_NOT_FOUND,
+      publicMessage: message,
+      nextRequiredAction: 'Verify the linked Google Ads customer id for tenant 10.',
+    };
+  }
+  return {
+    stage: stage || AUTH_FAILURE_STAGE.GOOGLE_ADS_API,
+    kind: AUTH_FAILURE_KIND.API_ERROR,
+    credentialStatus: READINESS_STATE.UNAVAILABLE,
+    accountStatus: READINESS_STATE.UNAVAILABLE,
+    publicMessage: message || 'Google Ads API request failed.',
+    nextRequiredAction: 'Verify Google Ads credentials, customer id, and account access, then re-run readiness inspection.',
+  };
+}
+
+function attachAuthFailure(err, classification) {
+  const wrapped = err instanceof Error ? err : new Error(classification.publicMessage);
+  wrapped.googleAdsAuth = classification;
+  if (!wrapped.message) wrapped.message = classification.publicMessage;
+  return wrapped;
+}
+
 async function googleAdsToken(refreshToken, http = axios) {
-  const res = await http.post('https://oauth2.googleapis.com/token', {
-    client_id: process.env.GOOGLE_ADS_CLIENT_ID,
-    client_secret: process.env.GOOGLE_ADS_CLIENT_SECRET,
-    refresh_token: refreshToken,
-    grant_type: 'refresh_token',
-  });
-  return res.data.access_token;
+  try {
+    const res = await http.post('https://oauth2.googleapis.com/token', {
+      client_id: process.env.GOOGLE_ADS_CLIENT_ID,
+      client_secret: process.env.GOOGLE_ADS_CLIENT_SECRET,
+      refresh_token: refreshToken,
+      grant_type: 'refresh_token',
+    });
+    return res.data.access_token;
+  } catch (err) {
+    throw attachAuthFailure(
+      err,
+      classifyGoogleAdsHttpFailure(err, AUTH_FAILURE_STAGE.OAUTH_TOKEN_REFRESH)
+    );
+  }
 }
 
 function googleAdsHeaders(token, account = null) {
@@ -97,22 +234,31 @@ function googleAdsHeaders(token, account = null) {
 }
 
 function mapGoogleAdsApiError(err) {
-  const status = err.response?.status;
-  const message = asText(err.response?.data?.error?.message || err.message);
-  const lower = message.toLowerCase();
-  if (/unsupported|sunset|deprecated.*version|invalid.*version/i.test(lower)) {
-    return { readiness: READINESS_STATE.API_VERSION_UNSUPPORTED, reason: UNAVAILABLE_REASON.API_ERROR, message };
+  if (err.googleAdsAuth) {
+    const c = err.googleAdsAuth;
+    return {
+      readiness: c.accountStatus,
+      credentialStatus: c.credentialStatus,
+      reason: c.kind === AUTH_FAILURE_KIND.OAUTH_REFRESH_REJECTED
+        || c.kind === AUTH_FAILURE_KIND.OAUTH_CLIENT_REJECTED
+        ? UNAVAILABLE_REASON.MISSING_CREDENTIALS
+        : UNAVAILABLE_REASON.API_ERROR,
+      message: c.publicMessage,
+      authFailureStage: c.stage,
+      authFailureKind: c.kind,
+      nextRequiredAction: c.nextRequiredAction,
+    };
   }
-  if (status === 401 || /invalid_grant|unauthorized|invalid credentials/i.test(lower)) {
-    return { readiness: READINESS_STATE.AUTH_FAILED, reason: UNAVAILABLE_REASON.MISSING_CREDENTIALS, message };
-  }
-  if (status === 403 || /permission|authorization|developer token/i.test(lower)) {
-    return { readiness: READINESS_STATE.PERMISSION_DENIED, reason: UNAVAILABLE_REASON.API_ERROR, message };
-  }
-  if (status === 404 || /not found|no customer/i.test(lower)) {
-    return { readiness: READINESS_STATE.ACCOUNT_NOT_FOUND, reason: UNAVAILABLE_REASON.API_ERROR, message };
-  }
-  return { readiness: READINESS_STATE.UNAVAILABLE, reason: UNAVAILABLE_REASON.API_ERROR, message };
+  const classified = classifyGoogleAdsHttpFailure(err, AUTH_FAILURE_STAGE.GOOGLE_ADS_API);
+  return {
+    readiness: classified.accountStatus,
+    credentialStatus: classified.credentialStatus,
+    reason: UNAVAILABLE_REASON.API_ERROR,
+    message: classified.publicMessage,
+    authFailureStage: classified.stage,
+    authFailureKind: classified.kind,
+    nextRequiredAction: classified.nextRequiredAction,
+  };
 }
 
 async function gaqlSearchPage(customerId, query, token, http, apiVersion, account, pageToken = null) {
@@ -313,6 +459,8 @@ function buildGoogleAdsReadinessInspection(input = {}) {
     blockers: array(input.blockers),
     warnings: array(input.warnings),
     nextRequiredAction: asText(input.nextRequiredAction),
+    authFailureStage: input.authFailureStage || null,
+    authFailureKind: input.authFailureKind || null,
   };
 }
 
@@ -499,22 +647,30 @@ async function readGoogleAdsEvidence(input = {}) {
     };
   } catch (err) {
     const mapped = mapGoogleAdsApiError(err);
+    const credentialStatus = mapped.credentialStatus || mapped.readiness;
+    const accountStatus = mapped.readiness;
     return {
       ...unavailableEvidence(PLATFORM.GOOGLE_ADS, mapped.reason, {
         readiness: buildGoogleAdsReadinessInspection({
           tenantId: account?.client_id,
-          accountStatus: mapped.readiness,
-          credentialStatus: mapped.readiness,
+          accountStatus,
+          credentialStatus,
           customerId: account?.account_id || null,
           apiVersion: versionInfo.version,
           blockers: [mapped.message],
-          nextRequiredAction: mapped.readiness === READINESS_STATE.AUTH_FAILED
-            ? 'Refresh Google Ads OAuth credentials for the tenant-linked ad account.'
-            : 'Verify Google Ads customer id, manager login-customer-id, and OAuth project access.',
+          nextRequiredAction: mapped.nextRequiredAction
+            || (accountStatus === READINESS_STATE.AUTH_FAILED
+              && credentialStatus === READINESS_STATE.AUTH_FAILED
+              ? 'Refresh Google Ads OAuth credentials for the tenant-linked ad account.'
+              : 'Verify Google Ads customer id, manager login-customer-id, and OAuth project access.'),
+          authFailureStage: mapped.authFailureStage || null,
+          authFailureKind: mapped.authFailureKind || null,
         }),
       }),
       availability: AVAILABILITY.ERROR,
       error: mapped.message,
+      authFailureStage: mapped.authFailureStage || null,
+      authFailureKind: mapped.authFailureKind || null,
     };
   }
 }
@@ -645,6 +801,10 @@ module.exports = {
   SUPPORTED_API_VERSIONS,
   DEFAULT_WINDOW_DAYS,
   READINESS_STATE,
+  AUTH_FAILURE_STAGE,
+  AUTH_FAILURE_KIND,
+  sanitizeAuthPublicMessage,
+  classifyGoogleAdsHttpFailure,
   resolveGoogleAdsApiVersion,
   requiredGoogleAdsEnv,
   requiredGoogleOAuthEnv,

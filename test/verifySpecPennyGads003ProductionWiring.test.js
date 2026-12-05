@@ -9,6 +9,10 @@ const VERIFIER_PATH = path.join(__dirname, '../scripts/verifySpecPennyGads003Pro
 
 const {
   DEPLOY_FLOOR_SHA,
+  RELEASE_BRANCH,
+  DEFAULT_PRODUCTION_APP_URL,
+  resolveProductionAppBase,
+  productionLoginUrl,
   sameSha,
   compareStatusAtOrAfter,
   shaAtOrAfter,
@@ -20,6 +24,28 @@ describe('SPEC-PENNY-GADS-003 production wiring verifier module', () => {
     execFileSync(process.execPath, ['--check', VERIFIER_PATH], { stdio: 'pipe' });
     assert.equal(typeof run, 'function');
     assert.equal(typeof shaAtOrAfter, 'function');
+  });
+
+  it('uses Render production URL and release branch rather than retired Railway defaults', () => {
+    const prev = {
+      PULSEFORGE_APP_URL: process.env.PULSEFORGE_APP_URL,
+      APP_URL: process.env.APP_URL,
+      DASHBOARD_URL: process.env.DASHBOARD_URL,
+    };
+    delete process.env.PULSEFORGE_APP_URL;
+    delete process.env.APP_URL;
+    delete process.env.DASHBOARD_URL;
+    try {
+      assert.equal(RELEASE_BRANCH, 'migration/render-current-main');
+      assert.equal(resolveProductionAppBase(), DEFAULT_PRODUCTION_APP_URL);
+      assert.equal(productionLoginUrl(), `${DEFAULT_PRODUCTION_APP_URL}/login`);
+      assert.doesNotMatch(productionLoginUrl(), /railway\.app/);
+    } finally {
+      for (const [key, value] of Object.entries(prev)) {
+        if (value == null) delete process.env[key];
+        else process.env[key] = value;
+      }
+    }
   });
 });
 
