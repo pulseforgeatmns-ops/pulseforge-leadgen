@@ -112,6 +112,8 @@ function mapAgentActionToEvidence(row) {
   const channelLabel = leadSourceLabel(leadSource);
   const campaignSuffix = campaignId ? ` campaign ${campaignId}` : '';
 
+  const prospectId = asText(payload.prospect_id) || null;
+
   return {
     spec: SPEC,
     kind: 'first_party_attributed_lead',
@@ -120,6 +122,8 @@ function mapAgentActionToEvidence(row) {
     source: 'first_party_walkthrough',
     confidence: evidenceConfidence(normalized.attribution_status),
     evidenceId: row.id,
+    walkthroughActionId: row.id,
+    prospectId,
     observedAt: row.created_at instanceof Date
       ? row.created_at.toISOString()
       : asText(row.created_at) || new Date().toISOString(),
@@ -143,6 +147,8 @@ function mapAgentActionToEvidence(row) {
         ? row.created_at.toISOString()
         : asText(row.created_at) || null,
       evidenceId: row.id,
+      prospectId,
+      walkthroughActionId: row.id,
     },
   };
 }

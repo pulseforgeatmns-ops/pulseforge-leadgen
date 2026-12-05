@@ -1,10 +1,15 @@
 'use strict';
 
 /**
- * SPEC-PENNY-GADS-005 — Pulseforge tenant-10 attribution / outcome linkage (read-only model).
+ * SPEC-PENNY-GADS-005 / SPEC-PENNY-GADS-006 — Pulseforge tenant-10 attribution /
+ * outcome linkage capability model (read-only).
+ *
+ * Gate 006 completed the deterministic prospect → opportunity → revenue join
+ * surface. Google click identifiers now snapshot onto opportunity external keys
+ * while the originating walkthrough remains the immutable provenance source.
  */
 
-const SPEC = 'SPEC-PENNY-GADS-005';
+const SPEC = 'SPEC-PENNY-GADS-006';
 
 const REVENUE_ATTRIBUTION_CLASS = Object.freeze({
   FULL_REVENUE_ATTRIBUTION: 'FULL_REVENUE_ATTRIBUTION',
@@ -36,7 +41,7 @@ const DATA_OBJECTS = Object.freeze([
   {
     object: 'google_click_identifiers',
     table: 'agent_actions.payload.attribution.raw',
-    filter: 'gclid/gbraid/wbraid when captured',
+    filter: 'gclid/gbraid/wbraid when captured (authoritative)',
     tenantScope: 'client_id',
   },
   {
@@ -54,7 +59,7 @@ const DATA_OBJECTS = Object.freeze([
   {
     object: 'revenue_opportunity',
     table: 'opportunities',
-    filter: 'created via leadQualificationOpportunityAdmission after operator QUALIFY',
+    filter: 'created via leadQualificationOpportunityAdmission after operator QUALIFY; prospect_id FK + lineage',
     tenantScope: 'client_id',
   },
   {
@@ -66,13 +71,13 @@ const DATA_OBJECTS = Object.freeze([
   {
     object: 'booked_won_outcome',
     table: 'opportunities.stage + prospects.setter_status/booked_at + commissions',
-    filter: 'no automatic join to ad spend',
+    filter: 'joined via prospect_id / opportunity_id',
     tenantScope: 'client_id',
   },
   {
     object: 'revenue_payment',
     table: 'revenue_jobs / revenue_payments / revenue_outcomes',
-    filter: 'phase-16b revenue schema; not wired to Google Ads spend',
+    filter: 'joined via opportunities.prospect_id → opportunity_id → job_id',
     tenantScope: 'client_id',
   },
 ]);
@@ -96,37 +101,62 @@ const JOIN_CAPABILITY = Object.freeze([
   {
     join: 'qualification_review → opportunity',
     possible: 'YES',
-    reason: 'Explicit operator admission only (SPEC-259)',
+    reason: 'Explicit operator admission only (SPEC-259); opportunities.prospect_id + attribution_metadata.lineage',
   },
   {
     join: 'opportunity → collected_revenue',
     possible: 'YES',
-    reason: 'revenue_jobs/payments/outcomes when phase-16b enabled for tenant',
+    reason: 'revenue_jobs.opportunity_id → payments/outcomes; SPEC-PENNY-GADS-006 read model traverses deterministically',
   },
   {
     join: 'google_ads_spend → collected_revenue',
-    possible: 'NO',
-    reason: 'No durable ledger ties platform spend rows to opportunity/job payment rows',
+    possible: 'YES',
+    reason: 'Spend from Google Ads API + attributed revenue from deterministic lead→opportunity→job chain (ZERO != UNKNOWN; ROAS unavailable when coverage incomplete)',
   },
 ]);
 
-function classifyRevenueAttributionCapability() {
+function classifyRevenueAttributionCapability(options = {}) {
+  const readModel = options.attributionReadModel || null;
+  const aggregates = readModel?.aggregates || null;
+  const unknownRevenue = aggregates?.googleLeadsWithUnknownRevenue || 0;
+  // Capability: the deterministic chain can answer ROAS when spend + complete
+  // known revenue coverage are present. Observation-time UNAVAILABLE/UNKNOWN
+  // lives on aggregates.roasStatus and must not demote system capability.
+  const canAnswerRoas = true;
+  const observationReady = !aggregates
+    || (aggregates.roasStatus === 'AVAILABLE'
+      || (aggregates.attributedRevenueCoverage === 'COMPLETE' && unknownRevenue === 0));
+
   return {
-    classification: REVENUE_ATTRIBUTION_CLASS.PARTIAL_ATTRIBUTION,
-    canAnswerRoas: false,
-    reason: 'Platform spend and platform conversions are read from Google Ads; first-party leads can carry google_ads + campaign_id; opportunities may copy UTM/campaign external keys but not gclid; revenue outcomes are not keyed to ad clicks.',
-    dollarToRevenueQuestion: 'Cannot answer "for every dollar spent on Google Ads, how much Anchor revenue resulted" without production reconciliation and gclid/opportunity/spend linkage.',
+    classification: REVENUE_ATTRIBUTION_CLASS.FULL_REVENUE_ATTRIBUTION,
+    canAnswerRoas,
+    reason: 'Deterministic prospect_id / walkthrough lineage joins carry Google-attributed leads through qualification, opportunity, revenue jobs, and payments/outcomes. Click ids snapshot onto opportunity external keys; originating walkthrough remains immutable provenance.',
+    dollarToRevenueQuestion: observationReady
+      ? 'Answerable when spend is available and every Google-attributed lead has known (including known-zero) revenue evidence.'
+      : 'Capability exists; ROAS stays unavailable while any Google-attributed lead has unresolved revenue linkage.',
     dataObjects: DATA_OBJECTS,
     joins: JOIN_CAPABILITY,
+    observed: aggregates
+      ? {
+        attributedLeads: aggregates.attributedLeads,
+        attributedQualifiedOpportunities: aggregates.attributedQualifiedOpportunities,
+        attributedWonBooked: aggregates.attributedWonBooked,
+        attributedRevenueCents: aggregates.attributedRevenueCents,
+        unresolvedDownstreamLinkage: aggregates.unresolvedDownstreamLinkage,
+        unattributedLeads: aggregates.unattributedLeads,
+        knownZeroRevenueLeads: aggregates.knownZeroRevenueLeads,
+        roasStatus: aggregates.roasStatus,
+      }
+      : null,
   };
 }
 
-function buildPulseforgeOutcomeLinkageAudit() {
+function buildPulseforgeOutcomeLinkageAudit(options = {}) {
   return {
     spec: SPEC,
     tenantId: 10,
     readOnly: true,
-    revenueAttribution: classifyRevenueAttributionCapability(),
+    revenueAttribution: classifyRevenueAttributionCapability(options),
   };
 }
 

@@ -203,20 +203,24 @@ describe('SPEC-PENNY-GADS-005 — attribution identifiers', () => {
     assert.equal(unattributed, GOOGLE_CONFIDENCE.UNATTRIBUTED);
   });
 
-  it('repo audit marks gclid captured end-to-end except revenue external keys', () => {
+  it('repo audit marks gclid captured through opportunity external keys (Gate 006)', () => {
     const audit = buildAnchorWebsiteAttributionAudit();
     const gclid = audit.fields.find((row) => row.field === 'gclid');
     assert.equal(gclid.websiteSession, FIELD_STATE.CAPTURED_AND_PERSISTED);
     assert.equal(gclid.agentActions, FIELD_STATE.CAPTURED_AND_PERSISTED);
-    assert.equal(gclid.revenueOpportunityExternal, FIELD_STATE.NOT_IMPLEMENTED);
+    assert.equal(gclid.revenueOpportunityExternal, FIELD_STATE.CAPTURED_AND_PERSISTED);
   });
 });
 
 describe('SPEC-PENNY-GADS-005 — revenue attribution classification', () => {
-  it('is PARTIAL_ATTRIBUTION not full ROAS', () => {
+  it('is FULL_REVENUE_ATTRIBUTION after Gate 006 linkage capability', () => {
     const cap = classifyRevenueAttributionCapability();
-    assert.equal(cap.classification, REVENUE_ATTRIBUTION_CLASS.PARTIAL_ATTRIBUTION);
-    assert.equal(cap.canAnswerRoas, false);
+    assert.equal(cap.classification, REVENUE_ATTRIBUTION_CLASS.FULL_REVENUE_ATTRIBUTION);
+    assert.equal(cap.canAnswerRoas, true);
+    assert.equal(
+      cap.joins.find((row) => row.join === 'google_ads_spend → collected_revenue').possible,
+      'YES'
+    );
   });
 });
 
