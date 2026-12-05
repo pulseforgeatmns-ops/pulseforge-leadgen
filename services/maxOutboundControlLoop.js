@@ -762,6 +762,7 @@ async function persistDiscoveredCompanies(pool, store, {
   };
 
   let websiteInvestigations = 0;
+  const websiteEvidenceTelemetry = require('./scoutWebsiteEvidenceTelemetry').createWebsiteEvidenceTelemetry();
   let checkpointDeferred = false;
   const ticketPass = scoutContext.ticketPass || null;
   const finishTicket = async (company, outcome, write) => ticketPass
@@ -963,6 +964,13 @@ async function persistDiscoveredCompanies(pool, store, {
         durableCrawl,
         reused: true,
       };
+      require('./scoutWebsiteEvidenceTelemetry').recordWebsiteEvidenceInvestigation(
+        websiteEvidenceTelemetry, evidenceOutcome, { reused: true });
+    } else if (evidenceReusedWithoutHttp) {
+      require('./scoutWebsiteEvidenceTelemetry').recordWebsiteEvidenceInvestigation(
+        websiteEvidenceTelemetry,
+        { outcome: 'evidence', reason: 'reused_durable_crawl', durableCrawl, reused: true },
+        { reused: true });
     }
     if (investigationAdmission.reason === 'unclassifiable_vertical' && scoutContext.investigateBusinessEvidence && !evidenceReusedWithoutHttp
       && websiteInvestigations < 20
@@ -983,6 +991,10 @@ async function persistDiscoveredCompanies(pool, store, {
         if (evidenceOutcome && observed) {
           evidenceOutcome.durableCrawl = evidenceLifecycle.durableCrawlFromWebsiteResult(observed);
         }
+      }
+      if (evidenceOutcome) {
+        require('./scoutWebsiteEvidenceTelemetry').recordWebsiteEvidenceInvestigation(
+          websiteEvidenceTelemetry, evidenceOutcome);
       }
     }
     const admission = evaluateReplenishmentAdmission(company, admissionContext);
@@ -1257,6 +1269,7 @@ async function persistDiscoveredCompanies(pool, store, {
   counters.netNewQualified = Number(counters.admittedToEnrichment || 0) + Number(counters.retainedForResearch || 0);
   counters.decisions = decisions;
   counters.websiteInvestigations = websiteInvestigations;
+  counters.websiteEvidence = websiteEvidenceTelemetry;
   clampCohortCounters(counters);
   return {
     inserted,
@@ -2195,6 +2208,9 @@ async function runMaxOutboundControlLoop(options = {}) {
     scoutProviderReceipt: providerReceiptDiagnostic(store.tenantId, cycleId, scout?.discovery),
     scoutAdmissionReceipt: admissionReceiptDiagnostic(store.tenantId, cycleId, scout?.admission, scout?.admissionMeasured),
     scoutEvidenceProgression: evidenceProgressionDiagnostic(scout?.evidenceProgression),
+    scoutWebsiteEvidence: scout?.admissionMeasured
+      ? (scout?.admission?.websiteEvidence || null)
+      : null,
     scoutCandidateWork: require('./scoutCandidateTicketDispatch').candidateTicketDiagnostic(scout?.candidateWork),
     scoutQueryProgression: require('./scoutCandidateTicketDispatch').queryProgressionDiagnostic(scout?.queryProgression),
     scoutBackoff: scout?.discoveryBackoff || null,
@@ -2236,6 +2252,8 @@ async function runMaxOutboundControlLoop(options = {}) {
   if (scout) {
     emitDiagnostic(logger, '[max-outbound-control] Scout provider receipt', controlEvent.scoutProviderReceipt);
     emitDiagnostic(logger, '[max-outbound-control] Scout admission receipt', controlEvent.scoutAdmissionReceipt);
+    emitDiagnostic(logger, '[max-outbound-control] Scout website evidence',
+      require('./scoutWebsiteEvidenceTelemetry').websiteEvidenceDiagnostic(controlEvent.scoutWebsiteEvidence));
   }
   emitDiagnostic(logger, '[max-outbound-control] measured summary',
     { ...controlCycleDiagnostic(store.tenantId, controlEvent),

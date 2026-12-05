@@ -111,6 +111,8 @@ function admissionReceiptDiagnostic(tenantId, cycleId, admission, measured = fal
     // Preserve the sum without exposing arbitrary reason text or inventing a cause.
     unrecognizedReasonCount: rejected && values.every(v => count(v) !== null)
       ? count(Object.entries(rejected).reduce((sum, [k, v]) => sum + (keys.includes(k) ? 0 : v), 0)) : null,
+    websiteEvidence: require('./scoutWebsiteEvidenceTelemetry')
+      .websiteEvidenceDiagnostic(available ? admission.websiteEvidence : null),
   };
 }
 // Durable, bounded observations only; never infer network spend from executed/status.
@@ -262,6 +264,8 @@ function controlCycleDiagnostic(tenantId, event) {
     state: choice(event.state, ['healthy', 'critical', 'delivery_halted', 'replenish']),
     scoutPromotionCleanCohort: promotionCleanDiagnostic(event.scoutPromotionCleanCohort),
     scoutEvidenceProgression: evidenceProgressionDiagnostic(event.scoutEvidenceProgression),
+    scoutWebsiteEvidence: require('./scoutWebsiteEvidenceTelemetry')
+      .websiteEvidenceDiagnostic(event.scoutWebsiteEvidence),
     scoutCandidateWork: require('./scoutCandidateTicketDispatch').candidateTicketDiagnostic(event.scoutCandidateWork),
     scoutQueryProgression: require('./scoutCandidateTicketDispatch').queryProgressionDiagnostic(event.scoutQueryProgression),
     cleanInventoryExclusions: cleanInventoryExclusionDiagnostic(event.cleanInventoryExclusions),
@@ -275,4 +279,12 @@ function controlCycleDiagnostic(tenantId, event) {
 function emitDiagnostic(logger, label, value) {
   try { logger.log?.(label, JSON.stringify(value)); } catch (_) { /* Diagnostics must not change execution. */ }
 }
-module.exports = { admissionReceiptDiagnostic, providerReceiptDiagnostic, scoutRampDiagnostic, controlCycleDiagnostic, discoveryDiagnostic, evidenceProgressionDiagnostic, emitDiagnostic };
+module.exports = {
+  admissionReceiptDiagnostic,
+  providerReceiptDiagnostic,
+  scoutRampDiagnostic,
+  controlCycleDiagnostic,
+  discoveryDiagnostic,
+  evidenceProgressionDiagnostic,
+  emitDiagnostic,
+};

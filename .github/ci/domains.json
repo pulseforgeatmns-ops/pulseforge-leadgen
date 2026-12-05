@@ -172,6 +172,8 @@
       "utils/pulseforgeCashflowOffer.js",
       "services/maxOutboundControlLoop.js",
       "services/outboundControlDiagnostics.js",
+      "services/scoutWebsiteEvidenceTelemetry.js",
+      "test/scoutWebsiteEvidenceTelemetry.test.js",
       "services/scoutResearchProviderSummary.js",
       "test/scoutResearchProviderSummary.test.js",
       "services/scoutQueueAccounting.js",
