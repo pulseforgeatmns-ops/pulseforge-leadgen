@@ -109,6 +109,16 @@ function outboundPlanningExhausted({
   return false;
 }
 
+// Outbound deficit measures delivery inventory demand. Scout acquisition work
+// may continue under scoutWorkBudget when delivery is halted (#1220 completion).
+function resolveScoutAcquisitionTarget(plan = {}) {
+  const outboundDeficit = Math.max(0, Number(plan.deficit || 0));
+  const acquisitionBudget = plan.shouldRunScoutAcquisition
+    ? Math.max(0, Number(plan.scoutWorkBudget || 0))
+    : 0;
+  return Math.max(outboundDeficit, acquisitionBudget);
+}
+
 const DEFAULT_TARGET_DAYS = 3;
 const DEFAULT_ENRICHMENT_BATCH = 5;
 const MAX_ENRICHMENT_BATCHES_PER_CYCLE = 3;
@@ -617,13 +627,14 @@ function scoutInput(program, source, plan, tenantContext = null, discoveryGenera
   const businessType = firstPresent(scope.businessType, scope.commercialCapability, scope.industry, segment);
   const pulseforgeCashflow = scope.offerId
     === require('../utils/pulseforgeCashflowOffer').PULSEFORGE_CASHFLOW_OFFER_ID;
+  const scoutAcquisitionTarget = resolveScoutAcquisitionTarget(plan);
   return {
     authorizedTenantId: tenantId,
     tenantId,
     workflow: 'outbound_inventory_replenishment',
-    inventoryDeficit: plan.deficit,
+    inventoryDeficit: scoutAcquisitionTarget,
     question: `Max needs Scout to replenish verified outbound inventory for ${segment || 'the approved segment'} in ${region}.`,
-    objective: `Find enough net-new, in-scope prospects to close an outbound inventory deficit of ${plan.deficit} while preserving ownership, prior-contact, DNC and suppression boundaries.`,
+    objective: `Find enough net-new, in-scope prospects to close an outbound inventory deficit of ${scoutAcquisitionTarget} while preserving ownership, prior-contact, DNC and suppression boundaries.`,
     reason: `Planning daily capacity is ${plan.planningDailyCapacity ?? plan.safeDailyCapacity} (dispatch now ${plan.dispatchCapacityNow ?? 0}; Emmett recommends ${plan.recommendedSafeDailyCapacity ?? plan.safeDailyCapacity}); Max requires a ${plan.targetDays}-day buffer of ${plan.targetInventory}, but only ${plan.cleanInventory} clean prospects are currently available.`,
     authority: 'observe',
     force: true,
@@ -1489,6 +1500,7 @@ async function defaultScoutRampResearchScoped({
     rethrowResearchProviderControl(err);
     logger.warn?.('[max-outbound-control] existing inventory recovery failed', err.message || err);
   }
+  const scoutAcquisitionTarget = resolveScoutAcquisitionTarget(plan);
   const first = researchOnly
     ? { promoted: 0, recovered: 0, emailResolved: 0, emailVerified: 0, considered: 0, summaries: [] }
     : await runEnrichmentBatches(enricher, pool, plan.scoutWorkBudget ?? plan.deficit, tenantBinding);
@@ -1506,7 +1518,8 @@ async function defaultScoutRampResearchScoped({
   let facilityResearchCoverage = null;
 
   const recoveredExistingCount = Number(existingRecovery?.payload?.qualifiedCount || 0);
-  if (promoted < plan.deficit && recoveredExistingCount <= 0) {
+  // Acquisition/research continuation uses scoutAcquisitionTarget, not outbound-only deficit.
+  if (promoted < scoutAcquisitionTarget && recoveredExistingCount <= 0) {
     const fingerprint = searchFingerprint || scoutSearchFingerprint(program, source);
     const scope = sourceScope(source);
     const allowedCities = resolveScoutRampAllowedCities(scope);
@@ -1699,7 +1712,7 @@ async function defaultScoutRampResearchScoped({
     if (tenantMemory && typeof store.event==='function') await store.event('scout_tenant_search_yield',
       [tenant.tenantId,cycleId || fingerprint],{programId:program.id,...tenantMemory.snapshot(),
         admissionsConfirmed:admissionMeasured,newQueueAdmissionsThisCycle:admissionMeasured ? Number(persisted.inserted || 0) : null});
-    if (persisted.inserted > 0 && promoted < plan.deficit && !researchOnly) {
+    if (persisted.inserted > 0 && promoted < scoutAcquisitionTarget && !researchOnly) {
       const workBudget = plan.scoutWorkBudget ?? plan.deficit;
       const second = await runEnrichmentBatches(enricher, pool, workBudget - promoted, tenantBinding);
       promoted += second.promoted + second.recovered;
@@ -2393,6 +2406,7 @@ module.exports = {
   ENRICHABLE_SCOUT_VERTICALS,
   buildControlPlan,
   resolveOperatingCapacity,
+  resolveScoutAcquisitionTarget,
   sourceScope,
   confirmedServiceAreaMatch,
   missionCandidateReason,
@@ -2412,6 +2426,7 @@ module.exports = {
     searchGenerationExhausted,
     replenishmentOutcome,
     scoutInput,
+    resolveScoutAcquisitionTarget,
     mapReuseCompanyRows,
     loadReuseCompanies,
     persistDiscoveredCompanies,
