@@ -1,13 +1,27 @@
 'use strict';
 
+const path = require('node:path');
+const { execFileSync } = require('node:child_process');
 const { describe, it } = require('node:test');
 const assert = require('node:assert/strict');
+
+const VERIFIER_PATH = path.join(__dirname, '../scripts/verifySpecPennyGads003ProductionWiring.js');
 
 const {
   DEPLOY_FLOOR_SHA,
   sameSha,
   compareStatusAtOrAfter,
+  shaAtOrAfter,
+  run,
 } = require('../scripts/verifySpecPennyGads003ProductionWiring');
+
+describe('SPEC-PENNY-GADS-003 production wiring verifier module', () => {
+  it('parses and loads without duplicate bindings or missing exports', () => {
+    execFileSync(process.execPath, ['--check', VERIFIER_PATH], { stdio: 'pipe' });
+    assert.equal(typeof run, 'function');
+    assert.equal(typeof shaAtOrAfter, 'function');
+  });
+});
 
 describe('SPEC-PENNY-GADS-003 deploy floor comparison', () => {
   it('treats identical and prefix SHAs as the same commit', () => {
