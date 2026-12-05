@@ -1299,6 +1299,7 @@ async function runEnrichmentBatches(enrichment, pool, requested, tenantContext =
   let emailResolved = 0;
   let emailVerified = 0;
   let considered = 0;
+  const buyerEvidenceCompletion = require('./scoutFacilityBuyerEvidenceCompletion').emptyTelemetry();
   const batches = Math.min(
     MAX_ENRICHMENT_BATCHES_PER_CYCLE,
     Math.ceil(Math.max(0, requested) / DEFAULT_ENRICHMENT_BATCH)
@@ -1319,9 +1320,20 @@ async function runEnrichmentBatches(enrichment, pool, requested, tenantContext =
     emailResolved += Number(summary?.emailResolved || 0);
     emailVerified += Number(summary?.emailVerified || 0);
     considered += Number(summary?.considered || 0);
+    if (summary?.buyerEvidenceCompletion) {
+      for (const key of Object.keys(buyerEvidenceCompletion)) {
+        if (key === 'reasonCounts') {
+          for (const [reason, count] of Object.entries(summary.buyerEvidenceCompletion.reasonCounts || {})) {
+            buyerEvidenceCompletion.reasonCounts[reason] = (buyerEvidenceCompletion.reasonCounts[reason] || 0) + count;
+          }
+        } else {
+          buyerEvidenceCompletion[key] += Number(summary.buyerEvidenceCompletion[key] || 0);
+        }
+      }
+    }
     if (!summary?.considered) break;
   }
-  return { promoted, recovered, emailResolved, emailVerified, considered, summaries };
+  return { promoted, recovered, emailResolved, emailVerified, considered, summaries, buyerEvidenceCompletion };
 }
 
 // The recovery overlay belongs only to Anchor. Other tenants never acquire its
@@ -1619,6 +1631,19 @@ async function defaultScoutRampResearchScoped({
       first.emailVerified += second.emailVerified;
       first.considered += second.considered;
       first.summaries.push(...second.summaries);
+      if (second.buyerEvidenceCompletion && first.buyerEvidenceCompletion) {
+        for (const key of Object.keys(first.buyerEvidenceCompletion)) {
+          if (key === 'reasonCounts') {
+            for (const [reason, count] of Object.entries(second.buyerEvidenceCompletion.reasonCounts || {})) {
+              first.buyerEvidenceCompletion.reasonCounts[reason] = (
+                first.buyerEvidenceCompletion.reasonCounts[reason] || 0
+              ) + count;
+            }
+          } else {
+            first.buyerEvidenceCompletion[key] += Number(second.buyerEvidenceCompletion[key] || 0);
+          }
+        }
+      }
     }
   }
 

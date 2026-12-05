@@ -35,9 +35,31 @@ const BUSINESS_CLASSIFICATION_SEED_PATHS = Object.freeze([
   '/what-we-do',
 ]);
 
+// Facility-buyer substantiation crawl: procurement, operations, and vendor-facing pages.
+const FACILITY_BUYER_EVIDENCE_LINK_RE = /\b(?:about|facilit(?:y|ies)|operations?|procurement|purchasing|vendor|supplier|suppliers|rfp|bid|bids|careers?|jobs?|join[-_ ]?us|property[-_ ]?management|maintenance|distribution|warehouse|locations?)\b/i;
+
+const FACILITY_BUYER_EVIDENCE_SEED_PATHS = Object.freeze([
+  '/about',
+  '/about-us',
+  '/facilities',
+  '/operations',
+  '/procurement',
+  '/purchasing',
+  '/vendors',
+  '/vendor',
+  '/suppliers',
+  '/rfp',
+  '/careers',
+  '/jobs',
+  '/property-management',
+  '/services',
+  '/locations',
+]);
+
 const CRAWL_PURPOSE = Object.freeze({
   CONTACT_ENRICHMENT: 'contact_enrichment',
   BUSINESS_CLASSIFICATION: 'business_classification',
+  FACILITY_BUYER_EVIDENCE: 'facility_buyer_evidence',
 });
 
 const CRAWL_PRIORITY = Object.freeze({
@@ -48,6 +70,14 @@ const CRAWL_PRIORITY = Object.freeze({
 });
 
 function resolveCrawlProfile(options = {}) {
+  if (options.purpose === CRAWL_PURPOSE.FACILITY_BUYER_EVIDENCE
+    || options.crawlProfile === CRAWL_PURPOSE.FACILITY_BUYER_EVIDENCE) {
+    return {
+      purpose: CRAWL_PURPOSE.FACILITY_BUYER_EVIDENCE,
+      relevantLinkRe: options.relevantLinkRe || FACILITY_BUYER_EVIDENCE_LINK_RE,
+      guessedSeedPaths: options.guessedSeedPaths || FACILITY_BUYER_EVIDENCE_SEED_PATHS,
+    };
+  }
   if (options.purpose === CRAWL_PURPOSE.BUSINESS_CLASSIFICATION
     || options.crawlProfile === CRAWL_PURPOSE.BUSINESS_CLASSIFICATION) {
     return {
@@ -290,10 +320,12 @@ async function crawlWebsite(domain, fetchPage, options = {}) {
 module.exports = {
   RELEVANT_LINK_RE,
   BUSINESS_CLASSIFICATION_LINK_RE,
+  FACILITY_BUYER_EVIDENCE_LINK_RE,
   CRAWL_PRIORITY,
   CRAWL_PURPOSE,
   GUESSED_SEED_PATHS,
   BUSINESS_CLASSIFICATION_SEED_PATHS,
+  FACILITY_BUYER_EVIDENCE_SEED_PATHS,
   CrawlQueue,
   buildSeedUrls,
   buildUrl,

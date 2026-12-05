@@ -129,6 +129,22 @@ function promotionAdmissionContext(clientConfig, missionPayload) {
   return queueHygiene.admissionContextFromConfig(clientConfig, missionPayload || {});
 }
 
+function mergeBuyerEvidenceTelemetry(left = {}, right = {}) {
+  const merged = { ...left, reasonCounts: { ...(left.reasonCounts || {}) } };
+  for (const key of [
+    'candidatesDeferred', 'researchAttempted', 'pagesFetched', 'evidenceStatementsFound',
+    'candidatesWithNewEvidence', 'qualificationReevaluated', 'qualificationPassed',
+    'qualificationStillDeferred', 'qualificationRejected', 'durableEvidenceProduced',
+    'durableEvidenceReused', 'proceededToVerification',
+  ]) {
+    merged[key] = Number(left[key] || 0) + Number(right[key] || 0);
+  }
+  for (const [reason, count] of Object.entries(right.reasonCounts || {})) {
+    merged.reasonCounts[reason] = (merged.reasonCounts[reason] || 0) + count;
+  }
+  return merged;
+}
+
 function promotionServiceAreaMatch(record, clientConfig, missionPayload = null) {
   const admissionCtx = promotionAdmissionContext(clientConfig, missionPayload);
   const allowedCities = resolveMissionAllowedCities(admissionCtx);
@@ -231,8 +247,16 @@ async function promoteRecordScoped(record, {
     }
   }
 
-  console.log(`[promoteUnenriched] Re-enriching ${record.company || domain} (${domain})...`);
-  const enriched = await enrich(domain, 'owner', { ownerEvidence: Number(record.client_id) === 13 });
+  const buyerEvidenceCompletion = require('../services/scoutFacilityBuyerEvidenceCompletion');
+  let workingRecord = record;
+  const pendingContact = buyerEvidenceCompletion.readPendingContactResolution(record.notes);
+  let enriched = null;
+  if (pendingContact?.email) {
+    enriched = pendingContact;
+  } else {
+    console.log(`[promoteUnenriched] Re-enriching ${record.company || domain} (${domain})...`);
+    enriched = await enrich(domain, 'owner', { ownerEvidence: Number(record.client_id) === 13 });
+  }
   if (!enriched?.email) {
     await db.query(`
       UPDATE scout_unenriched
@@ -259,20 +283,52 @@ async function promoteRecordScoped(record, {
       reason: paidVerificationBlock.reason,
     };
   }
-  const verificationDeferral = queueHygiene.deferPaidVerificationBeforeBouncer(record);
+  let buyerEvidenceTelemetry = buyerEvidenceCompletion.emptyTelemetry();
+  if (pendingContact?.email) buyerEvidenceTelemetry.durableEvidenceReused += 1;
+
+  let verificationDeferral = queueHygiene.deferPaidVerificationBeforeBouncer(workingRecord);
+  if (verificationDeferral && !verificationDeferral.terminalize
+    && verificationDeferral.reason === 'qualification_evidence_deferred') {
+    const completion = await buyerEvidenceCompletion.attemptBuyerEvidenceCompletionBeforeBouncer(db, workingRecord, {
+      admissionContext: promotionAdmissionContext(clientConfig, missionPayload),
+      clientId: record.client_id,
+    });
+    buyerEvidenceTelemetry = mergeBuyerEvidenceTelemetry(buyerEvidenceTelemetry, completion.telemetry);
+    if (completion.blocked) {
+      return {
+        promoted: false, recovered: false, emailResolved: true, emailVerified: false,
+        reason: verificationDeferral.reason, buyerEvidenceCompletion: buyerEvidenceTelemetry,
+      };
+    }
+    if (completion.notes && completion.notes !== workingRecord.notes) {
+      workingRecord = { ...workingRecord, notes: completion.notes };
+      await db.query(`
+        UPDATE scout_unenriched SET notes = $3 WHERE id = $1 AND client_id = $2
+      `, [workingRecord.id, workingRecord.client_id, workingRecord.notes]);
+    }
+    verificationDeferral = completion.deferral;
+  }
   if (verificationDeferral?.terminalize) {
-    return queueHygiene.finalizeScoutUnenrichedPromotion(db, record, {
+    return queueHygiene.finalizeScoutUnenrichedPromotion(db, workingRecord, {
       promoted: false, recovered: false, emailResolved: true, emailVerified: false,
       reason: verificationDeferral.reason,
+      buyerEvidenceCompletion: buyerEvidenceTelemetry,
     });
   }
   if (verificationDeferral) {
+    const deferNotes = buyerEvidenceCompletion.appendPendingContactResolution(workingRecord.notes, enriched);
+    if (deferNotes !== workingRecord.notes) {
+      await db.query(`
+        UPDATE scout_unenriched SET notes = $3 WHERE id = $1 AND client_id = $2
+      `, [workingRecord.id, workingRecord.client_id, deferNotes]);
+    }
     return {
       promoted: false, recovered: false, emailResolved: true, emailVerified: false,
       reason: verificationDeferral.reason,
+      buyerEvidenceCompletion: buyerEvidenceTelemetry,
     };
   }
-  const verification = await verify(enriched.email, { ...lead, scoutUnenrichedRecord: record, clientId: record.client_id });
+  const verification = await verify(enriched.email, { ...lead, scoutUnenrichedRecord: workingRecord, clientId: record.client_id });
   if (verification.verificationBlocked) {
     return {
       promoted: false, recovered: false, emailResolved: true, emailVerified: false,
@@ -290,7 +346,7 @@ async function promoteRecordScoped(record, {
     (enriched.source || []).join('+'), { source_url: enriched.sourceUrl || null,
       verifier: verification.emailVerificationMethod, status: verification.emailStatus,
       resolved_at: new Date().toISOString() });
-  const businessEvidence = String(record.notes || '').match(/ \| business_evidence: (\{.*\})/);
+  const businessEvidence = String(workingRecord.notes || '').match(/ \| business_evidence: (\{.*\})/);
   if (businessEvidence) {
     try { enrichmentProvenance.business = JSON.parse(businessEvidence[1]); } catch (_) {}
   }
