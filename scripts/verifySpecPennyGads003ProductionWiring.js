@@ -17,8 +17,6 @@
 require('dotenv').config({ quiet: true });
 
 const https = require('node:https');
-const path = require('node:path');
-const { execFileSync } = require('node:child_process');
 const pool = require('../db');
 const {
   assessGoogleAdsReadiness,
@@ -37,7 +35,6 @@ const {
 const CLIENT_ID = 10;
 const OTHER_CLIENT_ID = 1;
 const DEPLOY_FLOOR_SHA = 'd54b6a52976e9a3a4afa1ebf9522a5d0a988b770';
-const GITHUB_REPO = 'pulseforgeatmns-ops/pulseforge-leadgen';
 const PRODUCTION_LOGIN_URL = 'https://pulseforge-leadgen-production.up.railway.app/login';
 
 const REQUIRED_GOOGLE_ENV_KEYS = Object.freeze([
@@ -303,7 +300,6 @@ async function run(options = {}) {
   const versionInfo = resolveGoogleAdsApiVersion();
   const missingGoogleEnv = requiredGoogleAdsEnv();
   const googleAdsEnvWarnings = googleAdsDeveloperTokenWarnings();
-  const mainAtOrAfterFloor = await mainHeadAtOrAfterDeployFloor(DEPLOY_FLOOR_SHA, mainSha);
 
   let bindingResult = { applied: false, skipped: true };
   if (options.applyBinding) {
@@ -414,9 +410,6 @@ module.exports = {
   sameSha,
   compareStatusAtOrAfter,
   shaAtOrAfter,
-  shasEqualOrPrefix,
-  localGitHeadAtOrAfterFloor,
-  mainHeadAtOrAfterDeployFloor,
   applyGoogleAdsBinding,
   run,
 };
