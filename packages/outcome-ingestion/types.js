@@ -101,6 +101,8 @@ const ERROR = Object.freeze({
   DATE_REQUIRED: 'DATE_REQUIRED',
   MAX_MUTATION_FORBIDDEN: 'MAX_MUTATION_FORBIDDEN',
   IDEMPOTENCY_REQUIRED: 'IDEMPOTENCY_REQUIRED',
+  /** Core entity-catalog SQL failed — must not be confused with NOT_FOUND. */
+  CATALOG_LOAD_FAILED: 'CATALOG_LOAD_FAILED',
 });
 
 /** Map platform lifecycle → opportunity.stage targets (where applicable). */
