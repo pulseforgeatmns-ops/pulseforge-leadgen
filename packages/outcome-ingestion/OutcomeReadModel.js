@@ -166,6 +166,7 @@ function buildOutcomeReadModel(input = {}) {
       source: attribution?.normalized?.lead_source
         || opportunity?.source
         || prospect?.acquisition_source
+        || prospect?.source
         || null,
       attributionStatus: attribution?.normalized?.attribution_status
         || opportunity?.attribution_status

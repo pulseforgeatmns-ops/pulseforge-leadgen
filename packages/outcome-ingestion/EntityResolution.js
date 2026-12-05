@@ -150,31 +150,37 @@ function resolveById(catalog, subject) {
 
   const kind = subject.kind;
   return (catalog.entities || []).filter((entity) => {
-    if (asText(entity.entityId) !== id
-      && asText(entity.prospectId) !== id
-      && asText(entity.opportunityId) !== id
-      && asText(entity.walkthroughActionId) !== id
-      && asText(entity.jobId) !== id
-      && asText(entity.companyId) !== id) {
-      return false;
-    }
+    // Typed exact-ID kinds resolve only the primary entity of that type.
+    // Linked walkthroughs/opportunities/jobs share prospectId etc. for
+    // enrichment — they must not compete as alternate ID matches (that
+    // previously turned a unique production prospect_id into AMBIGUOUS).
     if (kind === SUBJECT_KIND.PROSPECT_ID || kind === SUBJECT_KIND.LEAD) {
-      return entity.entityType === ENTITY_TYPE.PROSPECT || entity.prospectId === id;
+      return entity.entityType === ENTITY_TYPE.PROSPECT
+        && (asText(entity.entityId) === id || asText(entity.prospectId) === id);
     }
     if (kind === SUBJECT_KIND.OPPORTUNITY_ID) {
-      return entity.entityType === ENTITY_TYPE.OPPORTUNITY || entity.opportunityId === id;
+      return entity.entityType === ENTITY_TYPE.OPPORTUNITY
+        && (asText(entity.entityId) === id || asText(entity.opportunityId) === id);
     }
     if (kind === SUBJECT_KIND.WALKTHROUGH_ACTION_ID) {
       return entity.entityType === ENTITY_TYPE.WALKTHROUGH_REQUEST
-        || entity.walkthroughActionId === id;
+        && (asText(entity.entityId) === id || asText(entity.walkthroughActionId) === id);
     }
     if (kind === SUBJECT_KIND.COMPANY_ID) {
-      return entity.entityType === ENTITY_TYPE.COMPANY || entity.companyId === id;
+      return entity.entityType === ENTITY_TYPE.COMPANY
+        && (asText(entity.entityId) === id || asText(entity.companyId) === id);
     }
     if (kind === SUBJECT_KIND.JOB_ID) {
-      return entity.entityType === ENTITY_TYPE.JOB || entity.jobId === id;
+      return entity.entityType === ENTITY_TYPE.JOB
+        && (asText(entity.entityId) === id || asText(entity.jobId) === id);
     }
-    return true;
+    // Untyped id: any field match remains deterministic when unique.
+    return asText(entity.entityId) === id
+      || asText(entity.prospectId) === id
+      || asText(entity.opportunityId) === id
+      || asText(entity.walkthroughActionId) === id
+      || asText(entity.jobId) === id
+      || asText(entity.companyId) === id;
   });
 }
 

@@ -3,9 +3,14 @@
 /**
  * Build a tenant-scoped entity catalog for deterministic resolution.
  * Pure mapper over already-loaded rows (injectable for tests).
+ *
+ * Production prospect SELECT must match the live prospects schema
+ * (source / service_area_match — not location/city/acquisition_* columns).
+ * Gate 006/007 attribution + service location come from walkthrough
+ * agent_actions.payload (authoritative), not invented prospect columns.
  */
 
-const { ENTITY_TYPE } = require('./types');
+const { ENTITY_TYPE, ERROR } = require('./types');
 const { buildCandidate, uniqueCandidates } = require('./EntityResolution');
 const { deriveCurrentLifecycle } = require('./LifecyclePlan');
 
@@ -18,6 +23,69 @@ function prospectLabel(row) {
   return name || asText(row.email) || asText(row.company_name) || asText(row.id);
 }
 
+function walkthroughProspectId(row) {
+  const payload = row?.payload || {};
+  return asText(payload.prospect_id)
+    || asText(payload.identity?.prospectId)
+    || asText(payload.identity?.prospect_id)
+    || '';
+}
+
+function walkthroughServiceLocation(payload = {}, attribution = null) {
+  return asText(payload.contact?.city)
+    || asText(payload.service_location)
+    || asText(payload.city)
+    || asText(payload.location)
+    || asText(attribution?.raw?.service_location)
+    || asText(attribution?.raw?.city)
+    || '';
+}
+
+/**
+ * Attach Gate 006/007 walkthrough attribution + service location onto
+ * production-shaped prospect rows without inventing DB columns.
+ * Walkthroughs are expected newest-first; first hit wins.
+ */
+function enrichProspectsFromWalkthroughs(prospects, walkthroughs) {
+  const byProspect = new Map();
+  for (const wt of walkthroughs || []) {
+    const pid = walkthroughProspectId(wt);
+    if (!pid || byProspect.has(pid)) continue;
+    byProspect.set(pid, wt);
+  }
+
+  return (prospects || []).map((row) => {
+    const wt = byProspect.get(asText(row.id));
+    const payload = wt?.payload || {};
+    const attribution = payload.attribution || null;
+    const fromWalkthrough = walkthroughServiceLocation(payload, attribution);
+    return {
+      ...row,
+      _walkthrough_attribution: attribution,
+      _walkthrough_action_id: wt?.id || null,
+      _service_location: fromWalkthrough
+        || asText(row.service_area_match)
+        || null,
+    };
+  });
+}
+
+function prospectSource(row, attribution) {
+  return asText(attribution?.normalized?.lead_source)
+    || asText(row.acquisition_source)
+    || asText(row.source)
+    || '';
+}
+
+function prospectLocation(row, attribution) {
+  return asText(row._service_location)
+    || asText(row.service_area_match)
+    || asText(row.location)
+    || asText(row.city)
+    || asText(attribution?.raw?.service_location)
+    || '';
+}
+
 function buildEntityCatalog({
   tenantId,
   prospects = [],
@@ -28,25 +96,31 @@ function buildEntityCatalog({
   customers = [],
 } = {}) {
   const entities = [];
+  const enrichedProspects = enrichProspectsFromWalkthroughs(prospects, walkthroughs);
 
-  for (const row of prospects) {
-    const attribution = row.acquisition_metadata?.attribution || null;
+  for (const row of enrichedProspects) {
+    const attribution = row._walkthrough_attribution
+      || row.acquisition_metadata?.attribution
+      || null;
+    const location = prospectLocation(row, attribution) || null;
+    const source = prospectSource(row, attribution) || null;
     entities.push(buildCandidate({
       entityType: ENTITY_TYPE.PROSPECT,
       entityId: row.id,
       label: prospectLabel(row),
       prospectId: row.id,
       companyId: row.company_id || null,
-      location: row.location || row.city || row.service_area || attribution?.raw?.service_location || null,
-      source: row.acquisition_source || attribution?.normalized?.lead_source || null,
+      walkthroughActionId: row._walkthrough_action_id || null,
+      location,
+      source,
       attribution: attribution
         ? {
-          leadSource: attribution.normalized?.lead_source || row.acquisition_source || null,
+          leadSource: attribution.normalized?.lead_source || source,
           attributionStatus: attribution.normalized?.attribution_status || null,
           metadata: attribution,
         }
-        : (row.acquisition_source
-          ? { leadSource: row.acquisition_source, attributionStatus: null, metadata: null }
+        : (source
+          ? { leadSource: source, attributionStatus: null, metadata: null }
           : null),
       currentLifecycle: deriveCurrentLifecycle({
         hasProspect: true,
@@ -57,7 +131,8 @@ function buildEntityCatalog({
       evidence: [
         { field: 'name', value: prospectLabel(row) },
         row.email ? { field: 'email', value: row.email } : null,
-        row.location || row.city ? { field: 'location', value: row.location || row.city } : null,
+        location ? { field: 'location', value: location } : null,
+        source ? { field: 'source', value: source } : null,
       ].filter(Boolean),
     }));
   }
@@ -107,14 +182,12 @@ function buildEntityCatalog({
   for (const row of walkthroughs) {
     const payload = row.payload || {};
     const attribution = payload.attribution || null;
-    const location = payload.service_location
-      || payload.city
-      || payload.location
-      || attribution?.raw?.service_location
-      || null;
+    const location = walkthroughServiceLocation(payload, attribution) || null;
     const label = payload.business_name
       || payload.company_name
+      || payload.contact?.business_name
       || [payload.first_name, payload.last_name].filter(Boolean).join(' ')
+      || asText(payload.contact?.name)
       || location
       || row.id;
     entities.push(buildCandidate({
@@ -122,7 +195,7 @@ function buildEntityCatalog({
       entityId: row.id,
       label,
       walkthroughActionId: row.id,
-      prospectId: payload.prospect_id || null,
+      prospectId: walkthroughProspectId(row) || null,
       location,
       source: attribution?.normalized?.lead_source || null,
       attribution: attribution
@@ -135,7 +208,9 @@ function buildEntityCatalog({
       evidence: [
         { field: 'label', value: label },
         location ? { field: 'location', value: location } : null,
-        payload.email ? { field: 'email', value: payload.email } : null,
+        (payload.email || payload.contact?.email)
+          ? { field: 'email', value: payload.email || payload.contact.email }
+          : null,
       ].filter(Boolean),
     }));
   }
@@ -176,26 +251,67 @@ function buildEntityCatalog({
   };
 }
 
+function catalogLoadError(source, err) {
+  const message = asText(err?.message) || 'unknown error';
+  const error = new Error(`Entity catalog load failed (${source}): ${message}`);
+  error.code = ERROR.CATALOG_LOAD_FAILED;
+  error.source = source;
+  error.cause = err;
+  error.status = 503;
+  // Distinguish schema/programming failures from empty result sets.
+  error.detail = {
+    source,
+    sqlState: err?.code || null,
+    severity: err?.severity || null,
+  };
+  return error;
+}
+
+async function queryCatalogSource(pool, source, sql, params) {
+  try {
+    return await pool.query(sql, params);
+  } catch (err) {
+    throw catalogLoadError(source, err);
+  }
+}
+
 /**
  * Default SQL loader for production. Injectable pool.
+ *
+ * Core prospects SELECT uses only columns present on the live production
+ * schema. Attribution / click identifiers / service location are joined from
+ * walkthrough agent_actions (Gate 006/007 canonical path). Schema or
+ * programming errors fail closed — they never become an empty catalog.
  */
 async function loadEntityCatalogFromDb(pool, tenantId, { limit = 500 } = {}) {
   const clientId = Number(tenantId);
+  if (!Number.isInteger(clientId) || clientId <= 0) {
+    throw catalogLoadError('tenant', new Error('Valid tenantId is required'));
+  }
+
   const [prospects, companies, opportunities, walkthroughs, jobs, customers] = await Promise.all([
-    pool.query(
-      `SELECT id, first_name, last_name, email, company_id, location, city,
-              acquisition_source, acquisition_metadata, setter_status
+    queryCatalogSource(
+      pool,
+      'prospects',
+      `SELECT id, first_name, last_name, email, company_id, source,
+              service_area_match, setter_status, status,
+              created_at, updated_at
          FROM prospects
         WHERE client_id = $1
         ORDER BY updated_at DESC NULLS LAST, created_at DESC
         LIMIT $2`,
       [clientId, limit]
-    ).catch(() => ({ rows: [] })),
-    pool.query(
-      `SELECT id, name, location, city FROM companies WHERE client_id = $1 LIMIT $2`,
+    ),
+    queryCatalogSource(
+      pool,
+      'companies',
+      // companies.location exists (SPEC-249); companies.city does not.
+      `SELECT id, name, location FROM companies WHERE client_id = $1 LIMIT $2`,
       [clientId, limit]
-    ).catch(() => ({ rows: [] })),
-    pool.query(
+    ),
+    queryCatalogSource(
+      pool,
+      'opportunities',
       `SELECT id, prospect_id, company_id, service_type, stage, source,
               lead_source_detail, attribution_status, attribution_metadata,
               estimated_value_cents
@@ -204,8 +320,10 @@ async function loadEntityCatalogFromDb(pool, tenantId, { limit = 500 } = {}) {
         ORDER BY updated_at DESC
         LIMIT $2`,
       [clientId, limit]
-    ).catch(() => ({ rows: [] })),
-    pool.query(
+    ),
+    queryCatalogSource(
+      pool,
+      'walkthroughs',
       `SELECT id, payload, created_at
          FROM agent_actions
         WHERE client_id = $1
@@ -213,8 +331,10 @@ async function loadEntityCatalogFromDb(pool, tenantId, { limit = 500 } = {}) {
         ORDER BY created_at DESC
         LIMIT $2`,
       [clientId, limit]
-    ).catch(() => ({ rows: [] })),
-    pool.query(
+    ),
+    queryCatalogSource(
+      pool,
+      'revenue_jobs',
       `SELECT id, opportunity_id, customer_id, service_type, service_address, status,
               quoted_amount_cents, final_amount_cents
          FROM revenue_jobs
@@ -222,14 +342,16 @@ async function loadEntityCatalogFromDb(pool, tenantId, { limit = 500 } = {}) {
         ORDER BY updated_at DESC
         LIMIT $2`,
       [clientId, limit]
-    ).catch(() => ({ rows: [] })),
-    pool.query(
+    ),
+    queryCatalogSource(
+      pool,
+      'customers',
       `SELECT id, display_name, source_prospect_id, company_id, status
          FROM customers
         WHERE client_id = $1
         LIMIT $2`,
       [clientId, limit]
-    ).catch(() => ({ rows: [] })),
+    ),
   ]);
 
   return buildEntityCatalog({
@@ -246,4 +368,6 @@ async function loadEntityCatalogFromDb(pool, tenantId, { limit = 500 } = {}) {
 module.exports = {
   buildEntityCatalog,
   loadEntityCatalogFromDb,
+  enrichProspectsFromWalkthroughs,
+  catalogLoadError,
 };
