@@ -284,7 +284,7 @@ function openPanelMenu(panelId, anchor, focusLast = false) {
   const heading = text => { const h = element('div', text, 'menu-heading'); h.setAttribute('role', 'presentation'); menu.append(h); };
   const item = (text, action, opts = {}) => {
     const b = element('button', text); b.type = 'button'; b.tabIndex = -1; b.dataset.action = opts.id;
-    b.setAttribute('role', opts.checked === undefined ? 'menuitem' : 'menuitemradio');
+    b.setAttribute('role', opts.checked === undefined ? 'menuitem' : opts.checkRole || 'menuitemradio');
     if (opts.checked !== undefined) b.setAttribute('aria-checked', String(opts.checked));
     b.addEventListener('click', () => { closePanelMenu(); action(); (anchor.isConnected ? anchor : panelNodes.get(panelId))?.focus({ preventScroll: true }); });
     menu.append(b); items.push(b);
@@ -297,6 +297,20 @@ function openPanelMenu(panelId, anchor, focusLast = false) {
   for (const [label, dw, dh, id] of [['Wider', 40, 0, 'wider'], ['Narrower', -40, 0, 'narrower'], ['Taller', 0, 40, 'taller'], ['Shorter', 0, -40, 'shorter']]) item(`${label} (floats)`, () => resizeBy(panelId, node, dw, dh), { id });
   heading('Context');
   item(p.follow ? 'Pin to this record' : 'Follow the selection', () => send('pin_panel', { panelId, pinned: !!p.follow }), { id: 'pin' });
+  if (['email', 'investigation'].includes(p.toolId)) {
+    heading('View presence');
+    const presence = p.presence || { mode: 'follow', views: [] };
+    item('Follow across views', () => send('set_panel_presence', { panelId, mode: 'follow', views: [] }), { id: 'presence-follow', checked: presence.mode === 'follow' });
+    for (const view of ['focus', 'explore', 'spatial']) {
+      const shown = presence.mode === 'follow' || presence.views.includes(view);
+      item(`Show in ${view[0].toUpperCase() + view.slice(1)}`, () => {
+        const current = workspace.getState().panels.find(panel => panel.id === panelId)?.presence || { mode: 'follow', views: [] };
+        const views = current.mode === 'follow' ? ['focus', 'explore', 'spatial'].filter(item => item !== view)
+          : shown ? current.views.filter(item => item !== view) : [...current.views, view];
+        if (views.length) send('set_panel_presence', { panelId, mode: 'views', views });
+      }, { id: `presence-${view}`, checked: shown, checkRole: 'menuitemcheckbox' });
+    }
+  }
   heading('Panel');
   item('Minimize', () => send('minimize_panel', { panelId }), { id: 'minimize' });
   item('Close', () => closePanel(panelId), { id: 'close' });
@@ -372,7 +386,9 @@ function render(state) {
   const selectedRecord = recordFor(state.selected);
   const focusBusiness = state.workspaceView === 'focus' && selectedRecord?.kind === 'object' && selectedRecord.businessProfile;
   const standardWithoutField = ['focus', 'explore'].includes(state.workspaceView), spatialView = state.workspaceView === 'spatial';
-  const presentationState = standardWithoutField ? { ...state, fieldMode: 'hidden' } : spatialView ? { ...state, fieldMode: 'expanded' } : state;
+  const presentInView = panel => !['focus', 'explore', 'spatial'].includes(state.workspaceView) || panel.presence?.mode !== 'views' || panel.presence.views.includes(state.workspaceView);
+  const presentationPanels = state.panels.filter(presentInView);
+  const presentationState = standardWithoutField ? { ...state, panels: presentationPanels, fieldMode: 'hidden' } : spatialView ? { ...state, panels: presentationPanels, fieldMode: 'expanded' } : { ...state, panels: presentationPanels };
   const layout = workspaceGeometry(presentationState, area.width, area.height);
   const field = innerWidth <= 700 && presentationState.fieldMode === 'docked' ? { x: 0, y: 0, width: area.width, height: area.height } : layout.field;
   $('field').hidden = standardWithoutField;
@@ -413,22 +429,22 @@ function render(state) {
     const stacked = !compact && layout.stacked.includes(panel.id);
     node.dataset.stacked = String(stacked);
     if (focusBusiness && !state.viewLayouts.focus?.customized && panel.toolId === 'domain' && panel.recordId === state.selected && !compact) {
-      const regions = state.panels.filter(item => !item.minimized).map(item => layout.panels[item.id]).filter(Boolean);
+      const regions = presentationPanels.filter(item => !item.minimized).map(item => layout.panels[item.id]).filter(Boolean);
       if (regions.length) {
         const left = Math.min(...regions.map(item => item.x)), top = Math.min(...regions.map(item => item.y));
         const right = Math.max(...regions.map(item => item.x + item.width)), bottom = Math.max(...regions.map(item => item.y + item.height));
         x = left; y = top; width = right - left; height = bottom - top;
       }
     }
-    node.hidden = panel.minimized || stacked || presentationState.fieldMode === 'expanded' || spatialView || (compact && !focusBusiness && state.focused !== panel.id) || (focusBusiness && panel.toolId === 'investigation');
+    node.hidden = !presentInView(panel) || panel.minimized || stacked || presentationState.fieldMode === 'expanded' || spatialView || (compact && !focusBusiness && state.focused !== panel.id);
     Object.assign(node.style, { width: `${width}px`, height: `${height}px`, left: `${x}px`, top: `${y}px`, right: 'auto', zIndex: state.focused === panel.id ? '20' : '10' });
     node.querySelector('.trail').textContent = `Shared trail: ${state.trail.map(id => fixture.records.find(r => r.id === id).name).join(' → ') || 'No selection'}`;
   }
   // Keep buttons stable during focus and pointer interactions.
-  const signature = state.panels.map(p => `${p.id}:${p.minimized}:${layout.stacked.includes(p.id)}`).join('|');
+  const signature = state.panels.map(p => `${p.id}:${p.minimized}:${presentInView(p)}:${layout.stacked.includes(p.id)}`).join('|');
   if (tabs.dataset.signature !== signature) {
     tabs.dataset.signature = signature;
-    tabs.replaceChildren(...state.panels.map(p => {
+    tabs.replaceChildren(...state.panels.filter(presentInView).map(p => {
       const selectPanel = () => {
         if (workspace.getState().workspaceView === 'spatial') send('set_workspace_view', { mode: 'explore' });
         if (workspace.getState().fieldMode === 'expanded') send('set_field_mode', { mode: 'docked' });
@@ -451,7 +467,7 @@ function render(state) {
       return tab;
     }));
   }
-  tabs.querySelectorAll('button').forEach((b, i) => b.setAttribute('aria-pressed', String(state.panels[i].id === state.focused)));
+  tabs.querySelectorAll('button').forEach((b, i) => b.setAttribute('aria-pressed', String(presentationPanels[i].id === state.focused)));
   $('selection').textContent = state.selected ? `Shared selection · ${recordFor(state.selected).name}` : 'No selection · choose a domain';
   const stackedCount = innerWidth > 700 ? layout.stacked.length : 0;
   tabs.dataset.stackedNote = stackedCount ? `${stackedCount} stacked to keep panels usable` : '';

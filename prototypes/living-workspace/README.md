@@ -187,6 +187,31 @@ V1.1.2 tablet acceptance:
 6. Open **Layouts** and select the view-specific reset. Confirm only then does the active standard view return to its default and saved named Layouts remain unchanged.
 7. In Explore, arrange Details and Email at an arbitrary split, edit the draft, and ask Max **Make the email longer please.** Confirm Explore, the draft, and both Working Cell rectangles remain intact.
 
+## V1.1.3 — Max workspace agency and view presence
+
+Working Cell artifacts and view presence are now independent. An Email draft remains one tenant-scoped artifact—with one identity, current content, and revision history—while its panel can be **Explore only**, present in any selected combination of Focus/Explore/Spatial, or set to **Follow across views**. Each participating standard view still retains its own operator-owned geometry. Removing a view from presence does not erase that view's saved rectangle.
+
+Use a Working Cell's existing overflow menu under **View presence** to choose **Follow across views** or toggle **Show in Focus**, **Show in Explore**, and **Show in Spatial**. Newly created Email and Investigation cells default to Explore. Existing persisted cells without presence metadata retain the earlier follow-across-views behavior. Presence is a composition change, so Layout Lock blocks both direct and Max-requested presence changes; artifact editing remains available while locked.
+
+The deterministic Max fixture now resolves requests into a normalized target, intent family, operation, and constraints before planning registered commands. This keeps artifact edits distinct from workspace manipulation:
+
+- **Please lengthen the email** revises the current operator-edited draft and preserves cell geometry.
+- **Make the email bigger** resizes the Email Working Cell without changing its content or revision.
+- **Put the email beside the research** reveals and arranges both cells in Explore without changing either artifact.
+- **Show this email in Focus too**, **Leave this email in Explore**, and **Keep this with me when I switch views** update presence metadata without copying the cell.
+
+Max also uses the same governed boundary for reveal, minimize/hide, expand, dock/float, resize, arrange, presence, and restore operations. Explicit geometry requests are rejected in operator language while Layout Lock is active. Unsupported requests against a resolved artifact acknowledge that artifact and ask for a supported edit without exposing dock names, panel counts, ratios, or other implementation state.
+
+V1.1.3 tablet acceptance:
+
+1. In Explore, ask Max to write the fictional Northgate email. Confirm it defaults to Explore and retains the missing-recipient warning.
+2. Resize the Email, switch to Focus, and confirm it is absent. Return to Explore and confirm the same draft and rectangle return.
+3. From the Email overflow menu, enable **Show in Focus**. Give it a different Focus rectangle and confirm Focus and Explore restore their independent geometry.
+4. Select **Follow across views** and switch Focus → Explore → Spatial. Confirm the one Email remains available without duplicated content or shared geometry.
+5. Edit the draft, ask **Please lengthen the email**, and confirm the edit survives in a new revision without resizing. Then ask **Make the email bigger** and confirm only geometry changes.
+6. Ask **Put the email beside the research** and confirm both appear side by side in Explore with unchanged content.
+7. Enable Layout Lock. Confirm **Make the email bigger** and presence requests are declined, while **Add a little more detail to the email** still creates a governed artifact revision.
+
 ## V1.1.1 — Direct manipulation and artifact-aware Max
 
 Investigation and Email cells now expose generous, visually quiet resize hit zones on all four edges and four corners. Left/top gestures update the origin as well as size, southeast gestures remain natural, and type-specific minimums prevent unusable geometry. Header dragging remains the movement affordance; inputs, text selection, tabs, buttons, and resize zones do not initiate movement. Layout Lock blocks geometry gestures while leaving artifact editing available.

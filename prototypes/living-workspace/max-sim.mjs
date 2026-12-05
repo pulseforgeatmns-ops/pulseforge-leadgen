@@ -45,6 +45,51 @@ function findObject(text, fixture) {
 const findDomain = (text, fixture) => fixture.overview.domains.find(d => new RegExp(`\\b${d.id}\\b`).test(text));
 const domainRecord = (fixture, id) => fixture.records.find(r => r.kind === 'domain' && r.domain === id);
 
+// Stable semantic boundary for the fixture interpreter. Future production
+// resolution can replace this parser while keeping the governed operations.
+export function resolveMaxIntent(utterance, state, fixture) {
+  const text = String(utterance).toLowerCase().replace(/^\s*(hey\s+)?max[,:]?\s*/, '').replace(/[.!?]+$/, '').trim();
+  const selected = fixture.records.find(record => record.id === state.selected);
+  const explicitTool = /\b(email|draft|subject|opening|closing)\b/.test(text) ? 'email'
+    : /\b(research|investigation|evidence)\b/.test(text) ? 'investigation' : /\b(details|profile)\b/.test(text) ? 'domain' : null;
+  const activeTool = state.activeWorkingCellId?.split(':')[0];
+  const toolId = explicitTool || (['email', 'investigation'].includes(activeTool) ? activeTool : null);
+  const recordId = selected?.id || state.activeWorkingCellId?.split(':').slice(1).join(':') || null;
+  const target = toolId ? { kind: toolId === 'email' ? 'artifact_and_cell' : 'working_cell', toolId, recordId, panelId: recordId ? `${toolId}:${recordId}` : null,
+    resolution: explicitTool ? 'explicit' : 'active' } : selected ? { kind: 'selected_record', recordId: selected.id, resolution: 'context' } : null;
+  const base = (family, operation, extra = {}) => ({ family, operation, target, constraints: { selectedId: selected?.id || null,
+    activeCellId: state.activeWorkingCellId || null, workspaceView: state.workspaceView, operatorArtifactIsSource: family === 'artifact_edit' }, ...extra });
+
+  if (toolId && /\b(follow|keep).*(across|when i switch|with me)\b/.test(text)) return base('view_presence', 'follow_views');
+  const view = ['focus', 'explore', 'spatial'].find(name => new RegExp(`\\b${name}\\b`).test(text));
+  if (toolId && view && /\b(don't|do not|remove|not in|leave out|without)\b/.test(text)) return base('view_presence', 'remove_from_view', { view });
+  if (toolId && view && /\b(show|bring|add).*(too|also|in)|\binto\b/.test(text)) return base('view_presence', 'add_to_view', { view });
+  if (toolId && view && /\b(keep|leave|only)\b/.test(text)) return base('view_presence', 'set_views', { views: [view] });
+  if (/\b(beside|next to|alongside|side by side)\b/.test(text) && /\b(email|draft)\b/.test(text) && /\b(research|investigation|evidence)\b/.test(text))
+    return { family: 'workspace_manipulation', operation: 'arrange_side_by_side', targets: ['email', 'investigation'], target,
+      constraints: { selectedId: selected?.id || null, workspaceView: state.workspaceView } };
+  if (toolId && /\b(bigger|larger|more (room|space)|increase .*size|enlarge)\b/.test(text)) return base('workspace_manipulation', 'resize_larger');
+  if (toolId && /\b(smaller|less (room|space)|decrease .*size|shrink)\b/.test(text)) return base('workspace_manipulation', 'resize_smaller');
+  if (toolId && /\bmaximi[sz]e\b|\bfill the workspace\b|\bexpand (?:the )?(?:working )?(?:cell|panel)\b/.test(text)) return base('workspace_manipulation', 'expand');
+  if (toolId && /\bminimi[sz]e\b/.test(text)) return base('workspace_manipulation', 'minimize');
+  if (toolId && /\b(hide|dismiss)\b/.test(text)) return base('workspace_manipulation', 'hide');
+  if (toolId && /\bfloat|free ?form\b/.test(text)) return base('workspace_manipulation', 'float');
+  const dock = toolId && text.match(/\b(?:dock|move|put)\b.*\b(left|right|top|bottom)\b/)?.[1];
+  if (dock) return base('workspace_manipulation', 'dock', { dock });
+  if (toolId && (toolId === 'email' || /\bworking cell\b/.test(text)) && /\b(open|reveal|restore|show)\b/.test(text)) return base('navigation', 'reveal');
+  if (toolId === 'email') {
+    const operation = /\b(lengthen|make .*longer|add (a little )?(more )?detail|expand (this|it|the email))\b/.test(text) ? 'increase_length'
+      : /\b(shorten|make .*shorter|cut .*down)\b/.test(text) ? 'decrease_length' : /\bwarmer\b/.test(text) ? 'make_warmer'
+        : /\bmore direct\b/.test(text) ? 'make_more_direct' : /\bless salesy\b/.test(text) ? 'less_salesy'
+          : /\bmore conversational\b/.test(text) ? 'more_conversational' : /\b(rewrite|stronger|change).*subject\b/.test(text) ? 'rewrite_subject'
+            : /\b(change|rewrite).*opening\b/.test(text) ? 'rewrite_opening' : /\b(rewrite|change).*(last paragraph|closing)\b/.test(text) ? 'rewrite_closing'
+              : /\bundo( that| the change)?|go back|restore my version\b/.test(text) ? 'undo' : null;
+    if (operation) return base('artifact_edit', operation);
+    if (/\bemail|draft|subject\b/.test(text) && !/\b(write|draft|compose|open|show|reveal)\b/.test(text)) return base('unsupported', 'unknown');
+  }
+  return null;
+}
+
 function label(step, fixture) {
   const rec = id => fixture.records.find(r => r.id === id)?.name || id;
   const panel = id => { const [tool, recordId] = String(id).split(':'); return `${toolTitle(tool)} (${rec(recordId)})`; };
@@ -52,6 +97,7 @@ function label(step, fixture) {
     case 'focus_domain': return step.domainId ? `focus_domain → ${step.domainId}` : 'focus_domain → overview';
     case 'select_entity': return `select_entity → ${rec(step.recordId)}`;
     case 'open_tool': return `open_tool → ${toolTitle(step.toolId)} for ${rec(step.recordId)}`;
+    case 'set_panel_presence': return `set_panel_presence → ${panel(step.panelId)} ${step.mode === 'follow' ? 'follows views' : step.views.join(', ')}`;
     case 'retarget_panel': return `retarget_panel → ${panel(step.panelId)} now shows ${rec(step.recordId)}`;
     case 'dock_panel': return `dock_panel → ${panel(step.panelId)} ${step.dock}`;
     case 'set_field_mode': return `set_field_mode → ${step.mode}`;
@@ -173,17 +219,92 @@ export function planMaxTurn(utterance, state, fixture, env = {}) {
     const workflow = objective ? state.objectiveWorkflows[objective.id] : null;
     const score = calculateScorecard(sel, workflow), decision = deriveBusinessDecision(sel, workflow), verified = workflow?.proposal?.verification.qualificationRequirementSatisfied;
     const emailId = `email:${sel.id}`, email = state.workingCells?.[emailId], emailActive = state.activeWorkingCellId === emailId;
+    const normalized = resolveMaxIntent(utterance, state, fixture);
+    if (normalized?.target?.toolId === 'email' && !email)
+      return say('email-target', 'I can see which email you mean, but there is no draft for this business yet. Ask me to write one first.');
+    if (normalized?.family === 'artifact_edit') {
+      const transformations = { increase_length: 'longer', decrease_length: 'shorter', make_warmer: 'warmer', make_more_direct: 'direct',
+        less_salesy: 'less_salesy', more_conversational: 'conversational', rewrite_subject: 'subject', rewrite_opening: 'opening', rewrite_closing: 'closing' };
+      if (normalized.operation === 'undo') return plan('email-undo', [{ type: 'undo_email_revision', cellId: emailId }], after =>
+        `Restored the version immediately before Max’s last revision. Current revision ${after.workingCells[emailId].revision}; the Working Cell remains available.`);
+      const transformation = transformations[normalized.operation];
+      if (transformation) return plan('email-revise', [{ type: 'revise_email_draft', cellId: emailId, transformation }], after =>
+        `Updated the current operator-edited draft to be ${transformation === 'subject' ? 'clearer in the subject' : transformation}. Revision ${after.workingCells[emailId].revision}; nothing was sent.`);
+    }
+    if (normalized?.family === 'view_presence') {
+      if (state.layoutLocked) return say('presence-locked', 'Your layout is locked, so I left where this Working Cell appears unchanged. Artifact content remains editable.');
+      const panel = panelFor(state, normalized.target.toolId, sel.id);
+      const reveal = panel ? [] : panelSteps(state, normalized.target.toolId, sel.id, 'right');
+      const current = panel?.presence || { mode: 'follow', views: [] };
+      let mode = 'views', views = [...current.views];
+      if (normalized.operation === 'follow_views') { mode = 'follow'; views = []; }
+      else if (normalized.operation === 'set_views') views = normalized.views;
+      else if (normalized.operation === 'add_to_view') views = current.mode === 'follow' ? [normalized.view] : [...new Set([...views, normalized.view])];
+      else if (normalized.operation === 'remove_from_view') {
+        views = current.mode === 'follow' ? ['focus', 'explore', 'spatial'].filter(view => view !== normalized.view) : views.filter(view => view !== normalized.view);
+        if (!views.length) return say('presence-clarify', 'That would hide the Working Cell from every standard view. Tell me which view should keep it.');
+      }
+      const steps = explicitLayout([...reveal, { type: 'set_panel_presence', panelId: `${normalized.target.toolId}:${sel.id}`, mode, views }]);
+      return plan('presence-update', steps, after => {
+        const updated = panelFor(after, normalized.target.toolId, sel.id)?.presence;
+        return updated?.mode === 'follow' ? `The ${toolTitle(normalized.target.toolId)} Working Cell will follow you across standard views; each view keeps its own geometry.`
+          : `The ${toolTitle(normalized.target.toolId)} Working Cell now appears in ${updated.views.map(view => view[0].toUpperCase() + view.slice(1)).join(' and ')}. Its artifact and saved per-view geometry are unchanged.`;
+      });
+    }
+    if (normalized?.family === 'navigation' && normalized.operation === 'reveal') {
+      if (state.layoutLocked) return say('reveal-locked', 'Your layout is locked, so I left the Working Cell hidden. Its artifact is still available.');
+      const steps = explicitLayout([{ type: 'set_workspace_view', mode: state.workspaceView === 'spatial' ? 'explore' : state.workspaceView },
+        ...panelSteps(state, normalized.target.toolId, sel.id, 'right')]);
+      return plan('cell-reveal', steps, after => panelFor(after, normalized.target.toolId, sel.id)
+        ? `Revealed the ${toolTitle(normalized.target.toolId)} Working Cell without changing its artifact.` : `I could not reveal that Working Cell.`);
+    }
+    if (normalized?.family === 'workspace_manipulation') {
+      if (state.layoutLocked) return say('workspace-locked', 'Your layout is locked, so I left the Working Cells exactly where they are. I can still edit the email content if you ask.');
+      if (normalized.operation === 'resize_larger' || normalized.operation === 'resize_smaller') {
+        const panel = panelFor(state, normalized.target.toolId, sel.id);
+        if (!panel) return say('workspace-target', `I can see which ${normalized.target.toolId} Working Cell you mean, but it is not open yet.`);
+        const scale = normalized.operation === 'resize_larger' ? 1.2 : .82;
+        const steps = explicitLayout([{ type: 'resize_panel', panelId: panel.id, x: panel.x, y: panel.y,
+          width: Math.round(panel.width * scale), height: Math.round(panel.height * scale) }]);
+        return plan('email-cell-resize', steps, after => {
+          const updated = panelFor(after, panel.toolId, panel.recordId);
+          return `Resized the ${toolTitle(panel.toolId)} Working Cell. The email content and revision history did not change.`;
+        });
+      }
+      if (['expand', 'minimize', 'hide', 'float', 'dock'].includes(normalized.operation)) {
+        const panel = panelFor(state, normalized.target.toolId, sel.id);
+        if (!panel) return say('workspace-target', `I can see which ${normalized.target.toolId} Working Cell you mean, but it is not open yet.`);
+        let command;
+        if (normalized.operation === 'expand') command = panel.maximized ? { type: 'focus_panel', panelId: panel.id } : { type: 'maximize_panel', panelId: panel.id };
+        else if (normalized.operation === 'minimize' || normalized.operation === 'hide') command = { type: 'minimize_panel', panelId: panel.id };
+        else command = { type: 'dock_panel', panelId: panel.id, dock: normalized.operation === 'float' ? 'floating' : normalized.dock };
+        return plan('cell-geometry', explicitLayout([command]), after => `Updated the ${toolTitle(panel.toolId)} Working Cell. Its artifact content is unchanged.`);
+      }
+      if (normalized.operation === 'arrange_side_by_side') {
+        const steps = explicitLayout([{ type: 'set_workspace_view', mode: 'explore' }, ...panelSteps(state, 'investigation', sel.id, 'left'), ...panelSteps(state, 'email', sel.id, 'right'),
+          { type: 'set_panel_presence', panelId: `investigation:${sel.id}`, mode: 'views', views: ['explore'] },
+          { type: 'set_panel_presence', panelId: `email:${sel.id}`, mode: 'views', views: ['explore'] },
+          { type: 'dock_panel', panelId: `investigation:${sel.id}`, dock: 'left' }, { type: 'dock_panel', panelId: `email:${sel.id}`, dock: 'right' }]);
+        return plan('email-research-arrange', steps, after => panelFor(after, 'email', sel.id) && panelFor(after, 'investigation', sel.id)
+          ? 'Placed the email beside the research in Explore. Neither artifact was changed.' : 'I could not confirm both Working Cells, so I left their content unchanged.');
+      }
+    }
     if (/write|draft|compose/.test(text) && /email/.test(text)) {
-      const steps = explicitLayout([{ type: 'create_email_cell', recordId: sel.id }, ...panelSteps(state, 'email', sel.id, 'right'), { type: 'set_workspace_view', mode: 'explore' }]);
+      const steps = explicitLayout([{ type: 'create_email_cell', recordId: sel.id }, { type: 'set_workspace_view', mode: 'explore' }, ...panelSteps(state, 'email', sel.id, 'right'),
+        { type: 'set_panel_presence', panelId: emailId, mode: 'views', views: ['explore'] }]);
       return plan('email-create', steps, after => after.workingCells?.[emailId]
         ? `${email ? 'Opened the existing' : 'Created a'} fictional email draft for ${sel.name}. The recipient is still missing because no verified direct email exists. Nothing was sent.`
         : 'I could not confirm a draft, so nothing was sent.');
     }
     if (/open|show|reveal/.test(text) && /(email|draft)/.test(text)) {
       if (!email) return say('email-open', 'There is no email draft for this business yet. Ask me to write one.');
-      return plan('email-open', explicitLayout([...panelSteps(state, 'email', sel.id, 'right'), { type: 'set_workspace_view', mode: 'explore' }]), after => panelFor(after, 'email', sel.id) ? `Opened the current revision ${email.revision} draft. Nothing was sent.` : 'I could not reveal the draft.');
+      const current = panelFor(state, 'email', sel.id)?.presence;
+      const views = current?.mode === 'views' ? [...new Set([...current.views, 'explore'])] : ['explore'];
+      return plan('email-open', explicitLayout([{ type: 'set_workspace_view', mode: 'explore' }, ...panelSteps(state, 'email', sel.id, 'right'),
+        { type: 'set_panel_presence', panelId: emailId, mode: current?.mode === 'follow' ? 'follow' : 'views', views: current?.mode === 'follow' ? [] : views },
+        ]), after => panelFor(after, 'email', sel.id) ? `Opened the current revision ${email.revision} draft. Nothing was sent.` : 'I could not reveal the draft.');
     }
-    const artifactIntent = /\b(email|subject|opening|last paragraph)\b/.test(text) || emailActive;
+    const artifactIntent = !normalized && (/\b(email|subject|opening|last paragraph)\b/.test(text) || emailActive);
     const transform = artifactIntent && /(make .*shorter|shorten|cut .*down)/.test(text) ? 'shorter'
       : artifactIntent && /(make .*longer|expand (this|it|the email)|add .*detail)/.test(text) ? 'longer'
         : artifactIntent && /(more direct)/.test(text) ? 'direct'
@@ -238,6 +359,8 @@ export function planMaxTurn(utterance, state, fixture, env = {}) {
       if (!score.delta) return say('business-score-change', `The score has not changed from its ${score.baselineOverall} fixture baseline. No newly verified criterion is available.`);
       return say('business-score-change', `The weighted assessment increased ${score.delta} points from ${score.baselineOverall} to ${score.overall}. ${score.changes.map(change => `${change.factor} gained ${change.points} criterion points because ${change.criterion.toLowerCase()}.`).join(' ')} Opportunity potential is ${decision.potential.score}/100 and contact intelligence is ${decision.contactIntelligence.score}/100; neither changes the explicit operational or authorization gates.`);
     }
+    if (normalized?.family === 'unsupported' && normalized.target?.toolId === 'email')
+      return say('email-unsupported', `I can see the ${sel.name} email, but I don't support that edit yet. I left the draft and its Working Cell unchanged.`);
   }
 
   if (/\b(what|where)\b.*\b(looking at|am i|see|context|selected|in view)\b|^(status|context)$/.test(text)) {
@@ -368,7 +491,7 @@ export function planMaxTurn(utterance, state, fixture, env = {}) {
     if (!state.panels.length) return say('close', 'There are no panels open.');
     return plan('close', layoutChange(state.panels.map(p => ({ type: 'close_panel', panelId: p.id }))), after => `Closed ${state.panels.length - after.panels.length} panel(s). Your selection is still available.`);
   }
-  return say('unknown', `I didn’t find that in ${ctx.tenant}. Right now: ${ctx.summary}. Try “show me ${fixture.records.find(r => r.kind === 'object' && r.domain === 'acquisition')?.name || 'a prospect'}”, “open the investigation”, or “expand the spatial field”.`);
+  return say('unknown', `I didn’t find that in ${ctx.tenant}. Name the Working Cell and what you want changed, or ask me to show the current business.`);
 }
 
 // Context-aware suggestions for the conversation (touch-friendly shortcuts that submit the same text).

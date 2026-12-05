@@ -22,7 +22,7 @@ export function createWorkspace(fixtures, initialTenant = Object.keys(fixtures)[
   const navKeys = ['selected', 'fieldFocus', 'lens', 'entityQuery', 'entityDomain', 'workspaceView', 'businessSection', 'activeWorkingCellId'];
   let navPast = [], navFuture = [], preference = null, lastResult = { ok: true };
   const capture = () => Object.fromEntries(layoutKeys.map(key => [key, clone(state[key])]));
-  const layoutCommands = new Set(['open_tool', 'dock_panel', 'resize_panel', 'move_panel', 'maximize_panel', 'close_panel', 'minimize_panel', 'restore_panel', 'set_field_mode', 'restore_checkpoint', 'pin_panel', 'set_field_dock', 'arrange_layout', 'save_layout', 'load_layout', 'delete_layout', 'reset_standard_view']);
+  const layoutCommands = new Set(['open_tool', 'dock_panel', 'resize_panel', 'move_panel', 'maximize_panel', 'close_panel', 'minimize_panel', 'restore_panel', 'set_panel_presence', 'set_field_mode', 'restore_checkpoint', 'pin_panel', 'set_field_dock', 'arrange_layout', 'save_layout', 'load_layout', 'delete_layout', 'reset_standard_view']);
   const isProtectedLayoutStep = step => layoutCommands.has(step?.type) || ['checkpoint_layout', 'undo_layout', 'redo_layout'].includes(step?.type);
   const storageKey = id => `pulseforge.fixture.layouts.v1.${id}`;
   const preferenceKey = id => `pulseforge.fixture.workspace.v1.${id}`;
@@ -103,7 +103,9 @@ export function createWorkspace(fixtures, initialTenant = Object.keys(fixtures)[
         Object.hasOwn(tools, p.toolId) && ['left', 'right', 'top', 'bottom', 'floating'].includes(p.dock)
         && ['x', 'y', 'width', 'height'].every(k => Number.isFinite(p[k]) && p[k] >= 0 && p[k] <= 4000)
         && p.width >= 280 && p.width <= 2000 && p.height >= 200 && p.height <= 1400
-        && typeof p.minimized === 'boolean' && typeof p.maximized === 'boolean');
+        && typeof p.minimized === 'boolean' && typeof p.maximized === 'boolean'
+        && (p.presence === undefined || (p.presence?.mode === 'follow' || (p.presence?.mode === 'views' && Array.isArray(p.presence.views)
+          && p.presence.views.length > 0 && p.presence.views.every(view => standardViews.includes(view))))));
   }
   function readLayouts(id) {
     try {
@@ -254,7 +256,7 @@ export function createWorkspace(fixtures, initialTenant = Object.keys(fixtures)[
         if (!proposal || proposal.status !== 'proposed' || proposal.id !== step.proposalId || proposal.revision !== step.proposalRevision) return reject('stale_proposal');
       }
       if (!applyCommand(next, { ...step, source: command.source })) return reject('invalid_command');
-      if (command.source === 'max' && ['dock_panel', 'resize_panel', 'move_panel', 'maximize_panel', 'close_panel', 'minimize_panel', 'restore_panel', 'set_field_mode', 'restore_checkpoint', 'set_field_dock', 'arrange_layout', 'load_layout'].includes(step.type)) next.workspaceView = 'custom';
+      if (command.source === 'max' && ['set_field_mode', 'restore_checkpoint', 'set_field_dock', 'arrange_layout', 'load_layout'].includes(step.type)) next.workspaceView = 'custom';
       if (layoutCommands.has(step.type) && standardViews.includes(next.workspaceView) && !['save_layout', 'delete_layout', 'reset_standard_view'].includes(step.type)) {
         rememberView(next, ['dock_panel', 'resize_panel', 'move_panel', 'maximize_panel'].includes(step.type));
       }
@@ -303,7 +305,8 @@ export function createWorkspace(fixtures, initialTenant = Object.keys(fixtures)[
     emit(); return true;
   }
   const templateOf = s => ({ fieldDock: s.fieldDock, fieldRatio: s.fieldRatio, fieldMode: s.fieldMode,
-    panels: s.panels.map(({ toolId, dock, x, y, width, height, minimized, maximized }) => ({ toolId, dock, x, y, width, height, minimized, maximized })) });
+    panels: s.panels.map(({ toolId, dock, x, y, width, height, minimized, maximized, presence }) => ({ toolId, dock, x, y, width, height, minimized, maximized,
+      presence: clone(presence || { mode: 'follow', views: [] }) })) });
   function standardDefault(s, view) {
     const template = templateOf(s);
     template.panels = template.panels.map(panel => ({ ...panel, minimized: false, maximized: false,
@@ -322,7 +325,8 @@ export function createWorkspace(fixtures, initialTenant = Object.keys(fixtures)[
     const used = new Set();
     next.panels.forEach(p => {
       const index = template.panels.findIndex((slot, i) => !used.has(i) && slot.toolId === p.toolId);
-      if (index >= 0) { used.add(index); for (const key of ['dock', 'x', 'y', 'width', 'height', 'minimized', 'maximized']) p[key] = template.panels[index][key]; }
+      if (index >= 0) { used.add(index); for (const key of ['dock', 'x', 'y', 'width', 'height', 'minimized', 'maximized']) p[key] = template.panels[index][key];
+        p.presence = clone(template.panels[index].presence || { mode: 'follow', views: [] }); }
     });
     return true;
   }
@@ -416,6 +420,18 @@ export function createWorkspace(fixtures, initialTenant = Object.keys(fixtures)[
       case 'set_active_working_cell':
         if (command.cellId !== null && !next.workingCells[command.cellId] && !/^investigation:[a-z0-9-]+$/.test(command.cellId)) return false;
         next.activeWorkingCellId = command.cellId; break;
+      case 'set_panel_presence': {
+        if (!panel || !['email', 'investigation'].includes(panel.toolId) || !['follow', 'views'].includes(command.mode)) return false;
+        const views = command.mode === 'follow' ? [] : [...new Set(command.views || [])];
+        if (command.mode === 'views' && (!views.length || views.some(view => !standardViews.includes(view)))) return false;
+        panel.presence = { mode: command.mode, views };
+        for (const entry of Object.values(next.viewLayouts)) {
+          const ordinal = next.panels.filter(item => item.toolId === panel.toolId).indexOf(panel);
+          const slot = entry.template.panels.filter(item => item.toolId === panel.toolId)[ordinal];
+          if (slot) slot.presence = clone(panel.presence);
+        }
+        break;
+      }
       case 'create_email_cell': {
         if (!record?.businessProfile || record.type !== 'Prospect') return false;
         const id = `email:${record.id}`;
@@ -585,7 +601,9 @@ export function createWorkspace(fixtures, initialTenant = Object.keys(fixtures)[
         if (!Object.hasOwn(tools, command.toolId) || !record) return false;
         const id = `${command.toolId}:${record.id}`;
         if (!next.panels.some(p => p.id === id)) {
-          next.panels.push({ id, toolId: command.toolId, recordId: record.id, follow: command.toolId === 'email' ? false : record.id === next.selected, dock: 'floating',
+          const viewSpecific = ['email', 'investigation'].includes(command.toolId);
+          next.panels.push({ id, toolId: command.toolId, recordId: record.id, follow: command.toolId === 'email' ? false : record.id === next.selected,
+            presence: viewSpecific ? { mode: 'views', views: ['explore'] } : { mode: 'follow', views: [] }, dock: 'floating',
             x: 30 + next.panels.length * 24, y: 40 + next.panels.length * 24, width: 360, height: 420, maximized: false, minimized: false });
         }
         next.panels.find(p => p.id === id).minimized = false;
