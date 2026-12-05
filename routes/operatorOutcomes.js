@@ -8,8 +8,20 @@
 const express = require('express');
 const { requireAuth, requireRole } = require('../middleware/auth');
 const ingestion = require('../services/operatorOutcomeIngestion');
+const { ERROR } = require('../packages/outcome-ingestion');
 
 const router = express.Router();
+
+function sendIngestionError(res, error) {
+  if (error && error.code === ERROR.CATALOG_LOAD_FAILED) {
+    return res.status(error.status || 503).json({
+      error: ERROR.CATALOG_LOAD_FAILED,
+      source: error.source || null,
+      message: error.message || 'Entity catalog load failed',
+    });
+  }
+  return null;
+}
 
 function activeTenantId(req) {
   const bodyTenant = Number(req.body?.tenantId || req.body?.clientId);
@@ -51,6 +63,8 @@ router.post(
         mutated: false,
       });
     } catch (error) {
+      const sent = sendIngestionError(res, error);
+      if (sent) return sent;
       return next(error);
     }
   }
