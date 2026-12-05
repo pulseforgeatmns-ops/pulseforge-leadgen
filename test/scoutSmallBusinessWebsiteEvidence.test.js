@@ -182,11 +182,21 @@ test('opt-in outcomes distinguish a completed bounded crawl with facts from one 
     const fetchPage = async url => { calls++; return { ok: true, status: 200, url, text: html }; };
     const result = await acquireBusinessEvidence(candidate, context, { reportOutcome: true, fetchPage });
     assert.equal(result.outcome, expected);
-    assert.deepEqual(result.crawl, { attempts: 3, successfulPages: 3, failedPages: 0, partial: false });
+    assert.equal(result.crawl.attempts, 3);
+    assert.equal(result.crawl.successfulPages, 3);
+    assert.equal(result.crawl.failedPages, 0);
+    assert.equal(result.crawl.partial, false);
     assert.equal(calls, 3);
     assert.equal(Object.hasOwn(result, 'retryable'), false, 'completed negative evidence must not grant a timed retry');
-    if (expected === 'evidence') assert.equal(result.result.admission.vertical, 'cleaning');
-    else { assert.equal(result.result, null); assert.equal(result.reason, 'no_supported_business_evidence'); }
+    if (expected === 'evidence') {
+      assert.equal(result.result.admission.vertical, 'cleaning');
+      assert.ok(result.crawl.observationsExtracted >= 1);
+      assert.equal(result.crawl.classificationAttempted, true);
+      assert.equal(result.classificationAdmitted, true);
+    } else {
+      assert.equal(result.result, null);
+      assert.equal(result.reason, 'no_supported_business_evidence');
+    }
     const legacy = await acquireBusinessEvidence(candidate, context, { fetchPage });
     assert.equal(legacy?.admission?.vertical || null, expected === 'evidence' ? 'cleaning' : null);
     assert.equal(legacy?.outcome, undefined, 'legacy callers keep the success object/null contract');
@@ -420,5 +430,146 @@ test('SPEC: homepage manufacturer/PM evidence survives guessed-path 404s; missin
     const reused = applyReusableCrawlToCandidate({ name: 'Blue Door', website: candidate.website }, durable);
     assert.equal(reused.description, durable.quote);
     assert.equal(reused.classificationObservations.at(-1).reused, true);
+  });
+});
+
+test('SPEC: mission-compatible first-party website observations reach the canonical classifier', async t => {
+  const facilitiesCandidate = {
+    name: 'Granite Facilities Co',
+    website: 'https://granitefacilities.example',
+    location: 'Manchester, NH',
+  };
+  const facilitiesContext = {
+    tenantId: '10',
+    missionSegment: 'managed_facilities',
+    missionSegments: ['managed_facilities'],
+    allowedCities: ['Manchester'],
+  };
+
+  async function investigateFacilities(html, {
+    auxStatus = 404,
+    contextOverrides = {},
+    candidateOverrides = {},
+  } = {}) {
+    return acquireBusinessEvidence(
+      { ...facilitiesCandidate, ...candidateOverrides },
+      { ...facilitiesContext, ...contextOverrides },
+      {
+        reportOutcome: true,
+        fetchPage: async url => {
+          const path = new URL(url).pathname;
+          if (path === '/' || path === '') {
+            return { ok: true, status: 200, url, text: `<html><body>${html}</body></html>` };
+          }
+          return { ok: false, status: auxStatus, url, text: 'not found' };
+        },
+      },
+    );
+  }
+
+  await t.test('manufacturer homepage evidence survives /team 404 and admits via canonical classifier', async () => {
+    const result = await investigateFacilities(
+      '<h1>Precision Manufacturing</h1><p>We are a precision manufacturer serving New England.</p>',
+    );
+    assert.equal(result.outcome, 'evidence');
+    assert.equal(result.result.admission.vertical, 'manufacturer');
+    assert.match(result.result.evidence.quote, /manufacturer/i);
+    assert.equal(result.result.candidate.classificationObservations.at(-1).discoverySource, 'company_website');
+    assert.equal(result.crawl.partial, true);
+    assert.ok(result.crawl.observationsExtracted >= 1);
+    assert.equal(result.crawl.classificationAttempted, true);
+    assert.equal(result.classificationAdmitted, true);
+    assert.ok(result.crawl.failedReasons.includes('http_not_found'));
+  });
+
+  for (const [vertical, html] of [
+    ['dealership', '<p>We are a family-owned automotive dealership serving Manchester.</p>'],
+    ['school', '<p>We are an independent private school serving Manchester families.</p>'],
+    ['campus', '<p>We are a college campus with training center facilities in Manchester.</p>'],
+    ['warehouse', '<p>We operate a distribution warehouse and logistics facility in Manchester.</p>'],
+    ['commercial_office', '<p>We provide commercial office and business center management in Manchester.</p>'],
+    ['property_manager', '<h1>Residential Property Management</h1><p>We provide property management in Manchester.</p>'],
+    ['restaurant', '<p>We are a restaurant serving Manchester.</p>'],
+  ]) {
+    await t.test(`${vertical} first-party observation reaches canonical classifier`, async () => {
+      const contextOverrides = vertical === 'restaurant'
+        ? { missionSegment: 'restaurant_foh', missionSegments: ['restaurant_foh'] }
+        : vertical === 'property_manager'
+          ? { missionSegment: 'property_manager', missionSegments: ['property_manager', 'str_manager'] }
+          : {};
+      const result = await investigateFacilities(html, { contextOverrides });
+      assert.equal(result.outcome, 'evidence', vertical);
+      assert.equal(result.result.admission.vertical, vertical);
+      assert.equal(result.classificationAdmitted, true);
+      assert.ok(result.crawl.observationsExtracted >= 1);
+    });
+  }
+
+  await t.test('restaurant food-manufacturing contradiction remains authoritative', async () => {
+    const result = await investigateFacilities(
+      '<p>We are a food manufacturing production facility in Manchester.</p>',
+      { contextOverrides: { missionSegment: 'restaurant_foh', missionSegments: ['restaurant_foh'] } },
+    );
+    assert.equal(result.outcome, 'no_evidence');
+    assert.equal(result.classificationAdmitted, false);
+    assert.ok(result.crawl.observationsExtracted >= 1);
+  });
+
+  await t.test('vendor-to-industry copy does not become first-party facility evidence', async () => {
+    const result = await investigateFacilities(
+      '<h1>Insurance for property management</h1><p>We provide insurance to property management companies.</p>',
+      { contextOverrides: { missionSegment: 'short_term_rental', missionSegments: ['short_term_rental'] } },
+    );
+    assert.equal(result.outcome, 'no_evidence');
+    assert.equal(result.result, null);
+    assert.equal(result.crawl.observationsExtracted, 0);
+    assert.equal(result.crawl.classificationAttempted, false);
+  });
+
+  await t.test('search-derived manufacturer label cannot substitute for website evidence', async () => {
+    const result = await investigateFacilities(
+      '<h1>Welcome</h1><p>Contact us in Manchester.</p>',
+      {
+        contextOverrides: {
+          discoveryQuery: 'Manufacturer Manchester NH',
+          discoveryConcept: 'Manufacturer',
+        },
+      },
+    );
+    assert.equal(result.outcome, 'no_evidence');
+    assert.equal(result.result, null);
+  });
+
+  await t.test('generic marketing copy stays no_evidence without classifier admission', async () => {
+    const result = await investigateFacilities('<h1>Welcome</h1><p>Excellence you can trust.</p>');
+    assert.equal(result.outcome, 'no_evidence');
+    assert.equal(result.result, null);
+  });
+
+  await t.test('qualifying facilities evidence persists for durable reconsideration reuse', async () => {
+    const { durableCrawlFromWebsiteResult, applyReusableCrawlToCandidate } = require('../services/scoutCandidateEvidenceLifecycle');
+    const result = await investigateFacilities(
+      '<p>We are a precision manufacturer serving New England.</p>',
+    );
+    assert.equal(result.outcome, 'evidence');
+    const durable = durableCrawlFromWebsiteResult(result.result);
+    assert.match(durable.quote, /precision manufacturer/i);
+    assert.equal(durable.vertical, 'manufacturer');
+    assert.ok(durable.source_url);
+    assert.ok(durable.observed_at);
+    const reused = applyReusableCrawlToCandidate({ name: facilitiesCandidate.name, website: facilitiesCandidate.website }, durable);
+    assert.equal(reused.description, durable.quote);
+    assert.equal(reused.classificationObservations.at(-1).reused, true);
+  });
+
+  await t.test('canonical rejection after successful fetch never invents enrichment admission', async () => {
+    const result = await investigateFacilities(
+      '<p>We are a precision manufacturer serving New England.</p>',
+      { contextOverrides: { missionSegment: 'property_manager', missionSegments: ['property_manager'] } },
+    );
+    assert.equal(result.outcome, 'no_evidence');
+    assert.equal(result.classificationAdmitted, false);
+    assert.ok(result.crawl.observationsExtracted >= 1);
+    assert.equal(result.crawl.classificationAttempted, true);
   });
 });
