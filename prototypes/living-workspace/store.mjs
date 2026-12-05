@@ -17,11 +17,12 @@ export function createWorkspace(fixtures, initialTenant = Object.keys(fixtures)[
   let generation = 0;
   let state;
   let past = [], future = [];
-  const layoutKeys = ['panels', 'focused', 'fieldMode', 'fieldDock', 'fieldRatio', 'savedLayouts'];
+  const standardViews = ['focus', 'explore', 'spatial'];
+  const layoutKeys = ['panels', 'focused', 'fieldMode', 'fieldDock', 'fieldRatio', 'savedLayouts', 'viewLayouts'];
   const navKeys = ['selected', 'fieldFocus', 'lens', 'entityQuery', 'entityDomain', 'workspaceView', 'businessSection', 'activeWorkingCellId'];
   let navPast = [], navFuture = [], preference = null, lastResult = { ok: true };
   const capture = () => Object.fromEntries(layoutKeys.map(key => [key, clone(state[key])]));
-  const layoutCommands = new Set(['open_tool', 'dock_panel', 'resize_panel', 'move_panel', 'maximize_panel', 'close_panel', 'minimize_panel', 'restore_panel', 'set_field_mode', 'restore_checkpoint', 'pin_panel', 'set_field_dock', 'arrange_layout', 'save_layout', 'load_layout', 'delete_layout']);
+  const layoutCommands = new Set(['open_tool', 'dock_panel', 'resize_panel', 'move_panel', 'maximize_panel', 'close_panel', 'minimize_panel', 'restore_panel', 'set_field_mode', 'restore_checkpoint', 'pin_panel', 'set_field_dock', 'arrange_layout', 'save_layout', 'load_layout', 'delete_layout', 'reset_standard_view']);
   const isProtectedLayoutStep = step => layoutCommands.has(step?.type) || ['checkpoint_layout', 'undo_layout', 'redo_layout'].includes(step?.type);
   const storageKey = id => `pulseforge.fixture.layouts.v1.${id}`;
   const preferenceKey = id => `pulseforge.fixture.workspace.v1.${id}`;
@@ -116,12 +117,15 @@ export function createWorkspace(fixtures, initialTenant = Object.keys(fixtures)[
       if (!t) return null;
       // V0.6 stored a bare template. V0.7 wraps it with lock metadata.
       if (validTemplate(t)) return { template: t, locked: false, revision: 0 };
-      return validTemplate(t.template) && typeof t.locked === 'boolean' && Number.isInteger(t.revision) ? t : null;
+      if (!(validTemplate(t.template) && typeof t.locked === 'boolean' && Number.isInteger(t.revision))) return null;
+      const viewLayouts = Object.fromEntries(Object.entries(t.viewLayouts || {}).filter(([view, entry]) => standardViews.includes(view)
+        && entry && typeof entry.customized === 'boolean' && validTemplate(entry.template)));
+      return { ...t, viewLayouts };
     } catch { return null; }
   }
   // The operator's current composition is remembered per tenant (record-free) and re-applied on return.
   function persistPreference() {
-    const next = { template: templateOf(state), locked: state.layoutLocked, revision: state.compositionRevision };
+    const next = { template: templateOf(state), viewLayouts: clone(state.viewLayouts), locked: state.layoutLocked, revision: state.compositionRevision };
     try {
       if (!storage) { state.storageWarning = true; preference = next; state.hasPreference = true; return true; }
       storage.setItem(preferenceKey(state.tenantId), JSON.stringify(next));
@@ -138,7 +142,7 @@ export function createWorkspace(fixtures, initialTenant = Object.keys(fixtures)[
       p.id = id; p.recordId = s.selected;
     }
   }
-  const prefSignature = s => JSON.stringify([s.panels.map(({ toolId, dock, x, y, width, height, minimized, maximized }) => [toolId, dock, x, y, width, height, minimized, maximized]), s.fieldMode, s.fieldDock, s.fieldRatio]);
+  const prefSignature = s => JSON.stringify([s.panels.map(({ toolId, dock, x, y, width, height, minimized, maximized }) => [toolId, dock, x, y, width, height, minimized, maximized]), s.fieldMode, s.fieldDock, s.fieldRatio, s.viewLayouts]);
   const authorizationScope = step => JSON.stringify(Object.fromEntries(Object.entries(step)
     .filter(([key]) => !['source', 'authorization'].includes(key)).sort(([a], [b]) => a.localeCompare(b))));
   function persist() {
@@ -158,7 +162,7 @@ export function createWorkspace(fixtures, initialTenant = Object.keys(fixtures)[
       history: [], messages: [], maxOpen: false, fieldMode: 'docked', fieldDock: 'top', fieldRatio: .48, savedLayouts: readLayouts(tenantId), canUndo: false, canRedo: false, storageWarning: false, fieldView: { x: 0, y: 0, zoom: 1 }, fieldFocus: null, layoutCheckpoint: null, canBack: false, canForward: false, hasPreference: !!preference,
       // Lens/context are navigation, never composition. Lock therefore never blocks them.
       lens: context?.lens || 'operations', entityQuery: '', entityDomain: 'all', nodeBudget: 18, workspaceView: context?.workspaceView || 'explore', businessSection: context?.businessSection || 'overview',
-      layoutLocked: !!preference?.locked, compositionRevision: preference?.revision || 0,
+      layoutLocked: !!preference?.locked, compositionRevision: preference?.revision || 0, viewLayouts: clone(preference?.viewLayouts || {}),
       objectiveWorkflows: workflow.objectives, lastObjectiveId: workflow.lastObjectiveId, workingCells, activeWorkingCellId: workingCells[context?.activeWorkingCellId] ? context.activeWorkingCellId : null };
     // Switching tenants restores protected logical field geometry immediately;
     // panels are re-associated only when the normal startup/opening flow runs.
@@ -251,6 +255,9 @@ export function createWorkspace(fixtures, initialTenant = Object.keys(fixtures)[
       }
       if (!applyCommand(next, { ...step, source: command.source })) return reject('invalid_command');
       if (command.source === 'max' && ['dock_panel', 'resize_panel', 'move_panel', 'maximize_panel', 'close_panel', 'minimize_panel', 'restore_panel', 'set_field_mode', 'restore_checkpoint', 'set_field_dock', 'arrange_layout', 'load_layout'].includes(step.type)) next.workspaceView = 'custom';
+      if (layoutCommands.has(step.type) && standardViews.includes(next.workspaceView) && !['save_layout', 'delete_layout', 'reset_standard_view'].includes(step.type)) {
+        rememberView(next, ['dock_panel', 'resize_panel', 'move_panel', 'maximize_panel'].includes(step.type));
+      }
       next.history.push({ type: step.type, source: command.source, recordId: step.recordId || next.panels.find(p => p.id === step.panelId)?.recordId || null });
       if (layoutCommands.has(step.type)) changedLayout = true;
       if (['save_layout', 'delete_layout'].includes(step.type)) touchedSaved = true;
@@ -297,6 +304,17 @@ export function createWorkspace(fixtures, initialTenant = Object.keys(fixtures)[
   }
   const templateOf = s => ({ fieldDock: s.fieldDock, fieldRatio: s.fieldRatio, fieldMode: s.fieldMode,
     panels: s.panels.map(({ toolId, dock, x, y, width, height, minimized, maximized }) => ({ toolId, dock, x, y, width, height, minimized, maximized })) });
+  function standardDefault(s, view) {
+    const template = templateOf(s);
+    template.panels = template.panels.map(panel => ({ ...panel, minimized: false, maximized: false,
+      ...(view === 'explore' ? { dock: panel.toolId === 'domain' ? 'left' : 'right' } : {}) }));
+    return template;
+  }
+  function rememberView(s, customized = false) {
+    if (!standardViews.includes(s.workspaceView)) return;
+    const prior = s.viewLayouts[s.workspaceView];
+    s.viewLayouts[s.workspaceView] = { customized: customized || !!prior?.customized, template: templateOf(s) };
+  }
   // Applies a record-free template to the open tools, matching slots by tool; records and selection are untouched.
   function applyTemplate(next, template) {
     if (!validTemplate(template)) return false;
@@ -374,7 +392,24 @@ export function createWorkspace(fixtures, initialTenant = Object.keys(fixtures)[
         next.lens = command.lens; break;
       case 'set_workspace_view':
         if (!['focus', 'explore', 'spatial', 'custom'].includes(command.mode)) return false;
-        next.workspaceView = command.mode; break;
+        if (command.mode === next.workspaceView) break;
+        if (!next.layoutLocked && standardViews.includes(next.workspaceView)) rememberView(next);
+        next.workspaceView = command.mode;
+        if (!next.layoutLocked && standardViews.includes(command.mode)) {
+          const remembered = next.viewLayouts[command.mode];
+          const template = remembered?.template || standardDefault(next, command.mode);
+          if (!applyTemplate(next, template)) return false;
+          next.viewLayouts[command.mode] = { customized: !!remembered?.customized, template: clone(template) };
+        }
+        break;
+      case 'reset_standard_view': {
+        const view = command.view || next.workspaceView;
+        if (!standardViews.includes(view) || view !== next.workspaceView) return false;
+        const template = standardDefault(next, view);
+        if (!applyTemplate(next, template)) return false;
+        next.viewLayouts[view] = { customized: false, template: clone(template) };
+        break;
+      }
       case 'set_business_section':
         if (!['overview', 'contacts', 'activity', 'research'].includes(command.section)) return false;
         next.businessSection = command.section; break;

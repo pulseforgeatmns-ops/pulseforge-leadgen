@@ -169,6 +169,24 @@ A **Working Cell** is a stable tenant-owned work surface carried by the existing
 
 Tablet acceptance at 1180×820, 1024×768, and 900×700: select Northgate; open Investigation and switch its four tabs; ask Max **Write an email to Northgate Bakery**; confirm the missing verified recipient; edit subject/body and blur to save; ask **Make this email shorter**, then **Undo that change**; move/resize the cell, switch Explore → Focus → Spatial → Explore, and reload; confirm draft and geometry continuity; switch to Cedar and confirm isolation, then return to Harbor. Keep Investigation and Email open together and verify neither action sends or contacts anyone.
 
+## V1.1.2 — Operator-owned geometry
+
+Standard views now own only their first-use defaults. Once an operator directly moves, resizes, docks, or expands a Working Cell, the exact freeform geometry is authoritative for that view. Focus no longer recomputes a full-width rectangle on every render, and nonstandard dimensions are not quantized to preset fractions.
+
+Focus, Explore, and Spatial retain independent tenant-scoped geometry memories. Switching views restores each view's arrangement; reload, Max, dossier tabs, and Working Cell reveal do not implicitly reset it. Named custom Layouts remain separate and are never overwritten by standard-view memory. While Layout Lock is active, view content can change but the current underlying geometry remains fixed. Unlocking resumes manipulation from that same arrangement.
+
+The **Layouts** menu exposes an explicit, view-specific reset such as **Reset Focus layout**. This is the only standard-view reset path; switching views and reloading are not resets. Explicit panel expansion still fills the workspace and restoring it preserves the prior freeform rectangle.
+
+V1.1.2 tablet acceptance:
+
+1. Select Northgate Bakery and stay in **Focus · Decide**. Drag the Details resize control to roughly 63% width, then move the title bar. Confirm it remains exactly where released.
+2. Switch to **Explore · Work**, choose a different freeform size and position, then alternate Focus → Explore. Confirm each view restores its own arrangement.
+3. Reload in each view and confirm the current view's geometry returns.
+4. Enable Layout Lock and try moving/resizing. Confirm geometry stays fixed while artifact editing remains available. Unlock and confirm the same arrangement is still manipulable.
+5. Use the panel menu's explicit fill-workspace action, restore it, and confirm the previous rectangle survives.
+6. Open **Layouts** and select the view-specific reset. Confirm only then does the active standard view return to its default and saved named Layouts remain unchanged.
+7. In Explore, arrange Details and Email at an arbitrary split, edit the draft, and ask Max **Make the email longer please.** Confirm Explore, the draft, and both Working Cell rectangles remain intact.
+
 ## V1.1.1 — Direct manipulation and artifact-aware Max
 
 Investigation and Email cells now expose generous, visually quiet resize hit zones on all four edges and four corners. Left/top gestures update the origin as well as size, southeast gestures remain natural, and type-specific minimums prevent unusable geometry. Header dragging remains the movement affordance; inputs, text selection, tabs, buttons, and resize zones do not initiate movement. Layout Lock blocks geometry gestures while leaving artifact editing available.

@@ -384,6 +384,8 @@ function render(state) {
   lockControl.setAttribute('aria-label', state.layoutLocked ? 'Unlock workspace layout' : 'Lock workspace layout');
   document.querySelectorAll('[data-lens]').forEach(b => b.setAttribute('aria-pressed', String(b.dataset.lens === state.lens)));
   document.querySelectorAll('[data-workspace-view]').forEach(b => b.setAttribute('aria-pressed', String(b.dataset.workspaceView === state.workspaceView)));
+  $('reset-composition').textContent = ['focus', 'explore', 'spatial'].includes(state.workspaceView)
+    ? `Reset ${state.workspaceView[0].toUpperCase() + state.workspaceView.slice(1)} layout` : 'Reset to default';
   entitySearchWrap.hidden = entityDomain.hidden = state.lens !== 'entities'; entitySearch.hidden = state.lens !== 'entities'; entitySearch.value = state.entityQuery; entityDomain.value = state.entityDomain;
   if (state.lens !== 'entities') closeEntitySuggestions();
   $('field-dock').value = state.fieldDock; $('field-ratio').value = Math.round(state.fieldRatio * 100); $('field-size').textContent = `${Math.round(state.fieldRatio * 100)}%`;
@@ -410,7 +412,7 @@ function render(state) {
     if (panel.maximized) { width = area.width; height = area.height; x = 0; y = 0; }
     const stacked = !compact && layout.stacked.includes(panel.id);
     node.dataset.stacked = String(stacked);
-    if (focusBusiness && panel.toolId === 'domain' && panel.recordId === state.selected && !compact) {
+    if (focusBusiness && !state.viewLayouts.focus?.customized && panel.toolId === 'domain' && panel.recordId === state.selected && !compact) {
       const regions = state.panels.filter(item => !item.minimized).map(item => layout.panels[item.id]).filter(Boolean);
       if (regions.length) {
         const left = Math.min(...regions.map(item => item.x)), top = Math.min(...regions.map(item => item.y));
@@ -615,6 +617,12 @@ document.addEventListener('keydown', e => {
   if (e.key === 'ArrowRight') { e.preventDefault(); send('navigate_forward'); }
 });
 $('reset-composition').addEventListener('click', () => {
+  const view = workspace.getState().workspaceView;
+  if (['focus', 'explore', 'spatial'].includes(view)) {
+    const ok = send('reset_standard_view', { view });
+    $('layout-status').textContent = ok ? `${view[0].toUpperCase() + view.slice(1)} layout restored to its standard default.` : 'Layout is locked. Unlock it before resetting this view.';
+    return;
+  }
   if (!workspace.forgetPreference()) {
     $('layout-status').textContent = 'Layout is locked. Unlock it before resetting this tenant composition.';
     return;
