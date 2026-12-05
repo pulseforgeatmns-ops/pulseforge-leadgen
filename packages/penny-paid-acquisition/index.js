@@ -15,6 +15,9 @@ const googleAds = require('./adapters/googleAds');
 const googleAdsOperatorBrief = require('./googleAdsOperatorBrief');
 const googleAdsGate2Evidence = require('./adapters/googleAdsGate2Evidence');
 const googleAdsGate2Audit = require('./googleAdsGate2Audit');
+const googleAdsGate6Audit = require('./googleAdsGate6Audit');
+const revenueAttributionReadModel = require('./revenueAttributionReadModel');
+const visualWorkspaceGate6Contract = require('./visualWorkspaceGate6Contract');
 const metaAds = require('./adapters/metaAds');
 const chatgptAds = require('./adapters/chatgptAds');
 const stubPlatform = require('./adapters/stubPlatform');
@@ -42,6 +45,11 @@ module.exports = {
   loadGoogleAdsOperatorBriefSection: googleAdsOperatorBrief.loadGoogleAdsOperatorBriefSection,
   readGoogleAdsGate2PlatformEvidence: googleAdsGate2Evidence.readGoogleAdsGate2PlatformEvidence,
   runGoogleAdsGate2Audit: googleAdsGate2Audit.runGoogleAdsGate2Audit,
+  runGoogleAdsGate6Audit: googleAdsGate6Audit.runGoogleAdsGate6Audit,
+  loadRevenueAttributionReadModel: revenueAttributionReadModel.loadRevenueAttributionReadModel,
+  buildRevenueAttributionRecords: revenueAttributionReadModel.buildRevenueAttributionRecords,
+  aggregateRevenueAttributionMetrics: revenueAttributionReadModel.aggregateRevenueAttributionMetrics,
+  buildVisualWorkspaceGate6Contract: visualWorkspaceGate6Contract.buildVisualWorkspaceGate6Contract,
   readMetaAdsEvidence: metaAds.readMetaAdsEvidence,
   readChatGptAdsEvidence: chatgptAds.readChatGptAdsEvidence,
   assessChatGptAdsProductionReadiness: chatgptAds.assessChatGptAdsProductionReadiness,

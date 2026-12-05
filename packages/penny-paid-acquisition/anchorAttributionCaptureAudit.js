@@ -39,8 +39,8 @@ const ANCHOR_ATTRIBUTION_PIPELINE = Object.freeze([
     backendAccept: FIELD_STATE.CAPTURED_AND_PERSISTED,
     agentActions: FIELD_STATE.CAPTURED_AND_PERSISTED,
     prospectMirror: FIELD_STATE.CAPTURED_AND_PERSISTED,
-    revenueOpportunityExternal: FIELD_STATE.NOT_IMPLEMENTED,
-    evidence: `${REPO_SURFACE.anchorWebsiteCommercial} sessionStorage; ${REPO_SURFACE.walkthroughAttributionLib}; ${REPO_SURFACE.walkthroughCapture}`,
+    revenueOpportunityExternal: FIELD_STATE.CAPTURED_AND_PERSISTED,
+    evidence: `${REPO_SURFACE.anchorWebsiteCommercial} sessionStorage; ${REPO_SURFACE.walkthroughAttributionLib}; ${REPO_SURFACE.walkthroughCapture}; EXTERNAL_ATTRIBUTION_KEYS (SPEC-PENNY-GADS-006)`,
   },
   {
     field: 'gbraid',
@@ -49,8 +49,8 @@ const ANCHOR_ATTRIBUTION_PIPELINE = Object.freeze([
     backendAccept: FIELD_STATE.CAPTURED_AND_PERSISTED,
     agentActions: FIELD_STATE.CAPTURED_AND_PERSISTED,
     prospectMirror: FIELD_STATE.CAPTURED_AND_PERSISTED,
-    revenueOpportunityExternal: FIELD_STATE.NOT_IMPLEMENTED,
-    evidence: 'Same pipeline as gclid',
+    revenueOpportunityExternal: FIELD_STATE.CAPTURED_AND_PERSISTED,
+    evidence: 'Same pipeline as gclid; EXTERNAL_ATTRIBUTION_KEYS (SPEC-PENNY-GADS-006)',
   },
   {
     field: 'wbraid',
@@ -59,8 +59,8 @@ const ANCHOR_ATTRIBUTION_PIPELINE = Object.freeze([
     backendAccept: FIELD_STATE.CAPTURED_AND_PERSISTED,
     agentActions: FIELD_STATE.CAPTURED_AND_PERSISTED,
     prospectMirror: FIELD_STATE.CAPTURED_AND_PERSISTED,
-    revenueOpportunityExternal: FIELD_STATE.NOT_IMPLEMENTED,
-    evidence: 'Same pipeline as gclid',
+    revenueOpportunityExternal: FIELD_STATE.CAPTURED_AND_PERSISTED,
+    evidence: 'Same pipeline as gclid; EXTERNAL_ATTRIBUTION_KEYS (SPEC-PENNY-GADS-006)',
   },
   {
     field: 'utm_source',
