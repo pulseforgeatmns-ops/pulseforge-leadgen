@@ -188,8 +188,12 @@ function normalizeSearchTermRow(row) {
   const metrics = row.metrics || {};
   return {
     searchTerm: view.searchTerm || view.search_term || '',
+    campaignId: row.campaign?.id != null ? String(row.campaign.id) : null,
     campaignName: row.campaign?.name || '',
     campaignStatus: row.campaign?.status || 'UNKNOWN',
+    keywordText: row.adGroupCriterion?.keyword?.text
+      || row.ad_group_criterion?.keyword?.text
+      || null,
     impressions: Number(metrics.impressions || 0),
     clicks: Number(metrics.clicks || 0),
     spend: microsToCurrency(metrics.costMicros ?? metrics.cost_micros),
@@ -372,7 +376,8 @@ async function readGoogleAdsGate2PlatformEvidence(input = {}) {
         const termRows = await gaqlSearchAll(customerId, `
           SELECT
             search_term_view.search_term,
-            campaign.name, campaign.status,
+            campaign.id, campaign.name, campaign.status,
+            ad_group_criterion.keyword.text,
             metrics.impressions, metrics.clicks, metrics.cost_micros, metrics.conversions
           FROM search_term_view
           WHERE ${dateClause}
