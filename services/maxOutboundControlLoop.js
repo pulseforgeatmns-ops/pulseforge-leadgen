@@ -86,6 +86,29 @@ function preparationGrantActive(store, program) {
   return governedOutboundPreparationEnabledForTenant(tid);
 }
 
+function governorPermitsGovernedAcquisition(operating = {}, assessed = null) {
+  if (operating.emmettAuthorityMissing === true) return false;
+  const governor = operating.governor?.outcome || operating.governor || assessed?.governor?.outcome;
+  const outcome = String(governor || '').toLowerCase();
+  if (operating.governor?.halt === true || assessed?.governor?.halt === true) return false;
+  if (['halt', 'pause', 'emergency'].includes(outcome)) return false;
+  if (outcome && !['proceed', 'slow'].includes(outcome)) return false;
+  return Number(operating.recommendedSafeDailyCapacity || 0) > 0
+    || assessed?.capacity?.recommended != null
+    || assessed?.recommended != null;
+}
+
+function outboundPlanningExhausted({
+  planningDailyCapacity = 0,
+  authorizationLimitedCapacity = 0,
+  remainingTotalSendAuthorization = null,
+} = {}) {
+  if (planningDailyCapacity <= 0) return true;
+  if (authorizationLimitedCapacity <= 0) return true;
+  if (remainingTotalSendAuthorization != null && remainingTotalSendAuthorization <= 0) return true;
+  return false;
+}
+
 const DEFAULT_TARGET_DAYS = 3;
 const DEFAULT_ENRICHMENT_BATCH = 5;
 const MAX_ENRICHMENT_BATCHES_PER_CYCLE = 3;
@@ -122,7 +145,7 @@ function searchGenerationExhausted(snapshot) {
 // One explicit answer per cycle to "did replenishment produce new qualified
 // inventory?". A completed control cycle is not, by itself, a replenishment.
 function replenishmentOutcome({ plan, execute, discoveryBlockedReason, scout, newCleanInventoryAdded }) {
-  if (!plan?.shouldReplenish) return { status: 'not_required', reason: null };
+  if (!plan?.shouldRunScoutAcquisition && !plan?.shouldReplenish) return { status: 'not_required', reason: null };
   if (execute === false) return { status: 'not_executed', reason: 'observe_only' };
   if (discoveryBlockedReason) return { status: 'blocked', reason: discoveryBlockedReason };
   if (!scout) return { status: 'failed', reason: 'scout_ramp_not_run' };
@@ -290,6 +313,17 @@ function buildControlPlan({
   else if (clean < planningDailyCapacity) state = 'critical';
   else if (clean < target) state = 'replenish';
 
+  const shouldReplenish = deficit > 0 && planningDailyCapacity > 0;
+  const shouldRunScoutAcquisition = shouldReplenish
+    || (outboundPlanningExhausted({
+      planningDailyCapacity,
+      authorizationLimitedCapacity,
+      remainingTotalSendAuthorization,
+    }) && governorPermitsGovernedAcquisition(operating, assessed));
+  const scoutWorkBudget = shouldRunScoutAcquisition
+    ? Math.max(deficit, DEFAULT_ENRICHMENT_BATCH)
+    : 0;
+
   return {
     state,
     safeDailyCapacity: planningDailyCapacity,
@@ -318,7 +352,9 @@ function buildControlPlan({
       : null,
     cleanInventory: clean,
     deficit,
-    shouldReplenish: deficit > 0 && planningDailyCapacity > 0,
+    shouldReplenish,
+    shouldRunScoutAcquisition,
+    scoutWorkBudget,
     dispatchUnavailableNow: dispatchCapacityNow <= 0,
   };
 }
@@ -1455,7 +1491,7 @@ async function defaultScoutRampResearchScoped({
   }
   const first = researchOnly
     ? { promoted: 0, recovered: 0, emailResolved: 0, emailVerified: 0, considered: 0, summaries: [] }
-    : await runEnrichmentBatches(enricher, pool, plan.deficit, tenantBinding);
+    : await runEnrichmentBatches(enricher, pool, plan.scoutWorkBudget ?? plan.deficit, tenantBinding);
   let promoted = first.promoted + first.recovered;
   let discovery = null;
   let discoveryAttempted = false;
@@ -1664,7 +1700,8 @@ async function defaultScoutRampResearchScoped({
       [tenant.tenantId,cycleId || fingerprint],{programId:program.id,...tenantMemory.snapshot(),
         admissionsConfirmed:admissionMeasured,newQueueAdmissionsThisCycle:admissionMeasured ? Number(persisted.inserted || 0) : null});
     if (persisted.inserted > 0 && promoted < plan.deficit && !researchOnly) {
-      const second = await runEnrichmentBatches(enricher, pool, plan.deficit - promoted, tenantBinding);
+      const workBudget = plan.scoutWorkBudget ?? plan.deficit;
+      const second = await runEnrichmentBatches(enricher, pool, workBudget - promoted, tenantBinding);
       promoted += second.promoted + second.recovered;
       first.promoted += second.promoted;
       first.recovered += second.recovered;
@@ -1957,7 +1994,10 @@ async function runMaxOutboundControlLoop(options = {}) {
     }
   }
   const infrastructure = options.infrastructure
-    || await governedAdapters.infrastructure(program, controlNow, null, { mode: 'planning' });
+    || await governedAdapters.infrastructure(program, controlNow, null, {
+      mode: 'planning',
+      purpose: 'acquisition_control',
+    });
   const inventoryBefore = options.inventory
     || await loadCleanInventory(pool, store, source, store.clientId, program.policy);
   const sentToday = Number(infrastructure?.snapshot?.sentToday || 0);
@@ -1992,25 +2032,25 @@ async function runMaxOutboundControlLoop(options = {}) {
     ? 'scout_funnel_unavailable'
     : (governed.tenantId === '17' && program.policy.preparationOnly ? 'preparation_research_not_authorized' : null);
   let scopedResearch = null;
-  if (recoveryState.mode === 'scoped_resume' && options.execute !== false && plan.shouldReplenish && !discoveryBlockedReason) {
+  if (recoveryState.mode === 'scoped_resume' && options.execute !== false && plan.shouldRunScoutAcquisition && !discoveryBlockedReason) {
     try { scopedResearch = await researchAuthority(pool, program, governed.tenantId, controlNow); }
     catch (error) { discoveryBlockedReason = error.code || 'anchor_scoped_resume_research_unavailable'; }
   }
   // A research pause is a governed block, not a failed cycle: check it before
   // consuming scoped research so the cycle still measures and records inventory.
-  if (plan.shouldReplenish && options.execute !== false && !discoveryBlockedReason) {
+  if (plan.shouldRunScoutAcquisition && options.execute !== false && !discoveryBlockedReason) {
     try { assertResearchProviderAllowed('research', governed.tenantId); }
     catch (error) {
       rethrowUnlessResearchControl(error);
       discoveryBlockedReason = error.code;
     }
   }
-  if (plan.shouldReplenish && options.execute !== false && discoveryBlockedReason) {
+  if (plan.shouldRunScoutAcquisition && options.execute !== false && discoveryBlockedReason) {
     await recordReplenishmentHold(pool, { tenantId: governed.tenantId, clientId: store.clientId, programId: program.id,
       reason: discoveryBlockedReason, logger });
   }
   const searchFingerprint = scoutSearchFingerprint(program, source);
-  if (plan.shouldReplenish && options.execute !== false && !discoveryBlockedReason) {
+  if (plan.shouldRunScoutAcquisition && options.execute !== false && !discoveryBlockedReason) {
     const ramp = options.scoutRamp || defaultScoutRamp;
     // Native Scout reserves at its own boundary; injected callbacks cannot skip it.
     if (options.scoutRamp) await consumeResearch(pool, scopedResearch, controlNow);
@@ -2021,7 +2061,7 @@ async function runMaxOutboundControlLoop(options = {}) {
   }
 
   const inventoryAfter = options.inventoryAfter
-    || (plan.shouldReplenish && options.execute !== false
+    || (plan.shouldRunScoutAcquisition && options.execute !== false
       ? await loadCleanInventory(pool, store, source, store.clientId, program.policy)
       : inventoryBefore);
 
