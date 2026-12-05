@@ -252,6 +252,42 @@ export function focusBriefing({ record, profile, decision, onAction }) {
     el('p', 'Operational readiness uses the explicit requirements shown in Explore. Authorization is checked separately.', 'provenance-note'));
   wrap.append(identity, assessment, concepts, readiness, authorization, progress, next, disclosure); return wrap;
 }
+
+export function compactBusinessHeader({ record, profile, decision, onScore }) {
+  const header = el('header', '', 'dossier-header');
+  const identity = el('div', '', 'dossier-identity'); identity.append(el('p', `${record.type} · ${profile.relationship.status}`, 'eyebrow'), el('h2', record.name), el('p', `${profile.identity.industry} · ${profile.identity.location}`, 'focus-meta'));
+  const indicators = el('div', '', 'dossier-indicators');
+  for (const [label, value] of [['Potential', decision.potential.score], ['Evidence', decision.evidenceConfidence.score], ['Readiness', decision.operationalReadiness.ready ? 'Ready' : 'Blocked']]) {
+    const item = el('span', '', 'dossier-indicator'); item.append(el('strong', String(value)), el('small', label)); indicators.append(item);
+  }
+  indicators.append(action('Score details', `Open score details for ${record.name}`, onScore, 'quiet score-details-open'));
+  header.append(identity, chip(decision.stage, 'stage'), indicators); return header;
+}
+
+export function dossierTabs(active, onSelect) {
+  const tabs = el('nav', '', 'dossier-tabs', { 'aria-label': 'Business profile sections', role: 'tablist' });
+  for (const id of ['overview', 'contacts', 'activity', 'research']) {
+    const button = action(id[0].toUpperCase() + id.slice(1), `${id} section`, () => onSelect(id));
+    button.dataset.businessSection = id; button.setAttribute('role', 'tab'); button.setAttribute('aria-selected', String(id === active)); button.tabIndex = id === active ? 0 : -1; tabs.append(button);
+  }
+  return tabs;
+}
+
+export function dossierPane(id, content, active) {
+  const pane = el('section', '', 'dossier-pane', { role: 'tabpanel', 'data-business-pane': id });
+  pane.hidden = id !== active; pane.append(...[].concat(content).filter(Boolean)); return pane;
+}
+
+export function scoreDetails(decision) {
+  const body = el('div', '', 'score-details-body');
+  const summary = el('div', '', 'score-details-summary');
+  for (const concept of [decision.potential, decision.evidenceConfidence, decision.contactIntelligence]) {
+    const item = el('article'); item.append(el('strong', `${concept.score}/100`), el('span', concept.label), el('p', concept.conclusion)); summary.append(item);
+  }
+  const readiness = el('article', '', 'score-gate-summary'); readiness.append(el('strong', decision.operationalReadiness.label), el('span', 'Operational readiness'), el('p', decision.authorization.detail)); summary.append(readiness);
+  body.append(summary, section('Decision gates', decision.gates.map(gate => { const row = el('p', '', `criterion ${gate.satisfied ? 'met' : 'unmet'}`); row.append(el('span', gate.satisfied ? '✓' : '—', 'mark'), el('span', `${gate.label} · ${gate.detail}`)); return row; }), { count: decision.gates.length }), opportunityScorecard(decision.scorecard));
+  return body;
+}
 export function contactList(contacts) {
   return contacts.map(contact => { const card = el('article', '', `contact-card contact-${contact.status}`); card.append(
     el('strong', contact.name || 'Contact not established'), chip(contact.status, contact.status === 'confirmed' ? 'confidence-high' : 'muted'),

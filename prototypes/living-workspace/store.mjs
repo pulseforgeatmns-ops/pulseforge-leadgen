@@ -17,7 +17,7 @@ export function createWorkspace(fixtures, initialTenant = Object.keys(fixtures)[
   let state;
   let past = [], future = [];
   const layoutKeys = ['panels', 'focused', 'fieldMode', 'fieldDock', 'fieldRatio', 'savedLayouts'];
-  const navKeys = ['selected', 'fieldFocus', 'lens', 'entityQuery', 'entityDomain', 'workspaceView'];
+  const navKeys = ['selected', 'fieldFocus', 'lens', 'entityQuery', 'entityDomain', 'workspaceView', 'businessSection'];
   let navPast = [], navFuture = [], preference = null, lastResult = { ok: true };
   const capture = () => Object.fromEntries(layoutKeys.map(key => [key, clone(state[key])]));
   const layoutCommands = new Set(['open_tool', 'dock_panel', 'resize_panel', 'move_panel', 'maximize_panel', 'close_panel', 'minimize_panel', 'restore_panel', 'set_field_mode', 'restore_checkpoint', 'pin_panel', 'set_field_dock', 'arrange_layout', 'save_layout', 'load_layout', 'delete_layout']);
@@ -70,8 +70,8 @@ export function createWorkspace(fixtures, initialTenant = Object.keys(fixtures)[
     try {
       const saved = JSON.parse(storage?.getItem(contextKey(id)) || 'null');
       const record = fixtures[id].records.find(item => item.id === saved?.selected);
-      return record?.kind === 'object' && record.businessProfile && ['focus', 'explore'].includes(saved.workspaceView)
-        ? { selected: record.id, workspaceView: saved.workspaceView, fieldFocus: record.domain, lens: 'entities' } : null;
+      return record?.kind === 'object' && record.businessProfile && ['focus', 'explore', 'spatial', 'custom'].includes(saved.workspaceView)
+        ? { selected: record.id, workspaceView: saved.workspaceView, businessSection: ['overview', 'contacts', 'activity', 'research'].includes(saved.businessSection) ? saved.businessSection : 'overview', fieldFocus: record.domain, lens: 'entities' } : null;
     } catch { return null; }
   }
   function persistContext(s) {
@@ -79,7 +79,7 @@ export function createWorkspace(fixtures, initialTenant = Object.keys(fixtures)[
     if (record?.kind !== 'object' || !record.businessProfile) return true;
     try {
       if (!storage) { s.storageWarning = true; return true; }
-      storage.setItem(contextKey(s.tenantId), JSON.stringify({ selected: record.id, workspaceView: s.workspaceView })); return true;
+      storage.setItem(contextKey(s.tenantId), JSON.stringify({ selected: record.id, workspaceView: s.workspaceView, businessSection: s.businessSection })); return true;
     } catch { s.storageWarning = true; return false; }
   }
   function validTemplate(t) {
@@ -144,7 +144,7 @@ export function createWorkspace(fixtures, initialTenant = Object.keys(fixtures)[
     state = { tenantId, generation, selected: context?.selected || null, trail: context?.selected ? [context.selected] : [], panels: [], focused: null,
       history: [], messages: [], maxOpen: false, fieldMode: 'docked', fieldDock: 'top', fieldRatio: .48, savedLayouts: readLayouts(tenantId), canUndo: false, canRedo: false, storageWarning: false, fieldView: { x: 0, y: 0, zoom: 1 }, fieldFocus: null, layoutCheckpoint: null, canBack: false, canForward: false, hasPreference: !!preference,
       // Lens/context are navigation, never composition. Lock therefore never blocks them.
-      lens: context?.lens || 'operations', entityQuery: '', entityDomain: 'all', nodeBudget: 18, workspaceView: context?.workspaceView || 'explore',
+      lens: context?.lens || 'operations', entityQuery: '', entityDomain: 'all', nodeBudget: 18, workspaceView: context?.workspaceView || 'explore', businessSection: context?.businessSection || 'overview',
       layoutLocked: !!preference?.locked, compositionRevision: preference?.revision || 0,
       objectiveWorkflows: workflow.objectives, lastObjectiveId: workflow.lastObjectiveId };
     // Switching tenants restores protected logical field geometry immediately;
@@ -237,6 +237,7 @@ export function createWorkspace(fixtures, initialTenant = Object.keys(fixtures)[
         if (!proposal || proposal.status !== 'proposed' || proposal.id !== step.proposalId || proposal.revision !== step.proposalRevision) return reject('stale_proposal');
       }
       if (!applyCommand(next, { ...step, source: command.source })) return reject('invalid_command');
+      if (command.source === 'max' && ['dock_panel', 'resize_panel', 'move_panel', 'maximize_panel', 'close_panel', 'minimize_panel', 'restore_panel', 'set_field_mode', 'restore_checkpoint', 'set_field_dock', 'arrange_layout', 'load_layout'].includes(step.type)) next.workspaceView = 'custom';
       next.history.push({ type: step.type, source: command.source, recordId: step.recordId || next.panels.find(p => p.id === step.panelId)?.recordId || null });
       if (layoutCommands.has(step.type)) changedLayout = true;
       if (['save_layout', 'delete_layout'].includes(step.type)) touchedSaved = true;
@@ -357,8 +358,11 @@ export function createWorkspace(fixtures, initialTenant = Object.keys(fixtures)[
         if (!['operations', 'entities', 'objectives'].includes(command.lens)) return false;
         next.lens = command.lens; break;
       case 'set_workspace_view':
-        if (!['focus', 'explore'].includes(command.mode)) return false;
+        if (!['focus', 'explore', 'spatial', 'custom'].includes(command.mode)) return false;
         next.workspaceView = command.mode; break;
+      case 'set_business_section':
+        if (!['overview', 'contacts', 'activity', 'research'].includes(command.section)) return false;
+        next.businessSection = command.section; break;
       case 'set_entity_filter':
         if (typeof command.query !== 'string' || command.query.length > 80 || !['all', ...fixtures[next.tenantId].overview.domains.map(d => d.id)].includes(command.domain)) return false;
         next.entityQuery = command.query; next.entityDomain = command.domain; break;
@@ -379,7 +383,12 @@ export function createWorkspace(fixtures, initialTenant = Object.keys(fixtures)[
       case 'select_entity':
         if (!record) return false;
         next.selected = record.id;
-        next.workspaceView = record.kind === 'object' && record.businessProfile ? 'focus' : 'explore';
+        // A rich business opens its briefing and an objective opens its working
+        // surfaces. Ordinary field navigation stays in Spatial instead of
+        // unexpectedly changing the operator's primary view.
+        if (record.kind === 'object' && record.businessProfile) next.workspaceView = 'focus';
+        else if (record.kind === 'objective') next.workspaceView = 'explore';
+        if (record.kind === 'object' && record.businessProfile) next.businessSection = 'overview';
         if (record.kind === 'objective') next.lastObjectiveId = record.id;
         next.trail = [...next.trail.filter(id => id !== record.id), record.id].slice(-20);
         break;

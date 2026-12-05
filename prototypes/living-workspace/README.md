@@ -12,7 +12,7 @@ node prototypes/living-workspace/server.cjs
 
 Open **http://127.0.0.1:4173**. Set `PORT` to use a different local port. The server binds only to loopback. No dependency installation is required to run the prototype. Do not launch `server.js` for this preview.
 
-The opening demonstration shows the spatial field on top, with domain details and investigation panels side by side underneath. **Expand field**, **Dock field**, and **Minimize field** preserve selected records, open tools, and investigation context. Drag the field background (or focus it and use arrow keys) to pan; use +/− to zoom and **Reset view** to recover the overview. Record satellites open evidence directly. The persistent workspace dock restores access to open panels.
+The opening demonstration uses **Explore · Work** for domain details and investigation. **Focus · Decide**, **Explore · Work**, and **Spatial · Relate** switch the priority of the same workspace without changing routes or saved geometry. **Expand field**, **Dock field**, and **Minimize field** enter a custom composition while preserving selected records, open tools, and investigation context. In Spatial or a field-bearing custom composition, drag the field background (or focus it and use arrow keys) to pan; use +/− to zoom and **Reset view** to recover the overview. Record satellites open evidence directly. The persistent workspace dock restores access to open panels.
 
 Choose a domain to open its details, then **Investigate** to open the second registered tool. Drag panel titles or use arrow keys on a focused title. Drag a corner handle or use its arrow keys to resize; resizing detaches a panel into a floating window. Use the panel's **Dock region** selector for left, right, top, bottom, or floating placement. **Move / resize** offers touch-friendly step buttons; focused title and resize handles support arrow keys. Minimize a panel with its minus button and restore it from the persistent workspace dock. **Focus** fills the workspace; **Restore** returns its prior geometry.
 
@@ -143,6 +143,25 @@ V1.0.3 tablet acceptance (900×700 landscape):
 6. Confirm the explicit unmet gates are direct contact details, operator qualification, and outreach authorization. Research authorization must say **Approved for this research only**.
 7. Select **Review what Max found** and confirm Northgate remains selected while Explore reveals verified evidence and remaining uncertainty.
 8. Exercise insufficient, rejected, failed, interrupted, and stale-approval fixture paths. Confirm truthful business stages, no false success, no unauthorized retry, and no duplicate attempt.
+
+## V1.0.4 — Independent views and compact business dossier
+
+**Focus · Decide**, **Explore · Work**, and **Spatial · Relate** are now equal compositions of the same workspace. Focus gives the selected business the full working region; Explore gives the coordinated Details and Investigation panels the full region; Spatial gives the Living Business Field the full region. Standard view switching preserves shared selection, navigation, Layout Lock, pinned records, scroll state, and the underlying custom panel geometry. It does not apply a preset or rewrite a named layout. Using a field mode, preset, resize, dock, or restored named layout explicitly enters the separate **custom** composition.
+
+Northgate Details is now a compact dossier. Its persistent identity header shows the business, relationship, workflow stage, opportunity potential, evidence confidence, and operational readiness. **Overview**, **Contacts**, **Activity**, and **Research** replace the former stacked long-form profile and update inside the existing panel without remounting it. Investigation remains the deeper evidence and scoring surface. **Score details** opens the reproducible weighted assessment, criteria, decision gates, and fixture evidence in a modal inspection layer without changing selection, view, geometry, or history.
+
+Max routes bounded fixture questions to the matching shared composition: **Show me what matters** opens Focus/Overview; **Show me the contacts** opens Explore/Contacts; **What happened with this business?** opens Explore/Activity; **Show me the evidence** opens Explore/Research. Ordinary spatial domain navigation remains in Spatial, while selecting Northgate intentionally opens its Focus briefing and selecting an objective opens its working panels.
+
+V1.0.4 tablet acceptance (run at 1180×820, 1024×768, and 900×700 landscape):
+
+1. Open **Spatial · Relate**, select **Entities**, search **bakery**, and choose Northgate Bakery. Confirm Northgate opens in **Focus · Decide** with the field hidden and one clear briefing/action region.
+2. Choose **Explore · Work**. Confirm the field remains hidden, both coordinated panels are available, and the Details header stays fixed while Overview, Contacts, Activity, and Research swap in place.
+3. Open **Score details** from Explore. Inspect the weighted score, evidence, decision gates, and missing contact facts; close it and confirm selection, panel geometry, and scroll positions did not change.
+4. Choose **Spatial · Relate**. Confirm the field is dominant, Northgate remains selected, the selection card offers **Show in panels** and **Score details**, and panels remain available from the workspace dock.
+5. Enable Layout Lock and repeat all three view switches. Confirm the lock stays enabled and no panel geometry, pinned record, or named layout changes.
+6. Unlock, create and save a custom layout from **Layouts**, switch among all standard views, then restore the named layout. Confirm it returns as the custom composition exactly as saved.
+7. Ask Max **Show me the contacts**, **What happened with this business?**, **Show me the evidence**, and **Show me what matters**. Confirm each reveals the matching section/view without changing the business or granting layout authority.
+8. Reload in each standard view and confirm the tenant-scoped business context and chosen view recover without leaking to Cedar Studio.
 
 V1.0 tablet acceptance (900×700 or 1024×768 landscape):
 

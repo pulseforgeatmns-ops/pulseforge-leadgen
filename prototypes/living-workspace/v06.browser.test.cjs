@@ -41,6 +41,9 @@ async function scenario(t, { name, viewport, touch }) {
     return page.evaluate(() => window.livingWorkspace.getState().messages.filter(m => m.source === 'max').at(-1));
   };
 
+  // V1.0.4 makes Spatial an explicit peer view; this suite exercises the field.
+  await press('[data-workspace-view="spatial"]');
+
   // 1. Living Business Field overview — no celestial vocabulary, no idle animation.
   assert.equal(await page.$eval('#cdSpatialCanvas', n => n.dataset.level), 'overview');
   assert.equal(await page.$$eval('.domain-node', n => n.length), 4);
@@ -72,16 +75,16 @@ async function scenario(t, { name, viewport, touch }) {
   assert.equal(s.selected, 'harbor-acquisition-1'); assert.ok(consistent(s));
   assert.deepEqual(s.panels.map(p => p.id), ['domain:harbor-acquisition-1', 'investigation:harbor-acquisition-1']);
   assert.deepEqual(await crumbs(page), ['Harbor Works', 'Acquisition', 'Northgate Bakery']);
+  await press('[data-workspace-view="explore"]');
   const details = await page.$eval('.panel[data-panel-id="domain:harbor-acquisition-1"]', n => n.textContent);
-  for (const part of ['Northgate Bakery', 'Qualification signals', 'Relationships', 'Suggested next actions', 'Autumn reactivation', 'Proposal · not executed']) assert.ok(details.includes(part), part);
-  assert.equal(await page.$eval('.panel[data-panel-id="domain:harbor-acquisition-1"] .stage-track [aria-current]', n => n.textContent), 'Research');
+  for (const part of ['Northgate Bakery', 'Max’s assessment', 'Current blockers', 'Autumn reactivation', 'Next action']) assert.ok(details.includes(part), part);
+  assert.match(details, /Research needed|Research/);
   const inv = await page.$eval('.panel[data-panel-id="investigation:harbor-acquisition-1"]', n => n.textContent);
   for (const part of ['Evidence', 'Website (fixture)', 'Research findings', 'Outstanding questions', 'Is the second storefront open yet?', 'Activity']) assert.ok(inv.includes(part), part);
   assert.equal(await page.$$eval('.relation-link', n => n.length), 2, 'selection relationships are drawn');
   assert.equal(await page.$eval('.domain-node[data-domain-id="campaigns"]', n => n.dataset.related), 'true');
   assert.equal(await page.$eval('#max-orb', n => n.dataset.attention), 'true', 'Max signals open questions without opening');
   await capture('3-selected-prospect');
-  await press('[data-workspace-view="explore"]');
   if (touch) await page.tap('#max-orb'); else { await page.focus('#max-orb'); await page.keyboard.press('Enter'); }
   assert.equal(await page.$eval('#max-orb', n => n.dataset.attention), 'false');
   assert.equal(await page.$eval('#max-context-details', n => n.open), false, 'technical context starts collapsed');
@@ -178,6 +181,7 @@ test('V0.6 acceptance · tablet landscape 1024×768, touch', t => scenario(t, { 
 
 test('keyboard exploration and reduced motion', async t => {
   const { page, errors } = await setup(t, { width: 1280, height: 800 });
+  await page.click('[data-workspace-view="spatial"]');
   await page.emulateMediaFeatures([{ name: 'prefers-reduced-motion', value: 'reduce' }]);
   await page.focus('.domain-node[data-domain-id="clients"]'); await page.keyboard.press('Enter');
   assert.equal((await state(page)).fieldFocus, 'clients');
@@ -191,9 +195,11 @@ test('keyboard exploration and reduced motion', async t => {
   assert.equal((await state(page)).fieldFocus, null);
   assert.equal(await page.$eval('.domain-node[data-domain-id="clients"]', n => n === document.activeElement), true);
   // Pin from the title-bar menu; the pinned panel keeps its record, explicitly labelled.
+  await page.click('[data-workspace-view="explore"]');
   const btn = '.panel[data-panel-id="investigation:harbor-clients-1"] .panel-menu-button';
   await page.focus(btn); await page.keyboard.press('Enter');
   await page.click('#panel-menu [data-action="pin"]');
+  await page.click('[data-workspace-view="spatial"]');
   await page.focus('.domain-node[data-domain-id="content"]'); await page.keyboard.press('Enter');
   const s = await state(page);
   assert.equal(s.panels.find(p => p.toolId === 'investigation').recordId, 'harbor-clients-1');

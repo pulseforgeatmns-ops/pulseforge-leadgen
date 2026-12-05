@@ -4,8 +4,9 @@ import { createSpatialField } from './spatial-field.mjs';
 import { fixtures } from './fixtures.mjs';
 import { createWorkspace, tools } from './store.mjs';
 import { renderTool } from './tools.mjs';
-import { statusChip, chip } from './surfaces.mjs';
+import { statusChip, chip, scoreDetails } from './surfaces.mjs';
 import { createWorkflowCoordinator } from './workflow-coordinator.mjs';
+import { deriveBusinessDecision } from './decision-model.mjs';
 
 let layoutStorage = null;
 try { layoutStorage = window.localStorage; } catch { /* in-memory fallback */ }
@@ -20,7 +21,7 @@ lensControl.className = 'lens-control'; lensControl.setAttribute('aria-label', '
 for (const lens of ['operations', 'entities', 'objectives']) { const b = document.createElement('button'); b.type = 'button'; b.dataset.lens = lens; b.textContent = lens[0].toUpperCase() + lens.slice(1); lensControl.append(b); }
 $('field').querySelector('.field-header').append(lensControl);
 const viewControl = document.createElement('nav'); viewControl.className = 'view-control'; viewControl.setAttribute('aria-label', 'Workspace view');
-for (const [mode, label] of [['focus', 'Focus'], ['explore', 'Explore']]) { const b = document.createElement('button'); b.type = 'button'; b.dataset.workspaceView = mode; b.textContent = label; viewControl.append(b); }
+for (const [mode, label] of [['focus', 'Focus · Decide'], ['explore', 'Explore · Work'], ['spatial', 'Spatial · Relate']]) { const b = document.createElement('button'); b.type = 'button'; b.dataset.workspaceView = mode; b.textContent = label; viewControl.append(b); }
 document.querySelector('.workspace-bar').append(viewControl);
 const entitySearch = document.createElement('input'); entitySearch.id = 'entity-search'; entitySearch.type = 'search'; entitySearch.placeholder = 'Search entities'; entitySearch.setAttribute('aria-label', 'Search entities'); entitySearch.hidden = true;
 entitySearch.setAttribute('role', 'combobox'); entitySearch.setAttribute('aria-autocomplete', 'list'); entitySearch.setAttribute('aria-controls', 'entity-suggestions'); entitySearch.setAttribute('aria-expanded', 'false');
@@ -30,6 +31,10 @@ entitySearchWrap.append(entitySearch, entitySuggestions);
 const entityDomain = document.createElement('select'); entityDomain.id = 'entity-domain'; entityDomain.setAttribute('aria-label', 'Filter entities by domain'); entityDomain.hidden = true;
 entityDomain.innerHTML = '<option value="all">All domains</option><option value="acquisition">Acquisition</option><option value="clients">Clients</option><option value="campaigns">Campaigns</option><option value="content">Content</option>';
 $('field').querySelector('.field-header').append(entitySearchWrap, entityDomain);
+const scoreDialog = document.createElement('dialog'); scoreDialog.id = 'score-dialog'; scoreDialog.className = 'score-dialog'; scoreDialog.setAttribute('aria-labelledby', 'score-dialog-title');
+const scoreDialogHead = document.createElement('header'), scoreDialogTitle = document.createElement('h2'), scoreDialogClose = document.createElement('button'), scoreDialogBody = document.createElement('div');
+scoreDialogTitle.id = 'score-dialog-title'; scoreDialogClose.type = 'button'; scoreDialogClose.textContent = 'Close'; scoreDialogClose.setAttribute('aria-label', 'Close score details'); scoreDialogBody.className = 'score-dialog-content';
+scoreDialogHead.append(scoreDialogTitle, scoreDialogClose); scoreDialog.append(scoreDialogHead, scoreDialogBody); document.body.append(scoreDialog); scoreDialogClose.addEventListener('click', () => scoreDialog.close());
 const panelNodes = new Map();
 const send = (type, data = {}, source = 'human', scope = workspace.scope()) =>
   workspace.dispatch({ ...data, type, source, ...scope });
@@ -84,6 +89,9 @@ const toolApi = () => ({
   select: record => (record.kind === 'objective' ? selectObjective(record) : record.kind === 'object' ? selectObject(record) : focusDomain(record.domain)),
   investigate: record => openInvestigation(record),
   workflowFor: objectiveId => workspace.getState().objectiveWorkflows[objectiveId],
+  businessSection: () => workspace.getState().businessSection,
+  setBusinessSection: section => send('set_business_section', { section }),
+  openScoreDetails,
   decideObjective(record, proposal, decision) {
     return send('decide_objective_proposal', { recordId: record.id, objectiveId: record.id, proposalId: proposal.id, proposalRevision: proposal.revision, decision });
   },
@@ -117,6 +125,18 @@ const toolApi = () => ({
     return true;
   },
 });
+
+function openScoreDetails(record) {
+  if (!record?.businessProfile) return false;
+  const objective = record.businessProfile.relatedObjectives.map(recordFor).find(Boolean), workflow = objective ? workspace.getState().objectiveWorkflows[objective.id] : null;
+  scoreDialogTitle.textContent = `${record.name} · score details`; scoreDialogBody.replaceChildren(scoreDetails(deriveBusinessDecision(record, workflow)));
+  scoreDialog.showModal(); return true;
+}
+
+function syncBusinessSection(node, state) {
+  node.querySelectorAll('[data-business-section]').forEach(button => { const active = button.dataset.businessSection === state.businessSection; button.setAttribute('aria-selected', String(active)); button.tabIndex = active ? 0 : -1; });
+  node.querySelectorAll('[data-business-pane]').forEach(pane => { pane.hidden = pane.dataset.businessPane !== state.businessSection; });
+}
 
 function gesture(handle, node, panelId, resize) {
   handle.addEventListener('pointerdown', event => {
@@ -326,10 +346,11 @@ function render(state) {
   const area = $('work-area').getBoundingClientRect();
   const selectedRecord = recordFor(state.selected);
   const focusBusiness = state.workspaceView === 'focus' && selectedRecord?.kind === 'object' && selectedRecord.businessProfile;
-  // Focus is a reversible presentation composition: it compresses the field
-  // without mutating the operator's saved Explore geometry or Layout Lock.
-  const layout = workspaceGeometry(focusBusiness && state.fieldMode === 'docked' ? { ...state, fieldRatio: Math.min(state.fieldRatio, .22) } : state, area.width, area.height);
-  const field = innerWidth <= 700 && state.fieldMode === 'docked' ? { x: 0, y: 0, width: area.width, height: area.height } : layout.field;
+  const standardWithoutField = ['focus', 'explore'].includes(state.workspaceView), spatialView = state.workspaceView === 'spatial';
+  const presentationState = standardWithoutField ? { ...state, fieldMode: 'hidden' } : spatialView ? { ...state, fieldMode: 'expanded' } : state;
+  const layout = workspaceGeometry(presentationState, area.width, area.height);
+  const field = innerWidth <= 700 && presentationState.fieldMode === 'docked' ? { x: 0, y: 0, width: area.width, height: area.height } : layout.field;
+  $('field').hidden = standardWithoutField;
   Object.assign($('field').style, { left: `${field.x}px`, top: `${field.y}px`, width: `${field.width}px`, height: `${field.height}px` });
   placeSplitter(state, field, area);
   $('undo-layout').disabled = !state.canUndo; $('redo-layout').disabled = !state.canRedo;
@@ -354,6 +375,7 @@ function render(state) {
     if (node && node.dataset.contentSignature !== contentSignature) refreshPanelContent(node, panel);
     if (!node) { node = makePanel(panel); panelNodes.set(panel.id, node); $('panels').append(node); }
     node.dataset.contentSignature = contentSignature;
+    syncBusinessSection(node, state);
     node.dataset.focused = String(state.focused === panel.id);
     node.dataset.pinned = String(!panel.follow);
     node.dataset.dock = panel.dock; node.dataset.maximized = String(panel.maximized);
@@ -371,7 +393,7 @@ function render(state) {
         x = left; y = top; width = right - left; height = bottom - top;
       }
     }
-    node.hidden = panel.minimized || stacked || state.fieldMode === 'expanded' || (compact && !focusBusiness && state.focused !== panel.id) || (focusBusiness && panel.toolId === 'investigation');
+    node.hidden = panel.minimized || stacked || presentationState.fieldMode === 'expanded' || spatialView || (compact && !focusBusiness && state.focused !== panel.id) || (focusBusiness && panel.toolId === 'investigation');
     Object.assign(node.style, { width: `${width}px`, height: `${height}px`, left: `${x}px`, top: `${y}px`, right: 'auto', zIndex: state.focused === panel.id ? '20' : '10' });
     node.querySelector('.trail').textContent = `Shared trail: ${state.trail.map(id => fixture.records.find(r => r.id === id).name).join(' → ') || 'No selection'}`;
   }
@@ -381,6 +403,7 @@ function render(state) {
     tabs.dataset.signature = signature;
     tabs.replaceChildren(...state.panels.map(p => {
       const selectPanel = () => {
+        if (workspace.getState().workspaceView === 'spatial') send('set_workspace_view', { mode: 'explore' });
         if (workspace.getState().fieldMode === 'expanded') send('set_field_mode', { mode: 'docked' });
         if (workspace.getState().panels.find(panel => panel.id === p.id)?.minimized) send('restore_panel', { panelId: p.id });
         if (workspace.getState().focused !== p.id) send('focus_panel', { panelId: p.id });
@@ -435,8 +458,8 @@ $('cdViewToggle').addEventListener('click', () => {
   $('cdViewToggle').textContent = list ? 'Spatial view' : 'List view';
   $('cdViewToggle').setAttribute('aria-pressed', String(list));
 });
-document.querySelectorAll('[data-field-mode]').forEach(b => b.addEventListener('click', () => send('set_field_mode', { mode: b.dataset.fieldMode })));
-document.querySelectorAll('[data-lens]').forEach(b => b.addEventListener('click', () => send('set_lens', { lens: b.dataset.lens })));
+document.querySelectorAll('[data-field-mode]').forEach(b => b.addEventListener('click', () => batch([{ type: 'set_workspace_view', mode: 'custom' }, { type: 'set_field_mode', mode: b.dataset.fieldMode }])));
+document.querySelectorAll('[data-lens]').forEach(b => b.addEventListener('click', () => batch([{ type: 'set_workspace_view', mode: 'spatial' }, { type: 'set_lens', lens: b.dataset.lens }])));
 document.querySelectorAll('[data-workspace-view]').forEach(b => b.addEventListener('click', () => send('set_workspace_view', { mode: b.dataset.workspaceView })));
 let entitySearchTimer;
 let entitySuggestionIndex = -1;
@@ -472,7 +495,17 @@ function chooseEntitySuggestion(record) {
   // Dismiss touch keyboards after a committed selection. Keyboard users land
   // on the selected record in the field instead of remaining in a closed list.
   entitySearch.blur();
-  requestAnimationFrame(() => document.querySelector(`[data-object-id="${record.id}"]`)?.focus({ preventScroll: true }));
+  const focusCommittedSelection = () => {
+    const fieldTarget = document.querySelector(`[data-object-id="${record.id}"]`);
+    const target = workspace.getState().workspaceView === 'focus'
+      ? document.querySelector('.focus-briefing .primary-business-action button, .panel[data-tool-id="domain"]')
+      : fieldTarget;
+    target?.focus({ preventScroll: true });
+  };
+  focusCommittedSelection();
+  // Touch browsers may apply their default focus after the click handler has
+  // removed the suggestion option. Reassert once that gesture has settled.
+  setTimeout(focusCommittedSelection, 50);
 }
 function renderEntitySuggestions() {
   const query = entitySearch.value.trim(), matches = entityMatches();
@@ -524,7 +557,7 @@ document.addEventListener('keydown', event => {
 // Expanded field is a first-class layout: the selection stays visible in the field itself.
 function renderSelectionCard(state, fixture) {
   const card = $('field-selection'), record = recordFor(state.selected);
-  const show = state.fieldMode === 'expanded' && !!record;
+  const show = (state.fieldMode === 'expanded' || state.workspaceView === 'spatial') && !!record;
   card.hidden = !show; if (!show) return;
   const signature = `${state.tenantId}|${record.id}`;
   if (card.dataset.signature === signature) return;
@@ -533,7 +566,10 @@ function renderSelectionCard(state, fixture) {
   title.append(element('span', record.kind === 'objective' ? 'Objective' : record.kind === 'object' ? `${record.type} · ${domainLabel(record.domain)}` : 'Domain', 'eyebrow'), element('strong', record.name));
   const row = element('div', '', 'chip-row');
   if (record.kind === 'object') row.append(chip(record.stage, 'stage'), statusChip(record.status));
-  card.replaceChildren(title, row, element('p', record.summary), button('Show in panels', `Show ${record.name} in the working panels`, () => send('set_field_mode', { mode: 'docked' })));
+  const controls = element('div', '', 'selection-actions');
+  controls.append(button('Show in panels', `Show ${record.name} in the working panels`, () => send('set_workspace_view', { mode: 'explore' })));
+  if (record.businessProfile) controls.append(button('Score details', `Open score details for ${record.name}`, () => openScoreDetails(record)));
+  card.replaceChildren(title, row, element('p', record.summary), controls);
 }
 // Max presence: engaged while open; attention when the selection carries open questions Max hasn't been shown.
 const maxSeen = new Set();
@@ -650,7 +686,7 @@ function setFieldRatio(ratio, scope = workspace.scope()) {
   const state = workspace.getState();
   const next = Math.max(0.3, Math.min(maxFieldRatio(state.fieldDock), ratio));
   if (Math.abs(next - state.fieldRatio) < 0.001) return render(state);
-  send('set_field_dock', { dock: state.fieldDock, ratio: Math.round(next * 1000) / 1000 }, 'human', scope);
+  batch([{ type: 'set_workspace_view', mode: 'custom' }, { type: 'set_field_dock', dock: state.fieldDock, ratio: Math.round(next * 1000) / 1000 }], 'human', scope);
 }
 {
   const splitter = $('field-splitter');
@@ -700,16 +736,16 @@ function openDemonstration() {
 }
 $('undo-layout').addEventListener('click', () => send('undo_layout'));
 $('redo-layout').addEventListener('click', () => send('redo_layout'));
-document.querySelectorAll('[data-preset]').forEach(b => b.addEventListener('click', () => { send('arrange_layout', { preset: b.dataset.preset }); $('layout-menu').open = false; }));
-$('field-dock').addEventListener('change', () => send('set_field_dock', { dock: $('field-dock').value, ratio: workspace.getState().fieldRatio }));
-$('field-ratio').addEventListener('change', () => send('set_field_dock', { dock: $('field-dock').value, ratio: Number($('field-ratio').value) / 100 }));
+document.querySelectorAll('[data-preset]').forEach(b => b.addEventListener('click', () => { batch([{ type: 'set_workspace_view', mode: 'custom' }, { type: 'arrange_layout', preset: b.dataset.preset }]); $('layout-menu').open = false; }));
+$('field-dock').addEventListener('change', () => batch([{ type: 'set_workspace_view', mode: 'custom' }, { type: 'set_field_dock', dock: $('field-dock').value, ratio: workspace.getState().fieldRatio }]));
+$('field-ratio').addEventListener('change', () => batch([{ type: 'set_workspace_view', mode: 'custom' }, { type: 'set_field_dock', dock: $('field-dock').value, ratio: Number($('field-ratio').value) / 100 }]));
 $('save-layout-form').addEventListener('submit', e => {
   e.preventDefault(); const name = $('layout-name').value.trim();
   const ok = send('save_layout', { name });
   $('layout-status').textContent = ok ? (workspace.getState().storageWarning ? 'Saved for this session; device storage unavailable.' : `Saved “${name}” for this tenant.`) : 'Use a name up to 40 characters; at most 12 layouts per tenant.';
   if (ok) { $('saved-layouts').value = name; $('layout-name').value = ''; }
 });
-$('load-layout').addEventListener('click', () => { send('load_layout', { name: $('saved-layouts').value }); $('layout-menu').open = false; });
+$('load-layout').addEventListener('click', () => { batch([{ type: 'set_workspace_view', mode: 'custom' }, { type: 'load_layout', name: $('saved-layouts').value }]); $('layout-menu').open = false; });
 $('delete-layout').addEventListener('click', () => send('delete_layout', { name: $('saved-layouts').value }));
 document.addEventListener('keydown', e => {
   if (!(e.ctrlKey || e.metaKey) || e.target.closest('input, textarea, select, [contenteditable]')) return;

@@ -11,7 +11,7 @@ async function setup(t, viewport = { width: 1360, height: 900 }) {
   const url = `http://127.0.0.1:${server.address().port}`; await page.goto(url); await page.waitForFunction(() => window.livingWorkspace); return { page, url, errors };
 }
 async function selectNorthgate(page) {
-  await page.click('[data-lens="entities"]'); await page.type('#entity-search', 'bakery'); await page.waitForSelector('#entity-suggestions [role="option"]'); await page.click('#entity-suggestions [role="option"]');
+  await page.click('[data-workspace-view="spatial"]'); await page.click('[data-lens="entities"]'); await page.type('#entity-search', 'bakery'); await page.waitForSelector('#entity-suggestions [role="option"]'); await page.click('#entity-suggestions [role="option"]');
   await page.waitForFunction(() => window.livingWorkspace.getState().selected === 'harbor-acquisition-1');
 }
 async function ask(page, text) {
@@ -25,11 +25,11 @@ test('desktop Northgate profile stays in one workspace and score changes only af
   assert.equal(new URL(page.url()).pathname, '/');
   assert.equal(await page.$$eval('.panel', nodes => nodes.every(node => node.dataset.panelId.endsWith('harbor-acquisition-1'))), true);
   const details = await page.$eval('.panel[data-panel-id^="domain:"]', node => node.textContent);
-  for (const phrase of ['Unified business profile', 'Max recommends', 'About the business', 'Fictional Bay', 'Independent bakery', 'Opportunity scorecard', '83.1', 'Opportunity potential', '92.4', 'Contact intelligence', '15', 'Contact not established', 'EmailMissing']) assert.match(details, new RegExp(phrase, 'i'));
-  assert.equal(await page.$$eval('.panel[data-panel-id^="domain:"] .score-factor', nodes => nodes.length), 5);
+  for (const phrase of ['Northgate Bakery', 'Max recommends', 'Fictional Bay', 'Independent bakery', 'Opportunity potential', '92.4', 'Contact intelligence', '15', 'Contact not established', 'EmailMissing']) assert.match(details, new RegExp(phrase, 'i'));
   await page.click('[data-workspace-view="explore"]');
-  await page.click('.panel[data-panel-id^="domain:"] .score-evidence summary');
-  assert.match(await page.$eval('.panel[data-panel-id^="domain:"] .score-evidence', node => node.textContent), /Inside the local service area.*Workspace fixture/is);
+  await page.click('.score-details-open'); await page.waitForSelector('#score-dialog[open]');
+  assert.match(await page.$eval('#score-dialog', node => node.textContent), /Weighted overall assessment: 83.1.*Inside the local service area.*Workspace fixture/is);
+  await page.click('#score-dialog button[aria-label="Close score details"]');
   await ask(page, 'Why is this prospect promising?');
   assert.match(await page.$eval('.message.max:last-of-type', node => node.textContent), /92.4\/100 opportunity potential.*Contact intelligence is 15\/100.*not ready for outreach/is);
   await ask(page, 'What do we know about the decision-maker?');
@@ -43,7 +43,10 @@ test('desktop Northgate profile stays in one workspace and score changes only af
   await page.waitForFunction(() => window.livingWorkspace.getState().objectiveWorkflows['harbor-objective-1'].proposal?.verification.status === 'verified');
   await page.evaluate(() => [...document.querySelectorAll('.panel[data-panel-id^="domain:"] .record-row')].find(button => /Northgate Bakery/.test(button.textContent)).click());
   await page.waitForFunction(() => window.livingWorkspace.getState().selected === 'harbor-acquisition-1');
-  assert.match(await page.$eval('.panel[data-panel-id^="domain:"]', node => node.textContent), /96.9.*Opportunity potential.*85.*Contact intelligence.*Not ready for outreach.*Approved for this research only.*\+12.4 since baseline evidence.*95.5.*Mara Venn.*EmailMissing.*PhoneMissing/is);
+  assert.match(await page.$eval('.panel[data-panel-id^="domain:"]', node => node.textContent), /96.9.*Opportunity potential.*85.*Contact intelligence.*Not ready for outreach.*Approved for this research only.*Mara Venn.*EmailMissing.*PhoneMissing/is);
+  await page.click('[data-workspace-view="explore"]'); await page.click('.score-details-open'); await page.waitForSelector('#score-dialog[open]');
+  assert.match(await page.$eval('#score-dialog', node => node.textContent), /\+12.4 since baseline evidence.*95.5/is);
+  await page.click('#score-dialog button[aria-label="Close score details"]');
   await page.click('#question'); await page.type('#question', 'Why did this score change?'); await page.click('#ask button');
   await page.waitForFunction(() => [...document.querySelectorAll('.message.max p')].some(node => /increased 12.4 points/.test(node.textContent)));
   assert.match(await page.$eval('.message.max:last-of-type', node => node.textContent), /83.1 to 95.5.*Decision owner identified/i);
@@ -52,7 +55,7 @@ test('desktop Northgate profile stays in one workspace and score changes only af
 
 test('tablet touch profile preserves locked composition, scrolling and coordinated panels', async t => {
   const { page, errors } = await setup(t, { width: 900, height: 700, hasTouch: true, isMobile: false });
-  await page.tap('[data-lens="entities"]'); await page.tap('#entity-search'); await page.type('#entity-search', 'bakery'); await page.waitForSelector('#entity-suggestions [role="option"]'); await page.tap('#entity-suggestions [role="option"]');
+  await page.tap('[data-workspace-view="spatial"]'); await page.tap('[data-lens="entities"]'); await page.tap('#entity-search'); await page.type('#entity-search', 'bakery'); await page.waitForSelector('#entity-suggestions [role="option"]'); await page.tap('#entity-suggestions [role="option"]');
   await page.waitForFunction(() => window.livingWorkspace.getState().selected === 'harbor-acquisition-1'); await page.tap('#layout-lock');
   const before = await page.evaluate(() => window.livingWorkspace.getState().panels.map(({ id, dock, x, y, width, height, follow }) => ({ id, dock, x, y, width, height, follow })));
   const tabs = await page.$$('.panel-tabs button'); await tabs[0].click();

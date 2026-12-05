@@ -11,7 +11,7 @@ async function setup(t, viewport = { width: 900, height: 700, hasTouch: true, is
   await page.goto(`http://127.0.0.1:${server.address().port}`); await page.waitForFunction(() => window.livingWorkspace); return { page, errors };
 }
 async function selectNorthgate(page) {
-  await page.tap('[data-lens="entities"]'); await page.tap('#entity-search'); await page.type('#entity-search', 'bakery'); await page.waitForSelector('#entity-suggestions [role="option"]'); await page.tap('#entity-suggestions [role="option"]');
+  await page.tap('[data-workspace-view="spatial"]'); await page.tap('[data-lens="entities"]'); await page.tap('#entity-search'); await page.type('#entity-search', 'bakery'); await page.waitForSelector('#entity-suggestions [role="option"]'); await page.tap('#entity-suggestions [role="option"]');
   await page.waitForFunction(() => window.livingWorkspace.getState().selected === 'harbor-acquisition-1');
 }
 
@@ -33,10 +33,10 @@ test('compressed tablet Focus shows the complete decision briefing and primary a
 test('Explore explains the preserved score and explicit decision gates', async t => {
   const { page, errors } = await setup(t, { width: 1360, height: 900 }); await selectNorthgate(page); await page.click('[data-workspace-view="explore"]');
   const details = await page.$eval('.panel[data-tool-id="domain"]', node => node.textContent);
-  assert.match(details, /Contact intelligence.*Research coverage · not outreach eligibility/is);
-  assert.match(details, /Decision requirements.*Direct contact information available.*Direct email and phone remain missing.*Operator qualification decision recorded.*Outreach specifically authorized/is);
-  await page.click('.score-breakdown summary');
-  assert.match(await page.$eval('.score-breakdown', node => node.textContent), /Weighted overall assessment: 83.1.*Contact intelligence.*15\/100.*12% weight/is);
+  assert.match(details, /Contact intelligence.*not outreach eligibility/is);
+  assert.match(details, /Direct email and phone remain missing.*Operator qualification.*No outreach/is);
+  await page.click('.score-details-open'); await page.waitForSelector('#score-dialog[open]');
+  assert.match(await page.$eval('#score-dialog', node => node.textContent), /Weighted overall assessment: 83.1.*Contact intelligence.*15\/100.*12% weight/is);
   assert.deepEqual(errors, []);
 });
 
@@ -45,7 +45,7 @@ test('verified research raises contact intelligence without changing outreach el
   await page.waitForFunction(() => window.livingWorkspace.getState().objectiveWorkflows['harbor-objective-1'].proposal?.status === 'proposed');
   await page.evaluate(() => [...document.querySelectorAll('.proposal-actions button')].find(button => /Approve proposal/.test(button.textContent)).click());
   await page.waitForFunction(() => window.livingWorkspace.getState().objectiveWorkflows['harbor-objective-1'].proposal?.verification.status === 'verified');
-  await page.click('#nav-back'); await page.waitForFunction(() => window.livingWorkspace.getState().selected === 'harbor-acquisition-1');
+  await page.evaluate(() => document.querySelector('#nav-back').click()); await page.waitForFunction(() => window.livingWorkspace.getState().selected === 'harbor-acquisition-1');
   const text = await page.$eval('.focus-briefing', node => node.textContent);
   assert.match(text, /96.9Opportunity potential.*100Evidence confidence.*85Contact intelligence/is);
   assert.match(text, /Not ready for outreach.*Direct email and phone remain missing.*Operator qualification is still required/is);

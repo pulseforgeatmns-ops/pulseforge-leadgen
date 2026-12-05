@@ -32,7 +32,7 @@ test('business workflow stages remain truthful for review, insufficient evidence
 test('Max reveals business evidence without replacing shared selection or changing layout', () => {
   const store = createWorkspace(fixtures); send(store, 'select_entity', { recordId: 'harbor-acquisition-1' });
   const before = store.getState(), plan = planMaxTurn('Show me the evidence', before, fixtures.harbor);
-  assert.deepEqual(plan.steps, [{ type: 'set_workspace_view', mode: 'explore' }]);
+  assert.deepEqual(plan.steps, [{ type: 'set_workspace_view', mode: 'explore' }, { type: 'set_business_section', section: 'research' }]);
   assert.equal(store.dispatch({ ...store.scope(), source: 'max', type: 'batch', commands: plan.steps }), true);
   const after = store.getState();
   assert.equal(after.selected, 'harbor-acquisition-1'); assert.equal(after.workspaceView, 'explore');

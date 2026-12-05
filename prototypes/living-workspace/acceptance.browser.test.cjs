@@ -59,7 +59,8 @@ async function scenario(t, { name, viewport, touch }) {
   // 4. Orbit, breadcrumbs, Details and Investigation all reflect Max's selection; Max reports verified facts.
   s = await state(page);
   assert.equal(s.selected, 'harbor-acquisition-1'); assert.equal(s.fieldFocus, 'acquisition');
-  assert.equal(await page.$eval('.object-node[data-object-id="harbor-acquisition-1"]', n => n.classList.contains('selected') && n.getAttribute('aria-pressed')), 'true');
+  await press('[data-workspace-view="spatial"]');
+  assert.match(await page.$eval('#field-selection', n => n.textContent), /Northgate Bakery/);
   assert.deepEqual(await crumbs(page), ['Harbor Works', 'Acquisition', 'Northgate Bakery']);
   // V1.0.2 selects a rich business into Focus; this legacy exploration path
   // explicitly chooses Explore before asserting both coordinated panels.

@@ -16,7 +16,7 @@ async function setup(t, viewport = { width: 1280, height: 820 }) {
 }
 const workflow = page => page.evaluate(() => window.livingWorkspace.getState().objectiveWorkflows['harbor-objective-1']);
 async function openObjective(page) {
-  await page.click('[data-lens="objectives"]'); await page.click('[data-objective-id="harbor-objective-1"] .objective-open');
+  await page.click('[data-workspace-view="spatial"]'); await page.click('[data-lens="objectives"]'); await page.click('[data-objective-id="harbor-objective-1"] .objective-open');
   await page.waitForFunction(() => window.livingWorkspace.getState().selected === 'harbor-objective-1');
 }
 async function ask(page, text) {

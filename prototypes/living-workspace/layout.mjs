@@ -7,8 +7,11 @@ export const MIN_PANEL = Object.freeze({ width: 300, height: 220 });
 export function workspaceGeometry(state, width, height) {
   const gap = 8;
   let field = { x: 0, y: 0, width, height }, work = { ...field };
+  if (state.fieldMode === 'hidden') field = { x: 0, y: 0, width: 0, height: 0 };
   if (state.fieldMode === 'expanded') return { field, work, panels: {}, stacked: [] };
-  if (state.fieldMode === 'minimized') {
+  if (state.fieldMode === 'hidden') {
+    work = { x: 0, y: 0, width, height };
+  } else if (state.fieldMode === 'minimized') {
     field.height = 34; work.y = 42; work.height = Math.max(0, height - 42);
   } else {
     const horizontal = ['left', 'right'].includes(state.fieldDock);

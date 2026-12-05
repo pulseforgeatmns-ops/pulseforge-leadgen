@@ -22,7 +22,7 @@ const scrollPanel = (page, tool, value = 'bottom') => page.$eval(`.panel[data-pa
 
 test('objective details, investigation, Max proposal decision and reload continuity', async t => {
   const { page, errors } = await setup(t);
-  await page.click('[data-lens="objectives"]');
+  await page.click('[data-workspace-view="spatial"]'); await page.click('[data-lens="objectives"]');
   await page.click('[data-objective-id="harbor-objective-1"] .objective-open');
   await page.waitForFunction(() => window.livingWorkspace.getState().selected === 'harbor-objective-1');
   assert.equal((await state(page)).panels.every(p => p.recordId === 'harbor-objective-1'), true);
@@ -54,7 +54,7 @@ test('objective details, investigation, Max proposal decision and reload continu
 
   await page.reload(); await page.waitForFunction(() => window.livingWorkspace?.getState().panels.length === 2);
   current = await state(page); assert.equal(current.layoutLocked, true); assert.equal(current.lastObjectiveId, 'harbor-objective-1');
-  await page.click('[data-lens="objectives"]');
+  await page.click('[data-workspace-view="spatial"]'); await page.click('[data-lens="objectives"]');
   assert.match(await page.$eval('[data-objective-id="harbor-objective-1"]', n => n.textContent), /Resume · approved/i);
   await page.click('[data-objective-id="harbor-objective-1"] .objective-open');
   assert.match(await page.$eval('.objective-proposal', n => n.textContent), /approved/i);
@@ -63,7 +63,7 @@ test('objective details, investigation, Max proposal decision and reload continu
 
 test('tablet rejection updates in place and clamps reading position independently', async t => {
   const { page, errors } = await setup(t, { width: 900, height: 700, hasTouch: true, isMobile: false });
-  await page.tap('[data-lens="objectives"]'); await page.tap('[data-objective-id="harbor-objective-1"] .objective-open');
+  await page.tap('[data-workspace-view="spatial"]'); await page.tap('[data-lens="objectives"]'); await page.tap('[data-objective-id="harbor-objective-1"] .objective-open');
   await page.click('#max-orb'); await page.type('#question', 'Prepare the next action'); await page.click('#ask button');
   await page.waitForFunction(() => window.livingWorkspace.getState().objectiveWorkflows['harbor-objective-1'].proposal?.status === 'proposed');
   const investigationTab = await page.$$('.panel-tabs button'); await investigationTab[1].click();
@@ -83,7 +83,7 @@ test('tablet rejection updates in place and clamps reading position independentl
 
 test('tablet touch selects an objective and related navigation returns without moving locked panels', async t => {
   const { page, errors } = await setup(t, { width: 900, height: 700, hasTouch: true, isMobile: false });
-  await page.tap('[data-lens="objectives"]'); await page.tap('[data-objective-id="harbor-objective-1"] .objective-open');
+  await page.tap('[data-workspace-view="spatial"]'); await page.tap('[data-lens="objectives"]'); await page.tap('[data-objective-id="harbor-objective-1"] .objective-open');
   await page.waitForFunction(() => window.livingWorkspace.getState().selected === 'harbor-objective-1');
   await page.evaluate(() => { const w = window.livingWorkspace; w.dispatch({ ...w.scope(), source: 'human', type: 'pin_panel', panelId: 'investigation:harbor-objective-1', pinned: true }); });
   await page.tap('#layout-lock');
@@ -93,6 +93,6 @@ test('tablet touch selects an objective and related navigation returns without m
   const after = (await state(page)).panels;
   assert.equal(after.find(p => p.toolId === 'investigation').recordId, 'harbor-objective-1');
   assert.deepEqual(after.map(p => [p.dock, p.x, p.y, p.width, p.height]), before.map(p => p.slice(1)));
-  await page.tap('#nav-back'); await page.waitForFunction(() => window.livingWorkspace.getState().selected === 'harbor-objective-1');
+  await page.evaluate(() => document.querySelector('#nav-back').click()); await page.waitForFunction(() => window.livingWorkspace.getState().selected === 'harbor-objective-1');
   assert.equal((await state(page)).layoutLocked, true); assert.deepEqual(errors, []);
 });

@@ -40,7 +40,7 @@ export function deriveBusinessDecision(record, workflow = null) {
     recommendation = 'Review what happened before deciding whether to request a new proposal.'; action = { label: 'Review what happened', effect: 'See the stopped attempt and unresolved requirements; nothing will retry automatically.' };
   } else if (proposal && (!verified || proposal.verification.status !== 'verified')) {
     stage = 'More information needed'; completed = ['Max evaluated the available research result.'];
-    blockers = [...(result?.gaps || []), ...blockers];
+    blockers = [...(result?.gaps || []), 'No retry is authorized; another attempt requires a new proposal and approval.', ...blockers];
     recommendation = 'Review the evidence gaps and decide whether another bounded investigation is worthwhile.'; action = { label: 'Review what Max found', effect: 'Reveal the result, evidence gaps, and remaining decision without leaving this business.' };
   } else if (verified) {
     stage = 'Ready for your review'; completed = ['Max completed the bounded research.', 'Two fictional sources support a likely marketing decision owner.'];

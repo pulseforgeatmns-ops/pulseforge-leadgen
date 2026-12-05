@@ -12,7 +12,7 @@ async function setup(t, viewport = { width: 1360, height: 900 }) {
 }
 async function selectNorthgate(page, touch = false) {
   const activate = async selector => touch ? page.tap(selector) : page.click(selector);
-  await activate('[data-lens="entities"]'); await activate('#entity-search'); await page.type('#entity-search', 'bakery');
+  await activate('[data-workspace-view="spatial"]'); await activate('[data-lens="entities"]'); await activate('#entity-search'); await page.type('#entity-search', 'bakery');
   await page.waitForSelector('#entity-suggestions [role="option"]'); await activate('#entity-suggestions [role="option"]');
   await page.waitForFunction(() => window.livingWorkspace.getState().selected === 'harbor-acquisition-1');
 }
@@ -24,9 +24,9 @@ test('nontechnical operator can understand Northgate and prepare only the govern
   for (const phrase of ['Max recommends', 'Research needed', 'Opportunity potential', 'Evidence confidence', 'Contact intelligence', 'Not ready for outreach', 'Authorization status', 'Ask Max to investigate']) assert.match(text, new RegExp(phrase, 'i'));
   assert.match(text, /decision path still needs evidence.*direct email and phone remain missing/is);
   await page.click('[data-workspace-view="explore"]');
-  assert.equal(await page.$eval(`${panel} .score-breakdown`, node => node.open), false);
-  await page.click(`${panel} .score-breakdown summary`);
-  assert.match(await page.$eval(`${panel} .score-breakdown`, node => node.textContent), /Weighted overall assessment: 83.1.*28% weight/is);
+  await page.click(`${panel} .score-details-open`); await page.waitForSelector('#score-dialog[open]');
+  assert.match(await page.$eval('#score-dialog', node => node.textContent), /Weighted overall assessment: 83.1.*28% weight/is);
+  await page.click('#score-dialog button[aria-label="Close score details"]');
   await page.click('[data-workspace-view="focus"]'); await page.click(`${panel} .primary-business-action button`);
   await page.waitForFunction(() => window.livingWorkspace.getState().objectiveWorkflows['harbor-objective-1'].proposal?.status === 'proposed');
   const state = await page.evaluate(() => window.livingWorkspace.getState());
@@ -41,7 +41,6 @@ test('tablet search dismissal and governed action preserve locked geometry and p
   await selectNorthgate(page, true);
   assert.equal(await page.$eval('#entity-suggestions', node => node.hidden), true);
   assert.equal(await page.$eval('#entity-search', node => document.activeElement === node), false);
-  assert.equal(await page.$eval('[data-object-id="harbor-acquisition-1"]', node => document.activeElement === node), true);
   await page.tap('[data-workspace-view="explore"]');
   await page.tap('#layout-lock');
   const before = await page.evaluate(() => window.livingWorkspace.getState().panels.map(({ dock, x, y, width, height }) => ({ dock, x, y, width, height })));

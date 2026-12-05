@@ -173,11 +173,21 @@ export function planMaxTurn(utterance, state, fixture, env = {}) {
     const workflow = objective ? state.objectiveWorkflows[objective.id] : null;
     const score = calculateScorecard(sel, workflow), decision = deriveBusinessDecision(sel, workflow), verified = workflow?.proposal?.verification.qualificationRequirementSatisfied;
     if (/show me what matters|what matters( right now)?/.test(text)) {
-      return say('business-matters', `${sel.name} has ${decision.potential.score}/100 opportunity potential. ${decision.operationalReadiness.label}: ${decision.blockers.slice(0, 3).join(' ')} Max recommends: ${decision.recommendation}`);
+      return plan('business-matters', [{ type: 'set_workspace_view', mode: 'focus' }, { type: 'set_business_section', section: 'overview' }], after => after.selected === sel.id
+        ? `${sel.name} has ${decision.potential.score}/100 opportunity potential. ${decision.operationalReadiness.label}: ${decision.blockers.slice(0, 3).join(' ')} Max recommends: ${decision.recommendation}`
+        : 'I could not preserve the selected business, so I did not claim the briefing was focused.');
+    }
+    if (/show me (the )?contacts?|contact (details|information)/.test(text)) {
+      return plan('business-contacts', [{ type: 'set_workspace_view', mode: 'explore' }, { type: 'set_business_section', section: 'contacts' }], after => after.selected === sel.id
+        ? `Showing ${sel.name} contacts. Direct email and phone remain missing; I have not inferred them.` : 'I could not preserve the selected business.');
+    }
+    if (/what happened( with (this|the) business)?|show (me )?(the )?(activity|history)/.test(text)) {
+      return plan('business-activity', [{ type: 'set_workspace_view', mode: 'explore' }, { type: 'set_business_section', section: 'activity' }], after => after.selected === sel.id
+        ? `Showing ${sel.name} activity, objective milestones, and workflow events.` : 'I could not preserve the selected business.');
     }
     if (/show me (the )?(evidence|what max found|findings)|review what max found/.test(text)) {
-      return plan('business-evidence', [{ type: 'set_workspace_view', mode: 'explore' }], after => after.selected === sel.id
-        ? `Showing ${sel.name} evidence and findings in Explore view. The business remains selected; supporting sources, uncertainties, and the next decision are available in Investigation.`
+      return plan('business-evidence', [{ type: 'set_workspace_view', mode: 'explore' }, { type: 'set_business_section', section: 'research' }], after => after.selected === sel.id
+        ? `Showing ${sel.name} research in Explore view. The business remains selected; findings, evidence, uncertainties, and related Investigation are available.`
         : `I could not preserve ${sel.name} as the selected business, so I did not claim the findings were opened.`);
     }
     if (/why.*(promising|attractive|good)|what makes.*promising/.test(text)) {
@@ -193,7 +203,8 @@ export function planMaxTurn(utterance, state, fixture, env = {}) {
         ? `${result.summary} The related objective verified the role from its fictional evidence, but no direct email or phone is available. I cannot claim contact details that the fixture does not contain.`
         : 'The fixture does not yet establish who makes marketing decisions. A generic contact route exists, but it is not evidence of the responsible person.');
     }
-    if (/what should we do next|next action|recommend/.test(text)) return say('business-next', `${decision.recommendation} ${decision.operationalReadiness.label}. ${decision.authorization.detail}`);
+    if (/what should we do next|next action|recommend/.test(text)) return plan('business-next', [{ type: 'set_workspace_view', mode: 'focus' }, { type: 'set_business_section', section: 'overview' }], after => after.selected === sel.id
+      ? `${decision.recommendation} ${decision.operationalReadiness.label}. ${decision.authorization.detail}` : 'I could not preserve the selected business.');
     if (/why.*score.*change|score change|changed.*score/.test(text)) {
       if (!score.delta) return say('business-score-change', `The score has not changed from its ${score.baselineOverall} fixture baseline. No newly verified criterion is available.`);
       return say('business-score-change', `The weighted assessment increased ${score.delta} points from ${score.baselineOverall} to ${score.overall}. ${score.changes.map(change => `${change.factor} gained ${change.points} criterion points because ${change.criterion.toLowerCase()}.`).join(' ')} Opportunity potential is ${decision.potential.score}/100 and contact intelligence is ${decision.contactIntelligence.score}/100; neither changes the explicit operational or authorization gates.`);
