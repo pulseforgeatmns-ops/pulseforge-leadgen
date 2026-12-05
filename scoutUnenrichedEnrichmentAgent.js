@@ -87,6 +87,7 @@ async function runScoped(params = {}) {
     LIMIT $4
   `, [clientId, maxAttempts, retryHours, limit, verticals]);
 
+  const { emptyTelemetry: emptyBuyerEvidenceTelemetry } = require('./services/scoutFacilityBuyerEvidenceCompletion');
   const summary = {
     client_id: clientId,
     considered: rows.rows.length,
@@ -96,11 +97,25 @@ async function runScoped(params = {}) {
     failed: 0,
     emailResolved: 0,
     emailVerified: 0,
+    buyerEvidenceCompletion: emptyBuyerEvidenceTelemetry(),
     outcomes: [],
     limit,
     retry_hours: retryHours,
     verticals,
   };
+
+  function mergeBuyerEvidenceTelemetry(left, right) {
+    if (!right) return left;
+    const merged = { ...left, reasonCounts: { ...(left.reasonCounts || {}) } };
+    for (const key of Object.keys(left)) {
+      if (key === 'reasonCounts') continue;
+      merged[key] = Number(left[key] || 0) + Number(right[key] || 0);
+    }
+    for (const [reason, count] of Object.entries(right.reasonCounts || {})) {
+      merged.reasonCounts[reason] = (merged.reasonCounts[reason] || 0) + count;
+    }
+    return merged;
+  }
   const promotionIds = [];
   require('./services/scoutPromotionCohort').retainPromotionIds(summary, promotionIds);
   for (const record of rows.rows) {
@@ -114,6 +129,12 @@ async function runScoped(params = {}) {
       const recovered = result?.recovered === true;
       if (result?.emailResolved) summary.emailResolved++;
       if (result?.emailVerified) summary.emailVerified++;
+      if (result?.buyerEvidenceCompletion) {
+        summary.buyerEvidenceCompletion = mergeBuyerEvidenceTelemetry(
+          summary.buyerEvidenceCompletion,
+          result.buyerEvidenceCompletion,
+        );
+      }
       if (promoted || recovered) promotionIds.push(result?.prospectId ?? null);
       if (promoted) summary.promoted++;
       else if (recovered) summary.recovered++;
