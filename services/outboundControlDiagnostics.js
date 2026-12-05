@@ -180,16 +180,159 @@ function providerReceiptDiagnostic(tenantId, cycleId, discovery, options = {}) {
     }),
   };
 }
-function scoutRampDiagnostic({ tenantId, cycleId, requested, promoted, recoveredExisting, discoveredQueued, admission, enrichment, discovery, researchOnly = false }) {
+const DISCOVERY_SKIP_REASONS = [
+  'none', 'scout_acquisition_not_requested', 'discovery_blocked_pre_ramp', 'scout_ramp_not_invoked',
+  'existing_inventory_recovered', 'inventory_deficit_gate_closed', 'coverage_epoch_config_invalid',
+  'scout_discovery_memory_required', 'discovery_backoff_active', 'discovery_blocked_in_ramp',
+  'anchor_research_provider_paused', 'scout_funnel_unavailable', 'preparation_research_not_authorized',
+  'anchor_recovery_separate_preparation_approval_required', 'anchor_scoped_resume_research_unavailable',
+  'unknown',
+];
+const SELECTED_WORK_KINDS = ['none', 'enrichment_only', 'discovery', 'candidate_tickets', 'existing_recovery', 'mixed'];
+
+function queueEligibilityFields(snapshot) {
+  const available = snapshot?.available === true && snapshot.byBucket;
+  return {
+    candidateQueueEligibleNow: available ? count(snapshot.byBucket.eligible_now) : null,
+    candidateQueueCooldown: available ? count(snapshot.byBucket.retry_cooldown) : null,
+    candidateQueueTerminal: available ? count(snapshot.byBucket.terminal_excluded) : null,
+    candidateQueueUnknown: available ? count(snapshot.byBucket.unknown) : null,
+    candidateQueueAttemptLimitHold: available ? count(snapshot.byBucket.attempt_limit_hold) : null,
+    candidateQueueUnsupportedVertical: available ? count(snapshot.byBucket.unsupported_vertical) : null,
+    candidateQueueTotal: available ? count(snapshot.total) : null,
+    researchEligibleNow: available ? count(snapshot.byBucket.eligible_now) : null,
+  };
+}
+
+function mapDiscoveryBlockedReason(reason) {
+  if (typeof reason !== 'string' || !reason) return null;
+  return DISCOVERY_SKIP_REASONS.includes(reason) ? reason : 'discovery_blocked_pre_ramp';
+}
+
+function buildScoutReplenishmentDecisionDiagnostic({
+  plan = null,
+  discoveryBlockedReason = null,
+  scoutInvoked = false,
+  promoted = 0,
+  recoveredExistingCount = 0,
+  discoveryPathEntered = false,
+  discoveryAttempted = false,
+  discovery = null,
+  discoveryBackoff = null,
+  providerBudgetEligible = null,
+  queueSnapshot = null,
+  candidateTicketSummary = null,
+  candidateWork = null,
+  preCycleCleanInventory = null,
+  enrichmentConsidered = 0,
+} = {}) {
+  const inventoryTarget = count(plan?.targetInventory);
+  const cleanInventoryObserved = count(preCycleCleanInventory ?? plan?.cleanInventory);
+  const inventoryDeficit = count(plan?.deficit);
+  const enrichmentWorkBudget = count(plan?.scoutWorkBudget);
+  const deficitGateOpen = Number(promoted || 0) < Number(plan?.deficit || 0) && recoveredExistingCount <= 0;
+  const discoveryCadenceEligible = discoveryBackoff == null || discoveryBackoff.diversify === true;
+  const discoveryNeededPolicy = Boolean(plan?.shouldRunScoutAcquisition)
+    && !discoveryBlockedReason
+    && Number(enrichmentWorkBudget || 0) > 0
+    && recoveredExistingCount <= 0;
+  const discoveryRequested = discoveryNeededPolicy && deficitGateOpen;
+  let discoverySkippedReason = 'none';
+  if (!plan?.shouldRunScoutAcquisition) discoverySkippedReason = 'scout_acquisition_not_requested';
+  else if (discoveryBlockedReason) discoverySkippedReason = mapDiscoveryBlockedReason(discoveryBlockedReason) || 'discovery_blocked_pre_ramp';
+  else if (!scoutInvoked) discoverySkippedReason = 'scout_ramp_not_invoked';
+  else if (recoveredExistingCount > 0) discoverySkippedReason = 'existing_inventory_recovered';
+  else if (!deficitGateOpen) discoverySkippedReason = 'inventory_deficit_gate_closed';
+  else if (!discoveryPathEntered) discoverySkippedReason = 'unknown';
+  else if (discovery?.kind === 'blocked') {
+    const code = discovery.reason;
+    discoverySkippedReason = DISCOVERY_SKIP_REASONS.includes(code) ? code : 'discovery_blocked_in_ramp';
+  } else if (discovery?.kind === 'backoff' && discoveryBackoff && !discoveryBackoff.diversify) {
+    discoverySkippedReason = 'discovery_backoff_active';
+  } else if (!discoveryAttempted) discoverySkippedReason = 'unknown';
+
+  let selectedWorkKind = 'none';
+  const enrichmentRan = Number(enrichmentConsidered || 0) > 0;
+  const ticketsDue = Number(candidateWork?.due || candidateTicketSummary?.due || 0) > 0;
+  if (discoveryAttempted) selectedWorkKind = 'discovery';
+  else if (recoveredExistingCount > 0 && !enrichmentRan && !ticketsDue) selectedWorkKind = 'existing_recovery';
+  else if (ticketsDue && enrichmentRan) selectedWorkKind = 'mixed';
+  else if (ticketsDue) selectedWorkKind = 'candidate_tickets';
+  else if (enrichmentRan) selectedWorkKind = 'enrichment_only';
+
+  const nextEligibleScoutWorkAt = (typeof discoveryBackoff?.retryAt === 'string' && discoveryBackoff.retryAt) || null;
+  return {
+    discoveryNeeded: discoveryNeededPolicy,
+    discoveryRequested,
+    discoverySkippedReason: choice(discoverySkippedReason, DISCOVERY_SKIP_REASONS),
+    inventoryTarget,
+    cleanInventoryObserved,
+    inventoryDeficit,
+    enrichmentWorkBudget,
+    deficitGateOpen,
+    discoveryPathEntered: discoveryPathEntered === true,
+    discoveryCadenceEligible,
+    providerBudgetEligible: typeof providerBudgetEligible === 'boolean' ? providerBudgetEligible : null,
+    ...queueEligibilityFields(queueSnapshot),
+    candidateTicketsDue: candidateTicketSummary?.available === true ? count(candidateTicketSummary.due) : null,
+    nextEligibleScoutWorkAt: nextEligibleScoutWorkAt && Number.isFinite(Date.parse(nextEligibleScoutWorkAt))
+      ? nextEligibleScoutWorkAt : null,
+    selectedWorkKind: choice(selectedWorkKind, SELECTED_WORK_KINDS),
+  };
+}
+
+function replenishmentDecisionDiagnostic(value) {
+  if (!value || typeof value !== 'object') return null;
+  return {
+    discoveryNeeded: value.discoveryNeeded === true,
+    discoveryRequested: value.discoveryRequested === true,
+    discoverySkippedReason: choice(value.discoverySkippedReason, DISCOVERY_SKIP_REASONS),
+    inventoryTarget: count(value.inventoryTarget),
+    cleanInventoryObserved: count(value.cleanInventoryObserved),
+    inventoryDeficit: count(value.inventoryDeficit),
+    enrichmentWorkBudget: count(value.enrichmentWorkBudget),
+    deficitGateOpen: value.deficitGateOpen === true,
+    discoveryPathEntered: value.discoveryPathEntered === true,
+    discoveryCadenceEligible: value.discoveryCadenceEligible === true,
+    providerBudgetEligible: typeof value.providerBudgetEligible === 'boolean' ? value.providerBudgetEligible : null,
+    candidateQueueEligibleNow: count(value.candidateQueueEligibleNow),
+    candidateQueueCooldown: count(value.candidateQueueCooldown),
+    candidateQueueTerminal: count(value.candidateQueueTerminal),
+    candidateQueueUnknown: count(value.candidateQueueUnknown),
+    researchEligibleNow: count(value.researchEligibleNow),
+    nextEligibleScoutWorkAt: typeof value.nextEligibleScoutWorkAt === 'string' ? value.nextEligibleScoutWorkAt : null,
+    selectedWorkKind: choice(value.selectedWorkKind, SELECTED_WORK_KINDS),
+  };
+}
+
+function scoutRampDiagnostic({
+  tenantId,
+  cycleId,
+  requested,
+  promoted,
+  recoveredExisting,
+  discoveredQueued,
+  admission,
+  enrichment,
+  discovery,
+  researchOnly = false,
+  plan = null,
+  replenishmentDecision = null,
+  preCycleCleanInventory = null,
+}) {
   return {
     ...correlation(tenantId, cycleId), phase: 'scout_ramp',
     requested: count(requested), promoted: count(promoted), recoveredExisting: count(recoveredExisting),
     discoveredQueued: researchOnly ? 0 : count(discoveredQueued),
+    inventoryDeficit: count(plan?.deficit ?? requested),
+    enrichmentWorkBudget: count(plan?.scoutWorkBudget),
+    inventoryTarget: count(plan?.targetInventory),
     ...(researchOnly ? { researchOnly: true, retainedForResearch: count(admission?.retainedForResearch) } : {}),
     admission: Object.fromEntries(['discovered', 'evaluated', 'fit', 'admittedToEnrichment', 'retainedForResearch'].map(key => [key, count(admission?.[key])])),
     enrichment: Object.fromEntries(['considered', 'emailResolved', 'emailVerified'].map(key => [key, count(enrichment?.[key])])),
     inventoryMeasured: false,
-    preCycleCleanInventory: null, postCycleCleanInventory: null, netCleanInventoryDelta: null,
+    preCycleCleanInventory: count(preCycleCleanInventory), postCycleCleanInventory: null, netCleanInventoryDelta: null,
+    replenishmentDecision: replenishmentDecisionDiagnostic(replenishmentDecision),
     discovery: discoveryDiagnostic(discovery, { researchOnly }),
     ...(researchOnly ? { providerReceipt: providerReceiptDiagnostic(tenantId, cycleId, discovery, { researchOnly: true }) } : {}),
   };
@@ -274,6 +417,7 @@ function controlCycleDiagnostic(tenantId, event) {
     prepareRequested: count(event.prepareRequested), sentToday: event.sentTodayMeasured === true ? count(event.sentToday) : null,
     dispatchCapacityNow: count(event.dispatchCapacityNow),
     prepareSkippedReason: choice(event.prepareSkippedReason, PREPARATION_SKIP_REASONS),
+    scoutReplenishmentDecision: replenishmentDecisionDiagnostic(event.scoutReplenishmentDecision),
   };
 }
 function emitDiagnostic(logger, label, value) {
@@ -286,5 +430,7 @@ module.exports = {
   controlCycleDiagnostic,
   discoveryDiagnostic,
   evidenceProgressionDiagnostic,
+  buildScoutReplenishmentDecisionDiagnostic,
+  replenishmentDecisionDiagnostic,
   emitDiagnostic,
 };
