@@ -74,7 +74,7 @@ for (const tenantId of [10, 13, 17]) test(`actual promotion persists classificat
   const queueHygieneForPromotion = localRequire('../utils/scoutUnenrichedQueueHygiene');
   const mergeBuyerEvidenceTelemetrySource = source.slice(
     source.indexOf('function mergeBuyerEvidenceTelemetry('),
-    source.indexOf('\nasync function promoteRecord('),
+    source.indexOf('\nfunction promotionServiceAreaMatch('),
   );
   const promoteBody = source.slice(source.indexOf('async function promoteRecord('), source.indexOf('\nasync function run()'));
   const context = {
