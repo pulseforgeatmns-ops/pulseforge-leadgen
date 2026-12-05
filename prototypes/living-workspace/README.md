@@ -169,6 +169,14 @@ A **Working Cell** is a stable tenant-owned work surface carried by the existing
 
 Tablet acceptance at 1180×820, 1024×768, and 900×700: select Northgate; open Investigation and switch its four tabs; ask Max **Write an email to Northgate Bakery**; confirm the missing verified recipient; edit subject/body and blur to save; ask **Make this email shorter**, then **Undo that change**; move/resize the cell, switch Explore → Focus → Spatial → Explore, and reload; confirm draft and geometry continuity; switch to Cedar and confirm isolation, then return to Harbor. Keep Investigation and Email open together and verify neither action sends or contacts anyone.
 
+## V1.1.1 — Direct manipulation and artifact-aware Max
+
+Investigation and Email cells now expose generous, visually quiet resize hit zones on all four edges and four corners. Left/top gestures update the origin as well as size, southeast gestures remain natural, and type-specific minimums prevent unusable geometry. Header dragging remains the movement affordance; inputs, text selection, tabs, buttons, and resize zones do not initiate movement. Layout Lock blocks geometry gestures while leaving artifact editing available.
+
+The workspace persists an active Working Cell from meaningful interaction. With Email active, Max resolves natural bounded variants such as **Make the email longer please**, **Expand this**, **Cut this down**, **Make this less salesy**, **Make it more conversational**, **Give me a stronger subject**, **Rewrite the opening**, **Rewrite the last paragraph**, and **Undo that** against the current operator-edited draft. Explicit evidence requests still route to Investigation. After a successful draft action Max collapses to the orb, leaving Email dominant; Explore continues to hide the spatial field.
+
+Tablet check: create the Northgate draft in Explore; drag its left edge and northwest/southeast corners; edit/select body text without moving the cell; rewrite the opening manually and ask **Make the email longer please**; verify the manual text remains, undo restores it, Max is collapsed, and the field is absent. Repeat resize acquisition at 1180×820, 1024×768, and 900×700, then lock the layout and confirm geometry no longer changes.
+
 V1.0 tablet acceptance (900×700 or 1024×768 landscape):
 
 1. Choose **Entities**, type **bakery**, and tap **Northgate Bakery** in autocomplete.

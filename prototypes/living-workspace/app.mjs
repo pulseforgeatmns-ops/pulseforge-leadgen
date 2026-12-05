@@ -1,4 +1,4 @@
-import { workspaceGeometry, MIN_PANEL } from './layout.mjs';
+import { workspaceGeometry, MIN_PANEL, resizeGeometry } from './layout.mjs';
 import { panelSteps, planMaxTurn, describeContext, suggestions } from './max-sim.mjs';
 import { createSpatialField } from './spatial-field.mjs';
 import { fixtures } from './fixtures.mjs';
@@ -177,6 +177,24 @@ function gesture(handle, node, panelId, resize) {
     handle.addEventListener('pointermove', move); handle.addEventListener('pointerup', finish); handle.addEventListener('pointercancel', finish);
   });
 }
+function workingCellResizeHandles(node, panel) {
+  if (!['email', 'investigation'].includes(panel.toolId)) return;
+  for (const direction of ['n', 's', 'e', 'w', 'nw', 'ne', 'sw', 'se']) {
+    const handle = element('div', '', `cell-resize cell-resize-${direction}`); handle.dataset.resizeDirection = direction;
+    handle.setAttribute('aria-hidden', 'true');
+    handle.addEventListener('pointerdown', event => {
+      if (workspace.getState().layoutLocked || event.button !== 0) { if (workspace.getState().layoutLocked) $('status').textContent = 'Layout is locked. Artifact editing remains available.'; return; }
+      event.preventDefault(); event.stopPropagation();
+      const area = $('work-area').getBoundingClientRect(), rect = node.getBoundingClientRect();
+      const start = { x: event.clientX, y: event.clientY, rect: { x: rect.left - area.left, y: rect.top - area.top, width: rect.width, height: rect.height } };
+      handle.setPointerCapture(event.pointerId); node.dataset.resizing = direction; send('focus_panel', { panelId: panel.id }); send('set_active_working_cell', { cellId: panel.id });
+      const move = e => { const next = resizeGeometry(start.rect, direction, e.clientX - start.x, e.clientY - start.y, { width: area.width, height: area.height }, panel.toolId === 'email' ? { width: 340, height: 300 } : MIN_PANEL); Object.assign(node.style, { left: `${next.x}px`, top: `${next.y}px`, width: `${next.width}px`, height: `${next.height}px` }); };
+      const end = e => { if (e.pointerId !== event.pointerId) return; handle.removeEventListener('pointermove', move); handle.removeEventListener('pointerup', end); handle.removeEventListener('pointercancel', end); delete node.dataset.resizing; if (handle.hasPointerCapture(e.pointerId)) handle.releasePointerCapture(e.pointerId); if (e.type !== 'pointercancel') { const r = node.getBoundingClientRect(); send('resize_panel', { panelId: panel.id, x: r.left - area.left, y: r.top - area.top, width: r.width, height: r.height }); } };
+      handle.addEventListener('pointermove', move); handle.addEventListener('pointerup', end); handle.addEventListener('pointercancel', end);
+    });
+    node.append(handle);
+  }
+}
 function makePanel(panel) {
   const tool = tools[panel.toolId], record = recordFor(panel.recordId);
   const node = element('section', '', 'panel'); node.dataset.panelId = panel.id; node.dataset.toolId = panel.toolId;
@@ -203,7 +221,9 @@ function makePanel(panel) {
     if (!delta) return; event.preventDefault(); resizeBy(panel.id, node, ...delta);
   });
   node.append(header, body, resize);
+  workingCellResizeHandles(node, panel);
   node.addEventListener('focusin', () => { if (workspace.getState().focused !== panel.id) send('focus_panel', { panelId: panel.id }); });
+  node.addEventListener('focusin', () => { if (['email', 'investigation'].includes(panel.toolId) && workspace.getState().activeWorkingCellId !== panel.id) send('set_active_working_cell', { cellId: panel.id }); });
   node.addEventListener('pointerdown', () => { if (workspace.getState().focused !== panel.id) send('focus_panel', { panelId: panel.id }); });
   gesture(grip, node, panel.id, false); gesture(resize, node, panel.id, true);
   return node;
@@ -653,6 +673,7 @@ function askMax(text) {
   const { text: reply, receipt } = plan.report(after, ok);
   if (!send('message', { text: reply, receipt }, 'max', scope)) return; // tenant changed underneath: discard
   if (ok) markMaxChanges(before, after);
+  if (ok && plan.kind.startsWith('email-') && workspace.getState().maxOpen) send('toggle_max', {}, 'max', scope);
 }
 // Briefly outline panels Max moved or retargeted so the operator sees what changed.
 function markMaxChanges(before, after) {

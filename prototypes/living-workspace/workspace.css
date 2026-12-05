@@ -1255,6 +1255,15 @@ body[data-workspace-view=explore] #field-splitter,body[data-workspace-view=spati
 .email-field textarea { min-height:240px; resize:vertical; line-height:1.5; touch-action:auto; }
 .email-field input:focus,.email-field textarea:focus { outline:2px solid #d0ad68; outline-offset:2px; border-color:#d0ad68; }
 .cell-governance { border-left:3px solid #c7a96b; padding:9px 12px; color:#d9e0e5; background:#172637; }
+.cell-resize { position:absolute; z-index:30; touch-action:none; }
+.cell-resize-n,.cell-resize-s { left:14px; right:14px; height:14px; cursor:ns-resize; }
+.cell-resize-n { top:-7px; }.cell-resize-s { bottom:-7px; }
+.cell-resize-e,.cell-resize-w { top:14px; bottom:14px; width:14px; cursor:ew-resize; }
+.cell-resize-e { right:-7px; }.cell-resize-w { left:-7px; }
+.cell-resize-nw,.cell-resize-ne,.cell-resize-sw,.cell-resize-se { width:28px; height:28px; }
+.cell-resize-nw { left:-8px; top:-8px; cursor:nwse-resize; }.cell-resize-ne { right:-8px; top:-8px; cursor:nesw-resize; }
+.cell-resize-sw { left:-8px; bottom:-8px; cursor:nesw-resize; }.cell-resize-se { right:-8px; bottom:-8px; cursor:nwse-resize; }
+.panel[data-resizing] { outline:2px solid #d0ad68; outline-offset:2px; }
 @media (max-width:1050px) { .panel[data-tool-id=email] .email-field textarea { min-height:300px; } }
 @media(max-width:700px) { .score-summary { grid-template-columns:1fr; }.score-factor-head { align-items:flex-start; }.score-factor-head span { max-width:55%; } }
 /* ── Max presence: translucent golden energy sphere ── */

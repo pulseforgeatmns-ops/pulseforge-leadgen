@@ -1,0 +1,12 @@
+import test from 'node:test'; import assert from 'node:assert/strict';
+import { resizeGeometry } from './layout.mjs'; import { createWorkspace } from './store.mjs'; import { fixtures } from './fixtures.mjs'; import { planMaxTurn } from './max-sim.mjs';
+const send=(s,type,fields={},source='human')=>s.dispatch({...s.scope(),source,type,...fields});
+test('eight-direction resize updates the correct edges and clamps minimums',()=>{ const r={x:300,y:200,width:400,height:320},b={width:1000,height:800};
+  assert.deepEqual(resizeGeometry(r,'w',-100,0,b),{x:200,y:200,width:500,height:320}); assert.deepEqual(resizeGeometry(r,'nw',-100,-80,b),{x:200,y:120,width:500,height:400}); assert.deepEqual(resizeGeometry(r,'se',80,60,b),{x:300,y:200,width:480,height:380});
+  const tiny=resizeGeometry(r,'nw',500,500,b); assert.equal(tiny.width,300); assert.equal(tiny.height,220);
+});
+test('active email resolves natural variants against current operator text and undo restores it',()=>{ const s=createWorkspace(fixtures); send(s,'select_entity',{recordId:'harbor-acquisition-1'}); send(s,'create_email_cell',{recordId:'harbor-acquisition-1'},'max'); send(s,'edit_email_draft',{cellId:'email:harbor-acquisition-1',field:'body',value:'My operator opening.'}); send(s,'set_active_working_cell',{cellId:'email:harbor-acquisition-1'});
+  for(const [phrase,kind] of [['Make the email longer please','longer'],['Expand this','longer'],['Make this less salesy','less_salesy'],['Give me a stronger subject','subject']]) assert.equal(planMaxTurn(phrase,s.getState(),fixtures.harbor).steps[0].transformation,kind);
+  const p=planMaxTurn('Make it longer',s.getState(),fixtures.harbor); send(s,p.steps[0].type,p.steps[0],'max'); assert.match(s.getState().workingCells['email:harbor-acquisition-1'].body,/My operator opening/); send(s,'undo_email_revision',{cellId:'email:harbor-acquisition-1'},'max'); assert.equal(s.getState().workingCells['email:harbor-acquisition-1'].body,'My operator opening.');
+  assert.equal(planMaxTurn('Show me the evidence',s.getState(),fixtures.harbor).kind,'business-evidence');
+});

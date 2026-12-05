@@ -4,6 +4,15 @@
 // merge), and panels that still do not fit are stacked into the dock
 // (`stacked`) — the focused panel, then the most recently opened, stay visible.
 export const MIN_PANEL = Object.freeze({ width: 300, height: 220 });
+export function resizeGeometry(rect, direction, dx, dy, bounds, minimum = MIN_PANEL) {
+  const left = direction.includes('w'), right = direction.includes('e'), top = direction.includes('n'), bottom = direction.includes('s');
+  let x = rect.x, y = rect.y, width = rect.width, height = rect.height;
+  if (left) { x = Math.max(0, Math.min(rect.x + dx, rect.x + rect.width - minimum.width)); width = rect.width + rect.x - x; }
+  if (right) width = Math.max(minimum.width, Math.min(bounds.width - rect.x, rect.width + dx));
+  if (top) { y = Math.max(0, Math.min(rect.y + dy, rect.y + rect.height - minimum.height)); height = rect.height + rect.y - y; }
+  if (bottom) height = Math.max(minimum.height, Math.min(bounds.height - rect.y, rect.height + dy));
+  return { x, y, width, height };
+}
 export function workspaceGeometry(state, width, height) {
   const gap = 8;
   let field = { x: 0, y: 0, width, height }, work = { ...field };

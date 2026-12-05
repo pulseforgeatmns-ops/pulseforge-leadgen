@@ -13,7 +13,7 @@ test('tenant switch clears all records, investigations, panels, history and conv
   const oldScope = store.scope();
   store.switchTenant('cedar');
   const switched = store.getState();
-  assert.deepEqual({ ...switched, objectiveWorkflows: undefined, lastObjectiveId: undefined, workingCells: undefined }, { tenantId: 'cedar', generation: 2, selected: null, trail: [], panels: [], focused: null, history: [], messages: [], maxOpen: false, fieldMode: 'docked', fieldDock: 'top', fieldRatio: .48, savedLayouts: {}, canUndo: false, canRedo: false, storageWarning: false, fieldView: { x: 0, y: 0, zoom: 1 }, fieldFocus: null, canBack: false, canForward: false, hasPreference: false, layoutCheckpoint: null, layoutLocked: false, compositionRevision: 0, lens: 'operations', entityQuery: '', entityDomain: 'all', nodeBudget: 18, workspaceView: 'explore', businessSection: 'overview', objectiveWorkflows: undefined, lastObjectiveId: undefined, workingCells: undefined });
+  assert.deepEqual({ ...switched, objectiveWorkflows: undefined, lastObjectiveId: undefined, workingCells: undefined, activeWorkingCellId: undefined }, { tenantId: 'cedar', generation: 2, selected: null, trail: [], panels: [], focused: null, history: [], messages: [], maxOpen: false, fieldMode: 'docked', fieldDock: 'top', fieldRatio: .48, savedLayouts: {}, canUndo: false, canRedo: false, storageWarning: false, fieldView: { x: 0, y: 0, zoom: 1 }, fieldFocus: null, canBack: false, canForward: false, hasPreference: false, layoutCheckpoint: null, layoutLocked: false, compositionRevision: 0, lens: 'operations', entityQuery: '', entityDomain: 'all', nodeBudget: 18, workspaceView: 'explore', businessSection: 'overview', objectiveWorkflows: undefined, lastObjectiveId: undefined, workingCells: undefined, activeWorkingCellId: undefined });
   assert.deepEqual(Object.keys(switched.objectiveWorkflows), fixtures.cedar.objectives.map(o => o.id));
   assert.equal(store.dispatch({ ...oldScope, type: 'open_tool', source: 'max', recordId: 'harbor-content', toolId: 'domain' }), false);
   assert.equal(command(store, 'select_entity', { recordId: 'harbor-content' }), false);
@@ -33,7 +33,7 @@ test('registered commands validate tools, records, finite geometry and scope wit
   assert.equal(command(store, 'resize_panel', { panelId, width: NaN, height: 300 }), false);
   command(store, 'resize_panel', { panelId, width: 1, height: 50000 });
   assert.equal(store.getState().panels[0].width, 280);
-  assert.equal(store.getState().panels[0].height, 900);
+  assert.equal(store.getState().panels[0].height, 1400);
 });
 test('human and Max share selection, panel identity, layout and bounded history', () => {
   const store = make();

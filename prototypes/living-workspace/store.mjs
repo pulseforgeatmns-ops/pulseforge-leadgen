@@ -18,7 +18,7 @@ export function createWorkspace(fixtures, initialTenant = Object.keys(fixtures)[
   let state;
   let past = [], future = [];
   const layoutKeys = ['panels', 'focused', 'fieldMode', 'fieldDock', 'fieldRatio', 'savedLayouts'];
-  const navKeys = ['selected', 'fieldFocus', 'lens', 'entityQuery', 'entityDomain', 'workspaceView', 'businessSection'];
+  const navKeys = ['selected', 'fieldFocus', 'lens', 'entityQuery', 'entityDomain', 'workspaceView', 'businessSection', 'activeWorkingCellId'];
   let navPast = [], navFuture = [], preference = null, lastResult = { ok: true };
   const capture = () => Object.fromEntries(layoutKeys.map(key => [key, clone(state[key])]));
   const layoutCommands = new Set(['open_tool', 'dock_panel', 'resize_panel', 'move_panel', 'maximize_panel', 'close_panel', 'minimize_panel', 'restore_panel', 'set_field_mode', 'restore_checkpoint', 'pin_panel', 'set_field_dock', 'arrange_layout', 'save_layout', 'load_layout', 'delete_layout']);
@@ -83,7 +83,7 @@ export function createWorkspace(fixtures, initialTenant = Object.keys(fixtures)[
       const saved = JSON.parse(storage?.getItem(contextKey(id)) || 'null');
       const record = fixtures[id].records.find(item => item.id === saved?.selected);
       return record?.kind === 'object' && record.businessProfile && ['focus', 'explore', 'spatial', 'custom'].includes(saved.workspaceView)
-        ? { selected: record.id, workspaceView: saved.workspaceView, businessSection: ['overview', 'contacts', 'activity', 'research'].includes(saved.businessSection) ? saved.businessSection : 'overview', fieldFocus: record.domain, lens: 'entities' } : null;
+        ? { selected: record.id, workspaceView: saved.workspaceView, businessSection: ['overview', 'contacts', 'activity', 'research'].includes(saved.businessSection) ? saved.businessSection : 'overview', activeWorkingCellId: typeof saved.activeWorkingCellId === 'string' ? saved.activeWorkingCellId : null, fieldFocus: record.domain, lens: 'entities' } : null;
     } catch { return null; }
   }
   function persistContext(s) {
@@ -91,7 +91,7 @@ export function createWorkspace(fixtures, initialTenant = Object.keys(fixtures)[
     if (record?.kind !== 'object' || !record.businessProfile) return true;
     try {
       if (!storage) { s.storageWarning = true; return true; }
-      storage.setItem(contextKey(s.tenantId), JSON.stringify({ selected: record.id, workspaceView: s.workspaceView, businessSection: s.businessSection })); return true;
+      storage.setItem(contextKey(s.tenantId), JSON.stringify({ selected: record.id, workspaceView: s.workspaceView, businessSection: s.businessSection, activeWorkingCellId: s.activeWorkingCellId })); return true;
     } catch { s.storageWarning = true; return false; }
   }
   function validTemplate(t) {
@@ -101,7 +101,7 @@ export function createWorkspace(fixtures, initialTenant = Object.keys(fixtures)[
       && Array.isArray(t.panels) && t.panels.length <= 20 && t.panels.every(p =>
         Object.hasOwn(tools, p.toolId) && ['left', 'right', 'top', 'bottom', 'floating'].includes(p.dock)
         && ['x', 'y', 'width', 'height'].every(k => Number.isFinite(p[k]) && p[k] >= 0 && p[k] <= 4000)
-        && p.width >= 280 && p.width <= 1200 && p.height >= 200 && p.height <= 900
+        && p.width >= 280 && p.width <= 2000 && p.height >= 200 && p.height <= 1400
         && typeof p.minimized === 'boolean' && typeof p.maximized === 'boolean');
   }
   function readLayouts(id) {
@@ -153,12 +153,13 @@ export function createWorkspace(fixtures, initialTenant = Object.keys(fixtures)[
     // A fresh page restores the last focused business. An explicit tenant
     // switch still starts with a clean active context, preserving isolation.
     const workflow = readWorkflow(tenantId), context = state ? null : readContext(tenantId);
+    const workingCells = readWorkingCells(tenantId);
     state = { tenantId, generation, selected: context?.selected || null, trail: context?.selected ? [context.selected] : [], panels: [], focused: null,
       history: [], messages: [], maxOpen: false, fieldMode: 'docked', fieldDock: 'top', fieldRatio: .48, savedLayouts: readLayouts(tenantId), canUndo: false, canRedo: false, storageWarning: false, fieldView: { x: 0, y: 0, zoom: 1 }, fieldFocus: null, layoutCheckpoint: null, canBack: false, canForward: false, hasPreference: !!preference,
       // Lens/context are navigation, never composition. Lock therefore never blocks them.
       lens: context?.lens || 'operations', entityQuery: '', entityDomain: 'all', nodeBudget: 18, workspaceView: context?.workspaceView || 'explore', businessSection: context?.businessSection || 'overview',
       layoutLocked: !!preference?.locked, compositionRevision: preference?.revision || 0,
-      objectiveWorkflows: workflow.objectives, lastObjectiveId: workflow.lastObjectiveId, workingCells: readWorkingCells(tenantId) };
+      objectiveWorkflows: workflow.objectives, lastObjectiveId: workflow.lastObjectiveId, workingCells, activeWorkingCellId: workingCells[context?.activeWorkingCellId] ? context.activeWorkingCellId : null };
     // Switching tenants restores protected logical field geometry immediately;
     // panels are re-associated only when the normal startup/opening flow runs.
     if (preference?.template) {
@@ -377,6 +378,9 @@ export function createWorkspace(fixtures, initialTenant = Object.keys(fixtures)[
       case 'set_business_section':
         if (!['overview', 'contacts', 'activity', 'research'].includes(command.section)) return false;
         next.businessSection = command.section; break;
+      case 'set_active_working_cell':
+        if (command.cellId !== null && !next.workingCells[command.cellId] && !/^investigation:[a-z0-9-]+$/.test(command.cellId)) return false;
+        next.activeWorkingCellId = command.cellId; break;
       case 'create_email_cell': {
         if (!record?.businessProfile || record.type !== 'Prospect') return false;
         const id = `email:${record.id}`;
@@ -393,18 +397,24 @@ export function createWorkspace(fixtures, initialTenant = Object.keys(fixtures)[
         if (cell[command.field] === command.value) break;
         cell.revisions.push({ revision: cell.revision, actor: 'operator', recipient: cell.recipient, subject: cell.subject, body: cell.body, at: cell.updatedAt });
         cell.revisions = cell.revisions.slice(-20); cell[command.field] = command.value; cell.revision++; cell.dirty = true; cell.updatedAt = '2026-12-05T12:01:00Z';
+        next.activeWorkingCellId = cell.id;
         if (command.field === 'recipient') cell.recipientStatus = command.value.trim() ? 'operator entered · unverified' : 'missing';
         break;
       }
       case 'revise_email_draft': {
         const cell = next.workingCells[command.cellId];
-        if (command.source !== 'max' || !cell || cell.type !== 'email' || !['shorter', 'direct', 'warmer', 'subject'].includes(command.transformation)) return false;
+        if (command.source !== 'max' || !cell || cell.type !== 'email' || !['shorter', 'longer', 'direct', 'warmer', 'less_salesy', 'conversational', 'subject', 'opening', 'closing'].includes(command.transformation)) return false;
         cell.revisions.push({ revision: cell.revision, actor: 'max', recipient: cell.recipient, subject: cell.subject, body: cell.body, at: cell.updatedAt });
         if (command.transformation === 'shorter') cell.body = cell.body.split(/\n\s*\n/).filter(Boolean).slice(0, 2).join('\n\n').slice(0, 420);
+        if (command.transformation === 'longer') cell.body = `${cell.body}\n\nThe idea would be to start with the ordering experience and practical local visibility, then review what is useful before considering any broader work.`;
         if (command.transformation === 'direct') cell.body = `Hello Northgate Bakery team,\n\n${cell.body.split(/\n\s*\n/).filter(Boolean).at(-2) || cell.body}\n\nWould a short conversation be useful?`;
         if (command.transformation === 'warmer') cell.body = cell.body.replace(/^Hello[^,]*,/i, 'Hello Northgate Bakery team,').replace(/I would welcome/i, 'I’d be glad to have');
+        if (command.transformation === 'less_salesy') cell.body = cell.body.replace(/focused support could help/gi, 'a practical exchange might be useful').replace(/Would a short conversation be useful\?/g, 'If useful, I can share the observation in more detail.');
+        if (command.transformation === 'conversational') cell.body = cell.body.replace(/^Hello[^,]*,/i, 'Hi Northgate Bakery team,').replace(/I would welcome/i, 'I’d enjoy');
         if (command.transformation === 'subject') cell.subject = `Northgate Bakery — a practical growth idea`;
-        cell.revisions = cell.revisions.slice(-20); cell.revision++; cell.dirty = true; cell.updatedAt = '2026-12-05T12:02:00Z'; break;
+        if (command.transformation === 'opening') cell.body = cell.body.replace(/^[\s\S]*?(\n\s*\n)/, `Hi Northgate Bakery team,$1`);
+        if (command.transformation === 'closing') cell.body = cell.body.replace(/\n\s*\n[^\n]*$/, '\n\nIf this is relevant, I’d be happy to compare notes.');
+        cell.revisions = cell.revisions.slice(-20); cell.revision++; cell.dirty = true; cell.updatedAt = '2026-12-05T12:02:00Z'; next.activeWorkingCellId = cell.id; break;
       }
       case 'undo_email_revision': {
         const cell = next.workingCells[command.cellId], prior = cell?.revisions.at(-1);
@@ -545,6 +555,7 @@ export function createWorkspace(fixtures, initialTenant = Object.keys(fixtures)[
         }
         next.panels.find(p => p.id === id).minimized = false;
         next.focused = id;
+        if (['email', 'investigation'].includes(command.toolId)) next.activeWorkingCellId = id;
         break;
       }
       case 'dock_panel':
@@ -553,7 +564,7 @@ export function createWorkspace(fixtures, initialTenant = Object.keys(fixtures)[
         break;
       case 'resize_panel':
         if (!panel || !Number.isFinite(command.width) || !Number.isFinite(command.height)) return false;
-        panel.width = clamp(command.width, 280, 1200); panel.height = clamp(command.height, 200, 900);
+        panel.width = clamp(command.width, panel.toolId === 'email' ? 340 : 280, 2000); panel.height = clamp(command.height, panel.toolId === 'email' ? 300 : 200, 1400);
         if (Number.isFinite(command.x) && Number.isFinite(command.y)) { panel.x = clamp(command.x, 0, 4000); panel.y = clamp(command.y, 0, 4000); panel.dock = 'floating'; panel.maximized = false; }
         break;
       case 'move_panel':
