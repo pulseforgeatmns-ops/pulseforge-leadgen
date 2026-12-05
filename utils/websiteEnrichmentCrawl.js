@@ -20,12 +20,48 @@ const GUESSED_SEED_PATHS = Object.freeze([
   '/our-firm',
 ]);
 
+// Scout business-classification crawl: prioritize pages that say what the
+// business does. Contact/person paths remain available to enrichment callers.
+const BUSINESS_CLASSIFICATION_LINK_RE = /\b(?:about|services?|products?|industr(?:y|ies)|compan(?:y|ies)|facilit(?:y|ies)|what[-_ ]?we[-_ ]?do|our[-_ ]?work|solutions?)\b/i;
+
+const BUSINESS_CLASSIFICATION_SEED_PATHS = Object.freeze([
+  '/about',
+  '/about-us',
+  '/services',
+  '/products',
+  '/industries',
+  '/company',
+  '/facilities',
+  '/what-we-do',
+]);
+
+const CRAWL_PURPOSE = Object.freeze({
+  CONTACT_ENRICHMENT: 'contact_enrichment',
+  BUSINESS_CLASSIFICATION: 'business_classification',
+});
+
 const CRAWL_PRIORITY = Object.freeze({
   HOMEPAGE: 0,
   DISCOVERED: 1,
   DISCOVERED_NESTED: 2,
   GUESSED: 3,
 });
+
+function resolveCrawlProfile(options = {}) {
+  if (options.purpose === CRAWL_PURPOSE.BUSINESS_CLASSIFICATION
+    || options.crawlProfile === CRAWL_PURPOSE.BUSINESS_CLASSIFICATION) {
+    return {
+      purpose: CRAWL_PURPOSE.BUSINESS_CLASSIFICATION,
+      relevantLinkRe: options.relevantLinkRe || BUSINESS_CLASSIFICATION_LINK_RE,
+      guessedSeedPaths: options.guessedSeedPaths || BUSINESS_CLASSIFICATION_SEED_PATHS,
+    };
+  }
+  return {
+    purpose: CRAWL_PURPOSE.CONTACT_ENRICHMENT,
+    relevantLinkRe: options.relevantLinkRe || RELEVANT_LINK_RE,
+    guessedSeedPaths: options.guessedSeedPaths || GUESSED_SEED_PATHS,
+  };
+}
 
 function normalizeDomain(value) {
   const raw = String(value || '').trim();
@@ -78,8 +114,8 @@ function isSameSiteDomain(hostname, domain) {
   return normalizeDomain(hostname) === normalizeDomain(domain);
 }
 
-function isRelevantLink(href, label) {
-  return RELEVANT_LINK_RE.test(`${href} ${label}`);
+function isRelevantLink(href, label, relevantLinkRe = RELEVANT_LINK_RE) {
+  return relevantLinkRe.test(`${href} ${label}`);
 }
 
 function htmlLinkLabel(fragment) {
@@ -95,13 +131,13 @@ function decodeHtml(value) {
     .replace(/&#39;/g, "'");
 }
 
-function extractRelevantLinks(html, baseUrl, domain) {
+function extractRelevantLinks(html, baseUrl, domain, relevantLinkRe = RELEVANT_LINK_RE) {
   const links = [];
   const seen = new Set();
   for (const match of String(html || '').matchAll(/<a\b[^>]*href=["']([^"']+)["'][^>]*>([\s\S]*?)<\/a>/gi)) {
     const href = decodeHtml(match[1]);
     const label = htmlLinkLabel(match[2]);
-    if (!isRelevantLink(href, label)) continue;
+    if (!isRelevantLink(href, label, relevantLinkRe)) continue;
     try {
       const url = new URL(href, baseUrl);
       if (!isSameSiteDomain(url.hostname, domain)) continue;
@@ -153,9 +189,9 @@ class CrawlQueue {
   }
 }
 
-function buildSeedUrls(domain) {
+function buildSeedUrls(domain, guessedSeedPaths = GUESSED_SEED_PATHS) {
   const urls = [];
-  for (const path of GUESSED_SEED_PATHS) {
+  for (const path of guessedSeedPaths) {
     const plain = buildUrl(domain, path);
     const www = buildUrl(`www.${domain}`, path);
     if (plain) urls.push(plain);
@@ -168,6 +204,7 @@ function buildSeedUrls(domain) {
  * @param {string} domain
  * @param {(url: string) => Promise<{ ok?: boolean, status?: number, text?: string, url?: string }>} fetchPage
  * @param {object} [options]
+ * @param {'contact_enrichment'|'business_classification'} [options.purpose]
  */
 async function crawlWebsite(domain, fetchPage, options = {}) {
   const normalizedDomain = normalizeDomain(domain);
@@ -175,6 +212,7 @@ async function crawlWebsite(domain, fetchPage, options = {}) {
     return { pages: [], errors: ['no_domain'] };
   }
 
+  const profile = resolveCrawlProfile(options);
   const maxSuccessfulPages = Number.isFinite(Number(options.maxSuccessfulPages))
     ? Number(options.maxSuccessfulPages)
     : 8;
@@ -185,7 +223,7 @@ async function crawlWebsite(domain, fetchPage, options = {}) {
   const homepage = buildUrl(normalizedDomain, '/');
   queue.enqueue(homepage, CRAWL_PRIORITY.HOMEPAGE);
   queue.enqueue(buildUrl(`www.${normalizedDomain}`, '/'), CRAWL_PRIORITY.HOMEPAGE);
-  for (const url of buildSeedUrls(normalizedDomain)) {
+  for (const url of buildSeedUrls(normalizedDomain, profile.guessedSeedPaths)) {
     queue.enqueue(url, CRAWL_PRIORITY.GUESSED);
   }
 
@@ -233,7 +271,7 @@ async function crawlWebsite(domain, fetchPage, options = {}) {
           ? CRAWL_PRIORITY.DISCOVERED_NESTED
           : null;
       if (discoverPriority != null) {
-        for (const link of extractRelevantLinks(text, finalUrl, normalizedDomain)) {
+        for (const link of extractRelevantLinks(text, finalUrl, normalizedDomain, profile.relevantLinkRe)) {
           queue.enqueue(link, discoverPriority);
         }
       }
@@ -251,8 +289,11 @@ async function crawlWebsite(domain, fetchPage, options = {}) {
 
 module.exports = {
   RELEVANT_LINK_RE,
+  BUSINESS_CLASSIFICATION_LINK_RE,
   CRAWL_PRIORITY,
+  CRAWL_PURPOSE,
   GUESSED_SEED_PATHS,
+  BUSINESS_CLASSIFICATION_SEED_PATHS,
   CrawlQueue,
   buildSeedUrls,
   buildUrl,
@@ -260,6 +301,7 @@ module.exports = {
   crawlWebsite,
   extractRelevantLinks,
   isRelevantLink,
+  resolveCrawlProfile,
   isSameSiteDomain,
   normalizeDomain,
   resolveEnrichmentDomain,
