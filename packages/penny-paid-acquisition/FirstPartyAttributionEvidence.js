@@ -113,6 +113,14 @@ function mapAgentActionToEvidence(row) {
   const campaignSuffix = campaignId ? ` campaign ${campaignId}` : '';
 
   const prospectId = asText(payload.prospect_id) || null;
+  const contact = payload.contact || {};
+  // Privacy-safe contact summary only — never emit name/email/phone into Penny contracts.
+  const contactSafe = {
+    city: asText(contact.city) || null,
+    spaceType: asText(contact.space_type) || null,
+    spaceTypeLabel: asText(contact.space_type_label) || null,
+    businessNamePresent: Boolean(asText(contact.business_name)),
+  };
 
   return {
     spec: SPEC,
@@ -124,6 +132,7 @@ function mapAgentActionToEvidence(row) {
     evidenceId: row.id,
     walkthroughActionId: row.id,
     prospectId,
+    contactSafe,
     observedAt: row.created_at instanceof Date
       ? row.created_at.toISOString()
       : asText(row.created_at) || new Date().toISOString(),
