@@ -6,7 +6,6 @@
 
 const { describe, it, beforeEach } = require('node:test');
 const assert = require('node:assert/strict');
-const { execFileSync } = require('node:child_process');
 const path = require('node:path');
 
 const {
@@ -32,6 +31,7 @@ const {
   REVENUE_ATTRIBUTION_CLASS,
 } = require('../pulseforgeOutcomeLinkageAudit');
 const { redactGate2Report } = require('../gate2Redaction');
+const { assertGate2SourcesExcludeMutateEndpoints } = require('../gate2SourceSafety');
 const { buildVisualWorkspaceGate2Contract, METRIC_STATUS } = require('../visualWorkspaceGate2Contract');
 const { AVAILABILITY } = require('../types');
 
@@ -289,20 +289,8 @@ describe('SPEC-PENNY-GADS-005 — safety', () => {
   });
 
   it('Gate 2 sources do not reference googleAds:mutate', () => {
-    const targets = [
-      'packages/penny-paid-acquisition/adapters/googleAdsGate2Evidence.js',
-      'packages/penny-paid-acquisition/googleAdsGate2Audit.js',
-    ];
-    let out = '';
-    try {
-      out = execFileSync('rg', ['-n', 'googleAds:mutate|mutateGoogleAds', ...targets.map((t) => path.join(REPO_ROOT, t))], {
-        encoding: 'utf8',
-        stdio: ['pipe', 'pipe', 'ignore'],
-      });
-    } catch (err) {
-      if (err.status !== 1) throw err;
-      out = '';
-    }
-    assert.equal(out.trim(), '');
+    const result = assertGate2SourcesExcludeMutateEndpoints({ repoRoot: REPO_ROOT });
+    assert.equal(result.ok, true);
+    assert.equal(result.method, 'node_fs_read');
   });
 });
