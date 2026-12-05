@@ -125,7 +125,11 @@ async function run(t, part) {
     await assert.rejects(missions.installResearchMission(pool, input, { ...h.actor, sessionId: 'other-session' }));
     await assert.rejects(missions.installResearchMission(pool, input, { ...h.actor, role: 'manager' }), { code: 'research_mission_operator_invalid' });
     assert.equal(await count('SELECT count(*)::int n FROM scout_research_missions'), 0);
-    const staged = await stageResearch('synthetic-research-mission-1');
+    // Install the exact previewed document. Do not re-preview via stageResearch:
+    // createdAt is truncated to the second, so a second-boundary tick between
+    // previews would change the mission hash and false-conflict the replay.
+    const staged = await missions.installResearchMission(pool, input, h.actor);
+    research = { ...staged, preview };
     assert.equal(staged.installed, true);
     assert.equal((await missions.installResearchMission(pool, input, h.actor)).idempotent, true);
     // Never an acquisition mission; the outbound program still points at the old mission.

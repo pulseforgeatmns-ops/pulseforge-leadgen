@@ -325,6 +325,7 @@ app.use('/', require('./routes/approvals'));
 app.use('/', require('./routes/users'));
 app.use('/', require('./routes/pricingCalculator'));
 app.use('/clients', require('./routes/revenue'));
+app.use('/', require('./routes/operatorOutcomes'));
 app.use('/client', require('./routes/client'));
 app.use('/setter', require('./routes/setter'));
 app.use('/api/setter', require('./routes/setter'));
