@@ -13,6 +13,35 @@ export const tools = Object.freeze({
 });
 const clone = value => structuredClone(value);
 const clamp = (n, min, max) => Math.max(min, Math.min(max, n));
+function emailParts(body) {
+  const paragraphs = String(body).split(/\n\s*\n/).map(part => part.trim()).filter(Boolean);
+  const greeting = /^(hello|hi|dear)\b/i.test(paragraphs[0] || '') ? paragraphs.shift() : '';
+  const signature = /^(best|thanks|thank you|regards|sincerely|warmly|cheers)[,!]?(?:\n|$)/i.test(paragraphs.at(-1) || '') ? paragraphs.pop() : '';
+  return { greeting, body: paragraphs, signature };
+}
+function composeEmail({ greeting, body, signature }) { return [greeting, ...body, signature].filter(Boolean).join('\n\n'); }
+function transformEmailBody(source, transformation) {
+  const parts = emailParts(source), body = [...parts.body];
+  if (transformation === 'longer') body.push('A practical next step could be to compare the ordering experience and local visibility, then decide together which focused improvement would be most useful before considering broader work.');
+  if (transformation === 'shorter') body.splice(1);
+  if (transformation === 'direct') {
+    for (let i = 0; i < body.length; i++) body[i] = body[i].replace(/I would welcome a conversation about whether/gi, 'Could we have a short conversation about whether').replace(/I’d be glad to have a conversation about whether/gi, 'Could we have a short conversation about whether');
+    if (!body.some(part => /short conversation|compare notes|would .* useful/i.test(part))) body.push('Would a short conversation be useful?');
+  }
+  if (transformation === 'warmer') {
+    parts.greeting = parts.greeting.replace(/^Hello\b/i, 'Hi');
+    for (let i = 0; i < body.length; i++) body[i] = body[i].replace(/I would welcome/gi, 'I’d be glad to have').replace(/I noticed/gi, 'I was glad to notice');
+    if (composeEmail({ ...parts, body }) === source) body.unshift('I wanted to reach out personally because this seemed worth sharing.');
+  }
+  if (transformation === 'less_salesy') for (let i = 0; i < body.length; i++) body[i] = body[i].replace(/focused support could help/gi, 'a practical exchange might be useful').replace(/Would a short conversation be useful\?/g, 'If useful, I can share the observation in more detail.');
+  if (transformation === 'conversational') {
+    parts.greeting = parts.greeting.replace(/^(Hello|Dear)\b/i, 'Hi');
+    for (let i = 0; i < body.length; i++) body[i] = body[i].replace(/I would welcome/gi, 'I’d enjoy').replace(/The idea would be/gi, 'One idea is');
+  }
+  if (transformation === 'opening') parts.greeting = 'Hi Northgate Bakery team,';
+  if (transformation === 'closing') { if (body.length) body[body.length - 1] = 'If this feels relevant, I’d be happy to compare notes.'; else body.push('If this feels relevant, I’d be happy to compare notes.'); }
+  return composeEmail({ ...parts, body });
+}
 export function createWorkspace(fixtures, initialTenant = Object.keys(fixtures)[0], { storage = null } = {}) {
   let generation = 0;
   let state;
@@ -456,15 +485,8 @@ export function createWorkspace(fixtures, initialTenant = Object.keys(fixtures)[
         const cell = next.workingCells[command.cellId];
         if (command.source !== 'max' || !cell || cell.type !== 'email' || !['shorter', 'longer', 'direct', 'warmer', 'less_salesy', 'conversational', 'subject', 'opening', 'closing'].includes(command.transformation)) return false;
         cell.revisions.push({ revision: cell.revision, actor: 'max', recipient: cell.recipient, subject: cell.subject, body: cell.body, at: cell.updatedAt });
-        if (command.transformation === 'shorter') cell.body = cell.body.split(/\n\s*\n/).filter(Boolean).slice(0, 2).join('\n\n').slice(0, 420);
-        if (command.transformation === 'longer') cell.body = `${cell.body}\n\nThe idea would be to start with the ordering experience and practical local visibility, then review what is useful before considering any broader work.`;
-        if (command.transformation === 'direct') cell.body = `Hello Northgate Bakery team,\n\n${cell.body.split(/\n\s*\n/).filter(Boolean).at(-2) || cell.body}\n\nWould a short conversation be useful?`;
-        if (command.transformation === 'warmer') cell.body = cell.body.replace(/^Hello[^,]*,/i, 'Hello Northgate Bakery team,').replace(/I would welcome/i, 'I’d be glad to have');
-        if (command.transformation === 'less_salesy') cell.body = cell.body.replace(/focused support could help/gi, 'a practical exchange might be useful').replace(/Would a short conversation be useful\?/g, 'If useful, I can share the observation in more detail.');
-        if (command.transformation === 'conversational') cell.body = cell.body.replace(/^Hello[^,]*,/i, 'Hi Northgate Bakery team,').replace(/I would welcome/i, 'I’d enjoy');
+        if (['shorter', 'longer', 'direct', 'warmer', 'less_salesy', 'conversational', 'opening', 'closing'].includes(command.transformation)) cell.body = transformEmailBody(cell.body, command.transformation);
         if (command.transformation === 'subject') cell.subject = `Northgate Bakery — a practical growth idea`;
-        if (command.transformation === 'opening') cell.body = cell.body.replace(/^[\s\S]*?(\n\s*\n)/, `Hi Northgate Bakery team,$1`);
-        if (command.transformation === 'closing') cell.body = cell.body.replace(/\n\s*\n[^\n]*$/, '\n\nIf this is relevant, I’d be happy to compare notes.');
         cell.revisions = cell.revisions.slice(-20); cell.revision++; cell.dirty = true; cell.updatedAt = '2026-12-05T12:02:00Z'; next.activeWorkingCellId = cell.id; break;
       }
       case 'undo_email_revision': {

@@ -220,6 +220,14 @@ Max now remains open after successful artifact, workspace, arrangement, presence
 
 Working Cell overflow options use progressive disclosure: the first level shows **Placement**, **Size**, **View presence**, **Follow selection**, and panel-level minimize/close actions. Docking, incremental sizing, and selected-view checkboxes appear only after opening their relevant section. The underlying capabilities and Layout Lock rules are unchanged.
 
+### V1.1.3.2 correction
+
+Email transformations preserve the draft's greeting, substantive body, and sign-off as distinct sections. **Make the email longer** inserts a useful paragraph before the existing sign-off; **Make it warmer** changes tone without duplicating or displacing the greeting or signature. Recipient, subject, current geometry, and the single-revision contract remain intact.
+
+Directional geometry is explicit: **wider / narrower** changes only width, **taller** changes only height, and **make this panel shorter** changes only height. **Make the email longer** continues to mean artifact content, not panel geometry. The active Email target carries through a continuous conversation—artifact edit → directional resize → **put it beside research** → artifact edit—without modifying the draft during geometry or arrangement steps. Layout Lock continues to reject every geometry change while allowing governed draft transformations.
+
+Tablet acceptance: create the Northgate draft and, without closing Max, ask **Please lengthen the Northgate email**, **Make it warmer**, **Make it wider**, **Put it beside research**, then **Make it warmer**. Confirm one greeting and sign-off remain, content revisions occur only on the first, second, and fifth turns, width changes only on the third, and the fourth arranges Email beside Investigation while keeping Email active. Repeat directional resize with Layout Lock enabled and confirm geometry remains unchanged.
+
 ## V1.1.1 — Direct manipulation and artifact-aware Max
 
 Investigation and Email cells now expose generous, visually quiet resize hit zones on all four edges and four corners. Left/top gestures update the origin as well as size, southeast gestures remain natural, and type-specific minimums prevent unusable geometry. Header dragging remains the movement affordance; inputs, text selection, tabs, buttons, and resize zones do not initiate movement. Layout Lock blocks geometry gestures while leaving artifact editing available.

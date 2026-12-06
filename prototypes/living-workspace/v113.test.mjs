@@ -56,6 +56,15 @@ test('normalized intent distinguishes artifact, geometry, arrangement and presen
   const open = resolveMaxIntent('open the Northgate email', state, fixtures.harbor); assert.equal(open.family, 'navigation'); assert.equal(open.operation, 'reveal');
 });
 
+test('directional geometry remains distinct from artifact length', () => {
+  const store = setup(), state = store.getState();
+  for (const [phrase, operation] of [['make the email wider', 'resize_wider'], ['make it narrower', 'resize_narrower'], ['make it taller', 'resize_taller'], ['make this panel shorter', 'resize_shorter']]) {
+    const intent = resolveMaxIntent(phrase, state, fixtures.harbor);
+    assert.equal(intent.family, 'workspace_manipulation'); assert.equal(intent.operation, operation);
+  }
+  assert.equal(resolveMaxIntent('make the email longer', state, fixtures.harbor).operation, 'increase_length');
+});
+
 test('explicitly named Northgate lengthening mutates the current draft exactly once', () => {
   for (const phrase of ['please lengthen the northgate email draft', 'please lengthen the email', 'make this email longer', 'add a little more detail to this email']) {
     const store = setup(), id = panel(store, 'email').id;
@@ -65,6 +74,45 @@ test('explicitly named Northgate lengthening mutates the current draft exactly o
     assert.equal(result.ok, true); assert.equal(after.revision, before.revision + 1); assert.equal(after.subject, before.subject); assert.equal(after.recipient, before.recipient);
     assert.match(after.body, /Operator-authored Northgate context/); assert.ok(after.body.length > before.body.length); assert.deepEqual(panel(store, 'email'), geometry);
   }
+});
+
+test('email transformations retain greeting, body and sign-off structure', () => {
+  const store = setup(), id = panel(store, 'email').id;
+  const original = structuredClone(store.getState().workingCells[id]);
+  assert.equal(run(store, 'make the email longer').ok, true);
+  const longer = structuredClone(store.getState().workingCells[id]);
+  const paragraphs = longer.body.split(/\n\s*\n/);
+  assert.equal(paragraphs[0], 'Hello Northgate Bakery team,');
+  assert.equal(paragraphs.at(-1), 'Best,\nHarbor Works');
+  assert.match(paragraphs.at(-2), /practical next step/i);
+  assert.equal(longer.body.match(/Northgate Bakery team,/g)?.length, 1);
+  assert.equal(longer.body.match(/Best,\nHarbor Works/g)?.length, 1);
+  assert.equal(longer.revision, original.revision + 1);
+  assert.equal(longer.subject, original.subject); assert.equal(longer.recipient, original.recipient);
+  const geometry = structuredClone(panel(store, 'email'));
+  assert.equal(run(store, 'make it warmer').ok, true);
+  const warmer = store.getState().workingCells[id];
+  assert.notEqual(warmer.body, longer.body); assert.match(warmer.body, /^Hi Northgate Bakery team,/);
+  assert.match(warmer.body, /Best,\nHarbor Works$/); assert.equal(warmer.revision, longer.revision + 1);
+  assert.deepEqual(panel(store, 'email'), geometry);
+});
+
+test('active email target survives artifact, geometry and arrangement intent families', () => {
+  const store = setup(), id = panel(store, 'email').id;
+  const start = structuredClone(store.getState().workingCells[id]);
+  run(store, 'please lengthen the northgate email');
+  run(store, 'make it warmer');
+  const afterEdits = structuredClone(store.getState().workingCells[id]);
+  assert.equal(afterEdits.revision, start.revision + 2); assert.equal(store.getState().activeWorkingCellId, id);
+  const beforeWide = structuredClone(panel(store, 'email'));
+  run(store, 'make it wider');
+  assert.ok(panel(store, 'email').width > beforeWide.width); assert.equal(panel(store, 'email').height, beforeWide.height);
+  assert.deepEqual(store.getState().workingCells[id], afterEdits); assert.equal(store.getState().activeWorkingCellId, id);
+  run(store, 'put it beside research');
+  assert.equal(panel(store, 'email').dock, 'right'); assert.equal(panel(store, 'investigation').dock, 'left');
+  assert.deepEqual(store.getState().workingCells[id], afterEdits); assert.equal(store.getState().activeWorkingCellId, id);
+  run(store, 'make it warmer');
+  assert.equal(store.getState().workingCells[id].revision, afterEdits.revision + 1);
 });
 
 test('artifact edits preserve geometry while cell resizing preserves content and revision', () => {
@@ -95,6 +143,10 @@ test('Layout Lock blocks Max geometry and presence but permits artifact edits', 
   const presence = run(store, 'show this email in Focus too'); assert.match(presence.reply, /layout is locked/i); assert.deepEqual(panel(store, 'email').presence, before.presence);
   const revision = store.getState().workingCells[id].revision; assert.equal(run(store, 'please lengthen the email').ok, true);
   assert.equal(store.getState().workingCells[id].revision, revision + 1);
+  for (const phrase of ['make it wider', 'make it taller', 'make this panel shorter']) {
+    const geometry = structuredClone(panel(store, 'email')); const result = run(store, phrase);
+    assert.match(result.reply, /layout is locked/i); assert.deepEqual(panel(store, 'email'), geometry);
+  }
 });
 
 test('resolved unsupported email requests use artifact-aware language without state dumps', () => {

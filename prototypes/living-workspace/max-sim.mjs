@@ -65,9 +65,15 @@ export function resolveMaxIntent(utterance, state, fixture) {
   if (toolId && view && /\b(don't|do not|remove|not in|leave out|without)\b/.test(text)) return base('view_presence', 'remove_from_view', { view });
   if (toolId && view && /\b(show|bring|add).*(too|also|in)|\binto\b/.test(text)) return base('view_presence', 'add_to_view', { view });
   if (toolId && view && /\b(keep|leave|only)\b/.test(text)) return base('view_presence', 'set_views', { views: [view] });
-  if (/\b(beside|next to|alongside|side by side)\b/.test(text) && /\b(email|draft)\b/.test(text) && /\b(research|investigation|evidence)\b/.test(text))
-    return { family: 'workspace_manipulation', operation: 'arrange_side_by_side', targets: ['email', 'investigation'], target,
+  const contextualEmail = activeTool === 'email' && /\b(it|this|that)\b/.test(text);
+  if (/\b(beside|next to|alongside|side by side)\b/.test(text) && (/\b(email|draft)\b/.test(text) || contextualEmail) && /\b(research|investigation|evidence)\b/.test(text))
+    return { family: 'workspace_manipulation', operation: 'arrange_side_by_side', targets: ['email', 'investigation'],
+      target: { kind: 'artifact_and_cell', toolId: 'email', recordId, panelId: recordId ? `email:${recordId}` : null, resolution: /\b(email|draft)\b/.test(text) ? 'explicit' : 'active' },
       constraints: { selectedId: selected?.id || null, workspaceView: state.workspaceView } };
+  if (toolId && /\bwider\b|\bmore horizontal (?:room|space)\b/.test(text)) return base('workspace_manipulation', 'resize_wider');
+  if (toolId && /\bnarrower\b|\bless horizontal (?:room|space)\b/.test(text)) return base('workspace_manipulation', 'resize_narrower');
+  if (toolId && /\btaller\b|\bmore vertical (?:room|space)\b/.test(text)) return base('workspace_manipulation', 'resize_taller');
+  if (toolId && /\b(?:cell|panel).*(?:shorter|less tall)\b|\bmake (?:this|the) (?:cell|panel) shorter\b/.test(text)) return base('workspace_manipulation', 'resize_shorter');
   if (toolId && /\b(bigger|larger|more (room|space)|increase .*size|enlarge)\b/.test(text)) return base('workspace_manipulation', 'resize_larger');
   if (toolId && /\b(smaller|less (room|space)|decrease .*size|shrink)\b/.test(text)) return base('workspace_manipulation', 'resize_smaller');
   if (toolId && /\bmaximi[sz]e\b|\bfill the workspace\b|\bexpand (?:the )?(?:working )?(?:cell|panel)\b/.test(text)) return base('workspace_manipulation', 'expand');
@@ -260,12 +266,14 @@ export function planMaxTurn(utterance, state, fixture, env = {}) {
     }
     if (normalized?.family === 'workspace_manipulation') {
       if (state.layoutLocked) return say('workspace-locked', 'Your layout is locked, so I left the Working Cells exactly where they are. I can still edit the email content if you ask.');
-      if (normalized.operation === 'resize_larger' || normalized.operation === 'resize_smaller') {
+      if (['resize_larger', 'resize_smaller', 'resize_wider', 'resize_narrower', 'resize_taller', 'resize_shorter'].includes(normalized.operation)) {
         const panel = panelFor(state, normalized.target.toolId, sel.id);
         if (!panel) return say('workspace-target', `I can see which ${normalized.target.toolId} Working Cell you mean, but it is not open yet.`);
-        const scale = normalized.operation === 'resize_larger' ? 1.2 : .82;
-        const steps = explicitLayout([{ type: 'resize_panel', panelId: panel.id, x: panel.x, y: panel.y,
-          width: Math.round(panel.width * scale), height: Math.round(panel.height * scale) }]);
+        const grow = ['resize_larger', 'resize_wider', 'resize_taller'].includes(normalized.operation), scale = grow ? 1.2 : .82;
+        const horizontal = ['resize_larger', 'resize_smaller', 'resize_wider', 'resize_narrower'].includes(normalized.operation);
+        const vertical = ['resize_larger', 'resize_smaller', 'resize_taller', 'resize_shorter'].includes(normalized.operation);
+        const steps = explicitLayout([{ type: 'set_active_working_cell', cellId: panel.id }, { type: 'resize_panel', panelId: panel.id, x: panel.x, y: panel.y,
+          width: Math.round(panel.width * (horizontal ? scale : 1)), height: Math.round(panel.height * (vertical ? scale : 1)) }]);
         return plan('email-cell-resize', steps, after => {
           const updated = panelFor(after, panel.toolId, panel.recordId);
           return `Resized the ${toolTitle(panel.toolId)} Working Cell. The email content and revision history did not change.`;
@@ -284,7 +292,8 @@ export function planMaxTurn(utterance, state, fixture, env = {}) {
         const steps = explicitLayout([{ type: 'set_workspace_view', mode: 'explore' }, ...panelSteps(state, 'investigation', sel.id, 'left'), ...panelSteps(state, 'email', sel.id, 'right'),
           { type: 'set_panel_presence', panelId: `investigation:${sel.id}`, mode: 'views', views: ['explore'] },
           { type: 'set_panel_presence', panelId: `email:${sel.id}`, mode: 'views', views: ['explore'] },
-          { type: 'dock_panel', panelId: `investigation:${sel.id}`, dock: 'left' }, { type: 'dock_panel', panelId: `email:${sel.id}`, dock: 'right' }]);
+          { type: 'dock_panel', panelId: `investigation:${sel.id}`, dock: 'left' }, { type: 'dock_panel', panelId: `email:${sel.id}`, dock: 'right' },
+          { type: 'set_active_working_cell', cellId: `email:${sel.id}` }]);
         return plan('email-research-arrange', steps, after => panelFor(after, 'email', sel.id) && panelFor(after, 'investigation', sel.id)
           ? 'Placed the email beside the research in Explore. Neither artifact was changed.' : 'I could not confirm both Working Cells, so I left their content unchanged.');
       }

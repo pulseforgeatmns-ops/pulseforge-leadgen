@@ -76,3 +76,33 @@ for (const viewport of [{ width: 1180, height: 820 }, { width: 1024, height: 768
     assert.deepEqual(errors, []);
   });
 }
+
+test('V1.1.3.2 continuous tablet conversation keeps the email target across intent families', async t => {
+  const { page, errors } = await setup(t, { width: 900, height: 700, hasTouch: true, isMobile: false }); await northgate(page);
+  await ask(page, 'Write an email to Northgate Bakery', 'fictional email draft');
+  const read = () => page.evaluate(() => {
+    const state = livingWorkspace.getState(), cell = state.workingCells['email:harbor-acquisition-1'];
+    const email = state.panels.find(p => p.id === 'email:harbor-acquisition-1');
+    const research = state.panels.find(p => p.id === 'investigation:harbor-acquisition-1');
+    return { cell, email, research, active: state.activeWorkingCellId };
+  });
+  const initial = await read();
+  await ask(page, 'please lengthen the northgate email', 'updated the current operator-edited draft');
+  let state = await read();
+  assert.equal(state.cell.revision, initial.cell.revision + 1); assert.match(state.cell.body, /practical next step/i);
+  assert.match(state.cell.body, /Best,\nHarbor Works$/); assert.equal(state.active, state.email.id);
+  await ask(page, 'make it warmer', 'updated the current operator-edited draft');
+  state = await read(); const afterWarm = structuredClone(state.cell);
+  assert.equal(state.cell.revision, initial.cell.revision + 2); assert.match(state.cell.body, /^Hi Northgate Bakery team,/);
+  assert.match(state.cell.body, /Best,\nHarbor Works$/);
+  const beforeWide = structuredClone(state.email);
+  await ask(page, 'make it wider', 'resized the email draft working cell');
+  state = await read(); assert.ok(state.email.width > beforeWide.width); assert.equal(state.email.height, beforeWide.height);
+  assert.deepEqual(state.cell, afterWarm); assert.equal(state.active, state.email.id);
+  await ask(page, 'put it beside research', 'placed the email beside the research');
+  state = await read(); assert.equal(state.email.dock, 'right'); assert.equal(state.research.dock, 'left');
+  assert.deepEqual(state.cell, afterWarm); assert.equal(state.active, state.email.id);
+  await ask(page, 'make it warmer', 'updated the current operator-edited draft');
+  state = await read(); assert.equal(state.cell.revision, afterWarm.revision + 1); assert.equal(state.active, state.email.id);
+  assert.equal(await page.$eval('#conversation', node => node.hidden), false); assert.deepEqual(errors, []);
+});
