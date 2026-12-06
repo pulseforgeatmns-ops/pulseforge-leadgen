@@ -804,12 +804,16 @@ async function persistDiscoveredCompanies(pool, store, {
     discoveryConcept: scoutContext.discoveryConcept || null,
     discoveryCity: scoutContext.discoveryCity || null,
     discoverySource: scoutContext.discoverySource || null,
-    facilityResearchRecovery: Boolean(scoutContext.researchCandidateSink)
-      && require('../utils/anchorFacilityResearch').enabled(tenant.tenantId, true),
+    facilityResearchRecovery: require('../utils/anchorFacilityResearch')
+      .facilityResearchRecoveryAdmissionActive(tenant.tenantId, scope),
   };
 
   let websiteInvestigations = 0;
   const websiteEvidenceTelemetry = require('./scoutWebsiteEvidenceTelemetry').createWebsiteEvidenceTelemetry();
+  websiteEvidenceTelemetry.facilityResearchRecovery = admissionContext.facilityResearchRecovery === true;
+  websiteEvidenceTelemetry.admissionEvidenceRoute = admissionContext.facilityResearchRecovery === true
+    ? 'facility_buyer'
+    : 'business';
   let checkpointDeferred = false;
   const ticketPass = scoutContext.ticketPass || null;
   const finishTicket = async (company, outcome, write) => ticketPass

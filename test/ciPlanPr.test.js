@@ -506,6 +506,8 @@ it('Scout evidence lifecycle edits select anchor-outbound with lifecycle regress
     'services/scoutCandidateEvidenceLifecycle.js',
     'services/scoutFacilityBuyerEvidenceCompletion.js',
     'services/scoutWebsiteBusinessEvidence.js',
+    'utils/anchorFacilityResearch.js',
+    'test/scoutFacilityResearchAdmissionContext.test.js',
     'test/scoutFacilityResearchAdmissionRouting.test.js',
     'test/scoutCandidateEvidenceLifecycle.test.js',
     'utils/replenishmentAdmissionAccounting.js',
