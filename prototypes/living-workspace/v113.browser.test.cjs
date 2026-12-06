@@ -106,3 +106,34 @@ test('V1.1.3.2 continuous tablet conversation keeps the email target across inte
   state = await read(); assert.equal(state.cell.revision, afterWarm.revision + 1); assert.equal(state.active, state.email.id);
   assert.equal(await page.$eval('#conversation', node => node.hidden), false); assert.deepEqual(errors, []);
 });
+
+test('V1.1.3.2 tablet recovers a persisted malformed draft in the rendered editor', async t => {
+  const { page, errors } = await setup(t, { width: 900, height: 700, hasTouch: true, isMobile: false }); await northgate(page);
+  await ask(page, 'Write an email to Northgate Bakery', 'fictional email draft');
+  const malformed = `Hello Northgate Bakery team,\n\nOriginal operator paragraph.\n\nBest,\nHarbor Works\n\nPreviously generated detail.\n\nOperator-authored follow-up.`;
+  const editedRevision = await page.$eval('.panel[data-tool-id="email"] .email-editor textarea', (node, value) => {
+    node.value = value; node.dispatchEvent(new Event('change', { bubbles: true }));
+    return livingWorkspace.getState().workingCells['email:harbor-acquisition-1'].revision;
+  }, malformed);
+  await page.waitForFunction(value => livingWorkspace.getState().workingCells['email:harbor-acquisition-1'].body === value, {}, malformed);
+  await page.reload(); await page.waitForFunction(() => window.livingWorkspace && livingWorkspace.getState().workingCells['email:harbor-acquisition-1']);
+  await page.waitForSelector('.panel[data-tool-id="email"] .email-editor textarea');
+  assert.equal(await page.$eval('.panel[data-tool-id="email"] .email-editor textarea', node => node.value), malformed);
+
+  await ask(page, 'lengthen the northgate email', 'updated the current operator-edited draft');
+  let rendered = await page.$eval('.panel[data-tool-id="email"] .email-editor textarea', node => node.value);
+  let revision = await page.evaluate(() => livingWorkspace.getState().workingCells['email:harbor-acquisition-1'].revision);
+  assert.equal(revision, editedRevision + 1);
+  for (const text of ['Original operator paragraph.', 'Previously generated detail.', 'Operator-authored follow-up.', 'A practical next step']) assert.match(rendered, new RegExp(text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), 'i'));
+  assert.equal(rendered.match(/Best,\nHarbor Works/g)?.length, 1); assert.match(rendered, /Best,\nHarbor Works$/);
+  assert.doesNotMatch(rendered.split('Best,\nHarbor Works')[1], /\S/);
+
+  await ask(page, 'make it warmer', 'updated the current operator-edited draft');
+  rendered = await page.$eval('.panel[data-tool-id="email"] .email-editor textarea', node => node.value);
+  assert.equal(await page.evaluate(() => livingWorkspace.getState().workingCells['email:harbor-acquisition-1'].revision), revision + 1);
+  assert.match(rendered, /^Hi Northgate Bakery team,/); assert.equal(rendered.match(/Best,\nHarbor Works/g)?.length, 1); assert.match(rendered, /Best,\nHarbor Works$/);
+  await page.reload(); await page.waitForFunction(() => window.livingWorkspace && livingWorkspace.getState().workingCells['email:harbor-acquisition-1']);
+  await page.waitForSelector('.panel[data-tool-id="email"] .email-editor textarea');
+  assert.equal(await page.$eval('.panel[data-tool-id="email"] .email-editor textarea', node => node.value), rendered);
+  assert.deepEqual(errors, []);
+});

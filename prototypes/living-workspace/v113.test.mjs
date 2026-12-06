@@ -97,6 +97,37 @@ test('email transformations retain greeting, body and sign-off structure', () =>
   assert.deepEqual(panel(store, 'email'), geometry);
 });
 
+test('email transformations normalize a legacy signature followed by body content', () => {
+  const store = setup(), id = panel(store, 'email').id;
+  const malformed = `Hello Northgate Bakery team,\n\nOriginal operator paragraph.\n\nBest,\nHarbor Works\n\nPreviously generated detail.\n\nOperator-authored follow-up.`;
+  send(store, 'edit_email_draft', { cellId: id, field: 'body', value: malformed });
+  const before = store.getState().workingCells[id].revision;
+  assert.equal(run(store, 'lengthen the northgate email').ok, true);
+  let cell = store.getState().workingCells[id];
+  assert.equal(cell.revision, before + 1);
+  assert.match(cell.body, /Original operator paragraph/); assert.match(cell.body, /Previously generated detail/); assert.match(cell.body, /Operator-authored follow-up/);
+  assert.match(cell.body, /practical next step/); assert.equal(cell.body.match(/Best,\nHarbor Works/g)?.length, 1);
+  assert.match(cell.body, /Best,\nHarbor Works$/); assert.doesNotMatch(cell.body.split('Best,\nHarbor Works')[1], /\S/);
+  const afterLengthen = cell.revision;
+  assert.equal(run(store, 'make it warmer').ok, true);
+  cell = store.getState().workingCells[id];
+  assert.equal(cell.revision, afterLengthen + 1); assert.match(cell.body, /^Hi Northgate Bakery team,/);
+  assert.equal(cell.body.match(/Best,\nHarbor Works/g)?.length, 1); assert.match(cell.body, /Best,\nHarbor Works$/);
+});
+
+test('every supported Max body transformation leaves one terminal signature', () => {
+  for (const phrase of ['make the email longer', 'make the email shorter', 'make it warmer', 'make it more direct', 'make it more conversational']) {
+    const store = setup(), id = panel(store, 'email').id;
+    send(store, 'edit_email_draft', { cellId: id, field: 'body', value: `Hello Northgate Bakery team,\n\nCore message.\n\nBest,\nHarbor Works\n\nLegacy trailing detail.` });
+    assert.equal(run(store, phrase).ok, true, phrase);
+    const body = store.getState().workingCells[id].body;
+    assert.match(body, /^(Hello|Hi) Northgate Bakery team,/, phrase);
+    assert.equal(body.match(/Best,\nHarbor Works/g)?.length, 1, phrase);
+    assert.match(body, /Best,\nHarbor Works$/, phrase);
+    assert.doesNotMatch(body.split('Best,\nHarbor Works')[1], /\S/, phrase);
+  }
+});
+
 test('active email target survives artifact, geometry and arrangement intent families', () => {
   const store = setup(), id = panel(store, 'email').id;
   const start = structuredClone(store.getState().workingCells[id]);

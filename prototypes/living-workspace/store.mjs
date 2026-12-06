@@ -16,12 +16,14 @@ const clamp = (n, min, max) => Math.max(min, Math.min(max, n));
 function emailParts(body) {
   const paragraphs = String(body).split(/\n\s*\n/).map(part => part.trim()).filter(Boolean);
   const greeting = /^(hello|hi|dear)\b/i.test(paragraphs[0] || '') ? paragraphs.shift() : '';
-  const signature = /^(best|thanks|thank you|regards|sincerely|warmly|cheers)[,!]?(?:\n|$)/i.test(paragraphs.at(-1) || '') ? paragraphs.pop() : '';
-  return { greeting, body: paragraphs, signature };
+  const isSignature = part => /^(best|thanks|thank you|regards|sincerely|warmly|cheers)[,!]?(?:\n|$)/i.test(part);
+  const signature = paragraphs.find(isSignature) || 'Best,\nHarbor Works';
+  return { greeting, body: paragraphs.filter(part => !isSignature(part)), signature };
 }
 function composeEmail({ greeting, body, signature }) { return [greeting, ...body, signature].filter(Boolean).join('\n\n'); }
 function transformEmailBody(source, transformation) {
   const parts = emailParts(source), body = [...parts.body];
+  const normalizedSource = composeEmail({ ...parts, body });
   if (transformation === 'longer') body.push('A practical next step could be to compare the ordering experience and local visibility, then decide together which focused improvement would be most useful before considering broader work.');
   if (transformation === 'shorter') body.splice(1);
   if (transformation === 'direct') {
@@ -31,7 +33,7 @@ function transformEmailBody(source, transformation) {
   if (transformation === 'warmer') {
     parts.greeting = parts.greeting.replace(/^Hello\b/i, 'Hi');
     for (let i = 0; i < body.length; i++) body[i] = body[i].replace(/I would welcome/gi, 'I’d be glad to have').replace(/I noticed/gi, 'I was glad to notice');
-    if (composeEmail({ ...parts, body }) === source) body.unshift('I wanted to reach out personally because this seemed worth sharing.');
+    if (composeEmail({ ...parts, body }) === normalizedSource) body.unshift('I wanted to reach out personally because this seemed worth sharing.');
   }
   if (transformation === 'less_salesy') for (let i = 0; i < body.length; i++) body[i] = body[i].replace(/focused support could help/gi, 'a practical exchange might be useful').replace(/Would a short conversation be useful\?/g, 'If useful, I can share the observation in more detail.');
   if (transformation === 'conversational') {
