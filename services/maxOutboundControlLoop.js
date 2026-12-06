@@ -7,7 +7,7 @@ const { loadRecoveryState } = require('./anchorEmailRecovery');
 const { assertLegacyPreparation } = require('./anchorEmailRecoveryIntegration');
 
 const { isSubstralPreparationGrant, substralPreparationGrantReason } = require('./substralPreparationGrant');
-const { admissionReceiptDiagnostic, providerReceiptDiagnostic, scoutRampDiagnostic, controlCycleDiagnostic, evidenceProgressionDiagnostic, emitDiagnostic } = require('./outboundControlDiagnostics');
+const { admissionReceiptDiagnostic, providerReceiptDiagnostic, scoutRampDiagnostic, controlCycleDiagnostic, evidenceProgressionDiagnostic, emitDiagnostic, buildScoutReplenishmentDecisionDiagnostic } = require('./outboundControlDiagnostics');
 const { governedContactReason, founderFirst, contactEvidence } = require('../utils/governedContactEligibility');
 
 const { canonicalOutboundEmailIneligibilityReason, normalizeDomain } = require('../utils/canonicalEmailEligibility');
@@ -1474,6 +1474,10 @@ async function defaultScoutRampResearchScoped({
   now = new Date(),
   researchOnly = false,
   researchCandidateSink = null,
+  preCycleCleanInventory = null,
+  providerBudgetEligible = null,
+  queueSnapshot = null,
+  candidateTicketSummary = null,
 } = {}) {
   const governed = governedContext || createGovernedOutboundContext({ program });
   const tenant = resolveReplenishmentTenantContext({ governedContext: governed, program });
@@ -1516,10 +1520,12 @@ async function defaultScoutRampResearchScoped({
   let evidenceProgression = evidenceProgressionDiagnostic(null);
   let candidateWork = null;
   let facilityResearchCoverage = null;
+  let discoveryPathEntered = false;
 
   const recoveredExistingCount = Number(existingRecovery?.payload?.qualifiedCount || 0);
   // Acquisition/research continuation uses scoutAcquisitionTarget, not outbound-only deficit.
   if (promoted < scoutAcquisitionTarget && recoveredExistingCount <= 0) {
+    discoveryPathEntered = true;
     const fingerprint = searchFingerprint || scoutSearchFingerprint(program, source);
     const scope = sourceScope(source);
     const allowedCities = resolveScoutRampAllowedCities(scope);
@@ -1744,10 +1750,28 @@ async function defaultScoutRampResearchScoped({
     recovered: first.recovered + Number(persisted.admission?.recovered || 0) + recoveredExistingCount,
   });
 
+  const replenishmentDecision = buildScoutReplenishmentDecisionDiagnostic({
+    plan,
+    scoutAcquisitionTarget,
+    scoutInvoked: true,
+    promoted,
+    recoveredExistingCount,
+    discoveryPathEntered,
+    discoveryAttempted,
+    discovery,
+    discoveryBackoff,
+    providerBudgetEligible,
+    queueSnapshot,
+    candidateTicketSummary,
+    candidateWork,
+    preCycleCleanInventory,
+    enrichmentConsidered: first.considered,
+  });
   emitDiagnostic(logger, '[max-outbound-control] Scout ramp', scoutRampDiagnostic({
-    tenantId: tenant.tenantId, cycleId, requested: plan.deficit, promoted,
+    tenantId: tenant.tenantId, cycleId, requested: scoutAcquisitionTarget, promoted,
     recoveredExisting: recoveredExistingCount, discoveredQueued: persisted.inserted,
     admission: persisted.admission, enrichment: first, discovery, researchOnly,
+    plan, replenishmentDecision, preCycleCleanInventory,
   }));
   const recoveredExisting = first.recovered + Number(persisted.admission?.recovered || 0) + recoveredExistingCount;
   const verificationRetry = skipVerificationRetry || researchOnly
@@ -1779,6 +1803,7 @@ async function defaultScoutRampResearchScoped({
     searchGeneration,
     searchGenerationExhausted: generationExhausted,
     verificationRetry,
+    replenishmentDecision,
   };
 }
 
@@ -2045,6 +2070,27 @@ async function runMaxOutboundControlLoop(options = {}) {
     ? 'scout_funnel_unavailable'
     : (governed.tenantId === '17' && program.policy.preparationOnly ? 'preparation_research_not_authorized' : null);
   let scopedResearch = null;
+  let providerBudgetEligible = null;
+  let queueSnapshot = null;
+  let candidateTicketSummary = null;
+  if (plan.shouldRunScoutAcquisition && options.execute !== false) {
+    try {
+      assertResearchProviderAllowed('research', governed.tenantId);
+      providerBudgetEligible = true;
+    } catch (error) {
+      rethrowUnlessResearchControl(error);
+      providerBudgetEligible = false;
+    }
+    const verticals = enrichmentVerticals(
+      resolveReplenishmentTenantContext({ governedContext: governed, program }),
+      { governedContext: governed, program, source, tenantId: governed.tenantId },
+    );
+    const queueLoader = require('./scoutQueueEligibilitySummary');
+    queueSnapshot = await queueLoader.loadScoutQueueEligibilitySummary(pool, store.clientId, verticals)
+      .catch(() => ({ available: false, reason: 'read_failed' }));
+    candidateTicketSummary = await queueLoader.loadScoutCandidateWorkSummary(pool, governed.tenantId)
+      .catch(() => ({ available: false, reason: 'read_failed' }));
+  }
   if (recoveryState.mode === 'scoped_resume' && options.execute !== false && plan.shouldRunScoutAcquisition && !discoveryBlockedReason) {
     try { scopedResearch = await researchAuthority(pool, program, governed.tenantId, controlNow); }
     catch (error) { discoveryBlockedReason = error.code || 'anchor_scoped_resume_research_unavailable'; }
@@ -2070,6 +2116,8 @@ async function runMaxOutboundControlLoop(options = {}) {
     scout = await ramp({
       pool, store, program, source, plan, logger, governedContext: governed,
       searchFingerprint, now: controlNow, cycleId,
+      preCycleCleanInventory: inventoryBefore.clean.length,
+      providerBudgetEligible, queueSnapshot, candidateTicketSummary,
     });
   }
 
@@ -2264,6 +2312,16 @@ async function runMaxOutboundControlLoop(options = {}) {
     deficit: finalPlan.deficit,
     state: finalPlan.state,
     scoutInvoked: Boolean(scout),
+    scoutReplenishmentDecision: scout?.replenishmentDecision || buildScoutReplenishmentDecisionDiagnostic({
+      plan,
+      scoutAcquisitionTarget: resolveScoutAcquisitionTarget(plan),
+      discoveryBlockedReason,
+      scoutInvoked: Boolean(scout),
+      providerBudgetEligible,
+      queueSnapshot,
+      candidateTicketSummary,
+      preCycleCleanInventory: inventoryBefore.clean.length,
+    }),
     scoutPromoted: newPromotions,
     scoutQueued: Number(scout?.discoveredQueued || 0),
     scoutPreviouslyKnown: Number(scout?.admission?.previouslyKnown || 0),

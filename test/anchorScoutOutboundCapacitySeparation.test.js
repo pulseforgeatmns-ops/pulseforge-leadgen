@@ -12,7 +12,7 @@ const {
 } = require('../services/maxOutboundControlLoop');
 const { evaluatePreparationRefill } = require('../services/governedOutboundRefill');
 const { adapters } = require('../services/governedOutboundAdapters');
-const { providerReceiptDiagnostic } = require('../services/outboundControlDiagnostics');
+const { providerReceiptDiagnostic, buildScoutReplenishmentDecisionDiagnostic } = require('../services/outboundControlDiagnostics');
 
 const quiet = { log() {}, warn() {}, error() {} };
 
@@ -664,6 +664,106 @@ test('scoutInput inventoryDeficit follows acquisition target when delivery defic
   assert.equal(plan.deficit, 0);
   assert.equal(input.inventoryDeficit, 5);
   assert.match(input.objective, /deficit of 5/);
+});
+
+test('tenant 10 zero-deficit contract: governed acquisition enters discovery with scoutWorkBudget only', async (t) => {
+  withEnv(t, {
+    ANCHOR_RESEARCH_PROVIDERS_PAUSED: null,
+    ANCHOR_GOVERNED_OUTBOUND_ENABLED: 'false',
+    SCOUT_DURABLE_CANDIDATES_ENABLED: null,
+    SCOUT_ANCHOR_DISCOVERY_MEMORY_ENABLED: null,
+  });
+  const midnightEt = new Date('2026-12-05T14:00:00.000Z');
+  const operating = assessOperatingCapacity({
+    assessed: ASSESSED,
+    policy: anchorPolicy({ expiresAt: '2026-12-05T04:59:59.000Z' }),
+    now: midnightEt,
+    totalAttempted: 1,
+  });
+  const plan = buildControlPlan({
+    operatingCapacity: operating,
+    assessed: ASSESSED,
+    cleanInventory: 3,
+    targetDays: 3,
+    policy: anchorPolicy({ expiresAt: '2026-12-05T04:59:59.000Z' }),
+    now: midnightEt,
+  });
+  assert.equal(plan.planningDailyCapacity, 0);
+  assert.equal(plan.deficit, 0);
+  assert.equal(plan.shouldRunScoutAcquisition, true);
+  assert.equal(plan.scoutWorkBudget, 5);
+
+  let discoveryEntered = false;
+  let preparationTouched = false;
+  const result = await defaultScoutRamp({
+    cycleId: 'moc_10_zero_deficit_contract',
+    pool: haltedRampPool(),
+    program: { id: 'local-10', tenant_id: '10', policy: anchorPolicy({ expiresAt: '2026-12-05T04:59:59.000Z' }) },
+    source: facilityBuyerSource(),
+    store: { tenantId: '10', clientId: 10, event: async () => {} },
+    plan,
+    skipVerificationRetry: true,
+    enrichment: {
+      run: async (params) => {
+        assert.ok(params.limit <= plan.scoutWorkBudget);
+        return { considered: 0, promoted: 0, recovered: 0, emailResolved: 0, emailVerified: 0 };
+      },
+    },
+    recoverExistingInventory: async () => ({ payload: { qualifiedCount: 0 } }),
+    loadDiscoveryBackoff: async () => null,
+    createQueryCheckpointSession: () => ({
+      acknowledge: async () => {},
+      snapshot: () => ({
+        status: 'pending_query_work',
+        observedQueries: 1,
+        handledQueries: 0,
+        unresolvedQueries: 1,
+      }),
+    }),
+    runDiscovery: async (input, opts) => {
+      discoveryEntered = true;
+      assert.equal(input.inventoryDeficit, resolveScoutAcquisitionTarget(plan));
+      assert.equal(input.inventoryDeficit, 5);
+      preparationTouched = false;
+      await opts.persistCompanies({ companies: [] });
+      return {
+        kind: 'investigated',
+        result: {
+          status: 'partial',
+          startedAt: '2026-12-05T14:00:00.000Z',
+          completedAt: '2026-12-05T14:00:12.000Z',
+          payload: { providerReceipts: [{ provider: 'google_places', status: 'completed', queries: 1 }] },
+        },
+      };
+    },
+    providerBudgetEligible: true,
+    preCycleCleanInventory: 3,
+    logger: quiet,
+  });
+
+  assert.equal(discoveryEntered, true);
+  assert.equal(result.discoveryAttempted, true);
+  assert.equal(result.discovery?.kind, 'investigated');
+  assert.ok(result.queryProgression);
+  assert.equal(preparationTouched, false);
+
+  const decision = result.replenishmentDecision || buildScoutReplenishmentDecisionDiagnostic({
+    plan,
+    scoutAcquisitionTarget: resolveScoutAcquisitionTarget(plan),
+    scoutInvoked: true,
+    promoted: 0,
+    recoveredExistingCount: 0,
+    discoveryPathEntered: true,
+    discoveryAttempted: true,
+    discovery: result.discovery,
+    providerBudgetEligible: true,
+    preCycleCleanInventory: 3,
+  });
+  assert.equal(decision.inventoryDeficit, 0);
+  assert.equal(decision.enrichmentWorkBudget, 5);
+  assert.equal(decision.shouldRunScoutAcquisition, true);
+  assert.equal(decision.discoveryPathEntered, true);
+  assert.notEqual(decision.discoverySkippedReason, 'inventory_deficit_gate_closed');
 });
 
 test('runEnrichmentBatches still bounds work to requested acquisition budget', async () => {
