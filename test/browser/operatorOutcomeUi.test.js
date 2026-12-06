@@ -28,7 +28,12 @@ function previewFixture(requestedOutcome = 'QUALIFIED') {
       proposed: {
         lifecycle: requestedOutcome,
         pathLabel: `LEAD → ${requestedOutcome}`,
-        steps: [{ action: 'advance_opportunity', from: 'lead', to: 'qualified', provenance: { kind: 'OPERATOR_REPORTED' } }],
+        path: ['LEAD', requestedOutcome],
+        steps: [
+          { action: 'create_opportunity', provenance: { kind: 'DERIVED_FROM_CONFIRMED_OUTCOME' } },
+          { action: 'advance_opportunity', from: 'lead', to: 'contacted', provenance: { kind: 'DERIVED_FROM_CONFIRMED_OUTCOME' } },
+          { action: 'advance_opportunity', from: 'contacted', to: 'qualified', provenance: { kind: 'OPERATOR_REPORTED' } },
+        ],
       },
       monetary: {
         quotedValue: { display: 'UNKNOWN', status: 'UNKNOWN' },
@@ -36,7 +41,7 @@ function previewFixture(requestedOutcome = 'QUALIFIED') {
         completedValue: { display: 'UNKNOWN', status: 'UNKNOWN' },
         collectedRevenue: { display: 'UNKNOWN', status: 'UNKNOWN' },
       },
-      attribution: { preserved: true, leadSource: 'website_walkthrough' },
+      attribution: { preserved: true, leadSource: 'google_ads' },
       summaryLines: ['Matched: Milan Test', 'Collected revenue: UNKNOWN'],
     },
     plan: { steps: [{ action: 'advance_opportunity' }] },
@@ -155,14 +160,17 @@ test('operator can open Record outcome, preview Milan UUID intent, and confirm o
   await page.waitForFunction(() => !document.getElementById('operatorOutcome').hidden);
   await page.click(`button[data-prospect-id="${MILAN_ID}"]`);
   await page.select('#ooOutcome', 'QUALIFIED');
+  await page.waitForFunction(() => document.querySelector('.oo-money')?.hidden);
   await page.click('[data-oo-preview]');
   await page.waitForSelector('.oo-preview');
   const previewWrites = writes.filter((w) => w.path === '/api/v1/outcomes/preview');
   assert.equal(previewWrites.length, 1);
   assert.deepEqual(previewWrites[0].body.subjectReference, { kind: 'prospect_id', id: MILAN_ID });
+  assert.equal(previewWrites[0].body.monetaryValues, undefined);
   assert.equal(writes.some((w) => w.path === '/api/v1/outcomes/confirm'), false);
-  assert.match(await page.$eval('.oo-preview', (el) => el.textContent), /website_walkthrough/);
-  assert.match(await page.$eval('.oo-preview', (el) => el.textContent), /Unknown/);
+  assert.match(await page.$eval('.oo-preview', (el) => el.textContent), /Google Ads/i);
+  assert.match(await page.$eval('.oo-preview', (el) => el.textContent), /Derived intermediate states/i);
+  assert.match(await page.$eval('.oo-preview', (el) => el.textContent), /Not independently observed/i);
   await page.click('[data-oo-confirm]');
   await page.waitForSelector('.oo-result');
   assert.equal(getConfirmCalls(), 1);

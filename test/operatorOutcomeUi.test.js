@@ -64,10 +64,11 @@ describe('SPEC-OUTCOME-UI-001 Command Deck bridge contracts', () => {
 
   it('renders preview resolution, lifecycle, attribution, and unknown money', () => {
     assert.match(uiJs, /renderPreviewPanel/);
-    assert.match(uiJs, /Acquisition attribution/);
-    assert.match(uiJs, /Unknown/);
+    assert.match(uiJs, /Acquisition/);
+    assert.match(uiJs, /oo-unknown/);
     assert.match(uiJs, /Operator reported/);
     assert.match(uiJs, /DERIVED_FROM_CONFIRMED_OUTCOME/);
+    assert.match(uiJs, /Derived intermediate states/);
   });
 
   it('maps unknown monetary input to omission, not zero', () => {
