@@ -4,10 +4,11 @@
   const intentApi = window.OperatorOutcomeIntent;
   if (!intentApi) return;
 
+  const previewApi = () => window.OperatorOutcomePreview;
   const {
     OPERATOR_OUTCOMES,
-    MONETARY_FIELD_BY_OUTCOME,
     STEP_LABELS,
+    getOutcomeCaptureProfile,
     buildPreviewIntent,
     filterProspects,
   } = intentApi;
@@ -149,24 +150,19 @@
 
   function readFormFields(form) {
     const outcome = form.querySelector('#ooOutcome')?.value;
-    const effectiveDate = form.querySelector('#ooEffectiveDate')?.value || '';
+    const profile = getOutcomeCaptureProfile(outcome);
+    const effectiveDate = profile.showEffectiveDate
+      ? (form.querySelector('#ooEffectiveDate')?.value || '')
+      : '';
     const notes = form.querySelector('#ooNotes')?.value || '';
     const monetaryDollars = {};
-    const centsKey = MONETARY_FIELD_BY_OUTCOME[outcome];
-    if (centsKey) {
-      monetaryDollars[centsKey] = form.querySelector('#ooMonetary')?.value ?? '';
+    if (profile.monetaryCentsKey) {
+      monetaryDollars[profile.monetaryCentsKey] = form.querySelector('#ooMonetary')?.value ?? '';
     }
-    return { outcome, effectiveDate, notes, monetaryDollars };
-  }
-
-  function monetaryLabelFor(outcome) {
-    const map = {
-      QUOTED: 'Quoted value (USD)',
-      BOOKED: 'Booked value (USD)',
-      COMPLETED: 'Completed value (USD)',
-      PAID: 'Collected revenue (USD)',
-    };
-    return map[outcome] || null;
+    const operatorStatement = profile.showOperatorStatement
+      ? (form.querySelector('#ooOperatorStatement')?.value || '')
+      : '';
+    return { outcome, effectiveDate, notes, monetaryDollars, operatorStatement };
   }
 
   function renderForm() {
@@ -210,7 +206,7 @@
       }
       select.addEventListener('change', () => {
         clearPreviewState();
-        updateMoneyVisibility(form);
+        updateOutcomeFieldVisibility(form);
         const preview = form.querySelector('.oo-preview');
         if (preview) preview.remove();
         const actions = form.querySelector('.oo-actions');
@@ -221,6 +217,10 @@
       return select;
     })());
     form.append(outcomeLabel);
+
+    const hint = node('p', '', 'oo-outcome-hint cr-muted');
+    hint.id = 'ooOutcomeHint';
+    form.append(hint);
 
     const moneyWrap = node('div', null, 'oo-money');
     moneyWrap.hidden = true;
@@ -234,8 +234,22 @@
     moneyInput.inputMode = 'decimal';
     moneyInput.placeholder = 'Leave blank if unknown';
     moneyLabel.append(node('span', 'Value'), moneyInput);
-    moneyWrap.append(moneyLabel);
+    const moneyHelp = node('p', 'Leave blank if unknown. Empty is not zero.', 'oo-field-help cr-muted');
+    moneyWrap.append(moneyLabel, moneyHelp);
     form.append(moneyWrap);
+
+    const statementWrap = node('div', null, 'oo-statement');
+    statementWrap.hidden = true;
+    const statementLabel = node('label', null);
+    statementLabel.id = 'ooStatementLabel';
+    const statementInput = node('input');
+    statementInput.type = 'text';
+    statementInput.id = 'ooOperatorStatement';
+    statementInput.maxLength = 500;
+    statementInput.autocomplete = 'off';
+    statementLabel.append(node('span', 'Reason'), statementInput);
+    statementWrap.append(statementLabel);
+    form.append(statementWrap);
 
     const dateLabel = node('label', null);
     const dateInput = node('input');
@@ -249,7 +263,8 @@
     notesArea.id = 'ooNotes';
     notesArea.maxLength = 4000;
     notesArea.placeholder = 'Optional operator notes';
-    notesLabel.append(node('span', 'Notes (optional)'), notesArea);
+    const notesHelp = node('p', 'Supplementary context only — not parsed for quotes, dates, or lifecycle.', 'oo-field-help cr-muted');
+    notesLabel.append(node('span', 'Notes (optional)'), notesArea, notesHelp);
     form.append(notesLabel);
 
     const actions = node('div', null, 'oo-actions');
@@ -286,31 +301,56 @@
 
     form.addEventListener('submit', (event) => event.preventDefault());
     main.append(form);
-    updateMoneyVisibility(form);
+    updateOutcomeFieldVisibility(form);
   }
 
-  function updateMoneyVisibility(form) {
+  function updateOutcomeFieldVisibility(form) {
     const outcome = form.querySelector('#ooOutcome')?.value;
-    const wrap = form.querySelector('.oo-money');
-    const label = form.querySelector('#ooMoneyLabel span');
-    const labelText = monetaryLabelFor(outcome);
-    if (!wrap) return;
-    if (labelText) {
-      wrap.hidden = false;
-      if (label) label.textContent = labelText;
-    } else {
-      wrap.hidden = true;
-      const input = form.querySelector('#ooMonetary');
-      if (input) input.value = '';
+    const profile = getOutcomeCaptureProfile(outcome);
+    const moneyWrap = form.querySelector('.oo-money');
+    const moneyLabel = form.querySelector('#ooMoneyLabel span');
+    const statementWrap = form.querySelector('.oo-statement');
+    const statementLabel = form.querySelector('#ooStatementLabel span');
+    const dateWrap = form.querySelector('#ooEffectiveDate')?.closest('label');
+    const hint = form.querySelector('#ooOutcomeHint');
+
+    if (hint) {
+      hint.textContent = profile.outcomeHint || '';
+      hint.hidden = !profile.outcomeHint;
     }
+
+    if (moneyWrap) {
+      if (profile.monetaryCentsKey) {
+        moneyWrap.hidden = false;
+        if (moneyLabel) moneyLabel.textContent = profile.monetaryLabel || 'Value (USD)';
+      } else {
+        moneyWrap.hidden = true;
+        const input = form.querySelector('#ooMonetary');
+        if (input) input.value = '';
+      }
+    }
+
+    if (statementWrap) {
+      if (profile.showOperatorStatement) {
+        statementWrap.hidden = false;
+        if (statementLabel) statementLabel.textContent = profile.operatorStatementLabel || 'Reason (optional)';
+      } else {
+        statementWrap.hidden = true;
+        const input = form.querySelector('#ooOperatorStatement');
+        if (input) input.value = '';
+      }
+    }
+
+    if (dateWrap) dateWrap.hidden = profile.showEffectiveDate === false;
   }
 
-  function formatMoneyField(field) {
-    if (!field) return { text: 'Unknown', unknown: true };
-    if (field.status === 'UNKNOWN' || field.display === 'UNKNOWN') {
-      return { text: 'Unknown', unknown: true };
-    }
-    return { text: field.display || 'Unknown', unknown: false };
+  function appendPreviewSection(parent, title, bodyBuilder) {
+    const section = node('section', null, 'oo-preview-section');
+    section.append(node('h5', title));
+    const body = node('div', null, 'oo-preview-section-body');
+    bodyBuilder(body);
+    section.append(body);
+    parent.append(section);
   }
 
   function renderPreviewPanel(container, session) {
@@ -343,61 +383,103 @@
     const panel = node('div', null, 'oo-preview');
     panel.append(node('h4', 'Proposed changes (not applied yet)'));
 
-    const dl = node('dl');
-    const addRow = (title, value, { unknown = false } = {}) => {
-      const dt = node('dt', title);
-      const dd = unknown ? node('dd', value, 'oo-unknown') : node('dd', value);
-      dl.append(dt, dd);
-    };
+    const presentationApi = previewApi();
+    const presentation = presentationApi?.buildPreviewPresentation
+      ? presentationApi.buildPreviewPresentation(session)
+      : null;
 
-    addRow('Resolved prospect', preview.matched?.label || preview.matched?.prospectId || selectedId);
-    addRow('Requested outcome', session.intent?.requestedOutcome || '');
-    addRow('Lifecycle path', preview.proposed?.pathLabel || `${preview.current?.lifecycle} → ${preview.proposed?.lifecycle}`);
-    if (preview.proposed?.steps?.length) {
-      const stepsDd = node('dd');
-      const ul = node('ul');
-      for (const step of preview.proposed.steps) {
-        const li = node('li');
-        const label = STEP_LABELS[step.action] || step.action;
-        li.textContent = label;
-        if (step.from || step.to) {
-          li.append(document.createTextNode(` (${[step.from, step.to].filter(Boolean).join(' → ')})`));
+    if (presentation) {
+      appendPreviewSection(panel, 'Prospect', (body) => {
+        body.append(node('p', presentation.prospectLabel || selectedId));
+      });
+
+      appendPreviewSection(panel, 'Acquisition', (body) => {
+        body.append(node('p', presentation.acquisition.primary));
+        if (presentation.acquisition.subtitle) {
+          body.append(node('p', presentation.acquisition.subtitle, 'cr-muted'));
         }
-        if (step.provenance?.kind === 'DERIVED_FROM_CONFIRMED_OUTCOME') {
-          li.append(node('span', ' · derived intermediate state', 'oo-step-derived'));
+      });
+
+      appendPreviewSection(panel, 'Current observed state', (body) => {
+        body.append(node('p', presentation.lifecycle.currentObserved));
+      });
+
+      appendPreviewSection(panel, 'Requested confirmed outcome', (body) => {
+        body.append(node('p', presentation.lifecycle.requestedConfirmed));
+      });
+
+      appendPreviewSection(panel, 'Derived intermediate states', (body) => {
+        if (!presentation.derivedIntermediateStates.length) {
+          body.append(node('p', 'None', 'cr-muted'));
+          return;
         }
-        ul.append(li);
+        const ol = node('ol', null, 'oo-derived-list');
+        for (const derived of presentation.derivedIntermediateStates) {
+          const li = node('li');
+          li.append(node('strong', derived.label));
+          li.append(node('span', ` — ${derived.provenanceNote}`, 'oo-step-derived'));
+          ol.append(li);
+        }
+        body.append(ol);
+      });
+
+      appendPreviewSection(panel, 'Lifecycle changes', (body) => {
+        if (presentation.lifecycle.pathLabel) {
+          body.append(node('p', presentation.lifecycle.pathLabel, 'oo-lifecycle-path'));
+        }
+        if (preview.proposed?.steps?.length) {
+          const ul = node('ul');
+          for (const step of preview.proposed.steps) {
+            const li = node('li');
+            const label = STEP_LABELS[step.action] || step.action;
+            li.append(node('span', label));
+            if (step.from || step.to) {
+              li.append(document.createTextNode(` · ${[step.from, step.to].filter(Boolean).join(' → ')}`));
+            }
+            if (step.provenance?.kind === 'DERIVED_FROM_CONFIRMED_OUTCOME') {
+              li.append(node('span', ' · derived', 'oo-step-derived'));
+            }
+            ul.append(li);
+          }
+          body.append(ul);
+        } else {
+          body.append(node('p', 'No downstream system steps.', 'cr-muted'));
+        }
+      });
+
+      if (presentation.monetaryRows.length) {
+        appendPreviewSection(panel, 'Commercial values', (body) => {
+          const dl = node('dl', null, 'oo-preview-dl');
+          for (const row of presentation.monetaryRows) {
+            dl.append(node('dt', row.label), row.unknown ? node('dd', row.text, 'oo-unknown') : node('dd', row.text));
+          }
+          body.append(dl);
+        });
       }
-      stepsDd.append(ul);
-      dl.append(node('dt', 'Downstream updates'), stepsDd);
-    }
 
-    const monetary = preview.monetary || {};
-    for (const [key, label] of [
-      ['quotedValue', 'Quoted value'],
-      ['bookedValue', 'Booked value'],
-      ['completedValue', 'Completed value'],
-      ['collectedRevenue', 'Collected revenue'],
-    ]) {
-      const formatted = formatMoneyField(monetary[key]);
-      addRow(label, formatted.text, { unknown: formatted.unknown });
-    }
+      appendPreviewSection(panel, 'Provenance', (body) => {
+        const dl = node('dl', null, 'oo-preview-dl');
+        dl.append(node('dt', 'Operator reported'), node('dd', presentation.operatorReported || '—'));
+        if (presentation.operatorStatement) {
+          dl.append(node('dt', 'Structured reason'), node('dd', presentation.operatorStatement));
+        }
+        if (presentation.effectiveDate) {
+          dl.append(node('dt', 'Effective date'), node('dd', presentation.effectiveDate));
+        }
+        if (presentation.notes) {
+          dl.append(node('dt', 'Notes (supplementary)'), node('dd', presentation.notes));
+        }
+        body.append(dl);
+      });
 
-    if (session.intent?.effectiveDate) addRow('Effective date', session.intent.effectiveDate);
-    if (session.intent?.notes) addRow('Notes', session.intent.notes);
-    addRow('Outcome provenance', 'Operator reported');
-    if (preview.attribution?.preserved || preview.attribution?.leadSource) {
-      const src = preview.attribution?.leadSource || preview.matched?.source || 'On file';
-      addRow('Acquisition attribution (preserved)', src);
-    }
-
-    if (preview.summaryLines?.length) {
-      const summary = node('details');
-      const summaryTitle = node('summary', 'Summary lines');
-      summary.append(summaryTitle, node('p', preview.summaryLines.join('\n'), 'cr-muted'));
-      panel.append(dl, summary);
+      if (preview.summaryLines?.length) {
+        const summary = node('details', null, 'oo-preview-raw');
+        summary.append(node('summary', 'Engine summary lines'));
+        summary.append(node('pre', preview.summaryLines.join('\n'), 'cr-muted'));
+        panel.append(summary);
+      }
     } else {
-      panel.append(dl);
+      panel.append(node('p', 'Preview presentation unavailable.', 'oo-blocker'));
     }
 
     panel.append(node('p', 'Nothing is committed until you choose Confirm below.', 'cr-footnote'));
@@ -436,6 +518,7 @@
         effectiveDate: fields.effectiveDate || undefined,
         notes: fields.notes,
         monetaryDollars: fields.monetaryDollars,
+        operatorStatement: fields.operatorStatement,
       });
     } catch (err) {
       surfaceApiError(err);

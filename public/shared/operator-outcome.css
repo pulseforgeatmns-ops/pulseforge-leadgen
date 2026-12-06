@@ -22,6 +22,21 @@
 .oo-result { padding: 16px 18px; border-radius: 12px; border: 1px solid color-mix(in srgb, var(--pf-gold) 40%, transparent); background: var(--pf-gold-glow); }
 .oo-prospect-meta { font-size: 11px; color: var(--pf-text-dim); margin-top: 4px; }
 .oo-unknown { font-style: italic; color: var(--pf-text-dim); }
+.oo-outcome-hint { margin: 0; font-size: 12px; }
+.oo-field-help { margin: 4px 0 0; font-size: 11px; }
+.oo-statement[hidden] { display: none !important; }
+.oo-preview-section { margin-top: 14px; padding-top: 12px; border-top: 1px solid color-mix(in srgb, var(--pf-border) 65%, transparent); }
+.oo-preview-section:first-of-type { border-top: none; padding-top: 0; margin-top: 0; }
+.oo-preview-section h5 { margin: 0 0 6px; font: 500 11px var(--pf-font-body); letter-spacing: 0.08em; text-transform: uppercase; color: var(--pf-text-dim); }
+.oo-preview-section-body p { margin: 0 0 4px; }
+.oo-preview-dl { margin: 0; display: grid; grid-template-columns: auto 1fr; gap: 6px 14px; }
+.oo-preview-dl dt { font-size: 11px; color: var(--pf-text-dim); }
+.oo-preview-dl dd { margin: 0; }
+.oo-derived-list { margin: 6px 0 0; padding-left: 20px; }
+.oo-derived-list li { margin-bottom: 8px; }
+.oo-lifecycle-path { font-family: var(--pf-font-mono, ui-monospace, monospace); font-size: 12px; }
+.oo-preview-raw { margin-top: 12px; font-size: 12px; }
+.oo-preview-raw pre { white-space: pre-wrap; margin: 8px 0 0; }
 @media (max-width: 760px) {
   .oo-overlay { padding: 8px; }
   .oo-overlay .cr-panel { height: calc(100dvh - 16px); }
