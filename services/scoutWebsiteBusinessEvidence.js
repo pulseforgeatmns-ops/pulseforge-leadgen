@@ -178,4 +178,17 @@ async function acquireBusinessEvidence(candidate, context, { fetchPage, reportOu
     },
   }, 'supported_business_evidence', { classificationAdmitted: true });
 }
-module.exports = { acquireBusinessEvidence, BUSINESS_EVIDENCE_VERSION };
+
+async function acquireAdmissionWebsiteEvidence(candidate, context, options = {}) {
+  if (context.facilityResearchRecovery === true) {
+    return require('./scoutFacilityBuyerEvidenceCompletion')
+      .acquireFacilityResearchAdmissionEvidence(candidate, context, options);
+  }
+  return acquireBusinessEvidence(candidate, context, options);
+}
+
+module.exports = {
+  acquireBusinessEvidence,
+  acquireAdmissionWebsiteEvidence,
+  BUSINESS_EVIDENCE_VERSION,
+};

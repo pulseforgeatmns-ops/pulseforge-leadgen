@@ -250,6 +250,74 @@ async function acquireFacilityBuyerEvidence(candidate, context, { fetchPage, rep
   return finish('evidence', { statements, crawl }, 'buyer_evidence_acquired');
 }
 
+function mergeFacilityStatementsIntoCandidate(candidate, statements = []) {
+  if (!statements.length) return candidate;
+  const { classificationObservations, ...original } = candidate;
+  const prior = classificationObservations?.length ? [...classificationObservations, original] : [original];
+  return {
+    ...candidate,
+    description: statements[0].statement || candidate.description,
+    classificationObservations: [
+      ...prior,
+      ...statements.map((item) => ({
+        description: item.statement,
+        discoverySource: 'company_website',
+        source_url: item.source_url,
+        observed_at: item.observed_at,
+      })),
+    ],
+  };
+}
+
+// Facility-research recovery admission must not use the PM/STR business classifier.
+// Reuse the facility-buyer crawl/extractor, then run the existing facility research
+// admission evaluator on the enriched candidate.
+async function acquireFacilityResearchAdmissionEvidence(candidate, context, { fetchPage, reportOutcome = false } = {}) {
+  const { evaluateReplenishmentAdmission } = require('../utils/replenishmentVertical');
+  const acquired = await acquireFacilityBuyerEvidence(candidate, context, { fetchPage, reportOutcome: true });
+  const crawlBase = acquired.crawl || acquired.result?.crawl || { attempts: 0, successfulPages: 0, failedPages: 0, partial: false };
+  const finish = (outcome, result = null, reason = 'no_supported_business_evidence', extra = {}) =>
+    (reportOutcome === true ? { outcome, result, reason, crawl: crawlBase, ...extra } : result);
+
+  if (acquired.outcome === 'fetch_failed') {
+    return finish('fetch_failed', null, acquired.reason, { retryable: acquired.retryable });
+  }
+  if (acquired.outcome === 'ineligible') {
+    return finish('ineligible', null, acquired.reason);
+  }
+  if (acquired.outcome !== 'evidence') {
+    const statements = acquired.result?.statements;
+    const crawl = {
+      ...crawlBase,
+      observationsExtracted: Array.isArray(statements) ? statements.length : 0,
+      classificationAttempted: Boolean(statements?.length),
+    };
+    return finish('no_evidence', null, 'no_supported_business_evidence', { classificationAdmitted: false, crawl });
+  }
+
+  const statements = acquired.result.statements || [];
+  const observed = mergeFacilityStatementsIntoCandidate(candidate, statements);
+  const admission = evaluateReplenishmentAdmission(observed, context);
+  const crawl = {
+    ...crawlBase,
+    observationsExtracted: statements.length,
+    classificationAttempted: statements.length > 0,
+  };
+  if (!admission.admitted) {
+    return finish('no_evidence', null, 'no_supported_business_evidence', { classificationAdmitted: false, crawl });
+  }
+  const evidence = {
+    source: 'company_website',
+    source_url: statements[0].source_url,
+    observed_at: statements[0].observed_at,
+    quote: statements[0].statement,
+    vertical: admission.vertical,
+    observations: statements,
+  };
+  return finish('evidence', { candidate: observed, admission, evidence }, 'supported_facility_research_evidence',
+    { classificationAdmitted: true, crawl });
+}
+
 function domainCandidateKey(domain) {
   return crypto.createHash('sha256').update(`10:${String(domain || '').toLowerCase()}`).digest('hex');
 }
@@ -435,6 +503,8 @@ module.exports = {
   readPendingContactResolution,
   extractFacilityBuyerStatements,
   acquireFacilityBuyerEvidence,
+  acquireFacilityResearchAdmissionEvidence,
+  mergeFacilityStatementsIntoCandidate,
   attemptBuyerEvidenceCompletionBeforeBouncer,
   inferBuyerEvidenceKind,
   shouldAttemptResearch,
