@@ -9,7 +9,8 @@ const dbPath=require.resolve('../db');require.cache[dbPath]={id:dbPath,filename:
 const spendPath=require.resolve('../utils/apiSpendControl');require.cache[spendPath]={id:spendPath,filename:spendPath,loaded:true,exports:{
   reserveApiCall:async input=>{reservations.push(input);return'fixture';},settleApiCall:async()=>{}}};
 const websitePath=require.resolve('../services/scoutWebsiteBusinessEvidence');const website=require(websitePath);
-require.cache[websitePath].exports={...website,acquireBusinessEvidence:async()=>{websiteCalls++;return {outcome:'no_evidence',result:null,reason:'no_supported_business_evidence'};}};
+const websiteStub=async()=>{websiteCalls++;return {outcome:'no_evidence',result:null,reason:'no_supported_business_evidence'};};
+require.cache[websitePath].exports={...website,acquireBusinessEvidence:websiteStub,acquireAdmissionWebsiteEvidence:websiteStub};
 const providerPath=require.resolve('../packages/capabilities/discovery/providers/PlacesProvider');const providerModule=require(providerPath);
 require.cache[providerPath].exports={...providerModule,createPlacesProvider:options=>providerModule.createPlacesProvider({...options,apiKey:'synthetic',fetchImpl:async input=>{
   const url=new URL(input);providerCalls.push(url.pathname);

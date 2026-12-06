@@ -57,7 +57,8 @@ function fixture({ sameCompanies = new Set(), ownership = null, insert = null } 
 function website(t, fn) {
   const file = require.resolve('../services/scoutWebsiteBusinessEvidence');
   const original = require.cache[file];
-  require.cache[file] = { id: file, filename: file, loaded: true, exports: { acquireBusinessEvidence: fn } };
+  require.cache[file] = { id: file, filename: file, loaded: true,
+    exports: { acquireBusinessEvidence: fn, acquireAdmissionWebsiteEvidence: fn } };
   t.after(() => { if (original) require.cache[file] = original; else delete require.cache[file]; });
 }
 

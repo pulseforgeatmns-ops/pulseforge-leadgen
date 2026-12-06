@@ -32,13 +32,17 @@ test('diagnosis: restarting replays the same 20 unresolved sites and starves a c
   const websitePath = require.resolve('../services/scoutWebsiteBusinessEvidence');
   const original = require.cache[websitePath];
   const investigated = [];
+  const stubWebsiteAdmission = async (company) => {
+    investigated.push(company.id);
+    return company.id === 'p20'
+      ? { candidate: { ...company, description: 'We provide property management services' }, evidence: { source: 'synthetic' } }
+      : null;
+  };
   require.cache[websitePath] = { id: websitePath, filename: websitePath, loaded: true,
-    exports: { acquireBusinessEvidence: async company => {
-      investigated.push(company.id);
-      return company.id === 'p20'
-        ? { candidate: { ...company, description: 'We provide property management services' }, evidence: { source: 'synthetic' } }
-        : null;
-    } } };
+    exports: {
+      acquireBusinessEvidence: stubWebsiteAdmission,
+      acquireAdmissionWebsiteEvidence: stubWebsiteAdmission,
+    } };
   t.after(() => { if (original) require.cache[websitePath] = original; else delete require.cache[websitePath]; });
   const { pool, store, options, inserts } = persistenceContext();
   const rows = Array.from({ length: 21 }, (_, i) => candidate(i));
@@ -91,13 +95,17 @@ test('cursor design model: persisted ring cursor reaches all 41 sites within thr
   const websitePath = require.resolve('../services/scoutWebsiteBusinessEvidence');
   const original = require.cache[websitePath];
   let thisPass = [];
+  const stubWebsiteAdmission = async (company) => {
+    thisPass.push(company.id);
+    return company.id === 'p040'
+      ? { candidate: { ...company, description: 'We provide property management services' }, evidence: { source: 'synthetic' } }
+      : null;
+  };
   require.cache[websitePath] = { id: websitePath, filename: websitePath, loaded: true,
-    exports: { acquireBusinessEvidence: async company => {
-      thisPass.push(company.id);
-      return company.id === 'p040'
-        ? { candidate: { ...company, description: 'We provide property management services' }, evidence: { source: 'synthetic' } }
-        : null;
-    } } };
+    exports: {
+      acquireBusinessEvidence: stubWebsiteAdmission,
+      acquireAdmissionWebsiteEvidence: stubWebsiteAdmission,
+    } };
   t.after(() => { if (original) require.cache[websitePath] = original; else delete require.cache[websitePath]; });
   const sourceRows = Array.from({ length: 41 }, (_, i) => ({ ...candidate(i), id: `p${String(i).padStart(3, '0')}` }));
   // Distinct source rows can resolve to one normalized scheduling identity.
