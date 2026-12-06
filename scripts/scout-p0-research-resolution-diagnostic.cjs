@@ -78,6 +78,52 @@ function mapTicketReasonToPrimary({ ticketReason, ticketState, ev = {}, admissio
   return 'other_or_unknown';
 }
 
+function primaryBlockerFromCycleReceipt(admissionReceipt) {
+  const counts = admissionReceipt?.counts || {};
+  const we = admissionReceipt?.websiteEvidence || {};
+  const evaluated = Number(counts.evaluated || 0);
+  const investigated = Number(we.investigated ?? we.classificationAttempted ?? 0);
+  const noEvidence = Number(we.noEvidence ?? we.reasons?.no_supported_business_evidence ?? 0);
+  const fetchFailed = Number(we.fetchFailed ?? 0);
+  const admitted = Number(we.classificationAdmitted ?? 0);
+  const fit = Number(counts.fit || 0);
+  const terminallyRejected = Number(counts.terminallyRejected || 0);
+  const retained = Number(counts.retainedForResearch || 0);
+  const rejected = admissionReceipt?.rejected || {};
+
+  const exclusive = {
+    qualified_admitted: fit,
+    website_no_facility_evidence: noEvidence,
+    website_fetch_failed: fetchFailed,
+    per_cycle_evidence_budget: Math.max(0, evaluated - investigated),
+    affirmative_disqualification: Number(rejected.contradictory_business_type || 0)
+      + Number(rejected.segment_mismatch || 0)
+      + Number(rejected.restaurant_boh_only || 0),
+    outside_geography: Number(rejected.outside_geography || 0),
+    identity_incomplete: Number(rejected.insufficient_business_fit || 0),
+    terminal_other_rejected: Math.max(0, terminallyRejected
+      - Number(rejected.contradictory_business_type || 0)
+      - Number(rejected.segment_mismatch || 0)
+      - Number(rejected.outside_geography || 0)
+      - Number(rejected.insufficient_business_fit || 0)),
+    operator_review: 0,
+  };
+  const sum = Object.values(exclusive).reduce((a, b) => a + b, 0);
+  return {
+    source: 'persisted_scoutAdmissionReceipt_plus_websiteEvidence',
+    evaluated,
+    retainedForResearch: retained,
+    terminallyRejected,
+    exclusive,
+    sum,
+    reconcilesToEvaluated: sum === evaluated,
+    residualIfMismatch: evaluated - sum,
+    note: retained > 0 && fit === 0
+      ? 'retainedForResearch rows are unclassifiable_vertical research continuation; per_cycle_evidence_budget counts unevaluated website slots this cycle.'
+      : null,
+  };
+}
+
 function placesCoverageFromPayload(providerReceipt, queryProgression) {
   const out = {
     insufficient_coverage_blocker: providerReceipt?.discovery?.blocker || null,
@@ -251,6 +297,8 @@ async function main() {
     }
 
     report.placesCoverage = placesCoverageFromPayload(p.scoutProviderReceipt, p.scoutQueryProgression);
+    report.primaryBlockerFromCycleReceipt = primaryBlockerFromCycleReceipt(admissionReceipt);
+    report.deployedRenderCommit = process.env.RENDER_GIT_COMMIT || null;
 
     const clientId = Number(tenant);
     report.attemptLimitHold = await analyzeAttemptLimits(client, clientId, fingerprint);
@@ -349,6 +397,72 @@ async function analyzeAttemptLimits(client, clientId, fingerprint) {
     [clientId, String(clientId), fingerprint, TICKET_PLAN, TICKET_VER, VERTICALS],
   )).rows : [];
 
+  const holdIdentityOverlap = fingerprint ? (await client.query(
+    `SELECT count(DISTINCT u.id)::int AS n FROM scout_unenriched u
+     JOIN scout_candidate_work w ON w.tenant_id = $2 AND w.search_fingerprint = $3
+       AND w.plan_version = $4 AND w.ticket_version = $5 AND w.reason = 'identity_incomplete'
+     JOIN scout_candidate_memberships m ON m.candidate_key = w.candidate_key AND m.tenant_id = w.tenant_id
+       AND m.search_fingerprint = w.search_fingerprint AND m.plan_version = w.plan_version
+       AND m.ticket_version = w.ticket_version
+     WHERE u.client_id = $1 AND (${ELIGIBILITY_SQL}) = 'attempt_limit_hold'
+       AND lower(trim(u.domain)) = lower(trim(COALESCE(m.raw_candidate->>'domain', '')))`,
+    [clientId, String(clientId), fingerprint, TICKET_PLAN, TICKET_VER, VERTICALS],
+  )).rows[0].n : null;
+
+  const holdGeoOverlap = fingerprint ? (await client.query(
+    `SELECT count(DISTINCT u.id)::int AS n FROM scout_unenriched u
+     JOIN scout_candidate_work w ON w.tenant_id = $2 AND w.search_fingerprint = $3
+       AND w.plan_version = $4 AND w.ticket_version = $5 AND w.reason = 'geography_unresolved'
+     JOIN scout_candidate_memberships m ON m.candidate_key = w.candidate_key AND m.tenant_id = w.tenant_id
+       AND m.search_fingerprint = w.search_fingerprint AND m.plan_version = w.plan_version
+       AND m.ticket_version = w.ticket_version
+     WHERE u.client_id = $1 AND (${ELIGIBILITY_SQL}) = 'attempt_limit_hold'
+       AND lower(trim(u.domain)) = lower(trim(COALESCE(m.raw_candidate->>'domain', '')))`,
+    [clientId, String(clientId), fingerprint, TICKET_PLAN, TICKET_VER, VERTICALS],
+  )).rows[0].n : null;
+
+  const holdAutonomousRoutes = fingerprint ? (await client.query(
+    `SELECT count(DISTINCT u.id)::int AS n FROM scout_unenriched u
+     JOIN scout_candidate_work w ON w.tenant_id = $2 AND w.search_fingerprint = $3
+       AND w.plan_version = $4 AND w.ticket_version = $5
+     JOIN scout_candidate_memberships m ON m.candidate_key = w.candidate_key AND m.tenant_id = w.tenant_id
+       AND m.search_fingerprint = w.search_fingerprint AND m.plan_version = w.plan_version
+       AND m.ticket_version = w.ticket_version
+     WHERE u.client_id = $1 AND (${ELIGIBILITY_SQL}) = 'attempt_limit_hold'
+       AND w.state IN ('deferred','blocked','pending')
+       AND w.reason IN ('business_evidence_dependency','unresolved_business_evidence',
+         'evidence_budget_deferred','transient_business_evidence_failure','geography_unresolved')
+       AND lower(trim(u.domain)) = lower(trim(COALESCE(m.raw_candidate->>'domain', '')))`,
+    [clientId, String(clientId), fingerprint, TICKET_PLAN, TICKET_VER, VERTICALS],
+  )).rows[0].n : null;
+
+  const holdShouldBeOperatorReview = fingerprint ? (await client.query(
+    `SELECT count(DISTINCT u.id)::int AS n FROM scout_unenriched u
+     JOIN scout_candidate_work w ON w.tenant_id = $2 AND w.search_fingerprint = $3
+       AND w.plan_version = $4 AND w.ticket_version = $5
+     JOIN scout_candidate_memberships m ON m.candidate_key = w.candidate_key AND m.tenant_id = w.tenant_id
+       AND m.search_fingerprint = w.search_fingerprint AND m.plan_version = w.plan_version
+       AND m.ticket_version = w.ticket_version
+     WHERE u.client_id = $1 AND (${ELIGIBILITY_SQL}) = 'attempt_limit_hold'
+       AND w.state IN ('blocked','deferred')
+       AND (w.outcome_evidence->>'autonomousExhausted')::boolean IS TRUE
+       AND w.state <> 'operator_review'
+       AND lower(trim(u.domain)) = lower(trim(COALESCE(m.raw_candidate->>'domain', '')))`,
+    [clientId, String(clientId), fingerprint, TICKET_PLAN, TICKET_VER, VERTICALS],
+  )).rows[0].n : null;
+
+  const holdTerminalHandled = fingerprint ? (await client.query(
+    `SELECT count(DISTINCT u.id)::int AS n FROM scout_unenriched u
+     JOIN scout_candidate_work w ON w.tenant_id = $2 AND w.search_fingerprint = $3
+       AND w.plan_version = $4 AND w.ticket_version = $5 AND w.state = 'handled'
+     JOIN scout_candidate_memberships m ON m.candidate_key = w.candidate_key AND m.tenant_id = w.tenant_id
+       AND m.search_fingerprint = w.search_fingerprint AND m.plan_version = w.plan_version
+       AND m.ticket_version = w.ticket_version
+     WHERE u.client_id = $1 AND (${ELIGIBILITY_SQL}) = 'attempt_limit_hold'
+       AND lower(trim(u.domain)) = lower(trim(COALESCE(m.raw_candidate->>'domain', '')))`,
+    [clientId, String(clientId), fingerprint, TICKET_PLAN, TICKET_VER, VERTICALS],
+  )).rows[0].n : null;
+
   return {
     scout_unenriched_total: total,
     drivenByField: 'enrichment_attempts (NOT scout_candidate_work.attempts)',
@@ -356,6 +470,11 @@ async function analyzeAttemptLimits(client, clientId, fingerprint) {
     breakdown,
     ticketReasonOverlapOnHoldRows: overlap,
     holdRowsWithOpenTicketWork: deferredOverlap,
+    holdOverlapIdentityIncomplete: holdIdentityOverlap,
+    holdOverlapGeographyUnresolved: holdGeoOverlap,
+    holdRowsWithAutonomousTicketRoutesRemaining: holdAutonomousRoutes,
+    holdRowsLinkedToAutonomousExhaustedTicket: holdShouldBeOperatorReview,
+    holdRowsLinkedToHandledTickets: holdTerminalHandled,
     ticketAttemptsNote: 'scout_candidate_work.attempts increments on claimDue per control cycle',
   };
 }
