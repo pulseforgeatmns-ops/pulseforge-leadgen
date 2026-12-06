@@ -5,6 +5,7 @@ import { tools } from './store.mjs';
 import { pipelines } from './fixtures.mjs';
 import { businessWorkflowNarrative, calculateScorecard } from './scoring.mjs';
 import { deriveBusinessDecision } from './decision-model.mjs';
+import { currentEmailRevision, serializeEmailContent } from './email-artifacts.mjs';
 import * as ui from './surfaces.mjs';
 
 const registry = new Map();
@@ -62,9 +63,10 @@ registerTool('domain', (body, record, api) => {
   if (record.kind === 'object') {
     if (record.businessProfile) {
       const profile = record.businessProfile, objective = profile.relatedObjectives.map(api.recordFor).find(Boolean), workflow = objective ? api.workflowFor(objective.id) : null;
-      const decision = deriveBusinessDecision(record, workflow);
-      const verifiedDecisionMaker = workflow?.proposal?.verification.qualificationRequirementSatisfied;
-      const contacts = verifiedDecisionMaker ? [{ id: 'decision-maker', name: 'Mara Venn', role: 'Fictional co-owner and marketing decision owner', status: 'role verified', email: null, phone: null, note: 'Name and role are supported by the simulated objective evidence. Direct contact details remain missing.' }] : profile.contacts;
+      const decision = deriveBusinessDecision(record, workflow, api.contactsFor(record.id));
+      const contacts = api.contactsFor(record.id).map(contact => ({ id: contact.id, name: contact.displayName, role: `${contact.role} · ${contact.relationship}`,
+        status: contact.decisionRelevance.status, email: contact.channels.email.find(channel => channel.verification === 'fixture_verified')?.value || null, phone: null,
+        note: contact.channels.email.some(channel => channel.verification === 'fixture_verified') ? 'Direct fixture email verified.' : 'Identity and role are supported; direct contact details remain missing.' }));
       body.append(ui.focusBriefing({ record, profile, decision, onAction: () => api.runBusinessAction(record, objective) }));
       body.append(ui.compactBusinessHeader({ record, profile, decision, onScore: () => api.openScoreDetails(record) }));
       body.append(ui.dossierTabs(api.businessSection(), section => api.setBusinessSection(section)));
@@ -127,14 +129,14 @@ registerTool('investigation', (body, record, api) => {
   } else if (record.kind === 'object') {
     if (record.businessProfile) {
       const profile = record.businessProfile, objective = profile.relatedObjectives.map(api.recordFor).find(Boolean), workflow = objective ? api.workflowFor(objective.id) : null;
-      const score = calculateScorecard(record, workflow), resultEvidence = workflow?.proposal?.execution.result?.evidence || [];
+      const score = calculateScorecard(record, workflow, api.contactsFor(record.id)), resultEvidence = workflow?.proposal?.execution.result?.evidence || [];
       const result = workflow?.proposal?.execution.result, verification = workflow?.proposal?.verification;
       const conclusion = result?.summary || record.findings[0]?.text || 'Max has reviewed the available fictional business evidence.';
       body.append(ui.header({ eyebrow: 'Investigation working cell', title: record.name, chips: [ui.chip(record.stage, 'stage'), ui.statusChip(record.status)], lede: 'Research for the current business decision.' }));
       body.append(workingCellTabs([
         ['Findings', [ui.section('Conclusion', ui.el('p', conclusion, 'checkpoint')), ui.section('What changed', ui.el('p', verification?.summary || 'No evaluated research change is recorded yet.', 'business-note')), ui.section('Confirmed findings', ui.findingList(record.findings), { count: record.findings.length }), ui.section('Remaining uncertainty', ui.questionList(result?.gaps || record.questions), { count: (result?.gaps || record.questions).length }), ui.section('Next decision', ui.el('p', workflow ? businessWorkflowNarrative(workflow).next : 'Decide whether another bounded investigation is worthwhile.', 'next-objective-action'))]],
         ['Evidence', [ui.section('Evidence records', ui.evidenceList([...profile.scoreEvidence, ...resultEvidence]), { count: profile.scoreEvidence.length + resultEvidence.length }), ui.el('p', 'Each item identifies its fictional source, date, confidence, and supported claim.', 'provenance-note')]],
-        ['Gaps', [ui.section('Missing information', ui.questionList([...record.questions, ...profile.contacts.filter(contact => !contact.email || !contact.phone).map(contact => `${contact.role}: direct contact information is incomplete.`)])), ui.section('Can another investigation help?', ui.el('p', 'A new bounded investigation may address a named gap, but it requires a separate proposal and approval. Nothing starts automatically.', 'business-note'))]],
+        ['Gaps', [ui.section('Missing information', ui.questionList([...record.questions, ...api.contactsFor(record.id).filter(contact => !contact.channels.email.some(channel => channel.verification === 'fixture_verified')).map(contact => `${contact.role}: direct contact information is incomplete.`)])), ui.section('Can another investigation help?', ui.el('p', 'A new bounded investigation may address a named gap, but it requires a separate proposal and approval. Nothing starts automatically.', 'business-note'))]],
         ['History', [ui.section('Research and decision history', ui.timeline([...(workflow?.activity || []), ...record.activity].reverse()), { count: (workflow?.activity.length || 0) + record.activity.length }), ui.el('p', `Working revision · ${workflow?.revision || 0}`, 'provenance-note')]],
       ]));
       body.append(ui.action('Score details', `Open score details for ${record.name}`, () => api.openScoreDetails(record), 'quiet'));
@@ -149,7 +151,7 @@ registerTool('investigation', (body, record, api) => {
       body.append(ui.section('Evidence and provenance', ui.evidenceList([...profile.scoreEvidence, ...resultEvidence]), { count: profile.scoreEvidence.length + resultEvidence.length }));
       body.append(ui.section('Buying signals', ui.signalList(record.signals), { count: record.signals.length }));
       body.append(ui.section('Research findings', ui.findingList(record.findings), { count: record.findings.length }));
-      body.append(ui.section('Uncertainties and missing information', ui.questionList([...record.questions, ...profile.contacts.filter(contact => !contact.name || !contact.email || !contact.phone).map(contact => `${contact.role}: direct contact information is incomplete.`)])));
+      body.append(ui.section('Uncertainties and missing information', ui.questionList([...record.questions, ...api.contactsFor(record.id).filter(contact => !contact.channels.email.some(channel => channel.verification === 'fixture_verified')).map(contact => `${contact.role}: direct contact information is incomplete.`)])));
       body.append(ui.section('Outstanding questions', ui.questionList(record.questions), { count: record.questions.length }));
       body.append(ui.section('Relationship and outreach history', profile.relationship.outreachHistory.length ? ui.timeline(profile.relationship.outreachHistory) : ui.el('p', 'No outreach recorded. This business remains an uncontacted research prospect.', 'empty')));
       body.append(ui.section('Notes and observations', ui.noteList([...profile.notes, ...profile.observations]), { count: profile.notes.length + profile.observations.length }));
@@ -178,18 +180,37 @@ registerTool('investigation', (body, record, api) => {
 });
 
 registerTool('email', (body, record, api) => {
-  const cell = api.workingCellFor('email', record.id);
-  if (!cell) { body.append(ui.header({ eyebrow: 'Email working cell', title: record.name, lede: 'No draft exists for this business.' })); return; }
-  body.append(ui.header({ eyebrow: 'Email working cell · fictional draft', title: record.name, chips: [ui.chip(cell.status, 'stage'), ui.chip(`revision ${cell.revision}`, 'muted')], lede: 'Operator and Max edit the same current artifact.' }));
+  const artifact = api.emailArtifactFor(record.id), revision = currentEmailRevision(artifact);
+  if (!artifact || !revision) { body.append(ui.header({ eyebrow: 'Email working cell', title: record.name, lede: 'No draft exists for this business.' })); return; }
+  const readiness = api.emailReadiness(artifact.id), contact = readiness.contact;
+  body.append(ui.header({ eyebrow: 'Email working cell · fictional draft', title: record.name,
+    chips: [ui.chip(readiness.label, readiness.state === 'approved' ? 'stage' : 'muted'), ui.chip(`revision ${revision.number}`, 'muted')], lede: 'One shared artifact for operator and Max collaboration.' }));
+  const recipient = ui.el('div', '', 'email-recipient-summary');
+  recipient.append(ui.el('strong', contact ? `${contact.displayName} · ${contact.relationship}` : 'Intended recipient not identified'),
+    ui.el('span', readiness.channel?.value ? `${readiness.channel.value} · verified fixture address` : 'Direct email not verified'));
+  body.append(recipient);
+  const readinessBox = ui.el('section', '', `email-readiness ${readiness.state}`); readinessBox.setAttribute('aria-label', 'Email readiness');
+  readinessBox.append(ui.el('strong', readiness.label), ui.el('p', readiness.blockers[0] || (readiness.state === 'approved'
+    ? `Approved for ${readiness.contact.displayName} at ${readiness.channel.value}.` : 'Everything required is present. Nothing will be sent.')));
+  if (readiness.nextAction?.kind === 'resolve_recipient') readinessBox.append(ui.action(readiness.nextAction.label, 'Run deterministic fixture-only recipient discovery', () => api.resolveEmailRecipient(artifact.id, contact?.id), 'primary'));
+  if (readiness.nextAction?.kind === 'approve') readinessBox.append(ui.action(readiness.nextAction.label, 'Approve this exact email revision', () => api.approveEmail(artifact.id), 'primary'));
+  body.append(readinessBox);
   const form = ui.el('div', '', 'email-editor');
-  const field = (label, key, control) => { const wrap = ui.el('label', '', 'email-field'); wrap.append(ui.el('span', label), control); control.value = cell[key]; control.addEventListener('change', () => api.editEmail(cell.id, key, control.value)); return wrap; };
-  const recipient = ui.el('input'); recipient.type = 'email'; recipient.placeholder = 'No verified direct email';
-  const subject = ui.el('input'); const message = ui.el('textarea'); message.rows = 12;
-  form.append(field('Recipient', 'recipient', recipient), ui.el('p', cell.recipientStatus === 'missing' ? 'No verified direct email is available. Recipient remains missing.' : 'Operator-entered recipient · not verified by fixture evidence.', 'provenance-note'), field('Subject', 'subject', subject), field('Message', 'body', message));
+  const field = (label, section, control, value) => { const wrap = ui.el('label', '', `email-field email-${section}`); wrap.append(ui.el('span', label), control); control.value = value;
+    control.addEventListener('change', () => api.editEmailArtifact(artifact.id, revision.id, section, control.value)); return wrap; };
+  const subject = ui.el('input'), greeting = ui.el('input'), message = ui.el('textarea'), closing = ui.el('textarea'), signOff = ui.el('textarea');
+  message.rows = 8; closing.rows = 2; signOff.rows = 2;
+  const canvas = ui.el('div', '', 'email-message-canvas');
+  canvas.append(field('Greeting', 'greeting', greeting, revision.content.greeting), field('Message', 'body', message, revision.content.bodyBlocks.map(block => block.text).join('\n\n')),
+    field('Closing', 'closing', closing, revision.content.closing), field('Sign-off', 'signOff', signOff, [revision.content.signOff.phrase, revision.content.signOff.senderName].join('\n')));
+  form.append(field('Subject', 'subject', subject, revision.content.subject), canvas);
   body.append(form);
-  const last = cell.revisions.at(-1);
-  body.append(ui.section('Draft state', ui.factGrid([['Status', 'Draft only · not sent'], ['Revision', cell.revision], ['Saved state', cell.dirty ? 'Saved locally · edited' : 'Saved locally'], ['Context', record.name], ['Updated', cell.updatedAt]])));
-  body.append(ui.action('Undo Max revision', 'Undo the last Max email revision', () => api.undoEmail(cell.id), last?.actor === 'max' ? 'quiet' : 'quiet'));
-  body.append(ui.el('p', last?.actor === 'max' ? 'Undo restores the operator-edited version before Max’s latest change.' : 'No Max revision is available to undo.', 'provenance-note'));
+  const history = ui.el('details', '', 'email-history'); history.append(ui.el('summary', 'Revision, approval & recipient details'));
+  history.append(ui.factGrid([['Current revision', revision.number], ['Current author', revision.author.kind], ['Readiness', readiness.label], ['Updated', artifact.updatedAt]]),
+    ui.el('p', `Current structured message · ${serializeEmailContent(revision.content).length} characters`, 'provenance-note'));
+  const approvals = api.emailApprovalsFor(artifact.id); history.append(ui.section('Approval history', approvals.length
+    ? ui.timeline(approvals.map(item => ({ at: item.approvedAt, actor: 'Fixture operator', text: `Approved revision ${item.revisionNumber} for ${item.recipientSnapshot.address}` })))
+    : ui.el('p', 'No revision approved.', 'empty'), { count: approvals.length })); body.append(history);
+  body.append(ui.action('Undo Max revision', 'Create a new revision from the version before Max’s latest change', () => api.undoEmail(artifact.workingCellId), 'quiet'));
   body.append(ui.el('p', 'Sending is not available in this prototype. This cell creates and edits a fictional draft only.', 'cell-governance'));
 });

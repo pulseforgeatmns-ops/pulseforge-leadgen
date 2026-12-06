@@ -4,13 +4,13 @@ const terminal = proposal => ['completed', 'failed', 'interrupted'].includes(pro
 
 // Reusable presentation contract for business entities. Scores explain the
 // assessment; explicit requirements and authorization determine what can run.
-export function deriveBusinessDecision(record, workflow = null) {
-  const scorecard = calculateScorecard(record, workflow);
+export function deriveBusinessDecision(record, workflow = null, contacts = []) {
+  const scorecard = calculateScorecard(record, workflow, contacts);
   if (!scorecard || !record.businessProfile) return null;
   const proposal = workflow?.proposal || null;
   const verified = Boolean(proposal?.verification?.qualificationRequirementSatisfied);
   const result = proposal?.execution?.result || null;
-  const directContact = record.businessProfile.contacts.some(contact => Boolean(contact.email || contact.phone));
+  const directContact = contacts.some(contact => contact.channels?.email?.some(channel => channel.verification === 'fixture_verified'));
   const qualified = false; // No fixture command records an operator qualification decision yet.
   const outreachAuthorized = false; // This prototype never authorizes outbound activity.
   const evidenceFactor = scorecard.factors.find(factor => factor.id === 'evidenceStrength');

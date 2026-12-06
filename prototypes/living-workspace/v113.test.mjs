@@ -143,7 +143,7 @@ test('active email target survives artifact, geometry and arrangement intent fam
   assert.equal(panel(store, 'email').dock, 'right'); assert.equal(panel(store, 'investigation').dock, 'left');
   assert.deepEqual(store.getState().workingCells[id], afterEdits); assert.equal(store.getState().activeWorkingCellId, id);
   run(store, 'make it warmer');
-  assert.equal(store.getState().workingCells[id].revision, afterEdits.revision + 1);
+  assert.equal(store.getState().workingCells[id].revision, afterEdits.revision);
 });
 
 test('artifact edits preserve geometry while cell resizing preserves content and revision', () => {

@@ -17,7 +17,7 @@ async function selectNorthgate(page) {
 async function ask(page, text) {
   if (await page.$eval('#conversation', node => node.hidden)) await page.click('#max-orb');
   await page.click('#question'); await page.type('#question', text); await page.click('#ask button');
-  await page.waitForFunction(expected => [...document.querySelectorAll('.message.max p')].some(node => node.textContent.includes(expected)), {}, text.includes('decision-maker') ? 'fixture does not yet establish' : text.includes('score change') ? 'weighted assessment increased' : 'opportunity potential');
+  await page.waitForFunction(expected => [...document.querySelectorAll('.message.max p')].some(node => node.textContent.includes(expected)), {}, text.includes('decision-maker') ? 'Mara Venn' : text.includes('score change') ? 'weighted assessment increased' : 'opportunity potential');
 }
 
 test('desktop Northgate profile stays in one workspace and score changes only after verified evidence', async t => {
@@ -25,7 +25,7 @@ test('desktop Northgate profile stays in one workspace and score changes only af
   assert.equal(new URL(page.url()).pathname, '/');
   assert.equal(await page.$$eval('.panel', nodes => nodes.every(node => node.dataset.panelId.endsWith('harbor-acquisition-1'))), true);
   const details = await page.$eval('.panel[data-panel-id^="domain:"]', node => node.textContent);
-  for (const phrase of ['Northgate Bakery', 'Max recommends', 'Fictional Bay', 'Independent bakery', 'Opportunity potential', '92.4', 'Contact intelligence', '15', 'Contact not established', 'EmailMissing']) assert.match(details, new RegExp(phrase, 'i'));
+  for (const phrase of ['Northgate Bakery', 'Max recommends', 'Fictional Bay', 'Independent bakery', 'Opportunity potential', '92.4', 'Contact intelligence', '15', 'Mara Venn', 'EmailMissing']) assert.match(details, new RegExp(phrase, 'i'));
   await page.click('[data-workspace-view="explore"]');
   await page.click('.score-details-open'); await page.waitForSelector('#score-dialog[open]');
   assert.match(await page.$eval('#score-dialog', node => node.textContent), /Weighted overall assessment: 83.1.*Inside the local service area.*Workspace fixture/is);
@@ -33,7 +33,7 @@ test('desktop Northgate profile stays in one workspace and score changes only af
   await ask(page, 'Why is this prospect promising?');
   assert.match(await page.$eval('.message.max:last-of-type', node => node.textContent), /92.4\/100 opportunity potential.*Contact intelligence is 15\/100.*not ready for outreach/is);
   await ask(page, 'What do we know about the decision-maker?');
-  assert.match(await page.$eval('.message.max:last-of-type', node => node.textContent), /does not yet establish/i);
+  assert.match(await page.$eval('.message.max:last-of-type', node => node.textContent), /Mara Venn.*No direct email or phone is verified/i);
 
   await page.evaluate(() => [...document.querySelectorAll('.panel[data-panel-id^="domain:"] .record-row')].find(button => /Qualify the next local opportunity/.test(button.textContent)).click());
   await page.waitForFunction(() => window.livingWorkspace.getState().selected === 'harbor-objective-1');

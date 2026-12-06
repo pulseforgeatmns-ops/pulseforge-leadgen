@@ -45,7 +45,7 @@ test('Max answers business questions from fixture context and admits unavailable
   const store = createWorkspace(fixtures); store.dispatch({ ...store.scope(), source: 'human', type: 'select_entity', recordId: northgate.id });
   let state = store.getState();
   assert.match(planMaxTurn('Why is this prospect promising?', state, fixtures.harbor).report(state, true).text, /92.4\/100 opportunity potential.*Contact intelligence is 15\/100.*not ready for outreach.*No outreach is authorized/i);
-  assert.match(planMaxTurn('What do we know about the decision-maker?', state, fixtures.harbor).report(state, true).text, /does not yet establish/i);
+  assert.match(planMaxTurn('What do we know about the decision-maker?', state, fixtures.harbor).report(state, true).text, /Mara Venn.*no direct email or phone is verified/i);
   state.objectiveWorkflows['harbor-objective-1'] = verifiedWorkflow;
   assert.match(planMaxTurn('What do we know about the decision-maker?', state, fixtures.harbor).report(state, true).text, /Mara Venn.*no direct email or phone/i);
   assert.match(planMaxTurn('Why did this score change?', state, fixtures.harbor).report(state, true).text, /increased 12.4 points.*83.1 to 95.5/i);

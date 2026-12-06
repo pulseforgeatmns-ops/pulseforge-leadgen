@@ -7,6 +7,7 @@ import { renderTool } from './tools.mjs';
 import { statusChip, chip, scoreDetails } from './surfaces.mjs';
 import { createWorkflowCoordinator } from './workflow-coordinator.mjs';
 import { deriveBusinessDecision } from './decision-model.mjs';
+import { currentEmailRevision, deriveEmailReadiness } from './email-artifacts.mjs';
 
 let layoutStorage = null;
 try { layoutStorage = window.localStorage; } catch { /* in-memory fallback */ }
@@ -94,6 +95,21 @@ const toolApi = () => ({
   openScoreDetails,
   workingCellFor: (type, recordId) => workspace.getState().workingCells[`${type}:${recordId}`],
   editEmail: (cellId, field, value) => send('edit_email_draft', { cellId, field, value }),
+  contactsFor: recordId => Object.values(workspace.getState().contacts || {}).filter(contact => contact.entityId === recordId),
+  emailArtifactFor: recordId => workspace.getState().emailArtifacts?.[`email-artifact:${recordId}`],
+  emailReadiness: artifactId => deriveEmailReadiness(workspace.getState().emailArtifacts[artifactId], workspace.getState().contacts, workspace.getState().emailApprovals),
+  emailApprovalsFor: artifactId => Object.values(workspace.getState().emailApprovals || {}).filter(approval => approval.artifactId === artifactId),
+  editEmailArtifact: (artifactId, expectedRevisionId, section, value) => send('edit_email_artifact', { artifactId, expectedRevisionId, section, value }),
+  resolveEmailRecipient: (artifactId, contactId) => {
+    const artifact = workspace.getState().emailArtifacts[artifactId];
+    return send('resolve_email_recipient', { artifactId, contactId, recordId: artifact.entityId }, 'max');
+  },
+  approveEmail: artifactId => {
+    const state = workspace.getState(), artifact = state.emailArtifacts[artifactId], revision = currentEmailRevision(artifact);
+    const readiness = deriveEmailReadiness(artifact, state.contacts, state.emailApprovals);
+    return send('approve_email_revision', { artifactId, revisionId: revision.id, expectedRevisionNumber: revision.number,
+      expectedContactId: readiness.contact?.id, expectedChannelId: readiness.channel?.id });
+  },
   undoEmail: cellId => send('undo_email_revision', { cellId }),
   openWorkingCell: (toolId, record) => batch([{ type: 'set_workspace_view', mode: 'explore' }, ...panelSteps(workspace.getState(), toolId, record.id, 'right')]),
   decideObjective(record, proposal, decision) {
@@ -132,8 +148,9 @@ const toolApi = () => ({
 
 function openScoreDetails(record) {
   if (!record?.businessProfile) return false;
-  const objective = record.businessProfile.relatedObjectives.map(recordFor).find(Boolean), workflow = objective ? workspace.getState().objectiveWorkflows[objective.id] : null;
-  scoreDialogTitle.textContent = `${record.name} · score details`; scoreDialogBody.replaceChildren(scoreDetails(deriveBusinessDecision(record, workflow)));
+  const state = workspace.getState(), objective = record.businessProfile.relatedObjectives.map(recordFor).find(Boolean), workflow = objective ? state.objectiveWorkflows[objective.id] : null;
+  const contacts = Object.values(state.contacts || {}).filter(contact => contact.entityId === record.id);
+  scoreDialogTitle.textContent = `${record.name} · score details`; scoreDialogBody.replaceChildren(scoreDetails(deriveBusinessDecision(record, workflow, contacts)));
   scoreDialog.showModal(); return true;
 }
 
@@ -232,7 +249,8 @@ function panelContentSignature(panel, state) {
   const record = recordFor(panel.recordId);
   const relatedWorkflow = record?.kind === 'objective' ? state.objectiveWorkflows[panel.recordId]
     : record?.businessProfile?.relatedObjectives?.map(id => state.objectiveWorkflows[id]).filter(Boolean);
-  const working = panel.toolId === 'email' ? state.workingCells[`email:${panel.recordId}`] : null;
+  const working = panel.toolId === 'email' ? { cell: state.workingCells[`email:${panel.recordId}`], artifact: state.emailArtifacts?.[`email-artifact:${panel.recordId}`],
+    contacts: Object.values(state.contacts || {}).filter(contact => contact.entityId === panel.recordId), approvals: Object.values(state.emailApprovals || {}).filter(approval => approval.artifactId === `email-artifact:${panel.recordId}`) } : null;
   return `${panel.recordId}|${relatedWorkflow ? JSON.stringify(relatedWorkflow) : ''}|${working ? JSON.stringify(working) : ''}`;
 }
 function refreshPanelContent(node, panel) {
@@ -701,7 +719,7 @@ function askMax(text) {
     ok = send(plan.undo, { authorization }, 'max', scope);
   } else if (plan.steps.length) {
     const authorization = plan.explicitLayout ? workspace.authorizeMaxLayout(plan.steps) : undefined;
-    ok = send('batch', { commands: plan.steps, authorization }, 'max', scope);
+    ok = send('batch', { commands: plan.steps, authorization }, plan.actor || 'max', scope);
   }
   const after = workspace.getState();
   const { text: reply, receipt } = plan.report(after, ok);

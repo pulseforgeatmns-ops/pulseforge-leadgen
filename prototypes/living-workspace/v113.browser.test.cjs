@@ -71,8 +71,8 @@ for (const viewport of [{ width: 1180, height: 820 }, { width: 1024, height: 768
     await page.click('#close-max');
     await page.click('#layout-lock'); const locked = await page.evaluate(() => structuredClone(livingWorkspace.getState().panels.find(p => p.toolId === 'email')));
     await ask(page, 'make the email bigger', 'layout is locked'); assert.deepEqual(await page.evaluate(() => livingWorkspace.getState().panels.find(p => p.toolId === 'email')), locked);
-    await ask(page, 'add a little more detail to the email', 'updated the current operator-edited draft');
-    assert.equal(await page.evaluate(value => livingWorkspace.getState().workingCells['email:harbor-acquisition-1'].revision > value, revision), true);
+    await ask(page, 'add a little more detail to the email', 'already longer');
+    assert.equal(await page.evaluate(value => livingWorkspace.getState().workingCells['email:harbor-acquisition-1'].revision, revision), revision);
     assert.deepEqual(errors, []);
   });
 }
@@ -102,26 +102,25 @@ test('V1.1.3.2 continuous tablet conversation keeps the email target across inte
   await ask(page, 'put it beside research', 'placed the email beside the research');
   state = await read(); assert.equal(state.email.dock, 'right'); assert.equal(state.research.dock, 'left');
   assert.deepEqual(state.cell, afterWarm); assert.equal(state.active, state.email.id);
-  await ask(page, 'make it warmer', 'updated the current operator-edited draft');
-  state = await read(); assert.equal(state.cell.revision, afterWarm.revision + 1); assert.equal(state.active, state.email.id);
+  await ask(page, 'make it warmer', 'already warmer');
+  state = await read(); assert.equal(state.cell.revision, afterWarm.revision); assert.equal(state.active, state.email.id);
   assert.equal(await page.$eval('#conversation', node => node.hidden), false); assert.deepEqual(errors, []);
 });
 
 test('V1.1.3.2 tablet recovers a persisted malformed draft in the rendered editor', async t => {
   const { page, errors } = await setup(t, { width: 900, height: 700, hasTouch: true, isMobile: false }); await northgate(page);
-  await ask(page, 'Write an email to Northgate Bakery', 'fictional email draft');
   const malformed = `Hello Northgate Bakery team,\n\nOriginal operator paragraph.\n\nBest,\nHarbor Works\n\nPreviously generated detail.\n\nOperator-authored follow-up.`;
-  const editedRevision = await page.$eval('.panel[data-tool-id="email"] .email-editor textarea', (node, value) => {
-    node.value = value; node.dispatchEvent(new Event('change', { bubbles: true }));
-    return livingWorkspace.getState().workingCells['email:harbor-acquisition-1'].revision;
+  await page.evaluate(value => {
+    localStorage.removeItem('pulseforge.fixture.operations.v2.harbor');
+    localStorage.setItem('pulseforge.fixture.working-cells.v1.harbor', JSON.stringify({ 'email:harbor-acquisition-1': { id: 'email:harbor-acquisition-1', type: 'email', tenantId: 'harbor', context: { recordId: 'harbor-acquisition-1', objectiveId: 'harbor-objective-1' }, status: 'draft', lifecycle: 'active', recipient: '', recipientStatus: 'missing', subject: 'A quick idea for Northgate Bakery', body: value, revision: 7, dirty: true, createdAt: '2026-12-05T12:00:00Z', updatedAt: '2026-12-05T12:01:00Z', revisions: [] } }));
   }, malformed);
-  await page.waitForFunction(value => livingWorkspace.getState().workingCells['email:harbor-acquisition-1'].body === value, {}, malformed);
   await page.reload(); await page.waitForFunction(() => window.livingWorkspace && livingWorkspace.getState().workingCells['email:harbor-acquisition-1']);
-  await page.waitForSelector('.panel[data-tool-id="email"] .email-editor textarea');
-  assert.equal(await page.$eval('.panel[data-tool-id="email"] .email-editor textarea', node => node.value), malformed);
+  await page.waitForSelector('.panel[data-tool-id="email"] .email-body textarea');
+  const editedRevision = await page.evaluate(() => livingWorkspace.getState().workingCells['email:harbor-acquisition-1'].revision);
+  assert.match(await page.evaluate(() => livingWorkspace.getState().workingCells['email:harbor-acquisition-1'].body), /Operator-authored follow-up\.\n\nBest,\nHarbor Works$/);
 
   await ask(page, 'lengthen the northgate email', 'updated the current operator-edited draft');
-  let rendered = await page.$eval('.panel[data-tool-id="email"] .email-editor textarea', node => node.value);
+  let rendered = await page.evaluate(() => livingWorkspace.getState().workingCells['email:harbor-acquisition-1'].body);
   let revision = await page.evaluate(() => livingWorkspace.getState().workingCells['email:harbor-acquisition-1'].revision);
   assert.equal(revision, editedRevision + 1);
   for (const text of ['Original operator paragraph.', 'Previously generated detail.', 'Operator-authored follow-up.', 'A practical next step']) assert.match(rendered, new RegExp(text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), 'i'));
@@ -129,11 +128,11 @@ test('V1.1.3.2 tablet recovers a persisted malformed draft in the rendered edito
   assert.doesNotMatch(rendered.split('Best,\nHarbor Works')[1], /\S/);
 
   await ask(page, 'make it warmer', 'updated the current operator-edited draft');
-  rendered = await page.$eval('.panel[data-tool-id="email"] .email-editor textarea', node => node.value);
+  rendered = await page.evaluate(() => livingWorkspace.getState().workingCells['email:harbor-acquisition-1'].body);
   assert.equal(await page.evaluate(() => livingWorkspace.getState().workingCells['email:harbor-acquisition-1'].revision), revision + 1);
   assert.match(rendered, /^Hi Northgate Bakery team,/); assert.equal(rendered.match(/Best,\nHarbor Works/g)?.length, 1); assert.match(rendered, /Best,\nHarbor Works$/);
   await page.reload(); await page.waitForFunction(() => window.livingWorkspace && livingWorkspace.getState().workingCells['email:harbor-acquisition-1']);
-  await page.waitForSelector('.panel[data-tool-id="email"] .email-editor textarea');
-  assert.equal(await page.$eval('.panel[data-tool-id="email"] .email-editor textarea', node => node.value), rendered);
+  await page.waitForSelector('.panel[data-tool-id="email"] .email-body textarea');
+  assert.equal(await page.evaluate(() => livingWorkspace.getState().workingCells['email:harbor-acquisition-1'].body), rendered);
   assert.deepEqual(errors, []);
 });

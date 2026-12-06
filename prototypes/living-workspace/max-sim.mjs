@@ -5,6 +5,7 @@
 import { tools } from './store.mjs';
 import { calculateScorecard, scoreExplanation } from './scoring.mjs';
 import { deriveBusinessDecision } from './decision-model.mjs';
+import { currentEmailRevision, deriveEmailReadiness } from './email-artifacts.mjs';
 
 const DOCK_WORD = { left: 'on the left', right: 'on the right', top: 'across the top', bottom: 'across the bottom', floating: 'floating' };
 const toolTitle = id => tools[id]?.title || id;
@@ -33,6 +34,16 @@ export function describeContext(state, fixture) {
     summary: `${path.join(' › ')} · ${panelText} · field ${field}` };
 }
 
+export function deriveWorkContext(state, fixture) {
+  const selected = fixture.records.find(record => record.id === state.selected) || null;
+  const objective = selected?.businessProfile?.relatedObjectives?.map(id => fixture.records.find(record => record.id === id)).find(Boolean) || null;
+  const artifact = selected ? state.emailArtifacts?.[`email-artifact:${selected.id}`] || null : null;
+  const revision = currentEmailRevision(artifact), readiness = artifact ? deriveEmailReadiness(artifact, state.contacts, state.emailApprovals) : null;
+  return { selected, objective, artifact, revision, intendedContact: readiness?.contact || null, readiness,
+    approval: readiness?.approval || Object.values(state.emailApprovals || {}).find(item => item.artifactId === artifact?.id && item.status === 'active') || null,
+    openWorkingCells: state.panels.filter(panel => ['email', 'investigation'].includes(panel.toolId)) };
+}
+
 // Match a business object in the *current* tenant only: full name, or its distinctive first word.
 function findObject(text, fixture) {
   const words = new Set(text.split(/[^a-z0-9-]+/));
@@ -59,6 +70,16 @@ export function resolveMaxIntent(utterance, state, fixture) {
     resolution: explicitTool ? 'explicit' : 'active' } : selected ? { kind: 'selected_record', recordId: selected.id, resolution: 'context' } : null;
   const base = (family, operation, extra = {}) => ({ family, operation, target, constraints: { selectedId: selected?.id || null,
     activeCellId: state.activeWorkingCellId || null, workspaceView: state.workspaceView, operatorArtifactIsSource: family === 'artifact_edit' }, ...extra });
+
+  const emailTarget = { kind: 'artifact_and_cell', toolId: 'email', recordId, panelId: recordId ? `email:${recordId}` : null, resolution: explicitTool ? 'explicit' : activeTool === 'email' ? 'active' : 'context' };
+  if (/\b(i approve|approve) (this|the) (email|version)\b|\bapprove this version\b/.test(text)) return { ...base('email_approval', 'approve_current_revision'), target: emailTarget };
+  if (/\b(this looks good|that looks good|looks good|that'?s better|perfect)\b/.test(text)) return { ...base('email_approval', 'request_approval_confirmation'), target: emailTarget };
+  if (/\bget (this|the email|it) ready (for me )?to review\b|\bmake (this|the email|it) ready (for me )?to review\b/.test(text)) return { ...base('email_readiness', 'prepare_for_review'), target: emailTarget };
+  if (/\bshow (me )?(the )?contact evidence\b|\bshow (me )?what('s| is) missing\b/.test(text)) return { ...base('dependency_navigation', 'show_contact'), target: emailTarget };
+  if (/\bwhat('s| is) missing\b|\bwhat('s| is) holding (this|it) back\b|\bis (this|the email|it) ready\b/.test(text)) return { ...base('email_readiness', /\bis .*ready\b/.test(text) ? 'explain_status' : 'explain_blockers'), target: emailTarget };
+  if (/\bfind the recipient\b|\bfind (her|mara'?s) email\b/.test(text)) return { ...base('recipient_context', 'resolve_channel'), target: emailTarget };
+  if (/\bdo we have (her|mara'?s) email\b|\bwho are we emailing\b|\bwhy her\b/.test(text)) return { ...base('recipient_context', /why her/.test(text) ? 'explain_recipient' : /who are/.test(text) ? 'identify_intended_contact' : 'check_channel'), target: emailTarget };
+  if (/\b(draft|write|compose|email)\b.*\b(decision maker|mara|email|introduction)\b/.test(text)) return { ...base('email_composition', 'create'), target: emailTarget };
 
   if (toolId && /\b(follow|keep).*(across|when i switch|with me)\b/.test(text)) return base('view_presence', 'follow_views');
   const view = ['focus', 'explore', 'spatial'].find(name => new RegExp(`\\b${name}\\b`).test(text));
@@ -135,7 +156,7 @@ export function planMaxTurn(utterance, state, fixture, env = {}) {
   const text = String(utterance).toLowerCase().replace(/^\s*(hey\s+)?max[,:]?\s*/, '').replace(/[.!?]+$/, '').trim();
   const ctx = describeContext(state, fixture);
   const sel = ctx.selected;
-  const plan = (kind, steps, verify) => ({ kind, steps, explicitLayout: steps.explicitLayout === true, report(after, ok) {
+  const plan = (kind, steps, verify, actor = 'max') => ({ kind, steps, actor, explicitLayout: steps.explicitLayout === true, report(after, ok) {
     const receipt = ok ? steps.map(s => label(s, fixture)) : [];
     if (steps.length && !ok) return { text: after.layoutLocked && steps.explicitLayout === true
       ? 'Your layout is locked, so I left it unchanged. You can keep the lock, create a temporary copy, or explicitly unlock this tenant composition.'
@@ -223,9 +244,63 @@ export function planMaxTurn(utterance, state, fixture, env = {}) {
   if (sel?.kind === 'object' && sel.businessProfile) {
     const objective = sel.businessProfile.relatedObjectives.map(id => fixture.records.find(record => record.id === id)).find(Boolean);
     const workflow = objective ? state.objectiveWorkflows[objective.id] : null;
-    const score = calculateScorecard(sel, workflow), decision = deriveBusinessDecision(sel, workflow), verified = workflow?.proposal?.verification.qualificationRequirementSatisfied;
-    const emailId = `email:${sel.id}`, email = state.workingCells?.[emailId], emailActive = state.activeWorkingCellId === emailId;
+    const entityContacts = Object.values(state.contacts || {}).filter(contact => contact.entityId === sel.id);
+    const score = calculateScorecard(sel, workflow, entityContacts), decision = deriveBusinessDecision(sel, workflow, entityContacts);
+    const emailId = `email:${sel.id}`, email = state.workingCells?.[emailId];
     const normalized = resolveMaxIntent(utterance, state, fixture);
+    const work = deriveWorkContext(state, fixture), artifactId = `email-artifact:${sel.id}`;
+    const createSteps = () => [{ type: 'create_email_cell', recordId: sel.id }, { type: 'set_workspace_view', mode: 'explore' }, ...panelSteps(state, 'email', sel.id, 'right'),
+      { type: 'set_panel_presence', panelId: emailId, mode: 'views', views: ['explore'] }];
+    if (normalized?.family === 'email_composition' && normalized.operation === 'create') {
+      const steps = explicitLayout(createSteps());
+      return plan('email-create', steps, after => {
+        const ready = deriveWorkContext(after, fixture).readiness;
+        return `${email ? 'Opened the existing' : 'Created a'} fictional email draft for Mara Venn. ${ready?.blockers[0] || 'It is ready for operator review.'} Nothing was sent.`;
+      });
+    }
+    if (normalized?.family === 'recipient_context') {
+      const contact = work.intendedContact || state.contacts?.[fixture.entityContacts?.[sel.id]?.[0]];
+      if (normalized.operation === 'resolve_channel') {
+        const steps = [...(!email ? createSteps() : []), { type: 'resolve_email_recipient', artifactId, contactId: contact?.id, recordId: sel.id }];
+        return plan('recipient-resolve', !email ? explicitLayout(steps) : steps, after => {
+          const ready = deriveWorkContext(after, fixture).readiness;
+          return ready?.channel?.verification === 'fixture_verified'
+            ? `The fixture-only contact record now verifies ${ready.contact.displayName} at ${ready.channel.value}. The email is ${ready.label.toLowerCase()}. Nothing was contacted or sent.`
+            : 'No verified fixture recipient was available, so I left the email blocked.';
+        });
+      }
+      if (!contact) return say('recipient-missing', 'The current business has no supported intended contact. I will not invent one.');
+      if (normalized.operation === 'explain_recipient') return say('recipient-why', `${contact.displayName} is the intended recipient because the accepted fictional research supports her role as ${contact.relationship.toLowerCase()}. That does not by itself establish a direct email.`);
+      if (normalized.operation === 'identify_intended_contact') return say('recipient-who', `The intended recipient is ${contact.displayName}, ${contact.role} and ${contact.relationship.toLowerCase()}.`);
+      const channel = contact.channels.email.find(item => item.verification === 'fixture_verified');
+      return say('recipient-channel', channel ? `Yes. The fixture verifies ${channel.value} for ${contact.displayName}. Nothing has been sent.` : `${contact.displayName} is known, but her direct email is not verified yet.`);
+    }
+    if (normalized?.family === 'email_readiness') {
+      if (normalized.operation === 'prepare_for_review') {
+        const contactId = fixture.entityContacts?.[sel.id]?.[0];
+        const steps = [...(!email ? createSteps() : []), ...((!work.readiness || work.readiness.state === 'needs_information') ? [{ type: 'resolve_email_recipient', artifactId, contactId, recordId: sel.id }] : [])];
+        if (!steps.length) return say('email-ready', `The current email is already ${work.readiness.label.toLowerCase()}. Nothing was approved or sent.`);
+        return plan('email-prepare-review', !email ? explicitLayout(steps) : steps, after => {
+          const ready = deriveWorkContext(after, fixture).readiness;
+          return ready?.state === 'ready_for_approval' ? `The fixture-only recipient dependency is resolved and the email is ready for your approval. I did not approve or send it.`
+            : `I prepared what I could, but the email remains ${ready?.label.toLowerCase()}: ${ready?.blockers.join(' ')}`;
+        });
+      }
+      if (!work.artifact) return say('email-readiness', 'There is no email artifact for this business yet. Ask me to draft one.');
+      return say('email-readiness', work.readiness.blockers.length ? `${work.readiness.label}: ${work.readiness.blockers.join(' ')} ${work.readiness.nextAction?.label || ''}.`
+        : `${work.readiness.label}. ${work.readiness.state === 'approved' ? 'This exact revision is approved; sending is still unavailable.' : 'Nothing is approved or sent.'}`);
+    }
+    if (normalized?.family === 'email_approval') {
+      if (!work.artifact) return say('email-approval', 'There is no email artifact to approve.');
+      if (normalized.operation === 'request_approval_confirmation') return say('email-approval-confirm', `This is revision ${work.revision.number}. If you intend to approve this exact version for ${work.readiness.contact?.displayName || 'the intended recipient'}, say “I approve this email.” Nothing has been approved yet.`);
+      if (work.readiness.state !== 'ready_for_approval') return say('email-approval-blocked', `I cannot record approval: ${work.readiness.blockers.join(' ') || `the email is ${work.readiness.label.toLowerCase()}`}`);
+      return plan('email-approve', [{ type: 'approve_email_revision', artifactId: work.artifact.id, revisionId: work.revision.id,
+        expectedRevisionNumber: work.revision.number, expectedContactId: work.readiness.contact.id, expectedChannelId: work.readiness.channel.id }],
+      after => deriveWorkContext(after, fixture).readiness.state === 'approved'
+        ? `Approved revision ${work.revision.number} for ${work.readiness.contact.displayName}. This approval does not send anything.` : 'The exact revision was not approved.', 'human');
+    }
+    if (normalized?.family === 'dependency_navigation') return plan('email-contact-context', [{ type: 'set_workspace_view', mode: 'explore' }, { type: 'set_business_section', section: 'contacts' }],
+      after => after.businessSection === 'contacts' ? `Showing the supported contact intelligence for ${sel.name}. The Email Working Cell and its geometry are unchanged.` : 'I could not reveal the contact context.');
     if (normalized?.target?.toolId === 'email' && !email)
       return say('email-target', 'I can see which email you mean, but there is no draft for this business yet. Ask me to write one first.');
     if (normalized?.family === 'artifact_edit') {
@@ -235,7 +310,9 @@ export function planMaxTurn(utterance, state, fixture, env = {}) {
         `Restored the version immediately before Max’s last revision. Current revision ${after.workingCells[emailId].revision}; the Working Cell remains available.`);
       const transformation = transformations[normalized.operation];
       if (transformation) return plan('email-revise', [{ type: 'revise_email_draft', cellId: emailId, transformation }], after =>
-        `Updated the current operator-edited draft to be ${transformation === 'subject' ? 'clearer in the subject' : transformation}. Revision ${after.workingCells[emailId].revision}; nothing was sent.`);
+        after.workingCells[emailId].revision === email.revision
+          ? `The current draft is already ${transformation === 'subject' ? 'using that subject' : transformation}; I did not create a duplicate revision.`
+          : `Updated the current operator-edited draft to be ${transformation === 'subject' ? 'clearer in the subject' : transformation}. Revision ${after.workingCells[emailId].revision}; nothing was sent.`);
     }
     if (normalized?.family === 'view_presence') {
       if (state.layoutLocked) return say('presence-locked', 'Your layout is locked, so I left where this Working Cell appears unchanged. Artifact content remains editable.');
@@ -313,24 +390,6 @@ export function planMaxTurn(utterance, state, fixture, env = {}) {
         { type: 'set_panel_presence', panelId: emailId, mode: current?.mode === 'follow' ? 'follow' : 'views', views: current?.mode === 'follow' ? [] : views },
         ]), after => panelFor(after, 'email', sel.id) ? `Opened the current revision ${email.revision} draft. Nothing was sent.` : 'I could not reveal the draft.');
     }
-    const artifactIntent = !normalized && (/\b(email|subject|opening|last paragraph)\b/.test(text) || emailActive);
-    const transform = artifactIntent && /(make .*shorter|shorten|cut .*down)/.test(text) ? 'shorter'
-      : artifactIntent && /(make .*longer|expand (this|it|the email)|add .*detail)/.test(text) ? 'longer'
-        : artifactIntent && /(more direct)/.test(text) ? 'direct'
-          : artifactIntent && /(warmer)/.test(text) ? 'warmer'
-            : artifactIntent && /(less salesy)/.test(text) ? 'less_salesy'
-              : artifactIntent && /(more conversational)/.test(text) ? 'conversational'
-                : artifactIntent && /(rewrite|stronger|change).*(subject)/.test(text) ? 'subject'
-                  : artifactIntent && /(change|rewrite).*(opening)/.test(text) ? 'opening'
-                    : artifactIntent && /(rewrite|change).*(last paragraph|closing)/.test(text) ? 'closing' : null;
-    if (transform) {
-      if (!email) return say('email-revise', 'There is no current email draft to revise.');
-      return plan('email-revise', [{ type: 'revise_email_draft', cellId: emailId, transformation: transform }], after => `Updated the current edited draft to be ${transform === 'subject' ? 'clearer in the subject' : transform}. Revision ${after.workingCells[emailId].revision}; nothing was sent.`);
-    }
-    if (artifactIntent && /undo( that| the change)?|go back|restore my version/.test(text)) {
-      if (!email) return say('email-undo', 'There is no current email draft to undo.');
-      return plan('email-undo', [{ type: 'undo_email_revision', cellId: emailId }], after => `Restored the version immediately before Max’s last revision. Current revision ${after.workingCells[emailId].revision}; the working cell remains open.`);
-    }
     if (/show me what matters|what matters( right now)?/.test(text)) {
       return plan('business-matters', [{ type: 'set_workspace_view', mode: 'focus' }, { type: 'set_business_section', section: 'overview' }], after => after.selected === sel.id
         ? `${sel.name} has ${decision.potential.score}/100 opportunity potential. ${decision.operationalReadiness.label}: ${decision.blockers.slice(0, 3).join(' ')} Max recommends: ${decision.recommendation}`
@@ -357,10 +416,10 @@ export function planMaxTurn(utterance, state, fixture, env = {}) {
       return say('business-gaps', `${decision.blockers.join(' ')} Contact intelligence is ${decision.contactIntelligence.score}/100, but it does not determine outreach eligibility. ${decision.authorization.detail}`);
     }
     if (/decision[- ]?maker|who.*decid|contact person/.test(text)) {
-      const result = workflow?.proposal?.execution.result;
-      return say('business-contact', verified
-        ? `${result.summary} The related objective verified the role from its fictional evidence, but no direct email or phone is available. I cannot claim contact details that the fixture does not contain.`
-        : 'The fixture does not yet establish who makes marketing decisions. A generic contact route exists, but it is not evidence of the responsible person.');
+      const contact = Object.values(state.contacts || {}).find(item => item.entityId === sel.id), channel = contact?.channels.email.find(item => item.verification === 'fixture_verified');
+      return say('business-contact', contact
+        ? `${contact.displayName} is the supported ${contact.role.toLowerCase()} and ${contact.relationship.toLowerCase()}. ${channel ? `The fixture verifies ${channel.value}.` : 'No direct email or phone is verified yet.'} Nothing has been contacted.`
+        : 'The fixture does not establish who makes marketing decisions. I will not invent a contact.');
     }
     if (/what should we do next|next action|recommend/.test(text)) return plan('business-next', [{ type: 'set_workspace_view', mode: 'focus' }, { type: 'set_business_section', section: 'overview' }], after => after.selected === sel.id
       ? `${decision.recommendation} ${decision.operationalReadiness.label}. ${decision.authorization.detail}` : 'I could not preserve the selected business.');

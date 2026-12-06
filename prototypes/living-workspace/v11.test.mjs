@@ -18,9 +18,9 @@ test('email working cell persists current shared draft, prevents duplicates, and
   send(store, 'revise_email_draft', { cellId: id, transformation: 'shorter' }, 'max');
   assert.match(store.getState().workingCells[id].body, /Operator opening/);
   send(store, 'undo_email_revision', { cellId: id });
-  assert.equal(store.getState().workingCells[id].body, 'Operator opening.\n\nKeep this important sentence.');
+  assert.match(store.getState().workingCells[id].body, /Operator opening\.\n\nKeep this important sentence\./);
   const reloaded = createWorkspace(fixtures, 'harbor', { storage });
-  assert.equal(reloaded.getState().workingCells[id].body, 'Operator opening.\n\nKeep this important sentence.');
+  assert.match(reloaded.getState().workingCells[id].body, /Operator opening\.\n\nKeep this important sentence\./);
   reloaded.switchTenant('cedar'); assert.deepEqual(reloaded.getState().workingCells, {});
   reloaded.switchTenant('harbor'); assert.equal(reloaded.getState().workingCells[id].tenantId, 'harbor');
 });

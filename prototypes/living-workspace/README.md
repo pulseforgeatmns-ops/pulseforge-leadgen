@@ -230,6 +230,16 @@ Directional geometry is explicit: **wider / narrower** changes only width, **tal
 
 Tablet acceptance: create the Northgate draft and, without closing Max, ask **Please lengthen the Northgate email**, **Make it warmer**, **Make it wider**, **Put it beside research**, then **Make it warmer**. Confirm one greeting and sign-off remain, content revisions occur only on the first, second, and fifth turns, width changes only on the third, and the fourth arranges Email beside Investigation while keeping Email active. Repeat directional resize with Layout Lock enabled and confirm geometry remains unchanged.
 
+## V1.2 — Structured artifacts and governed email approval
+
+Email is now a durable structured business artifact displayed by the existing Email Working Cell. Tenant-scoped operational state lives under `pulseforge.fixture.operations.v2.<tenant>` and separates canonical Contact Intelligence, immutable Email revisions, and revision-bound approval records from panel geometry and presence. Existing V1 Working Cell drafts migrate deterministically on first load; malformed legacy signatures are normalized, operator-entered addresses remain unverified, V1 storage is retained as rollback material, and V2 becomes canonical.
+
+Northgate’s supported contact is **Mara Venn · co-owner and likely marketing decision owner**. Her identity is distinct from her initially missing direct channel. Ask Max **Draft an email to the decision maker**, **Do we have her email?**, **What’s missing?**, or **Get this ready for me to review**. The last request may perform the bounded fixture-only recipient lookup needed by the already-authorized goal; it records the obviously fictional `mara.venn@northgate-bakery.example` with provenance and creates one recipient-context revision. It never uses a network or contacts anyone.
+
+Readiness is derived as **Needs information**, **Drafting**, **Ready for approval**, or **Approved**. Only explicit operator language such as **I approve this email** or the **Review & approve** control records approval for the exact current revision and recipient snapshot. **This looks good** does not approve. Any material recipient or content edit creates a new unapproved revision; move, resize, arrange, presence, view, navigation, and Layout Lock operations never create revisions or invalidate approval. Repeated deterministic warmth and length transformations suppress duplicate accumulation.
+
+V1.2 tablet acceptance at 1180×820, 1024×768, and 900×700 touch: migrate/open Northgate’s existing draft → confirm Mara is intended but readiness needs her verified address → reload → ask **Get this ready for me to review** → confirm Ready for approval and no approval/send → approve explicitly → reload → resize, arrange beside Investigation, and add Focus presence → confirm approval and revision remain unchanged → ask **Make it warmer** → confirm exactly one new revision, historical approval retained, and current readiness returns to Ready for approval → reload and confirm structured content, contact, history, geometry, presence, conversation, and active target continuity.
+
 ## V1.1.1 — Direct manipulation and artifact-aware Max
 
 Investigation and Email cells now expose generous, visually quiet resize hit zones on all four edges and four corners. Left/top gestures update the origin as well as size, southeast gestures remain natural, and type-specific minimums prevent unusable geometry. Header dragging remains the movement affordance; inputs, text selection, tabs, buttons, and resize zones do not initiate movement. Layout Lock blocks geometry gestures while leaving artifact editing available.
@@ -325,7 +335,7 @@ Tenant switching always **resets** selection, trail, panels, focus, history, con
 
 Layout changes from both actors use the same bounded undo/redo stack (40 steps), including move, resize, dock, minimize, focus, close, field modes, presets, and saved layout edits. **Undo/Redo** buttons or Ctrl/Cmd+Z / Shift+Z operate on layout, leaving current selection, investigation trail, and conversation intact. Max rearrangement is one atomic command and one undo step. A new layout change clears redo; tenant switching clears both stacks. A separate event list retains 60 events (latest 12 displayed). Messages are capped at 40.
 
-Browser refresh restores the tenant's composition, Layout Lock, and bounded objective workflow checkpoint. Active selection, navigation stacks, and conversation still start fresh. There is no cross-device synchronization, real-time collaboration, durable conversation restoration, or business mutation.
+Browser refresh restores the tenant's composition, Layout Lock, bounded objective workflow checkpoint, active business context, bounded Max conversation, and operational Email state. Navigation stacks still start fresh. There is no cross-device synchronization, real-time collaboration, production persistence, or external business mutation.
 
 ## Tests
 

@@ -1,12 +1,13 @@
 const clamp = value => Math.max(0, Math.min(100, value));
 const round = value => Math.round(value * 10) / 10;
 
-function workflowSignals(workflow) {
+function workflowSignals(workflow, contacts = []) {
   const verification = workflow?.proposal?.verification, result = workflow?.proposal?.execution?.result;
   return {
     decisionMakerNamed: Boolean(verification?.qualificationRequirementSatisfied && /Mara Venn/.test(result?.summary || '')),
     decisionMakerEvidenceVerified: Boolean(verification?.evidenceVerified),
     qualificationRequirementSatisfied: Boolean(verification?.qualificationRequirementSatisfied),
+    directChannelVerified: contacts.some(contact => contact.channels?.email?.some(channel => channel.verification === 'fixture_verified')),
   };
 }
 
@@ -15,10 +16,10 @@ function evidenceMap(record, workflow) {
   return new Map(all.map(item => [item.id, item]));
 }
 
-function compute(record, workflow) {
+function compute(record, workflow, contacts = []) {
   const model = record.businessProfile?.scorecard;
   if (!model) return null;
-  const signals = workflowSignals(workflow), evidence = evidenceMap(record, workflow);
+  const signals = workflowSignals(workflow, contacts), evidence = evidenceMap(record, workflow);
   const factors = model.factors.map(factor => {
     const criteria = factor.criteria.map(criterion => {
       const met = criterion.condition ? Boolean(signals[criterion.condition]) : Boolean(criterion.met);
@@ -40,9 +41,9 @@ function compute(record, workflow) {
   return { version: model.version, overall, attractiveness, contactReadiness, factors, weights: { ...model.weights } };
 }
 
-export function calculateScorecard(record, workflow = null) {
-  const current = compute(record, workflow); if (!current) return null;
-  const baseline = compute(record, null);
+export function calculateScorecard(record, workflow = null, contacts = []) {
+  const current = compute(record, workflow, contacts); if (!current) return null;
+  const baseline = compute(record, null, []);
   const changes = current.factors.flatMap(factor => {
     const prior = baseline.factors.find(item => item.id === factor.id);
     return factor.criteria.filter(item => item.met && !prior.criteria.find(old => old.id === item.id)?.met)
@@ -60,8 +61,8 @@ export function scoreExplanation(scorecard) {
 // Business-language assessment derived only from the same fixture inputs and
 // governed workflow state used by the scorecard. This keeps the primary view
 // concise without creating a second source of truth.
-export function businessAssessment(record, workflow = null) {
-  const score = calculateScorecard(record, workflow);
+export function businessAssessment(record, workflow = null, contacts = []) {
+  const score = calculateScorecard(record, workflow, contacts);
   if (!score || !record.businessProfile) return null;
   const verified = Boolean(workflow?.proposal?.verification?.qualificationRequirementSatisfied);
   return {

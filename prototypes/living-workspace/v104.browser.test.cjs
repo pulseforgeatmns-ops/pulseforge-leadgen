@@ -26,7 +26,7 @@ test('three standard views preserve Northgate while giving each surface priority
 test('Explore dossier swaps sections in place and score overlay preserves context', async t => {
   const { page, errors } = await setup(t, { width: 1180, height: 820 }); await selectNorthgate(page); await page.click('[data-workspace-view="explore"]');
   const panelId = await page.$eval('.panel[data-tool-id="domain"]', node => node.dataset.panelId);
-  for (const [section, phrase] of [['overview', 'Max’s assessment'], ['contacts', 'Contact not established'], ['activity', 'Business activity'], ['research', 'Outstanding uncertainties']]) {
+  for (const [section, phrase] of [['overview', 'Max’s assessment'], ['contacts', 'Mara Venn'], ['activity', 'Business activity'], ['research', 'Outstanding uncertainties']]) {
     await page.click(`[data-business-section="${section}"]`); await page.waitForFunction(id => !document.querySelector(`[data-business-pane="${id}"]`).hidden, {}, section);
     assert.match(await page.$eval(`[data-business-pane="${section}"]`, node => node.textContent), new RegExp(phrase, 'i'));
     assert.equal(await page.$eval('.panel[data-tool-id="domain"]', node => node.dataset.panelId), panelId);

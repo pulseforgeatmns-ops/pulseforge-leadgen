@@ -1,3 +1,6 @@
+import { appendEmailRevision, createEmailArtifact, currentEmailRevision, deriveEmailReadiness, migrateOperationsV2,
+  parseLegacyEmail, serializeEmailContent, transformEmailContent, validateOperationsV2 } from './email-artifacts.mjs';
+
 // Presentation state only. Neither this registry nor commands grant business authority.
 // History model (V0.6):
 // - Layout history (undo/redo) holds geometry, docking, field mode/size and saved layouts.
@@ -13,37 +16,6 @@ export const tools = Object.freeze({
 });
 const clone = value => structuredClone(value);
 const clamp = (n, min, max) => Math.max(min, Math.min(max, n));
-function emailParts(body) {
-  const paragraphs = String(body).split(/\n\s*\n/).map(part => part.trim()).filter(Boolean);
-  const greeting = /^(hello|hi|dear)\b/i.test(paragraphs[0] || '') ? paragraphs.shift() : '';
-  const isSignature = part => /^(best|thanks|thank you|regards|sincerely|warmly|cheers)[,!]?(?:\n|$)/i.test(part);
-  const signature = paragraphs.find(isSignature) || 'Best,\nHarbor Works';
-  return { greeting, body: paragraphs.filter(part => !isSignature(part)), signature };
-}
-function composeEmail({ greeting, body, signature }) { return [greeting, ...body, signature].filter(Boolean).join('\n\n'); }
-function transformEmailBody(source, transformation) {
-  const parts = emailParts(source), body = [...parts.body];
-  const normalizedSource = composeEmail({ ...parts, body });
-  if (transformation === 'longer') body.push('A practical next step could be to compare the ordering experience and local visibility, then decide together which focused improvement would be most useful before considering broader work.');
-  if (transformation === 'shorter') body.splice(1);
-  if (transformation === 'direct') {
-    for (let i = 0; i < body.length; i++) body[i] = body[i].replace(/I would welcome a conversation about whether/gi, 'Could we have a short conversation about whether').replace(/I’d be glad to have a conversation about whether/gi, 'Could we have a short conversation about whether');
-    if (!body.some(part => /short conversation|compare notes|would .* useful/i.test(part))) body.push('Would a short conversation be useful?');
-  }
-  if (transformation === 'warmer') {
-    parts.greeting = parts.greeting.replace(/^Hello\b/i, 'Hi');
-    for (let i = 0; i < body.length; i++) body[i] = body[i].replace(/I would welcome/gi, 'I’d be glad to have').replace(/I noticed/gi, 'I was glad to notice');
-    if (composeEmail({ ...parts, body }) === normalizedSource) body.unshift('I wanted to reach out personally because this seemed worth sharing.');
-  }
-  if (transformation === 'less_salesy') for (let i = 0; i < body.length; i++) body[i] = body[i].replace(/focused support could help/gi, 'a practical exchange might be useful').replace(/Would a short conversation be useful\?/g, 'If useful, I can share the observation in more detail.');
-  if (transformation === 'conversational') {
-    parts.greeting = parts.greeting.replace(/^(Hello|Dear)\b/i, 'Hi');
-    for (let i = 0; i < body.length; i++) body[i] = body[i].replace(/I would welcome/gi, 'I’d enjoy').replace(/The idea would be/gi, 'One idea is');
-  }
-  if (transformation === 'opening') parts.greeting = 'Hi Northgate Bakery team,';
-  if (transformation === 'closing') { if (body.length) body[body.length - 1] = 'If this feels relevant, I’d be happy to compare notes.'; else body.push('If this feels relevant, I’d be happy to compare notes.'); }
-  return composeEmail({ ...parts, body });
-}
 export function createWorkspace(fixtures, initialTenant = Object.keys(fixtures)[0], { storage = null } = {}) {
   let generation = 0;
   let state;
@@ -60,16 +32,38 @@ export function createWorkspace(fixtures, initialTenant = Object.keys(fixtures)[
   const workflowKey = id => `pulseforge.fixture.objectives.v1.${id}`;
   const contextKey = id => `pulseforge.fixture.context.v1.${id}`;
   const workingKey = id => `pulseforge.fixture.working-cells.v1.${id}`;
-  const readWorkingCells = id => {
+  const operationsKey = id => `pulseforge.fixture.operations.v2.${id}`;
+  const readLegacyWorkingCells = id => {
     try {
       const saved = JSON.parse(storage?.getItem(workingKey(id)) || '{}');
       return Object.fromEntries(Object.entries(saved).filter(([key, cell]) => key === cell?.id && cell.tenantId === id && cell.type === 'email' && typeof cell.subject === 'string' && typeof cell.body === 'string'));
     } catch { return {}; }
   };
-  const persistWorkingCells = s => {
-    try { if (!storage) { s.storageWarning = true; return true; } storage.setItem(workingKey(s.tenantId), JSON.stringify(s.workingCells)); return true; }
+  const readOperations = id => {
+    try {
+      const saved = JSON.parse(storage?.getItem(operationsKey(id)) || 'null');
+      if (validateOperationsV2(saved, id)) return saved;
+    } catch { /* migrate below */ }
+    const migrated = migrateOperationsV2({ tenantId: id, fixture: fixtures[id], legacyCells: readLegacyWorkingCells(id) });
+    try { storage?.setItem(operationsKey(id), JSON.stringify(migrated)); } catch { /* session state remains usable */ }
+    return migrated;
+  };
+  const persistOperations = s => {
+    try { if (!storage) { s.storageWarning = true; return true; } storage.setItem(operationsKey(s.tenantId), JSON.stringify({ schemaVersion: 2, contacts: s.contacts, emailArtifacts: s.emailArtifacts, emailApprovals: s.emailApprovals })); return true; }
     catch { s.storageWarning = true; return false; }
   };
+  const projectWorkingCell = (artifact, prior = {}) => {
+    const revision = currentEmailRevision(artifact);
+    return { id: artifact.workingCellId, artifactId: artifact.id, type: 'email', tenantId: artifact.tenantId,
+      context: { recordId: artifact.entityId, objectiveId: fixtures[artifact.tenantId].records.find(record => record.id === artifact.entityId)?.businessProfile?.relatedObjectives?.[0] || null },
+      status: 'draft', lifecycle: prior.lifecycle || 'active', recipient: revision?.recipientContext.addressAtRevision || '',
+      recipientStatus: revision?.recipientContext.verificationAtRevision || 'missing', subject: revision?.content.subject || '', body: revision ? serializeEmailContent(revision.content) : '',
+      revision: revision?.number || 0, dirty: revision?.author.kind !== 'migration', createdAt: artifact.createdAt, updatedAt: artifact.updatedAt,
+      revisions: artifact.revisions.slice(0, -1).map(item => ({ revision: item.number, actor: item.author.kind, recipient: item.recipientContext.addressAtRevision || '',
+        subject: item.content.subject, body: serializeEmailContent(item.content), at: item.createdAt })) };
+  };
+  const workingCellProjections = (operations, prior = {}) => Object.fromEntries(Object.values(operations.emailArtifacts)
+    .map(artifact => [artifact.workingCellId, projectWorkingCell(artifact, prior[artifact.workingCellId])]));
   const defaultWorkflows = id => Object.fromEntries(fixtures[id].objectives.map(objective => [objective.id, {
     revision: 0, proposal: null, decisions: [], checkpoint: objective.checkpoint, activity: [], lastChangedAt: null,
   }]));
@@ -115,7 +109,9 @@ export function createWorkspace(fixtures, initialTenant = Object.keys(fixtures)[
       const saved = JSON.parse(storage?.getItem(contextKey(id)) || 'null');
       const record = fixtures[id].records.find(item => item.id === saved?.selected);
       return record?.kind === 'object' && record.businessProfile && ['focus', 'explore', 'spatial', 'custom'].includes(saved.workspaceView)
-        ? { selected: record.id, workspaceView: saved.workspaceView, businessSection: ['overview', 'contacts', 'activity', 'research'].includes(saved.businessSection) ? saved.businessSection : 'overview', activeWorkingCellId: typeof saved.activeWorkingCellId === 'string' ? saved.activeWorkingCellId : null, fieldFocus: record.domain, lens: 'entities' } : null;
+        ? { selected: record.id, workspaceView: saved.workspaceView, businessSection: ['overview', 'contacts', 'activity', 'research'].includes(saved.businessSection) ? saved.businessSection : 'overview', activeWorkingCellId: typeof saved.activeWorkingCellId === 'string' ? saved.activeWorkingCellId : null,
+          messages: Array.isArray(saved.messages) ? saved.messages.filter(message => ['human', 'max'].includes(message?.source) && typeof message.text === 'string').slice(-40) : [],
+          maxOpen: saved.maxOpen === true, fieldFocus: record.domain, lens: 'entities' } : null;
     } catch { return null; }
   }
   function persistContext(s) {
@@ -123,7 +119,8 @@ export function createWorkspace(fixtures, initialTenant = Object.keys(fixtures)[
     if (record?.kind !== 'object' || !record.businessProfile) return true;
     try {
       if (!storage) { s.storageWarning = true; return true; }
-      storage.setItem(contextKey(s.tenantId), JSON.stringify({ selected: record.id, workspaceView: s.workspaceView, businessSection: s.businessSection, activeWorkingCellId: s.activeWorkingCellId })); return true;
+      storage.setItem(contextKey(s.tenantId), JSON.stringify({ selected: record.id, workspaceView: s.workspaceView, businessSection: s.businessSection,
+        activeWorkingCellId: s.activeWorkingCellId, messages: s.messages.slice(-40), maxOpen: s.maxOpen })); return true;
     } catch { s.storageWarning = true; return false; }
   }
   function validTemplate(t) {
@@ -189,14 +186,16 @@ export function createWorkspace(fixtures, initialTenant = Object.keys(fixtures)[
     generation++; past = []; future = []; navPast = []; navFuture = []; preference = readPreference(tenantId);
     // A fresh page restores the last focused business. An explicit tenant
     // switch still starts with a clean active context, preserving isolation.
-    const workflow = readWorkflow(tenantId), context = state ? null : readContext(tenantId);
-    const workingCells = readWorkingCells(tenantId);
+    const workflow = readWorkflow(tenantId), context = state ? null : readContext(tenantId), operations = readOperations(tenantId);
+    const workingCells = workingCellProjections(operations);
     state = { tenantId, generation, selected: context?.selected || null, trail: context?.selected ? [context.selected] : [], panels: [], focused: null,
-      history: [], messages: [], maxOpen: false, fieldMode: 'docked', fieldDock: 'top', fieldRatio: .48, savedLayouts: readLayouts(tenantId), canUndo: false, canRedo: false, storageWarning: false, fieldView: { x: 0, y: 0, zoom: 1 }, fieldFocus: null, layoutCheckpoint: null, canBack: false, canForward: false, hasPreference: !!preference,
+      history: [], messages: context?.messages || [], maxOpen: context?.maxOpen || false, fieldMode: 'docked', fieldDock: 'top', fieldRatio: .48, savedLayouts: readLayouts(tenantId), canUndo: false, canRedo: false, storageWarning: false, fieldView: { x: 0, y: 0, zoom: 1 }, fieldFocus: null, layoutCheckpoint: null, canBack: false, canForward: false, hasPreference: !!preference,
       // Lens/context are navigation, never composition. Lock therefore never blocks them.
       lens: context?.lens || 'operations', entityQuery: '', entityDomain: 'all', nodeBudget: 18, workspaceView: context?.workspaceView || 'explore', businessSection: context?.businessSection || 'overview',
       layoutLocked: !!preference?.locked, compositionRevision: preference?.revision || 0, viewLayouts: clone(preference?.viewLayouts || {}),
-      objectiveWorkflows: workflow.objectives, lastObjectiveId: workflow.lastObjectiveId, workingCells, activeWorkingCellId: workingCells[context?.activeWorkingCellId] ? context.activeWorkingCellId : null };
+      objectiveWorkflows: workflow.objectives, lastObjectiveId: workflow.lastObjectiveId, workingCells,
+      contacts: operations.contacts, emailArtifacts: operations.emailArtifacts, emailApprovals: operations.emailApprovals,
+      activeWorkingCellId: workingCells[context?.activeWorkingCellId] ? context.activeWorkingCellId : null };
     // Switching tenants restores protected logical field geometry immediately;
     // panels are re-associated only when the normal startup/opening flow runs.
     if (preference?.template) {
@@ -296,7 +295,8 @@ export function createWorkspace(fixtures, initialTenant = Object.keys(fixtures)[
       if (['save_layout', 'delete_layout'].includes(step.type)) touchedSaved = true;
       if (['prepare_objective_action', 'configure_objective_diagnostic', 'decide_objective_proposal', 'queue_objective_action', 'start_objective_action', 'complete_objective_action', 'evaluate_objective_result'].includes(step.type)
         || (step.type === 'select_entity' && fixtures[next.tenantId].records.find(r => r.id === step.recordId)?.kind === 'objective')) changedWorkflow = true;
-      if (['create_email_cell', 'edit_email_draft', 'revise_email_draft', 'undo_email_revision', 'set_working_cell_lifecycle'].includes(step.type)) changedWorking = true;
+      if (['create_email_cell', 'edit_email_draft', 'edit_email_artifact', 'revise_email_draft', 'undo_email_revision', 'set_working_cell_lifecycle',
+        'resolve_email_recipient', 'approve_email_revision'].includes(step.type)) changedWorking = true;
     }
     next.history = next.history.slice(-60);
     reconcile(next);
@@ -310,7 +310,7 @@ export function createWorkspace(fixtures, initialTenant = Object.keys(fixtures)[
     next.canUndo = past.length > 0; next.canRedo = future.length > 0;
     const prefChanged = prefSignature(next) !== prefSignature(state);
     if (changedWorkflow && !persistWorkflow(next)) return reject('persistence_failed');
-    if (changedWorking && !persistWorkingCells(next)) return reject('persistence_failed');
+    if (changedWorking && !persistOperations(next)) return reject('persistence_failed');
     state = next;
     if (changedLayout) state.compositionRevision++;
     if (touchedSaved && !persist()) return reject('persistence_failed');
@@ -465,36 +465,76 @@ export function createWorkspace(fixtures, initialTenant = Object.keys(fixtures)[
       }
       case 'create_email_cell': {
         if (!record?.businessProfile || record.type !== 'Prospect') return false;
-        const id = `email:${record.id}`;
-        if (!next.workingCells[id]) next.workingCells[id] = { id, type: 'email', tenantId: next.tenantId, context: { recordId: record.id, objectiveId: record.businessProfile.relatedObjectives[0] || null },
-          status: 'draft', lifecycle: 'active', recipient: '', recipientStatus: 'missing', subject: `A quick idea for ${record.name}`,
-          body: `Hello Northgate Bakery team,\n\nI noticed the fictional signs of growth around your second storefront and online ordering experience. I would welcome a conversation about whether focused support could help.\n\nBest,\nHarbor Works`,
-          revision: 1, dirty: false, createdAt: '2026-12-05T12:00:00Z', updatedAt: '2026-12-05T12:00:00Z', revisions: [] };
-        next.workingCells[id].lifecycle = 'active'; break;
+        const id = `email:${record.id}`, artifactId = `email-artifact:${record.id}`;
+        if (!next.emailArtifacts[artifactId]) next.emailArtifacts[artifactId] = createEmailArtifact({ tenantId: next.tenantId, entityId: record.id,
+          contactId: fixtures[next.tenantId].entityContacts?.[record.id]?.[0] || null, subject: `A quick idea for ${record.name}`,
+          body: `Hello Northgate Bakery team,\n\nI noticed the fictional signs of growth around your second storefront and online ordering experience. I would welcome a conversation about whether focused support could help.\n\nBest,\nHarbor Works`, author: command.source === 'max' ? 'max' : 'operator' });
+        next.workingCells[id] = projectWorkingCell(next.emailArtifacts[artifactId], next.workingCells[id]); next.workingCells[id].lifecycle = 'active'; break;
       }
       case 'edit_email_draft': {
         const cell = next.workingCells[command.cellId];
         if (command.source !== 'human' || !cell || cell.type !== 'email') return false;
         if (!['recipient', 'subject', 'body'].includes(command.field) || typeof command.value !== 'string' || command.value.length > 5000) return false;
-        if (cell[command.field] === command.value) break;
-        cell.revisions.push({ revision: cell.revision, actor: 'operator', recipient: cell.recipient, subject: cell.subject, body: cell.body, at: cell.updatedAt });
-        cell.revisions = cell.revisions.slice(-20); cell[command.field] = command.value; cell.revision++; cell.dirty = true; cell.updatedAt = '2026-12-05T12:01:00Z';
-        next.activeWorkingCellId = cell.id;
-        if (command.field === 'recipient') cell.recipientStatus = command.value.trim() ? 'operator entered · unverified' : 'missing';
+        const artifact = next.emailArtifacts[cell.artifactId], current = currentEmailRevision(artifact); if (!artifact || !current) return false;
+        let content = clone(current.content), intendedRecipient = artifact.intendedRecipient;
+        if (command.field === 'subject') content.subject = command.value;
+        if (command.field === 'body') content = parseLegacyEmail(content.subject, command.value);
+        if (command.field === 'recipient') {
+          const contact = next.contacts[intendedRecipient.contactId]; if (!contact) return false;
+          const channel = contact.channels.email[0]; channel.value = command.value.trim() || null; channel.verification = command.value.trim() ? 'operator_entered_unverified' : 'missing';
+          intendedRecipient = { contactId: contact.id, channelId: command.value.trim() ? channel.id : null };
+        }
+        appendEmailRevision(artifact, { author: 'operator', changeType: command.field === 'recipient' ? 'recipient_edit' : `${command.field}_edit`, content, intendedRecipient, contacts: next.contacts, at: '2026-12-05T12:01:00Z' });
+        next.workingCells[cell.id] = projectWorkingCell(artifact, cell); next.activeWorkingCellId = cell.id;
         break;
       }
+      case 'edit_email_artifact': {
+        const artifact = next.emailArtifacts[command.artifactId], current = currentEmailRevision(artifact);
+        if (command.source !== 'human' || !artifact || !current || command.expectedRevisionId !== current.id || typeof command.value !== 'string' || command.value.length > 5000
+          || !['subject', 'greeting', 'body', 'closing', 'signOff'].includes(command.section)) return false;
+        const content = clone(current.content);
+        if (command.section === 'subject') content.subject = command.value;
+        if (command.section === 'greeting') content.greeting = command.value;
+        if (command.section === 'body') content.bodyBlocks = command.value.split(/\n\s*\n/).map((text, index) => ({ id: current.content.bodyBlocks[index]?.id || `body-${index + 1}`, text: text.trim() })).filter(block => block.text);
+        if (command.section === 'closing') content.closing = command.value;
+        if (command.section === 'signOff') { const [phrase, ...sender] = command.value.split('\n'); content.signOff = { phrase, senderName: sender.join('\n') }; }
+        appendEmailRevision(artifact, { author: 'operator', changeType: `${command.section}_edit`, content, contacts: next.contacts, at: '2026-12-06T12:01:00Z' });
+        next.workingCells[artifact.workingCellId] = projectWorkingCell(artifact, next.workingCells[artifact.workingCellId]); next.activeWorkingCellId = artifact.workingCellId; break;
+      }
       case 'revise_email_draft': {
-        const cell = next.workingCells[command.cellId];
+        const cell = next.workingCells[command.cellId], artifact = next.emailArtifacts[cell?.artifactId], current = currentEmailRevision(artifact);
         if (command.source !== 'max' || !cell || cell.type !== 'email' || !['shorter', 'longer', 'direct', 'warmer', 'less_salesy', 'conversational', 'subject', 'opening', 'closing'].includes(command.transformation)) return false;
-        cell.revisions.push({ revision: cell.revision, actor: 'max', recipient: cell.recipient, subject: cell.subject, body: cell.body, at: cell.updatedAt });
-        if (['shorter', 'longer', 'direct', 'warmer', 'less_salesy', 'conversational', 'opening', 'closing'].includes(command.transformation)) cell.body = transformEmailBody(cell.body, command.transformation);
-        if (command.transformation === 'subject') cell.subject = `Northgate Bakery — a practical growth idea`;
-        cell.revisions = cell.revisions.slice(-20); cell.revision++; cell.dirty = true; cell.updatedAt = '2026-12-05T12:02:00Z'; next.activeWorkingCellId = cell.id; break;
+        appendEmailRevision(artifact, { author: 'max', changeType: command.transformation, content: transformEmailContent(current.content, command.transformation), contacts: next.contacts, at: '2026-12-05T12:02:00Z' });
+        next.workingCells[cell.id] = projectWorkingCell(artifact, cell); next.activeWorkingCellId = cell.id; break;
       }
       case 'undo_email_revision': {
-        const cell = next.workingCells[command.cellId], prior = cell?.revisions.at(-1);
-        if (!cell || prior?.actor !== 'max') return false;
-        cell.revisions.pop(); Object.assign(cell, { recipient: prior.recipient, subject: prior.subject, body: prior.body, revision: cell.revision + 1, dirty: true, updatedAt: '2026-12-05T12:03:00Z' }); break;
+        const cell = next.workingCells[command.cellId], artifact = next.emailArtifacts[cell?.artifactId], current = currentEmailRevision(artifact);
+        const prior = artifact?.revisions.find(revision => revision.id === current?.previousRevisionId);
+        if (!cell || !prior || current.author.kind !== 'max') return false;
+        appendEmailRevision(artifact, { author: 'operator', changeType: 'undo', content: prior.content,
+          intendedRecipient: { contactId: prior.recipientContext.contactId, channelId: prior.recipientContext.channelId }, contacts: next.contacts, at: '2026-12-05T12:03:00Z' });
+        next.workingCells[cell.id] = projectWorkingCell(artifact, cell); break;
+      }
+      case 'resolve_email_recipient': {
+        const artifact = next.emailArtifacts[command.artifactId], current = currentEmailRevision(artifact), contact = next.contacts[command.contactId];
+        const discovery = fixtures[next.tenantId].recipientDiscovery?.[command.contactId];
+        if (command.source !== 'max' || !artifact || !current || artifact.entityId !== command.recordId || artifact.intendedRecipient.contactId !== contact?.id || !discovery) return false;
+        const channel = contact.channels.email.find(item => item.id === discovery.channelId); if (!channel) return false;
+        if (channel.value === discovery.value && channel.verification === 'fixture_verified' && artifact.intendedRecipient.channelId === channel.id) break;
+        Object.assign(channel, { value: discovery.value, verification: discovery.verification, sourceRef: discovery.sourceRef, observedAt: discovery.observedAt, evidence: discovery.evidence });
+        appendEmailRevision(artifact, { author: 'max', changeType: 'recipient_resolved', content: current.content,
+          intendedRecipient: { contactId: contact.id, channelId: channel.id }, contacts: next.contacts, at: discovery.observedAt });
+        next.workingCells[artifact.workingCellId] = projectWorkingCell(artifact, next.workingCells[artifact.workingCellId]); next.activeWorkingCellId = artifact.workingCellId; break;
+      }
+      case 'approve_email_revision': {
+        const artifact = next.emailArtifacts[command.artifactId], current = currentEmailRevision(artifact);
+        if (command.source !== 'human' || !artifact || !current || command.revisionId !== current.id || command.expectedRevisionNumber !== current.number) return false;
+        const readiness = deriveEmailReadiness(artifact, next.contacts, next.emailApprovals);
+        if (readiness.state !== 'ready_for_approval' || readiness.contact.id !== command.expectedContactId || readiness.channel.id !== command.expectedChannelId) return false;
+        const id = `email-approval:${artifact.id}:${current.number}`; if (next.emailApprovals[id]) return false;
+        next.emailApprovals[id] = { id, tenantId: next.tenantId, artifactId: artifact.id, revisionId: current.id, revisionNumber: current.number,
+          approvedBy: { kind: 'operator', id: 'fixture-operator' }, approvedAt: '2026-12-06T12:20:00Z', recipientSnapshot: { contactId: readiness.contact.id,
+            channelId: readiness.channel.id, address: readiness.channel.value, verification: readiness.channel.verification }, status: 'active' }; break;
       }
       case 'set_working_cell_lifecycle': {
         const cell = next.workingCells[command.cellId]; if (!cell || !['active', 'minimized', 'closed', 'needs_attention'].includes(command.lifecycle)) return false;

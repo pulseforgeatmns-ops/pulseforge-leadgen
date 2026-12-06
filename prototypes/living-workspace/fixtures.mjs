@@ -95,7 +95,7 @@ const detail = {
           { id: 'generic-route', label: 'Generic contact route exists', points: 15, met: true, evidenceIds: ['ng-generic-contact'], explanation: 'A generic route exists, but it does not identify the responsible person.' },
           { id: 'named-owner', label: 'Decision owner identified', points: 35, condition: 'decisionMakerNamed', evidenceIds: [], explanation: 'A named decision owner is required before readiness improves.' },
           { id: 'role-evidence', label: 'Decision role supported by evidence', points: 35, condition: 'decisionMakerEvidenceVerified', evidenceIds: [], explanation: 'The role must pass the objective evidence evaluation.' },
-          { id: 'direct-channel', label: 'Direct contact details confirmed', points: 15, met: false, evidenceIds: [], explanation: 'No direct email or phone is confirmed; this remains missing.' },
+          { id: 'direct-channel', label: 'Direct contact details confirmed', points: 15, condition: 'directChannelVerified', evidenceIds: [], explanation: 'A canonical verified direct channel is required.' },
         ] },
         { id: 'evidenceStrength', label: 'Evidence strength', explanation: 'Coverage, independence and confidence of the fixture evidence.', criteria: [
           { id: 'strong-signals', label: 'Two high-confidence operating signals', points: 40, met: true, evidenceIds: ['ng-expansion', 'ng-hours'], explanation: 'Expansion and hours are separate high-confidence fixture observations.' },
@@ -219,6 +219,16 @@ export const fixtures = Object.fromEntries(['harbor', 'cedar'].map((id, index) =
     milestones: objective.milestones.map(([title, status]) => ({ title, status })), activity: objective.activity.map(([at, actor, text]) => ({ at, actor, text })) }));
   return [id, {
     id, name: index ? 'Cedar Studio' : 'Harbor Works',
+    contactIntelligence: id === 'harbor' ? [{
+      id: 'contact:northgate:mara-venn', tenantId: 'harbor', entityId: 'harbor-acquisition-1', displayName: 'Mara Venn', role: 'Co-owner',
+      relationship: 'Likely marketing decision owner', decisionRelevance: { status: 'supported', confidence: 'medium',
+        evidenceRefs: ['harbor-objective-1-evidence-1', 'harbor-objective-1-evidence-2'] },
+      channels: { email: [{ id: 'contact-channel:northgate:mara-email', value: null, verification: 'missing', sourceRef: null, observedAt: null }], phone: [] },
+    }] : [],
+    entityContacts: id === 'harbor' ? { 'harbor-acquisition-1': ['contact:northgate:mara-venn'] } : {},
+    recipientDiscovery: id === 'harbor' ? { 'contact:northgate:mara-venn': { channelId: 'contact-channel:northgate:mara-email',
+      value: 'mara.venn@northgate-bakery.example', verification: 'fixture_verified', sourceRef: 'northgate-contact-card-fixture', observedAt: '2026-12-06T12:10:00Z',
+      evidence: 'Fictional Northgate contact card lists Mara Venn’s direct fixture address.' } } : {},
     objectives: objectiveRecords,
     records: [...domainRecords, ...objectRecords, ...objectiveRecords],
     overview: {
