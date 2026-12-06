@@ -19,9 +19,11 @@ const { CANONICAL_ENRICHABLE_SCOUT_VERTICALS } = require('../utils/replenishment
 const { isResearchRetainedUnclassifiableVertical } = require('../utils/replenishmentAdmissionAccounting');
 const LONG_HOLD = require('../utils/scoutEnrichmentEligibility').LONG_HOLD_AFTER_ATTEMPT;
 const VERTICALS = CANONICAL_ENRICHABLE_SCOUT_VERTICALS.map(v => v.toLowerCase());
+// Eligibility SQL always binds verticals at $2::text[] (client_id = $1).
 const ELIGIBILITY_SQL = buildEnrichmentEligibilitySql({ alias: 'u.', verticals: '$2::text[]' });
 const TICKET_PLAN = 'scout-query-checkpoint-v1';
 const TICKET_VER = 'scout-candidate-ticket-v1';
+const TICKET_BIND = { tenant: '$3', fingerprint: '$4', plan: '$5', version: '$6' };
 
 function parseArgs(argv) {
   const out = { cycle: null, tenant: '10', limitExamples: 8 };
@@ -364,13 +366,18 @@ async function analyzeAttemptLimits(client, clientId, fingerprint) {
     [clientId, VERTICALS, LONG_HOLD],
   )).rows[0];
 
+  const ticketJoinParams = fingerprint
+    ? [clientId, VERTICALS, String(clientId), fingerprint, TICKET_PLAN, TICKET_VER]
+    : null;
+  const tb = TICKET_BIND;
+
   const deferredOverlap = fingerprint ? (await client.query(
     `SELECT count(*)::int AS n FROM scout_unenriched u
      WHERE u.client_id = $1 AND (${ELIGIBILITY_SQL}) = 'attempt_limit_hold'
        AND EXISTS (
          SELECT 1 FROM scout_candidate_work w
-         WHERE w.tenant_id = $2 AND w.search_fingerprint = $3
-           AND w.plan_version = $4 AND w.ticket_version = $5
+         WHERE w.tenant_id = ${tb.tenant} AND w.search_fingerprint = ${tb.fingerprint}
+           AND w.plan_version = ${tb.plan} AND w.ticket_version = ${tb.version}
            AND w.state IN ('deferred','blocked','pending')
            AND lower(trim(u.domain)) = lower(trim(
              COALESCE(
@@ -380,51 +387,51 @@ async function analyzeAttemptLimits(client, clientId, fingerprint) {
                ''
              )))
        )`,
-    [clientId, String(clientId), fingerprint, TICKET_PLAN, TICKET_VER, VERTICALS],
+    ticketJoinParams,
   )).rows[0].n : null;
 
   const overlap = fingerprint ? (await client.query(
     `SELECT w.reason AS ticket_reason, count(DISTINCT u.id)::int AS n
      FROM scout_unenriched u
-     JOIN scout_candidate_work w ON w.tenant_id = $2 AND w.search_fingerprint = $3
-       AND w.plan_version = $4 AND w.ticket_version = $5
+     JOIN scout_candidate_work w ON w.tenant_id = ${tb.tenant} AND w.search_fingerprint = ${tb.fingerprint}
+       AND w.plan_version = ${tb.plan} AND w.ticket_version = ${tb.version}
      JOIN scout_candidate_memberships m ON m.candidate_key = w.candidate_key
        AND m.tenant_id = w.tenant_id AND m.search_fingerprint = w.search_fingerprint
        AND m.plan_version = w.plan_version AND m.ticket_version = w.ticket_version
      WHERE u.client_id = $1 AND (${ELIGIBILITY_SQL}) = 'attempt_limit_hold'
        AND lower(trim(u.domain)) = lower(trim(COALESCE(m.raw_candidate->>'domain', '')))
      GROUP BY w.reason ORDER BY n DESC LIMIT 20`,
-    [clientId, String(clientId), fingerprint, TICKET_PLAN, TICKET_VER, VERTICALS],
+    ticketJoinParams,
   )).rows : [];
 
   const holdIdentityOverlap = fingerprint ? (await client.query(
     `SELECT count(DISTINCT u.id)::int AS n FROM scout_unenriched u
-     JOIN scout_candidate_work w ON w.tenant_id = $2 AND w.search_fingerprint = $3
-       AND w.plan_version = $4 AND w.ticket_version = $5 AND w.reason = 'identity_incomplete'
+     JOIN scout_candidate_work w ON w.tenant_id = ${tb.tenant} AND w.search_fingerprint = ${tb.fingerprint}
+       AND w.plan_version = ${tb.plan} AND w.ticket_version = ${tb.version} AND w.reason = 'identity_incomplete'
      JOIN scout_candidate_memberships m ON m.candidate_key = w.candidate_key AND m.tenant_id = w.tenant_id
        AND m.search_fingerprint = w.search_fingerprint AND m.plan_version = w.plan_version
        AND m.ticket_version = w.ticket_version
      WHERE u.client_id = $1 AND (${ELIGIBILITY_SQL}) = 'attempt_limit_hold'
        AND lower(trim(u.domain)) = lower(trim(COALESCE(m.raw_candidate->>'domain', '')))`,
-    [clientId, String(clientId), fingerprint, TICKET_PLAN, TICKET_VER, VERTICALS],
+    ticketJoinParams,
   )).rows[0].n : null;
 
   const holdGeoOverlap = fingerprint ? (await client.query(
     `SELECT count(DISTINCT u.id)::int AS n FROM scout_unenriched u
-     JOIN scout_candidate_work w ON w.tenant_id = $2 AND w.search_fingerprint = $3
-       AND w.plan_version = $4 AND w.ticket_version = $5 AND w.reason = 'geography_unresolved'
+     JOIN scout_candidate_work w ON w.tenant_id = ${tb.tenant} AND w.search_fingerprint = ${tb.fingerprint}
+       AND w.plan_version = ${tb.plan} AND w.ticket_version = ${tb.version} AND w.reason = 'geography_unresolved'
      JOIN scout_candidate_memberships m ON m.candidate_key = w.candidate_key AND m.tenant_id = w.tenant_id
        AND m.search_fingerprint = w.search_fingerprint AND m.plan_version = w.plan_version
        AND m.ticket_version = w.ticket_version
      WHERE u.client_id = $1 AND (${ELIGIBILITY_SQL}) = 'attempt_limit_hold'
        AND lower(trim(u.domain)) = lower(trim(COALESCE(m.raw_candidate->>'domain', '')))`,
-    [clientId, String(clientId), fingerprint, TICKET_PLAN, TICKET_VER, VERTICALS],
+    ticketJoinParams,
   )).rows[0].n : null;
 
   const holdAutonomousRoutes = fingerprint ? (await client.query(
     `SELECT count(DISTINCT u.id)::int AS n FROM scout_unenriched u
-     JOIN scout_candidate_work w ON w.tenant_id = $2 AND w.search_fingerprint = $3
-       AND w.plan_version = $4 AND w.ticket_version = $5
+     JOIN scout_candidate_work w ON w.tenant_id = ${tb.tenant} AND w.search_fingerprint = ${tb.fingerprint}
+       AND w.plan_version = ${tb.plan} AND w.ticket_version = ${tb.version}
      JOIN scout_candidate_memberships m ON m.candidate_key = w.candidate_key AND m.tenant_id = w.tenant_id
        AND m.search_fingerprint = w.search_fingerprint AND m.plan_version = w.plan_version
        AND m.ticket_version = w.ticket_version
@@ -433,34 +440,33 @@ async function analyzeAttemptLimits(client, clientId, fingerprint) {
        AND w.reason IN ('business_evidence_dependency','unresolved_business_evidence',
          'evidence_budget_deferred','transient_business_evidence_failure','geography_unresolved')
        AND lower(trim(u.domain)) = lower(trim(COALESCE(m.raw_candidate->>'domain', '')))`,
-    [clientId, String(clientId), fingerprint, TICKET_PLAN, TICKET_VER, VERTICALS],
+    ticketJoinParams,
   )).rows[0].n : null;
 
   const holdShouldBeOperatorReview = fingerprint ? (await client.query(
     `SELECT count(DISTINCT u.id)::int AS n FROM scout_unenriched u
-     JOIN scout_candidate_work w ON w.tenant_id = $2 AND w.search_fingerprint = $3
-       AND w.plan_version = $4 AND w.ticket_version = $5
+     JOIN scout_candidate_work w ON w.tenant_id = ${tb.tenant} AND w.search_fingerprint = ${tb.fingerprint}
+       AND w.plan_version = ${tb.plan} AND w.ticket_version = ${tb.version}
      JOIN scout_candidate_memberships m ON m.candidate_key = w.candidate_key AND m.tenant_id = w.tenant_id
        AND m.search_fingerprint = w.search_fingerprint AND m.plan_version = w.plan_version
        AND m.ticket_version = w.ticket_version
      WHERE u.client_id = $1 AND (${ELIGIBILITY_SQL}) = 'attempt_limit_hold'
        AND w.state IN ('blocked','deferred')
        AND (w.outcome_evidence->>'autonomousExhausted')::boolean IS TRUE
-       AND w.state <> 'operator_review'
        AND lower(trim(u.domain)) = lower(trim(COALESCE(m.raw_candidate->>'domain', '')))`,
-    [clientId, String(clientId), fingerprint, TICKET_PLAN, TICKET_VER, VERTICALS],
+    ticketJoinParams,
   )).rows[0].n : null;
 
   const holdTerminalHandled = fingerprint ? (await client.query(
     `SELECT count(DISTINCT u.id)::int AS n FROM scout_unenriched u
-     JOIN scout_candidate_work w ON w.tenant_id = $2 AND w.search_fingerprint = $3
-       AND w.plan_version = $4 AND w.ticket_version = $5 AND w.state = 'handled'
+     JOIN scout_candidate_work w ON w.tenant_id = ${tb.tenant} AND w.search_fingerprint = ${tb.fingerprint}
+       AND w.plan_version = ${tb.plan} AND w.ticket_version = ${tb.version} AND w.state = 'handled'
      JOIN scout_candidate_memberships m ON m.candidate_key = w.candidate_key AND m.tenant_id = w.tenant_id
        AND m.search_fingerprint = w.search_fingerprint AND m.plan_version = w.plan_version
        AND m.ticket_version = w.ticket_version
      WHERE u.client_id = $1 AND (${ELIGIBILITY_SQL}) = 'attempt_limit_hold'
        AND lower(trim(u.domain)) = lower(trim(COALESCE(m.raw_candidate->>'domain', '')))`,
-    [clientId, String(clientId), fingerprint, TICKET_PLAN, TICKET_VER, VERTICALS],
+    ticketJoinParams,
   )).rows[0].n : null;
 
   return {
@@ -623,13 +629,34 @@ async function analyzeBacklogIdentityGeography(client, tenant, fingerprint, snap
     [tenant, fingerprint, TICKET_PLAN, TICKET_VER],
   )).rows[0].n : null;
 
+  const identityGeoFieldIntersection = fingerprint ? (await client.query(
+    `SELECT count(DISTINCT w.candidate_key)::int AS n
+     FROM scout_candidate_work w
+     JOIN scout_candidate_memberships m USING (tenant_id, search_fingerprint, plan_version, ticket_version, candidate_key)
+     WHERE w.tenant_id = $1 AND w.search_fingerprint = $2 AND w.plan_version = $3 AND w.ticket_version = $4
+       AND COALESCE(m.raw_candidate->>'website', m.raw_candidate->>'url', m.raw_candidate->>'domain', '') = ''
+       AND COALESCE(NULLIF(trim(m.raw_candidate->>'location'), ''),
+         NULLIF(trim(m.raw_candidate->>'address'), ''),
+         NULLIF(trim(m.raw_candidate->>'formattedAddress'), ''), '') = ''`,
+    [tenant, fingerprint, TICKET_PLAN, TICKET_VER],
+  )).rows[0].n : null;
+
+  const identityAndGeographyTicketUnion = fingerprint ? (await client.query(
+    `SELECT count(DISTINCT candidate_key)::int AS n FROM scout_candidate_work
+     WHERE tenant_id = $1 AND search_fingerprint = $2 AND plan_version = $3 AND ticket_version = $4
+       AND reason IN ('identity_incomplete', 'geography_unresolved')`,
+    [tenant, fingerprint, TICKET_PLAN, TICKET_VER],
+  )).rows[0].n : null;
+
   return {
     cycleEndSnapshotByReason: byReason,
     dbIdentityIncomplete: dbCounts.find(r => r.reason === 'identity_incomplete')?.n ?? null,
     dbGeographyUnresolved: dbCounts.find(r => r.reason === 'geography_unresolved')?.n ?? null,
     identityIncompleteMissingWebsiteField: missingWebsite,
     identityOrGeoWithPlacesSource: both,
-    overlapNote: 'identity and geography are non-exclusive dimensions; same key can be geo-deferred on admission replay while ticket reason differs.',
+    membershipMissingWebsiteAndLocation: identityGeoFieldIntersection,
+    distinctKeysWithIdentityOrGeographyTicketReason: identityAndGeographyTicketUnion,
+    overlapNote: 'Ticket reason is one row per candidate_key; intersection counts memberships missing both website and location fields (upstream payload gaps).',
   };
 }
 
