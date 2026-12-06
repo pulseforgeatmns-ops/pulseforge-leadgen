@@ -4,8 +4,28 @@
 const { createHash } = require('node:crypto');
 const VERSION = 'anchor-facility-research-v2';
 const FLAG = 'SCOUT_ANCHOR_FACILITY_RECOVERY_ENABLED';
+const MISSION_SCOPED_FACILITIES_VERTICALS = Object.freeze([
+  'dealership', 'school', 'campus', 'manufacturer', 'warehouse',
+]);
+
 const enabled = (tenantId, researchOnly, env = process.env) =>
   String(tenantId) === '10' && researchOnly === true && env[FLAG] === 'true';
+
+// Same mission signal enrichmentVerticals uses: explicit Anchor facilities ICP,
+// not legacy PM/STR/realtor scopes and not research-only storage semantics.
+function anchorExplicitFacilitiesMission(scope = {}) {
+  const segments = scope.eligibleSubsegments?.length
+    ? scope.eligibleSubsegments
+    : [scope.segment].filter(Boolean);
+  return segments.some(segment => segment === 'managed_facilities'
+    || MISSION_SCOPED_FACILITIES_VERTICALS.includes(segment));
+}
+
+function facilityResearchRecoveryAdmissionActive(tenantId, scope, env = process.env) {
+  return String(tenantId) === '10'
+    && env[FLAG] === 'true'
+    && anchorExplicitFacilitiesMission(scope);
+}
 const text = value => typeof value === 'string' ? value.trim() : '';
 const norm = value => text(value).toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim();
 const unique = values => [...new Set(values.filter(Boolean))];
@@ -210,5 +230,18 @@ function potentialProcurementGroups(candidates) {
   return groups;
 }
 
-module.exports = { VERSION, FLAG, enabled, observedText, recognizeFacility, validateFacilityGeography,
-  assessFacilitySuitability, facilityIdentity, procurementDecision, evaluateFacilityResearch, potentialProcurementGroups };
+module.exports = {
+  VERSION,
+  FLAG,
+  enabled,
+  anchorExplicitFacilitiesMission,
+  facilityResearchRecoveryAdmissionActive,
+  observedText,
+  recognizeFacility,
+  validateFacilityGeography,
+  assessFacilitySuitability,
+  facilityIdentity,
+  procurementDecision,
+  evaluateFacilityResearch,
+  potentialProcurementGroups,
+};

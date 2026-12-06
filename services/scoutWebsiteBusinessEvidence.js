@@ -180,11 +180,19 @@ async function acquireBusinessEvidence(candidate, context, { fetchPage, reportOu
 }
 
 async function acquireAdmissionWebsiteEvidence(candidate, context, options = {}) {
-  if (context.facilityResearchRecovery === true) {
-    return require('./scoutFacilityBuyerEvidenceCompletion')
-      .acquireFacilityResearchAdmissionEvidence(candidate, context, options);
+  const admissionEvidenceRoute = context.facilityResearchRecovery === true ? 'facility_buyer' : 'business';
+  const route = async () => {
+    if (context.facilityResearchRecovery === true) {
+      return require('./scoutFacilityBuyerEvidenceCompletion')
+        .acquireFacilityResearchAdmissionEvidence(candidate, context, options);
+    }
+    return acquireBusinessEvidence(candidate, context, options);
+  };
+  const result = await route();
+  if (options.reportOutcome === true && result && typeof result === 'object') {
+    return { ...result, admissionEvidenceRoute };
   }
-  return acquireBusinessEvidence(candidate, context, options);
+  return result;
 }
 
 module.exports = {

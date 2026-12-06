@@ -158,8 +158,13 @@ function websiteEvidenceDiagnostic(value) {
   for (const key of WEBSITE_EVIDENCE_REASONS) {
     reasons[key] = available ? count(value.reasons?.[key] ?? 0) : null;
   }
+  const route = available && (value.admissionEvidenceRoute === 'facility_buyer' || value.admissionEvidenceRoute === 'business')
+    ? value.admissionEvidenceRoute
+    : null;
   return {
     available,
+    facilityResearchRecovery: available ? value.facilityResearchRecovery === true : null,
+    admissionEvidenceRoute: route,
     ...Object.fromEntries(COUNT_KEYS.map(key => [key, available ? count(value[key]) : null])),
     outcomes: Object.fromEntries(WEBSITE_EVIDENCE_OUTCOMES.map(key => [
       key,

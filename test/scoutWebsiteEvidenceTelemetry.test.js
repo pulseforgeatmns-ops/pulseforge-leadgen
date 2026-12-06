@@ -8,6 +8,16 @@ const {
 } = require('../services/scoutWebsiteEvidenceTelemetry');
 const { admissionReceiptDiagnostic, controlCycleDiagnostic } = require('../services/outboundControlDiagnostics');
 
+test('websiteEvidenceDiagnostic exposes admission route metadata', () => {
+  const telemetry = createWebsiteEvidenceTelemetry();
+  telemetry.facilityResearchRecovery = true;
+  telemetry.admissionEvidenceRoute = 'facility_buyer';
+  const diag = websiteEvidenceDiagnostic(telemetry);
+  assert.equal(diag.facilityResearchRecovery, true);
+  assert.equal(diag.admissionEvidenceRoute, 'facility_buyer');
+  assert.equal(websiteEvidenceDiagnostic(null).facilityResearchRecovery, null);
+});
+
 test('successful pages with zero observations count as noEvidence without classification attempts', () => {
   const telemetry = createWebsiteEvidenceTelemetry();
   recordWebsiteEvidenceInvestigation(telemetry, {
