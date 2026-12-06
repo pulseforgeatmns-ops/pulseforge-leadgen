@@ -4,6 +4,7 @@
  * SPEC-252 / SPEC-253 — Penny paid acquisition platform evidence package.
  * SPEC-255 — First-party paid attribution evidence retrieval.
  * SPEC-256 — Campaign-to-lead economics alignment.
+ * SPEC-PENNY-GADS-005 — First-party revenue attribution + acquisition workspace.
  */
 
 const types = require('./types');
@@ -21,6 +22,8 @@ const revenueAttributionReadModel = require('./revenueAttributionReadModel');
 const visualWorkspaceGate6Contract = require('./visualWorkspaceGate6Contract');
 const visualWorkspaceGate7Contract = require('./visualWorkspaceGate7Contract');
 const performanceFunnel = require('./performanceFunnel');
+const firstPartyAcquisition = require('./firstPartyAcquisitionReadModel');
+const acquisitionWorkspace = require('./acquisitionWorkspace');
 const metaAds = require('./adapters/metaAds');
 const chatgptAds = require('./adapters/chatgptAds');
 const stubPlatform = require('./adapters/stubPlatform');
@@ -56,6 +59,12 @@ module.exports = {
   buildVisualWorkspaceGate6Contract: visualWorkspaceGate6Contract.buildVisualWorkspaceGate6Contract,
   buildVisualWorkspaceGate7Contract: visualWorkspaceGate7Contract.buildVisualWorkspaceGate7Contract,
   buildPerformanceFunnel: performanceFunnel.buildPerformanceFunnel,
+  ATTRIBUTION_SCOPE: firstPartyAcquisition.ATTRIBUTION_SCOPE,
+  MEASURE_SOURCE: firstPartyAcquisition.MEASURE_SOURCE,
+  buildFirstPartyAcquisitionReadModel: firstPartyAcquisition.buildFirstPartyAcquisitionReadModel,
+  loadFirstPartyAcquisitionBundle: firstPartyAcquisition.loadFirstPartyAcquisitionBundle,
+  buildPennyAcquisitionWorkspace: acquisitionWorkspace.buildPennyAcquisitionWorkspace,
+  loadPennyAcquisitionWorkspace: acquisitionWorkspace.loadPennyAcquisitionWorkspace,
   readMetaAdsEvidence: metaAds.readMetaAdsEvidence,
   readChatGptAdsEvidence: chatgptAds.readChatGptAdsEvidence,
   assessChatGptAdsProductionReadiness: chatgptAds.assessChatGptAdsProductionReadiness,
