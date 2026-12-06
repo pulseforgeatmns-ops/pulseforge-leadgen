@@ -596,28 +596,36 @@ async function analyzeCycleCandidates(client, opts) {
   };
 }
 
+const TICKET_SCOPE_WHERE = `w.tenant_id = $1::text AND w.search_fingerprint = $2::text
+  AND w.plan_version = $3::text AND w.ticket_version = $4::text`;
+
+function ticketScopeParams(tenant, fingerprint) {
+  return [String(tenant), String(fingerprint), TICKET_PLAN, TICKET_VER];
+}
+
 async function analyzeBacklogIdentityGeography(client, tenant, fingerprint, snapshot) {
   const byReason = snapshot?.byReason || {};
-  const dbCounts = fingerprint ? (await client.query(
-    `SELECT reason, count(*)::int AS n FROM scout_candidate_work
-     WHERE tenant_id = $1 AND search_fingerprint = $2 AND plan_version = $3 AND ticket_version = $4
-       AND reason IN ('identity_incomplete','geography_unresolved')
-     GROUP BY reason`,
-    [tenant, fingerprint, TICKET_PLAN, TICKET_VER],
+  const scope = fingerprint ? ticketScopeParams(tenant, fingerprint) : null;
+  const dbCounts = scope ? (await client.query(
+    `SELECT reason, count(*)::int AS n FROM scout_candidate_work w
+     WHERE ${TICKET_SCOPE_WHERE}
+       AND w.reason IN ('identity_incomplete','geography_unresolved')
+     GROUP BY w.reason`,
+    scope,
   )).rows : [];
-  const missingWebsite = fingerprint ? (await client.query(
+  const missingWebsite = scope ? (await client.query(
     `SELECT count(DISTINCT w.candidate_key)::int AS n
      FROM scout_candidate_work w
      JOIN scout_candidate_memberships m USING (tenant_id, search_fingerprint, plan_version, ticket_version, candidate_key)
-     WHERE w.tenant_id = $1 AND w.search_fingerprint = $2 AND w.plan_version = $3 AND w.ticket_version = $4
+     WHERE ${TICKET_SCOPE_WHERE}
        AND w.reason = 'identity_incomplete'
        AND COALESCE(m.raw_candidate->>'website', m.raw_candidate->>'url', m.raw_candidate->>'domain', '') = ''`,
-    [tenant, fingerprint, TICKET_PLAN, TICKET_VER],
+    scope,
   )).rows[0].n : null;
 
-  const both = fingerprint ? (await client.query(
+  const both = scope ? (await client.query(
     `SELECT count(DISTINCT w.candidate_key)::int AS n FROM scout_candidate_work w
-     WHERE w.tenant_id = $1 AND w.search_fingerprint = $2 AND w.plan_version = $3 AND w.ticket_version = $4
+     WHERE ${TICKET_SCOPE_WHERE}
        AND w.reason IN ('identity_incomplete','geography_unresolved')
        AND EXISTS (
          SELECT 1 FROM scout_candidate_memberships m
@@ -626,66 +634,83 @@ async function analyzeBacklogIdentityGeography(client, tenant, fingerprint, snap
            AND m.ticket_version = w.ticket_version
            AND COALESCE(m.raw_candidate->>'source', m.raw_candidate->>'discoverySource', '') LIKE '%places%'
        )`,
-    [tenant, fingerprint, TICKET_PLAN, TICKET_VER],
+    scope,
   )).rows[0].n : null;
 
-  const identityGeoFieldIntersection = fingerprint ? (await client.query(
+  const identityGeoFieldIntersection = scope ? (await client.query(
     `SELECT count(DISTINCT w.candidate_key)::int AS n
      FROM scout_candidate_work w
      JOIN scout_candidate_memberships m USING (tenant_id, search_fingerprint, plan_version, ticket_version, candidate_key)
-     WHERE w.tenant_id = $1 AND w.search_fingerprint = $2 AND w.plan_version = $3 AND w.ticket_version = $4
+     WHERE ${TICKET_SCOPE_WHERE}
        AND COALESCE(m.raw_candidate->>'website', m.raw_candidate->>'url', m.raw_candidate->>'domain', '') = ''
        AND COALESCE(NULLIF(trim(m.raw_candidate->>'location'), ''),
          NULLIF(trim(m.raw_candidate->>'address'), ''),
          NULLIF(trim(m.raw_candidate->>'formattedAddress'), ''), '') = ''`,
-    [tenant, fingerprint, TICKET_PLAN, TICKET_VER],
+    scope,
   )).rows[0].n : null;
 
-  const identityAndGeographyTicketUnion = fingerprint ? (await client.query(
-    `SELECT count(DISTINCT candidate_key)::int AS n FROM scout_candidate_work
-     WHERE tenant_id = $1 AND search_fingerprint = $2 AND plan_version = $3 AND ticket_version = $4
-       AND reason IN ('identity_incomplete', 'geography_unresolved')`,
-    [tenant, fingerprint, TICKET_PLAN, TICKET_VER],
+  const identityAndGeographyTicketUnion = scope ? (await client.query(
+    `SELECT count(DISTINCT w.candidate_key)::int AS n FROM scout_candidate_work w
+     WHERE ${TICKET_SCOPE_WHERE}
+       AND w.reason IN ('identity_incomplete', 'geography_unresolved')`,
+    scope,
   )).rows[0].n : null;
+
+  const snapIdentity = byReason.identity_incomplete ?? null;
+  const snapGeo = byReason.geography_unresolved ?? null;
+  const dbIdentity = scope ? (dbCounts.find(r => r.reason === 'identity_incomplete')?.n ?? 0) : null;
+  const dbGeo = scope ? (dbCounts.find(r => r.reason === 'geography_unresolved')?.n ?? 0) : null;
 
   return {
     cycleEndSnapshotByReason: byReason,
-    dbIdentityIncomplete: dbCounts.find(r => r.reason === 'identity_incomplete')?.n ?? null,
-    dbGeographyUnresolved: dbCounts.find(r => r.reason === 'geography_unresolved')?.n ?? null,
+    cycleEndSnapshot: { identity_incomplete: snapIdentity, geography_unresolved: snapGeo },
+    currentDbByReason: { identity_incomplete: dbIdentity, geography_unresolved: dbGeo },
+    dbIdentityIncomplete: dbIdentity,
+    dbGeographyUnresolved: dbGeo,
     identityIncompleteMissingWebsiteField: missingWebsite,
     identityOrGeoWithPlacesSource: both,
     membershipMissingWebsiteAndLocation: identityGeoFieldIntersection,
     distinctKeysWithIdentityOrGeographyTicketReason: identityAndGeographyTicketUnion,
+    receiptVsCurrentDb: scope ? {
+      sameFingerprintScope: true,
+      searchFingerprint: fingerprint,
+      explanation: 'scoutCandidateWork.byReason on the cycle event is a point-in-time ticket-store snapshot at cycle end. currentDb* re-queries scout_candidate_work now for the same tenant/fingerprint/plan/ticket scope. Lower current counts with higher cycle-end snapshot counts mean ticket reasons/states moved after this cycle (e.g. into evidence_budget_deferred / business_evidence_dependency). null db fields without scope mean scoutSearchFingerprint was missing on the cycle payload.',
+      snapshotMinusCurrentIdentity: snapIdentity != null && dbIdentity != null ? snapIdentity - dbIdentity : null,
+      snapshotMinusCurrentGeography: snapGeo != null && dbGeo != null ? snapGeo - dbGeo : null,
+    } : { sameFingerprintScope: false, explanation: 'No scoutSearchFingerprint on cycle event; use cycleEndSnapshot only.' },
     overlapNote: 'Ticket reason is one row per candidate_key; intersection counts memberships missing both website and location fields (upstream payload gaps).',
   };
 }
 
 async function analyzeOperatorReview(client, tenant, fingerprint) {
   if (!fingerprint) return null;
+  const scope = ticketScopeParams(tenant, fingerprint);
   const exhaustedBlocked = (await client.query(
-    `SELECT count(*)::int AS n FROM scout_candidate_work
-     WHERE tenant_id = $1 AND search_fingerprint = $2 AND plan_version = $3 AND ticket_version = $4
-       AND state IN ('blocked','deferred')
-       AND (outcome_evidence->>'autonomousExhausted')::boolean IS TRUE
-       AND reason NOT IN ('operator_review_required')`,
-    [tenant, fingerprint, TICKET_PLAN, TICKET_VER],
+    `SELECT count(*)::int AS n FROM scout_candidate_work w
+     WHERE ${TICKET_SCOPE_WHERE}
+       AND w.state IN ('blocked','deferred')
+       AND (w.outcome_evidence->>'autonomousExhausted')::boolean IS TRUE
+       AND w.reason NOT IN ('operator_review_required')`,
+    scope,
   )).rows[0].n;
   const operatorState = (await client.query(
-    `SELECT count(*)::int AS n FROM scout_candidate_work
-     WHERE tenant_id = $1 AND search_fingerprint = $2 AND plan_version = $3 AND ticket_version = $4
-       AND state = 'operator_review'`,
-    [tenant, fingerprint, TICKET_PLAN, TICKET_VER],
+    `SELECT count(*)::int AS n FROM scout_candidate_work w
+     WHERE ${TICKET_SCOPE_WHERE}
+       AND w.state = 'operator_review'`,
+    scope,
   )).rows[0].n;
   const pendingActions = (await client.query(
     `SELECT count(*)::int AS n FROM agent_actions
-     WHERE client_id = $2 AND action_type = 'scout_acquisition_operator_review' AND status = 'pending'`,
-    [tenant, Number(tenant)],
+     WHERE client_id = $1::integer
+       AND action_type = 'scout_acquisition_operator_review' AND status = 'pending'`,
+    [Number(tenant)],
   )).rows[0].n;
   return {
     operatorReviewTicketState: operatorState,
     pendingOperatorActions: pendingActions,
     autonomousExhaustedStillBlockedOrDeferred: exhaustedBlocked,
     lifecycleViolationCount: exhaustedBlocked,
+    plausibleExhaustedNotOperatorReview: exhaustedBlocked,
   };
 }
 
