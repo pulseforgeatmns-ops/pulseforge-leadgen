@@ -150,6 +150,18 @@
     approvals ? `${number(approvals.pending)} pending` : 'Unavailable',
     null, 'gold', () => document.dispatchEvent(new CustomEvent('pulseforge:content-review'))));
 
+    const deckRole = window.PulseforgeShell?.context?.user?.role;
+    if (['admin', 'manager'].includes(deckRole)) {
+      lines.appendChild(row(
+        'Record outcome',
+        'Report a real-world lifecycle or revenue outcome with preview before anything changes.',
+        'Governed',
+        null,
+        'teal',
+        () => document.dispatchEvent(new CustomEvent('pulseforge:record-outcome')),
+      ));
+    }
+
     renderClarity(brief, lines);
 
     const generated = brief.generatedAt || model.meta?.generatedAt;

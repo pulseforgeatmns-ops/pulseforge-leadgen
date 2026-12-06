@@ -102,6 +102,8 @@ describe('CI plan PR selector (SPEC-CI-LEAN-001)', () => {
       'public/shared/content-review.js', 'public/shared/content-review.css', 'public/shared/shell.js',
       'services/contentReview.js', 'services/livingCommandBrief.js', 'routes/contentReview.js',
       'test/contentReview.test.js', 'test/livingCommandBrief.test.js', 'test/browser/livingCommandUi.test.js',
+      'public/shared/operator-outcome.js', 'public/shared/operator-outcome-intent.js',
+      'test/operatorOutcomeUi.test.js', 'test/browser/operatorOutcomeUi.test.js',
     ]) assert.ok(buildPlan([file]).suites.includes('max'), `${file} must run review browser coverage`);
   });
 
