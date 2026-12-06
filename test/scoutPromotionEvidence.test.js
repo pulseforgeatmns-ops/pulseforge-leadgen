@@ -79,6 +79,7 @@ for (const tenantId of [10, 13, 17]) test(`actual promotion persists classificat
   const promoteBody = source.slice(source.indexOf('async function promoteRecord('), source.indexOf('\nasync function run()'));
   const context = {
     ...require('../utils/anchorResearchProviderPause'),
+    ...localRequire('../utils/scoutContactResolutionIntent'),
     babrunPromotionContactResolution: resolve,
     configuredServiceAreas: () => [],
     promotionServiceAreaMatch: () => null,

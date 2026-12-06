@@ -20,6 +20,11 @@ const {
   matchedMissionCity,
   resolveMissionAllowedCities,
 } = require('../utils/missionGeography');
+const {
+  resolveScoutContactResolutionIntent,
+  enrichmentOptionsFromIntent,
+  contactResolutionTelemetryFromEnriched,
+} = require('../utils/scoutContactResolutionIntent');
 
 function parseArg(name) {
   const prefix = `--${name}=`;
@@ -221,6 +226,11 @@ async function promoteRecordScoped(record, {
   const missionPayload = Number(record.client_id) === 10
     ? await loadAnchorMissionPayload(db, record.client_id)
     : null;
+  const admissionCtx = promotionAdmissionContext(clientConfig, missionPayload);
+  const contactResolutionIntent = resolveScoutContactResolutionIntent({
+    clientId: record.client_id,
+    admissionContext: admissionCtx,
+  });
   if (Number(record.client_id) === 10) {
     const mismatch = queueHygiene.permanentMissionMismatch(record, clientConfig, missionPayload);
     if (mismatch) {
@@ -231,7 +241,7 @@ async function promoteRecordScoped(record, {
   }
   const allowedServiceAreas = configuredServiceAreas(clientConfig);
   const serviceAreaMatch = promotionServiceAreaMatch(record, clientConfig, missionPayload);
-  const missionAuthorizedCities = resolveMissionAllowedCities(promotionAdmissionContext(clientConfig, missionPayload));
+  const missionAuthorizedCities = resolveMissionAllowedCities(admissionCtx);
   const geographyGateActive = missionAuthorizedCities.length > 0 || allowedServiceAreas.length > 0;
   if (geographyGateActive && serviceAreaMatch === null) {
     console.log(`[promoteUnenriched] Out-of-area location rejected: ${record.location || 'no location'}`);
@@ -255,8 +265,19 @@ async function promoteRecordScoped(record, {
     enriched = pendingContact;
   } else {
     console.log(`[promoteUnenriched] Re-enriching ${record.company || domain} (${domain})...`);
-    enriched = await enrich(domain, 'owner', { ownerEvidence: Number(record.client_id) === 13 });
+    enriched = await enrich(
+      domain,
+      contactResolutionIntent.jobTitle,
+      enrichmentOptionsFromIntent(contactResolutionIntent, {
+        ownerEvidence: Number(record.client_id) === 13,
+      }),
+    );
   }
+  const contactResolutionTelemetry = contactResolutionTelemetryFromEnriched(
+    contactResolutionIntent,
+    enriched,
+    null,
+  );
   if (!enriched?.email) {
     await db.query(`
       UPDATE scout_unenriched
@@ -266,7 +287,14 @@ async function promoteRecordScoped(record, {
       WHERE id = $1
     `, [record.id]);
     console.log('[promoteUnenriched] No email found — record updated, not promoted.');
-    return { promoted: false, recovered: false, emailResolved: false, emailVerified: false, reason: 'email_unresolved' };
+    return {
+      promoted: false,
+      recovered: false,
+      emailResolved: false,
+      emailVerified: false,
+      reason: 'email_unresolved',
+      contactResolutionTelemetry,
+    };
   }
 
   const lead = {
@@ -329,6 +357,14 @@ async function promoteRecordScoped(record, {
     };
   }
   const verification = await verify(enriched.email, { ...lead, scoutUnenrichedRecord: workingRecord, clientId: record.client_id });
+  Object.assign(contactResolutionTelemetry, contactResolutionTelemetryFromEnriched(
+    contactResolutionIntent,
+    enriched,
+    verification,
+  ));
+  if (enriched.contactResolutionTelemetry) {
+    enriched.contactResolutionTelemetry.emailVerified = contactResolutionTelemetry.emailVerified;
+  }
   if (verification.verificationBlocked) {
     return {
       promoted: false, recovered: false, emailResolved: true, emailVerified: false,
@@ -493,6 +529,7 @@ async function promoteRecordScoped(record, {
     prospectId: insert.rows[0].id,
     emailResolved: true,
     emailVerified: verification.emailVerified === true,
+    contactResolutionTelemetry,
   };
 }
 

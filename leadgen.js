@@ -740,16 +740,11 @@ async function enrichWithHunter(domain) {
     });
     const emails = res.data?.data?.emails || [];
     if (!emails.length) return null;
-    const tf = (CONFIG.jobTitle || '').toLowerCase();
-    const match = emails.find(e => e.value && e.position?.toLowerCase().includes(tf))
-      || emails.find(e => e.value && e.type === 'personal') || emails.find(e => e.value);
-    if (!match) return null;
-    return {
-      contact: (match.first_name || '') + ' ' + (match.last_name || ''),
-      email: match.value || null,
-      title: match.position || null,
-      sourceUrl: match.sources?.[0]?.uri || null
-    };
+    const { selectHunterDomainSearchMatch } = require('./utils/contactRoleMatching');
+    return selectHunterDomainSearchMatch(emails, {
+      titleIncludes: CONFIG.titleIncludes,
+      jobTitle: CONFIG.jobTitle,
+    });
   } catch (err) {
     rethrowResearchProviderControl(err);
     return null;
@@ -938,6 +933,9 @@ function isProspeoRateLimited(err) {
 // usual small-firm principal titles). Other clients keep the single
 // CONFIG.jobTitle behavior.
 function getProspeoTitleIncludes() {
+  if (Array.isArray(CONFIG.titleIncludes) && CONFIG.titleIncludes.length) {
+    return CONFIG.titleIncludes;
+  }
   if (CONFIG.scoringProfile === 'cleaning_buyer') {
     return ['owner', 'office manager', 'managing partner', 'partner', 'principal', 'founder', 'president'];
   }
@@ -980,7 +978,14 @@ async function callProspeoSearchPerson(domain) {
   const results = res.data?.results || [];
   if (!results.length) return null;
 
-  return normalizeProspeoPersonRow(results[0]);
+  const { selectBestContactForRoleTerms } = require('./utils/contactRoleMatching');
+  const contacts = results.map(row => ({
+    ...normalizeProspeoPersonRow(row),
+    type: null,
+  }));
+  const roleTerms = getProspeoTitleIncludes();
+  const selected = selectBestContactForRoleTerms(contacts, roleTerms);
+  return selected || null;
 }
 
 async function searchProspeoContactsForDomain(domain, {
@@ -3602,30 +3607,69 @@ async function runEnrichmentChain(domain, jobTitle = 'owner', options = {}) {
 
 async function runEnrichmentChainScoped(domain, jobTitle = 'owner', options = {}) {
   const savedTitle = CONFIG.jobTitle;
+  const savedTitleIncludes = CONFIG.titleIncludes;
   CONFIG.jobTitle = jobTitle;
+  CONFIG.titleIncludes = Array.isArray(options.titleIncludes) ? options.titleIncludes : null;
+  const telemetryBase = {
+    contactResolutionIntent: options.contactResolutionIntent || null,
+    requestedRoleTerms: options.requestedRoleTermsId || options.requestedRoleTerms || null,
+  };
+  const attachTelemetry = (enriched, providerSelected) => {
+    if (!enriched) return enriched;
+    return {
+      ...enriched,
+      contactResolutionTelemetry: {
+        ...telemetryBase,
+        providerSelected,
+        observedContactTitle: enriched.title || null,
+        emailResolved: Boolean(enriched.email),
+      },
+    };
+  };
   try {
     let enriched = await enrichWithProspeo(domain);
     if (enriched) {
       enriched.source = ['prospeo'];
-      await recordEmailEnrichmentMethod(domain, 'prospeo', { source: enriched.source, has_email: Boolean(enriched.email) });
+      enriched = attachTelemetry(enriched, 'prospeo');
+      await recordEmailEnrichmentMethod(domain, 'prospeo', {
+        source: enriched.source,
+        has_email: Boolean(enriched.email),
+        ...enriched.contactResolutionTelemetry,
+      });
       return enriched;
     }
     enriched = await enrichWithHunter(domain);
     if (enriched) {
       enriched.source = ['hunter'];
-      await recordEmailEnrichmentMethod(domain, 'hunter', { source: enriched.source, has_email: Boolean(enriched.email) });
+      enriched = attachTelemetry(enriched, 'hunter');
+      await recordEmailEnrichmentMethod(domain, 'hunter', {
+        source: enriched.source,
+        has_email: Boolean(enriched.email),
+        ...enriched.contactResolutionTelemetry,
+      });
       return enriched;
     }
     enriched = await scrapeWebsiteEmail(domain, options);
     if (enriched) {
       enriched.source = ['scraped'];
-      await recordEmailEnrichmentMethod(domain, 'scraped', { source: enriched.source, has_email: Boolean(enriched.email) });
+      enriched = attachTelemetry(enriched, 'scraped');
+      await recordEmailEnrichmentMethod(domain, 'scraped', {
+        source: enriched.source,
+        has_email: Boolean(enriched.email),
+        ...enriched.contactResolutionTelemetry,
+      });
       return enriched;
     }
-    await recordEmailEnrichmentMethod(domain, 'none');
+    await recordEmailEnrichmentMethod(domain, 'none', {
+      ...telemetryBase,
+      providerSelected: 'none',
+      observedContactTitle: null,
+      emailResolved: false,
+    });
     return null;
   } finally {
     CONFIG.jobTitle = savedTitle;
+    CONFIG.titleIncludes = savedTitleIncludes;
   }
 }
 
@@ -3663,6 +3707,8 @@ module.exports = {
     filterScrapedWebsiteEmails,
     resolveScoutPlanVertical,
     resolveScoutContactCandidate,
+    selectHunterDomainSearchMatch: require('./utils/contactRoleMatching').selectHunterDomainSearchMatch,
+    selectBestContactForRoleTerms: require('./utils/contactRoleMatching').selectBestContactForRoleTerms,
   },
 };
 
