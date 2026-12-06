@@ -105,8 +105,10 @@ test('actual promotion opts in only for Babrun, independently of shared Scout CO
   const body = source.slice(source.indexOf('async function promoteRecord('), source.indexOf('\nasync function run()'));
   const queueHygieneForPromotion = createRequire(filename)('../utils/scoutUnenrichedQueueHygiene');
   const missionGeography = createRequire(filename)('../utils/missionGeography');
+  const contactResolution = require('../utils/scoutContactResolutionIntent');
   const context = {
     ...require('../utils/anchorResearchProviderPause'),
+    ...contactResolution,
     module: { exports: {} },
     console: { log() {} },
     require: createRequire(filename),
