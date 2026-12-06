@@ -1,0 +1,29 @@
+.oo-overlay[hidden] { display: none !important; }
+.oo-overlay { position: fixed; inset: 0; z-index: 1460; display: grid; place-items: center; padding: 24px; color: var(--pf-text); font: 14px/1.6 var(--pf-font-body); }
+.oo-overlay .cr-panel { height: min(860px, calc(100dvh - 48px)); }
+.oo-form { display: grid; gap: 16px; max-width: 520px; }
+.oo-form label { display: grid; gap: 6px; font-size: 11px; color: var(--pf-text-dim); }
+.oo-form select,
+.oo-form input[type="date"],
+.oo-form input[type="number"],
+.oo-form textarea { width: 100%; box-sizing: border-box; min-height: 44px; padding: 10px 12px; border-radius: 10px; border: 1px solid var(--pf-border-strong); background: var(--pf-bg); color: var(--pf-text); font: 13px var(--pf-font-body); }
+.oo-form textarea { min-height: 88px; resize: vertical; }
+.oo-money[hidden] { display: none !important; }
+.oo-preview { margin-top: 8px; padding: 18px 20px; border-radius: 14px; border: 1px solid var(--pf-border); background: color-mix(in srgb, var(--pf-bg) 88%, var(--pf-violet-glow)); }
+.oo-preview h4 { margin: 0 0 10px; font: 500 15px var(--pf-font-body); color: var(--pf-gold); }
+.oo-preview dl { margin: 0; display: grid; gap: 10px; }
+.oo-preview dt { font-size: 10px; letter-spacing: 0.08em; text-transform: uppercase; color: var(--pf-text-dim); }
+.oo-preview dd { margin: 0; font-size: 13px; }
+.oo-preview ul { margin: 8px 0 0; padding-left: 18px; }
+.oo-preview li { margin-bottom: 6px; }
+.oo-step-derived { color: var(--pf-text-dim); font-size: 11px; }
+.oo-actions { display: flex; flex-wrap: wrap; gap: 10px; margin-top: 20px; }
+.oo-blocker { color: var(--pf-amber); font-size: 13px; margin: 12px 0 0; }
+.oo-result { padding: 16px 18px; border-radius: 12px; border: 1px solid color-mix(in srgb, var(--pf-gold) 40%, transparent); background: var(--pf-gold-glow); }
+.oo-prospect-meta { font-size: 11px; color: var(--pf-text-dim); margin-top: 4px; }
+.oo-unknown { font-style: italic; color: var(--pf-text-dim); }
+@media (max-width: 760px) {
+  .oo-overlay { padding: 8px; }
+  .oo-overlay .cr-panel { height: calc(100dvh - 16px); }
+  .oo-actions { position: sticky; bottom: 0; padding-top: 12px; background: linear-gradient(180deg, transparent, var(--pf-bg-card) 24%); }
+}
