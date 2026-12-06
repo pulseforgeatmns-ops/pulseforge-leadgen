@@ -212,6 +212,14 @@ V1.1.3 tablet acceptance:
 6. Ask **Put the email beside the research** and confirm both appear side by side in Explore with unchanged content.
 7. Enable Layout Lock. Confirm **Make the email bigger** and presence requests are declined, while **Add a little more detail to the email** still creates a governed artifact revision.
 
+### V1.1.3.1 correction
+
+Explicit artifact transformations now take precedence over generic reveal intent. **Please lengthen the Northgate email draft** resolves to the existing Email artifact, starts from the current operator-edited body, adds the bounded substantive paragraph, preserves recipient and subject, and increments the revision exactly once without changing geometry. **Open the Northgate email** remains a reveal request.
+
+Max now remains open after successful artifact, workspace, arrangement, presence, and navigation commands so the operator can continue a sequence without reopening the drawer. It closes only when the operator uses the existing close control.
+
+Working Cell overflow options use progressive disclosure: the first level shows **Placement**, **Size**, **View presence**, **Follow selection**, and panel-level minimize/close actions. Docking, incremental sizing, and selected-view checkboxes appear only after opening their relevant section. The underlying capabilities and Layout Lock rules are unchanged.
+
 ## V1.1.1 — Direct manipulation and artifact-aware Max
 
 Investigation and Email cells now expose generous, visually quiet resize hit zones on all four edges and four corners. Left/top gestures update the origin as well as size, southeast gestures remain natural, and type-specific minimums prevent unusable geometry. Header dragging remains the movement affordance; inputs, text selection, tabs, buttons, and resize zones do not initiate movement. Layout Lock blocks geometry gestures while leaving artifact editing available.

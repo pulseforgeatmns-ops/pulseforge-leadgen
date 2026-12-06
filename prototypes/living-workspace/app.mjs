@@ -281,37 +281,47 @@ function openPanelMenu(panelId, anchor, focusLast = false) {
   const menu = element('div', '', 'panel-menu'); menu.id = 'panel-menu'; menu.setAttribute('role', 'menu');
   menu.setAttribute('aria-label', `${tools[p.toolId].title} panel options`);
   const items = [];
-  const heading = text => { const h = element('div', text, 'menu-heading'); h.setAttribute('role', 'presentation'); menu.append(h); };
-  const item = (text, action, opts = {}) => {
+  const item = (text, action, opts = {}, parent = menu, track = true) => {
     const b = element('button', text); b.type = 'button'; b.tabIndex = -1; b.dataset.action = opts.id;
     b.setAttribute('role', opts.checked === undefined ? 'menuitem' : opts.checkRole || 'menuitemradio');
     if (opts.checked !== undefined) b.setAttribute('aria-checked', String(opts.checked));
     b.addEventListener('click', () => { closePanelMenu(); action(); (anchor.isConnected ? anchor : panelNodes.get(panelId))?.focus({ preventScroll: true }); });
-    menu.append(b); items.push(b);
+    parent.append(b); if (track) items.push(b); return b;
   };
-  heading('Place');
-  for (const dock of ['left', 'right', 'top', 'bottom']) item(`Dock ${dock}`, () => send('dock_panel', { panelId, dock }), { id: `dock-${dock}`, checked: p.dock === dock });
-  item('Float', () => send('dock_panel', { panelId, dock: 'floating' }), { id: 'dock-floating', checked: p.dock === 'floating' });
-  heading('Size');
-  item(p.maximized ? 'Restore size' : 'Focus (fill workspace)', () => send('maximize_panel', { panelId }), { id: 'maximize' });
-  for (const [label, dw, dh, id] of [['Wider', 40, 0, 'wider'], ['Narrower', -40, 0, 'narrower'], ['Taller', 0, 40, 'taller'], ['Shorter', 0, -40, 'shorter']]) item(`${label} (floats)`, () => resizeBy(panelId, node, dw, dh), { id });
-  heading('Context');
+  const section = (label, id, build) => {
+    const details = element('details', '', 'panel-menu-section'), summary = element('summary', label); summary.tabIndex = -1; summary.dataset.action = id; summary.setAttribute('role', 'menuitem');
+    const body = element('div', '', 'panel-menu-section-body'); details.append(summary, body); menu.append(details); items.push(summary);
+    build((text, action, opts = {}) => item(text, action, opts, body, false));
+  };
+  section(`Placement · ${p.dock === 'floating' ? 'Floating' : p.dock[0].toUpperCase() + p.dock.slice(1)}`, 'placement', add => {
+    for (const dock of ['left', 'right', 'top', 'bottom']) add(`Dock ${dock}`, () => send('dock_panel', { panelId, dock }), { id: `dock-${dock}`, checked: p.dock === dock });
+    add('Float', () => send('dock_panel', { panelId, dock: 'floating' }), { id: 'dock-floating', checked: p.dock === 'floating' });
+  });
+  section(`Size · ${p.maximized ? 'Fills workspace' : 'Custom'}`, 'size', add => {
+    add(p.maximized ? 'Restore size' : 'Focus (fill workspace)', () => send('maximize_panel', { panelId }), { id: 'maximize' });
+    for (const [label, dw, dh, id] of [['Wider', 40, 0, 'wider'], ['Narrower', -40, 0, 'narrower'], ['Taller', 0, 40, 'taller'], ['Shorter', 0, -40, 'shorter']]) add(`${label} (floats)`, () => resizeBy(panelId, node, dw, dh), { id });
+  });
   item(p.follow ? 'Pin to this record' : 'Follow the selection', () => send('pin_panel', { panelId, pinned: !!p.follow }), { id: 'pin' });
   if (['email', 'investigation'].includes(p.toolId)) {
-    heading('View presence');
     const presence = p.presence || { mode: 'follow', views: [] };
-    item('Follow across views', () => send('set_panel_presence', { panelId, mode: 'follow', views: [] }), { id: 'presence-follow', checked: presence.mode === 'follow' });
-    for (const view of ['focus', 'explore', 'spatial']) {
-      const shown = presence.mode === 'follow' || presence.views.includes(view);
-      item(`Show in ${view[0].toUpperCase() + view.slice(1)}`, () => {
-        const current = workspace.getState().panels.find(panel => panel.id === panelId)?.presence || { mode: 'follow', views: [] };
-        const views = current.mode === 'follow' ? ['focus', 'explore', 'spatial'].filter(item => item !== view)
-          : shown ? current.views.filter(item => item !== view) : [...current.views, view];
-        if (views.length) send('set_panel_presence', { panelId, mode: 'views', views });
-      }, { id: `presence-${view}`, checked: shown, checkRole: 'menuitemcheckbox' });
-    }
+    const presenceLabel = presence.mode === 'follow' ? 'Follows views' : presence.views.length === 1 ? `${presence.views[0][0].toUpperCase() + presence.views[0].slice(1)} only` : `${presence.views.length} views`;
+    section(`View presence · ${presenceLabel}`, 'presence', add => {
+      const currentView = ['focus', 'explore', 'spatial'].includes(workspace.getState().workspaceView) ? workspace.getState().workspaceView : 'explore';
+      add('Current view only', () => send('set_panel_presence', { panelId, mode: 'views', views: [currentView] }), { id: 'presence-current', checked: presence.mode === 'views' && presence.views.length === 1 && presence.views[0] === currentView });
+      add('Follow across views', () => send('set_panel_presence', { panelId, mode: 'follow', views: [] }), { id: 'presence-follow', checked: presence.mode === 'follow' });
+      const selected = element('div', 'Selected views', 'menu-heading'); selected.setAttribute('role', 'presentation');
+      const body = menu.querySelector('[data-action="presence"]')?.nextElementSibling; body?.append(selected);
+      for (const view of ['focus', 'explore', 'spatial']) {
+        const shown = presence.mode === 'follow' || presence.views.includes(view);
+        add(`Show in ${view[0].toUpperCase() + view.slice(1)}`, () => {
+          const current = workspace.getState().panels.find(panel => panel.id === panelId)?.presence || { mode: 'follow', views: [] };
+          const views = current.mode === 'follow' ? ['focus', 'explore', 'spatial'].filter(item => item !== view)
+            : shown ? current.views.filter(item => item !== view) : [...current.views, view];
+          if (views.length) send('set_panel_presence', { panelId, mode: 'views', views });
+        }, { id: `presence-${view}`, checked: shown, checkRole: 'menuitemcheckbox' });
+      }
+    });
   }
-  heading('Panel');
   item('Minimize', () => send('minimize_panel', { panelId }), { id: 'minimize' });
   item('Close', () => closePanel(panelId), { id: 'close' });
   menu.addEventListener('keydown', e => {
@@ -697,7 +707,6 @@ function askMax(text) {
   const { text: reply, receipt } = plan.report(after, ok);
   if (!send('message', { text: reply, receipt }, 'max', scope)) return; // tenant changed underneath: discard
   if (ok) markMaxChanges(before, after);
-  if (ok && plan.kind.startsWith('email-') && workspace.getState().maxOpen) send('toggle_max', {}, 'max', scope);
 }
 // Briefly outline panels Max moved or retargeted so the operator sees what changed.
 function markMaxChanges(before, after) {

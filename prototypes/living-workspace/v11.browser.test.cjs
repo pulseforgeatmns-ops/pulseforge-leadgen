@@ -27,7 +27,7 @@ for (const viewport of [{ width: 1180, height: 820 }, { width: 1024, height: 768
   assert.equal(await page.$eval('.panel[data-tool-id="investigation"] [data-cell-pane="evidence"]', node => node.hidden), false);
   assert.equal(await page.$$('.panel[data-tool-id="investigation"] .scorecard').then(nodes => nodes.length), 0);
   await ask(page, 'Write an email to Northgate Bakery'); await page.waitForSelector('.panel[data-tool-id="email"]:not([hidden])');
-  assert.equal(await page.$eval('#field', node => node.hidden), true); assert.equal(await page.$eval('#conversation', node => node.hidden), true);
+  assert.equal(await page.$eval('#field', node => node.hidden), true); assert.equal(await page.$eval('#conversation', node => node.hidden), false);
   assert.match(await page.$eval('.panel[data-tool-id="email"]', node => node.textContent), /No verified direct email.*Draft only · not sent/is);
   const beforeResize = await page.$eval('.panel[data-tool-id="email"]', node => { const r=node.getBoundingClientRect(); return {x:r.x,width:r.width}; });
   const edge = await page.$eval('.panel[data-tool-id="email"] [data-resize-direction="w"]', node => { const r=node.getBoundingClientRect(); return {x:r.x+r.width/2,y:r.y+r.height/2}; });
@@ -36,7 +36,7 @@ for (const viewport of [{ width: 1180, height: 820 }, { width: 1024, height: 768
   await page.focus('.panel[data-tool-id="email"] textarea'); await page.keyboard.down('Control'); await page.keyboard.press('A'); await page.keyboard.up('Control'); await page.type('.panel[data-tool-id="email"] textarea', 'Operator opening.\n\nKeep this important sentence.'); await page.$eval('.panel[data-tool-id="email"] textarea', node => node.blur());
   await page.waitForFunction(() => livingWorkspace.getState().workingCells['email:harbor-acquisition-1'].body.startsWith('Operator opening'));
   await ask(page, 'Make the email longer please');
-  assert.match(await page.$eval('.panel[data-tool-id="email"] textarea', node => node.value), /Operator opening[\s\S]*ordering experience/is); assert.equal(await page.$eval('#conversation', node => node.hidden), true);
+  assert.match(await page.$eval('.panel[data-tool-id="email"] textarea', node => node.value), /Operator opening[\s\S]*ordering experience/is); assert.equal(await page.$eval('#conversation', node => node.hidden), false);
   await ask(page, 'Undo that change');
   assert.equal(await page.$eval('.panel[data-tool-id="email"] textarea', node => node.value), 'Operator opening.\n\nKeep this important sentence.');
   const before = await page.evaluate(() => livingWorkspace.getState().workingCells['email:harbor-acquisition-1']);

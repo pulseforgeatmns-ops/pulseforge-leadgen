@@ -40,27 +40,35 @@ for (const viewport of [{ width: 1180, height: 820 }, { width: 1024, height: 768
   test(`V1.1.3 Max agency and view presence · ${viewport.width}×${viewport.height}`, async t => {
     const { page, errors } = await setup(t, viewport); await northgate(page);
     await ask(page, 'Write an email to Northgate Bakery', 'fictional email draft');
+    assert.equal(await page.$eval('#conversation', node => node.hidden), false);
+    await page.click('#close-max');
     await page.waitForSelector('.panel[data-tool-id="email"]:not([hidden])');
     assert.deepEqual(await page.evaluate(() => livingWorkspace.getState().panels.find(p => p.toolId === 'email').presence), { mode: 'views', views: ['explore'] });
     await dragResize(page, 75, 30); const exploreGeometry = await geometry(page);
     await page.click('[data-workspace-view="focus"]'); assert.equal(await page.$eval('.panel[data-tool-id="email"]', node => node.hidden), true);
     await page.click('[data-workspace-view="explore"]'); assert.deepEqual(await geometry(page), exploreGeometry);
 
-    await page.click('.panel[data-tool-id="email"] .panel-menu-button'); await page.click('#panel-menu [data-action="presence-focus"]');
+    await page.click('.panel[data-tool-id="email"] .panel-menu-button');
+    assert.deepEqual(await page.$$eval('#panel-menu > details > summary', nodes => nodes.map(node => node.textContent.split('·')[0].trim())), ['Placement', 'Size', 'View presence']);
+    assert.equal(await page.$eval('#panel-menu [data-action="dock-left"]', node => node.closest('details').open), false);
+    await page.click('#panel-menu [data-action="presence"]'); await page.click('#panel-menu [data-action="presence-focus"]');
     await page.click('[data-workspace-view="focus"]'); assert.equal(await page.$eval('.panel[data-tool-id="email"]', node => node.hidden), false);
     await dragResize(page, -55, -25); const focusGeometry = await geometry(page);
     await page.click('[data-workspace-view="explore"]'); assert.deepEqual(await geometry(page), exploreGeometry);
     await page.click('[data-workspace-view="focus"]'); assert.deepEqual(await geometry(page), focusGeometry);
 
     const beforeEdit = await page.evaluate(() => ({ cell: structuredClone(livingWorkspace.getState().workingCells['email:harbor-acquisition-1']), panel: structuredClone(livingWorkspace.getState().panels.find(p => p.toolId === 'email')) }));
-    await ask(page, 'please lengthen the email', 'updated the current operator-edited draft');
+    await ask(page, 'please lengthen the northgate email draft', 'updated the current operator-edited draft');
+    assert.equal(await page.$eval('#conversation', node => node.hidden), false);
     const afterEdit = await page.evaluate(() => ({ cell: livingWorkspace.getState().workingCells['email:harbor-acquisition-1'], panel: livingWorkspace.getState().panels.find(p => p.toolId === 'email') }));
     assert.equal(afterEdit.cell.revision, beforeEdit.cell.revision + 1); assert.deepEqual(afterEdit.panel, beforeEdit.panel);
     const content = afterEdit.cell.body, revision = afterEdit.cell.revision, width = afterEdit.panel.width;
     await ask(page, 'make the email bigger', 'resized the email draft working cell');
+    assert.equal(await page.$eval('#conversation', node => node.hidden), false);
     assert.ok(await page.evaluate(value => livingWorkspace.getState().panels.find(p => p.toolId === 'email').width > value, width));
     assert.deepEqual(await page.evaluate(() => { const cell = livingWorkspace.getState().workingCells['email:harbor-acquisition-1']; return [cell.body, cell.revision]; }), [content, revision]);
 
+    await page.click('#close-max');
     await page.click('#layout-lock'); const locked = await page.evaluate(() => structuredClone(livingWorkspace.getState().panels.find(p => p.toolId === 'email')));
     await ask(page, 'make the email bigger', 'layout is locked'); assert.deepEqual(await page.evaluate(() => livingWorkspace.getState().panels.find(p => p.toolId === 'email')), locked);
     await ask(page, 'add a little more detail to the email', 'updated the current operator-edited draft');

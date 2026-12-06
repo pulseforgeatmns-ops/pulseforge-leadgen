@@ -76,7 +76,6 @@ export function resolveMaxIntent(utterance, state, fixture) {
   if (toolId && /\bfloat|free ?form\b/.test(text)) return base('workspace_manipulation', 'float');
   const dock = toolId && text.match(/\b(?:dock|move|put)\b.*\b(left|right|top|bottom)\b/)?.[1];
   if (dock) return base('workspace_manipulation', 'dock', { dock });
-  if (toolId && (toolId === 'email' || /\bworking cell\b/.test(text)) && /\b(open|reveal|restore|show)\b/.test(text)) return base('navigation', 'reveal');
   if (toolId === 'email') {
     const operation = /\b(lengthen|make .*longer|add (a little )?(more )?detail|expand (this|it|the email))\b/.test(text) ? 'increase_length'
       : /\b(shorten|make .*shorter|cut .*down)\b/.test(text) ? 'decrease_length' : /\bwarmer\b/.test(text) ? 'make_warmer'
@@ -87,6 +86,7 @@ export function resolveMaxIntent(utterance, state, fixture) {
     if (operation) return base('artifact_edit', operation);
     if (/\bemail|draft|subject\b/.test(text) && !/\b(write|draft|compose|open|show|reveal)\b/.test(text)) return base('unsupported', 'unknown');
   }
+  if (toolId && (toolId === 'email' || /\bworking cell\b/.test(text)) && /\b(open|reveal|restore|show)\b/.test(text)) return base('navigation', 'reveal');
   return null;
 }
 
