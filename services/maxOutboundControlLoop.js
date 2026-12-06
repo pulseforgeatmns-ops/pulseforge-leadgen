@@ -1028,7 +1028,7 @@ async function persistDiscoveredCompanies(pool, store, {
       if (known) { await resolveKnownIdentity(known); continue; }
       websiteInvestigations += 1;
       investigatedThisCandidate = true;
-      const response = await require('./scoutWebsiteBusinessEvidence').acquireBusinessEvidence(company, admissionContext,
+      const response = await require('./scoutWebsiteBusinessEvidence').acquireAdmissionWebsiteEvidence(company, admissionContext,
         ticketPass ? { reportOutcome: true } : undefined);
       evidenceOutcome = ticketPass ? response : null;
       const observed = ticketPass ? response?.result : response;

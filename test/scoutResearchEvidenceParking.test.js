@@ -36,8 +36,9 @@ test('the parked reason is a valid blocked ticket outcome', () => {
 test('research-only pass parks a business that needs website evidence, with evidence of why', async t => {
   const website = require.resolve('../services/scoutWebsiteBusinessEvidence');
   const original = require.cache[website];
+  const denyWebsite = async () => assert.fail('no website request without authority');
   require.cache[website] = { id: website, filename: website, loaded: true,
-    exports: { acquireBusinessEvidence: async () => assert.fail('no website request without authority') } };
+    exports: { acquireBusinessEvidence: denyWebsite, acquireAdmissionWebsiteEvidence: denyWebsite } };
   t.after(() => { if (original) require.cache[website] = original; else delete require.cache[website]; });
   const { finished, receipt } = await outcomes({ investigateBusinessEvidence: false, businessEvidenceNotAuthorized: true }, [unclassifiable]);
   assert.deepEqual(finished, [{ state: 'blocked', reason: 'business_evidence_not_authorized',

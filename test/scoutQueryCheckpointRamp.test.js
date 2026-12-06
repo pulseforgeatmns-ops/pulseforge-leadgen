@@ -50,8 +50,12 @@ test('unresolved website evidence and the investigation cap retain staged candid
   const websitePath = require.resolve('../services/scoutWebsiteBusinessEvidence');
   const originalWebsite = require.cache[websitePath];
   let siteCalls = 0;
+  const stubWebsiteAdmission = async () => { siteCalls++; return null; };
   require.cache[websitePath] = { id: websitePath, filename: websitePath, loaded: true,
-    exports: { acquireBusinessEvidence: async () => { siteCalls++; return null; } } };
+    exports: {
+      acquireBusinessEvidence: stubWebsiteAdmission,
+      acquireAdmissionWebsiteEvidence: stubWebsiteAdmission,
+    } };
   t.after(() => {
     if (originalWebsite) require.cache[websitePath] = originalWebsite;
     else delete require.cache[websitePath];

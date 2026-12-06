@@ -12,16 +12,21 @@ require.cache[dbPath] = { id: dbPath, filename: dbPath, loaded: true,
 const websitePath = require.resolve('../services/scoutWebsiteBusinessEvidence');
 const website = require(websitePath);
 const calls = { website: [], page: 0, discovery: 0, recovery: 0 };
-require.cache[websitePath].exports = { ...website, acquireBusinessEvidence: async (candidate, context, options) => {
+const websiteAdmissionStub = async (candidate, context, options) => {
   calls.website.push(candidate.name);
-    return website.acquireBusinessEvidence(candidate, context, { ...options, fetchPage: async url => {
+  return website.acquireBusinessEvidence(candidate, context, { ...options, fetchPage: async url => {
     calls.page++;
     if (candidate.name.startsWith('Transient')) return {ok:false,status:503,url,text:''};
     return { ok: true, url, text: candidate.name.startsWith('Fresh')
       ? '<html><h1>Local operator</h1><p>We provide residential cleaning services in Manchester.</p></html>'
       : '<html><h1>Local business</h1><p>Contact us to learn more about services.</p></html>' };
   } });
-} };
+};
+require.cache[websitePath].exports = {
+  ...website,
+  acquireBusinessEvidence: websiteAdmissionStub,
+  acquireAdmissionWebsiteEvidence: websiteAdmissionStub,
+};
 const recoveryPath = require.resolve('../services/sameCompanyContactRecovery');
 const recovery = require(recoveryPath);
 require.cache[recoveryPath].exports = { ...recovery, attemptSameCompanyAlternateRecovery: async () => {

@@ -10,22 +10,24 @@ const { startDisposablePostgres } = require('./helpers/disposablePostgres');
 const websitePath = require.resolve('../services/scoutWebsiteBusinessEvidence');
 const website = require(websitePath);
 const fetchLog = [];
+const websiteAdmissionStub = async (candidate, context, options) => {
+  fetchLog.push(candidate.name);
+  if (options?.reportOutcome && fetchLog.length > 1) {
+    assert.fail('HTTP crawl should be reused without a second provider call on reconsider');
+  }
+  return website.acquireBusinessEvidence(candidate, context, {
+    ...options,
+    fetchPage: async url => ({
+      ok: true,
+      url,
+      text: '<html><h1>Local business</h1><p>Contact us to learn more about services.</p></html>',
+    }),
+  });
+};
 require.cache[websitePath].exports = {
   ...website,
-  acquireBusinessEvidence: async (candidate, context, options) => {
-    fetchLog.push(candidate.name);
-    if (options?.reportOutcome && fetchLog.length > 1) {
-      assert.fail('HTTP crawl should be reused without a second provider call on reconsider');
-    }
-    return website.acquireBusinessEvidence(candidate, context, {
-      ...options,
-      fetchPage: async url => ({
-        ok: true,
-        url,
-        text: '<html><h1>Local business</h1><p>Contact us to learn more about services.</p></html>',
-      }),
-    });
-  },
+  acquireBusinessEvidence: websiteAdmissionStub,
+  acquireAdmissionWebsiteEvidence: websiteAdmissionStub,
 };
 const { _test: { persistDiscoveredCompanies } } = require('../services/maxOutboundControlLoop');
 const { createCandidateTicketStore } = require('../services/scoutCandidateTickets');

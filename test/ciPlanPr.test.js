@@ -505,10 +505,13 @@ it('Scout evidence lifecycle edits select anchor-outbound with lifecycle regress
   for (const file of [
     'services/scoutCandidateEvidenceLifecycle.js',
     'services/scoutFacilityBuyerEvidenceCompletion.js',
+    'services/scoutWebsiteBusinessEvidence.js',
+    'test/scoutFacilityResearchAdmissionRouting.test.js',
     'test/scoutCandidateEvidenceLifecycle.test.js',
     'utils/replenishmentAdmissionAccounting.js',
     'test/scoutResearchInProgressAdmissionAccounting.test.js',
     'test/scoutFacilityBuyerEvidenceCompletion.test.js',
+    'test/scoutFacilityResearchAdmissionRouting.test.js',
   ]) {
     assert.ok(buildPlan([file]).suites.includes('anchor-outbound'), file);
   }
