@@ -23,6 +23,8 @@ const { buildOperatorBrief } = require('../services/commandDeckOperatorBrief');
 const { buildLivingCommandBrief, resolveLivingGoogleAds } = require('../services/livingCommandBrief');
 // Authenticated, tenant-scoped review-only routes; no new server entrypoint.
 router.use(require('./clarity'));
+// SPEC-PENNY-GADS-005 — Penny acquisition Living Workspace (read-only).
+router.use(require('./pennyAcquisitionWorkspace'));
 const {
   listMissions,
   toCommandDeckCard,

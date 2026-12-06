@@ -1,0 +1,48 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <meta name="referrer" content="same-origin">
+  <title>Penny · Acquisition workspace · Pulseforge</title>
+  <link rel="stylesheet" href="/shared/tokens.css">
+  <link rel="stylesheet" href="/penny/acquisition/assets/workspace.css">
+</head>
+<body>
+  <div class="pa-root" id="paRoot">
+    <header class="pa-top">
+      <a href="/command-deck" class="pa-back">← Command Deck</a>
+      <div class="pa-presence" aria-label="Penny">
+        <span class="pa-presence-mark" aria-hidden="true">P</span>
+        <span><strong>Penny</strong> · paid acquisition · read-only</span>
+      </div>
+      <button type="button" class="pa-theme" id="paTheme" aria-pressed="false">Dark</button>
+    </header>
+
+    <section class="pa-filters" aria-label="Date range">
+      <div class="pa-presets" role="group" aria-label="Preset range">
+        <button type="button" data-days="7">7d</button>
+        <button type="button" data-days="30" aria-pressed="true">30d</button>
+        <button type="button" data-days="90">90d</button>
+      </div>
+      <label>From <input type="date" id="paStart"></label>
+      <label>To <input type="date" id="paEnd"></label>
+      <button type="button" id="paApply">Apply</button>
+      <span class="pa-window" id="paWindow" aria-live="polite"></span>
+      <button type="button" id="paReset" class="pa-quiet">Reset layout</button>
+    </section>
+
+    <section class="pa-penny" id="paObservations" aria-label="Penny observations" aria-live="polite"></section>
+
+    <p class="pa-status" id="paStatus" role="status"></p>
+    <main class="pa-field" id="paField" aria-label="Acquisition workspace objects"></main>
+
+    <aside class="pa-drill" id="paDrill" hidden aria-label="Evidence detail">
+      <header><h2 id="paDrillTitle">Evidence</h2><button type="button" id="paDrillClose" aria-label="Close evidence">×</button></header>
+      <div id="paDrillBody"></div>
+    </aside>
+    <div class="pa-tooltip" id="paTooltip" role="tooltip" hidden></div>
+  </div>
+  <script src="/penny/acquisition/assets/workspace.js" defer></script>
+</body>
+</html>
