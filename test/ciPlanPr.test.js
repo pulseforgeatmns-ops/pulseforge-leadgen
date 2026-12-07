@@ -501,6 +501,18 @@ it('full platform regression is off the pull_request critical path', () => {
   assert.match(triggerBlock[0], /^\s*schedule:/m);
 });
 
+it('ANCHOR-ACQ-TARGET-002 paths select anchor-outbound in PR CI', () => {
+  for (const file of [
+    'services/anchorTriggerEventProductionPreflight.js',
+    'services/anchorTriggerEventActivationIdempotency.js',
+    'scripts/anchorTriggerEventProductionPreflight.cjs',
+    'test/anchorAcqTarget002ActivationIdempotencyPostgres.test.js',
+    'migrations/2026-12-07-anchor-trigger-event-allocation.sql',
+  ]) {
+    assert.ok(buildPlan([file]).suites.includes('anchor-outbound'), file);
+  }
+});
+
 it('Scout evidence lifecycle edits select anchor-outbound with lifecycle regressions in PR CI', () => {
   for (const file of [
     'services/scoutCandidateEvidenceLifecycle.js',

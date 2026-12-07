@@ -302,7 +302,17 @@
       "packages/acquisition-mission/tests/spec215PreparedOutreachRevision.test.js",
       "emmettAgent.js",
       "routes/emmettOutbound.js",
-      "routes/tenantOutreach.js"
+      "routes/tenantOutreach.js",
+      "services/anchorTriggerEvent",
+      "services/anchorGovernmentProcurement",
+      "config/anchorTriggerEventTargeting.js",
+      "packages/acquisition-mission/AnchorTriggerEventTargeting.js",
+      "scripts/activateAnchorTriggerEventTargetingMission.js",
+      "scripts/anchorTriggerEvent",
+      "migrations/2026-12-07-anchor-trigger-event-allocation.sql",
+      "test/anchorAcqTarget002",
+      "test/anchorTriggerEventProductionPreflight.test.js",
+      "test/anchorGovernmentProcurement"
     ],
     "decision-shadow": [
       "services/decision",
