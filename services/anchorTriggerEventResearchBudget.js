@@ -114,8 +114,29 @@ async function hasPriorTriggerEventCycle(pool, tenantId, missionId, targetingHas
   return rows.length > 0;
 }
 
+function isContactEnrichmentFullyBlocked(authorization) {
+  if (!authorization?.ok) return false;
+  const caps = authorization.limits.contactEnrichment;
+  return caps.hunter <= 0 && caps.prospeo <= 0 && caps.bouncer <= 0;
+}
+
+function isContactEnrichmentProviderBlocked(authorization, provider) {
+  if (!authorization?.ok || !ENRICHMENT_PROVIDERS.has(provider)) return false;
+  const cap = authorization.limits.contactEnrichment[provider];
+  return cap != null && cap <= 0;
+}
+
+function assertContactEnrichmentProviderAllowed(provider) {
+  const scope = getResearchBudgetScope();
+  if (!scope?.authorization) return;
+  if (isContactEnrichmentProviderBlocked(scope.authorization, provider)) {
+    throw budgetError('anchor_trigger_research_enrichment_not_authorized');
+  }
+}
+
 async function shouldDeferContactEnrichment(pool, authorization) {
   if (!authorization?.ok || !authorization.deferContactEnrichment) return false;
+  if (isContactEnrichmentFullyBlocked(authorization)) return true;
   const prior = await hasPriorTriggerEventCycle(
     pool,
     authorization.tenantId,
@@ -204,6 +225,8 @@ function createResearchBudgetAdmission({ pool, authorization, cycleId }) {
         if (cap <= 0 || used + 1 > cap) {
           throw budgetError('anchor_trigger_research_enrichment_not_authorized');
         }
+      } else {
+        throw budgetError('anchor_trigger_research_operation_not_authorized');
       }
 
       const id = await reserveApiCall({
@@ -231,9 +254,8 @@ function createResearchBudgetAdmission({ pool, authorization, cycleId }) {
       return admitAndReserve(metadata, options);
     },
     settleApiCall,
-    isContactEnrichmentBlocked() {
-      return authorization.deferContactEnrichment
-        && authorization.limits.contactEnrichment.hunter === 0;
+    isContactEnrichmentBlocked(provider = 'hunter') {
+      return isContactEnrichmentProviderBlocked(authorization, provider);
     },
   };
 }
@@ -277,6 +299,9 @@ module.exports = {
   DEFAULT_SERP_PER_QUERY_USD,
   resolveTriggerEventResearchBudgetAuthorization,
   shouldDeferContactEnrichment,
+  isContactEnrichmentFullyBlocked,
+  isContactEnrichmentProviderBlocked,
+  assertContactEnrichmentProviderAllowed,
   createResearchBudgetAdmission,
   getResearchBudgetScope,
   withResearchBudgetScope,

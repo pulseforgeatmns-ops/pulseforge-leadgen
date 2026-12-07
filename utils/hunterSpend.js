@@ -7,7 +7,7 @@ const HUNTER_URL = 'https://api.hunter.io/v2/domain-search';
 async function meteredHunterDomainSearch({ params, timeout, tenantId = null, agentName = 'hunter', axiosImpl, spend } = {}) {
   const budgetMod = require('../services/anchorTriggerEventResearchBudget');
   const scope = budgetMod.getResearchBudgetScope();
-  if (scope?.isContactEnrichmentBlocked?.()) {
+  if (scope?.isContactEnrichmentBlocked?.('hunter')) {
     throw Object.assign(new Error('anchor_trigger_research_enrichment_not_authorized'), {
       code: 'anchor_trigger_research_enrichment_not_authorized',
     });

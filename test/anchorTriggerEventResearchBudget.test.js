@@ -94,3 +94,11 @@ test('authorized mission carries configurable per-cycle limits', () => {
   assert.equal(auth.limits.cycleUsd, 0.5);
   assert.equal(auth.deferContactEnrichment, true);
 });
+
+test('zero enrichment caps stay enforced regardless of defer flag', () => {
+  const { isContactEnrichmentFullyBlocked } = require('../services/anchorTriggerEventResearchBudget');
+  const auth = resolveTriggerEventResearchBudgetAuthorization(sourceWithBudget({
+    budget: { deferContactEnrichment: false },
+  }), { tenantId: '10' });
+  assert.equal(isContactEnrichmentFullyBlocked(auth), true);
+});

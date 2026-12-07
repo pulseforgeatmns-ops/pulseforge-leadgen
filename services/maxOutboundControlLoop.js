@@ -1563,10 +1563,13 @@ async function defaultScoutRampResearchScoped({
   }
   const scoutAcquisitionTarget = resolveScoutAcquisitionTarget(plan);
   const budgetMod = require('./anchorTriggerEventResearchBudget');
+  const budgetAuthorization = researchBudgetAdmission?.authorization || null;
+  const contactEnrichmentFullyBlocked = budgetMod.isContactEnrichmentFullyBlocked(budgetAuthorization);
   const deferContactEnrichment = researchBudgetAdmission
-    ? await budgetMod.shouldDeferContactEnrichment(pool, researchBudgetAdmission.authorization)
+    ? await budgetMod.shouldDeferContactEnrichment(pool, budgetAuthorization)
     : false;
-  const first = (researchOnly || deferContactEnrichment)
+  const skipContactEnrichmentPath = researchOnly || contactEnrichmentFullyBlocked || deferContactEnrichment;
+  const first = skipContactEnrichmentPath
     ? { promoted: 0, recovered: 0, emailResolved: 0, emailVerified: 0, considered: 0, summaries: [] }
     : await runEnrichmentBatches(enricher, pool, plan.scoutWorkBudget ?? plan.deficit, tenantBinding);
   let promoted = first.promoted + first.recovered;
@@ -1849,7 +1852,7 @@ async function defaultScoutRampResearchScoped({
     plan, replenishmentDecision, preCycleCleanInventory,
   }));
   const recoveredExisting = first.recovered + Number(persisted.admission?.recovered || 0) + recoveredExistingCount;
-  const verificationRetry = skipVerificationRetry || researchOnly
+  const verificationRetry = skipVerificationRetry || researchOnly || contactEnrichmentFullyBlocked
     ? emptyVerificationRetryTelemetry()
     : await retryUnverifiedEmails(pool, { clientId: tenant.clientId });
   if (persisted.admission) mergeVerificationRetryTelemetry(persisted.admission, verificationRetry);
