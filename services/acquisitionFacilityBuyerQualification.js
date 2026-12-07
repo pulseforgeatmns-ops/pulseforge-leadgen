@@ -202,6 +202,39 @@ async function requalifyHistoricalCandidate(pool, {
   return latestDecision(pool, { tenantId: String(tenantId), candidateId });
 }
 
+async function canonicalQualificationForCandidate(pool, {
+  tenantId, candidateId, crm, missionId = null, programId = null,
+} = {}) {
+  if (!pool || !candidateId || !crm) return { ok: false, code: 'qualification_identity_missing' };
+  let decision = await latestDecision(pool, { tenantId, candidateId });
+  // A recorded hold is final for this read. Missing decisions enter the
+  // existing CRM-backed qualification evaluator; they are never presumed good.
+  if (!decision) decision = await requalifyHistoricalCandidate(pool, { tenantId, candidateId, crm, missionId, programId });
+  if (!decision) return { ok: false, code: 'qualification_record_missing' };
+  const prospectId = String(crm.prospect_id || crm.id || '');
+  const companyId = String(crm.company_id || '');
+  if ((decision.prospect_id && String(decision.prospect_id) !== prospectId)
+    || (decision.company_id && String(decision.company_id) !== companyId)) {
+    return { ok: false, code: 'qualification_identity_mismatch', decision };
+  }
+  if (decision.disposition !== 'pursue') {
+    return { ok: false, code: `disposition_${decision.disposition}`, decision };
+  }
+  const evidence = decision.record?.evidence || [];
+  if (!hasSubstantiveBuyerEvidence(evidence)) {
+    return { ok: false, code: 'insufficient_qualification_evidence', decision };
+  }
+  const { evaluateTargetingRationale } = require('../utils/targetingRationaleGate');
+  const targeting = evaluateTargetingRationale({
+    disposition: decision.disposition, record: decision.record,
+    facilityType: decision.record?.facilityContext?.vertical,
+    tenantId: String(tenantId), missionKind: 'facility_buyer',
+  });
+  return targeting.allowed
+    ? { ok: true, decision }
+    : { ok: false, code: targeting.code, decision };
+}
+
 module.exports = {
   evaluateFacilityBuyerCandidate,
   applyFacilityBuyerQualification,
@@ -210,4 +243,5 @@ module.exports = {
   rationaleSupported,
   isSourcedBuyerEvidence,
   normalizedEvidenceRows,
+  canonicalQualificationForCandidate,
 };

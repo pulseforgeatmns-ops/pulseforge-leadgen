@@ -282,13 +282,11 @@ function service({
     const emails = new Set(); const companies = new Set();
     const excluded = [];
     const { resolveOutboundSenderForProspect, isAuthorizedOutboundSenderResolution } = require('../utils/aoCommunicationIdentity');
-    const { latestDecision, buildRecord } = require('./acquisitionCandidateDecision');
-    const { evaluateTargetingRationale } = require('../utils/targetingRationaleGate');
+    const { canonicalQualificationForCandidate } = require('./acquisitionFacilityBuyerQualification');
     const { evaluateEmailVerificationFreshness } = require('../utils/emailVerificationFreshness');
     const { refreshEmailVerificationIfStale } = require('./emailVerificationRefresh');
     const { evaluateOutreachMessage } = require('./outreachMessageEvaluation');
     const { getTenantBusinessKnowledge } = require('./tenantBusinessKnowledge');
-    const { requalifyHistoricalCandidate } = require('./acquisitionFacilityBuyerQualification');
     const { anchorAcquisitionGatesActive } = require('../utils/anchorAcquisitionGates');
     const anchorGates = anchorAcquisitionGatesActive(resolvedTenantId, snapshot.mission, program);
     for (const row of prepared.candidates) {
@@ -316,6 +314,21 @@ function service({
       }
       let qualificationBinding = null;
       if (!gateReason && anchorGates) {
+        const qualification = await canonicalQualificationForCandidate(pool, {
+          tenantId: resolvedTenantId,
+          candidateId: entry.candidateId,
+          crm,
+          missionId: snapshot.mission.id,
+          programId: program.id,
+        });
+        if (!qualification.ok) gateReason = qualification.code;
+        else qualificationBinding = {
+          disposition: qualification.decision.disposition,
+          recordHash: qualification.decision.record_hash,
+          targetingRationale: qualification.decision.record.targetingRationale,
+        };
+      }
+      if (!gateReason && anchorGates) {
         let verification = evaluateEmailVerificationFreshness(crm, { now: +now() });
         if (!verification.eligible && ['verification_stale', 'verification_timestamp_missing', 'bouncer_provenance_missing'].includes(verification.code)) {
           const refresh = await refreshEmailVerificationIfStale(pool, crm, { tenantId: resolvedTenantId, now: +now() });
@@ -336,47 +349,7 @@ function service({
         if (!gateReason && !verification.eligible) gateReason = verification.code;
       }
       if (!gateReason && anchorGates) {
-        let prior = await latestDecision(pool, {
-          tenantId: resolvedTenantId,
-          candidateId: entry.candidateId,
-        });
-        if (!prior && requalifyHistoricalCandidate) {
-          prior = await requalifyHistoricalCandidate(pool, {
-            tenantId: resolvedTenantId,
-            candidateId: entry.candidateId,
-            crm,
-            missionId: snapshot.mission.id,
-            programId: program.id,
-          });
-        }
-        if (!prior) {
-          gateReason = 'qualification_record_missing';
-        } else {
-          const record = prior.record || buildRecord({
-            tenantId: resolvedTenantId,
-            candidateId: entry.candidateId,
-            disposition: prior.disposition || 'defer',
-            ...prior,
-          });
-          const targeting = evaluateTargetingRationale({
-            disposition: prior.disposition,
-            record,
-            facilityType: record.facilityContext?.vertical,
-            tenantId: resolvedTenantId,
-            missionKind: program.policy?.missionKind || 'facility_buyer',
-          });
-          if (!targeting.allowed) gateReason = targeting.code;
-          else if (prior.disposition !== 'pursue') gateReason = `disposition_${prior.disposition}`;
-          else {
-            qualificationBinding = {
-              disposition: prior.disposition,
-              recordHash: prior.record_hash,
-              targetingRationale: record.targetingRationale,
-            };
-          }
-        }
-      }
-      if (!gateReason && anchorGates) {
+        const { latestDecision } = require('./acquisitionCandidateDecision');
         const prior = await latestDecision(pool, { tenantId: resolvedTenantId, candidateId: entry.candidateId });
         const record = prior?.record || {};
         const facilityContext = record.facilityContext || crm?.acquisition_metadata?.facilityContext || {};
@@ -612,6 +585,16 @@ function service({
       const message = selected?.message || item.snapshot.message;
       const crm = await adapters.contact(item.candidate_id);
       if (String(crm?.prospect_id || crm?.id) !== item.prospect_id || String(crm?.company_id) !== item.company_id) fail('crm_binding_changed');
+      if (resolvedTenantId === '10') {
+        const qualification = await require('./acquisitionFacilityBuyerQualification').canonicalQualificationForCandidate(pool, {
+          tenantId: resolvedTenantId, candidateId: item.candidate_id, crm,
+          missionId: envelope.mission_id, programId: program.id,
+        });
+        if (!qualification.ok) fail(qualification.code);
+        if (item.snapshot?.message?.qualificationRecordHash !== qualification.decision.record_hash) {
+          fail('qualification_artifact_changed');
+        }
+      }
       const reason = candidateReason(queueItem, crm, message, current.policy)
         || await store.suppression(item.snapshot, envelope.mission_id);
       if (reason) { await store.finish(item, 'suppressed', reason); fail(reason); }
@@ -806,6 +789,7 @@ function service({
         existingItems: [...items, ...selected],
         limit: plan.prepareRequested - selected.length,
         decisions: preparationDecisions,
+        pool,
       });
       selected = selected.concat(inventoryEntries);
     }
