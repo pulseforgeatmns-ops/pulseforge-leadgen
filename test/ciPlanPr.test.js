@@ -501,15 +501,24 @@ it('full platform regression is off the pull_request critical path', () => {
   assert.match(triggerBlock[0], /^\s*schedule:/m);
 });
 
-it('ANCHOR-ACQ-TARGET-002 paths select anchor-outbound in PR CI', () => {
-  for (const file of [
+it('ANCHOR-ACQ-TARGET-002 paths select anchor-outbound and max orchestration in PR CI', () => {
+  const anchorPaths = [
     'services/anchorTriggerEventProductionPreflight.js',
     'services/anchorTriggerEventActivationIdempotency.js',
     'scripts/anchorTriggerEventProductionPreflight.cjs',
+    'scripts/anchorTriggerEventBoundedDispatch.cjs',
     'test/anchorAcqTarget002ActivationIdempotencyPostgres.test.js',
     'migrations/2026-12-07-anchor-trigger-event-allocation.sql',
-  ]) {
+  ];
+  const maxPaths = [
+    'packages/acquisition-mission/AnchorTriggerEventTargeting.js',
+    'services/anchorTriggerEventCycle.js',
+  ];
+  for (const file of anchorPaths) {
     assert.ok(buildPlan([file]).suites.includes('anchor-outbound'), file);
+  }
+  for (const file of maxPaths) {
+    assert.ok(buildPlan([file]).suites.includes('max'), file);
   }
 });
 

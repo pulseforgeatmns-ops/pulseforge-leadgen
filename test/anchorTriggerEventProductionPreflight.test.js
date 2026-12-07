@@ -123,6 +123,32 @@ test('preflight blocks mission id and targeting hash mismatch', async (t) => {
   assert.ok(report.blockers.includes('trigger_event_mission_id_mismatch'));
 });
 
+test('preflight blocks when anchor program is not shadow mode', async (t) => {
+  const pool = mockPool({
+    query: async (sql, params) => {
+      if (/acquisition_outbound_programs/.test(sql)) {
+        return { rows: [{ id: 'prog', mode: 'active', source_mission_id: MISSION_ID }] };
+      }
+      if (/acquisition_missions/.test(sql) && params?.[1] === MISSION_ID) {
+        return { rows: [missionRow()] };
+      }
+      if (/to_regclass/.test(sql)) return { rows: [{ rel: 'anchor_trigger_event_records' }] };
+      if (/scout_research_only_grants/.test(sql)) return { rows: [] };
+      if (/anchor_trigger_event_records/.test(sql)) return { rows: [] };
+      throw new Error(sql);
+    },
+  });
+  const prev = { ...process.env };
+  t.after(() => { process.env = prev; });
+  process.env.ANCHOR_GOVERNED_OUTBOUND_ENABLED = 'false';
+  process.env.ANCHOR_GOVERNED_PREPARATION_ENABLED = 'true';
+  process.env.GOVERNED_OUTBOUND_DURABLE_SCHEDULING_ENABLED = 'false';
+  process.env.SCOUT_ANCHOR_DISCOVERY_MEMORY_ENABLED = 'true';
+  delete process.env.ANCHOR_EMAIL_RECOVERY_MANIFEST_ID;
+  const report = await inspectAnchorTriggerEventPreflight(pool, { env: process.env });
+  assert.ok(report.blockers.includes('anchor_program_not_shadow_active'));
+});
+
 test('preflight blocks missing allocation schema', async (t) => {
   const pool = mockPool({
     query: async (sql, params) => {

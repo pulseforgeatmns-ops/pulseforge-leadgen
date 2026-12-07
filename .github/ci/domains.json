@@ -466,7 +466,11 @@
       "packages/acquisition-mission/",
       "packages/max/workspace/OutboundExecutionAdapter.js",
       "migrations/2026-11-25-max-p0-003-reliability-core.sql",
-      "migrations/2026-11-25-max-p0-004-durable-execution-ownership.sql"
+      "migrations/2026-11-25-max-p0-004-durable-execution-ownership.sql",
+      "services/anchorTriggerEvent",
+      "config/anchorTriggerEventTargeting.js",
+      "packages/acquisition-mission/AnchorTriggerEventTargeting.js",
+      "scripts/anchorTriggerEvent"
     ]
   },
   "escalationRules": [

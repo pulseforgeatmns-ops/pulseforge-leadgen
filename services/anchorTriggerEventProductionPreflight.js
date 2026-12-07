@@ -33,6 +33,12 @@ async function inspectAnchorTriggerEventPreflight(pool, options = {}) {
     [TENANT_ID],
   )).rows[0];
   if (!program) report.blockers.push('anchor_program_not_found');
+  if (program) {
+    report.programMode = { mode: program.mode, shadowRequired: true };
+    if (program.mode !== 'shadow') {
+      report.blockers.push(`anchor_program_not_shadow_${program.mode}`);
+    }
+  }
   const mission = program
     ? (await pool.query('SELECT * FROM acquisition_missions WHERE tenant_id=$1 AND id=$2', [TENANT_ID, program.source_mission_id])).rows[0]
     : null;
@@ -55,6 +61,9 @@ async function inspectAnchorTriggerEventPreflight(pool, options = {}) {
     }
     if (revision.activeTargetingHash && revision.activeTargetingHash !== TARGETING_HASH) {
       report.blockers.push('trigger_event_targeting_hash_mismatch');
+    }
+    if (!revision.satisfied) {
+      report.blockers.push(`trigger_event_revision_unsatisfied_${revision.reason || 'unknown'}`);
     }
   }
 
@@ -154,4 +163,19 @@ async function inspectAnchorTriggerEventPreflight(pool, options = {}) {
   return report;
 }
 
-module.exports = { inspectAnchorTriggerEventPreflight };
+async function assertAnchorTriggerEventPreflightReady(pool, options = {}) {
+  const report = await inspectAnchorTriggerEventPreflight(pool, options);
+  if (!report.ready) {
+    throw Object.assign(new Error('anchor_trigger_event_preflight_blocked'), {
+      code: 'anchor_trigger_event_preflight_blocked',
+      blockers: report.blockers,
+      report,
+    });
+  }
+  return report;
+}
+
+module.exports = {
+  inspectAnchorTriggerEventPreflight,
+  assertAnchorTriggerEventPreflightReady,
+};
