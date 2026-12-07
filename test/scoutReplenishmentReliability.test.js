@@ -98,6 +98,16 @@ test('Max enrichment batches survive a failed row instead of aborting the replen
   assert.equal(result.promoted, 1);
 });
 
+test('Max enrichment batches preserve the seven-day retry window for unresolved records', async () => {
+  const { _test } = require('../services/maxOutboundControlLoop');
+  let input = null;
+  await _test.runEnrichmentBatches({ run: async params => {
+    input = params;
+    return { considered: 0, promoted: 0, recovered: 0, emailResolved: 0, emailVerified: 0 };
+  } }, {}, 1, { tenantId: '10', program: { tenant_id: '10' } });
+  assert.equal(input.retryHours, 7 * 24);
+});
+
 test('paused research is recorded as a governed block, distinct from an empty run', async t => {
   withEnv(t, { ANCHOR_RESEARCH_PROVIDERS_PAUSED: 'true' });
   let promotions = 0;
