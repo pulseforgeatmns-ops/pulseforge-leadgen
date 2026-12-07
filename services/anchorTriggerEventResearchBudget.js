@@ -254,7 +254,18 @@ function createResearchBudgetAdmission({ pool, authorization, cycleId }) {
     async reserveApiCall(metadata, options) {
       return admitAndReserve(metadata, options);
     },
-    settleApiCall,
+    // Settle on the pool the reservation was taken on (not the shared default)
+    // and keep the cycle-scope keys: settleApiCall replaces `usage`, and a row
+    // without budgetScope/cycleId/targetingHash would drop out of
+    // cycleUsageTotals, letting later calls in the cycle exceed its caps.
+    settleApiCall(id, outcome = {}, options = {}) {
+      return settleApiCall(id, { ...outcome, usage: { ...(outcome.usage || {}), ...usageBase } },
+        { db: pool, ...options });
+    },
+    // Read-only: provider calls this cycle has reserved under this budget scope.
+    async cycleUsage() {
+      return cycleUsageTotals(pool, authorization, cycleId);
+    },
     isContactEnrichmentBlocked(provider = 'hunter') {
       return isContactEnrichmentProviderBlocked(authorization, provider);
     },
@@ -279,7 +290,11 @@ function wrapSpendControl(spend = {}) {
       if (scope) return scope.admitAndReserve(metadata, options);
       return baseReserve(metadata, options);
     },
-    settleApiCall: baseSettle,
+    settleApiCall: async (id, outcome, options) => {
+      const scope = getResearchBudgetScope();
+      if (scope && !spend.settleApiCall) return scope.settleApiCall(id, outcome, options);
+      return baseSettle(id, outcome, options);
+    },
   };
 }
 

@@ -169,3 +169,37 @@ test('allocation continuity: same targeting hash shares cap semantics across cyc
     assert.equal(rows[1].n, 1);
   });
 });
+test('settled Serp reservations keep their cycle scope so the per-cycle cap still holds', { timeout: 120_000 }, async (t) => {
+  await withPg(t, 'anchor-te-budget-settle-', async (pool) => {
+    const budget = require('../services/anchorTriggerEventResearchBudget');
+    const source = missionRow('mission_budget_settle', { serpQueries: 2, cycleUsd: 2 });
+    const auth = resolveTriggerEventResearchBudgetAuthorization(source, { tenantId: '10' });
+    const cycleId = 'moc_10_budget_settle';
+    const admission = createResearchBudgetAdmission({ pool, authorization: auth, cycleId });
+    // Production path (lib/serpapi): reserve through the scope, then settle through
+    // wrapSpendControl, which must settle on the scope's pool and keep its keys.
+    const spend = budget.wrapSpendControl();
+    const serpCall = () => budget.withResearchBudgetScope(admission, async () => {
+      const id = await budget.getResearchBudgetScope().admitAndReserve({
+        provider: 'serpapi', agentName: 'trigger_event_research', tenantId: '10',
+        operation: 'trigger_event_serp_query', estimatedUsd: 0.05, pricingBasis: 'test',
+      }, { existingSchemaOnly: false });
+      await spend.settleApiCall(id, { status: 'ok', estimatedUsd: 0.05, httpStatus: 200 });
+      return id;
+    });
+    await serpCall();
+    await serpCall();
+    await assert.rejects(serpCall(), (err) => err.code === 'anchor_trigger_research_budget_exhausted');
+    const { rows } = await pool.query(
+      `SELECT status, usage->>'cycleId' AS cycle, usage->>'budgetScope' AS scope, usage->>'targetingHash' AS th
+         FROM api_usage_events WHERE mission_id = $1`, [auth.missionId]);
+    assert.equal(rows.length, 2);
+    for (const row of rows) {
+      assert.equal(row.status, 'ok');
+      assert.equal(row.cycle, cycleId);
+      assert.ok(row.scope && row.th);
+    }
+    const usage = await admission.cycleUsage();
+    assert.equal(usage.serpQueries, 2);
+  });
+});
