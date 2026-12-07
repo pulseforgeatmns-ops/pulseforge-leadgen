@@ -16,28 +16,10 @@ const CYCLES = [
   { active_purchasing_or_renewal: 2, opening_or_expansion: 2, regulatory_or_compliance: 1, construction_turnover_or_occupancy: 1, hiring_shortage: 2 },
 ];
 
+const { buildQualifiedTriggerCandidate } = require('./helpers/triggerEventQualifiedCandidate');
+
 function mk(id, category, city = 'Manchester') {
-  const base = {
-    name: `Org ${id}`,
-    organizationKey: `org-${id}`,
-    location: `${city}, NH`,
-    vertical: category === 'hiring_shortage' ? 'school' : 'manufacturer',
-    primaryTriggerCategory: category,
-    evidenceUrl: `https://example.test/${id}`,
-  };
-  let evidenceSummary = `Verified ${category} facility signal for org ${id}`;
-  if (category === 'active_purchasing_or_renewal') {
-    evidenceSummary = 'Janitorial RFP solicitation open for vendor proposals';
-  } else if (category === 'hiring_shortage') {
-    evidenceSummary = 'Custodial staffing vacancy with unfilled janitorial roles';
-  }
-  const triggerEvidence = {
-    evidenceUrl: base.evidenceUrl,
-    evidenceSummary,
-    ...(category === 'active_purchasing_or_renewal' ? { opportunityStatus: 'open' } : {}),
-    ...(category === 'hiring_shortage' ? { observedFacts: ['staffing gap', 'vacancy'] } : {}),
-  };
-  return { ...base, evidenceSummary, triggerEvidence, observedFacts: triggerEvidence.observedFacts };
+  return buildQualifiedTriggerCandidate(id, category, city);
 }
 
 function cycleCandidates(plan, startId) {

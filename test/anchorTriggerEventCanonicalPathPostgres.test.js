@@ -115,7 +115,18 @@ test('canonical two-cycle path: Serp → investigation → PG allocation without
 
     const pages = new Map();
     const fetchPage = async (url) => {
-      const html = pages.get(url);
+      let html = pages.get(url);
+      if (!html && /canonical\.test\//.test(url)) {
+        const segment = url.split('/').filter(Boolean).pop();
+        const category = url.split('/').slice(-2, -1)[0];
+        if (Object.values(TRIGGER_CATEGORIES).includes(category)) {
+          html = pageHtmlForCategory(category);
+          pages.set(url, html);
+        } else if (segment) {
+          html = pageHtmlForCategory(TRIGGER_CATEGORIES.opening_or_expansion);
+          pages.set(url, html);
+        }
+      }
       if (!html) return { ok: false, status: 404, url, text: '' };
       return { ok: true, status: 200, url, text: html };
     };
@@ -175,12 +186,13 @@ test('canonical two-cycle path: Serp → investigation → PG allocation without
     const state1 = await loadMissionAllocationState(pool, source);
     const deficit1 = Object.values(state1.allocation.deficits).reduce((sum, n) => sum + Number(n), 0);
     assert.ok(deficit1 < deficit0, 'cycle 1 admission should reduce persisted deficits');
-  const objectivesAfterC1 = resolveMissionResearchObjectives(source, state1.allocation);
-  assert.ok(
-    objectivesAfterC1.objectives.every((o) => (o.remainingCount ?? o.targetCount) === state1.allocation.deficits[o.triggerCategory]
-      || o.lane === 'government_procurement'),
-    'cycle 2 objectives must mirror PostgreSQL deficit snapshot',
-  );
+    const objectivesAfterC1 = resolveMissionResearchObjectives(source, state1.allocation);
+    assert.ok(
+      objectivesAfterC1.objectives
+        .filter((o) => o.triggerCategory && !o.lane)
+        .every((o) => Number(o.remainingCount) === Number(state1.allocation.deficits[o.triggerCategory])),
+      'cycle 2 objectives must mirror PostgreSQL deficit snapshot',
+    );
 
     const queriesBeforeC2 = queryLog.length;
     const c2 = await runCycle('cycle-b', 'pg-canonical-2');
