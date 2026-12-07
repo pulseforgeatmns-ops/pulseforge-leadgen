@@ -92,7 +92,15 @@ function fixtureDiscover(searchDefinition = {}, opts = {}) {
 }
 
 function createGovernmentProcurementAdapter(opts = {}) {
-  const discoverFn = opts.discover || ((def) => fixtureDiscover(def, opts));
+  const useLive = opts.mode === 'live'
+    || (opts.live !== false && process.env.ANCHOR_PROCUREMENT_LIVE_SEARCH === 'true');
+  const discoverFn = opts.discover
+    || (useLive
+      ? async (def) => {
+        const live = await require('./anchorGovernmentProcurementLiveSearch').discoverLiveProcurement(def, opts);
+        return live.candidates;
+      }
+      : (def) => fixtureDiscover(def, opts));
   return {
     id: SOURCE_ID,
     sourceType: SOURCE_ID,

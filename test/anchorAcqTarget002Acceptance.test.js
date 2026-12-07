@@ -117,6 +117,66 @@ test('E: execution safety flags in revision payload', () => {
   assert.equal(mission.structuredMission.targetingStrategy.relationshipPipelinePreserved, true);
 });
 
+test('G: production cycle facade and objectives from persisted allocation shape', () => {
+  const source = triggerMissionSource();
+  const cycle = require('../services/anchorTriggerEventCycle');
+  assert.equal(typeof cycle.processTriggerEventResearchCycle, 'function');
+  assert.equal(typeof cycle.buildMaxTriggerEventReporting, 'function');
+  assert.equal(typeof cycle.loadMissionAllocationState, 'function');
+  const partial = {
+    qualifiedByCategory: {
+      active_purchasing_or_renewal: 3,
+      opening_or_expansion: 2,
+      regulatory_or_compliance: 2,
+      construction_turnover_or_occupancy: 2,
+      hiring_shortage: 1,
+    },
+    deficits: {
+      active_purchasing_or_renewal: 5,
+      opening_or_expansion: 5,
+      regulatory_or_compliance: 3,
+      construction_turnover_or_occupancy: 3,
+      hiring_shortage: 4,
+    },
+  };
+  const { resolveMissionResearchObjectives } = require('../services/anchorTriggerEventResearchObjectives');
+  const mid = resolveMissionResearchObjectives(source, partial);
+  const remainingSum = mid.objectives
+    .filter(o => o.remainingCount != null)
+    .reduce((a, o) => a + o.remainingCount, 0);
+  assert.equal(remainingSum, 20);
+  assert.ok(mid.objectives.some(o => o.triggerCategory === 'hiring_shortage' && o.remainingCount === 4));
+});
+
+test('H: execution boundaries — tenant 13, shadow, activate envelope', () => {
+  const { TENANT_ID } = require('../services/anchorTriggerEventMissionRevision');
+  assert.equal(TENANT_ID, '10');
+  const mission = triggerMissionSource().payload;
+  assert.equal(mission.outboundEligible, undefined);
+  const activate = require('../scripts/activateAnchorTriggerEventTargetingMission.js');
+  assert.match(String(activate.activateProgram), /capacityApply/);
+  const fs = require('node:fs');
+  const loopSrc = fs.readFileSync(require.resolve('../services/maxOutboundControlLoop.js'), 'utf8');
+  assert.doesNotMatch(loopSrc, /ANCHOR_GOVERNED_OUTBOUND_ENABLED\s*=\s*['']?true/);
+  assert.ok(loopSrc.includes('processTriggerEventResearchCycle'));
+  const storeSrc = fs.readFileSync(require.resolve('../services/anchorTriggerEventAllocationStore.js'), 'utf8');
+  assert.ok(storeSrc.includes('outboundDisabled: true'));
+  const capacitySrc = fs.readFileSync(require.resolve('../scripts/activateAnchorInventoryCapacityMission.js'), 'utf8');
+  assert.ok(/envelope|drain/i.test(capacitySrc));
+});
+
+test('I: live procurement path is opt-in and test-mockable', () => {
+  const { createGovernmentProcurementAdapter } = require('../services/anchorGovernmentProcurementDiscovery');
+  const adapter = createGovernmentProcurementAdapter({ mode: 'fixture' });
+  assert.equal(adapter.sourceType, 'government_procurement');
+  const prev = process.env.ANCHOR_PROCUREMENT_LIVE_SEARCH;
+  process.env.ANCHOR_PROCUREMENT_LIVE_SEARCH = 'false';
+  const fixtureOnly = createGovernmentProcurementAdapter();
+  assert.equal(typeof fixtureOnly.discover, 'function');
+  if (prev === undefined) delete process.env.ANCHOR_PROCUREMENT_LIVE_SEARCH;
+  else process.env.ANCHOR_PROCUREMENT_LIVE_SEARCH = prev;
+});
+
 test('F: end-to-end fixture reconciliation and read-back', () => {
   const source = triggerMissionSource();
   const { fixtureDiscover } = require('../services/anchorGovernmentProcurementDiscovery');

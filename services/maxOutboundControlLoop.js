@@ -398,6 +398,8 @@ function sourceScope(source) {
   const geography = structured.geography || {};
   const offer = structured.offer || {};
   const segment = normalizeVertical(market.segment || payload.targetSegment || source?.target_segment || '');
+  const triggerEventTargeting = require('../packages/acquisition-mission/AnchorTriggerEventTargeting')
+    .resolveTriggerEventTargeting(payload) || null;
   return {
     segment,
     industry: normalizeVertical(market.industry || ''),
@@ -416,6 +418,7 @@ function sourceScope(source) {
     ),
     businessType: firstPresent(market.businessType, payload.businessType),
     offerId: firstPresent(offer.id, offer.offerId, payload.offerId),
+    triggerEventTargeting,
   };
 }
 
@@ -813,6 +816,7 @@ async function persistDiscoveredCompanies(pool, store, {
   mergeAlternateTelemetry(counters, emptyAlternateContactTelemetry());
 
   const scope = scoutContext.scope || {};
+  if (!scoutContext.triggerEventBuffer) scoutContext.triggerEventBuffer = [];
   const admissionContext = {
     tenantId: tenant.tenantId,
     missionSegment: scope.segment || (searchDefinition?.segments || [])[0] || null,
@@ -1070,6 +1074,10 @@ async function persistDiscoveredCompanies(pool, store, {
         require('./scoutWebsiteEvidenceTelemetry').recordWebsiteEvidenceInvestigation(
           websiteEvidenceTelemetry, evidenceOutcome);
       }
+    }
+    if (admissionContext.triggerEventTargeting
+      && (company.primaryTriggerCategory || company.triggerEvidence)) {
+      scoutContext.triggerEventBuffer.push(company);
     }
     const admission = evaluateReplenishmentAdmission(company, admissionContext);
     if (!admission.admitted) {
@@ -1550,6 +1558,17 @@ async function defaultScoutRampResearchScoped({
   let candidateWork = null;
   let facilityResearchCoverage = null;
   let discoveryPathEntered = false;
+  const triggerEventBuffer = [];
+  const targeting = require('../packages/acquisition-mission/AnchorTriggerEventTargeting').resolveTriggerEventTargeting(source);
+  let triggerPlan = plan;
+  if (targeting) {
+    try {
+      const triggerState = await require('./anchorTriggerEventAllocationStore').loadMissionAllocationState(pool, source);
+      triggerPlan = { ...plan, triggerEventAllocation: triggerState.allocation };
+    } catch (error) {
+      if (error.code !== 'anchor_trigger_allocation_schema_missing') throw error;
+    }
+  }
 
   const recoveredExistingCount = Number(existingRecovery?.payload?.qualifiedCount || 0);
   // Acquisition/research continuation uses scoutAcquisitionTarget, not outbound-only deficit.
@@ -1564,7 +1583,8 @@ async function defaultScoutRampResearchScoped({
         scoutContext: { scope, source, allowedCities, serviceAreas: allowedCities,
           clientId: tenant.clientId, authorizedTenantId: tenant.tenantId, governedContext: governed,
           program, investigateBusinessEvidence: !researchOnly, businessEvidenceNotAuthorized: Boolean(researchOnly),
-          evidenceCursor, ticketPass, researchCandidateSink, searchFingerprint: fingerprint },
+          evidenceCursor, ticketPass, researchCandidateSink, searchFingerprint: fingerprint,
+          triggerEventBuffer, triggerEventTargeting: scope.triggerEventTargeting || targeting },
       });
       if (input.companies?.length) {
         const createCursor = createBusinessEvidenceCursorStore
@@ -1686,7 +1706,7 @@ async function defaultScoutRampResearchScoped({
           ...(facilityResearchCoverage ? { facilityResearchCoverage } : {}) });
       discoveryAttempted = true;
       try { discovery = await discover(
-        scoutInput({ ...program, tenant_id: tenant.tenantId }, source, plan, tenant, searchGeneration),
+        scoutInput({ ...program, tenant_id: tenant.tenantId }, source, triggerPlan, tenant, searchGeneration),
         {
           loadCompanies: async () => loadReuseCompanies(pool, tenant.tenantId),
           persistCompanies: input => dispatcher ? dispatcher.drain(input) : persistPass(input),
@@ -1807,6 +1827,20 @@ async function defaultScoutRampResearchScoped({
     ? emptyVerificationRetryTelemetry()
     : await retryUnverifiedEmails(pool, { clientId: tenant.clientId });
   if (persisted.admission) mergeVerificationRetryTelemetry(persisted.admission, verificationRetry);
+  let triggerEvent = null;
+  if (targeting) {
+    try {
+      triggerEvent = await require('./anchorTriggerEventCycle').processTriggerEventResearchCycle(pool, {
+        source,
+        cycleId,
+        candidates: triggerEventBuffer,
+      });
+    } catch (error) {
+      triggerEvent = error.code === 'anchor_trigger_allocation_schema_missing'
+        ? { blocked: error.code }
+        : { error: error.code || error.message };
+    }
+  }
   return {
     promoted,
     recovered: recoveredExisting,
@@ -1833,6 +1867,7 @@ async function defaultScoutRampResearchScoped({
     searchGenerationExhausted: generationExhausted,
     verificationRetry,
     replenishmentDecision,
+    triggerEvent,
   };
 }
 
