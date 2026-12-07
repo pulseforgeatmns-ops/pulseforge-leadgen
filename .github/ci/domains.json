@@ -79,7 +79,7 @@
       "migrations/*signal-distribution*",
       "docs/sql-drafts/2026-10-22-signal-initial-sms.sql",
       "test/signalDistribution",
-      "test/signalInitialSms.test.js",
+      "test/signalInitialSms",
       "services/telegramCallerFeed/",
       "services/signalV1ShadowScheduler.js",
       "routes/signalV1.js",
