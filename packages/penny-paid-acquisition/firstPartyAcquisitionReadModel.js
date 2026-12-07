@@ -23,12 +23,37 @@
  *
  * Pure functions over an explicit bundle; the loader below is READ ONLY and
  * tenant-scoped. Nothing here mutates Google Ads or Pulseforge state.
+ *
+ * PENNY-GADS-008 (read model v2, additive):
+ *   - Reporting day boundaries use the linked Google Ads account's time zone
+ *     (platform `customer.time_zone`, else `clients.timezone`, else UTC — the
+ *     basis is always disclosed). Stored timestamps are never rewritten; only
+ *     the calendar day a timestamp is counted in changes. Google's own
+ *     `segments.date` is already account-local, so platform and first-party
+ *     days now share one calendar.
+ *   - Date semantics come from the originating field and its provenance, never
+ *     from the clock value alone (see DATE_SEMANTICS / dateSemanticsFor*):
+ *     system-written timestamps are instants (converted, midnight UTC included);
+ *     operator effective dates (receipt effectiveAt and the job/payment fields a
+ *     confirmed receipt wrote) keep their calendar day; an unlinked manual value
+ *     stored at exactly 00:00:00Z is legacy-ambiguous — counted on its stored
+ *     date, never given an invented time, and disclosed.
+ *   - Each record carries an `attributionClass`: deterministic_campaign,
+ *     deterministic_channel, inferred or unknown.
+ *   - Historical economics include every campaign with activity in the period,
+ *     REMOVED included, kept apart from the current-operational and
+ *     optimization-eligible scopes; account totals are reconciled against the
+ *     campaign sum.
  */
 
 const { classifyLeadSource, sanitizeAttributionFields } = require('../../lib/walkthroughAttribution');
 
 const SPEC = 'SPEC-PENNY-GADS-005';
-const READ_MODEL = 'penny_first_party_acquisition_v1';
+const SPEC_REVISION = 'PENNY-GADS-008';
+const READ_MODEL = 'penny_first_party_acquisition_v2';
+/** v1 → v2: account-time-zone day boundaries, attributionClass, historical scopes, reconciliation. */
+const READ_MODEL_COMPATIBLE_WITH = Object.freeze(['penny_first_party_acquisition_v1']);
+const UTC = 'UTC';
 const GOOGLE_ADS = 'google_ads';
 const DEFAULT_WINDOW_DAYS = 30;
 const MAX_WINDOW_DAYS = 400;
@@ -85,6 +110,35 @@ const DETERMINISTIC_STATUSES = Object.freeze(new Set(['deterministic', 'confirme
 const NON_ATTRIBUTION_SOURCES = Object.freeze(new Set(['', 'unknown', 'direct', 'manual', 'none', 'operator_reported_service']));
 const GOOGLE_CAMPAIGN_ID = /^\d{5,20}$/;
 
+/** PENNY-GADS-008 attribution classes (one per record). */
+const ATTRIBUTION_CLASS = Object.freeze({
+  DETERMINISTIC_CAMPAIGN: 'deterministic_campaign',
+  DETERMINISTIC_CHANNEL: 'deterministic_channel',
+  INFERRED: 'inferred',
+  UNKNOWN: 'unknown',
+});
+
+/** Which business date each measure is counted on (never mixed). */
+const DATE_BASIS = Object.freeze({
+  AD_INTERACTION: 'ad_interaction_date',
+  AD_CONVERSION: 'ad_conversion_date',
+  LIFECYCLE: 'first_party_lifecycle_date',
+  PAYMENT_COLLECTION: 'payment_collection_date',
+});
+
+/** How a stored date value is interpreted (PENNY-GADS-008 A). */
+const DATE_SEMANTICS = Object.freeze({
+  EVENT_INSTANT: 'event_instant',
+  OPERATOR_CALENDAR_DATE: 'operator_calendar_date',
+  LEGACY_AMBIGUOUS: 'legacy_ambiguous_date',
+});
+
+const TIME_ZONE_SOURCE = Object.freeze({
+  GOOGLE_ADS_ACCOUNT: 'google_ads_account_time_zone',
+  TENANT: 'tenant_time_zone',
+  UTC_FALLBACK: 'utc_fallback',
+});
+
 // ---------------------------------------------------------------------------
 // primitives
 
@@ -108,9 +162,100 @@ function iso(value) {
   return Number.isNaN(parsed.getTime()) ? null : parsed.toISOString();
 }
 
-function dayOf(value) {
+// ---------------------------------------------------------------------------
+// reporting time zone (PENNY-GADS-008)
+
+const dayFormatters = new Map();
+
+function isValidTimeZone(tz) {
+  const text = asText(tz);
+  if (!text) return false;
+  try {
+    new Intl.DateTimeFormat('en-US', { timeZone: text });
+    return true;
+  } catch (_) {
+    return false;
+  }
+}
+
+function dayFormatter(tz) {
+  if (!dayFormatters.has(tz)) {
+    dayFormatters.set(tz, new Intl.DateTimeFormat('en-CA', {
+      timeZone: tz, year: 'numeric', month: '2-digit', day: '2-digit',
+    }));
+  }
+  return dayFormatters.get(tz);
+}
+
+function zonedDay(date, tz) {
+  const parts = dayFormatter(tz).formatToParts(date);
+  const get = (type) => parts.find((p) => p.type === type)?.value;
+  return `${get('year')}-${get('month')}-${get('day')}`;
+}
+
+/**
+ * Reporting time zone: Google Ads account → tenant → UTC. Invalid zone names
+ * are skipped, never guessed.
+ */
+function resolveReportingTimeZone({ accountTimeZone = null, tenantTimeZone = null } = {}) {
+  if (isValidTimeZone(accountTimeZone)) {
+    return { timeZone: asText(accountTimeZone), source: TIME_ZONE_SOURCE.GOOGLE_ADS_ACCOUNT };
+  }
+  if (isValidTimeZone(tenantTimeZone)) {
+    return { timeZone: asText(tenantTimeZone), source: TIME_ZONE_SOURCE.TENANT };
+  }
+  return { timeZone: UTC, source: TIME_ZONE_SOURCE.UTC_FALLBACK };
+}
+
+/**
+ * The calendar day a stored value is counted in, in `tz`, given its date
+ * semantics. The stored value is never changed.
+ *   - date-only text is a calendar date;
+ *   - operator calendar dates keep the date the operator entered (the date
+ *     input is persisted as YYYY-MM-DDT00:00:00Z);
+ *   - legacy-ambiguous values are counted on their stored date (no time of day
+ *     is invented for them);
+ *   - event instants — including one at exactly 00:00:00Z — are converted.
+ */
+function dayOf(value, tz = UTC, semantics = DATE_SEMANTICS.EVENT_INSTANT) {
+  if (typeof value === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(value.trim())) return value.trim();
   const at = iso(value);
-  return at ? at.slice(0, 10) : null;
+  if (!at) return null;
+  if (semantics === DATE_SEMANTICS.OPERATOR_CALENDAR_DATE || semantics === DATE_SEMANTICS.LEGACY_AMBIGUOUS) {
+    return at.slice(0, 10);
+  }
+  if (!tz || tz === UTC) return at.slice(0, 10);
+  return zonedDay(new Date(at), tz);
+}
+
+function isStoredDateForm(value) {
+  if (typeof value === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(value.trim())) return true;
+  const at = iso(value);
+  return Boolean(at && at.endsWith('T00:00:00.000Z'));
+}
+
+/**
+ * Semantics of an operator-supplied effective date (receipt effectiveAt, or a
+ * job/payment column a confirmed receipt wrote from it). The operator form is a
+ * date input, persisted as YYYY-MM-DDT00:00:00Z; a value carrying a time of day
+ * was supplied as an explicit instant.
+ */
+function operatorDateSemantics(value) {
+  if (!value) return null;
+  return isStoredDateForm(value) ? DATE_SEMANTICS.OPERATOR_CALENDAR_DATE : DATE_SEMANTICS.EVENT_INSTANT;
+}
+
+/**
+ * Semantics of a job/payment/outcome date column. Provenance decides:
+ * receipt-linked → operator date; provider-sourced (payment provider or
+ * external payment id) → instant; otherwise a value with a time of day is an
+ * instant and a bare 00:00:00Z value is legacy-ambiguous.
+ */
+function storedDateSemantics(value, { operatorLinked = false, providerSourced = false } = {}) {
+  if (!value) return null;
+  if (operatorLinked) return operatorDateSemantics(value);
+  if (providerSourced) return DATE_SEMANTICS.EVENT_INSTANT;
+  return isStoredDateForm(value) ? DATE_SEMANTICS.LEGACY_AMBIGUOUS : DATE_SEMANTICS.EVENT_INSTANT;
 }
 
 function earliest(values) {
@@ -136,7 +281,8 @@ function ratio(numerator, denominator, { reasonPrefix = '' } = {}) {
 // ---------------------------------------------------------------------------
 // window
 
-function resolveWindow(input = {}, now = new Date()) {
+function resolveWindow(input = {}, now = new Date(), reporting = null) {
+  const zone = reporting && reporting.timeZone ? reporting : { timeZone: UTC, source: TIME_ZONE_SOURCE.UTC_FALLBACK };
   const start = asText(input.start);
   const end = asText(input.end);
   const valid = (d) => /^\d{4}-\d{2}-\d{2}$/.test(d) && !Number.isNaN(new Date(`${d}T00:00:00Z`).getTime());
@@ -147,7 +293,8 @@ function resolveWindow(input = {}, now = new Date()) {
     e = end;
   } else {
     const days = Math.min(Math.max(Number(input.days) || DEFAULT_WINDOW_DAYS, 1), MAX_WINDOW_DAYS);
-    const endDate = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate()));
+    // "Today" is the reporting zone's today, not UTC's.
+    const endDate = new Date(`${dayOf(now, zone.timeZone)}T00:00:00Z`);
     const startDate = new Date(endDate);
     startDate.setUTCDate(startDate.getUTCDate() - (days - 1));
     s = startDate.toISOString().slice(0, 10);
@@ -167,12 +314,23 @@ function resolveWindow(input = {}, now = new Date()) {
     days,
     label: `${s}..${e}`,
     bucket: days <= DAILY_BUCKET_MAX_DAYS ? 'day' : 'week',
-    dateBasis: 'UTC calendar date of each stage\'s own event date',
+    inclusive: true,
+    timeZone: zone.timeZone,
+    timeZoneSource: zone.source,
+    dateBasis: zone.timeZone === UTC
+      ? 'UTC calendar date of each stage\'s own event date'
+      : `${zone.timeZone} calendar date of each stage's own event date`,
+    dateBases: {
+      platform: `${DATE_BASIS.AD_INTERACTION} (Google Ads segments.date, account time zone)`,
+      platformConversionsByConversionDate: DATE_BASIS.AD_CONVERSION,
+      lifecycle: DATE_BASIS.LIFECYCLE,
+      collectedRevenue: DATE_BASIS.PAYMENT_COLLECTION,
+    },
   };
 }
 
-function inWindow(at, window) {
-  const day = dayOf(at);
+function inWindow(at, window, semantics = DATE_SEMANTICS.EVENT_INSTANT) {
+  const day = dayOf(at, window.timeZone, semantics);
   return Boolean(day && day >= window.start && day <= window.end);
 }
 
@@ -250,6 +408,8 @@ function attributionFromWalkthrough(row) {
     raw,
     sourceKind: asText(attribution.provenance?.sourceKind || attribution.sourceKind) || 'walkthrough_request',
     capturedAt: iso(attribution.captured_at || attribution.provenance?.captured_at || row.created_at),
+    acquiredAt: iso(normalized.acquired_at) || null,
+    acquiredAtBasis: asText(normalized.acquired_at_basis) || null,
     evidenceId: row.id,
   };
 }
@@ -265,6 +425,8 @@ function attributionFromOpportunity(opp) {
     raw,
     sourceKind: asText(meta.sourceKind) || 'opportunities',
     capturedAt: iso(meta.captured_at || raw.captured_at) || null,
+    acquiredAt: iso(normalized.acquired_at) || null,
+    acquiredAtBasis: asText(normalized.acquired_at_basis) || null,
     evidenceId: opp.id,
   };
 }
@@ -302,7 +464,9 @@ function classifyScope(attr, platformCampaignsById, platformCampaignsByName) {
   const utmCampaign = asText(attr.raw?.utm_campaign);
   const base = { channel: GOOGLE_ADS, channelDeterministic: deterministic };
 
-  if (deterministic && GOOGLE_CAMPAIGN_ID.test(campaignId)) {
+  const aliasConflict = asText(attr.raw?.campaign_id_conflict) === 'true';
+  if (aliasConflict) reasons.push('conflicting_campaign_id_aliases');
+  if (deterministic && GOOGLE_CAMPAIGN_ID.test(campaignId) && !aliasConflict) {
     const platformCampaign = platformCampaignsById.get(campaignId) || null;
     return {
       ...base,
@@ -317,7 +481,7 @@ function classifyScope(attr, platformCampaignsById, platformCampaignsByName) {
   if (campaignId && !GOOGLE_CAMPAIGN_ID.test(campaignId)) reasons.push('stored_campaign_id_not_a_google_campaign_id');
 
   const nameMatch = utmCampaign ? platformCampaignsByName.get(utmCampaign.toLowerCase()) : null;
-  if (nameMatch || (!deterministic && GOOGLE_CAMPAIGN_ID.test(campaignId))) {
+  if (nameMatch || (!deterministic && !aliasConflict && GOOGLE_CAMPAIGN_ID.test(campaignId))) {
     const platformCampaign = nameMatch || platformCampaignsById.get(campaignId) || null;
     return {
       ...base,
@@ -381,6 +545,9 @@ function receiptStageIndex(receipts) {
     if (!opportunityId) continue;
     const steps = row.preview_json?.proposed?.steps || receipt.steps || [];
     const at = iso(receipt.effectiveAt) || iso(receipt.confirmedAt) || iso(row.confirmed_at);
+    const dateSemantics = receipt.effectiveAt
+      ? operatorDateSemantics(receipt.effectiveAt)
+      : DATE_SEMANTICS.EVENT_INSTANT;
     if (!byOpportunity.has(opportunityId)) byOpportunity.set(opportunityId, {});
     const stages = byOpportunity.get(opportunityId);
     for (const step of steps) {
@@ -396,6 +563,7 @@ function receiptStageIndex(receipts) {
       stages[stage] = {
         evidence,
         at,
+        dateSemantics,
         reportedBy: kind === 'OBSERVED_BY_SYSTEM' ? 'system' : 'operator',
         source: 'operator_outcome_receipts',
         receiptId: asText(receipt.receiptId) || asText(row.id) || null,
@@ -405,11 +573,70 @@ function receiptStageIndex(receipts) {
   return byOpportunity;
 }
 
+/**
+ * Which job / payment date columns a confirmed operator receipt wrote from its
+ * effective date (canonical provenance: receipt_json.after.jobId and per-step
+ * entityIds). Only receipts that carry an effective date contribute.
+ */
+function operatorDatedEntities(receipts) {
+  const jobs = new Set();
+  const payments = new Set();
+  const paymentInstantsByJob = new Map();
+  for (const row of receipts) {
+    const receipt = row.receipt_json || {};
+    if (!receipt.effectiveAt) continue;
+    const effective = iso(receipt.effectiveAt);
+    const proposed = row.preview_json?.proposed?.steps || [];
+    const committed = Array.isArray(receipt.steps) ? receipt.steps : [];
+    const afterJob = asText(receipt.after?.jobId);
+    for (const step of [...proposed, ...committed]) {
+      const action = asText(step?.action);
+      const jobId = asText(step?.entityIds?.jobId) || afterJob;
+      if ((action === 'create_job' || action === 'complete_job') && jobId) jobs.add(jobId);
+      if (action === 'record_payment') {
+        const paymentId = asText(step?.entityIds?.paymentId);
+        if (paymentId) payments.add(paymentId);
+        else if (jobId && effective) {
+          if (!paymentInstantsByJob.has(jobId)) paymentInstantsByJob.set(jobId, new Set());
+          paymentInstantsByJob.get(jobId).add(effective);
+        }
+      }
+    }
+  }
+  return { jobs, payments, paymentInstantsByJob };
+}
+
+function jobDateSemantics(job, value, ctx) {
+  return storedDateSemantics(value, { operatorLinked: ctx.operatorDated.jobs.has(asText(job?.id)) });
+}
+
+function paymentDateSemantics(payment, value, ctx) {
+  const id = asText(payment.id);
+  const linked = ctx.operatorDated.payments.has(id)
+    || Boolean(ctx.operatorDated.paymentInstantsByJob.get(asText(payment.job_id))?.has(iso(value)));
+  const providerSourced = Boolean(asText(payment.external_payment_id))
+    || (Boolean(asText(payment.provider)) && asText(payment.provider).toLowerCase() !== 'manual');
+  return storedDateSemantics(value, { operatorLinked: linked, providerSourced });
+}
+
+function outcomeDateSemantics(outcome, ctx) {
+  // revenue_outcomes.occurred_at is projected from the job's dates.
+  return storedDateSemantics(outcome?.occurred_at, { operatorLinked: ctx.operatorDated.jobs.has(asText(outcome?.job_id)) });
+}
+
+function earliestDated(candidates) {
+  return candidates
+    .filter((c) => c && c.at)
+    .map((c) => ({ at: iso(c.at), dateSemantics: c.dateSemantics }))
+    .filter((c) => c.at)
+    .sort((a, b) => a.at.localeCompare(b.at))[0] || { at: null, dateSemantics: null };
+}
+
 // ---------------------------------------------------------------------------
 // stages + money
 
 function emptyStage() {
-  return { reached: false, at: null, evidence: null, source: null, reportedBy: null, receiptId: null };
+  return { reached: false, at: null, dateSemantics: null, evidence: null, source: null, reportedBy: null, receiptId: null };
 }
 
 function pickEarlier(current, candidate) {
@@ -437,7 +664,7 @@ function opportunityStages(opp, ctx) {
       .sort((a, b) => (iso(a.occurred_at) || '').localeCompare(iso(b.occurred_at) || ''))[0];
     if (event) {
       stages[stage] = {
-        reached: true, at: iso(event.occurred_at), evidence: STAGE_EVIDENCE.OBSERVED,
+        reached: true, at: iso(event.occurred_at), dateSemantics: DATE_SEMANTICS.EVENT_INSTANT, evidence: STAGE_EVIDENCE.OBSERVED,
         source: 'revenue_events', reportedBy: 'system', receiptId: null,
       };
       continue;
@@ -446,6 +673,7 @@ function opportunityStages(opp, ctx) {
       stages.booked = {
         reached: true,
         at: earliest(jobs.map((j) => j.created_at)),
+        dateSemantics: DATE_SEMANTICS.EVENT_INSTANT,
         evidence: STAGE_EVIDENCE.OBSERVED,
         source: 'revenue_jobs',
         reportedBy: 'system',
@@ -466,7 +694,10 @@ function opportunityStages(opp, ctx) {
     stages.completed = { reached: true, ...receipt.completed };
   } else if (completedJobs.length) {
     stages.completed = {
-      reached: true, at: earliest(completedJobs.map((j) => j.actual_end || j.updated_at)),
+      reached: true,
+      ...earliestDated(completedJobs.map((j) => (j.actual_end
+        ? { at: j.actual_end, dateSemantics: jobDateSemantics(j, j.actual_end, ctx) }
+        : { at: j.updated_at, dateSemantics: DATE_SEMANTICS.EVENT_INSTANT }))),
       evidence: STAGE_EVIDENCE.OBSERVED, source: 'revenue_jobs', reportedBy: 'system', receiptId: null,
     };
   }
@@ -477,7 +708,10 @@ function opportunityStages(opp, ctx) {
     stages.paid = { reached: true, ...receipt.paid };
   } else if (payments.length) {
     stages.paid = {
-      reached: true, at: earliest(payments.map((p) => p.received_at || p.created_at)),
+      reached: true,
+      ...earliestDated(payments.map((p) => (p.received_at
+        ? { at: p.received_at, dateSemantics: paymentDateSemantics(p, p.received_at, ctx) }
+        : { at: p.created_at, dateSemantics: DATE_SEMANTICS.EVENT_INSTANT }))),
       evidence: STAGE_EVIDENCE.OBSERVED, source: 'revenue_payments', reportedBy: 'system', receiptId: null,
     };
   }
@@ -487,16 +721,20 @@ function opportunityStages(opp, ctx) {
 function fillDerivedDates(stages) {
   // A stage derived from later state takes the date of the earliest later stage
   // that was reached, so it never lands in a window its evidence cannot support.
-  let nextAt = null;
+  let next = null;
   for (let i = LIFECYCLE_STAGES.length - 1; i >= 0; i -= 1) {
     const stage = stages[LIFECYCLE_STAGES[i]];
     if (!stage?.reached) continue;
-    if (!stage.at && nextAt) stage.at = nextAt;
-    if (stage.at) nextAt = nextAt && nextAt < stage.at ? nextAt : stage.at;
+    if (!stage.at && next) {
+      stage.at = next.at;
+      stage.dateSemantics = next.dateSemantics;
+    }
+    if (stage.at && (!next || stage.at < next.at)) next = { at: stage.at, dateSemantics: stage.dateSemantics };
   }
 }
 
-function jobMoney(job, outcome, payments, bookedAt) {
+function jobMoney(job, outcome, payments, booked0, ctx) {
+  const bookedAt = booked0?.at || null;
   const booked = outcome && asNumber(outcome.booked_revenue_cents) != null
     ? { cents: asNumber(outcome.booked_revenue_cents), basis: 'revenue_outcomes.booked_revenue_cents' }
     : (asNumber(job.quoted_amount_cents) != null
@@ -511,6 +749,7 @@ function jobMoney(job, outcome, payments, bookedAt) {
     completed = {
       cents,
       at: iso(job.actual_end) || iso(outcome?.occurred_at),
+      dateSemantics: job.actual_end ? jobDateSemantics(job, job.actual_end, ctx) : outcomeDateSemantics(outcome, ctx),
       basis: deliveredCents != null ? 'revenue_outcomes.delivered_revenue_cents' : 'revenue_jobs.final_amount_cents',
     };
   }
@@ -524,6 +763,7 @@ function jobMoney(job, outcome, payments, bookedAt) {
       collectedEvents.push({
         cents: Math.max(0, amount - (asNumber(p.refunded_amount_cents) || 0)),
         at: iso(p.received_at) || iso(p.created_at),
+        dateSemantics: p.received_at ? paymentDateSemantics(p, p.received_at, ctx) : DATE_SEMANTICS.EVENT_INSTANT,
         paymentId: p.id,
         basis: 'revenue_payments',
       });
@@ -532,6 +772,7 @@ function jobMoney(job, outcome, payments, bookedAt) {
     collectedEvents.push({
       cents: asNumber(outcome.collected_revenue_cents),
       at: iso(outcome.occurred_at),
+      dateSemantics: outcomeDateSemantics(outcome, ctx),
       paymentId: null,
       basis: 'revenue_outcomes.collected_revenue_cents',
     });
@@ -541,7 +782,7 @@ function jobMoney(job, outcome, payments, bookedAt) {
     jobId: job.id,
     outcomeId: outcome?.id || null,
     outcomeStatus: outcome?.outcome_status || null,
-    booked: { ...booked, at: bookedAt },
+    booked: { ...booked, at: bookedAt, dateSemantics: booked0?.dateSemantics || null },
     completed,
     collected: {
       events: collectedEvents,
@@ -558,8 +799,32 @@ function subjectKeyForProspect(prospectId) {
   return `prospect:${prospectId}`;
 }
 
+/**
+ * Canonical customer → prospect links (an opportunity or outcome that names
+ * both). A later opportunity or outcome that only names the customer resolves
+ * to the same subject, so the original acquisition stays attached to repeat
+ * work without copying attribution onto it. A customer linked to two different
+ * prospects is ambiguous and is not resolved.
+ */
+function customerProspectLinks(bundle) {
+  const links = new Map();
+  const ambiguous = new Set();
+  const note = (customerId, prospectId) => {
+    const c = asText(customerId);
+    const p = asText(prospectId);
+    if (!c || !p) return;
+    if (links.has(c) && links.get(c) !== p) ambiguous.add(c);
+    else links.set(c, p);
+  };
+  for (const opp of bundle.opportunities) note(opp.customer_id, opp.prospect_id);
+  for (const outcome of bundle.outcomes) note(outcome.customer_id, outcome.prospect_id);
+  for (const c of ambiguous) links.delete(c);
+  return { links, ambiguous };
+}
+
 function buildSubjects(bundle, ctx) {
   const subjects = new Map();
+  const { links: prospectByCustomer } = ctx.customerLinks;
   const ensure = (key) => {
     if (!subjects.has(key)) {
       subjects.set(key, {
@@ -582,7 +847,7 @@ function buildSubjects(bundle, ctx) {
     s.walkthroughs.push(row);
   }
   for (const opp of bundle.opportunities) {
-    const prospectId = asText(opp.prospect_id);
+    const prospectId = asText(opp.prospect_id) || prospectByCustomer.get(asText(opp.customer_id)) || '';
     const key = prospectId
       ? subjectKeyForProspect(prospectId)
       : (asText(opp.customer_id) ? `customer:${opp.customer_id}` : `opportunity:${opp.id}`);
@@ -596,7 +861,7 @@ function buildSubjects(bundle, ctx) {
     if (knownOpportunityIds.has(asText(outcome.opportunity_id))) continue;
     const job = ctx.jobsById.get(asText(outcome.job_id));
     if (job && knownOpportunityIds.has(asText(job.opportunity_id))) continue;
-    const prospectId = asText(outcome.prospect_id);
+    const prospectId = asText(outcome.prospect_id) || prospectByCustomer.get(asText(outcome.customer_id)) || '';
     const key = prospectId ? subjectKeyForProspect(prospectId) : `customer:${outcome.customer_id || outcome.id}`;
     const s = ensure(key);
     if (prospectId) s.prospectId = prospectId;
@@ -642,7 +907,61 @@ function resolveSubjectAttribution(subject, ctx) {
     reasons: classified.reasons || [],
     conflicts,
     clickProvenance: clickProvenance(primary),
+    campaignVerification: campaignVerificationOf(classified, ctx),
+    attributionClass: attributionClassOf(classified.scope, primary?.status, campaignVerificationOf(classified, ctx)),
+    originalAcquisition: primary
+      ? {
+        basis: primary.basis,
+        evidenceId: primary.evidenceId,
+        acquiredAt: primary.acquiredAt || null,
+        acquiredAtBasis: primary.acquiredAtBasis || null,
+        capturedAt: primary.capturedAt || null,
+      }
+      : null,
   };
+}
+
+/**
+ * Campaign claim vs corroborated campaign evidence. A stored campaign id is a
+ * captured CLAIM; it is VERIFIED only when the linked Google Ads account's
+ * evidence for the period contains that exact campaign id.
+ */
+const CAMPAIGN_VERIFICATION = Object.freeze({
+  VERIFIED: 'verified_in_linked_account',
+  NOT_FOUND: 'claim_not_found_in_linked_account',
+  PLATFORM_UNAVAILABLE: 'claim_unverified_platform_unavailable',
+  NO_CLAIM: 'no_campaign_claim',
+});
+
+function campaignVerificationOf(classified, ctx) {
+  if (!classified.campaignId) return CAMPAIGN_VERIFICATION.NO_CLAIM;
+  if (!ctx.platformAvailable) return CAMPAIGN_VERIFICATION.PLATFORM_UNAVAILABLE;
+  return ctx.platformCampaignsById.has(classified.campaignId)
+    ? CAMPAIGN_VERIFICATION.VERIFIED
+    : CAMPAIGN_VERIFICATION.NOT_FOUND;
+}
+
+/**
+ * PENNY-GADS-008 class. Campaign names alone never yield deterministic_campaign
+ * (classifyScope only grants campaign_deterministic for a stored, deterministic
+ * Google campaign id). Non-Google sources are channel-level at best.
+ */
+function attributionClassOf(scope, status, verification = CAMPAIGN_VERIFICATION.VERIFIED) {
+  switch (scope) {
+    // A captured campaign claim is promoted only when the linked account corroborates it.
+    case ATTRIBUTION_SCOPE.CAMPAIGN_DETERMINISTIC:
+      return verification === CAMPAIGN_VERIFICATION.VERIFIED
+        ? ATTRIBUTION_CLASS.DETERMINISTIC_CAMPAIGN
+        : ATTRIBUTION_CLASS.DETERMINISTIC_CHANNEL;
+    case ATTRIBUTION_SCOPE.CHANNEL_DETERMINISTIC: return ATTRIBUTION_CLASS.DETERMINISTIC_CHANNEL;
+    case ATTRIBUTION_SCOPE.CAMPAIGN_INFERRED:
+    case ATTRIBUTION_SCOPE.CHANNEL_INFERRED: return ATTRIBUTION_CLASS.INFERRED;
+    case ATTRIBUTION_SCOPE.NON_GOOGLE:
+      return DETERMINISTIC_STATUSES.has(asText(status).toLowerCase())
+        ? ATTRIBUTION_CLASS.DETERMINISTIC_CHANNEL
+        : ATTRIBUTION_CLASS.INFERRED;
+    default: return ATTRIBUTION_CLASS.UNKNOWN;
+  }
 }
 
 function buildSubjectRecord(subject, ctx) {
@@ -653,6 +972,7 @@ function buildSubjectRecord(subject, ctx) {
     stages.captured = {
       reached: true,
       at: earliest(subject.walkthroughs.map((w) => w.created_at)),
+      dateSemantics: DATE_SEMANTICS.EVENT_INSTANT,
       evidence: STAGE_EVIDENCE.OBSERVED,
       source: 'agent_actions.walkthrough_request',
       reportedBy: 'system',
@@ -667,7 +987,9 @@ function buildSubjectRecord(subject, ctx) {
     for (const stage of ['qualified', 'quoted', 'booked', 'completed', 'paid']) {
       if (oppStages[stage]) stages[stage] = pickEarlier(stages[stage], oppStages[stage]);
     }
-    bookedAtByOpportunity.set(asText(opp.id), oppStages.booked?.at || null);
+    bookedAtByOpportunity.set(asText(opp.id), oppStages.booked?.at
+      ? { at: oppStages.booked.at, dateSemantics: oppStages.booked.dateSemantics || DATE_SEMANTICS.EVENT_INSTANT }
+      : null);
     for (const job of ctx.jobsByOpportunity.get(asText(opp.id)) || []) jobs.push(job);
   }
 
@@ -676,6 +998,7 @@ function buildSubjectRecord(subject, ctx) {
   if (!stages.captured.reached && anyLaterStage) {
     stages.captured = {
       reached: true, at: earliest(subject.opportunities.map((o) => o.created_at)),
+      dateSemantics: DATE_SEMANTICS.EVENT_INSTANT,
       evidence: STAGE_EVIDENCE.DERIVED_FROM_LATER_STATE,
       source: 'opportunities.created_at', reportedBy: 'system', receiptId: null,
     };
@@ -690,9 +1013,11 @@ function buildSubjectRecord(subject, ctx) {
     seenJobs.add(jobId);
     const outcome = ctx.outcomeByJob.get(jobId) || null;
     const payments = ctx.paymentsByJob.get(jobId) || [];
-    const bookedAt = bookedAtByOpportunity.get(asText(job.opportunity_id))
-      || iso(job.scheduled_start) || iso(job.created_at);
-    money.push(jobMoney(job, outcome, payments, bookedAt));
+    const booked = bookedAtByOpportunity.get(asText(job.opportunity_id))
+      || (job.scheduled_start
+        ? { at: iso(job.scheduled_start), dateSemantics: jobDateSemantics(job, job.scheduled_start, ctx) }
+        : { at: iso(job.created_at), dateSemantics: DATE_SEMANTICS.EVENT_INSTANT });
+    money.push(jobMoney(job, outcome, payments, booked, ctx));
   }
   for (const outcome of subject.orphanOutcomes) {
     const jobId = asText(outcome.job_id);
@@ -700,11 +1025,14 @@ function buildSubjectRecord(subject, ctx) {
     if (jobId) seenJobs.add(jobId);
     const job = ctx.jobsById.get(jobId) || { id: jobId || null, status: null };
     const payments = jobId ? (ctx.paymentsByJob.get(jobId) || []) : [];
-    money.push(jobMoney(job, outcome, payments, iso(job.scheduled_start) || iso(outcome.occurred_at)));
+    const orphanBooked = job.scheduled_start
+      ? { at: iso(job.scheduled_start), dateSemantics: jobDateSemantics(job, job.scheduled_start, ctx) }
+      : { at: iso(outcome.occurred_at), dateSemantics: outcomeDateSemantics(outcome, ctx) };
+    money.push(jobMoney(job, outcome, payments, orphanBooked, ctx));
     const status = asText(outcome.outcome_status).toLowerCase();
     if (!stages.booked.reached && status !== 'cancelled') {
       stages.booked = {
-        reached: true, at: iso(job.scheduled_start) || iso(outcome.occurred_at),
+        reached: true, ...orphanBooked,
         evidence: STAGE_EVIDENCE.OBSERVED, source: 'revenue_outcomes', reportedBy: 'system', receiptId: null,
       };
     }
@@ -715,7 +1043,7 @@ function buildSubjectRecord(subject, ctx) {
   for (const stage of ['qualified', 'quoted']) {
     if (!stages[stage].reached && (stages.booked.reached || stages.completed.reached || stages.paid.reached)) {
       stages[stage] = {
-        reached: true, at: null, evidence: STAGE_EVIDENCE.DERIVED_FROM_LATER_STATE,
+        reached: true, at: null, dateSemantics: null, evidence: STAGE_EVIDENCE.DERIVED_FROM_LATER_STATE,
         source: 'later_lifecycle_state', reportedBy: 'system', receiptId: null,
       };
     }
@@ -766,18 +1094,18 @@ function windowedMoney(record, window) {
   let collectedCents = 0;
   let collectedEvents = 0;
   for (const m of record.money) {
-    if (m.booked.at && inWindow(m.booked.at, window) && asText(m.outcomeStatus).toLowerCase() !== 'cancelled') {
+    if (m.booked.at && inWindow(m.booked.at, window, m.booked.dateSemantics) && asText(m.outcomeStatus).toLowerCase() !== 'cancelled') {
       bookedJobs += 1;
       if (m.booked.cents == null) bookedUnknown += 1;
       else bookedCents += m.booked.cents;
     }
-    if (m.completed && m.completed.at && inWindow(m.completed.at, window)) {
+    if (m.completed && m.completed.at && inWindow(m.completed.at, window, m.completed.dateSemantics)) {
       completedJobs += 1;
       if (m.completed.cents == null) completedUnknown += 1;
       else completedCents += m.completed.cents;
     }
     for (const event of m.collected.events) {
-      if (event.at && inWindow(event.at, window)) {
+      if (event.at && inWindow(event.at, window, event.dateSemantics)) {
         collectedCents += event.cents;
         collectedEvents += 1;
       }
@@ -828,10 +1156,18 @@ function normalizePlatform(platform, window) {
     platformConversions: available ? asNumber(agg.platformConversions) : null,
     platformConversionValueCents: available ? dollarsToCents(agg.platformConversionValue) : null,
     platformConversionsAreBusinessOutcomes: false,
+    accountTimeZone: available ? (asText(platform.accountTimeZone) || null) : null,
+    campaignScope: available ? (asText(platform.campaignScope) || 'operational') : null,
+    accountTotals: available ? normalizeAccountTotals(platform.accountTotals) : null,
+    platformConversionsByConversionDate: available && platform.conversionsByConversionDate
+      ? asNumber(platform.conversionsByConversionDate.conversions)
+      : null,
     campaigns: campaigns.map((c) => ({
       externalCampaignId: asText(c.externalCampaignId) || null,
       name: c.name || null,
       status: c.status || null,
+      currentlyOperational: asText(c.status).toUpperCase() === 'ENABLED',
+      optimizationEligible: Boolean(c.status) && asText(c.status).toUpperCase() !== 'REMOVED',
       spendCents: dollarsToCents(c.spend),
       impressions: asNumber(c.impressions),
       clicks: asNumber(c.clicks),
@@ -850,6 +1186,87 @@ function normalizePlatform(platform, window) {
   };
 }
 
+function normalizeAccountTotals(totals) {
+  if (!totals || typeof totals !== 'object') return null;
+  return {
+    spendCents: dollarsToCents(totals.spend),
+    impressions: asNumber(totals.impressions),
+    clicks: asNumber(totals.clicks),
+    platformConversions: asNumber(totals.platformConversions),
+    allConversions: asNumber(totals.allConversions),
+  };
+}
+
+const RECONCILIATION_STATUS = Object.freeze({
+  RECONCILED: 'RECONCILED',
+  MISMATCH: 'MISMATCH',
+  UNAVAILABLE: 'UNAVAILABLE',
+});
+
+/**
+ * Historical / current-operational / optimization-eligible scopes over the
+ * platform campaigns, and the account ↔ campaign reconciliation. Spend is
+ * reconciled in whole cents; conversions to 1/1000 (Google reports fractions).
+ */
+function buildPlatformScopes(platform) {
+  const pack = (rows) => ({
+    campaignCount: rows.length,
+    spendCents: rows.reduce((acc, c) => acc + (c.spendCents || 0), 0),
+    impressions: rows.reduce((acc, c) => acc + (c.impressions || 0), 0),
+    clicks: rows.reduce((acc, c) => acc + (c.clicks || 0), 0),
+    platformConversions: rows.some((c) => c.platformConversions == null)
+      ? null
+      : Math.round(rows.reduce((acc, c) => acc + c.platformConversions, 0) * 1000) / 1000,
+    externalCampaignIds: rows.map((c) => c.externalCampaignId),
+  });
+  const historicalScopeComplete = platform.campaignScope === 'historical';
+  const historical = pack(platform.campaigns);
+  const scopes = {
+    historical: {
+      ...historical,
+      includesRemovedCampaigns: historicalScopeComplete,
+      complete: historicalScopeComplete,
+      note: historicalScopeComplete
+        ? 'Every campaign with activity in the period, REMOVED included'
+        : 'Platform evidence read with the operational status filter (ENABLED, PAUSED); REMOVED campaigns are not included',
+    },
+    currentOperational: { ...pack(platform.campaigns.filter((c) => c.currentlyOperational)), statuses: ['ENABLED'] },
+    optimizationEligible: { ...pack(platform.campaigns.filter((c) => c.optimizationEligible)), statuses: ['ENABLED', 'PAUSED'] },
+    removed: pack(platform.campaigns.filter((c) => asText(c.status).toUpperCase() === 'REMOVED')),
+  };
+  const account = platform.accountTotals;
+  let reconciliation;
+  if (platform.availability !== 'AVAILABLE' || !account) {
+    reconciliation = { status: RECONCILIATION_STATUS.UNAVAILABLE, reason: platform.availability !== 'AVAILABLE' ? 'platform_unavailable' : 'account_totals_not_read' };
+  } else {
+    const diffs = [];
+    const cmp = (field, a, b, tolerance = 0) => {
+      if (a == null || b == null) return;
+      if (Math.abs(a - b) > tolerance) diffs.push({ field, account: a, campaignSum: b, difference: Math.round((a - b) * 1000) / 1000 });
+    };
+    cmp('spendCents', account.spendCents, historical.spendCents, 1);
+    cmp('impressions', account.impressions, historical.impressions);
+    cmp('clicks', account.clicks, historical.clicks);
+    cmp('platformConversions', account.platformConversions, historical.platformConversions, 0.001);
+    reconciliation = {
+      status: diffs.length ? RECONCILIATION_STATUS.MISMATCH : RECONCILIATION_STATUS.RECONCILED,
+      account,
+      campaignSum: {
+        spendCents: historical.spendCents,
+        impressions: historical.impressions,
+        clicks: historical.clicks,
+        platformConversions: historical.platformConversions,
+      },
+      differences: diffs,
+      basis: historicalScopeComplete ? 'historical (all campaign statuses)' : 'operational status filter',
+      note: diffs.length && !historicalScopeComplete
+        ? 'Account totals include campaigns outside the operational filter (e.g. REMOVED)'
+        : null,
+    };
+  }
+  return { scopes, reconciliation };
+}
+
 // ---------------------------------------------------------------------------
 // funnel, metrics, campaigns, series, ledger, observations
 
@@ -859,7 +1276,7 @@ function stageCounts(records, stage, window) {
   let derivedFromLater = 0;
   for (const r of records) {
     const s = r.stages[stage];
-    if (!s?.reached || !inWindow(s.at, window)) continue;
+    if (!s?.reached || !inWindow(s.at, window, s.dateSemantics)) continue;
     if (s.evidence === STAGE_EVIDENCE.OBSERVED) observed += 1;
     else if (s.evidence === STAGE_EVIDENCE.DERIVED_FROM_CONFIRMED_OUTCOME) derivedFromOutcome += 1;
     else derivedFromLater += 1;
@@ -994,6 +1411,8 @@ function buildCampaignPerformance(platform, records, window) {
       externalCampaignId: c.externalCampaignId,
       name: c.name,
       status: c.status,
+      currentlyOperational: c.currentlyOperational,
+      optimizationEligible: c.optimizationEligible,
       attributionScope: ATTRIBUTION_SCOPE.CAMPAIGN_DETERMINISTIC,
       platform: {
         source: MEASURE_SOURCE.GOOGLE_PLATFORM,
@@ -1019,8 +1438,11 @@ function buildCampaignPerformance(platform, records, window) {
   const unmatched = deterministicCampaign.filter((r) => !platformIds.has(asText(r.attribution.campaignId)));
   const inferred = records.filter((r) => INFERRED_GOOGLE_SCOPES.has(r.attribution.scope));
 
+  const { scopes, reconciliation } = buildPlatformScopes(platform);
   return {
     campaigns,
+    scopes,
+    accountReconciliation: reconciliation,
     campaignLevelAttributionAvailable: deterministicCampaign.length > 0,
     channelLevelOnly: {
       attributionScope: ATTRIBUTION_SCOPE.CHANNEL_DETERMINISTIC,
@@ -1082,14 +1504,14 @@ function buildTimeSeries(platform, deterministic, window) {
   }
   for (const r of deterministic) {
     for (const m of r.money) {
-      if (m.booked.at && m.booked.cents != null && inWindow(m.booked.at, window)
+      if (m.booked.at && m.booked.cents != null && inWindow(m.booked.at, window, m.booked.dateSemantics)
         && asText(m.outcomeStatus).toLowerCase() !== 'cancelled') {
-        const p = points.get(bucketKey(dayOf(m.booked.at), window.bucket));
+        const p = points.get(bucketKey(dayOf(m.booked.at, window.timeZone, m.booked.dateSemantics), window.bucket));
         if (p) p.bookedRevenueCents += m.booked.cents;
       }
       for (const e of m.collected.events) {
-        if (!e.at || !inWindow(e.at, window)) continue;
-        const p = points.get(bucketKey(dayOf(e.at), window.bucket));
+        if (!e.at || !inWindow(e.at, window, e.dateSemantics)) continue;
+        const p = points.get(bucketKey(dayOf(e.at, window.timeZone, e.dateSemantics), window.bucket));
         if (p) p.collectedRevenueCents += e.cents;
       }
     }
@@ -1136,6 +1558,8 @@ function buildLedger(records, window) {
           ? 'unattributed'
           : (r.attribution.channel || r.attribution.leadSource || 'unattributed'),
         attributionScope: r.attribution.scope,
+        attributionClass: r.attribution.attributionClass,
+        campaignVerification: r.attribution.campaignVerification,
         attributionStatus: r.attribution.attributionStatus,
         campaignId: r.attribution.campaignId,
         campaignName: r.attribution.campaignName,
@@ -1146,9 +1570,10 @@ function buildLedger(records, window) {
         collectedValue: collectedKnown || collectedCents > 0
           ? { cents: collectedCents, status: collectedCents === 0 ? MONEY_STATUS.KNOWN_ZERO : MONEY_STATUS.KNOWN }
           : { cents: null, status: MONEY_STATUS.UNKNOWN },
-        effectiveDate: effective ? dayOf(effective.at) : null,
+        effectiveDate: effective ? dayOf(effective.at, window.timeZone, effective.dateSemantics) : null,
+        effectiveDateSemantics: effective ? effective.dateSemantics || null : null,
         effectiveStage: effective ? LIFECYCLE_STAGES.find((s) => r.stages[s] === effective) : null,
-        inWindow: LIFECYCLE_STAGES.some((s) => r.stages[s].reached && inWindow(r.stages[s].at, window)),
+        inWindow: LIFECYCLE_STAGES.some((s) => r.stages[s].reached && inWindow(r.stages[s].at, window, r.stages[s].dateSemantics)),
         provenance: {
           clickProvenance: r.attribution.clickProvenance,
           campaignEvidence: r.attribution.campaignEvidence,
@@ -1160,6 +1585,26 @@ function buildLedger(records, window) {
     })
     .sort((a, b) => (b.effectiveDate || '').localeCompare(a.effectiveDate || '') || a.subjectKey.localeCompare(b.subjectKey));
   return { rows, count: rows.length };
+}
+
+function summarizeDateSemantics(records) {
+  const counts = Object.fromEntries(Object.values(DATE_SEMANTICS).map((k) => [k, 0]));
+  const legacy = [];
+  for (const r of records) {
+    const values = [
+      ...LIFECYCLE_STAGES.map((st) => r.stages[st]).filter((st) => st.reached && st.at),
+      ...r.money.flatMap((m) => [m.booked, m.completed, ...m.collected.events]).filter((v) => v && v.at),
+    ];
+    for (const v of values) {
+      if (counts[v.dateSemantics] != null) counts[v.dateSemantics] += 1;
+    }
+    if (values.some((v) => v.dateSemantics === DATE_SEMANTICS.LEGACY_AMBIGUOUS)) legacy.push(r.subjectKey);
+  }
+  return {
+    counts,
+    legacyAmbiguousSubjects: legacy,
+    legacyAmbiguousPolicy: 'Counted on the stored calendar date; no time of day is inferred. Provenance (operator receipt or payment provider) is absent, so the value may be an operator date or an event at 00:00:00Z.',
+  };
 }
 
 function formatUsd(cents) {
@@ -1240,7 +1685,13 @@ function buildFirstPartyAcquisitionReadModel(input = {}) {
   if (!Number.isSafeInteger(tenantId) || tenantId <= 0) {
     throw Object.assign(new Error('A valid tenantId is required'), { code: 'TENANT_REQUIRED' });
   }
-  const window = resolveWindow(input.window || {}, input.now || new Date());
+  const reporting = resolveReportingTimeZone({
+    accountTimeZone: input.platform && asText(input.platform.availability || 'AVAILABLE').toUpperCase() === 'AVAILABLE'
+      ? input.platform.accountTimeZone
+      : null,
+  tenantTimeZone: input.tenantTimeZone ?? null,
+  });
+  const window = resolveWindow(input.window || {}, input.now || new Date(), reporting);
   const raw = input.bundle || {};
   const integrity = {
     crossTenantRowsRejected: 0,
@@ -1272,7 +1723,10 @@ function buildFirstPartyAcquisitionReadModel(input = {}) {
     outcomeByJob: new Map(bundle.outcomes.map((o) => [asText(o.job_id), o])),
     eventsByOpportunity: groupBy(bundle.stageEvents, (e) => e.entity_id),
     receiptsByOpportunity: receiptStageIndex(bundle.receipts),
+    operatorDated: operatorDatedEntities(bundle.receipts),
+    customerLinks: customerProspectLinks(bundle),
     platformCampaignsById: new Map(platform.campaigns.filter((c) => c.externalCampaignId).map((c) => [c.externalCampaignId, c])),
+    platformAvailable: platform.availability === 'AVAILABLE',
     platformCampaignsByName: new Map(platform.campaigns.filter((c) => c.name).map((c) => [asText(c.name).toLowerCase(), c])),
     labelFor: (subject) => prospectLabel(prospectsById.get(asText(subject.prospectId)), customersById.get(asText(subject.customerId)))
       || (subject.prospectId ? `Prospect ${subject.prospectId.slice(0, 8)}` : subject.key),
@@ -1296,11 +1750,14 @@ function buildFirstPartyAcquisitionReadModel(input = {}) {
 
   return {
     spec: SPEC,
+    specRevision: SPEC_REVISION,
     readModel: READ_MODEL,
+    readModelCompatibleWith: READ_MODEL_COMPATIBLE_WITH,
     readOnly: true,
     googleAdsMutation: false,
     tenantId,
     window,
+    reportingTimeZone: { timeZone: window.timeZone, source: window.timeZoneSource },
     generatedAt: (input.now || new Date()).toISOString(),
     platform: {
       source: platform.source,
@@ -1318,7 +1775,12 @@ function buildFirstPartyAcquisitionReadModel(input = {}) {
       platformConversions: platform.platformConversions,
       platformConversionValueCents: platform.platformConversionValueCents,
       platformConversionsAreBusinessOutcomes: false,
+      platformConversionsByConversionDate: platform.platformConversionsByConversionDate,
+      platformConversionsDateBasis: DATE_BASIS.AD_INTERACTION,
+      accountTimeZone: platform.accountTimeZone,
+      campaignScope: platform.campaignScope,
       campaignCount: platform.campaigns.length,
+      accountReconciliation: campaignPerformance.accountReconciliation,
     },
     firstParty: {
       source: MEASURE_SOURCE.PULSEFORGE_FIRST_PARTY,
@@ -1336,6 +1798,9 @@ function buildFirstPartyAcquisitionReadModel(input = {}) {
       inferred: byScope[ATTRIBUTION_SCOPE.CHANNEL_INFERRED].subjects + byScope[ATTRIBUTION_SCOPE.CAMPAIGN_INFERRED].subjects,
     },
     byScope,
+    byAttributionClass: Object.fromEntries(Object.values(ATTRIBUTION_CLASS).map((cls) => [
+      cls, aggregateGroup(records.filter((r) => r.attribution.attributionClass === cls), window),
+    ])),
     funnel,
     metrics,
     campaignPerformance,
@@ -1350,6 +1815,8 @@ function buildFirstPartyAcquisitionReadModel(input = {}) {
       proportionalCampaignAllocation: false,
       revenueDedupedBy: 'revenue_jobs.id (revenue_outcomes unique per job) and revenue_payments.id',
       subjectIdentity: 'prospect_id → customer_id → opportunity_id',
+      dateSemantics: summarizeDateSemantics(records),
+      customerProspectLinksAmbiguous: ctx.customerLinks.ambiguous.size,
     },
   };
 }
@@ -1375,7 +1842,7 @@ const QUERIES = Object.freeze({
           WHERE client_id = $1
           ORDER BY created_at ASC
           LIMIT $2`,
-  payments: `SELECT id, client_id, job_id, status, amount_cents, refunded_amount_cents, received_at, created_at
+  payments: `SELECT id, client_id, job_id, provider, external_payment_id, status, amount_cents, refunded_amount_cents, received_at, created_at
                FROM revenue_payments
               WHERE client_id = $1
               ORDER BY created_at ASC
@@ -1406,6 +1873,41 @@ const QUERIES = Object.freeze({
                 FROM prospects
                WHERE client_id = $1 AND id = ANY($2::uuid[])`,
 });
+
+/** PENNY-GADS-008: the tenant's own row, keyed by its id (clients has no client_id). */
+const TENANT_TIME_ZONE_SQL = `SELECT timezone FROM clients WHERE id = $1`;
+const TENANT_TIME_ZONE_COLUMN_SQL = `SELECT 1 AS present FROM information_schema.columns
+  WHERE table_schema = 'public' AND table_name = 'clients' AND column_name = 'timezone'`;
+
+/**
+ * The tenant's configured time zone (fallback reporting zone), in its own
+ * READ ONLY transaction. Returns { timeZone, availability }; never throws for
+ * an absent column.
+ */
+async function loadTenantTimeZone({ pool, tenantId } = {}) {
+  const id = Number(tenantId);
+  if (!Number.isSafeInteger(id) || id <= 0) throw Object.assign(new Error('A valid tenantId is required'), { code: 'TENANT_REQUIRED' });
+  if (!pool || typeof pool.connect !== 'function') {
+    throw Object.assign(new Error('Database pool is unavailable'), { code: 'POOL_UNAVAILABLE' });
+  }
+  const client = await pool.connect();
+  try {
+    await client.query('BEGIN TRANSACTION READ ONLY');
+    const column = await client.query(TENANT_TIME_ZONE_COLUMN_SQL);
+    let timeZone = null;
+    if (column.rows.length) {
+      const row = (await client.query(TENANT_TIME_ZONE_SQL, [id])).rows[0];
+      timeZone = row && row.timezone ? String(row.timezone) : null;
+    }
+    await client.query('COMMIT');
+    return { timeZone, availability: column.rows.length ? 'AVAILABLE' : 'COLUMN_ABSENT' };
+  } catch (err) {
+    try { await client.query('ROLLBACK'); } catch (_) { /* ignore */ }
+    throw err;
+  } finally {
+    client.release();
+  }
+}
 
 const OPTIONAL_TABLES = Object.freeze({
   receipts: 'operator_outcome_receipts',
@@ -1463,7 +1965,22 @@ async function loadFirstPartyAcquisitionBundle({ pool, tenantId, limit = DEFAULT
 
 module.exports = {
   SPEC,
+  SPEC_REVISION,
   READ_MODEL,
+  READ_MODEL_COMPATIBLE_WITH,
+  ATTRIBUTION_CLASS,
+  CAMPAIGN_VERIFICATION,
+  DATE_SEMANTICS,
+  DATE_BASIS,
+  TIME_ZONE_SOURCE,
+  RECONCILIATION_STATUS,
+  dayOf,
+  inWindow,
+  operatorDateSemantics,
+  storedDateSemantics,
+  resolveReportingTimeZone,
+  attributionClassOf,
+  buildPlatformScopes,
   MEASURE_SOURCE,
   ATTRIBUTION_SCOPE,
   STAGE_EVIDENCE,
@@ -1477,4 +1994,6 @@ module.exports = {
   classifyScope,
   buildFirstPartyAcquisitionReadModel,
   loadFirstPartyAcquisitionBundle,
+  loadTenantTimeZone,
+  TENANT_TIME_ZONE_SQL,
 };

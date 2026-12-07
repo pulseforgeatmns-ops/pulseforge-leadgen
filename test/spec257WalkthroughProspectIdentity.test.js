@@ -280,7 +280,13 @@ describe('SPEC-257 — captureWalkthroughLead identity bridge', () => {
     assert.equal(row.source, 'website_walkthrough');
     assert.equal(row.acquisition_metadata.keep, true);
     assert.equal(row.acquisition_source, 'referral');
-    assert.equal(row.acquisition_metadata.attribution.normalized.lead_source, 'chatgpt_ads');
+    // PENNY-GADS-008: the original acquisition record is preserved; the repeat
+    // submission is appended as a subsequent touch, never a replacement.
+    assert.deepEqual(row.acquisition_metadata.attribution, { old: true });
+    assert.equal(row.acquisition_metadata.attribution_touches.length, 1);
+    const touch = row.acquisition_metadata.attribution_touches[0];
+    assert.equal(touch.normalized.lead_source, 'chatgpt_ads');
+    assert.equal(touch.normalized.touch_role, 'subsequent_touch');
   });
 });
 

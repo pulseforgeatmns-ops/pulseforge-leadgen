@@ -25,6 +25,43 @@ const {
 const SPEC = 'SPEC-PENNY-GADS-005';
 const DEFAULT_WINDOW_DAYS = 30;
 
+/**
+ * PENNY-GADS-008 campaign scopes. `operational` (default, unchanged for every
+ * existing consumer) reads ENABLED + PAUSED campaigns. `historical` reads every
+ * campaign with activity in the window — REMOVED included — plus the account's
+ * own totals, time zone and conversion-date conversions, so historical
+ * economics are complete and reconcilable. Read-only either way.
+ */
+const CAMPAIGN_SCOPE = Object.freeze({ OPERATIONAL: 'operational', HISTORICAL: 'historical' });
+
+function campaignStatusClause(scope) {
+  return scope === CAMPAIGN_SCOPE.HISTORICAL
+    ? "campaign.status IN ('ENABLED', 'PAUSED', 'REMOVED')"
+    : "campaign.status IN ('ENABLED', 'PAUSED')";
+}
+
+function firstRowMetrics(rows) {
+  const row = (rows || [])[0] || {};
+  return { customer: row.customer || {}, metrics: row.metrics || {} };
+}
+
+/** Account-level totals for the window (one row; the date segment is filtered, not selected). */
+function normalizeAccountTotalsRows(rows) {
+  if (!rows || !rows.length) return null;
+  const sum = (pick) => rows.reduce((acc, r) => acc + (Number(pick(r.metrics || {})) || 0), 0);
+  const read = (m, a, b) => (m[a] != null ? m[a] : m[b]);
+  const anyConversions = rows.some((r) => read(r.metrics || {}, 'conversions', 'conversions') != null);
+  return {
+    spend: microsToCurrency(sum((m) => read(m, 'costMicros', 'cost_micros'))),
+    impressions: sum((m) => m.impressions),
+    clicks: sum((m) => m.clicks),
+    platformConversions: anyConversions ? Math.round(sum((m) => m.conversions) * 1000) / 1000 : null,
+    allConversions: rows.some((r) => read(r.metrics || {}, 'allConversions', 'all_conversions') != null)
+      ? Math.round(sum((m) => read(m, 'allConversions', 'all_conversions')) * 1000) / 1000
+      : null,
+  };
+}
+
 function asText(value) {
   return value == null ? '' : String(value).trim();
 }
@@ -278,6 +315,38 @@ function accountAggregatesFromCampaigns(campaigns) {
   };
 }
 
+const ACCOUNT_IDENTITY_GAQL = `
+          SELECT customer.id, customer.time_zone, customer.currency_code
+          FROM customer
+        `;
+
+/**
+ * PENNY-GADS-008: the linked account's time zone and currency, read before the
+ * reporting window is chosen so its boundaries are account-local from the
+ * start. Read-only (OAuth token + googleAds:search). Never throws.
+ */
+async function readGoogleAdsAccountIdentity(input = {}) {
+  const account = input.account;
+  const http = input.http || axios;
+  const versionInfo = resolveGoogleAdsApiVersion();
+  if (!versionInfo.supported || requiredGoogleAdsEnv().length || !account?.refresh_token) {
+    return { availability: AVAILABILITY.UNAVAILABLE, timeZone: null, currency: null };
+  }
+  try {
+    const token = await googleAdsToken(account.refresh_token, http);
+    const customerId = asText(account.account_id).replace(/-/g, '');
+    const { customer } = firstRowMetrics(await gaqlSearchAll(customerId, ACCOUNT_IDENTITY_GAQL, token, http,
+      { apiVersion: versionInfo.version, account }));
+    return {
+      availability: AVAILABILITY.AVAILABLE,
+      timeZone: asText(customer.timeZone || customer.time_zone) || null,
+      currency: asText(customer.currencyCode || customer.currency_code) || null,
+    };
+  } catch (err) {
+    return { availability: AVAILABILITY.ERROR, timeZone: null, currency: null, error: asText(err.message) };
+  }
+}
+
 /**
  * Extended read-only Google Ads evidence for Gate 2 attribution audit.
  */
@@ -314,6 +383,9 @@ async function readGoogleAdsGate2PlatformEvidence(input = {}) {
     const dateClause = campaignDateClause(window);
     const apiOpts = { apiVersion: versionInfo.version, account };
 
+    const campaignScope = input.campaignScope === CAMPAIGN_SCOPE.HISTORICAL
+      ? CAMPAIGN_SCOPE.HISTORICAL
+      : CAMPAIGN_SCOPE.OPERATIONAL;
     const dailyRowsRaw = await gaqlSearchAll(customerId, `
       SELECT
         campaign.id, campaign.name, campaign.status,
@@ -323,7 +395,7 @@ async function readGoogleAdsGate2PlatformEvidence(input = {}) {
         metrics.average_cpc, metrics.conversions, metrics.conversions_value,
         metrics.cost_per_conversion, metrics.cost_micros
       FROM campaign
-      WHERE campaign.status IN ('ENABLED', 'PAUSED')
+      WHERE ${campaignStatusClause(campaignScope)}
         AND ${dateClause}
     `, token, http, apiOpts);
 
@@ -348,6 +420,49 @@ async function readGoogleAdsGate2PlatformEvidence(input = {}) {
     let searchTerms = [];
     let conversionActions = [];
     const partialFailures = [];
+
+    // PENNY-GADS-008 historical scope: account identity, totals, conversion-date conversions.
+    let accountTimeZone = null;
+    let accountCurrency = null;
+    let accountTotals = null;
+    let conversionsByConversionDate = null;
+    if (campaignScope === CAMPAIGN_SCOPE.HISTORICAL) {
+      try {
+        const { customer } = firstRowMetrics(await gaqlSearchAll(customerId, ACCOUNT_IDENTITY_GAQL, token, http, apiOpts));
+        accountTimeZone = asText(customer.timeZone || customer.time_zone) || null;
+        accountCurrency = asText(customer.currencyCode || customer.currency_code) || null;
+      } catch (err) {
+        partialFailures.push({ area: 'customer_identity', message: asText(err.message) });
+      }
+      try {
+        accountTotals = normalizeAccountTotalsRows(await gaqlSearchAll(customerId, `
+          SELECT metrics.cost_micros, metrics.impressions, metrics.clicks,
+                 metrics.conversions, metrics.all_conversions
+          FROM customer
+          WHERE ${dateClause}
+        `, token, http, apiOpts));
+      } catch (err) {
+        partialFailures.push({ area: 'customer_totals', message: asText(err.message) });
+      }
+      try {
+        const rows = await gaqlSearchAll(customerId, `
+          SELECT metrics.conversions_by_conversion_date, metrics.all_conversions_by_conversion_date
+          FROM customer
+          WHERE ${dateClause}
+        `, token, http, apiOpts);
+        const pick = (m, a, b) => (m[a] != null ? m[a] : m[b]);
+        const total = (a, b) => (rows.some((r) => pick(r.metrics || {}, a, b) != null)
+          ? Math.round(rows.reduce((acc, r) => acc + (Number(pick(r.metrics || {}, a, b)) || 0), 0) * 1000) / 1000
+          : null);
+        conversionsByConversionDate = {
+          dateBasis: 'ad_conversion_date',
+          conversions: total('conversionsByConversionDate', 'conversions_by_conversion_date'),
+          allConversions: total('allConversionsByConversionDate', 'all_conversions_by_conversion_date'),
+        };
+      } catch (err) {
+        partialFailures.push({ area: 'customer_conversions_by_conversion_date', message: asText(err.message) });
+      }
+    }
 
     const searchCampaigns = campaigns.filter(
       (row) => asText(row.advertisingChannelType).toUpperCase() === 'SEARCH'
@@ -450,6 +565,16 @@ async function readGoogleAdsGate2PlatformEvidence(input = {}) {
       availability: AVAILABILITY.AVAILABLE,
       observationWindow: window,
       apiVersion: versionInfo.version,
+      campaignScope,
+      ...(campaignScope === CAMPAIGN_SCOPE.HISTORICAL
+        ? {
+          accountTimeZone,
+          account: { customerId, currency: accountCurrency || undefined },
+          accountTotals,
+          conversionsByConversionDate,
+          platformConversionsDateBasis: 'ad_interaction_date',
+        }
+        : {}),
       campaigns,
       aggregatesByStatus,
       aggregates,
@@ -481,6 +606,9 @@ async function readGoogleAdsGate2PlatformEvidence(input = {}) {
 module.exports = {
   SPEC,
   DEFAULT_WINDOW_DAYS,
+  CAMPAIGN_SCOPE,
+  campaignStatusClause,
+  normalizeAccountTotalsRows,
   CONVERSION_TRACKING_STATE,
   normalizeCampaignDailyRow,
   aggregateCampaignTotals,
@@ -492,4 +620,5 @@ module.exports = {
   inferQuoteLeadConversionAction,
   accountAggregatesFromCampaigns,
   readGoogleAdsGate2PlatformEvidence,
+  readGoogleAdsAccountIdentity,
 };

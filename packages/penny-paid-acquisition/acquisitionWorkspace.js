@@ -15,6 +15,8 @@ const {
   MEASURE_SOURCE,
   buildFirstPartyAcquisitionReadModel,
   loadFirstPartyAcquisitionBundle,
+  loadTenantTimeZone,
+  resolveReportingTimeZone,
   resolveWindow,
 } = require('./firstPartyAcquisitionReadModel');
 
@@ -146,11 +148,15 @@ function buildPennyAcquisitionWorkspace(model) {
     readOnly: true,
     googleAdsMutation: false,
     tenantId: model.tenantId,
+    readModel: model.readModel,
+    specRevision: model.specRevision,
     window: model.window,
+    reportingTimeZone: model.reportingTimeZone,
     generatedAt: model.generatedAt,
     platform: model.platform,
     firstParty: model.firstParty,
     byScope: model.byScope,
+    byAttributionClass: model.byAttributionClass,
     integrity: model.integrity,
     objects,
     composition: {
@@ -168,20 +174,36 @@ function buildPennyAcquisitionWorkspace(model) {
   };
 }
 
-async function defaultLoadPlatform({ pool, tenantId, window, http }) {
+async function defaultLoadPlatform({ pool, tenantId, window, windowFor, http }) {
   // Read-only resolver: no schema-ensure DDL (CREATE/ALTER), READ ONLY transaction.
   const { resolveAdAccountsForClientReadOnly } = require('./accountResolution');
-  const { readGoogleAdsGate2PlatformEvidence } = require('./adapters/googleAdsGate2Evidence');
+  const { readGoogleAdsGate2PlatformEvidence, readGoogleAdsAccountIdentity } = require('./adapters/googleAdsGate2Evidence');
   const accounts = await resolveAdAccountsForClientReadOnly({ clientId: tenantId, platform: PLATFORM.GOOGLE_ADS, pool });
   const account = (accounts || []).find((row) => String(row.platform).toLowerCase() === PLATFORM.GOOGLE_ADS);
   if (!account) {
     return { availability: AVAILABILITY.UNAVAILABLE, error: 'No Google Ads account linked to this workspace' };
   }
-  return readGoogleAdsGate2PlatformEvidence({
+  // PENNY-GADS-008: the window is chosen in the account's own time zone before
+  // any metric is read, so its boundaries never change interpretation later.
+  const identity = await readGoogleAdsAccountIdentity({ account, http });
+  const reportingWindow = windowFor ? windowFor(identity.timeZone) : window;
+  const evidence = await readGoogleAdsGate2PlatformEvidence({
     account,
     http,
-    window: { start: window.start, end: window.end, days: window.days, label: `CUSTOM_${window.days}_DAYS` },
+    window: {
+      start: reportingWindow.start, end: reportingWindow.end, days: reportingWindow.days, label: `CUSTOM_${reportingWindow.days}_DAYS`,
+    },
+    // PENNY-GADS-008: historical economics include REMOVED campaigns; the
+    // operational / optimization-eligible scopes are derived from status.
+    campaignScope: 'historical',
   });
+  // The zone that chose the window is the zone the read model counts in; if the
+  // identity read failed, both fall back to the tenant zone together.
+  if (evidence.accountTimeZone && evidence.accountTimeZone !== identity.timeZone) {
+    evidence.accountTimeZoneObservedLater = evidence.accountTimeZone;
+  }
+  evidence.accountTimeZone = identity.timeZone || null;
+  return { ...evidence, reportingWindow };
 }
 
 /**
@@ -203,32 +225,57 @@ function selectPennyAcquisitionObjects(workspace, { ids = null, types = null } =
 async function loadPennyAcquisitionWorkspace(input = {}) {
   const tenantId = Number(input.tenantId);
   const now = input.now || new Date();
-  const window = resolveWindow(input.window || {}, now);
   const loadBundle = input.loadBundle || loadFirstPartyAcquisitionBundle;
   const loadPlatform = input.loadPlatform || defaultLoadPlatform;
+  const loadTimeZone = input.loadTenantTimeZone
+    || (input.pool ? loadTenantTimeZone : async () => ({ timeZone: null, availability: 'NOT_LOADED' }));
+
+  // PENNY-GADS-008: the reporting window is resolved in the Google Ads account
+  // time zone (read first, inside the platform load); the tenant zone is only
+  // the fallback when no account zone is available.
+  let tenantTimeZone = null;
+  let tenantTimeZoneAvailability = 'NOT_LOADED';
+  try {
+    const tz = await loadTimeZone({ pool: input.pool, tenantId });
+    tenantTimeZone = tz?.timeZone || null;
+    tenantTimeZoneAvailability = tz?.availability || 'AVAILABLE';
+  } catch (_) {
+    tenantTimeZoneAvailability = 'ERROR';
+  }
+  const windowFor = (accountTimeZone) => resolveWindow(
+    input.window || {}, now, resolveReportingTimeZone({ accountTimeZone, tenantTimeZone })
+  );
+  const fallbackWindow = windowFor(null);
 
   const [bundleResult, platformResult] = await Promise.allSettled([
     loadBundle({ pool: input.pool, tenantId }),
-    loadPlatform({ pool: input.pool, tenantId, window, http: input.http }),
+    loadPlatform({ pool: input.pool, tenantId, window: fallbackWindow, windowFor, http: input.http }),
   ]);
   if (bundleResult.status === 'rejected') {
     const err = bundleResult.reason || new Error('First-party evidence unavailable');
     err.code = err.code || 'FIRST_PARTY_UNAVAILABLE';
     throw err;
   }
-  const platform = platformResult.status === 'fulfilled'
+  let platform = platformResult.status === 'fulfilled'
     ? platformResult.value
     : { availability: AVAILABILITY.ERROR, error: platformResult.reason?.message || 'Google Ads evidence read failed' };
+  let window = fallbackWindow;
+  if (platform && platform.reportingWindow) {
+    window = platform.reportingWindow;
+    const { reportingWindow, ...rest } = platform;
+    platform = rest;
+  }
 
   const model = buildFirstPartyAcquisitionReadModel({
     tenantId,
     bundle: bundleResult.value.bundle,
     platform,
-    window,
+    window: { start: window.start, end: window.end },
+    tenantTimeZone,
     now,
   });
   const workspace = buildPennyAcquisitionWorkspace(model);
-  workspace.sourceAvailability = bundleResult.value.availability || {};
+  workspace.sourceAvailability = { ...(bundleResult.value.availability || {}), tenantTimeZone: tenantTimeZoneAvailability };
   return workspace;
 }
 
