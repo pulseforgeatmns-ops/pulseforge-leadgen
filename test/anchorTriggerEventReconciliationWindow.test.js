@@ -52,6 +52,9 @@ test('reconciliation scopes api usage to execution window not fixed interval', a
         };
       }
       if (/api_usage_events/.test(sql)) {
+        if (params[1] === 'anchor_trigger_event_research') {
+          return { rows: [] };
+        }
         assert.equal(params[1], '2026-12-07T10:00:01.000Z');
         assert.equal(params[2], '2026-12-07T10:05:00.000Z');
         return { rows: [{ provider: 'google_places', operation: 'text_search', calls: 1, usd_sum: '0.04' }] };
@@ -70,7 +73,7 @@ test('reconciliation scopes api usage to execution window not fixed interval', a
     targetingHash: 'h1',
     cycleId,
   });
-  assert.equal(report.providerUsageScope.mode, 'execution_window');
+  assert.equal(report.providerUsageScope.mode, 'execution_window_fallback');
   assert.equal(report.providerUsage.length, 1);
   assert.ok(!queries.some(q => /interval '6 hours'/.test(q.sql)));
 });

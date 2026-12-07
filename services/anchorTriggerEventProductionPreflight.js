@@ -135,6 +135,26 @@ async function inspectAnchorTriggerEventPreflight(pool, options = {}) {
     report.blockers.push('anchor_procurement_live_search_enabled');
   }
 
+  report.triggerEventPublicWeb = {
+    independentOfProcurementLiveSearch: true,
+    note: 'trigger_event_public_web discovery uses trigger_event_serp_query; not gated on ANCHOR_PROCUREMENT_LIVE_SEARCH',
+  };
+
+  let serpSpendProviderReady = false;
+  try {
+    const { rows } = await pool.query(
+      `SELECT provider, paused FROM api_spend_policies WHERE provider IN ('serpapi') LIMIT 1`,
+    );
+    serpSpendProviderReady = rows.length > 0;
+    report.serpApiSpendProvider = { migrationApplied: serpSpendProviderReady, policy: rows[0] || null };
+  } catch {
+    report.serpApiSpendProvider = {
+      migrationApplied: false,
+      requiredMigration: 'migrations/2026-12-07-serpapi-api-spend-provider.sql',
+    };
+    report.warnings.push('serpapi_api_spend_provider_schema_unverified');
+  }
+
   try {
     const reg = await pool.query("SELECT to_regclass('public.anchor_trigger_event_records') AS rel");
     const allocationSchemaAvailable = Boolean(reg.rows[0]?.rel);
@@ -155,9 +175,46 @@ async function inspectAnchorTriggerEventPreflight(pool, options = {}) {
     report.blockers.push('anchor_trigger_allocation_schema_unavailable');
   }
 
+  const missionBudget = mission?.payload?.structuredMission?.triggerEventResearchBudget
+    || mission?.structuredMission?.triggerEventResearchBudget
+    || null;
+  const authorizedLimits = missionBudget?.limits || {
+    cycleUsd: 2,
+    serpQueries: 8,
+    google_places: { text_search: 3, place_details: 20 },
+    contactEnrichment: { hunter: 0, prospeo: 0, bouncer: 0 },
+  };
+  report.authorizedResearchBudget = {
+    missionPayload: Boolean(missionBudget),
+    authorized: missionBudget?.authorized !== false,
+    targetingHash: missionBudget?.targetingHash || null,
+    limits: authorizedLimits,
+    contactEnrichmentDisabled: (
+      Number(authorizedLimits.contactEnrichment?.hunter || 0) === 0
+      && Number(authorizedLimits.contactEnrichment?.prospeo || 0) === 0
+      && Number(authorizedLimits.contactEnrichment?.bouncer || 0) === 0
+    ),
+    enforcement: {
+      cycleUsdCeiling: `anchorTriggerEventResearchBudget + api_usage_events (scope cycle, budgetScope trigger_event_research)`,
+      sharedSerpCeiling: `trigger_event_serp_query and procurement_serp_query share serpQueries=${authorizedLimits.serpQueries ?? 8}`,
+      serpMeteringMigration: 'migrations/2026-12-07-serpapi-api-spend-provider.sql',
+      reservationRetries: 'failed Serp reservations remain committed; retries require new admission',
+      publicWebIndependentOfProcurementFlag: true,
+    },
+  };
+  if (missionBudget && missionBudget.authorized === false) {
+    report.blockers.push('trigger_event_research_budget_not_authorized');
+  }
+
   report.cycleBudgetEstimate = estimateCanonicalMaxOutboundControlCycle({
     liveProcurementEnabled: report.procurement.liveSearchEnv,
+    triggerEventBudgetLimits: authorizedLimits,
   });
+  report.cycleBudgetEstimate.notes = [
+    'Authoritative caps are mission payload triggerEventResearchBudget.limits (see authorizedResearchBudget).',
+    'Place-details count follows ticket queue depth on the replenishment path.',
+    'Contact enrichment caps at zero skip Hunter/Prospeo on the canonical MOC path.',
+  ];
 
   report.ready = report.blockers.length === 0;
   return report;

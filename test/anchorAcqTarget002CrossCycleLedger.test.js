@@ -13,30 +13,10 @@ const CYCLES = [
 ];
 const TOTALS = [10, 22, 30];
 
+const { buildQualifiedTriggerCandidate } = require('./helpers/triggerEventQualifiedCandidate');
+
 function mk(id, category) {
-  const base = {
-    name: `Org ${id}`,
-    organizationKey: `org-${id}`,
-    location: 'Manchester, NH',
-    vertical: category === 'hiring_shortage' ? 'school' : 'manufacturer',
-    primaryTriggerCategory: category,
-    evidenceUrl: `https://example.test/${id}`,
-  };
-  if (category === 'active_purchasing_or_renewal') {
-    return {
-      ...base,
-      evidenceSummary: 'Janitorial RFP solicitation open for vendor proposals',
-      opportunityStatus: 'open',
-    };
-  }
-  if (category === 'hiring_shortage') {
-    return {
-      ...base,
-      evidenceSummary: 'Custodial staffing vacancy with unfilled janitorial roles',
-      observedFacts: ['staffing gap', 'vacancy'],
-    };
-  }
-  return { ...base, evidenceSummary: `Verified ${category} facility signal` };
+  return buildQualifiedTriggerCandidate(id, category);
 }
 
 function cycleCandidates(plan, startId, targeting) {
