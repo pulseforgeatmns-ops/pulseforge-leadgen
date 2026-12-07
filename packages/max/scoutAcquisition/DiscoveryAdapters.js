@@ -441,6 +441,8 @@ function defaultDiscoveryAdapters(opts = {}) {
   if (hasPublicTriggerObjectives || opts.enableTriggerEventPublicWeb === true) {
     adapters.push(require('../../../services/anchorTriggerEventPublicWebDiscovery').createTriggerEventPublicWebAdapter({
       ...opts.triggerEventPublicWeb,
+      searchFn: opts.searchFn,
+      fetchPage: opts.fetchPage,
       placesProvider: opts.placesProvider,
       fixtures: opts.triggerEventFixtures,
       mode: opts.triggerEventDiscoveryMode,

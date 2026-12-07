@@ -131,17 +131,31 @@ function buildDiscoveryPlan(searchDefinition = {}, opts = {}) {
     }
   }
 
+  const { scheduleTriggerSerpWorkloads } = require('../../../services/anchorTriggerEventResearchScheduling');
+  const budgetLimits = searchDefinition.triggerEventResearch?.budgetLimits
+    || searchDefinition.structuredMission?.triggerEventResearchBudget?.limits
+    || {};
+  const scheduled = scheduleTriggerSerpWorkloads(workloads, {
+    serpQueryBudget: opts.serpQueryBudget ?? budgetLimits.serpQueries ?? 8,
+    cycleKey: opts.cycleKey || searchDefinition.cycleKey || '0',
+    triggerEventResearch: triggerResearch,
+    allocation: opts.triggerEventAllocation,
+  });
+
   return {
     missionGeography: searchDefinition.geography && searchDefinition.geography.label,
     cities,
     concepts,
     sources: externalSources,
-    workloads,
+    workloads: scheduled.workloads,
+    serpScheduling: scheduled.scheduling,
     totals: {
       cities: cities.length,
       concepts: concepts.length,
       sources: externalSources.length,
-      searches: workloads.length,
+      searches: scheduled.workloads.length,
+      serpScheduled: scheduled.scheduling?.serpScheduled ?? null,
+      serpDeferred: scheduled.scheduling?.serpDeferred ?? null,
     },
   };
 }

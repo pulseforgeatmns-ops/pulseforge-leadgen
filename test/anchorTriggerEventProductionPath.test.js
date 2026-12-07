@@ -6,6 +6,8 @@ const assert = require('node:assert/strict');
 
 const { TRIGGER_CATEGORIES } = require('../config/anchorTriggerEventTargeting');
 
+const { fixtureFetchPage } = require('./helpers/triggerEventFixturePages');
+
 const FIXTURE_HITS = [
   {
     triggerCategory: TRIGGER_CATEGORIES.opening_or_expansion,
@@ -128,7 +130,11 @@ test('discovery plan materializes Serp workloads from triggerEventResearch objec
 test('provider Serp responses undergo investigation and produce qualified trigger candidates', async () => {
   const { createTriggerEventPublicWebAdapter } = require('../services/anchorTriggerEventPublicWebDiscovery');
   const { qualifyTriggerEventCandidate } = require('../services/anchorTriggerEventQualification');
-  const adapter = createTriggerEventPublicWebAdapter({ mode: 'fixture', fixtures: FIXTURE_HITS });
+  const adapter = createTriggerEventPublicWebAdapter({
+    mode: 'fixture',
+    fixtures: FIXTURE_HITS,
+    fetchPage: fixtureFetchPage(FIXTURE_HITS),
+  });
   const targeting = missionSource().payload.structuredMission.targetingStrategy;
   const categories = new Set();
   for (const hit of FIXTURE_HITS) {
@@ -145,8 +151,8 @@ test('provider Serp responses undergo investigation and produce qualified trigge
   assert.equal(categories.has(TRIGGER_CATEGORIES.regulatory_or_compliance), true);
   assert.equal(categories.has(TRIGGER_CATEGORIES.construction_turnover_or_occupancy), true);
   assert.equal(categories.has(TRIGGER_CATEGORIES.hiring_shortage), true);
-  assert.equal(categories.has(TRIGGER_CATEGORIES.active_purchasing_or_renewal), false,
-    'snippet-only procurement must not qualify as verified open purchasing');
+  assert.equal(categories.has(TRIGGER_CATEGORIES.active_purchasing_or_renewal), true,
+    'open RFP on source page should qualify when procurement text is on retrieved page');
 });
 
 test('mocked Serp boundary drives queries from deficits and feeds allocation buffer', async () => {
@@ -173,11 +179,16 @@ test('mocked Serp boundary drives queries from deficits and feeds allocation buf
   };
   const serpQueryText = buildSerpQuery(workload, { geography: { state: 'NH' } });
   assert.match(serpQueryText, /new facility Manchester/i);
+  const pageHtml = `<p>Plant Co announced new location expansion with ribbon cutting on 2026-06-15.</p>
+    <p>Regional business journal coverage for Greater Manchester NH manufacturing and warehouse operators.</p>`;
+  const fetchPage = async (url) => ({
+    ok: true, status: 200, url, text: pageHtml,
+  });
   const { candidates } = await discoverTriggerEventSerpWorkload({
     tenantId: '10',
     geography: { state: 'NH' },
     _coverageWorkload: workload,
-  }, { searchFn });
+  }, { searchFn, fetchPage });
   assert.equal(queries.length, 1);
   assert.equal(queries[0].operation, 'trigger_event_serp_query');
   assert.equal(candidates.length, 1);
@@ -194,4 +205,36 @@ test('mocked Serp boundary drives queries from deficits and feeds allocation buf
     targeting,
   });
   assert.ok(plan.admitted.length >= 1);
+});
+
+test('Serp scheduling caps at eight queries and rotates across category deficits', () => {
+  const { scheduleTriggerSerpWorkloads } = require('../services/anchorTriggerEventResearchScheduling');
+  const workloads = [];
+  for (const cat of Object.values(TRIGGER_CATEGORIES)) {
+    for (let i = 0; i < 4; i += 1) {
+      workloads.push({
+        source: 'trigger_event_public_web',
+        triggerCategory: cat,
+        city: ['Manchester', 'Bedford', 'Nashua', 'Hooksett'][i],
+        queryHint: `hint-${i}`,
+      });
+    }
+  }
+  const { workloads: scheduled, scheduling } = scheduleTriggerSerpWorkloads(workloads, {
+    serpQueryBudget: 8,
+    cycleKey: 'cycle-1',
+    allocation: {
+      deficits: Object.fromEntries(Object.values(TRIGGER_CATEGORIES).map((c) => [c, 5])),
+    },
+  });
+  const serp = scheduled.filter((w) => w.source === 'trigger_event_public_web');
+  assert.equal(serp.length, 8);
+  assert.equal(scheduling.serpDeferred, workloads.length - 8);
+  assert.ok(scheduling.categoriesRepresented.length >= 3, 'anti-starvation: multiple categories in one cycle');
+  const noDeficit = scheduleTriggerSerpWorkloads(workloads, {
+    serpQueryBudget: 8,
+    allocation: { deficits: { [TRIGGER_CATEGORIES.opening_or_expansion]: 0 } },
+  });
+  const opening = noDeficit.workloads.filter((w) => w.triggerCategory === TRIGGER_CATEGORIES.opening_or_expansion);
+  assert.equal(opening.length, 0);
 });

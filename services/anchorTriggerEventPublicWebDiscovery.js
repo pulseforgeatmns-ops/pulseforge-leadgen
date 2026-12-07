@@ -53,6 +53,7 @@ async function discoverTriggerEventSerpWorkload(searchDefinition = {}, opts = {}
         vertical: workload.vertical || (Array.isArray(workload.verticals) && workload.verticals[0]) || null,
         validateWithPlaces: opts.validateWithPlaces === true,
         placesProvider: opts.placesProvider,
+        fetchPage: opts.fetchPage,
       },
     );
     if (outcome.rejected) {
@@ -87,6 +88,7 @@ function createTriggerEventPublicWebAdapter(opts = {}) {
           triggerCategory: wl.triggerCategory || hit.triggerCategory,
           city: wl.city || hit.city,
           vertical: hit.vertical,
+          fetchPage: opts.fetchPage,
         });
         if (!outcome.rejected) candidates.push(outcome.candidate);
       }

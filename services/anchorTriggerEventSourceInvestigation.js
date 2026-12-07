@@ -3,12 +3,13 @@
 const { TRIGGER_CATEGORIES } = require('../config/anchorTriggerEventTargeting');
 const { evidenceRecord } = require('./anchorTriggerEventQualification');
 const { asText } = require('../packages/max/scoutAcquisition/Types');
+const { fetchTriggerSourcePage, classifyFreshness } = require('./anchorTriggerEventSourcePage');
 
 const CATEGORY_EVENT_PATTERNS = Object.freeze({
   [TRIGGER_CATEGORIES.opening_or_expansion]: /\b(new location|expansion|opening|grand opening|relocated|ribbon cutting)\b/i,
   [TRIGGER_CATEGORIES.regulatory_or_compliance]: /\b(inspection|violation|compliance|sanitation|remediation|order to correct)\b/i,
   [TRIGGER_CATEGORIES.construction_turnover_or_occupancy]: /\b(permit|renovation|tenant improvement|occupancy|construction completion|build-out)\b/i,
-  [TRIGGER_CATEGORIES.hiring_shortage]: /\b(staffing shortage|unfilled|vacancy|vacancies|hiring surge|now hiring)\b/i,
+  [TRIGGER_CATEGORIES.hiring_shortage]: /\b(staffing shortage|unfilled|vacancy|vacancies|hiring surge|staffing gap)\b/i,
   [TRIGGER_CATEGORIES.active_purchasing_or_renewal]: /\b(rfp|solicitation|bid opportunity|contract renewal|procurement)\b/i,
 });
 
@@ -21,11 +22,23 @@ function extractOrganizationName(title = '', link = '') {
   return asText(parts[0]).slice(0, 160) || t.slice(0, 160);
 }
 
-function observedFactsFromHit(hit = {}) {
-  const facts = [];
-  if (hit.title) facts.push(asText(hit.title));
-  if (hit.snippet) facts.push(asText(hit.snippet));
-  return facts.filter(Boolean);
+function snippetFacts(hit = {}) {
+  return [hit.title, hit.snippet].map(asText).filter(Boolean).map((line) => ({
+    basis: 'search_result_snippet',
+    text: line,
+    verified: false,
+  }));
+}
+
+function pageFacts(pageText = '', category) {
+  const pattern = CATEGORY_EVENT_PATTERNS[category];
+  if (!pattern || !pageText) return [];
+  const sentences = pageText.split(/(?<=[.!?])\s+/).filter((s) => pattern.test(s));
+  return sentences.slice(0, 5).map((text) => ({
+    basis: 'source_page_excerpt',
+    text: text.slice(0, 500),
+    verified: true,
+  }));
 }
 
 function categorySupportedByText(category, text) {
@@ -34,85 +47,149 @@ function categorySupportedByText(category, text) {
   return pattern.test(text);
 }
 
-function inferOpportunityStatus(category, text) {
-  if (category === TRIGGER_CATEGORIES.active_purchasing_or_renewal) {
-    if (/\b(awarded|cancelled|closed|expired)\b/i.test(text)) return 'closed';
-    if (/\b(open|active|posted|accepting bids)\b/i.test(text)) return 'open';
-    return 'unknown';
-  }
-  return null;
+function inferProcurementStatusFromPage(pageText = '') {
+  const lower = pageText.toLowerCase();
+  if (/\b(awarded|cancelled|canceled|closed|expired)\b/.test(lower)) return 'closed';
+  if (/\b(open for bid|currently open|accepting bids|solicitation open|posted)\b/.test(lower)) return 'open';
+  if (/\b(rfp|solicitation|bid)\b/.test(lower)) return 'unknown';
+  return 'unknown';
 }
 
-/**
- * Turn a Serp organic hit into a trigger candidate shell. Does not assert procurement verification
- * from snippets alone — purchasing lane marks statusAuthority search_snippet until page evidence exists.
- */
-function buildCandidateFromSerpHit(hit = {}, ctx = {}) {
+function preScreenSerpHit(hit = {}, ctx = {}) {
   const category = ctx.triggerCategory;
   const city = asText(ctx.city);
   const link = asText(hit.link);
   const title = asText(hit.title);
   const snippet = asText(hit.snippet);
+  if (!link) return { rejected: true, reason: 'missing_source_url' };
   const blob = `${title} ${snippet}`.toLowerCase();
   const orgName = extractOrganizationName(title, link);
-  const location = city ? `${city}, NH` : null;
-
+  if (!orgName) return { rejected: true, reason: 'missing_organization_identity' };
   if (GENERIC_BUSINESS_ONLY.test(blob) && !categorySupportedByText(category, blob)) {
     return { rejected: true, reason: 'generic_business_description' };
   }
   if (!categorySupportedByText(category, blob)) {
-    return { rejected: true, reason: 'trigger_event_not_supported_by_source_text' };
+    return { rejected: true, reason: 'trigger_event_not_supported_by_snippet' };
+  }
+  return {
+    rejected: false,
+    orgName,
+    link,
+    title,
+    snippet,
+    city,
+    category,
+    snippetFacts: snippetFacts(hit),
+  };
+}
+
+/**
+ * Investigate a Serp organic hit: snippet pre-screen → retrieve source page → page-grounded evidence only.
+ * Snippet text is never treated as independently verified source evidence.
+ */
+async function investigateSerpHit(hit = {}, ctx = {}) {
+  const pre = preScreenSerpHit(hit, ctx);
+  if (pre.rejected) return pre;
+
+  const page = await fetchTriggerSourcePage(pre.link, { fetchPage: ctx.fetchPage });
+  if (page.status !== 'retrieved') {
+    return { rejected: true, reason: `source_page_${page.status}`, sourceInvestigation: page };
   }
 
-  const opportunityStatus = inferOpportunityStatus(category, blob);
-  const observedFacts = observedFactsFromHit(hit);
-  const triggerEvidence = evidenceRecord({
-    organizationName: orgName,
-    facilityLocation: location,
-    discoveryChannel: 'trigger_event_public_web',
-    evidenceUrl: link,
-    evidenceSummary: title || snippet,
-    eventDate: hit.eventDate || null,
-    publicationDate: hit.publicationDate || null,
-    observedAt: hit.observedAt || new Date().toISOString(),
-    opportunityStatus,
-    primaryTriggerCategory: category,
-    observedFacts,
-    derivedConclusions: [],
-    procurement: category === TRIGGER_CATEGORIES.active_purchasing_or_renewal
-      ? {
-        officialUrl: link,
-        title,
-        status: opportunityStatus || 'unknown',
-        statusAuthority: 'search_snippet',
-        placeOfPerformance: location,
-      }
-      : null,
-  });
+  const pageBlob = `${pre.title} ${page.pageText || ''}`.toLowerCase();
+  if (!categorySupportedByText(pre.category, pageBlob)) {
+    return { rejected: true, reason: 'trigger_event_not_supported_by_source_page', sourceInvestigation: page };
+  }
 
-  if (category === TRIGGER_CATEGORIES.hiring_shortage) {
-    const postingOnly = /\b(job posting|careers page|now hiring)\b/i.test(blob)
-      && !/\b(shortage|unfilled|vacancy|staffing gap)\b/i.test(blob);
-    if (postingOnly) {
-      return { rejected: true, reason: 'generic_job_posting_insufficient', triggerEvidence };
+  const facts = [
+    ...pre.snippetFacts,
+    ...pageFacts(page.pageText, pre.category),
+  ];
+  const pageOnlyFacts = facts.filter((f) => f.basis === 'source_page_excerpt').map((f) => f.text);
+  if (!pageOnlyFacts.length) {
+    return { rejected: true, reason: 'unsupported_inference_no_page_facts', sourceInvestigation: page };
+  }
+
+  const freshness = page.freshness?.status === 'fresh' || page.freshness?.status === 'unknown'
+    ? page.freshness
+    : classifyFreshness(page.freshness?.dates || [], ctx.freshness || {});
+  if (freshness.status === 'stale') {
+    return { rejected: true, reason: 'stale_event', sourceInvestigation: page, freshness };
+  }
+  if (freshness.status === 'ambiguous_date') {
+    return { rejected: true, reason: 'ambiguous_event_date', sourceInvestigation: page, freshness };
+  }
+
+  let opportunityStatus = null;
+  let statusAuthority = null;
+  let procurement = null;
+  if (pre.category === TRIGGER_CATEGORIES.active_purchasing_or_renewal) {
+    opportunityStatus = inferProcurementStatusFromPage(page.pageText);
+    statusAuthority = 'source_page_excerpt';
+    procurement = {
+      officialUrl: page.finalUrl || pre.link,
+      title: pre.title,
+      status: opportunityStatus,
+      statusAuthority,
+      placeOfPerformance: pre.city ? `${pre.city}, NH` : null,
+    };
+    if (opportunityStatus !== 'open') {
+      return { rejected: true, reason: 'procurement_not_open_on_source_page', sourceInvestigation: page, procurement };
     }
   }
 
-  return {
-    rejected: false,
-    candidate: {
-      name: orgName,
-      location,
-      vertical: ctx.vertical || 'managed_facilities',
-      industry: ctx.vertical || 'managed_facilities',
-      website: null,
-      discoveryChannel: 'trigger_event_public_web',
-      discoverySource: 'trigger_event_public_web',
-      primaryTriggerCategory: category,
-      triggerEvidence,
-      organizationKey: asText(hit.organizationKey || link || orgName).toLowerCase(),
+  const triggerEvidence = evidenceRecord({
+    organizationName: pre.orgName,
+    facilityLocation: pre.city ? `${pre.city}, NH` : null,
+    discoveryChannel: 'trigger_event_public_web',
+    evidenceUrl: page.finalUrl || pre.link,
+    evidenceSummary: pageOnlyFacts[0],
+    eventDate: freshness.eventDate,
+    publicationDate: freshness.publicationDate,
+    observedAt: page.observedAt,
+    opportunityStatus,
+    primaryTriggerCategory: pre.category,
+    observedFacts: pageOnlyFacts,
+    derivedConclusions: [],
+    procurement,
+    sourceInvestigation: {
+      status: page.status,
+      httpStatus: page.httpStatus,
+      finalUrl: page.finalUrl,
+      freshness: freshness.status,
+      evidenceAuthority: 'source_page_excerpt',
     },
+  });
+
+  if (pre.category === TRIGGER_CATEGORIES.hiring_shortage) {
+    const pageText = page.pageText || '';
+    const postingOnly = /\b(job posting|careers page|now hiring)\b/i.test(pageText)
+      && !/\b(shortage|unfilled|vacancy|staffing gap)\b/i.test(pageText);
+    if (postingOnly) {
+      return { rejected: true, reason: 'generic_job_posting_insufficient', triggerEvidence, sourceInvestigation: page };
+    }
+  }
+
+  let candidate = {
+    name: pre.orgName,
+    location: pre.city ? `${pre.city}, NH` : null,
+    vertical: ctx.vertical || 'managed_facilities',
+    industry: ctx.vertical || 'managed_facilities',
+    website: null,
+    discoveryChannel: 'trigger_event_public_web',
+    discoverySource: 'trigger_event_public_web',
+    primaryTriggerCategory: pre.category,
+    triggerEvidence,
+    organizationKey: asText(hit.organizationKey || page.finalUrl || pre.orgName).toLowerCase(),
   };
+
+  if (ctx.validateWithPlaces) {
+    candidate = await validateIdentityWithPlaces(candidate, {
+      placesProvider: ctx.placesProvider,
+      city: pre.city,
+    });
+  }
+  return { rejected: false, candidate, sourceInvestigation: page };
 }
 
 async function validateIdentityWithPlaces(candidate, { placesProvider, city } = {}) {
@@ -127,13 +204,13 @@ async function validateIdentityWithPlaces(candidate, { placesProvider, city } = 
   };
   try {
     const hits = await placesProvider.collectEvidence(evidenceRequest);
-    const hit = (hits || [])[0];
-    if (!hit) return { ...candidate, identityValidation: 'places_no_match' };
+    const match = (hits || [])[0];
+    if (!match) return { ...candidate, identityValidation: 'places_no_match' };
     return {
       ...candidate,
-      placeId: hit.placeId || hit.place_id || null,
-      address: hit.address || candidate.location,
-      website: hit.website || candidate.website,
+      placeId: match.placeId || match.place_id || null,
+      address: match.address || candidate.location,
+      website: match.website || candidate.website,
       identityValidation: 'places_matched',
     };
   } catch {
@@ -141,22 +218,17 @@ async function validateIdentityWithPlaces(candidate, { placesProvider, city } = 
   }
 }
 
-async function investigateSerpHit(hit, ctx = {}) {
-  const built = buildCandidateFromSerpHit(hit, ctx);
-  if (built.rejected) return built;
-  let candidate = built.candidate;
-  if (ctx.validateWithPlaces) {
-    candidate = await validateIdentityWithPlaces(candidate, {
-      placesProvider: ctx.placesProvider,
-      city: ctx.city,
-    });
-  }
-  return { rejected: false, candidate };
+/** @deprecated use investigateSerpHit — kept for unit tests of pre-screen only */
+function buildCandidateFromSerpHit(hit, ctx) {
+  const pre = preScreenSerpHit(hit, ctx);
+  if (pre.rejected) return pre;
+  return { rejected: true, reason: 'source_page_investigation_required' };
 }
 
 module.exports = {
   CATEGORY_EVENT_PATTERNS,
   buildCandidateFromSerpHit,
   investigateSerpHit,
+  preScreenSerpHit,
   extractOrganizationName,
 };
