@@ -66,3 +66,38 @@ node scripts/anchorDailyOutbound.js status
 Require exactly one new frozen envelope with one `pending` item, `qualificationDisposition=pursue`, a matching latest `qualificationRecordHash`, consistent candidate/company/prospect IDs, fresh email verification, canonical sender, safe Paige copy and zero provider attempts. If no such item exists, stop; another candidate or evidence review is required. Do not change daily or total caps.
 
 Live-send activation requires separate operator approval of the exact recipient and message. No command in this procedure changes mode to `active`, turns on the outbound flag, or sends email.
+
+## December 7 producer and authority checks
+
+Max cycle `moc_10_ee3a692e4335cbee` reported 91 queue rows eligible *by enrichment age and vertical*, but `enrichmentConsidered=0`. Eligibility is not provider authority. The trigger-event ramp skips contact enrichment when the mission budget has all Hunter, Prospeo, and Bouncer caps at zero, or while `deferContactEnrichment` applies before a prior trigger-event cycle. Inspect the frozen mission budget before attributing the zero to a queue selector defect. Do not raise caps or reset attempt clocks as a canary repair.
+
+`cleanInventory=1` is the legacy CRM contact inventory count before canonical facility-buyer qualification. The existing frozen pending item can account for `pendingPrepared=1`; neither counter establishes an executable qualified item. `netNewQualified=3` comes from three `retainedForResearch` rows, while `newQueueAdmissions=0`, `newPromotions=0`, `netNewCleanInventory=0`, and latest canonical pursue decisions were zero. Those three are evidence work, not qualified contacts. The three website investigations returned zero supported buyer evidence and zero classification admissions. Treat `evidence_progress` as process activity, not acquisition yield.
+
+The Max refill planner requires an active-mode grant. A valid shadow grant may still prepare a frozen envelope through the daily tick. A shadow cycle now reports `shadow_refill_not_authorized` instead of the ambiguous `grant_inactive`; this is a reporting correction and grants no extra authority. The current pending item also already covers the one-item cap. Review and supersede the rejected envelope under the procedure above before seeking a replacement.
+
+Read-only Render shell checks for exact budget and latest canonical decisions:
+
+```sh
+psql "$DATABASE_URL" -X -v ON_ERROR_STOP=1 <<'SQL'
+BEGIN READ ONLY;
+SELECT id, COALESCE(payload->'structuredMission'->'triggerEventResearchBudget',
+                    payload->'triggerEventResearchBudget') AS trigger_event_research_budget
+FROM acquisition_missions
+WHERE tenant_id='10' AND id='mission_anchor_trigger_events_d4485c27a777a54f886d';
+WITH latest AS (
+  SELECT DISTINCT ON (candidate_id) candidate_id, prospect_id, company_id,
+         disposition, record_hash, decided_at, record
+  FROM acquisition_candidate_decisions
+  WHERE tenant_id='10'
+  ORDER BY candidate_id, decided_at DESC, id DESC
+)
+SELECT candidate_id, prospect_id, company_id, disposition, record_hash,
+       decided_at, record->'evidence' AS evidence
+FROM latest
+WHERE disposition='pursue'
+ORDER BY decided_at DESC;
+COMMIT;
+SQL
+```
+
+If the pursue query remains empty, the replacement is blocked. Inspect the 91 eligible queue rows through existing Scout diagnostics and continue only authorized research on CRM contacts with real facility-buyer evidence. A future cycle must show a canonical `pursue` decision tied to the same prospect and company, a verified contact, Paige copy, and one new pending frozen item. Zero provider sends in shadow mode remains mandatory.
