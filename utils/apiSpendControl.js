@@ -5,7 +5,7 @@ const { readFileSync } = require('fs');
 const path = require('path');
 const { PLACES_UPPER_BOUND } = require('./apiPricing');
 const ready = new WeakMap();
-const PROVIDERS = new Set(['google_places', 'anthropic', 'google_gemini', 'hunter', 'bouncer']);
+const PROVIDERS = new Set(['google_places', 'anthropic', 'google_gemini', 'hunter', 'bouncer', 'serpapi']);
 const LIMITS = ['daily_request_limit', 'monthly_request_limit', 'daily_usd_limit', 'monthly_usd_limit'];
 const COST_SQL = `CASE endpoint ${Object.entries(PLACES_UPPER_BOUND).map(([k, v]) => `WHEN '${k}' THEN ${v}`).join(' ')} ELSE NULL END`;
 const defaultDb = () => require('../db');
@@ -101,11 +101,11 @@ async function assertApiUsageSchema(db = defaultDb()) {
   await db.query('SELECT id,provider,agent_name,tenant_id,mission_id,operation,requested_model,model,status,reserved_usd,estimated_usd,pricing_basis,created_at,usage,http_status,finished_at FROM api_usage_events LIMIT 0');
   await db.query('SELECT provider,paused,daily_request_limit,monthly_request_limit,daily_usd_limit,monthly_usd_limit FROM api_spend_policies LIMIT 0');
 }
-async function reserveApiCall(metadata, { db = defaultDb(), existingSchemaOnly = false } = {}) {
+async function reserveApiCall(metadata, { db = defaultDb(), existingSchemaOnly = false, client = null } = {}) {
   if (isHermeticOfflineDatabaseUrl()) throw offlineApiSpendError();
   const provider = validProvider(metadata.provider);
   await (existingSchemaOnly ? assertApiUsageSchema(db) : ensureApiUsageSchema(db));
-  return transaction(db, async c => {
+  const reserveOnClient = async (c) => {
     await lockProvider(c, provider);
     const policy = (await c.query('SELECT * FROM api_spend_policies WHERE provider = $1', [provider])).rows[0];
     // The bounded path has its own durable lifetime cap. Under the same
@@ -143,13 +143,18 @@ async function reserveApiCall(metadata, { db = defaultDb(), existingSchemaOnly =
     }
     enforcePolicy(policy, totals, estimate);
     const id = randomUUID();
+    const usageJson = metadata.usage && typeof metadata.usage === 'object' && !Array.isArray(metadata.usage)
+      ? metadata.usage : {};
     await c.query(`INSERT INTO api_usage_events
-      (id, provider, agent_name, tenant_id, mission_id, operation, requested_model, model, status, reserved_usd, pricing_basis)
-      VALUES ($1,$2,$3,$4,$5,$6,$7,$7,'reserved',$8,$9)`,
+      (id, provider, agent_name, tenant_id, mission_id, operation, requested_model, model, status, reserved_usd, pricing_basis, usage)
+      VALUES ($1,$2,$3,$4,$5,$6,$7,$7,'reserved',$8,$9,$10::jsonb)`,
     [id, provider, label(metadata.agentName), positiveTenant(metadata.tenantId), metadata.missionId == null ? null : label(metadata.missionId),
-      label(metadata.operation), metadata.model == null ? null : label(metadata.model), estimate, label(metadata.pricingBasis, 'unpriced')]);
+      label(metadata.operation), metadata.model == null ? null : label(metadata.model), estimate, label(metadata.pricingBasis, 'unpriced'),
+      JSON.stringify(usageJson)]);
     return id;
-  }, { boundedLock:existingSchemaOnly });
+  };
+  if (client) return reserveOnClient(client);
+  return transaction(db, reserveOnClient, { boundedLock: existingSchemaOnly });
 }
 async function settleApiCall(id, outcome = {}, { db = defaultDb() } = {}) {
   const status = ['ok', 'error', 'uncertain'].includes(outcome.status) ? outcome.status : 'uncertain';

@@ -5,7 +5,15 @@
 const HUNTER_URL = 'https://api.hunter.io/v2/domain-search';
 
 async function meteredHunterDomainSearch({ params, timeout, tenantId = null, agentName = 'hunter', axiosImpl, spend } = {}) {
-  const { reserveApiCall, settleApiCall } = spend || require('./apiSpendControl');
+  const budgetMod = require('../services/anchorTriggerEventResearchBudget');
+  const scope = budgetMod.getResearchBudgetScope();
+  if (scope?.isContactEnrichmentBlocked?.()) {
+    throw Object.assign(new Error('anchor_trigger_research_enrichment_not_authorized'), {
+      code: 'anchor_trigger_research_enrichment_not_authorized',
+    });
+  }
+  const baseSpend = spend || require('./apiSpendControl');
+  const { reserveApiCall, settleApiCall } = budgetMod.wrapSpendControl(baseSpend);
   const http = axiosImpl || require('axios');
   const id = await reserveApiCall({ provider: 'hunter', agentName, tenantId, operation: 'domain_search',
     pricingBasis: 'request_count', requireRequestLimits: true });

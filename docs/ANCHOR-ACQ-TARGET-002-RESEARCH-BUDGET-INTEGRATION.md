@@ -31,3 +31,31 @@ Preserves the canonical Max→Scout path (`runMaxOutboundControlLoop` / `runBoun
 **Separation without new architecture:** set `scoutWorkBudget = 0` for the first trigger-event cycle only via mission-scoped MOC plan flag (e.g. `skipEnrichmentForCycle: true` read once from mission payload) so discovery + procurement lanes run without enrichment batches; subsequent cycles use default enrichment. Research-only grant path already skips enrichment (`researchOnly`); do not use that for governed trigger missions.
 
 **Alternative (smaller code):** defer enrichment until `triggerEventAllocation.deficits` are non-empty for non-hiring categories — behavior change in `runScoutReplenishment` only, no new tables.
+
+---
+
+## Implementation (branch)
+
+- `services/anchorTriggerEventResearchBudget.js` — mission-scoped admission (`authorized`, `targetingHash`, configurable `limits`), cycle-local advisory lock + `api_usage_events.usage` (`budgetScope`, `cycleId`, `targetingHash`), wraps `reserveApiCall` / `settleApiCall`.
+- Wired into `maxOutboundControlLoop` (tenant 10 + trigger targeting only), `utils/placesApi.js`, `lib/serpapi.js`, `utils/hunterSpend.js` (fail-closed enrichment block on first cycle).
+- Budget exhaustion → `replenishment.status: blocked` with reason `anchor_trigger_research_budget_exhausted` (reconcilable via execution window + `usage.cycleId`).
+
+## Proposed initial production budget (operator mission payload)
+
+Set on the trigger-event successor mission `structuredMission.triggerEventResearchBudget` (limits adjustable without deploy):
+
+```json
+{
+  "authorized": true,
+  "targetingHash": "<canonical targetingStrategyHash at activation>",
+  "deferContactEnrichment": true,
+  "limits": {
+    "cycleUsd": 2.0,
+    "google_places": { "text_search": 3, "place_details": 20 },
+    "serpQueries": 8,
+    "contactEnrichment": { "hunter": 0, "prospeo": 0, "bouncer": 0 }
+  }
+}
+```
+
+After the first allocation cycle delivers ledger rows, contact enrichment follows normal MOC batches unless limits are raised. Shared `api_spend_policies` rows for `google_places`, `hunter`, `bouncer`, and `serpapi` remain the platform fail-closed ceiling under the cycle/mission scope.

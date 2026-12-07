@@ -1,0 +1,286 @@
+'use strict';
+
+const { AsyncLocalStorage } = require('async_hooks');
+const { randomUUID } = require('node:crypto');
+const { LIMIT } = require('./scoutBoundedAcquisitionBudget');
+const { MAX_QUERIES_PER_CYCLE } = require('../config/anchorGovernmentProcurementSources');
+const {
+  resolveTriggerEventTargeting,
+  targetingStrategyHash,
+} = require('../packages/acquisition-mission/AnchorTriggerEventTargeting');
+const { PLACES_UPPER_BOUND } = require('../utils/apiPricing');
+const { ApiSpendError, reserveApiCall, settleApiCall } = require('../utils/apiSpendControl');
+const { assertResearchProviderAllowed } = require('../utils/anchorResearchProviderPause');
+
+const BUDGET_SCOPE = 'anchor_trigger_event_research';
+const LOCK_PREFIX = 'anchor-te-research-budget:';
+const scopeStorage = new AsyncLocalStorage();
+
+const DEFAULT_CYCLE_USD = 2.0;
+const DEFAULT_SERP_PER_QUERY_USD = 0.05;
+const ENRICHMENT_PROVIDERS = new Set(['hunter', 'prospeo', 'bouncer']);
+
+const PLACES_OP_LIMIT_KEY = Object.freeze({
+  text_search: 'text_search',
+  place_details: 'place_details',
+  search_text: 'text_search',
+  place_details_v1: 'place_details',
+  nearby_search: 'text_search',
+});
+
+function budgetError(code) {
+  return Object.assign(new Error(code), { code });
+}
+
+function missionPayload(source) {
+  const payload = source?.payload || source || {};
+  return payload.structuredMission || payload;
+}
+
+function normalizeLimits(raw = {}) {
+  const places = raw.google_places || raw.places || {};
+  return {
+    google_places: {
+      text_search: Number.isFinite(Number(places.text_search))
+        ? Number(places.text_search) : LIMIT.text_search,
+      place_details: Number.isFinite(Number(places.place_details))
+        ? Number(places.place_details) : LIMIT.place_details,
+    },
+    cycleUsd: Number.isFinite(Number(raw.cycleUsd)) ? Number(raw.cycleUsd) : DEFAULT_CYCLE_USD,
+    serpQueries: Number.isFinite(Number(raw.serpQueries)) ? Number(raw.serpQueries) : MAX_QUERIES_PER_CYCLE,
+    contactEnrichment: {
+      hunter: Number.isFinite(Number(raw.contactEnrichment?.hunter))
+        ? Number(raw.contactEnrichment.hunter) : 0,
+      prospeo: Number.isFinite(Number(raw.contactEnrichment?.prospeo))
+        ? Number(raw.contactEnrichment.prospeo) : 0,
+      bouncer: Number.isFinite(Number(raw.contactEnrichment?.bouncer))
+        ? Number(raw.contactEnrichment.bouncer) : 0,
+    },
+  };
+}
+
+function resolveTriggerEventResearchBudgetAuthorization(source, { tenantId } = {}) {
+  const targeting = resolveTriggerEventTargeting(source);
+  if (!targeting) return { active: false };
+  const payload = missionPayload(source);
+  const config = payload?.triggerEventResearchBudget;
+  if (!config || config.authorized !== true) {
+    return {
+      active: true,
+      ok: false,
+      reason: 'anchor_trigger_research_budget_unauthorized',
+      blockers: ['anchor_trigger_research_budget_unauthorized'],
+    };
+  }
+  const targetingHash = targetingStrategyHash(targeting);
+  if (config.targetingHash && config.targetingHash !== targetingHash) {
+    return {
+      active: true,
+      ok: false,
+      reason: 'anchor_trigger_research_budget_targeting_mismatch',
+      blockers: ['anchor_trigger_research_budget_targeting_mismatch'],
+    };
+  }
+  const tid = String(tenantId || source?.tenant_id || source?.client_id || '');
+  const missionId = source?.id || source?.missionId || null;
+  if (!missionId) {
+    return {
+      active: true,
+      ok: false,
+      reason: 'anchor_trigger_research_budget_mission_missing',
+      blockers: ['anchor_trigger_research_budget_mission_missing'],
+    };
+  }
+  return {
+    active: true,
+    ok: true,
+    tenantId: tid,
+    missionId: String(missionId),
+    targetingHash,
+    limits: normalizeLimits(config.limits),
+    deferContactEnrichment: config.deferContactEnrichment !== false,
+  };
+}
+
+async function hasPriorTriggerEventCycle(pool, tenantId, missionId, targetingHash) {
+  const reg = await pool.query("SELECT to_regclass('public.anchor_trigger_event_records') AS rel");
+  if (!reg.rows[0]?.rel) return false;
+  const { rows } = await pool.query(
+    `SELECT 1 FROM anchor_trigger_event_records
+     WHERE tenant_id = $1 AND mission_id = $2 AND targeting_hash = $3
+     LIMIT 1`,
+    [String(tenantId), String(missionId), String(targetingHash)],
+  );
+  return rows.length > 0;
+}
+
+async function shouldDeferContactEnrichment(pool, authorization) {
+  if (!authorization?.ok || !authorization.deferContactEnrichment) return false;
+  const prior = await hasPriorTriggerEventCycle(
+    pool,
+    authorization.tenantId,
+    authorization.missionId,
+    authorization.targetingHash,
+  );
+  return !prior;
+}
+
+function lockKey(authorization, cycleId) {
+  return `${LOCK_PREFIX}${authorization.tenantId}:${authorization.missionId}:${authorization.targetingHash}:${cycleId}`;
+}
+
+async function cycleUsageTotals(client, authorization, cycleId) {
+  const { rows } = await client.query(
+    `SELECT operation,
+            count(*)::int AS n,
+            coalesce(sum(coalesce(estimated_usd, reserved_usd, 0)), 0)::numeric AS usd
+     FROM api_usage_events
+     WHERE tenant_id = $1::int
+       AND mission_id = $2
+       AND usage->>'budgetScope' = $3
+       AND usage->>'cycleId' = $4
+       AND usage->>'targetingHash' = $5
+     GROUP BY operation`,
+    [Number(authorization.tenantId), authorization.missionId, BUDGET_SCOPE, cycleId, authorization.targetingHash],
+  );
+  const byOp = Object.create(null);
+  let cycleUsd = 0;
+  for (const row of rows) {
+    byOp[row.operation] = Number(row.n);
+    cycleUsd += Number(row.usd);
+  }
+  const serp = byOp.procurement_serp_query || 0;
+  return { byOp, cycleUsd, serpQueries: serp };
+}
+
+function mapPlacesEndpoint(endpoint) {
+  return PLACES_OP_LIMIT_KEY[endpoint] || null;
+}
+
+function createResearchBudgetAdmission({ pool, authorization, cycleId }) {
+  if (!authorization?.ok) throw budgetError(authorization?.reason || 'anchor_trigger_research_budget_unauthorized');
+
+  const usageBase = {
+    budgetScope: BUDGET_SCOPE,
+    cycleId,
+    targetingHash: authorization.targetingHash,
+  };
+
+  async function admitAndReserve(metadata, options = {}) {
+    const provider = metadata.provider;
+    const operation = metadata.operation;
+    const estimate = metadata.estimatedUsd == null ? null : Number(metadata.estimatedUsd);
+
+    const client = await pool.connect();
+    try {
+      await client.query('BEGIN');
+      await client.query("SET LOCAL lock_timeout = '2s'");
+      await client.query('SELECT pg_advisory_xact_lock(hashtextextended($1, 0))', [lockKey(authorization, cycleId)]);
+      try {
+        assertResearchProviderAllowed(provider, authorization.tenantId);
+      } catch (err) {
+        throw budgetError(err.code || 'research_provider_paused');
+      }
+      const totals = await cycleUsageTotals(client, authorization, cycleId);
+      const limits = authorization.limits;
+
+      if (totals.cycleUsd + (estimate || 0) > limits.cycleUsd + 1e-9) {
+        throw budgetError('anchor_trigger_research_budget_exhausted');
+      }
+
+      if (provider === 'google_places') {
+        const limitKey = mapPlacesEndpoint(operation);
+        if (!limitKey) throw budgetError('anchor_trigger_research_operation_not_authorized');
+        const cap = limits.google_places[limitKey];
+        const used = totals.byOp[operation] || 0;
+        if (used + 1 > cap) throw budgetError('anchor_trigger_research_budget_exhausted');
+      } else if (provider === 'serpapi' && operation === 'procurement_serp_query') {
+        if (totals.serpQueries + 1 > limits.serpQueries) {
+          throw budgetError('anchor_trigger_research_budget_exhausted');
+        }
+      } else if (ENRICHMENT_PROVIDERS.has(provider)) {
+        const cap = limits.contactEnrichment[provider];
+        const used = totals.byOp[operation] || 0;
+        if (cap <= 0 || used + 1 > cap) {
+          throw budgetError('anchor_trigger_research_enrichment_not_authorized');
+        }
+      }
+
+      const id = await reserveApiCall({
+        ...metadata,
+        tenantId: authorization.tenantId,
+        missionId: authorization.missionId,
+        usage: { ...usageBase, ...(metadata.usage || {}) },
+      }, { db: pool, client, existingSchemaOnly: options.existingSchemaOnly });
+      await client.query('COMMIT');
+      return id;
+    } catch (err) {
+      await client.query('ROLLBACK').catch(() => {});
+      throw err;
+    } finally {
+      client.release();
+    }
+  }
+
+  return {
+    authorization,
+    cycleId,
+    usageBase,
+    admitAndReserve,
+    async reserveApiCall(metadata, options) {
+      return admitAndReserve(metadata, options);
+    },
+    settleApiCall,
+    isContactEnrichmentBlocked() {
+      return authorization.deferContactEnrichment
+        && authorization.limits.contactEnrichment.hunter === 0;
+    },
+  };
+}
+
+function getResearchBudgetScope() {
+  return scopeStorage.getStore() || null;
+}
+
+function withResearchBudgetScope(admission, fn) {
+  if (!admission) return fn();
+  return scopeStorage.run(admission, fn);
+}
+
+function wrapSpendControl(spend = {}) {
+  const baseReserve = spend.reserveApiCall || reserveApiCall;
+  const baseSettle = spend.settleApiCall || settleApiCall;
+  return {
+    reserveApiCall: async (metadata, options) => {
+      const scope = getResearchBudgetScope();
+      if (scope) return scope.admitAndReserve(metadata, options);
+      return baseReserve(metadata, options);
+    },
+    settleApiCall: baseSettle,
+  };
+}
+
+function isBudgetExhaustionError(err) {
+  if (!err) return false;
+  const code = err.code || err.message;
+  return code === 'anchor_trigger_research_budget_exhausted'
+    || code === 'anchor_trigger_research_enrichment_not_authorized'
+    || code === 'anchor_trigger_research_budget_unauthorized'
+    || (err instanceof ApiSpendError && /api_(daily|monthly)_/.test(code))
+    || code === 'api_provider_paused'
+    || code === 'api_cost_unknown';
+}
+
+module.exports = {
+  BUDGET_SCOPE,
+  DEFAULT_CYCLE_USD,
+  DEFAULT_SERP_PER_QUERY_USD,
+  resolveTriggerEventResearchBudgetAuthorization,
+  shouldDeferContactEnrichment,
+  createResearchBudgetAdmission,
+  getResearchBudgetScope,
+  withResearchBudgetScope,
+  wrapSpendControl,
+  isBudgetExhaustionError,
+  hasPriorTriggerEventCycle,
+};
