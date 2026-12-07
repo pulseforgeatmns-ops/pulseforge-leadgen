@@ -729,7 +729,8 @@ describe('GADS-009 B: a successful query does not establish a field', () => {
     const b = await collect(fakeGoogle({ rowsByResource: withRows({
       campaign: (q) => (/search_impression_share/.test(q) && /clicks/.test(q) ? many : healthyRows().campaign(q)),
     }) }), { maxRows: 3 });
-    assert.equal(b.sources.daily_metrics.truncated, false); // per-source cap for the series is its own (larger) limit
+    assert.equal(b.sources.daily_metrics.truncated, true); // an explicit caller cap bounds the series too
+    assert.equal(canAssertNoProblem(b, 'daily_metrics', ['impressions']).reason, 'source_truncated');
     const tiny = await collect(fakeGoogle({ rowsByResource: withRows({ ad_group: Array.from({ length: 4 }, (_, i) => ({ adGroup: { id: String(i), status: 'ENABLED' }, campaign: { id: '1' } })) }) }), { maxRows: 3 });
     assert.equal(tiny.sources.ad_group_serving.truncated, true);
     assert.equal(canAssertNoProblem(tiny, 'ad_group_serving', ['status']).reason, 'source_truncated');
@@ -957,10 +958,23 @@ describe('GADS-009 E: baseline readiness (history sufficiency)', () => {
 });
 
 describe('GADS-009 operator live verification script', () => {
-  const { build, OUT } = require('../../../scripts/penny-gads-009/buildLiveVerification');
+  const { build, buildHeredoc, OUT, HEREDOC_OUT } = require('../../../scripts/penny-gads-009/buildLiveVerification');
   it('is generated from the collector modules and stays in sync with them', () => {
     assert.equal(fs.readFileSync(OUT, 'utf8'), build(), 'run: node scripts/penny-gads-009/buildLiveVerification.js');
   });
+  it('the copy-paste heredoc is in sync, quoted, self-contained and needs nothing from the repo', () => {
+    const h = fs.readFileSync(HEREDOC_OUT, 'utf8');
+    assert.equal(h, buildHeredoc());
+    assert.match(h, /^node - --confirm-production --window-days=14 <<'PENNY_GADS_009_EOF'\n/);
+    assert.ok(h.endsWith('\nPENNY_GADS_009_EOF\n'));
+    assert.equal(h.split('\n').filter((l) => l === 'PENNY_GADS_009_EOF').length, 1);
+    // No require of any scripts/ or tests/ file; only deployed package modules, db, dotenv and bare dependencies.
+    assert.ok(!/require\([^)]*scripts\//.test(h));
+    const r = require('child_process').spawnSync('bash', ['-c', `cd ${require('os').tmpdir()} && ${h.replace('--confirm-production --window-days=14', '')}`], { encoding: 'utf8', env: { ...process.env, PENNY_VERIFY_APP_DIR: '' } });
+    assert.equal(r.status, 1, r.stdout + r.stderr); // not in an app dir: refuses cleanly, no crash dump
+    assert.match(r.stderr, /run from the deployed app directory/);
+  });
+
   it('is read-only by construction: no mutate endpoint, no SQL write verb, refuses without confirmation', () => {
     const text = fs.readFileSync(OUT, 'utf8');
     assert.ok(!/:mutate|googleAds:mutate|\.post\([^)]*mutate/i.test(text.replace(/mutate(Requests| endpoints?)/gi, '')));
@@ -968,5 +982,42 @@ describe('GADS-009 operator live verification script', () => {
     const r = require('child_process').spawnSync(process.execPath, [OUT], { encoding: 'utf8' });
     assert.equal(r.status, 2);
     assert.match(r.stdout, /Read-only/);
+  });
+});
+
+describe('GADS-009 truncation never looks like complete evidence', () => {
+  const series = (n) => Array.from({ length: n }, (_, i) => ({ campaign: { id: '1' }, segments: { date: new Date(Date.UTC(2026, 11, 6) - i * 86400000).toISOString().slice(0, 10) }, metrics: { impressions: '5', clicks: '1', costMicros: '1', conversions: 0 } }));
+  const rows = (n) => ({ ...healthyRows(), campaign: (q) => (/search_impression_share/.test(q) && /metrics\.clicks/.test(q) ? series(n) : healthyRows().campaign(q)) });
+
+  it('an explicit row cap bounds every source, including the daily series with its own larger default', async () => {
+    const http = fakeGoogle({ rowsByResource: rows(300) });
+    const b = await collect(http, { maxRows: 200 });
+    const daily = b.sources.daily_metrics;
+    assert.equal(daily.truncated, true);
+    assert.equal(daily.rows.length, 200);
+    assert.ok(http.calls.some((c) => /LIMIT 201\b/.test((c.body || {}).query || '')));
+    assert.equal(daily.windowCoverage.complete, false);
+    assert.equal(canAssertNoProblem(b, 'daily_metrics', ['impressions']).reason, 'source_truncated');
+  });
+
+  it('reports truncation, affected fields, baseline coverage and limitations in the bundle', async () => {
+    const b = await collect(fakeGoogle({ rowsByResource: rows(300) }), { windowDays: 14, window: undefined, maxRows: 200 });
+    assert.equal(b.truncation.any, true);
+    const t = b.truncation.sources.find((s) => s.sourceId === 'daily_metrics');
+    assert.equal(t.rowCap, 200);
+    assert.ok(t.affectedFields.includes('impressions') && t.affectedFields.includes('clicks'));
+    assert.ok(b.limitations.includes('source_truncated:daily_metrics'));
+    assert.ok(b.limitations.includes('history_truncated_baselines_not_established'));
+    assert.equal(b.historyCoverage.truncated, true);
+    assert.deepEqual(b.historyCoverage.satisfied, { priorPeriod: false, trailingMedian: false });
+    // sources that were not truncated are unaffected
+    assert.equal(b.truncation.sources.some((s) => s.sourceId === 'campaign_serving'), false);
+  });
+
+  it('a complete series still satisfies the baselines and reports no truncation', async () => {
+    const b = await collect(fakeGoogle({ rowsByResource: rows(5) }), { windowDays: 14, window: undefined, maxRows: 200 });
+    assert.equal(b.truncation.any, false);
+    assert.equal(b.historyCoverage.truncated, false);
+    assert.deepEqual(b.historyCoverage.satisfied, { priorPeriod: true, trailingMedian: true });
   });
 });

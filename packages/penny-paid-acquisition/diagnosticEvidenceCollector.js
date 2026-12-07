@@ -266,7 +266,8 @@ async function runSource(source, run) {
   const { customerId, tenantId, token, http, apiVersion, account, ctx, maxRows, bounds, clock, reportingTimeZone } = run;
   const startedAt = clock();
   const bound = freshnessBoundFor(source, bounds);
-  const rowCap = source.maxRows || maxRows;
+  // An explicit caller cap is a HARD bound on every source (a source's own larger default never overrides it).
+  const rowCap = run.explicitMaxRows ? Math.min(source.maxRows || maxRows, maxRows) : (source.maxRows || maxRows);
   const provenanceBase = { system: 'google_ads_api', apiVersion, customerId, tenantId };
   const windowOf = () => {
     if (source.windowed === 'recent') return { start: ctx.start, end: ctx.end, timeZone: reportingTimeZone.timeZone, timeZoneSource: reportingTimeZone.source };
@@ -419,6 +420,14 @@ function finalizeBundle(parts) {
   const limitations = [...extraLimitations];
   if (noRead) limitations.push(`no_google_ads_read_performed:${noRead}`);
   if (!identity.established) limitations.push('account_identity_not_established');
+  // Truncation is reported once, loudly: which sources, which fields, and what may no longer be concluded.
+  const truncated = Object.values(sources).filter((src) => src.truncated).map((src) => ({
+    sourceId: src.id,
+    rowCap: Number((/truncated_at_(\d+)_rows/.exec((src.limitations || []).join(' ')) || [])[1]) || null,
+    affectedFields: Object.keys(src.fields || {}),
+    effect: 'rows_beyond_cap_not_observed; no_healthy_or_absence_conclusion_permitted_for_these_fields',
+  }));
+  for (const t of truncated) limitations.push(`source_truncated:${t.sourceId}`);
   return {
     contract: CONTRACT,
     spec: SPEC,
@@ -435,6 +444,7 @@ function finalizeBundle(parts) {
     operationalSignals,
     rejectedAccounts,
     requestAudit: { ...audit, mutateRequests: 0 },
+    truncation: { any: truncated.length > 0, sources: truncated },
     limitations,
   };
 }
@@ -650,6 +660,7 @@ async function collectDiagnosticEvidence(input = {}) {
   const run = {
     customerId, tenantId, token, http, apiVersion: version.version, account, reportingTimeZone,
     ctx: windows, maxRows: Number.isInteger(input.maxRows) && input.maxRows > 0 ? input.maxRows : DEFAULT_MAX_ROWS,
+    explicitMaxRows: Number.isInteger(input.maxRows) && input.maxRows > 0,
     bounds: input.freshnessBoundsMs || {}, clock,
   };
 
@@ -690,7 +701,12 @@ async function collectDiagnosticEvidence(input = {}) {
     requestedStart: historyStart,
     limitedByCap: depth < need.requiredDays,
     cap: MAX_HISTORY_DAYS,
-    satisfied: { priorPeriod: depth >= need.priorPeriod, trailingMedian: depth >= need.trailingMedian },
+    // A truncated daily series is an incomplete one: neither baseline is satisfied by it.
+    truncated: !!(daily && daily.truncated),
+    satisfied: {
+      priorPeriod: depth >= need.priorPeriod && !(daily && daily.truncated) && !!daily && daily.state === STATE.AVAILABLE,
+      trailingMedian: depth >= need.trailingMedian && !(daily && daily.truncated) && !!daily && daily.state === STATE.AVAILABLE,
+    },
     observed: daily && daily.state === STATE.AVAILABLE ? {
       earliestRowDate: earliest,
       spansTrailingMedianRequirement: earliest == null ? null : earliest <= shiftDate(recent.end, -(need.trailingMedian - 1)),
@@ -698,6 +714,7 @@ async function collectDiagnosticEvidence(input = {}) {
     } : null,
   };
 
+  if (historyCoverage.truncated) extraLimitations.push('history_truncated_baselines_not_established');
   return finalizeBundle({
     ...common, customerId, identity, windows, reportingTimeZone, historyCoverage, sources, operationalSignals, rejectedAccounts, extraLimitations,
   });

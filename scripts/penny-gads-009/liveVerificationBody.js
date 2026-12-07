@@ -8,9 +8,10 @@ const SEARCH_BUDGET = 40;
 const ROW_CAP = 200;
 
 function parseArgs(argv) {
-  const a = { confirm: argv.includes('--confirm-production'), days: 14 };
-  for (const x of argv) if (x.startsWith('--window-days=')) a.days = Number(x.split('=')[1]);
-  const unknown = argv.filter((x) => x !== '--confirm-production' && !x.startsWith('--window-days='));
+  const a = { confirm: argv.includes('--confirm-production'), days: 14, rows: ROW_CAP };
+  for (const x of argv) { if (x.startsWith('--window-days=')) a.days = Number(x.split('=')[1]); if (x.startsWith('--max-rows=')) a.rows = Number(x.split('=')[1]); }
+  const unknown = argv.filter((x) => x !== '--confirm-production' && !x.startsWith('--window-days=') && !x.startsWith('--max-rows='));
+  if (!Number.isInteger(a.rows) || a.rows < 50 || a.rows > 2000) throw new Error('--max-rows must be an integer 50..2000');
   if (unknown.length) throw new Error(`Unknown argument(s): ${unknown.join(', ')}`);
   if (!Number.isInteger(a.days) || a.days < 1 || a.days > 60) throw new Error('--window-days must be an integer 1..60');
   return a;
@@ -43,18 +44,18 @@ async function main() {
   const args = parseArgs(process.argv.slice(2));
   if (!args.confirm) {
     console.log(`SPEC-PENNY-GADS-009 PR 1 live collector verification (tenant ${ANCHOR_CLIENT_ID})
-Usage: node - --confirm-production [--window-days=14]  (read from stdin; see PR)
+Usage: node - --confirm-production [--window-days=14] [--max-rows=200] <<'EOF' ...
 Read-only: Google Ads OAuth refresh + googleAds:search (budget ${SEARCH_BUDGET}); SELECT-only SQL. No keyword text, identities or credentials are printed.`);
     process.exit(2);
   }
-  require('dotenv').config({ quiet: true });
-  const pool = require(path.join(process.cwd(), 'db'));
+  __baseReq('dotenv').config({ quiet: true });
+  const pool = __baseReq(path.join(__base, 'db'));
   const log = { sql: 0, sqlRejected: 0 };
   const guarded = guardPool(pool, log);
   const t0 = Date.now();
   const bundle = await collectDiagnosticEvidence({
     tenantId: ANCHOR_CLIENT_ID, pool: guarded, window: undefined, windowDays: args.days,
-    maxRows: ROW_CAP, maxSearchRequests: SEARCH_BUDGET,
+    maxRows: args.rows, maxSearchRequests: SEARCH_BUDGET,
   });
 
   const id = bundle.identity || {};
@@ -78,16 +79,26 @@ Read-only: Google Ads OAuth refresh + googleAds:search (budget ${SEARCH_BUDGET})
   out((bundle.operationalSignals || []).length ? 'FAIL' : 'PASS', 'no operational account failure', (bundle.operationalSignals || []).map((x) => `${x.sourceId}:${x.kind}`).join(', ') || null);
   const hc = bundle.historyCoverage;
   if (hc) {
-    out(hc.satisfied.priorPeriod ? 'PASS' : 'INFO', `history for prior-period baseline: need ${hc.requiredDays.priorPeriod}d, collected ${hc.collectedDays}d`);
-    out(hc.satisfied.trailingMedian ? 'PASS' : 'INFO', `history for 8-week median: need ${hc.requiredDays.trailingMedian}d, collected ${hc.collectedDays}d`, hc.observed ? `earliest row ${hc.observed.earliestRowDate} (not an activation date)` : null);
+    out(hc.satisfied.priorPeriod ? 'PASS' : 'INFO', `history for prior-period baseline: need ${hc.requiredDays.priorPeriod}d, requested ${hc.collectedDays}d${hc.truncated ? ' (series TRUNCATED: not established)' : ''}`);
+    out(hc.satisfied.trailingMedian ? 'PASS' : 'INFO', `history for 8-week median: need ${hc.requiredDays.trailingMedian}d, requested ${hc.collectedDays}d${hc.truncated ? ' (series TRUNCATED: not established)' : ''}`, hc.observed ? `earliest row ${hc.observed.earliestRowDate} (not an activation date)` : null);
   }
+  const tr = bundle.truncation || { any: false, sources: [] };
+  console.log('\n-- truncation (a truncated source establishes nothing about health) --');
+  out(tr.any ? 'INCOMPLETE' : 'PASS', tr.any ? `${tr.sources.length} source(s) hit the ${args.rows}-row cap` : `no source reached the ${args.rows}-row cap`);
+  for (const t of tr.sources) {
+    out('INCOMPLETE', `${t.sourceId}: truncated at ${t.rowCap} rows`, `affected fields: ${t.affectedFields.join(', ')}`);
+    console.log(`             no healthy/absence conclusion permitted; canAssertNoProblem refuses (${canAssertNoProblem(bundle, t.sourceId, [t.affectedFields[0]]).reason})`);
+  }
+  if (hc && hc.truncated) out('INCOMPLETE', 'daily history truncated: neither baseline method is established', 're-run with a larger --max-rows to verify baseline coverage');
   const ra = bundle.requestAudit || {};
   out(ra.rejectedRequests === 0 && ra.mutateRequests === 0 ? 'PASS' : 'FAIL', `request audit: token=${ra.tokenRequests} search=${ra.searchRequests} rejected=${ra.rejectedRequests} mutate=${ra.mutateRequests}`);
   out(log.sqlRejected === 0 ? 'PASS' : 'FAIL', `SQL guard: ${log.sql} read-only statements, ${log.sqlRejected} refused`);
   out('INFO', `limitations: ${(bundle.limitations || []).join('; ') || 'none'}`);
   console.log(`\nelapsed ${Date.now() - t0}ms`);
   const failed = lines.some((l) => l.status === 'FAIL');
-  console.log(failed ? '\nRESULT: FAIL' : '\nRESULT: collector verified (see INFO/UNVERIFIED/UNSUPPORTED rows for what the live API did not provide)');
+  const incomplete = lines.some((l) => l.status === 'INCOMPLETE');
+  if (incomplete) console.log('\nDIAGNOSTIC LIMITATION: evidence is INCOMPLETE; nothing above supports a healthy-state conclusion for the truncated sources.');
+  console.log(failed ? '\nRESULT: FAIL' : incomplete ? '\nRESULT: INCOMPLETE (queries ran; re-run with a larger --max-rows to complete the evidence)' : '\nRESULT: collector verified (see INFO/UNVERIFIED/UNSUPPORTED rows for what the live API did not provide)');
   process.exit(failed ? 1 : 0);
 }
 
