@@ -67,8 +67,8 @@ function successorMission(row) {
 
 async function plan(db = pool, build = successorMission) {
   const program = (await db.query(`SELECT * FROM acquisition_outbound_programs
-    WHERE tenant_id=$1 AND mode='active' ORDER BY authorized_at DESC LIMIT 1`, [TENANT_ID])).rows[0];
-  if (!program) throw new Error('active_anchor_program_not_found');
+    WHERE tenant_id=$1 AND mode IN ('active','shadow') ORDER BY authorized_at DESC LIMIT 1`, [TENANT_ID])).rows[0];
+  if (!program) throw new Error('enabled_anchor_program_not_found');
   const source = (await db.query('SELECT * FROM acquisition_missions WHERE tenant_id=$1 AND id=$2', [TENANT_ID, program.source_mission_id])).rows[0];
   if (!source) throw new Error('anchor_source_mission_not_found');
   const pending = (await db.query(`SELECT count(*)::int AS n FROM acquisition_outbound_items i

@@ -186,6 +186,7 @@
       "test/scoutAnchorP0Replenishment",
       "utils/anchorIcpPriority.js",
       "scripts/activateAnchorFacilityBuyerMission.js",
+      "scripts/activateAnchorTriggerTargetMission.js",
       "test/scoutMissionScopeContinuity.test.js",
       "test/scoutSourceCapability.test.js",
       "test/scoutAcquisitionIntelligence.test.js",
