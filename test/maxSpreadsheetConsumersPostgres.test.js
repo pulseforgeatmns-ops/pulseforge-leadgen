@@ -4,14 +4,14 @@ const assert = require('node:assert/strict');
 const { randomUUID } = require('node:crypto');
 const fs = require('node:fs');
 const path = require('node:path');
-const { Pool } = require('pg');
 const { startDisposablePostgres } = require('./helpers/disposablePostgres');
+const { createTrackedPostgresPool, closePostgresFixture } = require('./helpers/closePostgresPool');
 const { fetchSpreadsheetCrmEvidence } = require('../utils/spreadsheetCrmEvidence');
 
 test('approved contacts, provider identities and historical activities are read back with tenant/AO isolation', { timeout: 60000 }, async t => {
   const instance = await startDisposablePostgres('spreadsheet-consumers-');
-  const db = new Pool({ connectionString: instance.connectionString });
-  t.after(async () => { await db.end(); await instance.stop(); });
+  const db = createTrackedPostgresPool({ connectionString: instance.connectionString });
+  t.after(() => closePostgresFixture(db, instance));
   await db.query(fs.readFileSync(path.join(__dirname, 'fixtures/maxSpreadsheetBaseSchema.sql'), 'utf8'));
   await db.query(fs.readFileSync(path.join(__dirname, '../migrations/2026-10-07-max-spreadsheet-reliability.sql'), 'utf8'));
   await db.query("INSERT INTO clients VALUES(1),(2); INSERT INTO users(id,client_id,name,role) VALUES(10,1,'AO','ao'),(11,1,'Other AO','ao'),(20,2,'Other tenant','ao')");
