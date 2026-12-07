@@ -364,3 +364,32 @@ test('no outbound send path is reachable from replenishment while governed outbo
   assert.deepEqual(sends, []);
   assert.equal(pool.calls.some(call => /acquisition_outbound_items|brevo|INSERT INTO touchpoints/i.test(call.sql)), false);
 });
+
+
+test('the trigger-led target revision is immutable, bounded, and grants no send or bid authority', () => {
+  const {
+    triggerTargetRevisionMission, TARGET_LANES, PRIORITY_VERTICALS, CONFIRMATION,
+  } = require('../scripts/activateAnchorTriggerTargetMission');
+  const before = JSON.stringify(LEGACY_SOURCE);
+  const mission = triggerTargetRevisionMission(LEGACY_SOURCE);
+  const targeting = mission.structuredMission.targeting;
+
+  assert.equal(JSON.stringify(LEGACY_SOURCE), before);
+  assert.equal(mission.predecessorMissionId, LEGACY_SOURCE.id);
+  assert.equal(mission.structuredMission.immutable, true);
+  assert.deepEqual(mission.structuredMission.market.eligibleSubsegments, ['managed_facilities', 'restaurant_foh']);
+  assert.deepEqual(mission.structuredMission.geography.cities,
+    ['Manchester', 'Bedford', 'Londonderry', 'Hooksett', 'Auburn', 'Goffstown', 'Nashua', 'Merrimack']);
+  assert.equal(targeting.totalTarget, 30);
+  assert.equal(targeting.lanes.reduce((sum, lane) => sum + lane.target, 0), 30);
+  assert.equal(targeting.lanes.find(lane => lane.id === 'hiring_shortage').target, 5);
+  assert.equal(targeting.hiringShareCap, 0.2);
+  assert.deepEqual(targeting.priorityVerticals, PRIORITY_VERTICALS);
+  assert.deepEqual(targeting.governmentProcurement,
+    { included: true, mode: 'research_only', excludes: ['automated_bid_submission', 'automated_outreach'] });
+  assert.equal('sendingEnabled' in targeting, false);
+  assert.equal('sendAuthority' in targeting, false);
+  assert.equal(triggerTargetRevisionMission(LEGACY_SOURCE).id, mission.id, 'deterministic identity');
+  assert.deepEqual(TARGET_LANES.map(lane => lane.target), [8, 7, 5, 5, 5]);
+  assert.match(CONFIRMATION, /^anchor-trigger-target-revision-/);
+});
