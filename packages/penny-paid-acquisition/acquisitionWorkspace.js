@@ -29,6 +29,30 @@ const OBJECT_TYPES = Object.freeze({
   PENNY_OBSERVATIONS: 'penny_observations',
 });
 
+/**
+ * Living Workspace integration boundary (see the SPEC doc, "Living Workspace boundary").
+ *
+ * - Each object has a stable `id` and `type`, independent of any renderer. A
+ *   Explore / Focus / Spatial view, or Max, addresses an object by `id`.
+ * - `data` is a plain, JSON-serializable data contract (`contract` names its
+ *   version). It carries no layout, order, pin, collapse, size or theme state.
+ * - Layout is NOT part of this payload. The current page keeps reorder / pin /
+ *   collapse in browser localStorage only; it is temporary, non-canonical and
+ *   replaceable by the canonical workspace state when that exists.
+ * - Max reads objects through `selectPennyAcquisitionObjects()` (or the JSON
+ *   API), never by reading rendered UI.
+ */
+const OBJECT_CONTRACT = 'penny_acquisition_object_v1';
+
+const OBJECT_IDS = Object.freeze({
+  PERFORMANCE_STRIP: 'penny-acq-strip',
+  ACQUISITION_FUNNEL: 'penny-acq-funnel',
+  SPEND_VS_VALUE: 'penny-acq-spend-value',
+  CAMPAIGN_ATTRIBUTION: 'penny-acq-campaigns',
+  OUTCOME_LEDGER: 'penny-acq-ledger',
+  PENNY_OBSERVATIONS: 'penny-acq-observations',
+});
+
 function metric(id, label, value, { unit = 'count', source, status = null, note = null } = {}) {
   return { id, label, value: value == null ? null : value, unit, source, status, note };
 }
@@ -39,7 +63,8 @@ function buildPennyAcquisitionWorkspace(model) {
   const objects = [
     {
       type: OBJECT_TYPES.PERFORMANCE_STRIP,
-      id: 'penny-acq-strip',
+      id: OBJECT_IDS.PERFORMANCE_STRIP,
+      contract: OBJECT_CONTRACT,
       title: 'Performance',
       data: {
         businessOutcomes: [
@@ -79,31 +104,36 @@ function buildPennyAcquisitionWorkspace(model) {
     },
     {
       type: OBJECT_TYPES.ACQUISITION_FUNNEL,
-      id: 'penny-acq-funnel',
+      id: OBJECT_IDS.ACQUISITION_FUNNEL,
+      contract: OBJECT_CONTRACT,
       title: 'Acquisition funnel · Google Ads',
       data: model.funnel,
     },
     {
       type: OBJECT_TYPES.SPEND_VS_VALUE,
-      id: 'penny-acq-spend-value',
+      id: OBJECT_IDS.SPEND_VS_VALUE,
+      contract: OBJECT_CONTRACT,
       title: 'Spend vs business value',
       data: model.timeSeries,
     },
     {
       type: OBJECT_TYPES.CAMPAIGN_ATTRIBUTION,
-      id: 'penny-acq-campaigns',
+      id: OBJECT_IDS.CAMPAIGN_ATTRIBUTION,
+      contract: OBJECT_CONTRACT,
       title: 'Campaign & attribution performance',
       data: model.campaignPerformance,
     },
     {
       type: OBJECT_TYPES.OUTCOME_LEDGER,
-      id: 'penny-acq-ledger',
+      id: OBJECT_IDS.OUTCOME_LEDGER,
+      contract: OBJECT_CONTRACT,
       title: 'First-party outcomes',
       data: model.ledger,
     },
     {
       type: OBJECT_TYPES.PENNY_OBSERVATIONS,
-      id: 'penny-acq-observations',
+      id: OBJECT_IDS.PENNY_OBSERVATIONS,
+      contract: OBJECT_CONTRACT,
       title: 'Penny observations',
       data: { observations: model.observations, readOnly: true, mutationAllowed: false },
     },
@@ -126,15 +156,23 @@ function buildPennyAcquisitionWorkspace(model) {
     composition: {
       defaultOrder: objects.map((o) => o.id),
       operatorMayReorderPinCollapse: true,
-      persistence: 'client (per tenant)',
+      // No layout state is served. Any reorder/pin/collapse is renderer-local.
+      layoutState: {
+        served: false,
+        canonical: false,
+        currentOwner: 'browser_local_storage',
+        ephemeral: true,
+        replaceableBy: 'canonical Living Workspace state',
+      },
     },
   };
 }
 
 async function defaultLoadPlatform({ pool, tenantId, window, http }) {
-  const { resolveAdAccountsForClient } = require('./accountResolution');
+  // Read-only resolver: no schema-ensure DDL (CREATE/ALTER), READ ONLY transaction.
+  const { resolveAdAccountsForClientReadOnly } = require('./accountResolution');
   const { readGoogleAdsGate2PlatformEvidence } = require('./adapters/googleAdsGate2Evidence');
-  const accounts = await resolveAdAccountsForClient({ clientId: tenantId, platform: PLATFORM.GOOGLE_ADS, pool });
+  const accounts = await resolveAdAccountsForClientReadOnly({ clientId: tenantId, platform: PLATFORM.GOOGLE_ADS, pool });
   const account = (accounts || []).find((row) => String(row.platform).toLowerCase() === PLATFORM.GOOGLE_ADS);
   if (!account) {
     return { availability: AVAILABILITY.UNAVAILABLE, error: 'No Google Ads account linked to this workspace' };
@@ -144,6 +182,19 @@ async function defaultLoadPlatform({ pool, tenantId, window, http }) {
     http,
     window: { start: window.start, end: window.end, days: window.days, label: `CUSTOM_${window.days}_DAYS` },
   });
+}
+
+/**
+ * Structured access for Max and canonical views: pick objects by stable id or
+ * type from a composed workspace. Returns deep copies of plain data — no
+ * rendering, no layout.
+ */
+function selectPennyAcquisitionObjects(workspace, { ids = null, types = null } = {}) {
+  const idSet = ids ? new Set(ids) : null;
+  const typeSet = types ? new Set(types) : null;
+  return (workspace?.objects || [])
+    .filter((o) => (!idSet || idSet.has(o.id)) && (!typeSet || typeSet.has(o.type)))
+    .map((o) => JSON.parse(JSON.stringify(o)));
 }
 
 /**
@@ -184,6 +235,9 @@ async function loadPennyAcquisitionWorkspace(input = {}) {
 module.exports = {
   WORKSPACE,
   OBJECT_TYPES,
+  OBJECT_IDS,
+  OBJECT_CONTRACT,
+  selectPennyAcquisitionObjects,
   buildPennyAcquisitionWorkspace,
   loadPennyAcquisitionWorkspace,
 };
