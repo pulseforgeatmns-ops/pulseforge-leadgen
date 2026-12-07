@@ -86,6 +86,23 @@ function buildDiscoveryPlan(searchDefinition = {}, opts = {}) {
     }
   }
 
+  const triggerResearch = searchDefinition.triggerEventResearch;
+  if (triggerResearch && Array.isArray(triggerResearch.objectives)) {
+    for (const objective of triggerResearch.objectives) {
+      for (const channel of objective.discoveryChannels || []) {
+        if (channel !== SOURCE_TYPES.GOVERNMENT_PROCUREMENT) continue;
+        const anchorCity = cities[0] || 'Manchester NH';
+        workloads.push({
+          id: `${anchorCity}|${objective.triggerCategory}|${channel}`,
+          city: anchorCity,
+          concept: `government_procurement:${objective.triggerCategory}`,
+          source: channel,
+          triggerCategory: objective.triggerCategory,
+        });
+      }
+    }
+  }
+
   return {
     missionGeography: searchDefinition.geography && searchDefinition.geography.label,
     cities,

@@ -628,6 +628,12 @@ function scoutInput(program, source, plan, tenantContext = null, discoveryGenera
   const pulseforgeCashflow = scope.offerId
     === require('../utils/pulseforgeCashflowOffer').PULSEFORGE_CASHFLOW_OFFER_ID;
   const scoutAcquisitionTarget = resolveScoutAcquisitionTarget(plan);
+  const { resolveTriggerEventTargeting } = require('../packages/acquisition-mission/AnchorTriggerEventTargeting');
+  const { resolveMissionResearchObjectives } = require('./anchorTriggerEventResearchObjectives');
+  const targeting = resolveTriggerEventTargeting(source);
+  const triggerEventResearch = targeting
+    ? resolveMissionResearchObjectives(source, metaAllocationState(source, plan))
+    : null;
   return {
     authorizedTenantId: tenantId,
     tenantId,
@@ -656,13 +662,28 @@ function scoutInput(program, source, plan, tenantContext = null, discoveryGenera
         ? ['southern_new_hampshire_business', 'plumbing_heating_hvac', 'public_inquiry_or_booking_path']
         : ['decision_maker', 'service_gap', 'portfolio_growth', 'turnover_support'],
       discoveryGeneration: Math.max(0, Number(discoveryGeneration || 0)),
+      ...(triggerEventResearch ? {
+        triggerEventResearch: {
+          ...triggerEventResearch,
+          discoveryLanes: targeting.discoveryLanes,
+        },
+      } : {}),
     },
-    operatorDirection: 'Maintain verified inventory ahead of governed outbound demand. Do not contact prospects.',
+    operatorDirection: targeting
+      ? 'Bounded trigger-event research for qualified evidence-backed prospects. Do not contact prospects.'
+      : 'Maintain verified inventory ahead of governed outbound demand. Do not contact prospects.',
   };
+}
+
+function metaAllocationState(source, plan) {
+  if (!plan?.triggerEventAllocation) return {};
+  return plan.triggerEventAllocation;
 }
 
 function scoutSearchFingerprint(program, source) {
   const scope = sourceScope(source);
+  const { resolveTriggerEventTargeting, targetingStrategyHash } = require('../packages/acquisition-mission/AnchorTriggerEventTargeting');
+  const targeting = resolveTriggerEventTargeting(source);
   return hash({
     version: REPLENISHMENT_TAXONOMY_VERSION,
     tenantId: String(program?.tenant_id || program?.tenantId || ''),
@@ -673,6 +694,7 @@ function scoutSearchFingerprint(program, source) {
     region: scope.region,
     geographyScope: scope.scope,
     cities: scope.cities,
+    triggerEventTargetingHash: targeting ? targetingStrategyHash(targeting) : null,
   });
 }
 
@@ -806,6 +828,7 @@ async function persistDiscoveredCompanies(pool, store, {
     discoverySource: scoutContext.discoverySource || null,
     facilityResearchRecovery: require('../utils/anchorFacilityResearch')
       .facilityResearchRecoveryAdmissionActive(tenant.tenantId, scope),
+    triggerEventTargeting: scoutContext.triggerEventTargeting || scope.triggerEventTargeting || null,
   };
 
   let websiteInvestigations = 0;

@@ -723,6 +723,8 @@ async function runScoutAcquisitionIntelligence(delegation, opts = {}) {
         apiKey: opts.apiKey,
         fetchImpl: opts.fetchImpl,
         companies: opts.companies,
+        searchDefinition,
+        triggerEventResearch: searchDefinition.triggerEventResearch,
       });
 
   let universe;

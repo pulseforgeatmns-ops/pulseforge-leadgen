@@ -51,6 +51,7 @@ const SOURCE_TYPES = Object.freeze({
   EXISTING_PF: 'existing_pf_company_intelligence',
   COMPANY_WEBSITES: 'company_websites',
   PUBLIC_BUSINESS_DATA: 'public_business_data',
+  GOVERNMENT_PROCUREMENT: 'government_procurement',
   ENRICHMENT_PROVIDER: 'enrichment_provider',
   LINKEDIN: 'linkedin_social_intelligence',
   FACEBOOK: 'facebook_social_intelligence',

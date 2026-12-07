@@ -223,6 +223,7 @@ function buildAcquisitionSearchDefinition(input = {}) {
   const discoveryGeneration = Number.isInteger(Number(target.discoveryGeneration))
     ? Math.max(0, Number(target.discoveryGeneration))
     : 0;
+  const triggerEventResearch = isPlainObject(target.triggerEventResearch) ? target.triggerEventResearch : null;
   const rawAim = input.aim || business.aim || null;
   const aim = isRuntimeAim(rawAim) ? rawAim : null;
   const populationStatement = buildPopulationStatement({
@@ -250,6 +251,7 @@ function buildAcquisitionSearchDefinition(input = {}) {
     exclusions,
     desiredSignals,
     discoveryGeneration,
+    triggerEventResearch,
     createdFromDelegationId: asText(delegation.id || input.createdFromDelegationId),
     populationStatement,
     profileId: profile ? profile.id : null,
