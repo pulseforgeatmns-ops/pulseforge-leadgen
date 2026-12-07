@@ -11,6 +11,7 @@ const TRIGGER_RESEARCH_OPERATIONS = Object.freeze(['trigger_event_serp_query', '
  *  - research_blocked               discovery blocked (budget, pause, backoff, failure)
  *  - research_not_executed          delegated, but no trigger research provider call ran
  *  - executed_no_qualifying_evidence research ran; nothing qualified this cycle
+ *  - executed_pending_allocation  qualifying evidence is awaiting allocation
  *  - partially_fulfilled            qualified organizations admitted; deficits remain
  *  - completed                      every category allocation target is met
  * Failures (refused / blocked / not executed) are never masked by legacy
@@ -22,6 +23,7 @@ const OBJECTIVE_EXECUTION_STATUSES = Object.freeze([
   'research_blocked',
   'research_not_executed',
   'executed_no_qualifying_evidence',
+  'executed_pending_allocation',
   'partially_fulfilled',
   'completed',
 ]);
@@ -59,6 +61,8 @@ function buildTriggerEventExecutionRouting({
     ?? 0);
   const providerCallsAttempted = triggerProviderCalls({ providerUsage, discovery });
   const admitted = Number(triggerEvent?.admitted || 0);
+  const pendingAllocation = Number(triggerEvent?.pendingAllocation || 0);
+  const remaining = triggerEvent?.triggerEventResearch || triggerEventResearch;
   const allocationComplete = triggerEvent?.allocation?.complete === true || triggerEvent?.complete === true;
 
   let selectedExecutionPath = 'not_reached';
@@ -85,6 +89,7 @@ function buildTriggerEventExecutionRouting({
   else if (refused) objectiveExecutionStatus = 'delegation_refused';
   else if (allocationComplete) objectiveExecutionStatus = 'completed';
   else if (admitted > 0) objectiveExecutionStatus = 'partially_fulfilled';
+  else if (pendingAllocation > 0) objectiveExecutionStatus = 'executed_pending_allocation';
   else if (delegated && providerCallsAttempted > 0) objectiveExecutionStatus = 'executed_no_qualifying_evidence';
   else if (delegated || discoveryAttempted || discovery) objectiveExecutionStatus = 'research_not_executed';
 
@@ -97,8 +102,8 @@ function buildTriggerEventExecutionRouting({
     requestedWorkflow,
     resolvedWorkflow,
     selectedExecutionPath,
-    outstandingObjective: triggerEventResearch?.outstandingCount
-      ?? triggerEventResearch?.objectives?.reduce((sum, row) => sum + Number(row.remainingCount || 0), 0)
+    outstandingObjective: remaining?.outstandingCount
+      ?? remaining?.objectives?.reduce((sum, row) => sum + Number(row.remainingCount || 0), 0)
       ?? null,
     scheduledTriggerWorkloads,
     providerCallsAttempted,
@@ -117,6 +122,7 @@ function buildTriggerEventExecutionRouting({
     triggerCandidatesProduced: (triggerCandidates || []).length,
     durableObjectiveFulfillment: {
       admitted,
+      pendingAllocation,
       rejected: Number(triggerEvent?.rejected || 0),
       duplicates: Number(triggerEvent?.duplicates || 0),
       qualifiedTotal: Number(triggerEvent?.allocation?.qualifiedTotal || 0),
@@ -126,7 +132,7 @@ function buildTriggerEventExecutionRouting({
     objectiveExecutionFailed,
     legacyEvidenceUnits,
     legacyEvidenceProgressWithoutObjective: objectiveExecutionFailed && legacyEvidenceUnits > 0,
-    objectiveExecuted: ['executed_no_qualifying_evidence', 'partially_fulfilled', 'completed']
+    objectiveExecuted: ['executed_no_qualifying_evidence', 'executed_pending_allocation', 'partially_fulfilled', 'completed']
       .includes(objectiveExecutionStatus),
   };
 }
@@ -143,10 +149,10 @@ function buildTriggerEventCycleReporting({
     organizationsDiscovered: Number(admission.discovered ?? scout.organizationsDiscovered ?? 0),
     triggerEventsDiscovered: Number(scout.triggerEventsDiscovered ?? admission.triggerEventsDiscovered ?? 0),
     evidenceInvestigated: Number(admission.websiteInvestigations ?? scout.scoutWebsiteInvestigations ?? 0),
-    triggerCandidatesQualified: Number(cycle.admitted ?? 0),
+    triggerCandidatesQualified: Number(cycle.newDelivered ?? cycle.admitted ?? 0) + Number(cycle.pendingAllocation ?? 0),
     triggerCandidatesRejected: Number(cycle.rejected ?? 0),
     pendingAllocation: Number(cycle.allocation?.inventoryPending ?? cycle.pendingAllocation ?? 0),
-    deliveredQualifiedOrganizations: Number(cycle.allocation?.qualifiedTotal ?? cycle.allocation?.deliveredTotal ?? 0),
+    deliveredQualifiedOrganizations: Number(cycle.allocation?.deliveredTotal ?? cycle.allocation?.qualifiedTotal ?? 0),
     remainingCategoryDeficits: cycle.allocation?.deficits || cycle.triggerEventResearch?.outstandingCategories || null,
     duplicates: Number(cycle.duplicates ?? 0),
     enrichmentQueueAdmissions: Number(admission.admittedToEnrichment ?? 0),

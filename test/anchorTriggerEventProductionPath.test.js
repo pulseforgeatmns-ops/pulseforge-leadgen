@@ -6,7 +6,7 @@ const assert = require('node:assert/strict');
 
 const { TRIGGER_CATEGORIES } = require('../config/anchorTriggerEventTargeting');
 
-const { fixtureFetchPage } = require('./helpers/triggerEventFixturePages');
+const { fixtureFetchPage, pageHtmlForCategory } = require('./helpers/triggerEventFixturePages');
 
 const FIXTURE_HITS = [
   {
@@ -92,7 +92,7 @@ test('Max scout delegation uses trigger category deficits as controlling objecti
   const input = scoutInput({ tenant_id: '10' }, source, plan, { tenantId: '10' });
   assert.equal(input.workflow, 'trigger_event_research');
   assert.equal(input.inventoryDeficit, 5);
-  assert.ok(input.targetContext?.triggerEventResearch?.objectives?.length >= 5);
+  assert.deepEqual(input.targetContext.triggerEventResearch.objectives.map(row => row.remainingCount), [3, 2]);
   assert.match(input.objective, /category deficits/i);
   assert.match(input.reason, /outbound inventory deficits do not gate/i);
 });
@@ -179,8 +179,7 @@ test('mocked Serp boundary drives queries from deficits and feeds allocation buf
   };
   const serpQueryText = buildSerpQuery(workload, { geography: { state: 'NH' } });
   assert.match(serpQueryText, /new facility Manchester/i);
-  const pageHtml = `<p>Plant Co announced new location expansion with ribbon cutting on 2026-06-15.</p>
-    <p>Regional business journal coverage for Greater Manchester NH manufacturing and warehouse operators.</p>`;
+  const pageHtml = pageHtmlForCategory(workload.triggerCategory, 'Plant Co');
   const fetchPage = async (url) => ({
     ok: true, status: 200, url, text: pageHtml,
   });

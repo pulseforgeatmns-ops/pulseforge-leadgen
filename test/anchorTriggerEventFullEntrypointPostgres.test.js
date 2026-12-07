@@ -23,8 +23,10 @@ const axios = require('axios');
 const { Pool } = require('pg');
 const { startDisposablePostgres } = require('./helpers/disposablePostgres');
 const { TRIGGER_CATEGORIES } = require('../config/anchorTriggerEventTargeting');
+const productionFixtures = require('./helpers/anchorProductionTriggerFixtures');
 const { pageHtmlForCategory } = require('./helpers/triggerEventFixturePages');
 const { triggerEventSuccessorMission } = require('../services/anchorTriggerEventMissionRevision');
+const { buildAnchorTriggerEventReconciliationReport } = require('../services/anchorTriggerEventReconciliationReport');
 const { loadMissionAllocationState } = require('../services/anchorTriggerEventAllocationStore');
 const { targetingStrategyHash } = require('../packages/acquisition-mission/AnchorTriggerEventTargeting');
 const { hash, missionScope } = require('../packages/acquisition-mission/DailyOutboundPolicy');
@@ -47,7 +49,7 @@ const MIGRATIONS = [
 ];
 const ENV_KEYS = [
   'SCOUT_DURABLE_CANDIDATES_ENABLED', 'SCOUT_ANCHOR_DISCOVERY_MEMORY_ENABLED', 'ANCHOR_RESEARCH_PROVIDERS_PAUSED',
-  'ANCHOR_GOVERNED_OUTBOUND_ENABLED', 'ANCHOR_GOVERNED_PREPARATION_ENABLED', 'SERPAPI_KEY', 'DATABASE_URL', 'DATABASE_SSL',
+  'ANCHOR_GOVERNED_OUTBOUND_ENABLED', 'ANCHOR_GOVERNED_PREPARATION_ENABLED', 'GOVERNED_OUTBOUND_DURABLE_SCHEDULING_ENABLED', 'SERPAPI_KEY', 'DATABASE_URL', 'DATABASE_SSL',
 ];
 
 // Production-shaped Emmett snapshot: planning capacity exists (so an inventory
@@ -81,6 +83,7 @@ async function startHarness(t) {
     ANCHOR_RESEARCH_PROVIDERS_PAUSED: '',
     ANCHOR_GOVERNED_OUTBOUND_ENABLED: 'false',
     ANCHOR_GOVERNED_PREPARATION_ENABLED: 'false',
+    GOVERNED_OUTBOUND_DURABLE_SCHEDULING_ENABLED: 'false',
     SERPAPI_KEY: 'synthetic-serp-key',
     DATABASE_URL: pg.connectionString,
     DATABASE_SSL: 'false',
@@ -218,7 +221,7 @@ async function installNetworkBoundary(t, pool, source, hitsFor, { servePages = t
       const category = match ? match[1] : null;
       serpCalls.push({ query, category });
       const hits = category ? hitsFor(category, query) : [];
-      if (servePages) for (const hit of hits) pages.set(hit.link, pageHtmlForCategory(category));
+      if (servePages) for (const hit of hits) pages.set(hit.link, hit.pageHtml || pageHtmlForCategory(category, hit.title));
       return { status: 200, data: { organic_results: hits.map(({ title, link, snippet }) => ({ title, link, snippet })) } };
     }
     pageFetches.push(url);
@@ -249,14 +252,14 @@ function controlOptions(pool) {
 
 async function serpUsage(pool, missionId) {
   const { rows } = await pool.query(
-    `SELECT usage->>'cycleId' AS cycle, status, usage->>'budgetScope' AS scope, operation
+    `SELECT usage->>'cycleId' AS cycle, status, usage->>'budgetScope' AS scope, operation, coalesce(estimated_usd, reserved_usd)::float AS usd
        FROM api_usage_events WHERE tenant_id = 10 AND provider = 'serpapi' AND mission_id = $1`, [missionId]);
   return rows;
 }
 
 async function triggerRecords(pool, missionId) {
   const { rows } = await pool.query(
-    `SELECT record_kind, organization_key, primary_trigger_category, cycle_id
+    `SELECT record_kind, organization_key, primary_trigger_category, cycle_id, evidence, provenance
        FROM anchor_trigger_event_records WHERE mission_id = $1 AND invalidated_at IS NULL`, [missionId]);
   return rows;
 }
@@ -268,29 +271,35 @@ test(`${ENTRYPOINT}: two consecutive trigger-research cycles fulfil category def
   const { mission, source } = await installMission(pool);
   await seedLegacyBacklog(pool, mission);
 
-  // Cycle 1: regulatory_or_compliance (target 5) returns 5 organizations in one
-  // query so the category completes; every other category returns one each.
-  // Cycle 2: the first opening/expansion result repeats a cycle-1 organization.
-  let org = 0;
+  const names = {
+    [TRIGGER_CATEGORIES.opening_or_expansion]: 'Granite Distribution',
+    [TRIGGER_CATEGORIES.regulatory_or_compliance]: 'Elm Manufacturing',
+    [TRIGGER_CATEGORIES.construction_turnover_or_occupancy]: 'Pine Office Group',
+    [TRIGGER_CATEGORIES.active_purchasing_or_renewal]: 'Merrimack School District',
+    [TRIGGER_CATEGORIES.hiring_shortage]: 'Brookside School District',
+  };
   let cycle = 1;
-  let repeatLink = null;
+  function control(category, name, path, city = 'Nashua') {
+    return {
+      title: `Event notice ${path}`,
+      link: `https://entrypoint.test/${path}`,
+      snippet: 'new location expansion sanitation compliance renovation occupancy staffing shortage RFP',
+      pageHtml: pageHtmlForCategory(category, name, city),
+    };
+  }
   const hitsFor = (category) => {
-    const count = cycle === 1 && category === TRIGGER_CATEGORIES.regulatory_or_compliance ? 5 : 1;
-    const hits = [];
-    for (let i = 0; i < count; i++) {
-      if (cycle === 2 && category === TRIGGER_CATEGORIES.opening_or_expansion && repeatLink && i === 0) {
-        hits.push({ title: repeatLink.title, link: repeatLink.link, snippet: repeatLink.snippet });
-        continue;
-      }
-      org += 1;
-      hits.push({
-        title: `Entrypoint Org ${org} Manchester`,
-        link: `https://entrypoint.test/${category}/${org}`,
-        snippet: 'new location expansion ribbon cutting sanitation compliance renovation occupancy staffing shortage RFP',
-      });
-    }
-    if (cycle === 1 && category === TRIGGER_CATEGORIES.opening_or_expansion && !repeatLink) repeatLink = hits[0];
-    return hits;
+    if (cycle === 1) return [
+      ...productionFixtures.filter(row => row.category === category),
+      control(category, names[category], `${category}-notice`),
+    ];
+    if (category === TRIGGER_CATEGORIES.opening_or_expansion) return [
+      control(category, 'Granite Distribution LLC', 'granite-second-article', 'Bedford'),
+      control(category, 'Riverbend Distribution', 'riverbend-expansion', 'Auburn'),
+    ];
+    if (category === TRIGGER_CATEGORIES.hiring_shortage) return [
+      control(category, names[category], 'brookside-second-notice'),
+    ];
+    return [];
   };
   const net = await installNetworkBoundary(t, pool, source, hitsFor);
 
@@ -330,32 +339,44 @@ test(`${ENTRYPOINT}: two consecutive trigger-research cycles fulfil category def
   const serpCycle1 = net.serpCalls.length;
   const triggerPageFetches = net.pageFetches.filter((u) => u.startsWith('https://entrypoint.test/'));
   assert.ok(triggerPageFetches.length >= 1, 'trigger source pages must be investigated');
-  // Any other fetch is the pre-existing legacy backlog's own website-evidence work.
-  assert.ok(net.pageFetches.every((u) => u.startsWith('https://entrypoint.test/') || /legacy-backlog-\d\.example/.test(u)),
-    `unexpected fetch: ${net.pageFetches.join(', ')}`);
+  for (const record of productionFixtures) {
+    assert.ok(net.pageFetches.includes(record.link), `investigated production source ${record.link}`);
+  }
 
   // Cycle-scoped spend reservations, settled without losing their scope.
   const usage1 = await serpUsage(pool, mission.id);
   assert.equal(usage1.length, serpCycle1, 'one reservation per Serp call');
   assert.ok(usage1.every((r) => r.scope && r.cycle === cycle1.cycleId), 'reservations bound to cycle 1 scope');
   assert.ok(usage1.every((r) => r.status === 'ok'), 'every reservation settled');
+  assert.ok(usage1.reduce((n, r) => n + r.usd, 0) > 0);
+  assert.ok(usage1.reduce((n, r) => n + r.usd, 0) <= 2);
 
   // Qualification + durable allocation.
   const te1 = scout1.triggerEvent;
   assert.ok(te1 && !te1.error && !te1.blocked, JSON.stringify(te1));
-  assert.ok(te1.admitted >= 6, `cycle 1 should admit qualified organizations (got ${te1.admitted})`);
+  assert.equal(te1.admitted, 4);
   const records1 = await triggerRecords(pool, mission.id);
-  const ADMITTED_KINDS = ['delivered', 'inventory_pending'];
-  const delivered1 = records1.filter((r) => ADMITTED_KINDS.includes(r.record_kind));
-  assert.equal(delivered1.length, te1.admitted, 'every admitted organization has a durable allocation row');
-  assert.ok(te1.allocation.qualifiedTotal <= delivered1.length);
-  assert.ok(te1.allocation.qualifiedTotal >= records1.filter((r) => r.record_kind === 'delivered').length);
-  assert.equal(te1.allocation.deficits.regulatory_or_compliance ?? 0, 0, 'regulatory category completed in cycle 1');
-  assert.equal(te1.allocation.qualifiedByCategory.regulatory_or_compliance, te1.allocation.targetByCategory.regulatory_or_compliance);
-
-  // Legacy backlog cannot substitute for trigger research.
-  assert.ok(records1.every((r) => !String(r.organization_key || '').includes('legacy-backlog')));
-  assert.ok(delivered1.every((r) => String(r.organization_key).startsWith('https://entrypoint.test/')));
+  const delivered1 = records1.filter(row => row.record_kind === 'delivered');
+  assert.equal(delivered1.length, 4);
+  assert.equal(te1.allocation.qualifiedTotal, delivered1.length);
+  assert.equal(te1.allocation.inventoryPending, 1);
+  assert.equal(te1.allocation.hiringShortageShare, 0);
+  assert.equal(te1.allocation.deficits.hiring_shortage, 5);
+  assert.equal(scout1.triggerEventReporting.deliveredQualifiedOrganizations, 4);
+  assert.equal(scout1.triggerEventReporting.pendingAllocation, 1);
+  assert.equal(sum(te1.allocation.deficits), 26);
+  const pending = records1.find(row => row.record_kind === 'inventory_pending');
+  assert.equal(pending.organization_key, 'name:brookside school district',
+    'one in five would hit the cap exactly and must remain pending');
+  assert.deepEqual(delivered1.map(row => row.organization_key).sort(),
+    ['name:elm manufacturing', 'name:granite distribution', 'name:merrimack school district', 'name:pine office group']);
+  assert.ok(delivered1.every(row => row.evidence.facilityLocation === 'Nashua, NH'));
+  assert.ok(net.serpCalls.some(row => !row.query.includes('Nashua')), 'event geography is independent of query');
+  assert.ok(records1.every(row => !productionFixtures.some(fixture => fixture.link === row.evidence?.evidenceUrl)));
+  const expansion = delivered1.find(row => row.organization_key === 'name:granite distribution').evidence;
+  assert.match(expansion.observedFacts[0], /opened a new warehouse/);
+  assert.deepEqual(expansion.derivedConclusions, ['potential_commercial_cleaning_need']);
+  assert.equal(expansion.opportunityStatus, '');
 
   // Execution semantics.
   const routing1 = cycle1.triggerEventExecution;
@@ -367,6 +388,7 @@ test(`${ENTRYPOINT}: two consecutive trigger-research cycles fulfil category def
   assert.ok(routing1.scheduledTriggerWorkloads > 0);
   assert.ok(routing1.sourceInvestigations >= te1.admitted);
   assert.equal(routing1.durableObjectiveFulfillment.admitted, te1.admitted);
+  assert.equal(routing1.outstandingObjective, 26);
   assert.equal(routing1.legacyEvidenceProgressWithoutObjective, false);
 
   // Contact enrichment, preparation and sending disabled.
@@ -390,22 +412,16 @@ test(`${ENTRYPOINT}: two consecutive trigger-research cycles fulfil category def
     Object.fromEntries(categoryObjectives2.map((row) => [row.triggerCategory, row.remainingCount])),
     deficitsAfter1,
     'cycle 2 objective is exactly the remaining category deficits');
-  assert.ok(!categoryObjectives2.some((row) => row.triggerCategory === TRIGGER_CATEGORIES.regulatory_or_compliance),
-    'completed category is not an objective in cycle 2');
   const plan2 = scout2.discovery.result.payload.discoveryPlan;
   for (const [category, remaining] of Object.entries(deficitsAfter1)) {
     assert.equal(Number(plan2.serpScheduling.deficits[category] || 0), remaining, `${category} scheduling deficit`);
   }
-  assert.equal(plan2.workloads.filter((w) => w.source === 'trigger_event_public_web'
-    && w.triggerCategory === TRIGGER_CATEGORIES.regulatory_or_compliance).length, 0,
-  'no workloads for the completed regulatory category');
   const serpCycle2 = net.serpCalls.slice(serpCycle1);
   assert.ok(serpCycle2.length >= 1 && serpCycle2.length <= SERP_QUERIES_PER_CYCLE);
-  assert.ok(serpCycle2.every((c) => c.category !== TRIGGER_CATEGORIES.regulatory_or_compliance),
-    'no Serp spend on a completed category');
-
   const usageAll = await serpUsage(pool, mission.id);
   const usage2 = usageAll.filter((r) => r.cycle === cycle2.cycleId);
+  assert.ok(usage2.reduce((n, r) => n + r.usd, 0) > 0);
+  assert.ok(usage2.reduce((n, r) => n + r.usd, 0) <= 2);
   assert.equal(usage2.length, serpCycle2.length, 'cycle 2 reservations scoped to cycle 2');
   assert.equal(new Set(usageAll.map((r) => r.cycle)).size, 2);
 
@@ -414,22 +430,37 @@ test(`${ENTRYPOINT}: two consecutive trigger-research cycles fulfil category def
   const te2 = scout2.triggerEvent;
   assert.ok(te2.duplicates >= 1, 'repeated organization detected');
   const records2 = await triggerRecords(pool, mission.id);
-  const deliveredKeys = records2.filter((r) => ADMITTED_KINDS.includes(r.record_kind)).map((r) => r.organization_key);
-  assert.equal(new Set(deliveredKeys).size, deliveredKeys.length, 'no organization admitted twice');
-  assert.equal(deliveredKeys.length, delivered1.length + te2.admitted);
-  const repeatedKey = delivered1.find((r) => r.organization_key.includes(repeatLink.link.toLowerCase()))?.organization_key;
-  assert.ok(repeatedKey, 'the repeated organization was admitted in cycle 1');
-  assert.ok(records2.some((r) => r.record_kind === 'duplicate' && r.organization_key === repeatedKey),
-    'durable duplicate record for the repeated organization');
-  assert.equal(deliveredKeys.filter((k) => k === repeatedKey).length, 1);
-  // Reconciliation: cycle 2 promoted any promotable cycle-1 inventory to delivered.
-  const delivered2 = records2.filter((r) => r.record_kind === 'delivered').length;
-  assert.ok(delivered2 >= te1.allocation.qualifiedTotal, 'cycle-1 promotable inventory reconciled to delivered');
+  const deliveredKeys = records2.filter(row => row.record_kind === 'delivered').map(row => row.organization_key);
+  assert.equal(new Set(deliveredKeys).size, 6);
+  assert.equal(deliveredKeys.length, 6);
+  assert.equal(te2.admitted, 2, 'one new delivery and one durable promotion');
+  assert.equal(te2.allocation.inventoryPending, 0);
+  assert.equal(te2.allocation.hiringShortageShare, 1 / 6);
+  assert.equal(te2.allocation.deficits.hiring_shortage, 4);
+  assert.equal(scout2.triggerEventReporting.deliveredQualifiedOrganizations, 6);
+  assert.ok(records2.some(row => row.record_kind === 'duplicate'
+    && row.organization_key === 'name:granite distribution'
+    && row.evidence.evidenceUrl.endsWith('/granite-second-article')));
+  const promoted = records2.find(row => row.record_kind === 'delivered' && row.organization_key === pending.organization_key);
+  assert.equal(promoted.cycle_id, cycle1.cycleId);
+  assert.equal(promoted.provenance.promotionCycleId, cycle2.cycleId);
 
   const state2 = await loadMissionAllocationState(pool, source);
-  assert.ok(sum(state2.allocation.deficits) < sum(deficitsAfter1), 'cycle 2 reduced the remaining deficit');
+  assert.equal(sum(state2.allocation.deficits), 24);
+  assert.equal(cycle2.triggerEventExecution.outstandingObjective, 24);
   assert.equal(cycle2.triggerEventExecution.objectiveExecutionStatus, 'partially_fulfilled');
   assert.equal(cycle2.triggerEventExecution.providerCallsAttempted, serpCycle2.length);
+
+  const scope = { tenantId: '10', missionId: mission.id, targetingHash: state0.targetingStrategyHash };
+  const reconciled1 = await buildAnchorTriggerEventReconciliationReport(pool, { ...scope, cycleId: cycle1.cycleId });
+  const reconciled2 = await buildAnchorTriggerEventReconciliationReport(pool, { ...scope, cycleId: cycle2.cycleId });
+  assert.equal(reconciled1.cycleScopedRows.find(row => row.organization_key === pending.organization_key).record_kind,
+    'inventory_pending', 'the reconciliation preserves the first cycle outcome');
+  const promotionReceipt = reconciled2.cycleScopedRows.find(row => row.organization_key === pending.organization_key
+    && row.promotion_cycle_id === cycle2.cycleId);
+  assert.equal(promotionReceipt?.record_kind, 'delivered');
+  assert.equal(reconciled2.fulfillment.deliveredQualifiedOrganizations, 6);
+  assert.equal(reconciled2.fulfillment.inventoryPendingNotCountedInDelivered, 0);
 
   // Guards across both cycles.
   const { rows: enrichmentSpend } = await pool.query(
@@ -439,6 +470,7 @@ test(`${ENTRYPOINT}: two consecutive trigger-research cycles fulfil category def
   assert.equal(outbound[0].n, 0, 'nothing prepared for outbound');
   assert.equal(governedOutboundEnabledForTenant('10'), false);
   assert.equal(governedOutboundPreparationEnabledForTenant('10'), false);
+  assert.equal(require('../services/governedOutboundStageScheduler').durableSchedulingEnabled(), false);
 });
 
 test(`${ENTRYPOINT}: research blocked by the cycle budget is a failure, not masked by legacy progress`, { timeout: 240000 }, async (t) => {

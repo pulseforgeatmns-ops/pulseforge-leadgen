@@ -20,7 +20,7 @@ const scheduledPlan = { discoveryPlan: { serpScheduling: { serpBudget: 8, serpSc
 test('the objective execution taxonomy is the documented closed set', () => {
   assert.deepEqual(OBJECTIVE_EXECUTION_STATUSES, [
     'not_reached', 'delegation_refused', 'research_blocked', 'research_not_executed',
-    'executed_no_qualifying_evidence', 'partially_fulfilled', 'completed',
+    'executed_no_qualifying_evidence', 'executed_pending_allocation', 'partially_fulfilled', 'completed',
   ]);
   assert.deepEqual(FAILED_OBJECTIVE_STATUSES, ['delegation_refused', 'research_blocked', 'research_not_executed']);
 });
@@ -126,4 +126,15 @@ test('not reached when no discovery was attempted', () => {
   const routing = buildTriggerEventExecutionRouting({ requestedWorkflow: 'trigger_event_research' });
   assert.equal(routing.objectiveExecutionStatus, 'not_reached');
   assert.equal(routing.objectiveExecutionFailed, false);
+});
+
+test('pending-only inventory does not register delivered objective fulfillment', () => {
+  const routing = buildTriggerEventExecutionRouting({
+    delegation: delegatedDiscovery(),
+    triggerEvent: { admitted: 0, pendingAllocation: 1, allocation: { qualifiedTotal: 0 } },
+    providerUsage: { byOp: { trigger_event_serp_query: 1 } },
+  });
+  assert.equal(routing.objectiveExecutionStatus, 'executed_pending_allocation');
+  assert.equal(routing.durableObjectiveFulfillment.admitted, 0);
+  assert.equal(routing.durableObjectiveFulfillment.pendingAllocation, 1);
 });

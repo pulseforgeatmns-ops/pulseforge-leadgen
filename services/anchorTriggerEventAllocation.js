@@ -1,6 +1,6 @@
 'use strict';
 
-const { TRIGGER_CATEGORIES, HIRING_SHORTAGE_MAX_SHARE } = require('../config/anchorTriggerEventTargeting');
+const { TRIGGER_CATEGORIES } = require('../config/anchorTriggerEventTargeting');
 
 function emptyCounts(allocation = {}) {
   const counts = {};
@@ -24,7 +24,7 @@ function createAllocator(targeting) {
     if (assigned[category] >= allocation[category]) return { ok: false, reason: 'category_full' };
     if (category === TRIGGER_CATEGORIES.hiring_shortage) {
       const projected = (assigned[category] + 1) / Math.max(1, batchCount + 1);
-      if (projected > targeting.hiringShortageMaxShare + 1e-9) {
+      if (projected >= targeting.hiringShortageMaxShare) {
         return { ok: false, reason: 'hiring_shortage_cap' };
       }
     }

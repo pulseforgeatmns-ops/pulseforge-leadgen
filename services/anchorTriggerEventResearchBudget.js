@@ -17,6 +17,7 @@ const LOCK_PREFIX = 'anchor-te-research-budget:';
 const scopeStorage = new AsyncLocalStorage();
 
 const DEFAULT_CYCLE_USD = 2.0;
+const MAX_SERP_QUERIES = 8;
 const DEFAULT_SERP_PER_QUERY_USD = 0.05;
 const ENRICHMENT_PROVIDERS = new Set(['hunter', 'prospeo', 'bouncer']);
 
@@ -46,8 +47,10 @@ function normalizeLimits(raw = {}) {
       place_details: Number.isFinite(Number(places.place_details))
         ? Number(places.place_details) : LIMIT.place_details,
     },
-    cycleUsd: Number.isFinite(Number(raw.cycleUsd)) ? Number(raw.cycleUsd) : DEFAULT_CYCLE_USD,
-    serpQueries: Number.isFinite(Number(raw.serpQueries)) ? Number(raw.serpQueries) : MAX_QUERIES_PER_CYCLE,
+    cycleUsd: Number.isFinite(Number(raw.cycleUsd))
+      ? Math.min(DEFAULT_CYCLE_USD, Number(raw.cycleUsd)) : DEFAULT_CYCLE_USD,
+    serpQueries: Number.isFinite(Number(raw.serpQueries))
+      ? Math.min(MAX_SERP_QUERIES, Math.floor(Number(raw.serpQueries))) : MAX_QUERIES_PER_CYCLE,
     contactEnrichment: {
       hunter: Number.isFinite(Number(raw.contactEnrichment?.hunter))
         ? Number(raw.contactEnrichment.hunter) : 0,

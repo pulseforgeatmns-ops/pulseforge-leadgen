@@ -59,9 +59,14 @@ async function buildAnchorTriggerEventReconciliationReport(pool, scope = {}) {
 
   const cycleRows = cycleId
     ? (await pool.query(
-      `SELECT record_kind, organization_key, primary_trigger_category, reason, created_at
+      `SELECT CASE WHEN cycle_id=$4 AND provenance->>'promotionCycleId' IS NOT NULL
+                     THEN 'inventory_pending' ELSE record_kind END AS record_kind,
+              record_kind AS current_record_kind, organization_key, primary_trigger_category, reason,
+              created_at, invalidated_at, cycle_id AS origin_cycle_id,
+              provenance->>'promotionCycleId' AS promotion_cycle_id
        FROM anchor_trigger_event_records
-       WHERE tenant_id=$1 AND mission_id=$2 AND targeting_hash=$3 AND cycle_id=$4
+       WHERE tenant_id=$1 AND mission_id=$2 AND targeting_hash=$3
+         AND (cycle_id=$4 OR provenance->>'promotionCycleId'=$4)
        ORDER BY created_at`,
       [tenantId, missionId, targetingHash, cycleId],
     )).rows
@@ -134,7 +139,10 @@ async function buildAnchorTriggerEventReconciliationReport(pool, scope = {}) {
 
   let maxReporting = null;
   if (source) {
-    maxReporting = await cycleMod.buildMaxTriggerEventReporting(pool, source);
+    const { resolveTriggerEventTargeting, targetingStrategyHash } = require('../packages/acquisition-mission/AnchorTriggerEventTargeting');
+    if (targetingStrategyHash(resolveTriggerEventTargeting(source)) === targetingHash) {
+      maxReporting = await cycleMod.buildMaxTriggerEventReporting(pool, source);
+    }
   }
 
   const deliveredQualified = maxReporting?.allocation?.qualifiedTotal ?? null;
