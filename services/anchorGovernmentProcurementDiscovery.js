@@ -93,16 +93,24 @@ function fixtureDiscover(searchDefinition = {}, opts = {}) {
     .map(row => toCandidate(row, searchDefinition));
 }
 
+function productionFixtureLaneDisabled() {
+  return process.env.ANCHOR_PROCUREMENT_LIVE_SEARCH !== 'true';
+}
+
 function createGovernmentProcurementAdapter(opts = {}) {
   const useLive = opts.mode === 'live'
     || (opts.live !== false && process.env.ANCHOR_PROCUREMENT_LIVE_SEARCH === 'true');
+  const useFixtures = opts.mode === 'fixture'
+    || Object.prototype.hasOwnProperty.call(opts, 'fixtures');
   const discoverFn = opts.discover
     || (useLive
       ? async (def) => {
         const live = await require('./anchorGovernmentProcurementLiveSearch').discoverLiveProcurement(def, opts);
         return live.candidates;
       }
-      : (def) => fixtureDiscover(def, opts));
+      : useFixtures
+        ? (def) => fixtureDiscover(def, opts)
+        : async () => []);
   return {
     id: SOURCE_ID,
     sourceType: SOURCE_ID,
@@ -130,4 +138,5 @@ module.exports = {
   createGovernmentProcurementAdapter,
   fixtureDiscover,
   toCandidate,
+  productionFixtureLaneDisabled,
 };

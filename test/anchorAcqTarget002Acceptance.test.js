@@ -165,14 +165,15 @@ test('H: execution boundaries — tenant 13, shadow, activate envelope', () => {
   assert.ok(/envelope|drain/i.test(capacitySrc));
 });
 
-test('I: live procurement path is opt-in and test-mockable', () => {
+test('I: live procurement path is opt-in; production default emits no fixtures', async () => {
   const { createGovernmentProcurementAdapter } = require('../services/anchorGovernmentProcurementDiscovery');
   const adapter = createGovernmentProcurementAdapter({ mode: 'fixture' });
   assert.equal(adapter.sourceType, 'government_procurement');
   const prev = process.env.ANCHOR_PROCUREMENT_LIVE_SEARCH;
   process.env.ANCHOR_PROCUREMENT_LIVE_SEARCH = 'false';
-  const fixtureOnly = createGovernmentProcurementAdapter();
-  assert.equal(typeof fixtureOnly.discover, 'function');
+  const productionDefault = createGovernmentProcurementAdapter();
+  const emptyLane = await productionDefault.discover({ tenantId: '10', geography: { cities: ['Manchester'] } });
+  assert.equal(emptyLane.candidates.length, 0);
   if (prev === undefined) delete process.env.ANCHOR_PROCUREMENT_LIVE_SEARCH;
   else process.env.ANCHOR_PROCUREMENT_LIVE_SEARCH = prev;
 });
