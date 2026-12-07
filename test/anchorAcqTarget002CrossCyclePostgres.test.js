@@ -159,7 +159,7 @@ test('duplicate replay and concurrent admission do not inflate counts', { timeou
   });
 });
 
-test('evidence invalidation removes delivered org from completion batch', { timeout: 120000 }, async (t) => {
+test('evidence invalidation removes delivered org and reopens deficits', { timeout: 120000 }, async (t) => {
   await withDisposablePostgres(t, async (pool) => {
     await pool.query(fs.readFileSync(MIGRATION, 'utf8'));
     await pool.query(`CREATE TABLE IF NOT EXISTS acquisition_missions (id text PRIMARY KEY, tenant_id text, client_id int, payload jsonb)`);
@@ -171,9 +171,100 @@ test('evidence invalidation removes delivered org from completion batch', { time
     const source = { id: mission.id, payload: mission };
     const row = mk(8001, 'construction_turnover_or_occupancy');
     await cycle.processTriggerEventResearchCycle(pool, { source, cycleId: 'inv1', candidates: [row] });
+    const reportBefore = await cycle.buildMaxTriggerEventReporting(pool, source, { researchOnly: true });
+    assert.equal(reportBefore.missionComplete, false);
     await cycle.invalidateOrganization(pool, { source, organizationKey: row.organizationKey, reason: 'procurement_closed' });
     const after = await cycle.loadMissionAllocationState(pool, source);
     assert.equal(after.allocation.qualifiedByCategory.construction_turnover_or_occupancy, 0);
     assert.equal(after.complete, false);
+    const report = await cycle.buildMaxTriggerEventReporting(pool, source, { researchOnly: true });
+    assert.ok(report.allocation.deficits.construction_turnover_or_occupancy >= 1);
+    assert.ok(report.triggerEventResearch.outstandingCategories.some(
+      c => c.category === 'construction_turnover_or_occupancy' && c.remaining >= 1,
+    ));
+  });
+});
+
+test('hiring inventory promotes only when delivered batch stays under 20% hiring', { timeout: 120000 }, async (t) => {
+  await withDisposablePostgres(t, async (pool) => {
+    await pool.query(fs.readFileSync(MIGRATION, 'utf8'));
+    const { triggerEventSuccessorMission } = require('../services/anchorTriggerEventMissionRevision');
+    const cycle = require('../services/anchorTriggerEventCycle');
+    const mission = triggerEventSuccessorMission({ id: 'mission_hiring', client_id: 10, objective: 'Anchor', payload: {} });
+    const source = { id: mission.id, payload: mission };
+    const hiringOnly = await cycle.processTriggerEventResearchCycle(pool, {
+      source, cycleId: 'h1', candidates: [mk(5001, 'hiring_shortage')],
+    });
+    const pending = await pool.query(`SELECT record_kind FROM anchor_trigger_event_records
+      WHERE mission_id=$1 AND organization_key=$2`, [mission.id, 'org-5001']);
+    assert.equal(pending.rows[0]?.record_kind, 'inventory_pending');
+    assert.equal(hiringOnly.allocation.qualifiedByCategory.hiring_shortage, 0);
+    const nonHiring = [];
+    for (let i = 0; i < 8; i += 1) nonHiring.push(mk(6000 + i, 'active_purchasing_or_renewal'));
+    for (let i = 0; i < 7; i += 1) nonHiring.push(mk(6100 + i, 'opening_or_expansion'));
+    for (let i = 0; i < 2; i += 1) nonHiring.push(mk(6200 + i, 'regulatory_or_compliance'));
+    for (let i = 0; i < 2; i += 1) nonHiring.push(mk(6300 + i, 'construction_turnover_or_occupancy'));
+    await cycle.processTriggerEventResearchCycle(pool, { source, cycleId: 'h2', candidates: nonHiring });
+    const state = await cycle.loadMissionAllocationState(pool, source);
+    assert.equal(state.allocation.qualifiedByCategory.hiring_shortage, 1);
+    assert.ok(state.allocation.hiringShortageShare < 0.2 + 1e-9);
+  });
+});
+
+test('tenant and mission revision isolation', { timeout: 120000 }, async (t) => {
+  await withDisposablePostgres(t, async (pool) => {
+    await pool.query(fs.readFileSync(MIGRATION, 'utf8'));
+    const { triggerEventSuccessorMission } = require('../services/anchorTriggerEventMissionRevision');
+    const cycle = require('../services/anchorTriggerEventCycle');
+    const mission10 = triggerEventSuccessorMission({ id: 'mission_t10', client_id: 10, objective: 'Anchor', payload: {} });
+    const mission13 = triggerEventSuccessorMission({ id: 'mission_t13', client_id: 13, objective: 'Other', payload: {} });
+    const source10 = { id: mission10.id, payload: mission10 };
+    const source13 = { id: mission13.id, payload: { ...mission13, tenantId: '13' } };
+    await cycle.processTriggerEventResearchCycle(pool, {
+      source: source10, cycleId: 't10', candidates: [mk(7001, 'opening_or_expansion')],
+    });
+    const otherTenant = await cycle.loadMissionAllocationState(pool, source13);
+    assert.equal(otherTenant.allocation.qualifiedTotal, 0);
+    const { rows } = await pool.query('SELECT tenant_id, mission_id FROM anchor_trigger_event_records');
+    assert.ok(rows.every(r => r.tenant_id === '10' && r.mission_id === mission10.id));
+  });
+});
+
+test('migration applies idempotently without touching acquisition_missions', { timeout: 60000 }, async (t) => {
+  await withDisposablePostgres(t, async (pool) => {
+    const sql = fs.readFileSync(MIGRATION, 'utf8');
+    await pool.query(`CREATE TABLE acquisition_missions (id text PRIMARY KEY, payload jsonb)`);
+    await pool.query(`INSERT INTO acquisition_missions VALUES ('legacy', '{"x":1}'::jsonb)`);
+    await pool.query(sql);
+    await pool.query(sql);
+    const legacy = await pool.query(`SELECT payload FROM acquisition_missions WHERE id='legacy'`);
+    assert.deepEqual(legacy.rows[0].payload, { x: 1 });
+    const idx = await pool.query(`SELECT indexname FROM pg_indexes WHERE tablename='anchor_trigger_event_records'`);
+    const names = idx.rows.map(r => r.indexname);
+    assert.ok(names.some(n => n.includes('delivered_org')));
+    assert.ok(names.some(n => n.includes('active_solicitation')));
+  });
+});
+
+test('advisory xact lock shares transaction with admission inserts', { timeout: 120000 }, async (t) => {
+  await withDisposablePostgres(t, async (pool) => {
+    await pool.query(fs.readFileSync(MIGRATION, 'utf8'));
+    const store = require('../services/anchorTriggerEventAllocationStore');
+    const src = fs.readFileSync(require.resolve('../services/anchorTriggerEventAllocationStore.js'), 'utf8');
+    const fnStart = src.indexOf('async function processTriggerEventResearchCycle');
+    const fnBody = src.slice(fnStart, src.indexOf('async function invalidateOrganization', fnStart));
+    assert.match(fnBody, /BEGIN[\s\S]*pg_advisory_xact_lock[\s\S]*insertRecord/);
+    assert.match(fnBody, /insertRecord[\s\S]*COMMIT/);
+    const mission = require('../services/anchorTriggerEventMissionRevision').triggerEventSuccessorMission({
+      id: 'mission_lock', client_id: 10, payload: {},
+    });
+    const result = await store.processTriggerEventResearchCycle(pool, {
+      source: { id: mission.id, payload: mission },
+      cycleId: 'lock-tx',
+      candidates: [mk(7101, 'regulatory_or_compliance')],
+    });
+    assert.equal(result.admitted, 1);
+    const lockAfter = await pool.query(`SELECT count(*)::int AS n FROM pg_locks WHERE locktype='advisory'`);
+    assert.equal(lockAfter.rows[0].n, 0);
   });
 });

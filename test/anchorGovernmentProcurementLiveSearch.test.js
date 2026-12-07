@@ -9,7 +9,7 @@ test('live procurement search parses serp results without network', async () => 
     organicResults: [{
       title: 'Manchester School District Custodial Services RFP',
       link: 'https://www.mansd.org/bids/custodial-2026',
-      snippet: 'Open solicitation for janitorial services in Manchester New Hampshire',
+      snippet: 'Janitorial services solicitation in Manchester New Hampshire',
     }, {
       title: 'Expired janitorial contract',
       link: 'https://example.test/expired',
@@ -19,7 +19,7 @@ test('live procurement search parses serp results without network', async () => 
   });
   const { candidates, coverage } = await discoverLiveProcurement({ tenantId: '10' }, { searchFn, maxQueries: 1 });
   assert.equal(candidates.length, 1);
-  assert.equal(candidates[0].triggerEvidence.procurement.status, 'open');
+  assert.equal(candidates[0].triggerEvidence.procurement.status, 'unknown');
   assert.equal(coverage.queries.length, 1);
 });
 

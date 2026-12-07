@@ -56,6 +56,21 @@ function qualifiesActivePurchasing(evidence = {}) {
   if (status && PROCUREMENT_CLOSED.has(status)) {
     return { qualified: false, reason: 'procurement_closed' };
   }
+  if (status === 'conflicting') {
+    return { qualified: false, reason: 'procurement_status_conflicting' };
+  }
+  const procurementLane = evidence.discoveryChannel === 'government_procurement'
+    || text(evidence.discoveryChannel) === 'government_procurement'
+    || evidence.procurement != null;
+  if (procurementLane) {
+    if (!status || status === 'unknown') {
+      return { qualified: false, reason: 'procurement_status_unknown' };
+    }
+    if (['open', 'active', 'posted'].includes(status) && evidence.procurement?.solicitationId) {
+      return { qualified: true, reason: null };
+    }
+    return { qualified: false, reason: 'missing_purchasing_evidence' };
+  }
   if (evidence.procurement?.solicitationId && status === 'open') return { qualified: true, reason: null };
   const summary = text(evidence.evidenceSummary);
   if (/\b(rfp|solicitation|vendor solicit|contract renew|cleaning proposal)\b/i.test(summary)) {

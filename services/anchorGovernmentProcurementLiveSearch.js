@@ -12,8 +12,18 @@ function parseSolicitationFromResult(item = {}) {
   const text = `${title} ${snippet}`.toLowerCase();
   if (!/\b(janitorial|custodial|cleaning|custodial services)\b/i.test(text)) return null;
   const city = SERVICE_CITIES.find(c => text.includes(c.toLowerCase())) || null;
-  const placeOfPerformance = city ? `${city}, NH` : 'New Hampshire';
-  if (/\b(expired|awarded|cancelled|closed)\b/i.test(text)) {
+  const placeOfPerformance = city ? `${city}, NH` : null;
+  const closedHit = text.match(/\b(expired|awarded|cancelled|closed)\b/i);
+  const openHit = text.match(/\b(open for bid|currently open|status:\s*open|open solicitation)\b/i);
+  if (closedHit && openHit) {
+    return {
+      status: 'conflicting',
+      placeOfPerformance,
+      title,
+      officialUrl: link,
+    };
+  }
+  if (closedHit) {
     return {
       status: text.match(/\bawarded\b/) ? 'awarded' : text.match(/\bcancelled\b/) ? 'cancelled' : 'expired',
       placeOfPerformance,
@@ -29,7 +39,7 @@ function parseSolicitationFromResult(item = {}) {
     placeOfPerformance,
     publicationDate: null,
     submissionDeadline: null,
-    status: 'open',
+    status: openHit ? 'open' : 'unknown',
     officialUrl: link,
     eligibilityRequirements: null,
     insuranceBondingRequirements: null,
@@ -45,10 +55,11 @@ function hashLink(link) {
 }
 
 function inServiceTerritory(place) {
-  const text = asText(place).toLowerCase();
+  const text = asText(place);
   if (!text) return false;
-  if (/\bnew hampshire\b|\bnh\b/.test(text)) return true;
-  return SERVICE_CITIES.some(c => text.includes(c.toLowerCase()));
+  const lower = text.toLowerCase();
+  if (/\bnew hampshire\b|\bnh\b/.test(lower)) return true;
+  return SERVICE_CITIES.some(c => lower.includes(c.toLowerCase()));
 }
 
 async function discoverLiveProcurement(searchDefinition = {}, opts = {}) {
@@ -80,11 +91,11 @@ async function discoverLiveProcurement(searchDefinition = {}, opts = {}) {
     for (const item of response.organicResults || []) {
       const parsed = parseSolicitationFromResult({ ...item, sourceQuery: template.query, sourceLabel: template.label });
       if (!parsed) continue;
-      if (!inServiceTerritory(parsed.placeOfPerformance)) continue;
       const proc = procurementRecord(parsed);
       const key = proc.solicitationId || proc.officialUrl;
       if (!key || byId.has(key)) { coverage.deduped += 1; continue; }
-      if (['expired', 'awarded', 'cancelled', 'closed'].includes(proc.status)) continue;
+      if (['expired', 'awarded', 'cancelled', 'closed', 'conflicting'].includes(proc.status)) continue;
+      if (!inServiceTerritory(proc.placeOfPerformance)) continue;
       byId.set(key, toCandidate(parsed, searchDefinition));
     }
   }
