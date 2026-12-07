@@ -166,10 +166,25 @@ test('canonical two-cycle path: Serp → investigation → PG allocation without
       return { plan, coverage, result, queryLog: [...queryLog] };
     };
 
+    const state0 = await loadMissionAllocationState(pool, source);
+    const deficit0 = Object.values(state0.allocation.deficits || {}).reduce((sum, n) => sum + Number(n), 0);
+    assert.equal(deficit0, 30, 'empty ledger should expose full category deficits');
+
     const c1 = await runCycle('cycle-a', 'pg-canonical-1');
     assert.ok(c1.result.admitted >= 1, JSON.stringify(c1.result));
+    const state1 = await loadMissionAllocationState(pool, source);
+    const deficit1 = Object.values(state1.allocation.deficits).reduce((sum, n) => sum + Number(n), 0);
+    assert.ok(deficit1 < deficit0, 'cycle 1 admission should reduce persisted deficits');
+  const objectivesAfterC1 = resolveMissionResearchObjectives(source, state1.allocation);
+  assert.ok(
+    objectivesAfterC1.objectives.every((o) => (o.remainingCount ?? o.targetCount) === state1.allocation.deficits[o.triggerCategory]
+      || o.lane === 'government_procurement'),
+    'cycle 2 objectives must mirror PostgreSQL deficit snapshot',
+  );
 
+    const queriesBeforeC2 = queryLog.length;
     const c2 = await runCycle('cycle-b', 'pg-canonical-2');
+    assert.ok(queryLog.length > queriesBeforeC2, 'cycle 2 should issue additional deficit-driven provider queries');
     const replaySameOrg = c1.coverage.candidates[0];
     if (replaySameOrg) {
       const replay = await cycleMod.processTriggerEventResearchCycle(pool, {
