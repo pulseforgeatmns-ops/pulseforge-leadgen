@@ -120,6 +120,14 @@ async function investigateSerpHit(hit = {}, ctx = {}) {
     return { rejected: true, reason: 'ambiguous_event_date', sourceInvestigation: page, freshness };
   }
 
+  // The city is the scheduled search query's geography, not a location read
+  // from the source page. It is labelled as such so neither geographic
+  // scheduling nor the evidence record presents it as a verified event location.
+  const locationProvenance = {
+    basis: 'search_query_geography',
+    verified: false,
+    searchCity: pre.city || null,
+  };
   let opportunityStatus = null;
   let statusAuthority = null;
   let procurement = null;
@@ -132,6 +140,7 @@ async function investigateSerpHit(hit = {}, ctx = {}) {
       status: opportunityStatus,
       statusAuthority,
       placeOfPerformance: pre.city ? `${pre.city}, NH` : null,
+      placeOfPerformanceProvenance: locationProvenance,
     };
     if (opportunityStatus !== 'open') {
       return { rejected: true, reason: 'procurement_not_open_on_source_page', sourceInvestigation: page, procurement };
@@ -141,6 +150,8 @@ async function investigateSerpHit(hit = {}, ctx = {}) {
   const triggerEvidence = evidenceRecord({
     organizationName: pre.orgName,
     facilityLocation: pre.city ? `${pre.city}, NH` : null,
+    locationProvenance,
+    missingInformation: ['verified_event_location'],
     discoveryChannel: 'trigger_event_public_web',
     evidenceUrl: page.finalUrl || pre.link,
     evidenceSummary: pageOnlyFacts[0],
@@ -173,6 +184,7 @@ async function investigateSerpHit(hit = {}, ctx = {}) {
   let candidate = {
     name: pre.orgName,
     location: pre.city ? `${pre.city}, NH` : null,
+    locationProvenance,
     vertical: ctx.vertical || 'managed_facilities',
     industry: ctx.vertical || 'managed_facilities',
     website: null,

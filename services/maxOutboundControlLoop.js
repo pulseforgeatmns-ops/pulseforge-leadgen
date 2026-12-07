@@ -1620,7 +1620,9 @@ async function defaultScoutRampResearchScoped({
   if (targeting) {
     try {
       const triggerState = await require('./anchorTriggerEventAllocationStore').loadMissionAllocationState(pool, source);
-      triggerPlan = { ...plan, triggerEventAllocation: triggerState.allocation };
+      // Objective deficits come from the delivered batch only: pending
+      // inventory, including promotable rows, never reduces them.
+      triggerPlan = { ...plan, triggerEventAllocation: triggerState.deliveredAllocation || triggerState.allocation };
       if (researchBudgetAdmission?.authorization) {
         triggerPlan.triggerGeographyCoverage = await require('./anchorTriggerEventResearchBudget')
           .loadTriggerGeographyCoverage(pool, researchBudgetAdmission.authorization);

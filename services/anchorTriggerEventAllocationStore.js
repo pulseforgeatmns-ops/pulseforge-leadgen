@@ -69,22 +69,26 @@ async function loadMissionAllocationState(db, source) {
   await assertSchema(db);
   const rows = await loadActiveRecords(db, identity);
   const parts = partitionRecords(rows);
-  const { snapshot, promoted } = require('./anchorTriggerEventAllocationLedger').promoteInventoryPending(
+  const ledger = require('./anchorTriggerEventAllocationLedger');
+  const { snapshot, promoted } = ledger.promoteInventoryPending(
     parts.delivered, parts.inventoryPending, identity.targeting,
   );
+  // Delivered-only batch: the authority for objective deficits. Pending
+  // inventory (even rows the next reconciliation would promote) never reduces
+  // what Max asks Scout to research.
+  const deliveredAllocation = ledger.rebuildDeliveredBatch(parts.delivered, identity.targeting).snapshot;
   // `allocation.qualifiedTotal` is the projected batch: it already counts
   // inventory_pending rows that the next reconciliation will promote. Delivered
   // and pending are reported separately so neither completion nor fulfillment
   // presents a pending row as a delivered organization.
-  const deliveredQualified = snapshot.qualifiedTotal - promoted.length;
   const fulfillment = {
-    deliveredQualified,
+    deliveredQualified: deliveredAllocation.qualifiedTotal,
     pendingAllocation: parts.inventoryPending.length,
     promotablePending: promoted.length,
     projectedQualifiedTotal: snapshot.qualifiedTotal,
     batchSize: Number(identity.targeting?.batchSize || 0) || null,
     projectedComplete: snapshot.complete === true,
-    deliveredComplete: snapshot.complete === true && promoted.length === 0,
+    deliveredComplete: deliveredAllocation.complete === true,
   };
   return {
     missionRevisionId: identity.missionId,
@@ -92,6 +96,7 @@ async function loadMissionAllocationState(db, source) {
     targetingStrategyHash: identity.targetingHash,
     authorizationProvenance: identity.authorizationEvidence,
     allocation: snapshot,
+    deliveredAllocation,
     organizations: parts.delivered.map(r => ({
       organizationKey: r.organization_key,
       primaryTriggerCategory: r.primary_trigger_category,
@@ -132,7 +137,9 @@ async function reconcileInventoryPromotions(client, identity) {
     parts.delivered, parts.inventoryPending, identity.targeting,
   );
   for (const row of promoted) {
-    await client.query(`UPDATE anchor_trigger_event_records SET record_kind='delivered'
+    // promotedAt orders the row in the delivered batch by delivery time.
+    await client.query(`UPDATE anchor_trigger_event_records SET record_kind='delivered',
+        provenance = coalesce(provenance, '{}'::jsonb) || jsonb_build_object('promotedAt', now())
       WHERE tenant_id=$1 AND mission_id=$2 AND organization_key=$3
         AND record_kind='inventory_pending' AND invalidated_at IS NULL`, [
       identity.tenantId, identity.missionId, row.organization_key || row.organizationKey,
@@ -241,7 +248,8 @@ async function processTriggerEventResearchCycle(db, { source, cycleId, candidate
       allocation: state.allocation,
       complete: state.complete,
       fulfillment: state.fulfillment,
-      triggerEventResearch: require('./anchorTriggerEventResearchObjectives').resolveMissionResearchObjectives(source, state.allocation),
+      deliveredAllocation: state.deliveredAllocation,
+      triggerEventResearch: require('./anchorTriggerEventResearchObjectives').resolveMissionResearchObjectives(source, state.deliveredAllocation),
       outboundDisabled: true,
     };
   } catch (err) {

@@ -7,8 +7,26 @@
 const { TRIGGER_CATEGORIES } = require('../config/anchorTriggerEventTargeting');
 const { createAllocator } = require('./anchorTriggerEventAllocation');
 
+// Batch order is delivery order: a promoted inventory row joins the delivered
+// batch when it is promoted (provenance.promotedAt / deliveredAt), not when it
+// was first recorded. Times compare numerically (PostgreSQL returns Date
+// objects; String(Date) would order by weekday name). A row with no time sorts
+// last, keeping insertion order (sort is stable).
+function deliveryTime(row = {}) {
+  const raw = row.deliveredAt ?? row.provenance?.promotedAt ?? row.created_at ?? row.admittedAt;
+  if (raw == null) return Number.POSITIVE_INFINITY;
+  if (typeof raw === 'number') return Number.isFinite(raw) ? raw : Number.POSITIVE_INFINITY;
+  const ms = raw instanceof Date ? raw.getTime() : Date.parse(String(raw));
+  return Number.isFinite(ms) ? ms : Number.POSITIVE_INFINITY;
+}
+
 function sortByCreated(rows) {
-  return [...rows].sort((a, b) => String(a.created_at || a.admittedAt || '').localeCompare(String(b.created_at || b.admittedAt || '')));
+  return [...rows].sort((a, b) => {
+    const ta = deliveryTime(a);
+    const tb = deliveryTime(b);
+    if (ta === tb) return 0;
+    return ta < tb ? -1 : 1;
+  });
 }
 
 function rebuildDeliveredBatch(deliveredRows, targeting) {
@@ -30,16 +48,14 @@ function promoteInventoryPending(deliveredRows, inventoryRows, targeting) {
   const promoted = [];
   const remainingInventory = [];
   for (const row of sortByCreated(inventoryRows)) {
-    const trial = [...delivered, {
-      organization_key: row.organization_key || row.organizationKey,
-      primary_trigger_category: row.primary_trigger_category || row.primaryTriggerCategory,
-      created_at: row.created_at || new Date().toISOString(),
-    }];
+    // A promotion would join the batch now, after every delivered row.
+    const asPromoted = { ...row, deliveredAt: Number.MAX_SAFE_INTEGER };
+    const trial = [...delivered, asPromoted];
     const next = rebuildDeliveredBatch(trial, targeting);
     const cat = row.primary_trigger_category || row.primaryTriggerCategory;
     if ((next.snapshot.qualifiedByCategory[cat] || 0) > (snapshot.qualifiedByCategory[cat] || 0)
       && next.snapshot.qualifiedTotal === snapshot.qualifiedTotal + 1) {
-      delivered.push(row);
+      delivered.push(asPromoted);
       snapshot = next.snapshot;
       promoted.push(row);
     } else {
@@ -65,15 +81,17 @@ function planCycleAdmissions({ deliveredRows, inventoryRows, newQualifiedRows, t
       duplicates.push({ row, reason: 'duplicate' });
       continue;
     }
+    // Joins the batch now: after every recorded and earlier-admitted row.
     const trial = [...delivered, {
       organization_key: key,
       primary_trigger_category: row.primaryTriggerCategory,
-      created_at: new Date().toISOString(),
+      deliveredAt: Number.MAX_SAFE_INTEGER,
     }];
     const next = rebuildDeliveredBatch(trial, targeting);
     const increased = next.snapshot.qualifiedTotal > snapshot.qualifiedTotal;
     if (increased) {
-      delivered.push({ organization_key: key, primary_trigger_category: row.primaryTriggerCategory, evidence: row.evidence });
+      delivered.push({ organization_key: key, primary_trigger_category: row.primaryTriggerCategory, evidence: row.evidence,
+        deliveredAt: Number.MAX_SAFE_INTEGER });
       admitted.push({ ...row, recordKind: 'delivered' });
       seen.add(key);
       snapshot = next.snapshot;
@@ -110,6 +128,7 @@ function planCycleAdmissions({ deliveredRows, inventoryRows, newQualifiedRows, t
 }
 
 module.exports = {
+  deliveryTime,
   rebuildDeliveredBatch,
   promoteInventoryPending,
   planCycleAdmissions,

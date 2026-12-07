@@ -277,7 +277,7 @@ function assertTerritory(plan, serpCalls, label) {
 
 async function triggerRecords(pool, missionId) {
   const { rows } = await pool.query(
-    `SELECT record_kind, organization_key, primary_trigger_category, cycle_id
+    `SELECT record_kind, organization_key, primary_trigger_category, cycle_id, evidence
        FROM anchor_trigger_event_records WHERE mission_id = $1 AND invalidated_at IS NULL`, [missionId]);
   return rows;
 }
@@ -422,7 +422,11 @@ test(`${ENTRYPOINT}: two consecutive trigger-research cycles fulfil category def
 
   // ---------------- Cycle 2 ----------------
   cycle = 2;
-  const deficitsAfter1 = { ...te1.allocation.deficits };
+  // Objective deficits are measured against delivered organizations only.
+  const deficitsAfter1 = { ...te1.deliveredAllocation.deficits };
+  for (const [category, remaining] of Object.entries(te1.allocation.deficits)) {
+    assert.ok((deficitsAfter1[category] ?? 0) >= remaining, `${category}: pending never reduces the delivered deficit`);
+  }
   const cycle2 = await runBoundedMaxOutboundControl(controlOptions(pool));
   assert.ok(cycle2.programId && !cycle2.halted);
   assert.notEqual(cycle2.cycleId, cycle1.cycleId);
@@ -486,7 +490,16 @@ test(`${ENTRYPOINT}: two consecutive trigger-research cycles fulfil category def
   assert.ok(delivered2 >= te1.allocation.qualifiedTotal, 'cycle-1 promotable inventory reconciled to delivered');
 
   const state2 = await loadMissionAllocationState(pool, source);
-  assert.ok(sum(state2.allocation.deficits) < sum(deficitsAfter1), 'cycle 2 reduced the remaining deficit');
+  assert.ok(sum(state2.deliveredAllocation.deficits) < sum(deficitsAfter1), 'cycle 2 reduced the remaining delivered deficit');
+  assert.ok(state2.deliveredAllocation.hiringShortageShare < 0.2, 'hiring share strictly below 20% of the delivered batch');
+  // Search geography is never recorded as a verified event location.
+  const pageRecords = records2.filter((r) => ['delivered', 'inventory_pending'].includes(r.record_kind));
+  assert.ok(pageRecords.length > 0);
+  for (const r of pageRecords) {
+    assert.equal(r.evidence.locationProvenance?.basis, 'search_query_geography', r.organization_key);
+    assert.equal(r.evidence.locationProvenance?.verified, false);
+    assert.ok(r.evidence.missingInformation.includes('verified_event_location'));
+  }
   assert.equal(cycle2.triggerEventExecution.objectiveExecutionStatus, 'partially_fulfilled');
   assert.equal(cycle2.triggerEventExecution.providerCallsAttempted, serpCycle2.length);
 

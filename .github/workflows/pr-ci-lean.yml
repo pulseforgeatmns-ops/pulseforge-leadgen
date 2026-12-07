@@ -156,6 +156,7 @@ jobs:
           test/anchorTriggerEventExecutionRouting.test.js
           test/anchorTriggerEventObjectivePreservation.test.js
           test/anchorTriggerEventGeographyScheduling.test.js
+          test/anchorTriggerEventDeliveredAllocation.test.js
           test/anchorTriggerEventBudgetSettlementPostgres.test.js
           test/anchorTriggerEventFullEntrypointPostgres.test.js
       - name: Scout per-cycle release concurrency and native admin authorization (no providers)
