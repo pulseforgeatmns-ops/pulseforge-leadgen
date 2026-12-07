@@ -1,4 +1,4 @@
-require('dotenv').config();
+try { require('dotenv').config(); } catch { /* optional when dotenv is not installed */ }
 
 const { Pool } = require('pg');
 

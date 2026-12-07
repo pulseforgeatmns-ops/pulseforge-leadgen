@@ -398,6 +398,8 @@ function sourceScope(source) {
   const geography = structured.geography || {};
   const offer = structured.offer || {};
   const segment = normalizeVertical(market.segment || payload.targetSegment || source?.target_segment || '');
+  const triggerEventTargeting = require('../packages/acquisition-mission/AnchorTriggerEventTargeting')
+    .resolveTriggerEventTargeting(payload) || null;
   return {
     segment,
     industry: normalizeVertical(market.industry || ''),
@@ -416,6 +418,7 @@ function sourceScope(source) {
     ),
     businessType: firstPresent(market.businessType, payload.businessType),
     offerId: firstPresent(offer.id, offer.offerId, payload.offerId),
+    triggerEventTargeting,
   };
 }
 
@@ -628,6 +631,12 @@ function scoutInput(program, source, plan, tenantContext = null, discoveryGenera
   const pulseforgeCashflow = scope.offerId
     === require('../utils/pulseforgeCashflowOffer').PULSEFORGE_CASHFLOW_OFFER_ID;
   const scoutAcquisitionTarget = resolveScoutAcquisitionTarget(plan);
+  const { resolveTriggerEventTargeting } = require('../packages/acquisition-mission/AnchorTriggerEventTargeting');
+  const { resolveMissionResearchObjectives } = require('./anchorTriggerEventResearchObjectives');
+  const targeting = resolveTriggerEventTargeting(source);
+  const triggerEventResearch = targeting
+    ? resolveMissionResearchObjectives(source, metaAllocationState(source, plan))
+    : null;
   return {
     authorizedTenantId: tenantId,
     tenantId,
@@ -656,14 +665,29 @@ function scoutInput(program, source, plan, tenantContext = null, discoveryGenera
         ? ['southern_new_hampshire_business', 'plumbing_heating_hvac', 'public_inquiry_or_booking_path']
         : ['decision_maker', 'service_gap', 'portfolio_growth', 'turnover_support'],
       discoveryGeneration: Math.max(0, Number(discoveryGeneration || 0)),
+      ...(triggerEventResearch ? {
+        triggerEventResearch: {
+          ...triggerEventResearch,
+          discoveryLanes: targeting.discoveryLanes,
+        },
+      } : {}),
     },
-    operatorDirection: 'Maintain verified inventory ahead of governed outbound demand. Do not contact prospects.',
+    operatorDirection: targeting
+      ? 'Bounded trigger-event research for qualified evidence-backed prospects. Do not contact prospects.'
+      : 'Maintain verified inventory ahead of governed outbound demand. Do not contact prospects.',
   };
+}
+
+function metaAllocationState(source, plan) {
+  if (!plan?.triggerEventAllocation) return {};
+  return plan.triggerEventAllocation;
 }
 
 function scoutSearchFingerprint(program, source) {
   const scope = sourceScope(source);
-  return hash({
+  const { resolveTriggerEventTargeting, targetingStrategyHash } = require('../packages/acquisition-mission/AnchorTriggerEventTargeting');
+  const targeting = resolveTriggerEventTargeting(source);
+  const fingerprintPayload = {
     version: REPLENISHMENT_TAXONOMY_VERSION,
     tenantId: String(program?.tenant_id || program?.tenantId || ''),
     sourceMissionId: program?.source_mission_id || program?.sourceMissionId || null,
@@ -673,7 +697,11 @@ function scoutSearchFingerprint(program, source) {
     region: scope.region,
     geographyScope: scope.scope,
     cities: scope.cities,
-  });
+  };
+  if (targeting) {
+    fingerprintPayload.triggerEventTargetingHash = targetingStrategyHash(targeting);
+  }
+  return hash(fingerprintPayload);
 }
 
 function admissionSaturatedRediscovery(admission = {}) {
@@ -791,6 +819,7 @@ async function persistDiscoveredCompanies(pool, store, {
   mergeAlternateTelemetry(counters, emptyAlternateContactTelemetry());
 
   const scope = scoutContext.scope || {};
+  if (!scoutContext.triggerEventBuffer) scoutContext.triggerEventBuffer = [];
   const admissionContext = {
     tenantId: tenant.tenantId,
     missionSegment: scope.segment || (searchDefinition?.segments || [])[0] || null,
@@ -806,6 +835,7 @@ async function persistDiscoveredCompanies(pool, store, {
     discoverySource: scoutContext.discoverySource || null,
     facilityResearchRecovery: require('../utils/anchorFacilityResearch')
       .facilityResearchRecoveryAdmissionActive(tenant.tenantId, scope),
+    triggerEventTargeting: scoutContext.triggerEventTargeting || scope.triggerEventTargeting || null,
   };
 
   let websiteInvestigations = 0;
@@ -1047,6 +1077,10 @@ async function persistDiscoveredCompanies(pool, store, {
         require('./scoutWebsiteEvidenceTelemetry').recordWebsiteEvidenceInvestigation(
           websiteEvidenceTelemetry, evidenceOutcome);
       }
+    }
+    if (admissionContext.triggerEventTargeting
+      && (company.primaryTriggerCategory || company.triggerEvidence)) {
+      scoutContext.triggerEventBuffer.push(company);
     }
     const admission = evaluateReplenishmentAdmission(company, admissionContext);
     if (!admission.admitted) {
@@ -1527,6 +1561,17 @@ async function defaultScoutRampResearchScoped({
   let candidateWork = null;
   let facilityResearchCoverage = null;
   let discoveryPathEntered = false;
+  const triggerEventBuffer = [];
+  const targeting = require('../packages/acquisition-mission/AnchorTriggerEventTargeting').resolveTriggerEventTargeting(source);
+  let triggerPlan = plan;
+  if (targeting) {
+    try {
+      const triggerState = await require('./anchorTriggerEventAllocationStore').loadMissionAllocationState(pool, source);
+      triggerPlan = { ...plan, triggerEventAllocation: triggerState.allocation };
+    } catch (error) {
+      if (error.code !== 'anchor_trigger_allocation_schema_missing') throw error;
+    }
+  }
 
   const recoveredExistingCount = Number(existingRecovery?.payload?.qualifiedCount || 0);
   // Acquisition/research continuation uses scoutAcquisitionTarget, not outbound-only deficit.
@@ -1541,7 +1586,8 @@ async function defaultScoutRampResearchScoped({
         scoutContext: { scope, source, allowedCities, serviceAreas: allowedCities,
           clientId: tenant.clientId, authorizedTenantId: tenant.tenantId, governedContext: governed,
           program, investigateBusinessEvidence: !researchOnly, businessEvidenceNotAuthorized: Boolean(researchOnly),
-          evidenceCursor, ticketPass, researchCandidateSink, searchFingerprint: fingerprint },
+          evidenceCursor, ticketPass, researchCandidateSink, searchFingerprint: fingerprint,
+          triggerEventBuffer, triggerEventTargeting: scope.triggerEventTargeting || targeting },
       });
       if (input.companies?.length) {
         const createCursor = createBusinessEvidenceCursorStore
@@ -1663,7 +1709,7 @@ async function defaultScoutRampResearchScoped({
           ...(facilityResearchCoverage ? { facilityResearchCoverage } : {}) });
       discoveryAttempted = true;
       try { discovery = await discover(
-        scoutInput({ ...program, tenant_id: tenant.tenantId }, source, plan, tenant, searchGeneration),
+        scoutInput({ ...program, tenant_id: tenant.tenantId }, source, triggerPlan, tenant, searchGeneration),
         {
           loadCompanies: async () => loadReuseCompanies(pool, tenant.tenantId),
           persistCompanies: input => dispatcher ? dispatcher.drain(input) : persistPass(input),
@@ -1784,6 +1830,20 @@ async function defaultScoutRampResearchScoped({
     ? emptyVerificationRetryTelemetry()
     : await retryUnverifiedEmails(pool, { clientId: tenant.clientId });
   if (persisted.admission) mergeVerificationRetryTelemetry(persisted.admission, verificationRetry);
+  let triggerEvent = null;
+  if (targeting) {
+    try {
+      triggerEvent = await require('./anchorTriggerEventCycle').processTriggerEventResearchCycle(pool, {
+        source,
+        cycleId,
+        candidates: triggerEventBuffer,
+      });
+    } catch (error) {
+      triggerEvent = error.code === 'anchor_trigger_allocation_schema_missing'
+        ? { blocked: error.code }
+        : { error: error.code || error.message };
+    }
+  }
   return {
     promoted,
     recovered: recoveredExisting,
@@ -1810,6 +1870,7 @@ async function defaultScoutRampResearchScoped({
     searchGenerationExhausted: generationExhausted,
     verificationRetry,
     replenishmentDecision,
+    triggerEvent,
   };
 }
 

@@ -402,6 +402,13 @@ function restaurantBusinessScopeReason(candidate = {}, context = {}) {
 }
 
 function evaluateReplenishmentAdmission(candidate = {}, context = {}) {
+  const excluded = context.triggerEventTargeting?.excludedSegments;
+  if (Array.isArray(excluded) && excluded.length) {
+    const vertical = resolveReplenishmentVertical(candidate, context);
+    if (vertical && excluded.includes(vertical)) {
+      return { admitted: false, reason: 'segment_mismatch', vertical };
+    }
+  }
   if (String(context.tenantId) === '10' && context.facilityResearchRecovery === true) {
     const result = require('./anchorFacilityResearch').evaluateFacilityResearch(candidate, context);
     return { ...result, provenance: buildDiscoveryProvenance(candidate, context) };

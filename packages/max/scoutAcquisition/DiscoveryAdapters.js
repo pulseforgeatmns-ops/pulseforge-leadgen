@@ -424,6 +424,11 @@ function defaultDiscoveryAdapters(opts = {}) {
   if (allowPlaces) {
     adapters.push(createPlacesDiscoveryAdapter(opts));
   }
+  const triggerLanes = opts.triggerEventResearch?.discoveryLanes
+    || opts.searchDefinition?.triggerEventResearch?.discoveryLanes;
+  if (opts.enableGovernmentProcurement === true || triggerLanes?.governmentProcurement === true) {
+    adapters.push(require('../../../services/anchorGovernmentProcurementDiscovery').createGovernmentProcurementAdapter(opts.governmentProcurement || {}));
+  }
   adapters.push(createWebsiteInvestigationAdapter(opts));
   adapters.push(createSocialStubAdapter('linkedin', SOURCE_TYPES.LINKEDIN));
   adapters.push(createSocialStubAdapter('facebook', SOURCE_TYPES.FACEBOOK));

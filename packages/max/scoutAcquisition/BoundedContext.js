@@ -129,6 +129,7 @@ function buildBoundedScoutContext(input = {}) {
     priorResultId: asText(rawTarget.priorResultId || input.priorResultId),
     seedCompanyId: asText(rawTarget.seedCompanyId || input.seedCompanyId),
     notes: asText(rawTarget.notes),
+    ...(rawTarget.triggerEventResearch ? { triggerEventResearch: rawTarget.triggerEventResearch } : {}),
   };
 
   return {

@@ -19,7 +19,7 @@
  * Apply:  node scripts/activateAnchorFacilityBuyerMission.js --apply --confirm=anchor-facility-buyer-icp-2026-10-28
  */
 
-require('dotenv').config();
+try { require('dotenv').config(); } catch { /* optional in tests */ }
 const pool = require('../db');
 const { hash } = require('../packages/acquisition-mission/DailyOutboundPolicy');
 const { plan, apply } = require('./activateAnchorInventoryCapacityMission');
