@@ -245,7 +245,8 @@ Auto-tagging stays on.
 ### 9.3 What this does not prove yet
 No genuine paid click carrying `campaign_id` has reached the server. Penny's
 `verified_in_linked_account` / `deterministic_campaign` for new leads is
-unobserved in production until one arrives. See §10.
+unobserved in production until one arrives, and an uncorroborated claim does not
+count as acceptance. See §10.
 
 ## 10. Production attribution lifecycle verification plan
 
@@ -280,14 +281,26 @@ open for this item.
 |---|---|---|
 | B1 | Prospect `acquisition_metadata.attribution` | Has a click ID, `click_id_type`, `campaign_id` = `24371561008`, `landed_at`, `campaign_id_param`, no `campaign_id_conflict` |
 | B2 | Intake `agent_actions` payload | Carries the same fields; `campaign_verification` = `captured_claim_unverified` |
-| B3 | Penny workspace row for that prospect | `campaignVerification` = `verified_in_linked_account`, `attributionClass` = `deterministic_campaign` if the campaign has activity in the window; otherwise the disclosed `claim_not_found_in_linked_account`, which is not a failure |
-| B4 | Scope tables | The lead appears under campaign 24371561008 and not only under channel |
+| B3 | Penny workspace row for that prospect | **Corroborating pass:** `campaignVerification` = `verified_in_linked_account` and `attributionClass` = `deterministic_campaign`. **Expected but not accepting:** `claim_not_found_in_linked_account` (the campaign had no activity in the reporting window). That is the correct, fail-safe result under reporting-period activity semantics, but it does **not** satisfy campaign-level attribution acceptance (see 10.3.1) |
+| B4 | Scope tables | **Corroborating pass:** the lead appears under campaign 24371561008 as `deterministic_campaign`. An uncorroborated claim stays at channel level and does not satisfy this check |
 | B5 | Reporting window | `landed_at` and the account-timezone day agree |
 | B6 | Earlier leads | Unchanged: no backfill, Milan still channel-level on 2026-11-11 |
 | B7 | Governance | No outbound, no new external-action claims, `enabled_agents` unchanged |
 
+### 10.3.1 Acceptance gates for the first genuine paid lead
+The checks split into two gates so an expected, fail-safe result is never mistaken for acceptance:
+
+| Gate | Checks | Passes when |
+|---|---|---|
+| Capture and integrity | B1, B2, B5, B6, B7 | Every one passes. The captured record is complete, dated correctly, earlier leads are unchanged and governance is unchanged. |
+| Campaign-level attribution | B3, B4 | The claim is **corroborated** (`verified_in_linked_account`, `deterministic_campaign`). |
+
+- If the lead passes the capture gate but the claim is uncorroborated, record the result as **captured, uncorroborated**. The campaign-level gate stays **PENDING**. GADS-008 production acceptance stays open.
+- Corroboration needs no new lead. Verification is computed when the workspace loads, from the stored claim and the linked account's evidence for the reporting period. Re-run B3 and B4 with a reporting window that includes the click date, once the linked account shows activity for that campaign in that window. The claim must still be present and unchanged, and nothing is backfilled or edited.
+- An uncorroborated claim is never promoted, and a campaign name or UTM label is never accepted in its place.
+
 ### 10.4 Remaining acceptance requirements
-1. First genuine paid lead passes B1 to B7. **Open.**
+1. First genuine paid lead passes the capture gate (B1, B2, B5, B6, B7) **and** the campaign-level gate (B3, B4: corroborated). An uncorroborated claim leaves the campaign-level gate **pending**. **Open.**
 2. GADS-005 authenticated browser checks (B1 to B7 in the earlier plan). **Open, operator.**
 3. Check 11g: historical outbound flag-value comparison. **Open, UNVERIFIED by design.**
 4. Check 8e closed as reconciled on reporting-period activity semantics. **Closed.**
