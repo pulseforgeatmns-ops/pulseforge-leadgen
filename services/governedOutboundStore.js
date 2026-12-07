@@ -348,8 +348,20 @@ class GovernedOutboundStore {
   }
   async suppression(item, ignoreMissionId = '', ignoreItemId = '') {
     try {
-      await recovery.assertNotQuarantinedWhenInstalled(this.pool, { tenantId: this.tenantId,
-        prospectId: item.prospectId || item.prospect_id, companyId: item.companyId || item.company_id, email: item.email });
+      const prospectId = item.prospectId || item.prospect_id;
+      const companyId = item.companyId || item.company_id;
+      if (prospectId && companyId) {
+        await recovery.assertNotQuarantinedWhenInstalled(this.pool, {
+          tenantId: this.tenantId, prospectId, companyId, email: item.email,
+        });
+      } else {
+        await recovery.assertCandidateNotQuarantinedWhenInstalled(this.pool, {
+          tenantId: this.tenantId,
+          companyName: item.company || item.name,
+          companyDomain: item.domain || item.website || item.website_url,
+          email: item.email,
+        });
+      }
     } catch (error) { return error.code || 'anchor_recovery_quarantine_check_failed'; }
     const admission = await this.one(`SELECT id FROM prospects p WHERE client_id=$2 AND id::text=$1
       AND (COALESCE((to_jsonb(p)->>'ao_outreach_review_required')::boolean,false) OR NOT ${anchorOutreachReviewSql('p')} )`, [String(item.prospectId || item.candidateId), this.clientId]);

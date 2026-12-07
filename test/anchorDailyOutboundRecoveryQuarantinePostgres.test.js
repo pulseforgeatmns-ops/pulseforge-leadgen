@@ -155,6 +155,24 @@ test('SPEC-261 quarantine, schema guards and preflight on native PostgreSQL', { 
     assert.equal(await quarantine.assertNotQuarantined(pool, { ...fresh, tenantId: '13' }), true);
   });
 
+  await t.test('candidate precheck blocks quarantined email and company aliases before CRM identity exists', async () => {
+    await reset(); await quarantine.applyQuarantine(pool, decision);
+    const freshCandidate = {
+      tenantId: '10', companyName: 'Fresh Business Inc', companyDomain: 'fresh-business.test',
+      email: 'fresh@fresh-business.test',
+    };
+    assert.equal(await quarantine.assertCandidateNotQuarantined(pool, freshCandidate), true);
+    await assert.rejects(quarantine.assertCandidateNotQuarantined(pool, {
+      ...freshCandidate, email: decision.recipientEmail,
+    }), /quarantined/);
+    await assert.rejects(quarantine.assertCandidateNotQuarantined(pool, {
+      ...freshCandidate, companyName: 'Held Business Incorporated',
+    }), /quarantined_company_alias/);
+    await assert.rejects(quarantine.assertCandidateNotQuarantined(pool, {
+      ...freshCandidate, companyDomain: decision.companyDomain,
+    }), /quarantined_company_alias/);
+  });
+
   await t.test('recreated companies with matching name/domain and shared-profile ambiguity stay blocked', async () => {
     await reset(); await quarantine.applyQuarantine(pool, decision);
     for (const [name, domain, website] of [['Unique Fresh Name','held-business.test',null],['Held Business Incorporated','new-domain.test',null],['Fresh Business','gmail.com',null],['Fresh Business','fresh-business.test','https://facebook.com/fresh']]) {

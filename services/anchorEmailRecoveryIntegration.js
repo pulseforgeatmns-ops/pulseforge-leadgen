@@ -4,7 +4,8 @@
 // count is never rewritten; only an independently approved exact quarantine can
 // isolate a row. A malformed unresolved row remains blocking.
 const { loadRecoveryState } = require('./anchorEmailRecovery');
-const { requireQuarantine, listUnresolved, classifyBlockingRows, assertNotQuarantined } = require('./anchorEmailQuarantine');
+const { requireQuarantine, listUnresolved, classifyBlockingRows,
+  assertNotQuarantined, assertCandidateNotQuarantined } = require('./anchorEmailQuarantine');
 const { fail, windowReason } = require('../packages/acquisition-mission/DailyOutboundPolicy');
 
 async function uncertaintyState(db, tenantId, options = {}) {
@@ -42,6 +43,15 @@ async function assertNotQuarantinedWhenInstalled(db, identity, options = {}) {
   if (String(identity?.tenantId) !== '10') return { mode: 'legacy' };
   const state = await loadRecoveryState(db);
   if (state.mode !== 'legacy' || state.retired === true) await assertNotQuarantined(db, { ...identity, ...options });
+  return state;
+}
+
+async function assertCandidateNotQuarantinedWhenInstalled(db, identity) {
+  if (String(identity?.tenantId) !== '10') return { mode: 'legacy' };
+  const state = await loadRecoveryState(db);
+  if (state.mode !== 'legacy' || state.retired === true) {
+    await assertCandidateNotQuarantined(db, identity);
+  }
   return state;
 }
 
@@ -213,4 +223,4 @@ async function checkScopedPreparation(db, program, operation, entries, options =
   return bound;
 }
 
-module.exports = { reserveScopedPreparation, checkScopedPreparation, scopedAttemptBudget, assertScopedPreparedIdentity, assertLegacyPreparation, uncertaintyState, blockingUncertainty, assertNotQuarantinedWhenInstalled, reserveAdmission, consumeRecoveryDispatch, withRecoveryMaintenanceBarrier };
+module.exports = { reserveScopedPreparation, checkScopedPreparation, scopedAttemptBudget, assertScopedPreparedIdentity, assertLegacyPreparation, uncertaintyState, blockingUncertainty, assertNotQuarantinedWhenInstalled, assertCandidateNotQuarantinedWhenInstalled, reserveAdmission, consumeRecoveryDispatch, withRecoveryMaintenanceBarrier };
