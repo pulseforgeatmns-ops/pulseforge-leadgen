@@ -1937,6 +1937,7 @@ async function defaultScoutRampResearchScoped({
           queryProgression,
           triggerEvent,
           triggerEventResearch,
+          legacyAdmission: persisted.admission,
         });
         return reporting.buildTriggerEventCycleReporting({
           scout: {

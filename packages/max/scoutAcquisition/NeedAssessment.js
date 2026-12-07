@@ -137,7 +137,6 @@ function assessScoutNeed(input = {}) {
   const mandatoryDiscovery = requiresMandatoryScoutDiscovery(input);
   const mode = classifyCognitiveMode(question, { context: input.context });
   if (
-    !input.force &&
     !mayCreateDelegation(mode, { question, context: input.context, force: input.force }) &&
     !mandatoryDiscovery
   ) {
@@ -271,7 +270,7 @@ function assessScoutNeed(input = {}) {
     };
   }
 
-  if (!looksLikeAcquisitionQuestion(question, input.context) && !input.force && !mandatoryDiscovery) {
+  if (!looksLikeAcquisitionQuestion(question, input.context) && !mandatoryDiscovery) {
     return {
       needed: false,
       reason: 'Question is not an acquisition intelligence need.',

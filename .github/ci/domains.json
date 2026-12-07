@@ -319,6 +319,10 @@
       "test/anchorTriggerEventCanonicalPathPostgres.test.js",
       "test/anchorTriggerEventProductionPath.test.js",
       "test/anchorTriggerEventProductionPreflight.test.js",
+      "test/anchorTriggerEventNeedAssessmentForce.test.js",
+      "test/anchorTriggerEventScoutDelegationRouting.test.js",
+      "test/anchorTriggerEventExecutionRouting.test.js",
+      "test/anchorTriggerEventFullEntrypointPostgres.test.js",
       "test/anchorGovernmentProcurement"
     ],
     "decision-shadow": [

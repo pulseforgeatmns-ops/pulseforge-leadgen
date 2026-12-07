@@ -8,6 +8,7 @@ function buildTriggerEventExecutionRouting({
   triggerEvent = null,
   triggerEventResearch = null,
   plan = null,
+  legacyAdmission = null,
 } = {}) {
   const need = delegation.need || {};
   const resolvedWorkflow = need.kind || discovery?.kind || null;
@@ -28,12 +29,20 @@ function buildTriggerEventExecutionRouting({
   const triggerCandidatesProduced = Number(triggerEvent?.admitted || 0) + Number(triggerEvent?.rejected || 0);
   const objectiveFulfilled = Boolean(triggerEvent?.allocation?.complete)
     || (Number(triggerEvent?.admitted || 0) > 0);
+  const legacyEvidenceUnits = Number(
+    legacyAdmission?.websiteInvestigations
+    ?? legacyAdmission?.discovered
+    ?? 0
+  );
   let objectiveExecutionStatus = 'not_executed';
   if (discoveryBlocked) objectiveExecutionStatus = 'blocked';
   else if (resolvedWorkflow === 'unrelated') objectiveExecutionStatus = 'refused_unrelated';
   else if (objectiveFulfilled) objectiveExecutionStatus = 'partially_fulfilled';
   else if (delegated && discovery?.kind === 'investigated') objectiveExecutionStatus = 'executed_no_qualification';
   else if (delegated) objectiveExecutionStatus = 'delegated';
+  const objectiveExecutionFailed = objectiveExecutionStatus === 'refused_unrelated'
+    || objectiveExecutionStatus === 'blocked';
+  const legacyEvidenceMasksObjectiveFailure = objectiveExecutionFailed && legacyEvidenceUnits > 0;
 
   return {
     requestedWorkflow,
@@ -59,6 +68,8 @@ function buildTriggerEventExecutionRouting({
       complete: triggerEvent?.allocation?.complete === true,
     },
     objectiveExecutionStatus,
+    objectiveExecutionFailed,
+    legacyEvidenceProgressWithoutObjective: legacyEvidenceMasksObjectiveFailure,
     cycleCompleted: true,
     objectiveExecuted: objectiveExecutionStatus === 'partially_fulfilled'
       || objectiveExecutionStatus === 'executed_no_qualification',
