@@ -14,7 +14,10 @@ const path = require('node:path');
 
 const {
   STATE,
+  FAILURE_KIND,
   FRESHNESS_BOUND_MS,
+  requiredHistoryDays,
+  sanitizeProviderMessage,
   classifyReadFailure,
   fieldPathsNamedInError,
   classifyFreshness,
@@ -29,7 +32,12 @@ const {
   assertReadOnlyRequest,
   createReadOnlyHttp,
   readPath,
+  validateWindowInput,
+  vetAccounts,
+  MAX_RECENT_WINDOW_DAYS,
+  MAX_HISTORY_DAYS,
 } = require('../diagnosticEvidenceCollector');
+const { resolveReportingTimeZone, resolveWindow } = require('../firstPartyAcquisitionReadModel');
 const { SOURCES, ALLOWED_RESOURCES } = require('../diagnosticEvidenceSources');
 
 const ROOT = path.join(__dirname, '..', '..', '..');
@@ -81,12 +89,12 @@ function fakeGoogle({ rowsByResource = {}, failures = {}, tokenError = null } = 
 
 const ACCOUNT = { id: 'a1', platform: 'google_ads', account_id: '417-116-4743', refresh_token: 'rt', client_id: 10, is_active: true };
 
-function healthyRows() {
+function healthyRows({ timeZone = 'America/New_York' } = {}) {
   return {
     customer: (q) => (/customer\.id/.test(q) && !/segments\./.test(q)
-      ? [{ customer: { id: '4171164743', descriptiveName: 'Anchor', status: 'ENABLED', timeZone: 'America/New_York', currencyCode: 'USD', testAccount: false, autoTaggingEnabled: true, finalUrlSuffix: 'campaign_id={campaignid}' } }]
+      ? [{ customer: { id: '4171164743', descriptiveName: 'Anchor', status: 'ENABLED', timeZone, currencyCode: 'USD', testAccount: false, autoTaggingEnabled: true, finalUrlSuffix: 'campaign_id={campaignid}' } }]
       : [{ segments: { conversionAction: 'customers/1/conversionActions/9', conversionActionName: 'Quote' }, metrics: { allConversions: 2 } }]),
-    campaign: (q) => (/segments\.date/.test(q) && /search_impression_share/.test(q)
+    campaign: (q) => (/search_impression_share/.test(q) && !/metrics\.clicks/.test(q)
       ? [{ campaign: { id: '24371561008' }, metrics: { impressions: '900', searchImpressionShare: 0.31, searchBudgetLostImpressionShare: 0.02, searchRankLostImpressionShare: 0.4 } }]
       : /segments\.date/.test(q)
         ? [{ campaign: { id: '24371561008' }, segments: { date: '2026-12-05' }, metrics: { impressions: '40', clicks: '3', costMicros: '12000000', conversions: 0 } }]
@@ -158,9 +166,10 @@ describe('GADS-009 collector: full collection', () => {
     assert.equal(bundle.contract, 'penny_diagnostic_evidence_v1');
     assert.equal(bundle.tenantId, 10);
     assert.deepEqual(bundle.account, { platform: 'google_ads', customerId: '4171164743', identityVerified: true });
+    assert.equal(bundle.identity.established, true);
     assert.deepEqual(Object.keys(bundle.sources).sort(), SOURCES.map((s) => s.id).sort());
     assert.equal(bundle.requestAudit.tokenRequests, 1);
-    assert.equal(bundle.requestAudit.searchRequests, SOURCES.length);
+    assert.equal(bundle.requestAudit.searchRequests, SOURCES.length + 1); // + the mandatory identity read
     assert.equal(bundle.requestAudit.rejectedRequests, 0);
     assert.equal(bundle.requestAudit.mutateRequests, 0);
 
@@ -174,9 +183,10 @@ describe('GADS-009 collector: full collection', () => {
     assert.equal(kw.freshness.fresh, true);
 
     // Windowed sources carry their window; metrics are numbers.
-    assert.deepEqual(bundle.sources.impression_share.provenance.window, { start: '2026-11-10', end: '2026-12-06' });
+    assert.deepEqual(bundle.sources.impression_share.provenance.window, { start: '2026-11-10', end: '2026-12-06', timeZone: 'America/New_York', timeZoneSource: 'google_ads_account_time_zone' });
     assert.equal(bundle.sources.impression_share.rows[0].searchImpressionShare, 0.31);
-    assert.equal(bundle.sources.daily_metrics.provenance.window.start, '2026-09-14'); // 84 days back
+    assert.equal(bundle.window.historyDays, requiredHistoryDays(27).requiredDays);
+    assert.equal(bundle.sources.daily_metrics.provenance.window.start, bundle.window.historyStart);
     assert.equal(bundle.sources.daily_metrics.rows[0].impressions, 40);
     assert.ok(bundle.sources.daily_metrics.rowSemantics.includes('not_an_observed_zero'));
 
@@ -469,7 +479,8 @@ describe('GADS-009 integration boundaries (PR 1 adds no parallel Penny architect
           || (/collectDiagnosticEvidence/.test(text) && /penny-paid-acquisition/.test(text))) consumers.push(path.relative(ROOT, full));
       }
     }(ROOT));
-    assert.deepEqual(consumers.sort(), ['packages/penny-paid-acquisition/index.js']);
+    // the index re-export plus the operator-only verification generator and its generated output
+    assert.deepEqual(consumers.sort(), ['packages/penny-paid-acquisition/index.js', 'scripts/penny-gads-009/buildLiveVerification.js', 'scripts/penny-gads-009/liveCollectorVerification.js']);
   });
 
   it('adds no new Penny agent, cron route or scheduled workflow', () => {
@@ -494,5 +505,468 @@ describe('GADS-009 integration boundaries (PR 1 adds no parallel Penny architect
     assert.equal(readPath({ campaignBudget: { amountMicros: '5' } }, 'campaign_budget.amount_micros'), '5');
     assert.equal(readPath({ campaign_budget: { amount_micros: '6' } }, 'campaign_budget.amount_micros'), '6');
     assert.equal(readPath({}, 'campaign.id'), null);
+  });
+});
+
+// ═══════════════════════════════════════════════════════════════════════════
+// Corrective pass (PR 1 review): A time semantics, B evidence integrity,
+// C identity, D provider errors, E baseline readiness
+// ═══════════════════════════════════════════════════════════════════════════
+
+const tenantZone = (timeZone, availability = 'AVAILABLE') => async () => ({ timeZone, availability });
+
+function collectAt(now, { accountZone = 'America/New_York', tenant = null, extra = {}, http } = {}) {
+  const rows = healthyRows({ timeZone: accountZone });
+  if (accountZone === undefined || accountZone === null) rows.customer = (q) => [{ customer: { id: '4171164743' } }];
+  return collectDiagnosticEvidence({
+    tenantId: 10, now, http: http || fakeGoogle({ rowsByResource: rows }),
+    resolveAccounts: async () => [ACCOUNT],
+    loadTenantTimeZone: tenant === 'throw' ? async () => { throw new Error('x'); } : tenantZone(tenant),
+    ...extra,
+  });
+}
+
+describe('GADS-009 A: account-local reporting semantics (GADS-008 calendar, not a second one)', () => {
+  it('chooses "today" in the account zone at the midnight boundary', async () => {
+    const before = await collectAt(new Date('2026-12-07T04:59:59Z'));
+    const after = await collectAt(new Date('2026-12-07T05:00:00Z'));
+    assert.equal(before.window.reportingToday, '2026-12-06');
+    assert.equal(before.window.end, '2026-12-06');
+    assert.equal(after.window.reportingToday, '2026-12-07');
+    assert.equal(after.window.end, '2026-12-07');
+    assert.equal(after.window.includesPartialDay, true);
+    assert.ok(after.limitations.includes('window_ends_on_a_partial_day'));
+  });
+
+  it('holds across both DST transitions (spring forward and fall back)', async () => {
+    // 2026-03-08 02:00 EST -> EDT. 03:30Z on the 9th is 23:30 EDT on the 8th.
+    assert.equal((await collectAt(new Date('2026-03-09T03:30:00Z'))).window.end, '2026-03-08');
+    assert.equal((await collectAt(new Date('2026-03-09T04:30:00Z'))).window.end, '2026-03-09');
+    // 2026-11-01 02:00 EDT -> EST. 04:30Z on the 2nd is 23:30 EST on the 1st.
+    assert.equal((await collectAt(new Date('2026-11-02T04:30:00Z'))).window.end, '2026-11-01');
+    assert.equal((await collectAt(new Date('2026-11-02T05:30:00Z'))).window.end, '2026-11-02');
+  });
+
+  it('uses the account zone when it disagrees with the tenant zone, and says so', async () => {
+    // 06:30Z: 22:30 on Dec 6 in Los Angeles, 01:30 on Dec 7 in New York.
+    const b = await collectAt(new Date('2026-12-07T06:30:00Z'), { accountZone: 'America/Los_Angeles', tenant: 'America/New_York' });
+    assert.equal(b.window.end, '2026-12-06');
+    assert.equal(b.reportingTimeZone.source, 'google_ads_account_time_zone');
+    assert.equal(b.reportingTimeZone.disagreement, true);
+    assert.ok(b.limitations.includes('account_and_tenant_time_zones_differ_account_used'));
+  });
+
+  it('falls back to the tenant zone, then UTC, and flags windowed sources as not account-local', async () => {
+    const tenant = await collectAt(new Date('2026-12-07T06:30:00Z'), { accountZone: null, tenant: 'America/New_York' });
+    assert.equal(tenant.reportingTimeZone.source, 'tenant_time_zone');
+    assert.equal(tenant.reportingTimeZone.accountTimeZoneState, STATE.UNAVAILABLE);
+    assert.equal(tenant.reportingTimeZone.accountTimeZoneReason, 'time_zone_not_returned');
+    assert.equal(tenant.window.end, '2026-12-07');
+    assert.ok(tenant.limitations.includes('reporting_time_zone_fallback:tenant_time_zone'));
+    assert.ok(tenant.sources.impression_share.limitations.includes('window_not_account_local'));
+
+    const utc = await collectAt(new Date('2026-12-07T06:30:00Z'), { accountZone: null, tenant: 'throw' });
+    assert.equal(utc.reportingTimeZone.source, 'utc_fallback');
+    assert.equal(utc.reportingTimeZone.tenantTimeZoneAvailability, 'ERROR');
+    assert.equal(utc.window.end, '2026-12-07');
+
+    const invalid = await collectAt(NOW, { accountZone: 'Mars/Phobos', tenant: 'America/Chicago' });
+    assert.equal(invalid.reportingTimeZone.source, 'tenant_time_zone');
+    assert.equal(invalid.reportingTimeZone.accountTimeZoneReason, 'invalid_time_zone_name');
+  });
+
+  it('is the GADS-008 implementation: same result as resolveWindow for the same inputs, no calendar code of its own', async () => {
+    const b = await collectAt(NOW, { tenant: 'America/New_York' });
+    const reporting = resolveReportingTimeZone({ accountTimeZone: 'America/New_York', tenantTimeZone: 'America/New_York' });
+    const w = resolveWindow({}, NOW, reporting);
+    assert.deepEqual([b.window.start, b.window.end, b.window.days], [w.start, w.end, w.days]);
+    const explicit = await collectDiagnosticEvidence({ tenantId: 10, now: NOW, window: WINDOW, http: fakeGoogle({ rowsByResource: healthyRows() }), resolveAccounts: async () => [ACCOUNT] });
+    const w2 = resolveWindow(WINDOW, NOW, reporting);
+    assert.deepEqual([explicit.window.start, explicit.window.end, explicit.window.days], [w2.start, w2.end, w2.days]);
+    assert.equal(resolveWindow({ start: '2024-01-01', end: '2026-12-01' }, NOW, reporting).days, MAX_RECENT_WINDOW_DAYS);
+    for (const f of ['diagnosticEvidenceCollector.js', 'diagnosticEvidenceContract.js', 'diagnosticEvidenceSources.js']) {
+      const text = fs.readFileSync(path.join(__dirname, '..', f), 'utf8');
+      assert.ok(!/Intl\.|getTimezoneOffset|toLocale(Date|Time)String|timeZone:\s*['"`]/.test(text), `${f} has its own calendar logic`);
+    }
+  });
+
+  it('reads identity before any window is built or other source is read', async () => {
+    const http = fakeGoogle({ rowsByResource: healthyRows() });
+    await collect(http);
+    const searches = http.calls.filter((c) => /googleAds:search/.test(c.url));
+    assert.equal(searches[0].body.query, 'SELECT customer.id, customer.time_zone FROM customer');
+    assert.ok(searches.slice(1).every((c) => c.body.query !== searches[0].body.query));
+  });
+
+  it('rejects malformed explicit windows before any I/O, without repairing, swapping or capping them', async () => {
+    const bad = [
+      { start: '2026-13-01', end: '2026-12-01' },
+      { start: '2026-02-30', end: '2026-03-01' },
+      { start: '2026-12-02', end: '2026-12-01' },
+      { start: '2026-12-01' },
+      { start: '2026-12-01', end: 'yesterday' },
+      { start: '2024-01-01', end: '2026-12-01' }, // > 400 days
+      'last week',
+      [],
+    ];
+    for (const w of bad) {
+      const http = fakeGoogle({ rowsByResource: healthyRows() });
+      let resolved = false;
+      await assert.rejects(() => collectDiagnosticEvidence({ tenantId: 10, now: NOW, window: w, http, resolveAccounts: async () => { resolved = true; return [ACCOUNT]; } }), { code: 'INVALID_WINDOW' }, JSON.stringify(w));
+      assert.equal(http.calls.length, 0);
+      assert.equal(resolved, false);
+    }
+    for (const d of [0, -3, 1.5, '7', 401]) assert.throws(() => validateWindowInput({ windowDays: d }), { code: 'INVALID_WINDOW' });
+    assert.throws(() => validateWindowInput({ window: WINDOW, windowDays: 5 }), { code: 'INVALID_WINDOW' });
+  });
+
+  it('rejects a window that ends after today in the reporting zone', async () => {
+    // New York is still on Dec 6 at 04:59Z, so a window ending Dec 7 is in the future there (but not in UTC).
+    await assert.rejects(() => collectDiagnosticEvidence({
+      tenantId: 10, now: new Date('2026-12-07T04:59:00Z'), window: { start: '2026-12-01', end: '2026-12-07' },
+      http: fakeGoogle({ rowsByResource: healthyRows() }), resolveAccounts: async () => [ACCOUNT],
+    }), { code: 'INVALID_WINDOW', reason: 'window_in_future', reportingToday: '2026-12-06' });
+  });
+});
+
+describe('GADS-009 B: a successful query does not establish a field', () => {
+  function withRows(over) { return { ...healthyRows(), ...over }; }
+  const dailyRow = (metrics, date = '2026-12-05') => ({ campaign: { id: '1' }, segments: { date }, metrics });
+
+  it('keeps an explicit zero apart from a zero that is only a protobuf default', async () => {
+    const b = await collect(fakeGoogle({ rowsByResource: withRows({
+      campaign: (q) => (/search_impression_share/.test(q) && /segments\.date/.test(q) && /clicks/.test(q)
+        ? [dailyRow({ impressions: '10', clicks: '0', costMicros: '0', conversions: 0 }, '2026-12-04'), dailyRow({ impressions: '10' }, '2026-12-05')]
+        : healthyRows().campaign(q)),
+    }) }));
+    const [explicit, omitted] = b.sources.daily_metrics.rows;
+    assert.equal(explicit.clicks, 0);
+    assert.ok(!(explicit._omitted || []).includes('clicks'));
+    assert.equal(omitted.clicks, 0);
+    assert.ok(omitted._omitted.includes('clicks'));
+    assert.deepEqual([b.sources.daily_metrics.fields.clicks.coverage.returned, b.sources.daily_metrics.fields.clicks.coverage.omitted], [1, 1]);
+  });
+
+  it('never turns an omitted share, quality score or money field into zero', async () => {
+    const b = await collect(fakeGoogle({ rowsByResource: withRows({
+      campaign: (q) => (/search_impression_share/.test(q) && !/clicks/.test(q)
+        ? [{ campaign: { id: '1' }, metrics: { impressions: '5' } }] : healthyRows().campaign(q)),
+      ad_group_criterion: [{ adGroupCriterion: { criterionId: '1', keyword: { text: 'k' }, status: 'ENABLED', systemServingStatus: 'ELIGIBLE' }, adGroup: { id: '1' }, campaign: { id: '1' } }],
+    }) }));
+    const share = b.sources.impression_share.rows[0];
+    assert.equal(share.searchImpressionShare, null);
+    assert.ok(share._omitted.includes('searchImpressionShare'));
+    assert.equal(b.sources.keyword_serving.rows[0].qualityScore, null);
+    assert.equal(b.sources.impression_share.fields.searchImpressionShare.state, STATE.UNAVAILABLE);
+    assert.equal(b.sources.impression_share.fields.searchImpressionShare.reason, 'never_returned_by_provider');
+    assert.equal(canAssertNoProblem(b, 'impression_share', ['searchImpressionShare']).allowed, false);
+    assert.equal(canAssertNoProblem(b, 'keyword_serving', ['qualityScore']).allowed, false);
+  });
+
+  it('distinguishes false from not-returned for booleans, and flags the default', async () => {
+    const rows = healthyRows();
+    rows.customer = (q) => (/segments\./.test(q) ? [] : [{ customer: { id: '4171164743', timeZone: 'America/New_York', autoTaggingEnabled: false } }]);
+    const explicitFalse = await collect(fakeGoogle({ rowsByResource: rows }));
+    assert.equal(explicitFalse.sources.account_status.rows[0].autoTaggingEnabled, false);
+    assert.ok(!(explicitFalse.sources.account_status.rows[0]._omitted || []).includes('autoTaggingEnabled'));
+    rows.customer = (q) => (/segments\./.test(q) ? [] : [{ customer: { id: '4171164743', timeZone: 'America/New_York' } }]);
+    const omitted = await collect(fakeGoogle({ rowsByResource: rows }));
+    assert.equal(omitted.sources.account_status.rows[0].autoTaggingEnabled, false);
+    assert.ok(omitted.sources.account_status.rows[0]._omitted.includes('autoTaggingEnabled'));
+  });
+
+  it('reads an empty repeated field as "none" only when its status companion was returned', async () => {
+    const ad = (policySummary) => ({ adGroupAd: { ad: { id: '5' }, status: 'ENABLED', policySummary }, adGroup: { id: '1' }, campaign: { id: '1' } });
+    const ok = await collect(fakeGoogle({ rowsByResource: withRows({ ad_group_ad: [ad({ approvalStatus: 'APPROVED', reviewStatus: 'REVIEWED' })] }) }));
+    assert.equal(ok.sources.ad_policy_status.rows[0].policyTopicEntries.length, 0);
+    assert.equal(canAssertNoProblem(ok, 'ad_policy_status', ['approvalStatus', 'policyTopicEntries']).allowed, true);
+    // No approval status returned: an empty list proves nothing.
+    const noStatus = await collect(fakeGoogle({ rowsByResource: withRows({ ad_group_ad: [ad({})] }) }));
+    assert.equal(canAssertNoProblem(noStatus, 'ad_policy_status', ['policyTopicEntries']).allowed, false);
+    assert.equal(canAssertNoProblem(noStatus, 'ad_policy_status', ['approvalStatus']).allowed, false);
+  });
+
+  it('refuses reassurance from partial coverage: one keyword with no serving status hides a limited keyword', async () => {
+    const kw = (id, serving) => ({ adGroupCriterion: { criterionId: id, keyword: { text: `k${id}` }, status: 'ENABLED', ...(serving ? { systemServingStatus: serving } : {}) }, adGroup: { id: '1' }, campaign: { id: '1' } });
+    const b = await collect(fakeGoogle({ rowsByResource: withRows({ ad_group_criterion: [kw('1', 'ELIGIBLE'), kw('2', null)] }) }));
+    assert.equal(b.sources.keyword_serving.fields.systemServingStatus.coverage.complete, false);
+    assert.equal(b.sources.keyword_serving.coverageIncomplete, true);
+    assert.match(canAssertNoProblem(b, 'keyword_serving', ['systemServingStatus']).reason, /^field_not_returned_for_every_row/);
+    const full = await collect(fakeGoogle({ rowsByResource: withRows({ ad_group_criterion: [kw('1', 'ELIGIBLE'), kw('2', 'RARELY_SERVED')] }) }));
+    // Complete coverage permits a statement about the field, but the caller still sees RARELY_SERVED in the rows.
+    assert.equal(canAssertNoProblem(full, 'keyword_serving', ['systemServingStatus']).allowed, true);
+    assert.ok(full.sources.keyword_serving.rows.some((r) => r.systemServingStatus === 'RARELY_SERVED'));
+  });
+
+  it('treats a field never returned for any row as unavailable, not as a successful empty value', async () => {
+    const b = await collect(fakeGoogle({ rowsByResource: withRows({
+      campaign: (q) => (!/segments\.date/.test(q) ? [{ campaign: { id: '1', name: 'C', status: 'ENABLED' } }] : healthyRows().campaign(q)),
+    }) }));
+    const s = b.sources.campaign_serving;
+    assert.equal(s.fields.primaryStatus.state, STATE.UNAVAILABLE);
+    assert.equal(s.fields.primaryStatus.reason, 'never_returned_by_provider');
+    assert.equal(s.fields.name.state, STATE.AVAILABLE);
+    assert.equal(s.partial, true);
+    assert.equal(canAssertNoProblem(b, 'campaign_serving', ['primaryStatus']).allowed, false);
+    assert.equal(canAssertNoProblem(b, 'campaign_serving', ['primaryStatusReasons']).allowed, false);
+  });
+
+  it('defines empty-result semantics per source: absence of entities is never health', async () => {
+    const b = await collect(fakeGoogle({ rowsByResource: withRows({ ad_group_criterion: [], ad_group: [], conversion_action: [], change_event: [], billing_setup: [] }) }));
+    for (const [id, field] of [['keyword_serving', 'systemServingStatus'], ['ad_group_serving', 'status'], ['conversion_actions', 'status']]) {
+      assert.equal(b.sources[id].emptyResultMeaning, 'entities_absent');
+      assert.equal(canAssertNoProblem(b, id, [field]).reason, 'empty_result_is_not_evidence_of_health', id);
+    }
+    assert.equal(b.sources.billing_status.emptyResultMeaning, 'not_evidence');
+    // Observed-none sources: empty IS the observation, within their window.
+    assert.equal(b.sources.change_history.emptyResultMeaning, 'none_in_retained_window');
+    assert.equal(canAssertNoProblem(b, 'change_history', ['changeDateTime']).allowed, true);
+    assert.ok(b.sources.change_history.limitations.some((l) => l.startsWith('window_clamped')));
+  });
+
+  it('marks a truncated daily series incomplete and never lets it support a conclusion', async () => {
+    const many = Array.from({ length: 4 }, (_, i) => dailyRow({ impressions: '1' }, `2026-12-0${i + 1}`));
+    const b = await collect(fakeGoogle({ rowsByResource: withRows({
+      campaign: (q) => (/search_impression_share/.test(q) && /clicks/.test(q) ? many : healthyRows().campaign(q)),
+    }) }), { maxRows: 3 });
+    assert.equal(b.sources.daily_metrics.truncated, false); // per-source cap for the series is its own (larger) limit
+    const tiny = await collect(fakeGoogle({ rowsByResource: withRows({ ad_group: Array.from({ length: 4 }, (_, i) => ({ adGroup: { id: String(i), status: 'ENABLED' }, campaign: { id: '1' } })) }) }), { maxRows: 3 });
+    assert.equal(tiny.sources.ad_group_serving.truncated, true);
+    assert.equal(canAssertNoProblem(tiny, 'ad_group_serving', ['status']).reason, 'source_truncated');
+    assert.equal(b.sources.daily_metrics.windowCoverage.basis, 'days_without_activity_have_no_rows');
+  });
+});
+
+describe('GADS-009 C: account identity is mandatory and ownership is positively established', () => {
+  const searches = (http) => http.calls.filter((c) => /googleAds:search/.test(c.url));
+
+  it('still reads and enforces identity when sourceIds selects a subset', async () => {
+    const http = fakeGoogle({ rowsByResource: healthyRows() });
+    const b = await collect(http, { sourceIds: ['keyword_serving'] });
+    assert.equal(b.identity.established, true);
+    assert.equal(b.account.identityVerified, true);
+    assert.deepEqual(Object.keys(b.sources), ['keyword_serving']);
+    assert.equal(searches(http)[0].body.query, 'SELECT customer.id, customer.time_zone FROM customer');
+
+    const rows = healthyRows();
+    rows.customer = [{ customer: { id: '5550001111', timeZone: 'UTC' } }];
+    const mismatch = fakeGoogle({ rowsByResource: rows });
+    const m = await collect(mismatch, { sourceIds: ['keyword_serving'] });
+    assert.equal(searches(mismatch).length, 1, 'nothing else is collected after an identity mismatch');
+    assert.equal(m.identity.established, false);
+    assert.equal(m.identity.reason, 'ACCOUNT_IDENTITY_MISMATCH');
+    for (const s of Object.values(m.sources)) assert.equal(s.rows.length, 0);
+  });
+
+  it('stops when identity cannot be established: unavailable, forbidden, missing id, no row, several rows', async () => {
+    const cases = [
+      ['unavailable', { failures: { customer: { response: { status: 503, data: {} } } } }],
+      ['forbidden', { failures: { customer: googleError(403, 'authorizationError', 'USER_PERMISSION_DENIED') } }],
+      ['id missing', { rowsByResource: { customer: [{ customer: { timeZone: 'UTC' } }] } }],
+      ['no row', { rowsByResource: { customer: [] } }],
+      ['ambiguous', { rowsByResource: { customer: [{ customer: { id: '4171164743' } }, { customer: { id: '4171164743' } }] } }],
+    ];
+    for (const [label, cfg] of cases) {
+      const http = fakeGoogle({ rowsByResource: healthyRows(), ...cfg, ...(cfg.rowsByResource ? { rowsByResource: { ...healthyRows(), ...cfg.rowsByResource } } : {}) });
+      const b = await collect(http);
+      assert.equal(searches(http).length, 1, `${label}: only the identity read happened`);
+      assert.equal(b.identity.established, false, label);
+      assert.equal(b.account.identityVerified, false, label);
+      assert.equal(b.window, null, `${label}: no window is built without identity`);
+      for (const s of Object.values(b.sources)) { assert.notEqual(s.state, STATE.AVAILABLE, label); assert.equal(s.rows.length, 0); }
+    }
+  });
+
+  it('rejects missing or mismatched tenant ownership instead of accepting it, including mixed resolver output', async () => {
+    const http = fakeGoogle({ rowsByResource: healthyRows() });
+    const cases = {
+      'client_id missing': [{ ...ACCOUNT, client_id: undefined }],
+      'client_id null': [{ ...ACCOUNT, client_id: null }],
+      'client_id blank': [{ ...ACCOUNT, client_id: '' }],
+      'foreign tenant': [{ ...ACCOUNT, client_id: 1 }],
+      'mixed own + foreign': [ACCOUNT, { ...ACCOUNT, id: 'a2', account_id: '999-888-7777', client_id: 1 }],
+      'mixed own + missing': [ACCOUNT, { ...ACCOUNT, id: 'a3', client_id: undefined }],
+    };
+    for (const [label, rows] of Object.entries(cases)) {
+      const b = await collect(http, { resolveAccounts: async () => rows });
+      assert.equal(b.account.customerId, null, label);
+      assert.ok(b.limitations.includes('no_google_ads_read_performed:TENANT_OWNERSHIP_UNVERIFIED'), label);
+      assert.ok(b.rejectedAccounts.length >= 1, label);
+    }
+    assert.equal(http.calls.length, 0, 'no Google call for any of them');
+  });
+
+  it('ignores non-Google, inactive and malformed account rows without treating them as ownership problems', async () => {
+    const rows = [
+      { ...ACCOUNT, platform: 'meta_ads', account_id: '111' },
+      { ...ACCOUNT, platform: undefined },
+      { ...ACCOUNT, is_active: false },
+      { ...ACCOUNT, account_id: 'abc/../x' },
+    ];
+    const b = await collect(fakeGoogle({ rowsByResource: healthyRows() }), { resolveAccounts: async () => rows });
+    assert.ok(b.limitations.includes('no_google_ads_read_performed:NO_LINKED_ACCOUNT'));
+    assert.deepEqual(b.rejectedAccounts.map((r) => r.reason), ['platform_not_google_ads', 'platform_not_google_ads', 'account_inactive', 'account_id_invalid']);
+    assert.equal(vetAccounts([ACCOUNT], 10).accepted.length, 1);
+  });
+});
+
+describe('GADS-009 D: provider error semantics', () => {
+  it('keeps unsupported field, incompatible combination, unsupported resource and rejected query apart', () => {
+    const k = (e) => classifyReadFailure(e).kind;
+    assert.equal(k(googleError(400, 'queryError', 'UNRECOGNIZED_FIELD', "Unrecognized field 'a.b'")), FAILURE_KIND.UNSUPPORTED_FIELD);
+    assert.equal(k(googleError(400, 'queryError', 'PROHIBITED_FIELD_COMBINATION_IN_SELECT_CLAUSE')), FAILURE_KIND.INCOMPATIBLE_QUERY);
+    assert.equal(k(googleError(400, 'queryError', 'PROHIBITED_SEGMENT_IN_SELECT_OR_WHERE_CLAUSE')), FAILURE_KIND.INCOMPATIBLE_QUERY);
+    assert.equal(k(googleError(400, 'queryError', 'BAD_RESOURCE_TYPE_IN_FROM_CLAUSE')), FAILURE_KIND.UNSUPPORTED_RESOURCE);
+    assert.equal(k(googleError(400, 'queryError', 'INVALID_DATE_FORMAT')), FAILURE_KIND.QUERY_REJECTED);
+    // Only a genuinely unsupported field/resource is "unsupported"; a bad combination is our query, not the provider's capability.
+    assert.equal(classifyReadFailure(googleError(400, 'queryError', 'PROHIBITED_FIELD_COMBINATION_IN_SELECT_CLAUSE')).state, STATE.UNAVAILABLE);
+    assert.equal(classifyReadFailure(googleError(400, 'queryError', 'UNRECOGNIZED_FIELD')).state, STATE.UNSUPPORTED);
+  });
+
+  it('does not reduce a disabled or suspended account to a credential-scope failure', () => {
+    const disabled = classifyReadFailure(googleError(403, 'authorizationError', 'CUSTOMER_NOT_ENABLED', 'The customer account can not be accessed because it is not yet enabled or has been deactivated.'));
+    assert.equal(disabled.kind, FAILURE_KIND.ACCOUNT_NOT_ENABLED);
+    assert.equal(disabled.operational, true);
+    assert.equal(disabled.state, STATE.UNAVAILABLE);
+    assert.notEqual(disabled.reason, 'credential_scope_does_not_permit_read');
+    const suspended = classifyReadFailure(googleError(403, 'authorizationError', 'ACTION_NOT_PERMITTED_FOR_SUSPENDED_ACCOUNT'));
+    assert.equal(suspended.kind, FAILURE_KIND.ACCOUNT_SUSPENDED);
+    assert.equal(suspended.operational, true);
+    const denied = classifyReadFailure(googleError(403, 'authorizationError', 'USER_PERMISSION_DENIED'));
+    assert.equal(denied.kind, FAILURE_KIND.FORBIDDEN);
+    assert.equal(denied.state, STATE.FORBIDDEN);
+    assert.equal(denied.operational, false);
+    assert.equal(classifyReadFailure(googleError(403, 'authorizationError', 'DEVELOPER_TOKEN_NOT_APPROVED')).kind, FAILURE_KIND.DEVELOPER_TOKEN);
+  });
+
+  it('preserves provider codes and a sanitized message, never secrets', () => {
+    const e = googleError(400, 'queryError', 'UNRECOGNIZED_FIELD', "bad 'campaign.x' refresh_token=1//abcdef0123456789abcdef0123456789abcdef and AbCdEfGhIjKlMnOpQrStUvWxYz0123456789");
+    const c = classifyReadFailure(e);
+    assert.deepEqual(c.providerCodes, [{ group: 'queryError', code: 'UNRECOGNIZED_FIELD' }]);
+    assert.ok(!/abcdef0123456789|AbCdEfGh/.test(c.providerMessage));
+    assert.ok(c.providerMessage.length <= 240);
+    assert.equal(sanitizeProviderMessage('word '.repeat(100)).length, 240);
+    assert.equal(sanitizeProviderMessage('x'.repeat(500)), '[redacted]');
+  });
+
+  it('records the code and reason on the source, and an operational failure stops collection and is signalled', async () => {
+    const http = fakeGoogle({
+      rowsByResource: healthyRows(),
+      failures: { campaign: googleError(403, 'authorizationError', 'CUSTOMER_NOT_ENABLED', 'deactivated') },
+    });
+    const b = await collect(http);
+    const failed = b.sources.campaign_serving;
+    assert.equal(failed.failure.kind, FAILURE_KIND.ACCOUNT_NOT_ENABLED);
+    assert.deepEqual(failed.failure.providerCodes, [{ group: 'authorizationError', code: 'CUSTOMER_NOT_ENABLED' }]);
+    assert.equal(failed.state, STATE.UNAVAILABLE);
+    assert.deepEqual(b.operationalSignals.map((s) => [s.sourceId, s.kind]), [['campaign_serving', 'account_not_enabled']]);
+    const stoppedAfter = Object.keys(b.sources).indexOf('campaign_serving');
+    for (const [i, id] of Object.keys(b.sources).entries()) {
+      if (i > stoppedAfter) assert.match(b.sources[id].reason, /^collection_stopped:/, id);
+    }
+    // account_status ran before the failure and is still reported as read.
+    assert.equal(b.sources.account_status.state, STATE.AVAILABLE);
+  });
+
+  it('removes only fields the provider names, records each removal with its code, and bounds the removals', async () => {
+    const http = fakeGoogle({
+      rowsByResource: healthyRows(),
+      failures: {
+        campaign: (q) => (/campaign\.serving_status/.test(q) && !/segments/.test(q)
+          ? googleError(400, 'queryError', 'UNRECOGNIZED_FIELD', "Unrecognized field in the query: 'campaign.serving_status'.") : null),
+      },
+    });
+    const b = await collect(http);
+    const s = b.sources.campaign_serving;
+    assert.deepEqual(s.fieldRemovals.map((r) => r.name), ['servingStatus']);
+    assert.deepEqual(s.fieldRemovals[0].providerCodes, [{ group: 'queryError', code: 'UNRECOGNIZED_FIELD' }]);
+    assert.equal(s.fields.servingStatus.state, STATE.UNSUPPORTED);
+    assert.deepEqual(s.attempts.map((a) => a.outcome), ['failed', 'ok']);
+    assert.equal(buildCapabilityMatrix(b).find((r) => r.sourceId === 'campaign_serving').fieldRemovals[0].name, 'servingStatus');
+
+    // Too many removals: refuse to hollow the source out quietly.
+    const many = fakeGoogle({
+      rowsByResource: healthyRows(),
+      failures: { campaign: (q) => (!/segments/.test(q)
+        ? googleError(400, 'queryError', 'UNRECOGNIZED_FIELD', "x 'campaign.serving_status' 'campaign.primary_status' 'campaign.primary_status_reasons' 'campaign.start_date' 'campaign.end_date'") : null) },
+    });
+    const hollow = (await collect(many)).sources.campaign_serving;
+    assert.equal(hollow.state, STATE.UNAVAILABLE);
+    assert.equal(hollow.reason, 'too_many_field_removals');
+    assert.equal(hollow.fieldRemovals.length, 0);
+  });
+
+  it('never retries or removes fields for permission, account or incompatible-query failures', async () => {
+    for (const [err, expected] of [
+      [googleError(403, 'authorizationError', 'USER_PERMISSION_DENIED', "denied 'campaign.name'"), STATE.FORBIDDEN],
+      [googleError(400, 'queryError', 'PROHIBITED_FIELD_COMBINATION_IN_SELECT_CLAUSE', "bad combo 'campaign.name' 'campaign.status'"), STATE.UNAVAILABLE],
+    ]) {
+      const http = fakeGoogle({ rowsByResource: healthyRows(), failures: { ad_group: err } });
+      const b = await collect(http);
+      const adGroupCalls = http.calls.filter((c) => /FROM ad_group\b/.test(c.body && c.body.query || '') && !/ad_group_/.test(c.body.query.split('FROM')[1].split(' ')[1] || '')).length;
+      assert.equal(adGroupCalls, 1);
+      assert.equal(b.sources.ad_group_serving.state, expected);
+      assert.equal(b.sources.ad_group_serving.fieldRemovals.length, 0);
+    }
+    const incompatible = (await collect(fakeGoogle({ rowsByResource: healthyRows(), failures: { ad_group: googleError(400, 'queryError', 'PROHIBITED_FIELD_COMBINATION_IN_SELECT_CLAUSE') } }))).sources.ad_group_serving;
+    assert.equal(incompatible.reason, 'incompatible_query_combination');
+    assert.notEqual(incompatible.state, STATE.UNSUPPORTED);
+  });
+
+  it('enforces a request budget and treats an exhausted budget as a defect, not a result', async () => {
+    await assert.rejects(() => collect(fakeGoogle({ rowsByResource: healthyRows() }), { maxSearchRequests: 3 }), { code: 'REQUEST_BUDGET_EXCEEDED' });
+  });
+});
+
+describe('GADS-009 E: baseline readiness (history sufficiency)', () => {
+  it('computes what both baseline methods need, and 84 days is not enough beyond a 7-day window', () => {
+    assert.deepEqual([requiredHistoryDays(7).priorPeriod, requiredHistoryDays(7).trailingMedian], [14, 63]);
+    assert.equal(requiredHistoryDays(14).requiredDays, 14 + 8 * 14);
+    assert.equal(requiredHistoryDays(28).requiredDays, 28 + 8 * 28);
+    assert.equal(requiredHistoryDays(30).requiredDays, 30 + 8 * 35);
+    assert.equal(requiredHistoryDays(8).requiredDays, 8 + 8 * 14);
+    for (let L = 8; L <= 400; L += 1) assert.ok(requiredHistoryDays(L).requiredDays > 84, `L=${L}`);
+    assert.ok(requiredHistoryDays(7).requiredDays <= 84);
+  });
+
+  it('collects as much daily history as the window requires, and records coverage', async () => {
+    const b = await collect(fakeGoogle({ rowsByResource: healthyRows() }), { window: undefined, windowDays: 30 });
+    const need = requiredHistoryDays(30);
+    assert.equal(b.historyCoverage.requiredDays.requiredDays, need.requiredDays);
+    assert.equal(b.window.historyDays, need.requiredDays);
+    assert.deepEqual(b.historyCoverage.satisfied, { priorPeriod: true, trailingMedian: true });
+    assert.equal(b.historyCoverage.limitedByCap, false);
+    assert.equal(b.historyCoverage.observed.basis, 'earliest_row_is_not_proof_of_activation_date');
+    // The series query really asks for that depth.
+    assert.equal(b.sources.daily_metrics.provenance.window.start, b.window.historyStart);
+  });
+
+  it('discloses insufficient coverage when the cap prevents the depth, rather than pretending', async () => {
+    const b = await collect(fakeGoogle({ rowsByResource: healthyRows() }), { window: undefined, windowDays: 120 });
+    assert.equal(b.window.historyDays, MAX_HISTORY_DAYS);
+    assert.equal(b.historyCoverage.limitedByCap, true);
+    assert.deepEqual(b.historyCoverage.satisfied, { priorPeriod: true, trailingMedian: false });
+    assert.ok(b.historyCoverage.requiredDays.trailingMedian > MAX_HISTORY_DAYS);
+  });
+
+  it('reports observed history start without treating it as an activation date', async () => {
+    const b = await collect(fakeGoogle({ rowsByResource: healthyRows() }));
+    assert.equal(b.historyCoverage.observed.earliestRowDate, '2026-12-05');
+    assert.equal(b.historyCoverage.observed.spansTrailingMedianRequirement, false);
+  });
+});
+
+describe('GADS-009 operator live verification script', () => {
+  const { build, OUT } = require('../../../scripts/penny-gads-009/buildLiveVerification');
+  it('is generated from the collector modules and stays in sync with them', () => {
+    assert.equal(fs.readFileSync(OUT, 'utf8'), build(), 'run: node scripts/penny-gads-009/buildLiveVerification.js');
+  });
+  it('is read-only by construction: no mutate endpoint, no SQL write verb, refuses without confirmation', () => {
+    const text = fs.readFileSync(OUT, 'utf8');
+    assert.ok(!/:mutate|googleAds:mutate|\.post\([^)]*mutate/i.test(text.replace(/mutate(Requests| endpoints?)/gi, '')));
+    assert.match(text, /READ_ONLY_SQL_GUARD/);
+    const r = require('child_process').spawnSync(process.execPath, [OUT], { encoding: 'utf8' });
+    assert.equal(r.status, 2);
+    assert.match(r.stdout, /Read-only/);
   });
 });
