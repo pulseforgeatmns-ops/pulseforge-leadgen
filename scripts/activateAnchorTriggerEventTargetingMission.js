@@ -10,6 +10,7 @@ const pool = require('../db');
 const {
   validateGeographyAgainstPersisted,
   targetingStrategyHash,
+  resolveTriggerEventTargeting,
 } = require('../packages/acquisition-mission/AnchorTriggerEventTargeting');
 const cfg = require('../config/anchorTriggerEventTargeting');
 const {
@@ -19,6 +20,14 @@ const {
   buildTargetingStrategy,
 } = require('../services/anchorTriggerEventMissionRevision');
 const { apply: capacityApply } = require('./activateAnchorInventoryCapacityMission');
+const { evaluateRevisionSatisfaction } = require('../services/anchorTriggerEventActivationIdempotency');
+
+async function countPendingPreparedEnvelope(db, programId) {
+  const pending = (await db.query(`SELECT count(*)::int AS n FROM acquisition_outbound_items i
+    JOIN acquisition_outbound_envelopes e ON e.id=i.envelope_id
+    WHERE i.tenant_id=$1 AND e.program_id=$2 AND i.status IN ('pending','attempted','uncertain')`, [TENANT_ID, programId])).rows[0]?.n || 0;
+  return pending;
+}
 
 async function plan(db = pool, build = triggerEventSuccessorMission) {
   const program = (await db.query(`SELECT * FROM acquisition_outbound_programs
@@ -26,24 +35,40 @@ async function plan(db = pool, build = triggerEventSuccessorMission) {
   if (!program) throw new Error('anchor_program_not_found');
   const source = (await db.query('SELECT * FROM acquisition_missions WHERE tenant_id=$1 AND id=$2', [TENANT_ID, program.source_mission_id])).rows[0];
   if (!source) throw new Error('anchor_source_mission_not_found');
-  const mission = build(source);
+  const revision = evaluateRevisionSatisfaction(source);
+  const mission = revision.satisfied ? null : build(source);
+  const activeTargeting = revision.satisfied
+    ? resolveTriggerEventTargeting(source)
+    : mission.structuredMission.targetingStrategy;
   const geoCheck = validateGeographyAgainstPersisted(
-    mission.structuredMission.targetingStrategy,
+    activeTargeting,
     source.payload?.structuredMission?.geography?.cities || [],
   );
-  const existing = (await db.query('SELECT id FROM acquisition_missions WHERE tenant_id=$1 AND id=$2', [TENANT_ID, mission.id])).rows[0];
+  const successorMissionId = revision.satisfied ? source.id : mission.id;
+  const existing = (await db.query('SELECT id FROM acquisition_missions WHERE tenant_id=$1 AND id=$2', [TENANT_ID, successorMissionId])).rows[0];
+  const pendingPrepared = await countPendingPreparedEnvelope(db, program.id);
   return {
     apply: false,
     specId: cfg.SPEC_ID,
     programMode: program.mode,
+    programId: program.id,
     currentMissionId: source.id,
-    successorMissionId: mission.id,
-    targetingStrategy: mission.structuredMission.targetingStrategy,
-    targetingStrategyHash: targetingStrategyHash(mission.structuredMission.targetingStrategy),
+    successorMissionId,
+    revisionSatisfied: revision.satisfied,
+    revisionSatisfiedReason: revision.reason,
+    targetingStrategy: activeTargeting,
+    targetingStrategyHash: revision.satisfied
+      ? revision.activeTargetingHash
+      : targetingStrategyHash(mission.structuredMission.targetingStrategy),
     geographyValidation: geoCheck,
-    eligibleSubsegments: mission.structuredMission.market.eligibleSubsegments,
-    cities: mission.structuredMission.geography.cities,
+    eligibleSubsegments: revision.satisfied
+      ? (source.payload?.structuredMission?.market?.eligibleSubsegments || mission.structuredMission.market.eligibleSubsegments)
+      : mission.structuredMission.market.eligibleSubsegments,
+    cities: revision.satisfied
+      ? (activeTargeting?.geography?.cities || [])
+      : mission.structuredMission.geography.cities,
     alreadyAdmitted: Boolean(existing),
+    pendingPreparedEnvelope: pendingPrepared,
     outboundEligible: false,
     shadowProgramUnchanged: program.mode === 'shadow',
   };
@@ -51,6 +76,15 @@ async function plan(db = pool, build = triggerEventSuccessorMission) {
 
 async function admit(db = pool, build = triggerEventSuccessorMission) {
   const review = await plan(db, build);
+  if (review.revisionSatisfied) {
+    return {
+      admitted: false,
+      idempotent: true,
+      revisionSatisfied: true,
+      successorMissionId: review.successorMissionId,
+      outboundEligible: false,
+    };
+  }
   const mission = build((await db.query('SELECT * FROM acquisition_missions WHERE tenant_id=$1 AND id=$2',
     [TENANT_ID, review.currentMissionId])).rows[0]);
   await db.query(`INSERT INTO acquisition_missions (
@@ -75,6 +109,16 @@ async function admit(db = pool, build = triggerEventSuccessorMission) {
 }
 
 async function activateProgram(db = pool, build = triggerEventSuccessorMission) {
+  const review = await plan(db, build);
+  if (review.revisionSatisfied) {
+    return {
+      activated: false,
+      idempotent: true,
+      revisionSatisfied: true,
+      sourceMissionId: review.currentMissionId,
+      pending: review.pendingPreparedEnvelope,
+    };
+  }
   return capacityApply(db, build);
 }
 
