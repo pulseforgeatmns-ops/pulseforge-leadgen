@@ -1378,6 +1378,8 @@ function enrichmentVerticals(tenant, tenantContext) {
   return verticals;
 }
 
+const ENRICHMENT_RETRY_HOURS = 7 * 24;
+
 async function runEnrichmentBatches(enrichment, pool, requested, tenantContext = null) {
   const tenant = resolveReplenishmentTenantContext({
     governedContext: tenantContext?.governedContext,
@@ -1402,7 +1404,7 @@ async function runEnrichmentBatches(enrichment, pool, requested, tenantContext =
       client_id: tenant.clientId,
       tenantId: tenant.tenantId,
       limit: Math.min(DEFAULT_ENRICHMENT_BATCH, remaining),
-      retryHours: 1,
+      retryHours: ENRICHMENT_RETRY_HOURS,
       verticals,
       db: pool,
     });
