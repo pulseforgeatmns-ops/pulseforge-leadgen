@@ -185,7 +185,19 @@ test('F: end-to-end fixture reconciliation and read-back', () => {
   const { buildTargetingOperationalReadModel } = require('../services/anchorTriggerEventReconciliation');
   const { qualifyTriggerEventCandidate } = require('../services/anchorTriggerEventQualification');
   const targeting = source.payload.structuredMission.targetingStrategy;
-  const procurement = fixtureDiscover({ tenantId: '10', geography: { cities: targeting.geography.cities } });
+  const { fixtureEventDate } = require('./helpers/triggerEventFixturePages');
+  const procurement = fixtureDiscover({ tenantId: '10', geography: { cities: targeting.geography.cities } }, {
+    fixtures: [{
+      solicitationId: 'NH-JAN-ACCEPTANCE',
+      issuingOrganization: 'Manchester School District',
+      title: 'Custodial services RFP',
+      placeOfPerformance: 'Manchester, NH',
+      submissionDeadline: fixtureEventDate('active_purchasing_or_renewal'),
+      status: 'open',
+      statusAuthority: 'verified',
+      officialUrl: 'https://example.test/manchester-custodial-rfp',
+    }],
+  });
   const qualified = procurement
     .filter(c => c.triggerEvidence?.opportunityStatus === 'open')
     .map(c => {
