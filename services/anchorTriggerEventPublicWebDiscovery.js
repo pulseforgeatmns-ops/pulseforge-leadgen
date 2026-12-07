@@ -36,6 +36,11 @@ async function discoverTriggerEventSerpWorkload(searchDefinition = {}, opts = {}
     num: opts.num || 8,
     tenantId,
     operation,
+    coverage: {
+      triggerCategory: workload.triggerCategory,
+      city: workload.city,
+      queryHint: workload.queryHint || workload.concept,
+    },
   });
   const errors = [];
   if (response?.error) {

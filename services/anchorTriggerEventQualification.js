@@ -34,6 +34,8 @@ function evidenceRecord(input = {}) {
     derivedConclusions: Array.isArray(input.derivedConclusions) ? input.derivedConclusions : [],
     procurement: input.procurement || null,
     sourceInvestigation: input.sourceInvestigation || null,
+    // Descriptive only (where facilityLocation came from); no decision reads it.
+    locationProvenance: input.locationProvenance || null,
   };
 }
 

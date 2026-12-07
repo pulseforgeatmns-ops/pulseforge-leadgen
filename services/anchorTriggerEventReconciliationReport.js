@@ -137,7 +137,10 @@ async function buildAnchorTriggerEventReconciliationReport(pool, scope = {}) {
     maxReporting = await cycleMod.buildMaxTriggerEventReporting(pool, source);
   }
 
-  const deliveredQualified = maxReporting?.allocation?.qualifiedTotal ?? null;
+  // Delivered excludes pending inventory, including rows the next
+  // reconciliation would promote (counted in the projected qualifiedTotal).
+  const deliveredQualified = maxReporting?.fulfillment?.deliveredQualified
+    ?? maxReporting?.allocation?.qualifiedTotal ?? null;
   const inventoryPendingCount = Array.isArray(maxReporting?.inventoryPending)
     ? maxReporting.inventoryPending.length
     : ledgerByKind.filter(r => r.record_kind === 'inventory_pending')
@@ -153,7 +156,10 @@ async function buildAnchorTriggerEventReconciliationReport(pool, scope = {}) {
     fulfillment: {
       deliveredQualifiedOrganizations: deliveredQualified,
       inventoryPendingNotCountedInDelivered: inventoryPendingCount,
+      promotablePendingInventory: maxReporting?.fulfillment?.promotablePending ?? null,
+      projectedQualifiedTotal: maxReporting?.allocation?.qualifiedTotal ?? null,
       missionComplete: maxReporting?.complete ?? false,
+      missionCompleteDelivered: maxReporting?.fulfillment?.deliveredComplete ?? null,
       categoryDeficits: maxReporting?.allocation?.deficits ?? null,
       hiringShortageShare: maxReporting?.allocation?.hiringShortageShare ?? null,
     },

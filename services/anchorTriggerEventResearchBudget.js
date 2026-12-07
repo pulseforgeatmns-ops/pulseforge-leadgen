@@ -174,6 +174,32 @@ async function cycleUsageTotals(client, authorization, cycleId) {
   return { byOp, cycleUsd, serpQueries: serp };
 }
 
+/**
+ * ANCHOR-ACQ-TARGET-002 geography coverage: how often each (category, city,
+ * hint) trigger Serp workload was already reserved under this mission and
+ * targeting strategy, across all prior cycles. Read-only; drives scheduling
+ * order only, never any limit.
+ */
+async function loadTriggerGeographyCoverage(pool, authorization) {
+  if (!pool || !authorization?.ok) return [];
+  const { rows } = await pool.query(
+    `SELECT usage->>'triggerCategory' AS "triggerCategory",
+            usage->>'coverageCity' AS city,
+            usage->>'queryHint' AS "queryHint",
+            count(*)::int AS count
+       FROM api_usage_events
+      WHERE tenant_id = $1::int
+        AND mission_id = $2
+        AND usage->>'budgetScope' = $3
+        AND usage->>'targetingHash' = $4
+        AND operation = 'trigger_event_serp_query'
+        AND usage->>'coverageCity' IS NOT NULL
+      GROUP BY 1, 2, 3`,
+    [Number(authorization.tenantId), authorization.missionId, BUDGET_SCOPE, authorization.targetingHash],
+  );
+  return rows.map((r) => ({ ...r, count: Number(r.count) }));
+}
+
 function mapPlacesEndpoint(endpoint) {
   return PLACES_OP_LIMIT_KEY[endpoint] || null;
 }
@@ -181,11 +207,18 @@ function mapPlacesEndpoint(endpoint) {
 function createResearchBudgetAdmission({ pool, authorization, cycleId }) {
   if (!authorization?.ok) throw budgetError(authorization?.reason || 'anchor_trigger_research_budget_unauthorized');
 
-  const usageBase = {
+  // Authoritative cycle attribution. Immutable for the admission's lifetime and
+  // always applied last, so no caller- or provider-supplied usage field can
+  // replace it at reservation or settlement.
+  const usageBase = Object.freeze({
     budgetScope: BUDGET_SCOPE,
     cycleId,
     targetingHash: authorization.targetingHash,
-  };
+  });
+  // Descriptive usage recorded at reservation (e.g. category/city searched),
+  // by reservation id; settlement keeps it instead of letting the provider
+  // outcome replace it.
+  const reservedUsage = new Map();
 
   async function admitAndReserve(metadata, options = {}) {
     const provider = metadata.provider;
@@ -230,13 +263,15 @@ function createResearchBudgetAdmission({ pool, authorization, cycleId }) {
         throw budgetError('anchor_trigger_research_operation_not_authorized');
       }
 
+      const usage = { ...(metadata.usage || {}), ...usageBase };
       const id = await reserveApiCall({
         ...metadata,
         tenantId: authorization.tenantId,
         missionId: authorization.missionId,
-        usage: { ...usageBase, ...(metadata.usage || {}) },
+        usage,
       }, { db: pool, client, existingSchemaOnly: options.existingSchemaOnly });
       await client.query('COMMIT');
+      if (id != null) reservedUsage.set(String(id), usage);
       return id;
     } catch (err) {
       await client.query('ROLLBACK').catch(() => {});
@@ -259,7 +294,8 @@ function createResearchBudgetAdmission({ pool, authorization, cycleId }) {
     // without budgetScope/cycleId/targetingHash would drop out of
     // cycleUsageTotals, letting later calls in the cycle exceed its caps.
     settleApiCall(id, outcome = {}, options = {}) {
-      return settleApiCall(id, { ...outcome, usage: { ...(outcome.usage || {}), ...usageBase } },
+      const reserved = reservedUsage.get(String(id)) || {};
+      return settleApiCall(id, { ...outcome, usage: { ...(outcome.usage || {}), ...reserved, ...usageBase } },
         { db: pool, ...options });
     },
     // Read-only: provider calls this cycle has reserved under this budget scope.
@@ -310,6 +346,7 @@ function isBudgetExhaustionError(err) {
 }
 
 module.exports = {
+  loadTriggerGeographyCoverage,
   BUDGET_SCOPE,
   DEFAULT_CYCLE_USD,
   DEFAULT_SERP_PER_QUERY_USD,
