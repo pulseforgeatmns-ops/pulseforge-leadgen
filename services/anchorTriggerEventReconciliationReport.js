@@ -77,7 +77,30 @@ async function buildAnchorTriggerEventReconciliationReport(pool, scope = {}) {
 
   let apiUsage = [];
   let providerUsageScope = { mode: 'none', reason: 'cycle_id_required_for_execution_window' };
-  if (executionWindow?.found) {
+  const budgetScope = 'anchor_trigger_event_research';
+  if (cycleId) {
+    const { rows: cycleScoped } = await pool.query(
+      `SELECT provider, operation, count(*)::int AS calls,
+              coalesce(sum(coalesce(estimated_usd, reserved_usd)), 0)::numeric AS usd_sum
+       FROM api_usage_events
+       WHERE tenant_id = $1::int
+         AND usage->>'budgetScope' = $2
+         AND usage->>'cycleId' = $3
+       GROUP BY provider, operation
+       ORDER BY provider, operation`,
+      [Number(tenantId), budgetScope, cycleId],
+    );
+    if (cycleScoped.length) {
+      apiUsage = cycleScoped;
+      providerUsageScope = {
+        mode: 'cycle_budget_metadata',
+        budgetScope,
+        cycleId,
+        cycleLevelSpendAttribution: true,
+      };
+    }
+  }
+  if (!apiUsage.length && executionWindow?.found) {
     const { rows } = await pool.query(
       `SELECT provider, operation, count(*)::int AS calls,
               coalesce(sum(coalesce(estimated_usd, reserved_usd)), 0)::numeric AS usd_sum
@@ -91,10 +114,11 @@ async function buildAnchorTriggerEventReconciliationReport(pool, scope = {}) {
     );
     apiUsage = rows;
     providerUsageScope = {
-      mode: 'execution_window',
+      mode: 'execution_window_fallback',
       startedAt: executionWindow.startedAt,
       completedAt: executionWindow.completedAt,
       cycleLevelSpendAttribution: false,
+      note: 'Fallback when cycle-scoped budget metadata is unavailable.',
     };
   }
 

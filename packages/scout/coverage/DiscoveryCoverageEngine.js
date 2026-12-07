@@ -88,17 +88,45 @@ function buildDiscoveryPlan(searchDefinition = {}, opts = {}) {
 
   const triggerResearch = searchDefinition.triggerEventResearch;
   if (triggerResearch && Array.isArray(triggerResearch.objectives)) {
-    for (const objective of triggerResearch.objectives) {
+    const sortedObjectives = [...triggerResearch.objectives].sort((a, b) => (
+      Number(b.remainingCount || 0) - Number(a.remainingCount || 0)
+    ));
+    for (const objective of sortedObjectives) {
+      if (Number(objective.remainingCount || objective.targetCount || 0) <= 0 && objective.remainingCount != null) {
+        continue;
+      }
       for (const channel of objective.discoveryChannels || []) {
-        if (channel !== SOURCE_TYPES.GOVERNMENT_PROCUREMENT) continue;
-        const anchorCity = cities[0] || 'Manchester NH';
-        workloads.push({
-          id: `${anchorCity}|${objective.triggerCategory}|${channel}`,
-          city: anchorCity,
-          concept: `government_procurement:${objective.triggerCategory}`,
-          source: channel,
-          triggerCategory: objective.triggerCategory,
-        });
+        if (channel === SOURCE_TYPES.GOVERNMENT_PROCUREMENT) {
+          const anchorCity = cities[0] || 'Manchester NH';
+          workloads.push({
+            id: `${anchorCity}|${objective.triggerCategory}|${channel}`,
+            city: anchorCity,
+            concept: `government_procurement:${objective.triggerCategory}`,
+            source: channel,
+            triggerCategory: objective.triggerCategory,
+            queryHints: objective.queryHints,
+          });
+          continue;
+        }
+        if (channel === 'public_business_data' || channel === SOURCE_TYPES.PUBLIC_BUSINESS_DATA) {
+          const hints = (objective.queryHints && objective.queryHints.length)
+            ? objective.queryHints
+            : ['business event'];
+          const targetCities = cities.length ? cities : ['Manchester NH'];
+          for (const city of targetCities) {
+            for (const hint of hints.slice(0, 2)) {
+              workloads.push({
+                id: `${city}|${objective.triggerCategory}|trigger_serp|${hint}`,
+                city,
+                concept: hint,
+                source: SOURCE_TYPES.TRIGGER_EVENT_PUBLIC_WEB,
+                triggerCategory: objective.triggerCategory,
+                queryHint: hint,
+                verticals: objective.verticals,
+              });
+            }
+          }
+        }
       }
     }
   }
@@ -145,6 +173,13 @@ function scopedSearchDefinition(searchDefinition, workload, marketDefinition = n
     },
     segments: [canonicalSegment],
     _coverageWorkload: workload,
+    ...(workload.triggerCategory ? {
+      triggerEventWorkload: {
+        triggerCategory: workload.triggerCategory,
+        queryHint: workload.queryHint || workload.concept,
+        verticals: workload.verticals,
+      },
+    } : {}),
   };
 
   const task = {

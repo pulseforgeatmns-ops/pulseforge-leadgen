@@ -71,6 +71,10 @@ function toDiscoveredCompany(raw, searchDefinition, source) {
     lastEvaluatedAt: raw.lastEvaluatedAt || null,
     placeId: asText(raw.placeId || raw.place_id),
     snippet: asText(raw.snippet || raw.description),
+    ...(raw.primaryTriggerCategory ? { primaryTriggerCategory: raw.primaryTriggerCategory } : {}),
+    ...(raw.triggerEvidence ? { triggerEvidence: raw.triggerEvidence } : {}),
+    ...(raw.discoveryChannel ? { discoveryChannel: raw.discoveryChannel } : {}),
+    ...(raw.organizationKey ? { organizationKey: raw.organizationKey } : {}),
   };
 }
 
@@ -428,6 +432,19 @@ function defaultDiscoveryAdapters(opts = {}) {
     || opts.searchDefinition?.triggerEventResearch?.discoveryLanes;
   if (opts.enableGovernmentProcurement === true || triggerLanes?.governmentProcurement === true) {
     adapters.push(require('../../../services/anchorGovernmentProcurementDiscovery').createGovernmentProcurementAdapter(opts.governmentProcurement || {}));
+  }
+  const triggerResearch = opts.triggerEventResearch || opts.searchDefinition?.triggerEventResearch;
+  const hasPublicTriggerObjectives = triggerResearch?.objectives?.some(
+    (o) => (o.discoveryChannels || []).includes('public_business_data')
+      && o.remainingCount > 0,
+  );
+  if (hasPublicTriggerObjectives || opts.enableTriggerEventPublicWeb === true) {
+    adapters.push(require('../../../services/anchorTriggerEventPublicWebDiscovery').createTriggerEventPublicWebAdapter({
+      ...opts.triggerEventPublicWeb,
+      placesProvider: opts.placesProvider,
+      fixtures: opts.triggerEventFixtures,
+      mode: opts.triggerEventDiscoveryMode,
+    }));
   }
   adapters.push(createWebsiteInvestigationAdapter(opts));
   adapters.push(createSocialStubAdapter('linkedin', SOURCE_TYPES.LINKEDIN));
