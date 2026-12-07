@@ -89,6 +89,81 @@ async function resolveAdAccountsForClient(input = {}) {
   return res.rows.map((row) => sanitizeAccountRow(row));
 }
 
+/**
+ * SPEC-PENNY-GADS-005 — strictly read-only variant for read surfaces (the Penny
+ * acquisition workspace). Same tenant scoping and row shape as
+ * `resolveAdAccountsForClient`, but it never runs `ensureAdAccountsSchema`
+ * (no CREATE/ALTER): it checks the table exists and reads inside one
+ * `BEGIN TRANSACTION READ ONLY` on a dedicated connection, so PostgreSQL itself
+ * refuses any write. An absent table (or absent client_id column) reads as
+ * "no linked account". Existing consumers keep `resolveAdAccountsForClient`.
+ *
+ * @param {object} input
+ * @param {number|string} input.clientId
+ * @param {string} [input.platform]
+ * @param {import('pg').Pool} [input.pool]  must expose connect()
+ * @returns {Promise<object[]>}
+ */
+async function resolveAdAccountsForClientReadOnly(input = {}) {
+  const clientId = Number(input.clientId);
+  if (!Number.isInteger(clientId) || clientId <= 0) return [];
+  const pool = input.pool;
+  if (!pool || typeof pool.connect !== 'function') return [];
+
+  const client = await pool.connect();
+  try {
+    await client.query('BEGIN TRANSACTION READ ONLY');
+    const present = await client.query(`
+      SELECT
+        to_regclass('public.ad_accounts') IS NOT NULL AS has_table,
+        EXISTS (
+          SELECT 1 FROM information_schema.columns
+          WHERE table_schema = 'public' AND table_name = 'ad_accounts' AND column_name = 'client_id'
+        ) AS has_client_id
+    `);
+    const row = present.rows[0] || {};
+    if (!row.has_table || !row.has_client_id) {
+      await client.query('COMMIT');
+      return [];
+    }
+    const params = [clientId];
+    let platformClause = '';
+    if (input.platform) {
+      params.push(input.platform);
+      platformClause = 'AND a.platform = $2';
+    }
+    const res = await client.query(`
+      SELECT
+        a.id,
+        a.company_id,
+        a.client_id,
+        a.platform,
+        a.account_id,
+        a.access_token,
+        a.refresh_token,
+        a.token_expiry,
+        a.is_active,
+        c.name AS company_name
+      FROM ad_accounts a
+      LEFT JOIN companies c ON c.id = a.company_id
+      WHERE a.is_active = true
+        AND (
+          a.client_id = $1
+          OR (a.client_id IS NULL AND c.client_id = $1)
+        )
+        ${platformClause}
+      ORDER BY a.platform, a.created_at
+    `, params);
+    await client.query('COMMIT');
+    return (res.rows || []).map((r) => sanitizeAccountRow(r));
+  } catch (err) {
+    try { await client.query('ROLLBACK'); } catch (_) { /* ignore */ }
+    throw err;
+  } finally {
+    client.release();
+  }
+}
+
 function sanitizeAccountRow(row) {
   if (!row) return row;
   return {
@@ -126,6 +201,7 @@ function accountUnavailableReason(account, platform) {
 module.exports = {
   ensureAdAccountsSchema,
   resolveAdAccountsForClient,
+  resolveAdAccountsForClientReadOnly,
   sanitizeAccountRow,
   accountUnavailableReason,
 };

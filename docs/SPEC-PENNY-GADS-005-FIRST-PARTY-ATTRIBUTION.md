@@ -47,7 +47,42 @@ Platform: `readGoogleAdsGate2PlatformEvidence` for the same window (campaigns + 
 - **Money:** booked, completed (delivered) and collected are separate; collected is net
   of refunds and comes from payments. Ratios with zero/unavailable denominators are
   `{ value: null, status: 'UNAVAILABLE' }`; partially unknown revenue makes ROAS unavailable.
-- **Read-only:** no Google Ads mutation, no DB writes, GET routes only.
+- **Read-only:** no Google Ads mutation, no DB writes, GET routes only. The load path
+  opens two dedicated `BEGIN TRANSACTION READ ONLY` transactions (first-party bundle and
+  Google Ads account lookup), so PostgreSQL refuses any write. Account lookup uses
+  `resolveAdAccountsForClientReadOnly` (`accountResolution.js`): same tenant scoping and
+  row shape as `resolveAdAccountsForClient`, but no `ensureAdAccountsSchema`
+  (`CREATE TABLE IF NOT EXISTS` / `ALTER TABLE … ADD COLUMN IF NOT EXISTS`). An absent table
+  or `client_id` column reads as "no linked account". The other Google Ads consumers
+  (collector, Gate 6/7 audits, operator brief, readiness) are unchanged. The Gate 2 platform
+  read is HTTP only. Regression test: `tests/specPennyGads005ReadOnlyBoundary.test.js` records
+  every statement of the default load path and fails on any mutating statement or any
+  statement outside a READ ONLY transaction. A negative control proves it catches the
+  legacy ensure.
+
+## Living Workspace boundary
+
+This page is one renderer of the objects. It is not the canonical workspace.
+
+- **Identity:** each object has a stable `id` (`OBJECT_IDS`) and `type` (`OBJECT_TYPES`),
+  independent of data and renderer. Canonical Explore / Focus / Spatial views and Max
+  address objects by `id`.
+- **Data contract:** `{ id, type, contract: 'penny_acquisition_object_v1', title, data }`.
+  `data` is plain JSON. It carries source labels, scope, and observed/derived provenance, and
+  no layout, order, pin, collapse, size or theme.
+- **Layout:** not served. `composition.layoutState` declares `served:false, canonical:false,
+  ephemeral:true`. The current page keeps reorder/pin/collapse in `localStorage`
+  (`penny-acq-layout:<tenant>`) and never sends it to the server. This storage is temporary
+  and is meant to be replaced by canonical workspace state. Half-width sizing is a renderer
+  choice (`HALF_OBJECTS` in `workspace.js`).
+- **No competing state or navigation:** no server-side layout, no workspace tables, no new
+  view/navigation model. The page is reached from a link.
+- **Max access:** `selectPennyAcquisitionObjects(workspace, { ids, types })` (pure, deep copies)
+  or `GET /api/v1/penny/acquisition-workspace`. Neither reads rendered UI.
+- **Not done here:** registration with the Command Deck spatial overview or any
+  Explore/Focus/Spatial container. The repo has no generic object registry for those views
+  yet: the spatial overview composes its own domain nodes, and "Explore" is a domain action.
+  That integration is a later step that consumes this contract unchanged.
 
 ## Known gaps
 
@@ -55,5 +90,7 @@ Platform: `readGoogleAdsGate2PlatformEvidence` for the same window (campaigns + 
   `{campaignid}` ValueTrack in the final URL). Milan has none, so it is channel-scoped.
 - Platform dates are Google account-timezone `segments.date`; first-party dates are UTC days.
 - Stage dates for non-ingested opportunities come from `revenue_events` wall-clock time.
-- `resolveAdAccountsForClient` still runs its idempotent `ensureAdAccountsSchema` (pre-existing).
-- Layout persistence is per browser (localStorage), not a shared server-side workspace.
+- Other Google Ads consumers still use `resolveAdAccountsForClient` with its idempotent
+  schema ensure (pre-existing, out of scope). Only this workspace is read-only.
+- Layout persistence is per browser (localStorage), not a shared server-side workspace. It is
+  deliberately non-canonical (see Living Workspace boundary).

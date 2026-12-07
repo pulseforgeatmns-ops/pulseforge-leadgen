@@ -65,6 +65,7 @@ module.exports = {
   loadFirstPartyAcquisitionBundle: firstPartyAcquisition.loadFirstPartyAcquisitionBundle,
   buildPennyAcquisitionWorkspace: acquisitionWorkspace.buildPennyAcquisitionWorkspace,
   loadPennyAcquisitionWorkspace: acquisitionWorkspace.loadPennyAcquisitionWorkspace,
+  selectPennyAcquisitionObjects: acquisitionWorkspace.selectPennyAcquisitionObjects,
   readMetaAdsEvidence: metaAds.readMetaAdsEvidence,
   readChatGptAdsEvidence: chatgptAds.readChatGptAdsEvidence,
   assessChatGptAdsProductionReadiness: chatgptAds.assessChatGptAdsProductionReadiness,
