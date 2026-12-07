@@ -115,6 +115,16 @@ function isOutboundInventoryReplenishment(input = {}) {
   );
 }
 
+function isTriggerEventResearchRequired(input = {}) {
+  if (input.workflow !== 'trigger_event_research') return false;
+  const deficit = Number(input.triggerEventResearchDeficit ?? input.inventoryDeficit ?? 0);
+  return deficit > 0;
+}
+
+function requiresMandatoryScoutDiscovery(input = {}) {
+  return isOutboundInventoryReplenishment(input) || isTriggerEventResearchRequired(input);
+}
+
 /**
  * @param {object} input
  * @returns {{ needed: boolean, reason: string, reuse: object|null }}
@@ -123,10 +133,13 @@ function assessScoutNeed(input = {}) {
   const question = String(input.question || '');
   const existing = input.existingIntelligence || null;
   const replenishmentRequired = isOutboundInventoryReplenishment(input);
+  const triggerEventResearchRequired = isTriggerEventResearchRequired(input);
+  const mandatoryDiscovery = requiresMandatoryScoutDiscovery(input);
   const mode = classifyCognitiveMode(question, { context: input.context });
   if (
+    !input.force &&
     !mayCreateDelegation(mode, { question, context: input.context, force: input.force }) &&
-    !replenishmentRequired
+    !mandatoryDiscovery
   ) {
     if (looksLikeExplainPriority(question)) {
       return {
@@ -197,6 +210,17 @@ function assessScoutNeed(input = {}) {
 
   // Max measures verified, contactable inventory before requesting this work.
   // Matching company intelligence or a recent search cannot satisfy that deficit.
+  if (triggerEventResearchRequired) {
+    return {
+      needed: true,
+      reason:
+        asText(input.reason) ||
+        'Outstanding trigger-event category deficits require event-first Scout research.',
+      reuse: null,
+      kind: 'investigate',
+    };
+  }
+
   if (replenishmentRequired) {
     return {
       needed: true,
@@ -247,7 +271,7 @@ function assessScoutNeed(input = {}) {
     };
   }
 
-  if (!looksLikeAcquisitionQuestion(question, input.context) && !input.force && !replenishmentRequired) {
+  if (!looksLikeAcquisitionQuestion(question, input.context) && !input.force && !mandatoryDiscovery) {
     return {
       needed: false,
       reason: 'Question is not an acquisition intelligence need.',
@@ -278,5 +302,7 @@ module.exports = {
   looksLikeFindMoreLike,
   objectivesSimilar,
   isOutboundInventoryReplenishment,
+  isTriggerEventResearchRequired,
+  requiresMandatoryScoutDiscovery,
   assessScoutNeed,
 };

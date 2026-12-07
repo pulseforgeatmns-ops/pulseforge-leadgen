@@ -1615,6 +1615,7 @@ async function defaultScoutRampResearchScoped({
   let candidateWork = null;
   let facilityResearchCoverage = null;
   let discoveryPathEntered = false;
+  let delegationInput = null;
   const triggerEventBuffer = [];
 
   const recoveredExistingCount = Number(existingRecovery?.payload?.qualifiedCount || 0);
@@ -1752,8 +1753,15 @@ async function defaultScoutRampResearchScoped({
         .createPlacesProvider({ queryCheckpointSession: checkpointSession, tenantDiscoveryMemory:tenantMemory,
           ...(facilityResearchCoverage ? { facilityResearchCoverage } : {}) });
       discoveryAttempted = true;
+      const delegationInput = scoutInput(
+        { ...program, tenant_id: tenant.tenantId },
+        source,
+        triggerPlan,
+        tenant,
+        searchGeneration,
+      );
       try { discovery = await discover(
-        scoutInput({ ...program, tenant_id: tenant.tenantId }, source, triggerPlan, tenant, searchGeneration),
+        delegationInput,
         {
           loadCompanies: async () => loadReuseCompanies(pool, tenant.tenantId),
           persistCompanies: input => dispatcher ? dispatcher.drain(input) : persistPass(input),
@@ -1918,16 +1926,30 @@ async function defaultScoutRampResearchScoped({
     replenishmentDecision,
     triggerEvent,
     triggerEventReporting: targeting
-      ? require('./anchorTriggerEventReporting').buildTriggerEventCycleReporting({
-        scout: {
-          admission: persisted.admission,
+      ? (() => {
+        const reporting = require('./anchorTriggerEventReporting');
+        const triggerEventResearch = require('./anchorTriggerEventResearchObjectives')
+          .resolveMissionResearchObjectives(source, triggerPlan.triggerEventAllocation);
+        const executionRouting = reporting.buildTriggerEventExecutionRouting({
+          requestedWorkflow: delegationInput?.workflow || 'trigger_event_research',
+          delegation: discovery,
           discovery,
-          organizationsDiscovered: persisted.admission?.discovered,
-          triggerEventsDiscovered: triggerEventBuffer.length,
-        },
-        triggerEvent,
-        discovery,
-      })
+          queryProgression,
+          triggerEvent,
+          triggerEventResearch,
+        });
+        return reporting.buildTriggerEventCycleReporting({
+          scout: {
+            admission: persisted.admission,
+            discovery,
+            organizationsDiscovered: persisted.admission?.discovered,
+            triggerEventsDiscovered: triggerEventBuffer.length,
+          },
+          triggerEvent,
+          discovery,
+          executionRouting,
+        });
+      })()
       : null,
   };
 }
@@ -2569,6 +2591,8 @@ async function runMaxOutboundControlLoop(options = {}) {
       lastSuccessfulPromotionAt,
       exclusionCounts: inventoryAfter.exclusionCounts || {},
     },
+    triggerEventExecution: scout?.triggerEventReporting?.executionRouting || null,
+    triggerEventReporting: scout?.triggerEventReporting || null,
     scout,
     discoveryBlockedReason,
     replenishment,
