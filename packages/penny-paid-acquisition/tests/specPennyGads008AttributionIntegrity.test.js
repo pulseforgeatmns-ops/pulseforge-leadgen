@@ -379,13 +379,21 @@ describe('PENNY-GADS-008 3 — overwrite protection', () => {
       }
       const { Pool } = require('pg');
       pool = new Pool({ connectionString: pg.connectionString, max: 14 });
+      pool.on('error', () => {});
       await pool.query(`CREATE TABLE prospects (
         id uuid PRIMARY KEY, client_id integer NOT NULL, acquisition_metadata jsonb,
         acquisition_source text, updated_at timestamptz)`);
     });
     after(async () => {
-      if (pool) await pool.end();
-      if (pg) await pg.stop();
+      if (pool) {
+        pool.removeAllListeners('error');
+        await pool.end();
+        pool = null;
+      }
+      if (pg) {
+        await pg.stop();
+        pg = null;
+      }
     });
 
     it('first record is the original; later records append as bounded subsequent touches; other tenants untouched', async (t) => {
@@ -434,8 +442,11 @@ describe('PENNY-GADS-008 3 — overwrite protection', () => {
       try {
         await Promise.all(contenders.map((client, i) => mirrorAttributionToProspect(id, records[i], client)));
       } finally {
-        contenders.forEach((client) => client.release());
+        for (const client of contenders) {
+          client.release(true);
+        }
       }
+      await pool.query('SELECT 1');
       const { rows: [row] } = await pool.query('SELECT acquisition_metadata AS m FROM prospects WHERE id = $1', [id]);
       assert.equal(row.m.attribution.normalized.touch_role, 'original_acquisition');
       assert.equal(row.m.attribution_touches.length, N - 1);
