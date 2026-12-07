@@ -315,6 +315,38 @@ function accountAggregatesFromCampaigns(campaigns) {
   };
 }
 
+const ACCOUNT_IDENTITY_GAQL = `
+          SELECT customer.id, customer.time_zone, customer.currency_code
+          FROM customer
+        `;
+
+/**
+ * PENNY-GADS-008: the linked account's time zone and currency, read before the
+ * reporting window is chosen so its boundaries are account-local from the
+ * start. Read-only (OAuth token + googleAds:search). Never throws.
+ */
+async function readGoogleAdsAccountIdentity(input = {}) {
+  const account = input.account;
+  const http = input.http || axios;
+  const versionInfo = resolveGoogleAdsApiVersion();
+  if (!versionInfo.supported || requiredGoogleAdsEnv().length || !account?.refresh_token) {
+    return { availability: AVAILABILITY.UNAVAILABLE, timeZone: null, currency: null };
+  }
+  try {
+    const token = await googleAdsToken(account.refresh_token, http);
+    const customerId = asText(account.account_id).replace(/-/g, '');
+    const { customer } = firstRowMetrics(await gaqlSearchAll(customerId, ACCOUNT_IDENTITY_GAQL, token, http,
+      { apiVersion: versionInfo.version, account }));
+    return {
+      availability: AVAILABILITY.AVAILABLE,
+      timeZone: asText(customer.timeZone || customer.time_zone) || null,
+      currency: asText(customer.currencyCode || customer.currency_code) || null,
+    };
+  } catch (err) {
+    return { availability: AVAILABILITY.ERROR, timeZone: null, currency: null, error: asText(err.message) };
+  }
+}
+
 /**
  * Extended read-only Google Ads evidence for Gate 2 attribution audit.
  */
@@ -396,10 +428,7 @@ async function readGoogleAdsGate2PlatformEvidence(input = {}) {
     let conversionsByConversionDate = null;
     if (campaignScope === CAMPAIGN_SCOPE.HISTORICAL) {
       try {
-        const { customer } = firstRowMetrics(await gaqlSearchAll(customerId, `
-          SELECT customer.id, customer.time_zone, customer.currency_code
-          FROM customer
-        `, token, http, apiOpts));
+        const { customer } = firstRowMetrics(await gaqlSearchAll(customerId, ACCOUNT_IDENTITY_GAQL, token, http, apiOpts));
         accountTimeZone = asText(customer.timeZone || customer.time_zone) || null;
         accountCurrency = asText(customer.currencyCode || customer.currency_code) || null;
       } catch (err) {
@@ -591,4 +620,5 @@ module.exports = {
   inferQuoteLeadConversionAction,
   accountAggregatesFromCampaigns,
   readGoogleAdsGate2PlatformEvidence,
+  readGoogleAdsAccountIdentity,
 };

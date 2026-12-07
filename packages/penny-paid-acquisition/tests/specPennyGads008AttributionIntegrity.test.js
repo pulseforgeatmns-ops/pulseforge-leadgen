@@ -24,12 +24,16 @@ const {
   sanitizeAttributionFields,
   mergeSessionAttribution,
   buildAttributionRecord,
+  hasPaidAttributionSignals,
+  classifyLeadSource,
 } = require('../../../lib/walkthroughAttribution');
 const {
   ATTRIBUTION_SCOPE,
   ATTRIBUTION_CLASS,
   RECONCILIATION_STATUS,
   TIME_ZONE_SOURCE,
+  DATE_SEMANTICS,
+  CAMPAIGN_VERIFICATION,
   READ_MODEL,
   READ_MODEL_COMPATIBLE_WITH,
   dayOf,
@@ -165,6 +169,14 @@ function runSite(relativePath) {
     },
     stored() {
       return vm.runInContext('readStoredAttribution()', sandbox);
+    },
+    parse(search) {
+      sandbox.window.location.search = search;
+      return vm.runInContext('parseLandingAttributionFromQuery()', sandbox);
+    },
+    paid(raw) {
+      sandbox.__raw = raw;
+      return vm.runInContext('hasPaidAttributionSignals(__raw)', sandbox);
     },
   };
 }
@@ -302,8 +314,10 @@ describe('PENNY-GADS-008 2 — lifecycle continuity', () => {
     const record = m.records.find((r) => r.prospectId === s.prospect.id);
     assert.equal(record.attribution.originalAcquisition.evidenceId, 'w-c2');
     assert.equal(record.attribution.leadSource, 'google_ads');
-    // The disagreeing later touch is disclosed and demotes the campaign claim to channel scope.
-    assert.ok(record.attribution.conflicts.length >= 0);
+    // A later walkthrough is a subsequent touch, not an attribution candidate.
+    assert.deepEqual(record.attribution.conflicts, []);
+    assert.equal(record.attribution.attributionClass, ATTRIBUTION_CLASS.DETERMINISTIC_CAMPAIGN);
+    assert.equal(record.attribution.campaignId, CAMPAIGN);
   });
 
   it('the opportunity attribution snapshot is written once and never updated in place', () => {
@@ -364,7 +378,7 @@ describe('PENNY-GADS-008 3 — overwrite protection', () => {
         return;
       }
       const { Pool } = require('pg');
-      pool = new Pool({ connectionString: pg.connectionString, max: 2 });
+      pool = new Pool({ connectionString: pg.connectionString, max: 14 });
       await pool.query(`CREATE TABLE prospects (
         id uuid PRIMARY KEY, client_id integer NOT NULL, acquisition_metadata jsonb,
         acquisition_source text, updated_at timestamptz)`);
@@ -403,6 +417,33 @@ describe('PENNY-GADS-008 3 — overwrite protection', () => {
       const { rows: [foreign] } = await pool.query('SELECT acquisition_metadata FROM prospects WHERE id = $1',
         ['b0000000-0000-4000-8000-000000000002']);
       assert.equal(foreign.acquisition_metadata, null);
+    });
+
+    it('concurrent repeat submissions keep exactly one original and persist every other touch', async (t) => {
+      if (skipReason) {
+        if (process.env.CI) assert.fail(skipReason);
+        t.skip(skipReason);
+        return;
+      }
+      const id = 'b0000000-0000-4000-8000-000000000003';
+      await pool.query(`INSERT INTO prospects (id, client_id, acquisition_metadata) VALUES ($1, 10, NULL)`, [id]);
+      const N = 12;
+      const records = Array.from({ length: N }, (_, i) => capturedRecord(`?gclid=click-${i}&campaign_id=${CAMPAIGN}&utm_content=c${i}`));
+      // Separate connections so the UPDATEs genuinely contend for the row.
+      const contenders = await Promise.all(Array.from({ length: N }, () => pool.connect()));
+      try {
+        await Promise.all(contenders.map((client, i) => mirrorAttributionToProspect(id, records[i], client)));
+      } finally {
+        contenders.forEach((client) => client.release());
+      }
+      const { rows: [row] } = await pool.query('SELECT acquisition_metadata AS m FROM prospects WHERE id = $1', [id]);
+      assert.equal(row.m.attribution.normalized.touch_role, 'original_acquisition');
+      assert.equal(row.m.attribution_touches.length, N - 1);
+      const seen = [row.m.attribution.raw.utm_content, ...row.m.attribution_touches.map((x) => x.raw.utm_content)].sort();
+      assert.deepEqual(seen, records.map((r) => r.raw.utm_content).sort(), 'no submission lost or duplicated');
+      // The original is one coherent record (its click and content belong together).
+      assert.equal(row.m.attribution.raw.gclid.replace('click-', 'c'), row.m.attribution.raw.utm_content);
+      assert.ok(row.m.attribution_touches.every((x) => x.normalized.touch_role === 'subsequent_touch'));
     });
   });
 });
@@ -872,5 +913,343 @@ describe('PENNY-GADS-008 15 — object contract compatibility', () => {
     assert.equal(m.readModel, READ_MODEL);
     assert.equal(m.specRevision, 'PENNY-GADS-008');
     assert.equal(m.spec, 'SPEC-PENNY-GADS-005');
+  });
+});
+
+// ===========================================================================
+// Final integrity review (A–D)
+// ===========================================================================
+
+function ledgerRow(m, prospectId) {
+  return m.ledger.rows.find((r) => r.prospectId === prospectId);
+}
+
+describe('PENNY-GADS-008 final A — temporal integrity from field provenance', () => {
+  it('actual event instants are converted to the reporting zone even at exactly 00:00:00Z', () => {
+    const bundle = F.milanBundle();
+    bundle.walkthroughs[0].created_at = '2026-12-01T00:00:00.000Z'; // Nov 30, 19:00 New York
+    const ny = build({ bundle, platform: nyPlatform(), window: { start: '2026-12-01', end: '2026-12-01' } });
+    assert.equal(ny.metrics.capturedLeads.value, 0);
+    const nov30 = build({ bundle, platform: nyPlatform(), window: { start: '2026-11-30', end: '2026-11-30' } });
+    assert.equal(nov30.metrics.capturedLeads.value, 1);
+    assert.equal(nov30.records[0].stages.captured.dateSemantics, DATE_SEMANTICS.EVENT_INSTANT);
+  });
+
+  it('a provider-sourced payment at 00:00:00Z is an event instant', () => {
+    const s = campaignSubject({ prospectId: 'a0000000-0000-4000-8000-0000000000a1', walkthroughId: 'w-a1', oppId: 'o-a1', jobId: 'j-a1', outcomeId: 'oc-a1', paymentId: 'p-a1' });
+    Object.assign(s.payment, { provider: 'stripe', external_payment_id: 'pi_synthetic', received_at: '2026-11-19T00:00:00.000Z' });
+    const m = build({ bundle: bundleWith(s), platform: nyPlatform({ campaigns: CAMPAIGN_PLATFORM_CAMPAIGNS }), window: { start: '2026-11-18', end: '2026-11-18' } });
+    assert.equal(m.metrics.collectedRevenueCents.cents, 40000, 'Nov 18 19:00 New York');
+    assert.equal(ledgerRow(m, s.prospect.id).stages.paid.dateSemantics, DATE_SEMANTICS.EVENT_INSTANT);
+  });
+
+  it('operator-entered dates keep their calendar day (production receipt form YYYY-MM-DDT00:00:00Z)', () => {
+    const s = campaignSubject({ prospectId: 'a0000000-0000-4000-8000-0000000000a2', walkthroughId: 'w-a2', oppId: 'o-a2', jobId: 'j-a2', outcomeId: 'oc-a2', paymentId: 'p-a2' });
+    s.payment.received_at = '2026-11-18T00:00:00.000Z';
+    const bundle = bundleWith(s);
+    bundle.receipts.push({
+      id: 'r-a2', client_id: F.TENANT, confirmed_at: '2026-12-02T15:00:00.000Z',
+      receipt_json: {
+        receiptId: 'rcpt-a2', effectiveAt: '2026-11-18T00:00:00.000Z', requestedOutcome: 'PAID',
+        after: { lifecycle: 'PAID', prospectId: s.prospect.id, opportunityId: 'o-a2', jobId: 'j-a2' },
+        steps: [{ action: 'record_payment', entityIds: { paymentId: 'p-a2', jobId: 'j-a2' }, provenance: { kind: 'OPERATOR_REPORTED' } }],
+      },
+      preview_json: { proposed: { steps: [{ action: 'record_payment', receivedAtPrecision: 'operator_supplied', provenance: { kind: 'OPERATOR_REPORTED' } }] } },
+    });
+    const m = build({ bundle, platform: nyPlatform({ campaigns: CAMPAIGN_PLATFORM_CAMPAIGNS }), window: { start: '2026-11-18', end: '2026-11-18' } });
+    assert.equal(m.metrics.collectedRevenueCents.cents, 40000, 'counted on Nov 18, not Nov 17');
+    const paid = ledgerRow(m, s.prospect.id).stages.paid;
+    assert.equal(paid.dateSemantics, DATE_SEMANTICS.OPERATOR_CALENDAR_DATE);
+    assert.equal(paid.at, '2026-11-18T00:00:00.000Z', 'stored value unchanged');
+    // An operator-supplied value carrying a time of day is an explicit instant.
+    assert.equal(operatorSemantics('2026-11-18T03:00:00.000Z'), DATE_SEMANTICS.EVENT_INSTANT);
+  });
+
+  it('legacy ambiguous values (manual, unlinked, 00:00:00Z) keep their stored date and are disclosed', () => {
+    const s = campaignSubject({ prospectId: 'a0000000-0000-4000-8000-0000000000a3', walkthroughId: 'w-a3', oppId: 'o-a3', jobId: 'j-a3', outcomeId: 'oc-a3', paymentId: 'p-a3' });
+    Object.assign(s.payment, { provider: 'manual', external_payment_id: null, received_at: '2026-11-19T00:00:00.000Z' });
+    const m = build({ bundle: bundleWith(s), platform: nyPlatform({ campaigns: CAMPAIGN_PLATFORM_CAMPAIGNS }), window: { start: '2026-11-19', end: '2026-11-19' } });
+    assert.equal(m.metrics.collectedRevenueCents.cents, 40000, 'stored date; no time of day invented');
+    assert.equal(ledgerRow(m, s.prospect.id).stages.paid.dateSemantics, DATE_SEMANTICS.LEGACY_AMBIGUOUS);
+    assert.ok(m.integrity.dateSemantics.legacyAmbiguousSubjects.includes(`prospect:${s.prospect.id}`));
+    assert.match(m.integrity.dateSemantics.legacyAmbiguousPolicy, /no time of day is inferred/);
+    // The same manual record with a time of day is unambiguous and converted.
+    s.payment.received_at = '2026-11-19T02:00:00.000Z';
+    const converted = build({ bundle: bundleWith(s), platform: nyPlatform({ campaigns: CAMPAIGN_PLATFORM_CAMPAIGNS }), window: { start: '2026-11-18', end: '2026-11-18' } });
+    assert.equal(converted.metrics.collectedRevenueCents.cents, 40000);
+  });
+
+  it('Milan keeps its observed November 11 booking with the production receipt form', () => {
+    const bundle = F.milanBundle();
+    bundle.receipts[0].receipt_json.effectiveAt = '2026-11-11T00:00:00.000Z';
+    for (const tz of [nyPlatform(), F.anchorPlatform()]) {
+      const m = build({ bundle, platform: tz });
+      const row = m.ledger.rows[0];
+      assert.equal(row.effectiveDate, '2026-11-11');
+      assert.equal(row.effectiveDateSemantics, DATE_SEMANTICS.OPERATOR_CALENDAR_DATE);
+      assert.equal(row.attributionClass, ATTRIBUTION_CLASS.DETERMINISTIC_CHANNEL);
+      assert.equal(build({ bundle, platform: tz, window: { start: '2026-11-11', end: '2026-11-11' } }).metrics.bookedCustomers.value, 1);
+      assert.equal(build({ bundle, platform: tz, window: { start: '2026-11-10', end: '2026-11-10' } }).metrics.bookedCustomers.value, 0);
+    }
+  });
+
+  it('DST: operator dates keep their day across both transitions while instants convert', () => {
+    for (const day of ['2026-11-01', '2026-03-08']) {
+      assert.equal(dayOf(`${day}T00:00:00.000Z`, NY, DATE_SEMANTICS.OPERATOR_CALENDAR_DATE), day);
+      assert.equal(dayOf(`${day}T00:00:00.000Z`, NY, DATE_SEMANTICS.LEGACY_AMBIGUOUS), day);
+    }
+    assert.equal(dayOf('2026-11-01T00:00:00.000Z', NY, DATE_SEMANTICS.EVENT_INSTANT), '2026-10-31'); // 20:00 EDT
+    assert.equal(dayOf('2026-03-08T00:00:00.000Z', NY, DATE_SEMANTICS.EVENT_INSTANT), '2026-03-07'); // 19:00 EST
+    assert.equal(dayOf('2026-11-02T00:00:00.000Z', NY, DATE_SEMANTICS.EVENT_INSTANT), '2026-11-01'); // 19:00 EST after fall-back
+  });
+
+  describe('default window in the account zone, not the tenant zone', () => {
+    let saved;
+    before(() => {
+      saved = ['GOOGLE_ADS_CLIENT_ID', 'GOOGLE_ADS_CLIENT_SECRET', 'GOOGLE_ADS_DEVELOPER_TOKEN'].map((k) => [k, process.env[k]]);
+      Object.assign(process.env, { GOOGLE_ADS_CLIENT_ID: 'cid', GOOGLE_ADS_CLIENT_SECRET: 'sec', GOOGLE_ADS_DEVELOPER_TOKEN: 'dev' });
+    });
+    after(() => { for (const [k, v] of saved) { if (v === undefined) delete process.env[k]; else process.env[k] = v; } });
+
+    function harness({ accountZone }) {
+      const pool = {
+        async connect() {
+          return {
+            async query(sql) {
+              if (/to_regclass\('public\.ad_accounts'\)/.test(sql)) return { rows: [{ has_table: true, has_client_id: true }] };
+              if (/information_schema\.columns/.test(sql)) return { rows: [{ present: 1 }] };
+              if (/FROM clients WHERE id = \$1/.test(sql)) return { rows: [{ timezone: 'Europe/London' }] };
+              if (/to_regclass/.test(sql)) return { rows: [{ receipts: true, stageEvents: true }] };
+              if (/FROM ad_accounts/.test(sql)) {
+                return { rows: [{ id: 1, client_id: 10, company_id: null, company_name: null, platform: 'google_ads', account_id: '4171164743', access_token: null, refresh_token: 'synthetic', token_expiry: null, is_active: true }] };
+              }
+              return { rows: [] };
+            },
+            release() {},
+          };
+        },
+      };
+      const queries = [];
+      const http = {
+        post: async (url, body) => {
+          if (/oauth2/.test(url)) return { data: { access_token: 'tok' } };
+          queries.push(body.query);
+          if (/customer\.time_zone/.test(body.query)) {
+            if (!accountZone) throw new Error('identity read failed');
+            return { data: { results: [{ customer: { timeZone: accountZone, currencyCode: 'USD' } }] } };
+          }
+          return { data: { results: [] } };
+        },
+        get: async () => { throw new Error('GET is not used'); },
+      };
+      return { pool, http, queries };
+    }
+    const lateEvening = new Date('2026-12-07T03:00:00.000Z'); // Dec 6 22:00 New York; Dec 7 03:00 London
+
+    it('the window ends on the account\'s today and the Google query uses the same dates', async () => {
+      const { pool, http, queries } = harness({ accountZone: NY });
+      const ws = await loadPennyAcquisitionWorkspace({ pool, tenantId: 10, window: { days: 7 }, now: lateEvening, http });
+      assert.equal(ws.window.end, '2026-12-06');
+      assert.equal(ws.window.start, '2026-11-30');
+      assert.equal(ws.reportingTimeZone.timeZone, NY);
+      assert.equal(ws.reportingTimeZone.source, TIME_ZONE_SOURCE.GOOGLE_ADS_ACCOUNT);
+      const daily = queries.find((q) => /segments\.date/.test(q) && /FROM campaign/.test(q));
+      assert.match(daily, /BETWEEN '2026-11-30' AND '2026-12-06'/);
+      assert.ok(queries.findIndex((q) => /customer\.time_zone/.test(q)) < queries.indexOf(daily), 'zone is read before any metric');
+    });
+
+    it('if the account zone is unavailable, window and counting both use the tenant zone (never mixed)', async () => {
+      const { pool, http } = harness({ accountZone: null });
+      const ws = await loadPennyAcquisitionWorkspace({ pool, tenantId: 10, window: { days: 7 }, now: lateEvening, http });
+      assert.equal(ws.window.end, '2026-12-07');
+      assert.equal(ws.reportingTimeZone.timeZone, 'Europe/London');
+      assert.equal(ws.reportingTimeZone.source, TIME_ZONE_SOURCE.TENANT);
+    });
+  });
+});
+
+function operatorSemantics(value) {
+  return require('../firstPartyAcquisitionReadModel').operatorDateSemantics(value);
+}
+
+describe('PENNY-GADS-008 final B — paid attribution evidence', () => {
+  const CASES = [
+    { name: 'Google organic (search referrer)', raw: { referrer: 'https://www.google.com/', landing_page_url: 'https://goanchorcleaning.com/' }, paid: false, source: 'organic_search', status: 'inferred' },
+    { name: 'Google organic (utm_medium=organic)', query: '?utm_source=google&utm_medium=organic', paid: false, source: 'organic_search', status: 'inferred' },
+    { name: 'referral', raw: { referrer: 'https://chamber.example.org/members', landing_page_url: 'https://goanchorcleaning.com/' }, paid: false, source: 'referral', status: 'inferred' },
+    { name: 'email', query: '?utm_source=newsletter&utm_medium=email&utm_campaign=december', paid: false, notStatus: 'deterministic' },
+    { name: 'UTM source alone (google)', query: '?utm_source=google', paid: false, notStatus: 'deterministic' },
+    { name: 'UTM source alone (chatgpt.com)', query: '?utm_source=chatgpt.com', paid: false, source: 'referral', status: 'inferred' },
+    { name: 'explicit paid-search UTMs', query: '?utm_source=google&utm_medium=cpc&utm_campaign=Search', paid: true, source: 'google_ads', status: 'deterministic', scope: 'deterministic_channel' },
+    { name: 'Google click identifier', query: '?gclid=Cj0-click', paid: true, source: 'google_ads', status: 'deterministic' },
+    { name: 'GBRAID', query: '?gbraid=gb-1', paid: true, source: 'google_ads', status: 'deterministic' },
+    { name: 'campaign id without Google acquisition evidence', query: `?campaign_id=${CAMPAIGN}`, paid: false, source: 'unknown', status: 'inferred', scope: 'inferred' },
+  ];
+
+  for (const c of CASES) {
+    it(`server: ${c.name}`, () => {
+      const raw = c.raw || parseQueryAttribution(c.query);
+      assert.equal(hasPaidAttributionSignals(raw), c.paid);
+      const record = buildAttributionRecord(raw, { observedAt: OBSERVED_AT });
+      if (c.source) assert.equal(record.normalized.lead_source, c.source);
+      if (c.status) assert.equal(record.normalized.attribution_status, c.status);
+      if (c.notStatus) assert.notEqual(record.normalized.attribution_status, c.notStatus);
+      if (c.scope) assert.equal(record.normalized.attribution_scope, c.scope);
+      assert.notEqual(record.normalized.attribution_scope, 'deterministic_campaign');
+    });
+  }
+
+  for (const page of SITE_PAGES) {
+    it(`browser and server classify paid evidence and campaign aliases identically (${page})`, () => {
+      const site = runSite(page);
+      const queries = CASES.filter((c) => c.query).map((c) => c.query).concat([
+        `?gclid=g&campaign_id=${CAMPAIGN}&gad_campaignid=29999999999`,
+        `?gclid=g&campaignid=${CAMPAIGN}&gad_campaignid=${CAMPAIGN}`,
+        '?utm_medium=CPC', '?utm_medium=paid_social&utm_source=facebook', '?utm_medium=social&utm_source=facebook',
+        '?oppref=tok', '?campaign_id={campaignid}&gad_campaignid=12345678',
+      ]);
+      for (const q of queries) {
+        const server = parseQueryAttribution(q);
+        const browser = JSON.parse(JSON.stringify(site.parse(q)));
+        assert.deepEqual(browser, server, `parse mismatch for ${q}`);
+        assert.equal(site.paid(browser), hasPaidAttributionSignals(server), `paid mismatch for ${q}`);
+      }
+      for (const c of CASES.filter((x) => x.raw)) assert.equal(site.paid(c.raw), hasPaidAttributionSignals(c.raw));
+    });
+  }
+
+  it('conflicting campaign id aliases are recorded as a conflict and never become campaign-level', () => {
+    const raw = parseQueryAttribution(`?gclid=g&campaign_id=${CAMPAIGN}&gad_campaignid=29999999999`);
+    assert.equal(raw.campaign_id, CAMPAIGN);
+    assert.equal(raw.campaign_id_conflict, 'true');
+    const record = buildAttributionRecord(raw, { observedAt: OBSERVED_AT });
+    assert.equal(record.normalized.attribution_scope, CAPTURE_SCOPE.DETERMINISTIC_CHANNEL);
+    assert.equal(record.normalized.campaign_evidence, 'conflicting_campaign_id_aliases');
+    assert.equal(record.normalized.campaign_id, null);
+    // Agreeing aliases are not a conflict.
+    assert.equal(parseQueryAttribution(`?gclid=g&campaign_id=${CAMPAIGN}&gad_campaignid=${CAMPAIGN}`).campaign_id_conflict, undefined);
+    // Read model: a stored conflicting claim stays channel-level, even if the id is in the account.
+    const s = campaignSubject({ prospectId: 'a0000000-0000-4000-8000-0000000000b1', walkthroughId: 'w-b1', oppId: 'o-b1', jobId: 'j-b1', outcomeId: 'oc-b1' });
+    s.walkthrough.payload.attribution = record;
+    s.opportunity.attribution_metadata.external = { gclid: 'g', campaign_id: CAMPAIGN, campaign_id_conflict: 'true' };
+    const m = build({ bundle: bundleWith(s), platform: nyPlatform({ campaigns: CAMPAIGN_PLATFORM_CAMPAIGNS }) });
+    const row = ledgerRow(m, s.prospect.id);
+    assert.equal(row.attributionClass, ATTRIBUTION_CLASS.DETERMINISTIC_CHANNEL);
+    assert.ok(row.provenance.attributionReasons.includes('conflicting_campaign_id_aliases'));
+  });
+
+  it('subsequent paid visits with different campaign and click ids never alter the first paid touch (server + browser)', () => {
+    const first = parseQueryAttribution(`?gclid=first&campaign_id=${CAMPAIGN}&utm_source=google&utm_medium=cpc`);
+    const second = parseQueryAttribution('?gbraid=second&campaign_id=29999999999&utm_term=late');
+    assert.deepEqual(mergeSessionAttribution(first, second), first);
+    // A paid touch replaces an earlier organic visit whole — no organic fields carried in.
+    const organic = { referrer: 'https://www.google.com/', utm_campaign: 'organic-name', landing_page_url: 'https://goanchorcleaning.com/' };
+    assert.deepEqual(mergeSessionAttribution(organic, second), second);
+    for (const page of SITE_PAGES) {
+      const site = runSite(page);
+      site.land('?utm_source=newsletter&utm_medium=email&utm_campaign=december');
+      const paid = site.land(`?gclid=first&campaign_id=${CAMPAIGN}`);
+      assert.equal(paid.utm_campaign, undefined, `${page}: email fields not mixed into the paid touch`);
+      const kept = site.land('?gbraid=second&campaign_id=29999999999');
+      assert.equal(kept.gclid, 'first');
+      assert.equal(kept.gbraid, undefined);
+      assert.equal(kept.campaign_id, CAMPAIGN);
+    }
+  });
+
+  it('captured campaign claims are distinguished from campaign evidence corroborated by the linked account', () => {
+    const record = capturedRecord(`?gclid=g&campaign_id=${CAMPAIGN}`);
+    assert.equal(record.normalized.campaign_verification, 'captured_claim_unverified');
+    const s = campaignSubject({ prospectId: 'a0000000-0000-4000-8000-0000000000b2', walkthroughId: 'w-b2', oppId: 'o-b2', jobId: 'j-b2', outcomeId: 'oc-b2' });
+    const verified = ledgerRow(build({ bundle: bundleWith(s), platform: nyPlatform({ campaigns: CAMPAIGN_PLATFORM_CAMPAIGNS }) }), s.prospect.id);
+    assert.equal(verified.campaignVerification, CAMPAIGN_VERIFICATION.VERIFIED);
+    assert.equal(verified.attributionClass, ATTRIBUTION_CLASS.DETERMINISTIC_CAMPAIGN);
+    const others = CAMPAIGN_PLATFORM_CAMPAIGNS.filter((c) => c.externalCampaignId !== CAMPAIGN);
+    const notFound = ledgerRow(build({ bundle: bundleWith(s), platform: nyPlatform({ campaigns: others }) }), s.prospect.id);
+    assert.equal(notFound.campaignVerification, CAMPAIGN_VERIFICATION.NOT_FOUND);
+    assert.equal(notFound.attributionClass, ATTRIBUTION_CLASS.DETERMINISTIC_CHANNEL, 'unsupported claim is not promoted');
+    assert.equal(notFound.campaignId, CAMPAIGN, 'the claim itself is kept, not erased');
+    const unavailable = ledgerRow(build({ bundle: bundleWith(s), platform: { availability: 'ERROR', error: 'x' } }), s.prospect.id);
+    assert.equal(unavailable.campaignVerification, CAMPAIGN_VERIFICATION.PLATFORM_UNAVAILABLE);
+    assert.equal(unavailable.attributionClass, ATTRIBUTION_CLASS.DETERMINISTIC_CHANNEL);
+  });
+});
+
+describe('PENNY-GADS-008 final C — full lifecycle continuity', () => {
+  const P = 'a0000000-0000-4000-8000-0000000000c1';
+  const CUSTOMER = 'cccccccc-0000-4000-8000-0000000000c1';
+  const CAMPAIGN_B = '29999999999';
+
+  function journey() {
+    const first = campaignSubject({ prospectId: P, walkthroughId: 'w-c1-first', oppId: 'o-c1', jobId: 'j-c1', outcomeId: 'oc-c1', paymentId: 'p-c1' });
+    const bundle = bundleWith(first);
+    bundle.customers.push({ id: CUSTOMER, client_id: F.TENANT, display_name: 'Example Law PLLC' });
+    first.opportunity.customer_id = CUSTOMER;
+    first.job.customer_id = CUSTOMER;
+    first.outcome.customer_id = CUSTOMER;
+    // Subsequent touch: a later paid visit for a different campaign with a different click id.
+    bundle.walkthroughs.push({
+      id: 'w-c1-later', client_id: F.TENANT, created_at: '2026-11-26T15:00:00.000Z',
+      payload: { prospect_id: P, attribution: capturedRecord(`?gclid=Cj0-later&campaign_id=${CAMPAIGN_B}`, { observedAt: '2026-11-26T15:00:00.000Z' }) },
+    });
+    // Repeat work for the same customer: an opportunity naming only the customer,
+    // whose own snapshot carries the later campaign.
+    bundle.opportunities.push({
+      id: 'o-c1-repeat', client_id: F.TENANT, prospect_id: null, customer_id: CUSTOMER, stage: 'won', source: 'google_ads',
+      attribution_status: 'deterministic',
+      attribution_metadata: { sourceKind: 'WALKTHROUGH_FORM_CAPTURE', normalized: { lead_source: 'google_ads', attribution_status: 'deterministic' }, external: { gclid: 'Cj0-later', campaign_id: CAMPAIGN_B } },
+      estimated_value_cents: 25000, created_at: '2026-11-27T15:00:00.000Z', updated_at: '2026-11-27T15:00:00.000Z',
+    });
+    bundle.jobs.push({ id: 'j-c1-repeat', client_id: F.TENANT, opportunity_id: 'o-c1-repeat', customer_id: CUSTOMER, status: 'completed', quoted_amount_cents: 25000, final_amount_cents: 25000, scheduled_start: '2026-11-28T15:00:00.000Z', actual_end: '2026-11-28T18:00:00.000Z', created_at: '2026-11-27T15:00:00.000Z' });
+    bundle.outcomes.push({ id: 'oc-c1-repeat', client_id: F.TENANT, customer_id: CUSTOMER, prospect_id: null, opportunity_id: 'o-c1-repeat', job_id: 'j-c1-repeat', lead_source: 'google_ads', attribution_status: 'deterministic', outcome_status: 'paid', booked_revenue_cents: 25000, delivered_revenue_cents: 25000, collected_revenue_cents: 25000, refunded_revenue_cents: 0, occurred_at: '2026-11-28T18:00:00.000Z' });
+    bundle.payments.push({ id: 'p-c1-repeat', client_id: F.TENANT, job_id: 'j-c1-repeat', provider: 'stripe', external_payment_id: 'pi_c1', status: 'succeeded', amount_cents: 25000, refunded_amount_cents: 0, received_at: '2026-11-29T16:00:00.000Z' });
+    return bundle;
+  }
+  const PLATFORM_AB = () => nyPlatform({ campaigns: [...CAMPAIGN_PLATFORM_CAMPAIGNS, { externalCampaignId: CAMPAIGN_B, name: 'Later Campaign', status: 'ENABLED', spend: 10, impressions: 10, clicks: 1, platformConversions: 0, platformConversionValue: 0 }] });
+
+  it('prospect → walkthrough → opportunity → customer → job → payment resolve to one subject with the original campaign', () => {
+    const m = build({ bundle: journey(), platform: PLATFORM_AB() });
+    const subjects = m.records.filter((r) => r.prospectId === P || r.customerId === CUSTOMER);
+    assert.equal(subjects.length, 1, 'repeat work for the customer joins the original subject');
+    const r = subjects[0];
+    assert.equal(r.customerId, CUSTOMER);
+    assert.deepEqual(r.refs.opportunityIds.sort(), ['o-c1', 'o-c1-repeat']);
+    assert.deepEqual(r.refs.jobIds.sort(), ['j-c1', 'j-c1-repeat']);
+    assert.equal(r.attribution.originalAcquisition.evidenceId, 'w-c1-first');
+    assert.equal(r.attribution.campaignId, CAMPAIGN);
+    assert.equal(r.attribution.attributionClass, ATTRIBUTION_CLASS.DETERMINISTIC_CAMPAIGN);
+    assert.equal(ledgerRow(m, P).label, 'Example Law PLLC');
+  });
+
+  it('subsequent touchpoints do not move booked or collected revenue off the original campaign', () => {
+    const m = build({ bundle: journey(), platform: PLATFORM_AB() });
+    const a = m.campaignPerformance.campaigns.find((c) => c.externalCampaignId === CAMPAIGN);
+    const b = m.campaignPerformance.campaigns.find((c) => c.externalCampaignId === CAMPAIGN_B);
+    assert.equal(a.firstParty.bookedRevenue.cents, 65000);
+    assert.equal(a.firstParty.collectedRevenueCents, 65000);
+    assert.equal(b.firstParty.bookedRevenue.cents, 0);
+    assert.equal(b.firstParty.collectedRevenueCents, 0);
+    assert.equal(b.firstParty.bookedCustomers, 0);
+    // Removing the later touches changes nothing for campaign A.
+    const bare = journey();
+    bare.walkthroughs = bare.walkthroughs.filter((w) => w.id !== 'w-c1-later');
+    const baseline = build({ bundle: bare, platform: PLATFORM_AB() }).campaignPerformance.campaigns.find((c) => c.externalCampaignId === CAMPAIGN);
+    assert.deepEqual(baseline.firstParty, a.firstParty);
+  });
+
+  it('an outcome that names only the customer resolves through the canonical customer link', () => {
+    const bundle = journey();
+    bundle.outcomes.push({ id: 'oc-c1-orphan', client_id: F.TENANT, customer_id: CUSTOMER, prospect_id: null, opportunity_id: null, job_id: null, lead_source: 'google_ads', attribution_status: 'deterministic', outcome_status: 'booked', booked_revenue_cents: 5000, delivered_revenue_cents: 0, collected_revenue_cents: 0, refunded_revenue_cents: 0, occurred_at: '2026-11-30T15:00:00.000Z' });
+    const m = build({ bundle, platform: PLATFORM_AB() });
+    assert.ok(ledgerRow(m, P).provenance.refs.outcomeIds.includes('oc-c1-orphan'));
+    assert.equal(m.records.filter((r) => r.customerId === CUSTOMER || r.prospectId === P).length, 1);
+  });
+
+  it('a customer linked to two prospects is ambiguous and is not merged', () => {
+    const bundle = journey();
+    bundle.opportunities.push({ ...bundle.opportunities[1], id: 'o-other', prospect_id: 'a0000000-0000-4000-8000-0000000000c9', customer_id: CUSTOMER });
+    const m = build({ bundle, platform: PLATFORM_AB() });
+    assert.equal(m.integrity.customerProspectLinksAmbiguous, 1);
+    assert.ok(m.records.some((r) => r.subjectKey === `customer:${CUSTOMER}`), 'customer-only work stays separate');
   });
 });

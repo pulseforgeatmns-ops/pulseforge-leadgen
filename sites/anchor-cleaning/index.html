@@ -895,12 +895,14 @@
     oppref: 256, opref: 256, utm_source: 128, utm_medium: 128,
     utm_campaign: 256, utm_content: 256, utm_term: 256,
     landing_page_url: 2048, referrer: 2048,
-    campaign_id_param: 32, landed_at: 40
+    campaign_id_param: 32, campaign_id_conflict: 8, landed_at: 40
   };
   // PENNY-GADS-008: accepted campaign-id parameters, in precedence order
   // (final URL suffix campaign_id={campaignid}; bare ValueTrack; Google auto-tagging).
   var ATTRIBUTION_CAMPAIGN_ID_PARAMS = ['campaign_id', 'campaignid', 'gad_campaignid'];
-  var ATTRIBUTION_META_KEYS = ['landing_page_url', 'referrer', 'campaign_id_param', 'landed_at'];
+  var ATTRIBUTION_META_KEYS = ['landing_page_url', 'referrer', 'campaign_id_param', 'campaign_id_conflict', 'landed_at'];
+  // Paid evidence = a click id or an explicit paid medium (same rule as lib/walkthroughAttribution.js).
+  var ATTRIBUTION_PAID_MEDIUM = /^(cpc|ppc|cpm|cpv|paid|paidsearch|paid_search|paid-search|paidsocial|paid_social|paid-social|display)$/;
 
   function cleanAttributionValue(value, max) {
     if (value == null || typeof value === 'object') return '';
@@ -911,9 +913,8 @@
   function hasPaidAttributionSignals(raw) {
     if (!raw) return false;
     return Boolean(
-      raw.campaign_id || raw.ad_group_id || raw.ad_id || raw.ad_account_id ||
-      raw.gclid || raw.gbraid || raw.wbraid ||
-      raw.oppref || raw.opref || raw.utm_source || raw.utm_medium || raw.utm_campaign
+      raw.gclid || raw.gbraid || raw.wbraid || raw.oppref || raw.opref ||
+      ATTRIBUTION_PAID_MEDIUM.test(cleanAttributionValue(raw.utm_medium, 128).toLowerCase())
     );
   }
 
@@ -926,6 +927,7 @@
       if (cleaned) out[key] = cleaned;
     });
     if (out.campaign_id_param && (!out.campaign_id || ATTRIBUTION_CAMPAIGN_ID_PARAMS.indexOf(out.campaign_id_param) === -1)) delete out.campaign_id_param;
+    if (out.campaign_id_conflict && (out.campaign_id_conflict !== 'true' || !out.campaign_id)) delete out.campaign_id_conflict;
     if (out.landed_at && isNaN(Date.parse(out.landed_at))) delete out.landed_at;
     return Object.keys(out).length ? out : null;
   }
@@ -936,13 +938,20 @@
     ATTRIBUTION_QUERY_KEYS.forEach(function (key) {
       if (key !== 'campaign_id' && params.has(key)) raw[key] = params.get(key);
     });
+    var claims = [];
     for (var i = 0; i < ATTRIBUTION_CAMPAIGN_ID_PARAMS.length; i++) {
       var value = params.get(ATTRIBUTION_CAMPAIGN_ID_PARAMS[i]);
       // Skip empty values and an unsubstituted ValueTrack placeholder such as {campaignid}.
       if (value != null && String(value).trim() && !/^\{.*\}$/.test(String(value).trim())) {
-        raw.campaign_id = value;
-        raw.campaign_id_param = ATTRIBUTION_CAMPAIGN_ID_PARAMS[i];
-        break;
+        claims.push([ATTRIBUTION_CAMPAIGN_ID_PARAMS[i], String(value).trim()]);
+      }
+    }
+    if (claims.length) {
+      raw.campaign_id = claims[0][1];
+      raw.campaign_id_param = claims[0][0];
+      // Aliases that disagree mark the claim as conflicting; none is guessed right.
+      for (var j = 1; j < claims.length; j++) {
+        if (claims[j][1] !== claims[0][1]) raw.campaign_id_conflict = 'true';
       }
     }
     return sanitizeAttributionObject(raw);
@@ -955,13 +964,11 @@
     if (!incomingSan) return existingSan;
     var existingPaid = hasPaidAttributionSignals(existingSan);
     var incomingPaid = hasPaidAttributionSignals(incomingSan);
-    // PENNY-GADS-008: the first paid touch is kept whole; a later click never mixes into it.
+    // PENNY-GADS-008: each stored touch is one coherent visit. The first paid
+    // touch is kept whole; a paid touch replaces an earlier non-paid one whole.
     if (existingPaid) return existingSan;
-    if (incomingPaid) return Object.assign({}, existingSan, incomingSan);
-    return Object.assign({}, incomingSan, existingSan, {
-      landing_page_url: existingSan.landing_page_url || incomingSan.landing_page_url,
-      referrer: existingSan.referrer || incomingSan.referrer
-    });
+    if (incomingPaid) return incomingSan;
+    return existingSan;
   }
 
   function readStoredAttribution() {
