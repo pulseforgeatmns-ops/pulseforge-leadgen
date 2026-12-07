@@ -322,6 +322,7 @@
       "test/anchorTriggerEventNeedAssessmentForce.test.js",
       "test/anchorTriggerEventScoutDelegationRouting.test.js",
       "test/anchorTriggerEventExecutionRouting.test.js",
+      "test/anchorTriggerEventObjectivePreservation.test.js",
       "test/anchorTriggerEventFullEntrypointPostgres.test.js",
       "test/anchorGovernmentProcurement"
     ],

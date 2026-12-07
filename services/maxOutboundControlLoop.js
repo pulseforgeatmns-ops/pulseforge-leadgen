@@ -1509,6 +1509,36 @@ async function consumeResearch(pool, authority, now) {
   }, { now });
 }
 
+function isTriggerEventCandidate(company) {
+  return Boolean(company && company.primaryTriggerCategory && company.triggerEvidence);
+}
+
+function partitionTriggerEventCandidates(companies = [], targeting = null) {
+  const list = Array.isArray(companies) ? companies : [];
+  if (!targeting) return { triggerCandidates: [], companies: list };
+  const triggerCandidates = [];
+  const rest = [];
+  for (const company of list) (isTriggerEventCandidate(company) ? triggerCandidates : rest).push(company);
+  return { triggerCandidates, companies: rest };
+}
+
+function triggerCandidateKey(company) {
+  return String(company.organizationKey || company.triggerEvidence?.organizationKey || company.name || '')
+    .trim().toLowerCase();
+}
+
+// One entry per organization per cycle; cross-cycle duplicates are handled by
+// the allocation store against durable records.
+function bufferTriggerEventCandidates(buffer, candidates = []) {
+  const seen = new Set(buffer.map(triggerCandidateKey));
+  for (const candidate of candidates) {
+    const key = triggerCandidateKey(candidate);
+    if (!key || seen.has(key)) continue;
+    seen.add(key);
+    buffer.push(candidate);
+  }
+}
+
 async function defaultScoutRamp(input = {}) {
   const governed = input.governedContext || createGovernedOutboundContext({ program: input.program });
   const tenant = resolveReplenishmentTenantContext({ governedContext: governed, program: input.program });
@@ -1753,7 +1783,7 @@ async function defaultScoutRampResearchScoped({
         .createPlacesProvider({ queryCheckpointSession: checkpointSession, tenantDiscoveryMemory:tenantMemory,
           ...(facilityResearchCoverage ? { facilityResearchCoverage } : {}) });
       discoveryAttempted = true;
-      const delegationInput = scoutInput(
+      delegationInput = scoutInput(
         { ...program, tenant_id: tenant.tenantId },
         source,
         triggerPlan,
@@ -1764,7 +1794,16 @@ async function defaultScoutRampResearchScoped({
         delegationInput,
         {
           loadCompanies: async () => loadReuseCompanies(pool, tenant.tenantId),
-          persistCompanies: input => dispatcher ? dispatcher.drain(input) : persistPass(input),
+          persistCompanies: input => {
+            // Trigger-event research output is qualified and allocated by
+            // processTriggerEventResearchCycle, not by legacy outbound admission.
+            // It carries no durable candidate ticket, so the ticket dispatcher
+            // would drop it, and it must not enter the contact-enrichment queue.
+            const { triggerCandidates, companies } = partitionTriggerEventCandidates(input.companies, targeting);
+            bufferTriggerEventCandidates(triggerEventBuffer, triggerCandidates);
+            const rest = { ...input, companies };
+            return dispatcher ? dispatcher.drain(rest) : persistPass(rest);
+          },
           enablePlaces: true,
           placesProvider,
           acknowledgeDiscovery: () => checkpointSession.acknowledge(),
@@ -1774,7 +1813,10 @@ async function defaultScoutRampResearchScoped({
         if (budgetMod.isBudgetExhaustionError(error)) {
           discovery = { kind: 'blocked', reason: error.code || 'anchor_trigger_research_budget_exhausted' };
         } else if (!dispatcher) throw error;
-        else discovery = { kind: 'blocked', reason: 'discovery_execution_failed' };
+        else {
+          logger.warn?.('[max-outbound-control] Scout discovery execution failed', error?.message || error);
+          discovery = { kind: 'blocked', reason: 'discovery_execution_failed' };
+        }
       }
 
       const checkpointSnapshot = checkpointSession.snapshot();
@@ -1885,7 +1927,11 @@ async function defaultScoutRampResearchScoped({
     : await retryUnverifiedEmails(pool, { clientId: tenant.clientId });
   if (persisted.admission) mergeVerificationRetryTelemetry(persisted.admission, verificationRetry);
   let triggerEvent = null;
+  let triggerProviderUsage = null;
   if (targeting) {
+    if (researchBudgetAdmission && typeof researchBudgetAdmission.cycleUsage === 'function') {
+      triggerProviderUsage = await researchBudgetAdmission.cycleUsage().catch(() => null);
+    }
     try {
       triggerEvent = await require('./anchorTriggerEventCycle').processTriggerEventResearchCycle(pool, {
         source,
@@ -1931,12 +1977,14 @@ async function defaultScoutRampResearchScoped({
         const triggerEventResearch = require('./anchorTriggerEventResearchObjectives')
           .resolveMissionResearchObjectives(source, triggerPlan.triggerEventAllocation);
         const executionRouting = reporting.buildTriggerEventExecutionRouting({
-          requestedWorkflow: delegationInput?.workflow || 'trigger_event_research',
+          requestedWorkflow: delegationInput?.workflow || null,
           delegation: discovery,
           discovery,
-          queryProgression,
+          discoveryAttempted,
           triggerEvent,
           triggerEventResearch,
+          triggerCandidates: triggerEventBuffer,
+          providerUsage: triggerProviderUsage,
           legacyAdmission: persisted.admission,
         });
         return reporting.buildTriggerEventCycleReporting({
@@ -2592,7 +2640,18 @@ async function runMaxOutboundControlLoop(options = {}) {
       lastSuccessfulPromotionAt,
       exclusionCounts: inventoryAfter.exclusionCounts || {},
     },
-    triggerEventExecution: scout?.triggerEventReporting?.executionRouting || null,
+    triggerEventExecution: scout?.triggerEventReporting?.executionRouting
+      || (triggerTargeting && governed.tenantId === '10'
+        ? {
+          requestedWorkflow: 'trigger_event_research',
+          selectedExecutionPath: discoveryBlockedReason ? 'discovery_blocked' : 'not_reached',
+          providerCallsAttempted: 0,
+          providerCallsBlocked: discoveryBlockedReason ? [{ reason: discoveryBlockedReason, kind: 'blocked' }] : [],
+          objectiveExecutionStatus: discoveryBlockedReason ? 'research_blocked' : 'not_reached',
+          objectiveExecutionFailed: Boolean(discoveryBlockedReason),
+          objectiveExecuted: false,
+        }
+        : null),
     triggerEventReporting: scout?.triggerEventReporting || null,
     scout,
     discoveryBlockedReason,
@@ -2662,5 +2721,7 @@ module.exports = {
     loadSource,
     admissionSaturatedRediscovery,
     scoutCycleHadProductiveGovernedWork,
+    partitionTriggerEventCandidates,
+    bufferTriggerEventCandidates,
   },
 };
