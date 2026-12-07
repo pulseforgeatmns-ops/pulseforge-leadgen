@@ -166,7 +166,18 @@ function replenishmentOutcome({ plan, execute, discoveryBlockedReason, scout, ne
   if (scoutCycleHadProductiveGovernedWork(scout)) {
     return { status: 'evidence_progress', reason: 'governed_evidence_progression' };
   }
-  if (scout.discovery?.kind === 'blocked') return { status: 'zero_yield', reason: scout.discovery.reason || 'discovery_blocked' };
+  if (scout.discovery?.kind === 'blocked') {
+    const reason = scout.discovery.reason || 'discovery_blocked';
+    if ([
+      'anchor_trigger_research_budget_exhausted',
+      'anchor_trigger_research_enrichment_not_authorized',
+      'anchor_trigger_research_budget_unauthorized',
+      'anchor_trigger_research_budget_targeting_mismatch',
+    ].includes(reason)) {
+      return { status: 'blocked', reason };
+    }
+    return { status: 'zero_yield', reason };
+  }
   return { status: 'zero_yield', reason: scout.discoveryAttempted ? 'no_new_qualified_inventory' : 'discovery_not_attempted' };
 }
 
@@ -1487,8 +1498,13 @@ async function consumeResearch(pool, authority, now) {
 async function defaultScoutRamp(input = {}) {
   const governed = input.governedContext || createGovernedOutboundContext({ program: input.program });
   const tenant = resolveReplenishmentTenantContext({ governedContext: governed, program: input.program });
-  return withResearchProviderScope(tenant.tenantId,
-    () => defaultScoutRampResearchScoped({ ...input, governedContext: governed }));
+  const budgetMod = require('./anchorTriggerEventResearchBudget');
+  const run = () => defaultScoutRampResearchScoped({ ...input, governedContext: governed });
+  return withResearchProviderScope(tenant.tenantId, () => (
+    input.researchBudgetAdmission
+      ? budgetMod.withResearchBudgetScope(input.researchBudgetAdmission, run)
+      : run()
+  ));
 }
 
 async function defaultScoutRampResearchScoped({
@@ -1518,6 +1534,7 @@ async function defaultScoutRampResearchScoped({
   providerBudgetEligible = null,
   queueSnapshot = null,
   candidateTicketSummary = null,
+  researchBudgetAdmission = null,
 } = {}) {
   const governed = governedContext || createGovernedOutboundContext({ program });
   const tenant = resolveReplenishmentTenantContext({ governedContext: governed, program });
@@ -1545,7 +1562,14 @@ async function defaultScoutRampResearchScoped({
     logger.warn?.('[max-outbound-control] existing inventory recovery failed', err.message || err);
   }
   const scoutAcquisitionTarget = resolveScoutAcquisitionTarget(plan);
-  const first = researchOnly
+  const budgetMod = require('./anchorTriggerEventResearchBudget');
+  const budgetAuthorization = researchBudgetAdmission?.authorization || null;
+  const contactEnrichmentFullyBlocked = budgetMod.isContactEnrichmentFullyBlocked(budgetAuthorization);
+  const deferContactEnrichment = researchBudgetAdmission
+    ? await budgetMod.shouldDeferContactEnrichment(pool, budgetAuthorization)
+    : false;
+  const skipContactEnrichmentPath = researchOnly || contactEnrichmentFullyBlocked || deferContactEnrichment;
+  const first = skipContactEnrichmentPath
     ? { promoted: 0, recovered: 0, emailResolved: 0, emailVerified: 0, considered: 0, summaries: [] }
     : await runEnrichmentBatches(enricher, pool, plan.scoutWorkBudget ?? plan.deficit, tenantBinding);
   let promoted = first.promoted + first.recovered;
@@ -1719,8 +1743,10 @@ async function defaultScoutRampResearchScoped({
         }
       ); } catch (error) {
         rethrowResearchProviderControl(error);
-        if (!dispatcher) throw error;
-        discovery = { kind: 'blocked', reason: 'discovery_execution_failed' };
+        if (budgetMod.isBudgetExhaustionError(error)) {
+          discovery = { kind: 'blocked', reason: error.code || 'anchor_trigger_research_budget_exhausted' };
+        } else if (!dispatcher) throw error;
+        else discovery = { kind: 'blocked', reason: 'discovery_execution_failed' };
       }
 
       const checkpointSnapshot = checkpointSession.snapshot();
@@ -1770,7 +1796,7 @@ async function defaultScoutRampResearchScoped({
     if (tenantMemory && typeof store.event==='function') await store.event('scout_tenant_search_yield',
       [tenant.tenantId,cycleId || fingerprint],{programId:program.id,...tenantMemory.snapshot(),
         admissionsConfirmed:admissionMeasured,newQueueAdmissionsThisCycle:admissionMeasured ? Number(persisted.inserted || 0) : null});
-    if (persisted.inserted > 0 && promoted < scoutAcquisitionTarget && !researchOnly) {
+    if (persisted.inserted > 0 && promoted < scoutAcquisitionTarget && !researchOnly && !deferContactEnrichment) {
       const workBudget = plan.scoutWorkBudget ?? plan.deficit;
       const second = await runEnrichmentBatches(enricher, pool, workBudget - promoted, tenantBinding);
       promoted += second.promoted + second.recovered;
@@ -1826,7 +1852,7 @@ async function defaultScoutRampResearchScoped({
     plan, replenishmentDecision, preCycleCleanInventory,
   }));
   const recoveredExisting = first.recovered + Number(persisted.admission?.recovered || 0) + recoveredExistingCount;
-  const verificationRetry = skipVerificationRetry || researchOnly
+  const verificationRetry = skipVerificationRetry || researchOnly || contactEnrichmentFullyBlocked
     ? emptyVerificationRetryTelemetry()
     : await retryUnverifiedEmails(pool, { clientId: tenant.clientId });
   if (persisted.admission) mergeVerificationRetryTelemetry(persisted.admission, verificationRetry);
@@ -2140,6 +2166,20 @@ async function runMaxOutboundControlLoop(options = {}) {
   let providerBudgetEligible = null;
   let queueSnapshot = null;
   let candidateTicketSummary = null;
+  let researchBudgetAdmission = null;
+  const triggerTargeting = require('../packages/acquisition-mission/AnchorTriggerEventTargeting')
+    .resolveTriggerEventTargeting(source);
+  if (triggerTargeting && governed.tenantId === '10') {
+    const budgetAuth = require('./anchorTriggerEventResearchBudget')
+      .resolveTriggerEventResearchBudgetAuthorization(source, { tenantId: governed.tenantId });
+    if (budgetAuth.active && !budgetAuth.ok) {
+      discoveryBlockedReason = budgetAuth.reason;
+    } else if (budgetAuth.ok) {
+      researchBudgetAdmission = require('./anchorTriggerEventResearchBudget').createResearchBudgetAdmission({
+        pool, authorization: budgetAuth, cycleId,
+      });
+    }
+  }
   if (plan.shouldRunScoutAcquisition && options.execute !== false) {
     try {
       assertResearchProviderAllowed('research', governed.tenantId);
@@ -2185,6 +2225,7 @@ async function runMaxOutboundControlLoop(options = {}) {
       searchFingerprint, now: controlNow, cycleId,
       preCycleCleanInventory: inventoryBefore.clean.length,
       providerBudgetEligible, queueSnapshot, candidateTicketSummary,
+      researchBudgetAdmission,
     });
   }
 

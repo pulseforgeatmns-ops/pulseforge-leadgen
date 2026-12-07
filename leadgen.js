@@ -955,6 +955,9 @@ async function callProspeoSearchPerson(domain) {
   await awaitProspeoSlot();
 
   assertResearchProviderAllowed('prospeo');
+  if (typeof require === 'function') {
+    require('./services/anchorTriggerEventResearchBudget').assertContactEnrichmentProviderAllowed('prospeo');
+  }
   const res = await axios.post('https://api.prospeo.io/search-person',
     {
       page: 1,
@@ -1044,6 +1047,9 @@ async function listProspeoContactsForDomain(domain, opts = {}) {
 
 async function enrichWithProspeo(domain) {
   assertResearchProviderAllowed('prospeo');
+  if (typeof require === 'function') {
+    require('./services/anchorTriggerEventResearchBudget').assertContactEnrichmentProviderAllowed('prospeo');
+  }
   if (process.env.PROSPEO_ENABLED !== 'true') {
     return null;
   }

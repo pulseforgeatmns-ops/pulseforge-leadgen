@@ -47,8 +47,12 @@ async function guardedAttempt(row, deps, execute, debit) {
     if (row.tenantId != null) assertResearchProviderAllowed('google_places', row.tenantId);
   };
   try { checkResearch(); } catch (err) { await debit?.settle('error'); throw err; }
-  const reserve = deps.reserveApiCall || reserveApiCall;
-  const settle = deps.settleApiCall || settleApiCall;
+  const spend = require('../services/anchorTriggerEventResearchBudget').wrapSpendControl({
+    reserveApiCall: deps.reserveApiCall || reserveApiCall,
+    settleApiCall: deps.settleApiCall || settleApiCall,
+  });
+  const reserve = spend.reserveApiCall;
+  const settle = spend.settleApiCall;
   const estimate = PLACES_UPPER_BOUND[row.endpoint] ?? null;
   let id;
   try { id = await reserve({ provider: 'google_places', agentName: row.caller,

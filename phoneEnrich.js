@@ -191,11 +191,13 @@ async function prospeoAttempt(lead, options) {
 
   await awaitProspeoSlot();
   assertResearchProviderAllowed('prospeo');
+  require('./services/anchorTriggerEventResearchBudget').assertContactEnrichmentProviderAllowed('prospeo');
   await recordProspeoCall();
 
   let res;
   try {
     assertResearchProviderAllowed('prospeo');
+    require('./services/anchorTriggerEventResearchBudget').assertContactEnrichmentProviderAllowed('prospeo');
     res = await axios.post(PROSPEO_SEARCH_ENDPOINT, {
       page: 1,
       filters: {

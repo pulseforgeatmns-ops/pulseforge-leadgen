@@ -10,7 +10,10 @@ async function meteredBouncerEmailVerify({
   signal,
   spend,
 } = {}) {
-  const { reserveApiCall, settleApiCall, ApiSpendError } = spend || require('./apiSpendControl');
+  require('../services/anchorTriggerEventResearchBudget').assertContactEnrichmentProviderAllowed('bouncer');
+  const baseSpend = spend || require('./apiSpendControl');
+  const budgetMod = require('../services/anchorTriggerEventResearchBudget');
+  const { reserveApiCall, settleApiCall, ApiSpendError } = budgetMod.wrapSpendControl(baseSpend);
   const fetch = fetchImpl || globalThis.fetch;
   if (typeof fetch !== 'function') throw new Error('fetch_unavailable');
   const normalized = String(email || '').trim().toLowerCase();
