@@ -85,6 +85,23 @@ async function assertNotQuarantined(db, { tenantId, prospectId, companyId, email
   }
   return true;
 }
+
+async function assertCandidateNotQuarantined(db, { tenantId, companyName, companyDomain, email } = {}) {
+  if (!text(String(tenantId || '')) || !text(companyName) || !text(companyDomain) || !text(email)) {
+    fail('anchor_quarantine_candidate_identity_required');
+  }
+  const normalizedEmail = email.trim().toLowerCase();
+  const candidate = companyIdentity({ name: companyName, domain: companyDomain });
+  const { rows } = await db.query('SELECT * FROM anchor_email_quarantines WHERE tenant_id=$1 ORDER BY item_id', [String(tenantId)]);
+  if (rows.some(q => q.recipient_email === normalizedEmail)) fail('anchor_email_quarantined');
+  if (!rows.length) return true;
+  if (rows.some(q => !verifiedQuarantine(q))) fail('anchor_quarantine_invalid_record');
+  if (rows.some(q => candidate.companyNameKey === q.company_name_key || candidate.companyDomain === q.company_domain)) {
+    fail('anchor_email_quarantined_company_alias');
+  }
+  return true;
+}
+
 // Explicit UTC text preserves PostgreSQL microseconds independently of session TZ
 // and the driver's lossy JavaScript Date timestamp parser.
 const TOKEN_SQL = "((i.attempted_at AT TIME ZONE 'UTC')::text || '+00')";
@@ -229,4 +246,4 @@ async function applyQuarantine(pool, input) {
   return result?.halted ? { ...result, outcome: 'UNKNOWN', retryAllowed: false, applied: false } : result;
 }
 module.exports = { RECOVERY_LOCK_KEY, DECISION_KEYS, normalizeDecision, decisionHash, validAttemptToken,
-  requireQuarantine, assertNotQuarantined, listUnresolved, classifyBlockingRows, inspectQuarantine, applyQuarantine, identityLockKeys, companyIdentity, authoritativeDomain };
+  requireQuarantine, assertNotQuarantined, assertCandidateNotQuarantined, listUnresolved, classifyBlockingRows, inspectQuarantine, applyQuarantine, identityLockKeys, companyIdentity, authoritativeDomain };
