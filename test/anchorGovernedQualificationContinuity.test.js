@@ -18,10 +18,15 @@ function decisionPool(decision) {
 
 test('current send-capable Anchor program and its child mission require acquisition gates', () => {
   assert.equal(anchorAcquisitionGatesActive('10', {}, {
-    id: 'outbound_current', tenant_id: '10', mode: 'shadow', policy: { preparationOnly: false },
+    id: 'outbound_current', tenant_id: '10', mode: 'shadow',
+    source_mission_id: 'mission_anchor_trigger_events_d4485c27a777a54f886d',
+    policy: { preparationOnly: false },
   }), true);
-  assert.equal(anchorAcquisitionGatesActive('10', { orchestrationMissionId: 'source' }, {}), true);
-  assert.equal(anchorAcquisitionGatesActive('13', { orchestrationMissionId: 'source' }, {}), false);
+  assert.equal(anchorAcquisitionGatesActive('10', { orchestrationMissionId: 'mission_anchor_trigger_events_d4485c27a777a54f886d' }, {}), true);
+  assert.equal(anchorAcquisitionGatesActive('10', { missionKind: 'facility_buyer' }, {}), true);
+  assert.equal(anchorAcquisitionGatesActive('10', { orchestrationMissionId: 'source' }, {}), false);
+  assert.equal(anchorAcquisitionGatesActive('10', {}, { id: 'legacy', tenant_id: '10' }), false);
+  assert.equal(anchorAcquisitionGatesActive('13', { missionKind: 'facility_buyer' }, {}), false);
 });
 
 test('ordinary governed Max holds office-interiors before Paige receives a ranked target', async () => {
@@ -35,7 +40,7 @@ test('ordinary governed Max holds office-interiors before Paige receives a ranke
     throw new Error(`Unexpected query: ${sql}`);
   } };
   const result = await runMaxPrioritization({
-    mission: { id: 'daily', tenantId: '10', orchestrationMissionId: 'source' },
+    mission: { id: 'daily', tenantId: '10', orchestrationMissionId: 'mission_anchor_trigger_events_d4485c27a777a54f886d' },
     pool,
     specialistInput: { structuredMission: { market: { segment: 'facility buyers' } },
       discovery: { rankedProspects: [{ id: 'candidate-1', companyId: 'company-1',
@@ -52,7 +57,7 @@ test('ordinary governed Max holds office-interiors before Paige receives a ranke
     { statement: 'Facility operations manager named on leadership page', source: 'public_site', kind: 'facility_operator' },
   ];
   const qualified = await runMaxPrioritization({
-    mission: { id: 'daily-2', tenantId: '10', orchestrationMissionId: 'source' }, pool,
+    mission: { id: 'daily-2', tenantId: '10', orchestrationMissionId: 'mission_anchor_trigger_events_d4485c27a777a54f886d' }, pool,
     specialistInput: { structuredMission: { market: { segment: 'facility buyers' } },
       discovery: { rankedProspects: [{ id: 'candidate-2', companyId: 'company-2',
         name: 'Example Facilities', vertical: 'medical_clinic', facilityBuyer: true,

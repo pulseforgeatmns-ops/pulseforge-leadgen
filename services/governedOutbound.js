@@ -585,7 +585,7 @@ function service({
       const message = selected?.message || item.snapshot.message;
       const crm = await adapters.contact(item.candidate_id);
       if (String(crm?.prospect_id || crm?.id) !== item.prospect_id || String(crm?.company_id) !== item.company_id) fail('crm_binding_changed');
-      if (resolvedTenantId === '10') {
+      if (require('../utils/anchorAcquisitionGates').anchorAcquisitionGatesActive(resolvedTenantId, snapshot.mission, program)) {
         const qualification = await require('./acquisitionFacilityBuyerQualification').canonicalQualificationForCandidate(pool, {
           tenantId: resolvedTenantId, candidateId: item.candidate_id, crm,
           missionId: envelope.mission_id, programId: program.id,
