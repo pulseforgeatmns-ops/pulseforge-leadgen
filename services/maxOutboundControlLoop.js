@@ -2061,6 +2061,8 @@ async function capturePreparationObservability({
     cleanInventory,
     governor: operating.governor,
     grantActive: preparationGrantActive(store, program),
+    grantInactiveReason: program?.mode === 'shadow' && !isSubstralPreparationGrant(program)
+      ? 'shadow_refill_not_authorized' : 'grant_inactive',
     dailyAuthorizationRemaining: dailyRemaining,
     totalAuthorizationRemaining: operating.remainingTotalAuthorization,
     planningDailyCapacity: operating.planningDailyCapacity,
