@@ -14,8 +14,7 @@ function parseSolicitationFromResult(item = {}) {
   const city = SERVICE_CITIES.find(c => text.includes(c.toLowerCase())) || null;
   const placeOfPerformance = city ? `${city}, NH` : null;
   const closedHit = text.match(/\b(expired|awarded|cancelled|closed)\b/i);
-  const openHit = text.match(/\b(open for bid|currently open|status:\s*open|open solicitation)\b/i);
-  if (closedHit && openHit) {
+  if (closedHit && /\b(open for bid|currently open|status:\s*open|open solicitation)\b/i.test(text)) {
     return {
       status: 'conflicting',
       placeOfPerformance,
@@ -39,7 +38,8 @@ function parseSolicitationFromResult(item = {}) {
     placeOfPerformance,
     publicationDate: null,
     submissionDeadline: null,
-    status: openHit ? 'open' : 'unknown',
+    status: 'unknown',
+    statusAuthority: 'search_snippet',
     officialUrl: link,
     eligibilityRequirements: null,
     insuranceBondingRequirements: null,

@@ -66,8 +66,14 @@ function qualifiesActivePurchasing(evidence = {}) {
     if (!status || status === 'unknown') {
       return { qualified: false, reason: 'procurement_status_unknown' };
     }
-    if (['open', 'active', 'posted'].includes(status) && evidence.procurement?.solicitationId) {
+    const authority = text(evidence.procurement?.statusAuthority).toLowerCase();
+    if (['open', 'active', 'posted'].includes(status)
+      && evidence.procurement?.solicitationId
+      && authority === 'verified') {
       return { qualified: true, reason: null };
+    }
+    if (['open', 'active', 'posted'].includes(status) && authority !== 'verified') {
+      return { qualified: false, reason: 'procurement_status_unverified' };
     }
     return { qualified: false, reason: 'missing_purchasing_evidence' };
   }

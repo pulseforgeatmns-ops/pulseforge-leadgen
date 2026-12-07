@@ -25,6 +25,7 @@ function procurementRecord(input = {}) {
     insuranceBondingRequirements: asText(input.insuranceBondingRequirements),
     officialUrl: asText(input.officialUrl || input.url),
     status: asText(input.status || 'unknown').toLowerCase(),
+    statusAuthority: asText(input.statusAuthority || 'unverified'),
   };
 }
 
@@ -64,6 +65,7 @@ const FIXTURE_OPPORTUNITIES = Object.freeze([
     publicationDate: '2026-11-01',
     submissionDeadline: '2026-12-15',
     status: 'open',
+    statusAuthority: 'verified',
     officialUrl: 'https://example.test/manchester-custodial-rfp',
   },
   {

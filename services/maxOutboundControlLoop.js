@@ -687,7 +687,7 @@ function scoutSearchFingerprint(program, source) {
   const scope = sourceScope(source);
   const { resolveTriggerEventTargeting, targetingStrategyHash } = require('../packages/acquisition-mission/AnchorTriggerEventTargeting');
   const targeting = resolveTriggerEventTargeting(source);
-  return hash({
+  const fingerprintPayload = {
     version: REPLENISHMENT_TAXONOMY_VERSION,
     tenantId: String(program?.tenant_id || program?.tenantId || ''),
     sourceMissionId: program?.source_mission_id || program?.sourceMissionId || null,
@@ -697,8 +697,11 @@ function scoutSearchFingerprint(program, source) {
     region: scope.region,
     geographyScope: scope.scope,
     cities: scope.cities,
-    triggerEventTargetingHash: targeting ? targetingStrategyHash(targeting) : null,
-  });
+  };
+  if (targeting) {
+    fingerprintPayload.triggerEventTargetingHash = targetingStrategyHash(targeting);
+  }
+  return hash(fingerprintPayload);
 }
 
 function admissionSaturatedRediscovery(admission = {}) {
