@@ -52,6 +52,7 @@ const SOURCE_TYPES = Object.freeze({
   COMPANY_WEBSITES: 'company_websites',
   PUBLIC_BUSINESS_DATA: 'public_business_data',
   GOVERNMENT_PROCUREMENT: 'government_procurement',
+  TRIGGER_EVENT_PUBLIC_WEB: 'trigger_event_public_web',
   ENRICHMENT_PROVIDER: 'enrichment_provider',
   LINKEDIN: 'linkedin_social_intelligence',
   FACEBOOK: 'facebook_social_intelligence',

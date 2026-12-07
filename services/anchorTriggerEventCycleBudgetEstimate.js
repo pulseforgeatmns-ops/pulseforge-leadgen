@@ -19,13 +19,25 @@ const BOUNDED_LIMIT = Object.freeze({ text_search: 3, place_details: 20 });
 // Serp per-query rough ceiling when live procurement enabled (operator env caps may be lower)
 const SERP_QUERY_USD_CEILING = 0.05;
 
-function estimateCanonicalMaxOutboundControlCycle({ liveProcurementEnabled = false } = {}) {
+function estimateCanonicalMaxOutboundControlCycle({
+  liveProcurementEnabled = false,
+  triggerEventBudgetLimits = null,
+} = {}) {
+  const limits = triggerEventBudgetLimits || {
+    cycleUsd: 2,
+    serpQueries: 8,
+    google_places: { ...BOUNDED_LIMIT },
+    contactEnrichment: { hunter: 0, prospeo: 0, bouncer: 0 },
+  };
+  const distribution = require('./anchorTriggerEventResearchContinuation').proposeCycleBudgetDistribution(limits);
   const placesTextSearchPages = 1;
   const placesPlaceDetailsUpper = BOUNDED_LIMIT.place_details;
   const placesUsdUpper = (placesTextSearchPages * (PLACES_UPPER_BOUND.text_search || 0.04))
     + (placesPlaceDetailsUpper * (PLACES_UPPER_BOUND.place_details || 0.025));
 
-  const procurementQueries = liveProcurementEnabled ? MAX_QUERIES_PER_CYCLE : 0;
+  const serpCap = limits.serpQueries ?? MAX_QUERIES_PER_CYCLE;
+  const procurementQueries = liveProcurementEnabled ? Math.min(MAX_QUERIES_PER_CYCLE, serpCap) : 0;
+  const triggerSerpQueries = serpCap - procurementQueries;
   const procurementUsdUpper = procurementQueries * SERP_QUERY_USD_CEILING;
 
   const enrichmentProspectsUpper = DEFAULT_ENRICHMENT_BATCH * MAX_ENRICHMENT_BATCHES_PER_CYCLE;
@@ -33,6 +45,7 @@ function estimateCanonicalMaxOutboundControlCycle({ liveProcurementEnabled = fal
 
   return {
     scope: 'one_max_outbound_control_cycle_tenant_10',
+    proposedBudgetDistribution: distribution,
     enforceableControls: {
       placesCyclePageBudget: 'scoutQueryCheckpoints: one newPagesReserved per cycle',
       procurementQueries: liveProcurementEnabled ? `MAX_QUERIES_PER_CYCLE=${MAX_QUERIES_PER_CYCLE}` : 'lane disabled (no Serp)',
@@ -45,6 +58,7 @@ function estimateCanonicalMaxOutboundControlCycle({ liveProcurementEnabled = fal
       placesTextSearchPages,
       placesPlaceDetailsCalls: placesPlaceDetailsUpper,
       procurementSerpQueries: procurementQueries,
+      triggerEventSerpQueries: triggerSerpQueries,
       enrichmentProspectsConsidered: enrichmentProspectsUpper,
       websiteInvestigations: websiteInvestigationsUpper,
     },

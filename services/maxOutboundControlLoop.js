@@ -648,14 +648,28 @@ function scoutInput(program, source, plan, tenantContext = null, discoveryGenera
   const triggerEventResearch = targeting
     ? resolveMissionResearchObjectives(source, metaAllocationState(source, plan))
     : null;
+  const triggerWorkTarget = targeting
+    ? require('./anchorTriggerEventResearchContinuation').resolveTriggerEventResearchWorkTarget({
+      targeting,
+      allocation: metaAllocationState(source, plan),
+    })
+    : null;
+  const controllingDeficit = targeting ? triggerWorkTarget : scoutAcquisitionTarget;
   return {
     authorizedTenantId: tenantId,
     tenantId,
-    workflow: 'outbound_inventory_replenishment',
-    inventoryDeficit: scoutAcquisitionTarget,
-    question: `Max needs Scout to replenish verified outbound inventory for ${segment || 'the approved segment'} in ${region}.`,
-    objective: `Find enough net-new, in-scope prospects to close an outbound inventory deficit of ${scoutAcquisitionTarget} while preserving ownership, prior-contact, DNC and suppression boundaries.`,
-    reason: `Planning daily capacity is ${plan.planningDailyCapacity ?? plan.safeDailyCapacity} (dispatch now ${plan.dispatchCapacityNow ?? 0}; Emmett recommends ${plan.recommendedSafeDailyCapacity ?? plan.safeDailyCapacity}); Max requires a ${plan.targetDays}-day buffer of ${plan.targetInventory}, but only ${plan.cleanInventory} clean prospects are currently available.`,
+    workflow: targeting ? 'trigger_event_research' : 'outbound_inventory_replenishment',
+    inventoryDeficit: controllingDeficit,
+    triggerEventResearchDeficit: targeting ? triggerWorkTarget : null,
+    question: targeting
+      ? `Max needs Scout to discover evidence-backed trigger events and qualified organizations for remaining category deficits in ${region}.`
+      : `Max needs Scout to replenish verified outbound inventory for ${segment || 'the approved segment'} in ${region}.`,
+    objective: targeting
+      ? `Close trigger-event category deficits (${triggerWorkTarget} qualified organizations remaining) using event-first public-web and procurement discovery; validate organization identity before qualification.`
+      : `Find enough net-new, in-scope prospects to close an outbound inventory deficit of ${scoutAcquisitionTarget} while preserving ownership, prior-contact, DNC and suppression boundaries.`,
+    reason: targeting
+      ? `Trigger-event mission ${targeting.specId} has outstanding category deficits; research continues until allocation targets are met (outbound inventory deficits do not gate this path).`
+      : `Planning daily capacity is ${plan.planningDailyCapacity ?? plan.safeDailyCapacity} (dispatch now ${plan.dispatchCapacityNow ?? 0}; Emmett recommends ${plan.recommendedSafeDailyCapacity ?? plan.safeDailyCapacity}); Max requires a ${plan.targetDays}-day buffer of ${plan.targetInventory}, but only ${plan.cleanInventory} clean prospects are currently available.`,
     authority: 'observe',
     force: true,
     businessContext: {
@@ -1562,6 +1576,22 @@ async function defaultScoutRampResearchScoped({
     logger.warn?.('[max-outbound-control] existing inventory recovery failed', err.message || err);
   }
   const scoutAcquisitionTarget = resolveScoutAcquisitionTarget(plan);
+  const targeting = require('../packages/acquisition-mission/AnchorTriggerEventTargeting').resolveTriggerEventTargeting(source);
+  let triggerPlan = plan;
+  if (targeting) {
+    try {
+      const triggerState = await require('./anchorTriggerEventAllocationStore').loadMissionAllocationState(pool, source);
+      triggerPlan = { ...plan, triggerEventAllocation: triggerState.allocation };
+    } catch (error) {
+      if (error.code !== 'anchor_trigger_allocation_schema_missing') throw error;
+    }
+  }
+  const triggerWorkTarget = targeting
+    ? require('./anchorTriggerEventResearchContinuation').resolveTriggerEventResearchWorkTarget({
+      targeting,
+      allocation: triggerPlan.triggerEventAllocation,
+    })
+    : scoutAcquisitionTarget;
   const budgetMod = require('./anchorTriggerEventResearchBudget');
   const budgetAuthorization = researchBudgetAdmission?.authorization || null;
   const contactEnrichmentFullyBlocked = budgetMod.isContactEnrichmentFullyBlocked(budgetAuthorization);
@@ -1586,20 +1616,10 @@ async function defaultScoutRampResearchScoped({
   let facilityResearchCoverage = null;
   let discoveryPathEntered = false;
   const triggerEventBuffer = [];
-  const targeting = require('../packages/acquisition-mission/AnchorTriggerEventTargeting').resolveTriggerEventTargeting(source);
-  let triggerPlan = plan;
-  if (targeting) {
-    try {
-      const triggerState = await require('./anchorTriggerEventAllocationStore').loadMissionAllocationState(pool, source);
-      triggerPlan = { ...plan, triggerEventAllocation: triggerState.allocation };
-    } catch (error) {
-      if (error.code !== 'anchor_trigger_allocation_schema_missing') throw error;
-    }
-  }
 
   const recoveredExistingCount = Number(existingRecovery?.payload?.qualifiedCount || 0);
-  // Acquisition/research continuation uses scoutAcquisitionTarget, not outbound-only deficit.
-  if (promoted < scoutAcquisitionTarget && recoveredExistingCount <= 0) {
+  // Trigger-event missions continue on category deficits; others use acquisition target.
+  if (promoted < triggerWorkTarget && recoveredExistingCount <= 0) {
     discoveryPathEntered = true;
     const fingerprint = searchFingerprint || scoutSearchFingerprint(program, source);
     const scope = sourceScope(source);
@@ -1796,7 +1816,7 @@ async function defaultScoutRampResearchScoped({
     if (tenantMemory && typeof store.event==='function') await store.event('scout_tenant_search_yield',
       [tenant.tenantId,cycleId || fingerprint],{programId:program.id,...tenantMemory.snapshot(),
         admissionsConfirmed:admissionMeasured,newQueueAdmissionsThisCycle:admissionMeasured ? Number(persisted.inserted || 0) : null});
-    if (persisted.inserted > 0 && promoted < scoutAcquisitionTarget && !researchOnly && !deferContactEnrichment) {
+    if (persisted.inserted > 0 && promoted < triggerWorkTarget && !researchOnly && !deferContactEnrichment) {
       const workBudget = plan.scoutWorkBudget ?? plan.deficit;
       const second = await runEnrichmentBatches(enricher, pool, workBudget - promoted, tenantBinding);
       promoted += second.promoted + second.recovered;
@@ -1897,6 +1917,18 @@ async function defaultScoutRampResearchScoped({
     verificationRetry,
     replenishmentDecision,
     triggerEvent,
+    triggerEventReporting: targeting
+      ? require('./anchorTriggerEventReporting').buildTriggerEventCycleReporting({
+        scout: {
+          admission: persisted.admission,
+          discovery,
+          organizationsDiscovered: persisted.admission?.discovered,
+          triggerEventsDiscovered: triggerEventBuffer.length,
+        },
+        triggerEvent,
+        discovery,
+      })
+      : null,
   };
 }
 

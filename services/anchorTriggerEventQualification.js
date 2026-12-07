@@ -33,7 +33,35 @@ function evidenceRecord(input = {}) {
     observedFacts: Array.isArray(input.observedFacts) ? input.observedFacts : [],
     derivedConclusions: Array.isArray(input.derivedConclusions) ? input.derivedConclusions : [],
     procurement: input.procurement || null,
+    sourceInvestigation: input.sourceInvestigation || null,
   };
+}
+
+function hasOrganizationIdentity(evidence = {}, candidate = {}) {
+  return Boolean(text(evidence.organizationName || candidate.name || candidate.company_name));
+}
+
+function hasSourceAttribution(evidence = {}) {
+  return Boolean(text(evidence.evidenceUrl));
+}
+
+function sourcePageEvidenceSufficient(evidence = {}) {
+  const inv = evidence.sourceInvestigation;
+  if (!inv || inv.status !== 'retrieved') return { ok: false, reason: 'source_page_not_retrieved' };
+  if (inv.evidenceAuthority !== 'source_page_excerpt') {
+    return { ok: false, reason: 'snippet_only_evidence_not_verified' };
+  }
+  const facts = Array.isArray(evidence.observedFacts) ? evidence.observedFacts : [];
+  if (!facts.length) return { ok: false, reason: 'missing_observed_page_facts' };
+  return { ok: true, reason: null };
+}
+
+function freshnessAcceptable(evidence = {}) {
+  const inv = evidence.sourceInvestigation || {};
+  if (inv.freshness === 'stale') return { ok: false, reason: 'stale_event' };
+  if (inv.freshness === 'ambiguous_date') return { ok: false, reason: 'ambiguous_event_date' };
+  if (evidence.eventDate === 'fabricated') return { ok: false, reason: 'fabricated_date' };
+  return { ok: true, reason: null };
 }
 
 function classifyExcludedSegment(vertical) {
@@ -62,24 +90,23 @@ function qualifiesActivePurchasing(evidence = {}) {
   const procurementLane = evidence.discoveryChannel === 'government_procurement'
     || text(evidence.discoveryChannel) === 'government_procurement'
     || evidence.procurement != null;
+  const authority = text(evidence.procurement?.statusAuthority).toLowerCase();
   if (procurementLane) {
-    if (!status || status === 'unknown') {
-      return { qualified: false, reason: 'procurement_status_unknown' };
-    }
-    const authority = text(evidence.procurement?.statusAuthority).toLowerCase();
-    if (['open', 'active', 'posted'].includes(status)
-      && evidence.procurement?.solicitationId
-      && authority === 'verified') {
-      return { qualified: true, reason: null };
-    }
-    if (['open', 'active', 'posted'].includes(status) && authority !== 'verified') {
+    if (evidence.discoveryChannel === 'government_procurement' || text(evidence.discoveryChannel) === 'government_procurement') {
+      if (!status || status === 'unknown') {
+        return { qualified: false, reason: 'procurement_status_unknown' };
+      }
+      if (['open', 'active', 'posted'].includes(status)
+        && evidence.procurement?.solicitationId
+        && authority === 'verified') {
+        return { qualified: true, reason: null };
+      }
       return { qualified: false, reason: 'procurement_status_unverified' };
     }
-    return { qualified: false, reason: 'missing_purchasing_evidence' };
-  }
-  if (evidence.procurement?.solicitationId && status === 'open') return { qualified: true, reason: null };
-  const summary = text(evidence.evidenceSummary);
-  if (/\b(rfp|solicitation|vendor solicit|contract renew|cleaning proposal)\b/i.test(summary)) {
+    const pageGate = sourcePageEvidenceSufficient(evidence);
+    if (!pageGate.ok) return { qualified: false, reason: pageGate.reason };
+    if (status !== 'open') return { qualified: false, reason: 'procurement_status_unknown' };
+    if (authority !== 'source_page_excerpt') return { qualified: false, reason: 'procurement_status_unverified' };
     return { qualified: true, reason: null };
   }
   return { qualified: false, reason: 'missing_purchasing_evidence' };
@@ -87,17 +114,27 @@ function qualifiesActivePurchasing(evidence = {}) {
 
 function qualifiesByCategory(category, evidence = {}) {
   switch (category) {
-    case TRIGGER_CATEGORIES.hiring_shortage:
+    case TRIGGER_CATEGORIES.hiring_shortage: {
+      if (!hasSourceAttribution(evidence)) return { qualified: false, reason: 'missing_source_url' };
+      const pageGate = sourcePageEvidenceSufficient(evidence);
+      if (!pageGate.ok) return { qualified: false, reason: pageGate.reason };
+      const fresh = freshnessAcceptable(evidence);
+      if (!fresh.ok) return { qualified: false, reason: fresh.reason };
       return qualifiesHiringShortage(evidence);
+    }
     case TRIGGER_CATEGORIES.active_purchasing_or_renewal:
       return qualifiesActivePurchasing(evidence);
     default:
       break;
   }
-  if (!text(evidence.evidenceUrl) && !text(evidence.evidenceSummary)) {
-    return { qualified: false, reason: 'missing_evidence' };
+  if (!hasSourceAttribution(evidence)) return { qualified: false, reason: 'missing_source_url' };
+  const pageGate = sourcePageEvidenceSufficient(evidence);
+  if (!pageGate.ok) return { qualified: false, reason: pageGate.reason };
+  const fresh = freshnessAcceptable(evidence);
+  if (!fresh.ok) return { qualified: false, reason: fresh.reason };
+  if ((evidence.derivedConclusions || []).some((line) => /\b(opportunity|intent|likely buyer)\b/i.test(String(line)))) {
+    return { qualified: false, reason: 'unsupported_commercial_inference' };
   }
-  if (evidence.eventDate === 'fabricated') return { qualified: false, reason: 'fabricated_date' };
   return { qualified: true, reason: null };
 }
 
@@ -122,6 +159,9 @@ function qualifyTriggerEventCandidate(candidate = {}, context = {}) {
   if (!category || !Object.values(TRIGGER_CATEGORIES).includes(category)) {
     return { qualified: false, reason: 'missing_primary_trigger_category', evidence };
   }
+  if (!hasOrganizationIdentity(evidence, candidate)) {
+    return { qualified: false, reason: 'missing_organization_identity', evidence };
+  }
   const gate = qualifiesByCategory(category, evidence);
   if (!gate.qualified) {
     return { qualified: false, reason: gate.reason, evidence };
@@ -141,4 +181,8 @@ module.exports = {
   qualifiesHiringShortage,
   qualifiesActivePurchasing,
   classifyExcludedSegment,
+  sourcePageEvidenceSufficient,
+  hasOrganizationIdentity,
+  hasSourceAttribution,
+  freshnessAcceptable,
 };
