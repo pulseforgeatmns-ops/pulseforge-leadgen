@@ -31,9 +31,14 @@ const { hash, missionScope } = require('../packages/acquisition-mission/DailyOut
 const { resetControlDispatchForTests, runBoundedMaxOutboundControl } = require('../services/governedOutboundControlDispatch');
 const { resolveMissionResearchObjectives } = require('../services/anchorTriggerEventResearchObjectives');
 const { governedOutboundEnabledForTenant, governedOutboundPreparationEnabledForTenant } = require('../services/governedOutboundTenant');
+const { cityKey } = require('../services/anchorTriggerEventResearchScheduling');
 
 const ENTRYPOINT = 'runBoundedMaxOutboundControl→runMaxOutboundControlLoop';
 const SERP_QUERIES_PER_CYCLE = 8;
+const CYCLE_USD_CEILING = 2;
+const AUTHORIZED_CITIES = ['Manchester', 'Bedford', 'Londonderry', 'Hooksett', 'Auburn', 'Goffstown', 'Nashua', 'Merrimack'];
+const AUTHORIZED_KEYS = new Set(AUTHORIZED_CITIES.map(cityKey));
+const queryCity = (query) => AUTHORIZED_CITIES.find((c) => new RegExp(`\\b${c} NH$`, 'i').test(query)) || null;
 const MIGRATIONS = [
   '2026-09-18-anchor-daily-outbound.sql',
   '2026-10-14-api-usage-control.sql',
@@ -249,9 +254,25 @@ function controlOptions(pool) {
 
 async function serpUsage(pool, missionId) {
   const { rows } = await pool.query(
-    `SELECT usage->>'cycleId' AS cycle, status, usage->>'budgetScope' AS scope, operation
+    `SELECT usage->>'cycleId' AS cycle, status, usage->>'budgetScope' AS scope, operation,
+            usage->>'targetingHash' AS th, usage->>'coverageCity' AS city, usage->>'triggerCategory' AS category,
+            coalesce(estimated_usd, reserved_usd, 0)::float AS usd
        FROM api_usage_events WHERE tenant_id = 10 AND provider = 'serpapi' AND mission_id = $1`, [missionId]);
   return rows;
+}
+
+function assertTerritory(plan, serpCalls, label) {
+  assert.deepEqual(plan.cities, AUTHORIZED_CITIES.map((c) => `${c} NH`), `${label}: planner receives all eight cities`);
+  assert.deepEqual(new Set(plan.serpScheduling.authorizedCities), AUTHORIZED_KEYS, `${label}: authorized territory`);
+  assert.equal(plan.serpScheduling.outOfTerritoryDeferred, 0);
+  assert.equal(plan.serpScheduling.serpBudget, SERP_QUERIES_PER_CYCLE, `${label}: Serp ceiling unchanged`);
+  for (const w of plan.workloads) {
+    if (w.city) assert.ok(AUTHORIZED_KEYS.has(cityKey(w.city)), `${label}: ${w.source} workload in ${w.city}`);
+  }
+  for (const call of serpCalls) assert.ok(queryCity(call.query), `${label}: Serp query outside territory: ${call.query}`);
+  // City-level website workloads carry no target website and never fetch or
+  // spend; the trigger cycle plans no Places search workloads.
+  assert.ok(!plan.workloads.some((w) => w.source === 'public_business_data'), `${label}: no Places search workloads`);
 }
 
 async function triggerRecords(pool, missionId) {
@@ -259,6 +280,10 @@ async function triggerRecords(pool, missionId) {
     `SELECT record_kind, organization_key, primary_trigger_category, cycle_id
        FROM anchor_trigger_event_records WHERE mission_id = $1 AND invalidated_at IS NULL`, [missionId]);
   return rows;
+}
+
+function researchHash(mission) {
+  return mission.structuredMission.triggerEventResearchBudget.targetingHash;
 }
 
 function sum(obj) { return Object.values(obj || {}).reduce((a, b) => a + Number(b || 0), 0); }
@@ -325,9 +350,15 @@ test(`${ENTRYPOINT}: two consecutive trigger-research cycles fulfil category def
   const plan1 = scout1.discovery.result.payload.discoveryPlan;
   const triggerWorkloads1 = plan1.workloads.filter((w) => w.source === 'trigger_event_public_web');
   assert.ok(triggerWorkloads1.length >= 5, 'one trigger workload per outstanding category');
+  // Geography: the authorized eight-city territory crosses the delegation boundary.
+  assert.deepEqual(delegatedTarget.cities, AUTHORIZED_CITIES, 'delegation keeps the mission cities');
+  assert.deepEqual(searchDefinition.geography.cities, AUTHORIZED_CITIES);
+  assert.deepEqual(delegatedTarget.triggerEventResearch.geographyCoverage.authorizedCities, AUTHORIZED_CITIES);
+  assert.deepEqual(delegatedTarget.triggerEventResearch.geographyCoverage.searched, [], 'no prior coverage before cycle 1');
   assert.ok(net.serpCalls.length >= 5, 'SerpAPI network boundary must be invoked');
   assert.ok(net.serpCalls.length <= SERP_QUERIES_PER_CYCLE, 'never exceed the authorized Serp queries per cycle');
   const serpCycle1 = net.serpCalls.length;
+  assertTerritory(plan1, net.serpCalls, 'cycle 1');
   const triggerPageFetches = net.pageFetches.filter((u) => u.startsWith('https://entrypoint.test/'));
   assert.ok(triggerPageFetches.length >= 1, 'trigger source pages must be investigated');
   // Any other fetch is the pre-existing legacy backlog's own website-evidence work.
@@ -339,6 +370,11 @@ test(`${ENTRYPOINT}: two consecutive trigger-research cycles fulfil category def
   assert.equal(usage1.length, serpCycle1, 'one reservation per Serp call');
   assert.ok(usage1.every((r) => r.scope && r.cycle === cycle1.cycleId), 'reservations bound to cycle 1 scope');
   assert.ok(usage1.every((r) => r.status === 'ok'), 'every reservation settled');
+  assert.ok(usage1.every((r) => r.th === researchHash(mission)), 'targeting hash preserved through settlement');
+  assert.ok(usage1.every((r) => r.city && AUTHORIZED_KEYS.has(cityKey(r.city)) && r.category), 'coverage recorded per call');
+  assert.ok(usage1.reduce((a, r) => a + r.usd, 0) <= CYCLE_USD_CEILING + 1e-9, 'cycle 1 within the $2 ceiling');
+  const covered1 = new Set(usage1.map((r) => `${r.category}|${cityKey(r.city)}`));
+  const cities1 = new Set(usage1.map((r) => cityKey(r.city)));
 
   // Qualification + durable allocation.
   const te1 = scout1.triggerEvent;
@@ -351,6 +387,16 @@ test(`${ENTRYPOINT}: two consecutive trigger-research cycles fulfil category def
   assert.ok(te1.allocation.qualifiedTotal <= delivered1.length);
   assert.ok(te1.allocation.qualifiedTotal >= records1.filter((r) => r.record_kind === 'delivered').length);
   assert.equal(te1.allocation.deficits.regulatory_or_compliance ?? 0, 0, 'regulatory category completed in cycle 1');
+  // Delivered and pending allocation are reported separately.
+  const deliveredRows1 = records1.filter((r) => r.record_kind === 'delivered').length;
+  const pendingRows1 = records1.filter((r) => r.record_kind === 'inventory_pending').length;
+  assert.equal(te1.fulfillment.deliveredQualified, te1.allocation.qualifiedTotal - te1.fulfillment.promotablePending);
+  assert.equal(te1.fulfillment.pendingAllocation, pendingRows1);
+  assert.ok(te1.fulfillment.deliveredQualified <= deliveredRows1);
+  assert.equal(scout1.triggerEventReporting.pendingAllocation, pendingRows1);
+  assert.equal(scout1.triggerEventReporting.deliveredQualifiedOrganizations, te1.fulfillment.deliveredQualified);
+  assert.equal(cycle1.triggerEventExecution.durableObjectiveFulfillment.deliveredQualified, te1.fulfillment.deliveredQualified);
+  assert.equal(cycle1.triggerEventExecution.durableObjectiveFulfillment.pendingAllocation, pendingRows1);
   assert.equal(te1.allocation.qualifiedByCategory.regulatory_or_compliance, te1.allocation.targetByCategory.regulatory_or_compliance);
 
   // Legacy backlog cannot substitute for trigger research.
@@ -407,6 +453,19 @@ test(`${ENTRYPOINT}: two consecutive trigger-research cycles fulfil category def
   const usageAll = await serpUsage(pool, mission.id);
   const usage2 = usageAll.filter((r) => r.cycle === cycle2.cycleId);
   assert.equal(usage2.length, serpCycle2.length, 'cycle 2 reservations scoped to cycle 2');
+  // Geographic coverage progresses: cycle 2 receives cycle 1's durable search
+  // history and searches each category in cities it has not yet covered.
+  assertTerritory(plan2, serpCycle2, 'cycle 2');
+  const history2 = scout2.discovery.delegation.targetContext.triggerEventResearch.geographyCoverage.searched;
+  assert.equal(history2.reduce((a, r) => a + r.count, 0), serpCycle1, 'cycle 2 sees every cycle-1 search');
+  for (const r of usage2) {
+    assert.ok(!covered1.has(`${r.category}|${cityKey(r.city)}`), `cycle 2 repeated ${r.category} in ${r.city}`);
+  }
+  const cities2 = new Set(usage2.map((r) => cityKey(r.city)));
+  assert.ok([...cities2].some((c) => !cities1.has(c)), 'cycle 2 reaches cities cycle 1 did not');
+  assert.ok(new Set([...cities1, ...cities2]).size > cities1.size, 'cumulative coverage grows');
+  assert.ok(usage2.reduce((a, r) => a + r.usd, 0) <= CYCLE_USD_CEILING + 1e-9, 'cycle 2 within the $2 ceiling');
+  assert.ok(usage2.every((r) => r.th === researchHash(mission) && r.scope), 'cycle 2 attribution preserved');
   assert.equal(new Set(usageAll.map((r) => r.cycle)).size, 2);
 
   // Duplicate prevention: the repeated organization is recorded as a duplicate,

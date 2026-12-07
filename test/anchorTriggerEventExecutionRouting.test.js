@@ -4,6 +4,7 @@ const test = require('node:test');
 const assert = require('node:assert/strict');
 const {
   buildTriggerEventExecutionRouting,
+  buildTriggerEventCycleReporting,
   OBJECTIVE_EXECUTION_STATUSES,
   FAILED_OBJECTIVE_STATUSES,
 } = require('../services/anchorTriggerEventReporting');
@@ -126,4 +127,43 @@ test('not reached when no discovery was attempted', () => {
   const routing = buildTriggerEventExecutionRouting({ requestedWorkflow: 'trigger_event_research' });
   assert.equal(routing.objectiveExecutionStatus, 'not_reached');
   assert.equal(routing.objectiveExecutionFailed, false);
+});
+
+test('pending allocation is never reported as delivered; completion requires every counted organization delivered', () => {
+  const discovery = delegatedDiscovery(scheduledPlan);
+  // Projected batch is complete only because 2 pending rows would be promoted.
+  const awaiting = {
+    admitted: 0,
+    allocation: { qualifiedTotal: 30, complete: true, deficits: {} },
+    complete: true,
+    fulfillment: { deliveredQualified: 28, pendingAllocation: 3, promotablePending: 2,
+      projectedQualifiedTotal: 30, projectedComplete: true, deliveredComplete: false },
+  };
+  const routing = buildTriggerEventExecutionRouting({
+    requestedWorkflow: 'trigger_event_research', delegation: discovery, discovery,
+    providerUsage: { byOp: { trigger_event_serp_query: 4 } }, triggerEvent: awaiting,
+  });
+  assert.equal(routing.objectiveExecutionStatus, 'partially_fulfilled');
+  assert.equal(routing.durableObjectiveFulfillment.complete, false);
+  assert.equal(routing.durableObjectiveFulfillment.projectedComplete, true);
+  assert.equal(routing.durableObjectiveFulfillment.awaitingPromotion, true);
+  assert.equal(routing.durableObjectiveFulfillment.deliveredQualified, 28);
+  assert.equal(routing.durableObjectiveFulfillment.pendingAllocation, 3);
+
+  const cycle = buildTriggerEventCycleReporting({ triggerEvent: awaiting });
+  assert.equal(cycle.deliveredQualifiedOrganizations, 28);
+  assert.equal(cycle.pendingAllocation, 3);
+  assert.equal(cycle.promotablePending, 2);
+  assert.equal(cycle.projectedQualifiedTotal, 30);
+  assert.equal(cycle.deliveredComplete, false);
+
+  const delivered = { ...awaiting, fulfillment: { ...awaiting.fulfillment, deliveredQualified: 30, pendingAllocation: 1,
+    promotablePending: 0, deliveredComplete: true } };
+  const done = buildTriggerEventExecutionRouting({
+    requestedWorkflow: 'trigger_event_research', delegation: discovery, discovery,
+    providerUsage: { byOp: { trigger_event_serp_query: 4 } }, triggerEvent: delivered,
+  });
+  assert.equal(done.objectiveExecutionStatus, 'completed');
+  assert.equal(done.durableObjectiveFulfillment.pendingAllocation, 1, 'non-promotable overflow stays pending, not delivered');
+  assert.equal(buildTriggerEventCycleReporting({ triggerEvent: delivered }).deliveredQualifiedOrganizations, 30);
 });

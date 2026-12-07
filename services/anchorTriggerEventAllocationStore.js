@@ -69,9 +69,23 @@ async function loadMissionAllocationState(db, source) {
   await assertSchema(db);
   const rows = await loadActiveRecords(db, identity);
   const parts = partitionRecords(rows);
-  const { snapshot } = require('./anchorTriggerEventAllocationLedger').promoteInventoryPending(
+  const { snapshot, promoted } = require('./anchorTriggerEventAllocationLedger').promoteInventoryPending(
     parts.delivered, parts.inventoryPending, identity.targeting,
   );
+  // `allocation.qualifiedTotal` is the projected batch: it already counts
+  // inventory_pending rows that the next reconciliation will promote. Delivered
+  // and pending are reported separately so neither completion nor fulfillment
+  // presents a pending row as a delivered organization.
+  const deliveredQualified = snapshot.qualifiedTotal - promoted.length;
+  const fulfillment = {
+    deliveredQualified,
+    pendingAllocation: parts.inventoryPending.length,
+    promotablePending: promoted.length,
+    projectedQualifiedTotal: snapshot.qualifiedTotal,
+    batchSize: Number(identity.targeting?.batchSize || 0) || null,
+    projectedComplete: snapshot.complete === true,
+    deliveredComplete: snapshot.complete === true && promoted.length === 0,
+  };
   return {
     missionRevisionId: identity.missionId,
     parentMissionId: identity.parentMissionId,
@@ -91,6 +105,7 @@ async function loadMissionAllocationState(db, source) {
     duplicateCount: parts.duplicates.length,
     governmentProcurementDiscovered: parts.procurementCount,
     complete: snapshot.complete,
+    fulfillment,
     outboundDisabled: true,
   };
 }
@@ -225,6 +240,7 @@ async function processTriggerEventResearchCycle(db, { source, cycleId, candidate
       duplicates: plan.duplicates.length,
       allocation: state.allocation,
       complete: state.complete,
+      fulfillment: state.fulfillment,
       triggerEventResearch: require('./anchorTriggerEventResearchObjectives').resolveMissionResearchObjectives(source, state.allocation),
       outboundDisabled: true,
     };

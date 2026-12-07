@@ -60,6 +60,11 @@ function buildTriggerEventExecutionRouting({
   const providerCallsAttempted = triggerProviderCalls({ providerUsage, discovery });
   const admitted = Number(triggerEvent?.admitted || 0);
   const allocationComplete = triggerEvent?.allocation?.complete === true || triggerEvent?.complete === true;
+  const fulfillment = triggerEvent?.fulfillment || null;
+  // Completed means every counted organization is delivered. A batch that is
+  // complete only once pending inventory is promoted stays partially fulfilled.
+  const deliveredComplete = allocationComplete && (fulfillment ? fulfillment.deliveredComplete === true : true);
+  const awaitingPromotion = allocationComplete && !deliveredComplete;
 
   let selectedExecutionPath = 'not_reached';
   if (discoveryBlocked) selectedExecutionPath = 'discovery_blocked';
@@ -83,8 +88,8 @@ function buildTriggerEventExecutionRouting({
     objectiveExecutionStatus = 'research_blocked';
   }
   else if (refused) objectiveExecutionStatus = 'delegation_refused';
-  else if (allocationComplete) objectiveExecutionStatus = 'completed';
-  else if (admitted > 0) objectiveExecutionStatus = 'partially_fulfilled';
+  else if (deliveredComplete) objectiveExecutionStatus = 'completed';
+  else if (admitted > 0 || awaitingPromotion) objectiveExecutionStatus = 'partially_fulfilled';
   else if (delegated && providerCallsAttempted > 0) objectiveExecutionStatus = 'executed_no_qualifying_evidence';
   else if (delegated || discoveryAttempted || discovery) objectiveExecutionStatus = 'research_not_executed';
 
@@ -119,8 +124,14 @@ function buildTriggerEventExecutionRouting({
       admitted,
       rejected: Number(triggerEvent?.rejected || 0),
       duplicates: Number(triggerEvent?.duplicates || 0),
+      // Projected batch (includes promotable pending inventory); see below.
       qualifiedTotal: Number(triggerEvent?.allocation?.qualifiedTotal || 0),
-      complete: allocationComplete,
+      deliveredQualified: fulfillment ? Number(fulfillment.deliveredQualified || 0) : null,
+      pendingAllocation: fulfillment ? Number(fulfillment.pendingAllocation || 0) : null,
+      promotablePending: fulfillment ? Number(fulfillment.promotablePending || 0) : null,
+      complete: deliveredComplete,
+      projectedComplete: allocationComplete,
+      awaitingPromotion,
     },
     objectiveExecutionStatus,
     objectiveExecutionFailed,
@@ -145,8 +156,13 @@ function buildTriggerEventCycleReporting({
     evidenceInvestigated: Number(admission.websiteInvestigations ?? scout.scoutWebsiteInvestigations ?? 0),
     triggerCandidatesQualified: Number(cycle.admitted ?? 0),
     triggerCandidatesRejected: Number(cycle.rejected ?? 0),
-    pendingAllocation: Number(cycle.allocation?.inventoryPending ?? cycle.pendingAllocation ?? 0),
-    deliveredQualifiedOrganizations: Number(cycle.allocation?.qualifiedTotal ?? cycle.allocation?.deliveredTotal ?? 0),
+    // Recorded inventory_pending rows: never counted as delivered.
+    pendingAllocation: Number(cycle.fulfillment?.pendingAllocation ?? cycle.pendingAllocation ?? 0),
+    deliveredQualifiedOrganizations: Number(cycle.fulfillment?.deliveredQualified
+      ?? (cycle.allocation?.qualifiedTotal != null && cycle.fulfillment == null ? cycle.allocation.qualifiedTotal : 0)),
+    promotablePending: Number(cycle.fulfillment?.promotablePending ?? 0),
+    projectedQualifiedTotal: Number(cycle.allocation?.qualifiedTotal ?? 0),
+    deliveredComplete: cycle.fulfillment ? cycle.fulfillment.deliveredComplete === true : null,
     remainingCategoryDeficits: cycle.allocation?.deficits || cycle.triggerEventResearch?.outstandingCategories || null,
     duplicates: Number(cycle.duplicates ?? 0),
     enrichmentQueueAdmissions: Number(admission.admittedToEnrichment ?? 0),

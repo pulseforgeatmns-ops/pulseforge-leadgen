@@ -655,6 +655,8 @@ function scoutInput(program, source, plan, tenantContext = null, discoveryGenera
     })
     : null;
   const controllingDeficit = targeting ? triggerWorkTarget : scoutAcquisitionTarget;
+  const missionCities = (source?.mission || source?.payload || source || {}).structuredMission?.geography?.cities
+    || scope.cities;
   return {
     authorizedTenantId: tenantId,
     tenantId,
@@ -682,7 +684,7 @@ function scoutInput(program, source, plan, tenantContext = null, discoveryGenera
     targetContext: {
       geography: region,
       geographyScope: scope.scope || null,
-      cities: ((source?.mission || source?.payload || source || {}).structuredMission?.geography?.cities || scope.cities).slice(),
+      cities: missionCities.slice(),
       missionBound: true,
       segments,
       businessType,
@@ -694,6 +696,13 @@ function scoutInput(program, source, plan, tenantContext = null, discoveryGenera
         triggerEventResearch: {
           ...triggerEventResearch,
           discoveryLanes: targeting.discoveryLanes,
+          // Authorized territory and durable per-city search history: the
+          // trigger scheduler stays inside the mission cities and rotates
+          // coverage across cycles within the unchanged Serp ceiling.
+          geographyCoverage: {
+            authorizedCities: missionCities.slice(),
+            searched: Array.isArray(plan?.triggerGeographyCoverage) ? plan.triggerGeographyCoverage : [],
+          },
         },
       } : {}),
     },
@@ -1612,6 +1621,10 @@ async function defaultScoutRampResearchScoped({
     try {
       const triggerState = await require('./anchorTriggerEventAllocationStore').loadMissionAllocationState(pool, source);
       triggerPlan = { ...plan, triggerEventAllocation: triggerState.allocation };
+      if (researchBudgetAdmission?.authorization) {
+        triggerPlan.triggerGeographyCoverage = await require('./anchorTriggerEventResearchBudget')
+          .loadTriggerGeographyCoverage(pool, researchBudgetAdmission.authorization);
+      }
     } catch (error) {
       if (error.code !== 'anchor_trigger_allocation_schema_missing') throw error;
     }
