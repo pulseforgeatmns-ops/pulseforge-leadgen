@@ -125,10 +125,16 @@ function createWalkthroughCaptureMockPool(initial = {}) {
       if (/UPDATE prospects/i.test(text) && /acquisition_metadata/i.test(text)) {
         const row = state.prospects.find((p) => p.id === params[0] && p.client_id === params[2]);
         if (row) {
-          const patch = JSON.parse(params[1]);
-          row.acquisition_metadata = { ...row.acquisition_metadata, ...patch };
+          const meta = row.acquisition_metadata || {};
+          if (meta.attribution && /\? 'attribution'/.test(text)) {
+            // Mirrors the SQL: original kept; later touches appended, bounded.
+            const prior = Array.isArray(meta.attribution_touches) ? meta.attribution_touches : [];
+            row.acquisition_metadata = { ...meta, attribution_touches: [...prior, ...JSON.parse(params[3])].slice(-20) };
+          } else {
+            row.acquisition_metadata = { ...meta, ...JSON.parse(params[1]) };
+          }
           if (/acquisition_source = COALESCE/i.test(text)) {
-            row.acquisition_source = row.acquisition_source || params[3];
+            row.acquisition_source = row.acquisition_source || params[4];
           }
         }
         return { rowCount: row ? 1 : 0 };

@@ -15,6 +15,8 @@ const {
   MEASURE_SOURCE,
   buildFirstPartyAcquisitionReadModel,
   loadFirstPartyAcquisitionBundle,
+  loadTenantTimeZone,
+  resolveReportingTimeZone,
   resolveWindow,
 } = require('./firstPartyAcquisitionReadModel');
 
@@ -146,11 +148,15 @@ function buildPennyAcquisitionWorkspace(model) {
     readOnly: true,
     googleAdsMutation: false,
     tenantId: model.tenantId,
+    readModel: model.readModel,
+    specRevision: model.specRevision,
     window: model.window,
+    reportingTimeZone: model.reportingTimeZone,
     generatedAt: model.generatedAt,
     platform: model.platform,
     firstParty: model.firstParty,
     byScope: model.byScope,
+    byAttributionClass: model.byAttributionClass,
     integrity: model.integrity,
     objects,
     composition: {
@@ -181,6 +187,9 @@ async function defaultLoadPlatform({ pool, tenantId, window, http }) {
     account,
     http,
     window: { start: window.start, end: window.end, days: window.days, label: `CUSTOM_${window.days}_DAYS` },
+    // PENNY-GADS-008: historical economics include REMOVED campaigns; the
+    // operational / optimization-eligible scopes are derived from status.
+    campaignScope: 'historical',
   });
 }
 
@@ -203,9 +212,23 @@ function selectPennyAcquisitionObjects(workspace, { ids = null, types = null } =
 async function loadPennyAcquisitionWorkspace(input = {}) {
   const tenantId = Number(input.tenantId);
   const now = input.now || new Date();
-  const window = resolveWindow(input.window || {}, now);
   const loadBundle = input.loadBundle || loadFirstPartyAcquisitionBundle;
   const loadPlatform = input.loadPlatform || defaultLoadPlatform;
+  const loadTimeZone = input.loadTenantTimeZone
+    || (input.pool ? loadTenantTimeZone : async () => ({ timeZone: null, availability: 'NOT_LOADED' }));
+
+  // PENNY-GADS-008: the default window's "today" is the tenant's today. The
+  // read model then counts every day in the Google Ads account's time zone.
+  let tenantTimeZone = null;
+  let tenantTimeZoneAvailability = 'NOT_LOADED';
+  try {
+    const tz = await loadTimeZone({ pool: input.pool, tenantId });
+    tenantTimeZone = tz?.timeZone || null;
+    tenantTimeZoneAvailability = tz?.availability || 'AVAILABLE';
+  } catch (_) {
+    tenantTimeZoneAvailability = 'ERROR';
+  }
+  const window = resolveWindow(input.window || {}, now, resolveReportingTimeZone({ tenantTimeZone }));
 
   const [bundleResult, platformResult] = await Promise.allSettled([
     loadBundle({ pool: input.pool, tenantId }),
@@ -224,11 +247,12 @@ async function loadPennyAcquisitionWorkspace(input = {}) {
     tenantId,
     bundle: bundleResult.value.bundle,
     platform,
-    window,
+    window: { start: window.start, end: window.end },
+    tenantTimeZone,
     now,
   });
   const workspace = buildPennyAcquisitionWorkspace(model);
-  workspace.sourceAvailability = bundleResult.value.availability || {};
+  workspace.sourceAvailability = { ...(bundleResult.value.availability || {}), tenantTimeZone: tenantTimeZoneAvailability };
   return workspace;
 }
 

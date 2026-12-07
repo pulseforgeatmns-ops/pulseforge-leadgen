@@ -40,6 +40,8 @@ function recordingPool({ adAccountRows = [] } = {}) {
     if (/to_regclass\('public\.ad_accounts'\)/.test(sql)) return { rows: [{ has_table: true, has_client_id: true }] };
     if (/to_regclass/.test(sql)) return { rows: [{ receipts: true, stageEvents: true }] };
     if (/FROM ad_accounts/.test(sql)) return { rows: adAccountRows };
+    if (/table_name = 'clients' AND column_name = 'timezone'/.test(sql)) return { rows: [{ present: 1 }] };
+    if (/FROM clients WHERE id = \$1/.test(sql)) return { rows: [{ timezone: 'America/New_York' }] };
     return { rows: [] };
   };
   let nextClient = 0;
@@ -99,8 +101,10 @@ describe('SPEC-PENNY-GADS-005 — strict read-only workspace load', () => {
     assert.ok(pool.log.some((e) => /FROM ad_accounts[\s\S]*client_id = \$1/.test(e.sql)), 'account read is tenant-scoped');
     assertNoMutation(pool.log);
     assertAllReadOnly(pool.log);
-    // Two dedicated READ ONLY transactions: first-party bundle + account lookup.
-    assert.equal(pool.log.filter((e) => /^BEGIN TRANSACTION READ ONLY$/i.test(e.sql)).length, 2);
+    // Three dedicated READ ONLY transactions: tenant reporting time zone
+    // (PENNY-GADS-008), first-party bundle, account lookup.
+    assert.equal(pool.log.filter((e) => /^BEGIN TRANSACTION READ ONLY$/i.test(e.sql)).length, 3);
+    assert.ok(pool.log.some((e) => /FROM clients WHERE id = \$1/.test(e.sql)), 'tenant time zone read is keyed by the tenant id');
   });
 
   it('read-only resolver treats an absent ad_accounts table as no linked account (no CREATE)', async () => {

@@ -23,12 +23,32 @@
  *
  * Pure functions over an explicit bundle; the loader below is READ ONLY and
  * tenant-scoped. Nothing here mutates Google Ads or Pulseforge state.
+ *
+ * PENNY-GADS-008 (read model v2, additive):
+ *   - Reporting day boundaries use the linked Google Ads account's time zone
+ *     (platform `customer.time_zone`, else `clients.timezone`, else UTC — the
+ *     basis is always disclosed). Stored timestamps are never rewritten; only
+ *     the calendar day a timestamp is counted in changes. Google's own
+ *     `segments.date` is already account-local, so platform and first-party
+ *     days now share one calendar.
+ *   - Date-only values and exact UTC-midnight timestamps are operator-entered
+ *     calendar dates (receipts, lifecycle effective dates) and keep their date.
+ *   - Each record carries an `attributionClass`: deterministic_campaign,
+ *     deterministic_channel, inferred or unknown.
+ *   - Historical economics include every campaign with activity in the period,
+ *     REMOVED included, kept apart from the current-operational and
+ *     optimization-eligible scopes; account totals are reconciled against the
+ *     campaign sum.
  */
 
 const { classifyLeadSource, sanitizeAttributionFields } = require('../../lib/walkthroughAttribution');
 
 const SPEC = 'SPEC-PENNY-GADS-005';
-const READ_MODEL = 'penny_first_party_acquisition_v1';
+const SPEC_REVISION = 'PENNY-GADS-008';
+const READ_MODEL = 'penny_first_party_acquisition_v2';
+/** v1 → v2: account-time-zone day boundaries, attributionClass, historical scopes, reconciliation. */
+const READ_MODEL_COMPATIBLE_WITH = Object.freeze(['penny_first_party_acquisition_v1']);
+const UTC = 'UTC';
 const GOOGLE_ADS = 'google_ads';
 const DEFAULT_WINDOW_DAYS = 30;
 const MAX_WINDOW_DAYS = 400;
@@ -85,6 +105,28 @@ const DETERMINISTIC_STATUSES = Object.freeze(new Set(['deterministic', 'confirme
 const NON_ATTRIBUTION_SOURCES = Object.freeze(new Set(['', 'unknown', 'direct', 'manual', 'none', 'operator_reported_service']));
 const GOOGLE_CAMPAIGN_ID = /^\d{5,20}$/;
 
+/** PENNY-GADS-008 attribution classes (one per record). */
+const ATTRIBUTION_CLASS = Object.freeze({
+  DETERMINISTIC_CAMPAIGN: 'deterministic_campaign',
+  DETERMINISTIC_CHANNEL: 'deterministic_channel',
+  INFERRED: 'inferred',
+  UNKNOWN: 'unknown',
+});
+
+/** Which business date each measure is counted on (never mixed). */
+const DATE_BASIS = Object.freeze({
+  AD_INTERACTION: 'ad_interaction_date',
+  AD_CONVERSION: 'ad_conversion_date',
+  LIFECYCLE: 'first_party_lifecycle_date',
+  PAYMENT_COLLECTION: 'payment_collection_date',
+});
+
+const TIME_ZONE_SOURCE = Object.freeze({
+  GOOGLE_ADS_ACCOUNT: 'google_ads_account_time_zone',
+  TENANT: 'tenant_time_zone',
+  UTC_FALLBACK: 'utc_fallback',
+});
+
 // ---------------------------------------------------------------------------
 // primitives
 
@@ -108,9 +150,63 @@ function iso(value) {
   return Number.isNaN(parsed.getTime()) ? null : parsed.toISOString();
 }
 
-function dayOf(value) {
+// ---------------------------------------------------------------------------
+// reporting time zone (PENNY-GADS-008)
+
+const dayFormatters = new Map();
+
+function isValidTimeZone(tz) {
+  const text = asText(tz);
+  if (!text) return false;
+  try {
+    new Intl.DateTimeFormat('en-US', { timeZone: text });
+    return true;
+  } catch (_) {
+    return false;
+  }
+}
+
+function dayFormatter(tz) {
+  if (!dayFormatters.has(tz)) {
+    dayFormatters.set(tz, new Intl.DateTimeFormat('en-CA', {
+      timeZone: tz, year: 'numeric', month: '2-digit', day: '2-digit',
+    }));
+  }
+  return dayFormatters.get(tz);
+}
+
+function zonedDay(date, tz) {
+  const parts = dayFormatter(tz).formatToParts(date);
+  const get = (type) => parts.find((p) => p.type === type)?.value;
+  return `${get('year')}-${get('month')}-${get('day')}`;
+}
+
+/**
+ * Reporting time zone: Google Ads account → tenant → UTC. Invalid zone names
+ * are skipped, never guessed.
+ */
+function resolveReportingTimeZone({ accountTimeZone = null, tenantTimeZone = null } = {}) {
+  if (isValidTimeZone(accountTimeZone)) {
+    return { timeZone: asText(accountTimeZone), source: TIME_ZONE_SOURCE.GOOGLE_ADS_ACCOUNT };
+  }
+  if (isValidTimeZone(tenantTimeZone)) {
+    return { timeZone: asText(tenantTimeZone), source: TIME_ZONE_SOURCE.TENANT };
+  }
+  return { timeZone: UTC, source: TIME_ZONE_SOURCE.UTC_FALLBACK };
+}
+
+/**
+ * The calendar day a stored value is counted in, in `tz`. The stored value is
+ * not changed. Date-only text and exact UTC-midnight instants are calendar
+ * dates entered by an operator (stored as `YYYY-MM-DDT00:00:00Z`) and keep
+ * their date; every other instant is converted to the reporting zone.
+ */
+function dayOf(value, tz = UTC) {
+  if (typeof value === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(value.trim())) return value.trim();
   const at = iso(value);
-  return at ? at.slice(0, 10) : null;
+  if (!at) return null;
+  if (at.endsWith('T00:00:00.000Z') || !tz || tz === UTC) return at.slice(0, 10);
+  return zonedDay(new Date(at), tz);
 }
 
 function earliest(values) {
@@ -136,7 +232,8 @@ function ratio(numerator, denominator, { reasonPrefix = '' } = {}) {
 // ---------------------------------------------------------------------------
 // window
 
-function resolveWindow(input = {}, now = new Date()) {
+function resolveWindow(input = {}, now = new Date(), reporting = null) {
+  const zone = reporting && reporting.timeZone ? reporting : { timeZone: UTC, source: TIME_ZONE_SOURCE.UTC_FALLBACK };
   const start = asText(input.start);
   const end = asText(input.end);
   const valid = (d) => /^\d{4}-\d{2}-\d{2}$/.test(d) && !Number.isNaN(new Date(`${d}T00:00:00Z`).getTime());
@@ -147,7 +244,8 @@ function resolveWindow(input = {}, now = new Date()) {
     e = end;
   } else {
     const days = Math.min(Math.max(Number(input.days) || DEFAULT_WINDOW_DAYS, 1), MAX_WINDOW_DAYS);
-    const endDate = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate()));
+    // "Today" is the reporting zone's today, not UTC's.
+    const endDate = new Date(`${dayOf(now, zone.timeZone)}T00:00:00Z`);
     const startDate = new Date(endDate);
     startDate.setUTCDate(startDate.getUTCDate() - (days - 1));
     s = startDate.toISOString().slice(0, 10);
@@ -167,12 +265,23 @@ function resolveWindow(input = {}, now = new Date()) {
     days,
     label: `${s}..${e}`,
     bucket: days <= DAILY_BUCKET_MAX_DAYS ? 'day' : 'week',
-    dateBasis: 'UTC calendar date of each stage\'s own event date',
+    inclusive: true,
+    timeZone: zone.timeZone,
+    timeZoneSource: zone.source,
+    dateBasis: zone.timeZone === UTC
+      ? 'UTC calendar date of each stage\'s own event date'
+      : `${zone.timeZone} calendar date of each stage's own event date`,
+    dateBases: {
+      platform: `${DATE_BASIS.AD_INTERACTION} (Google Ads segments.date, account time zone)`,
+      platformConversionsByConversionDate: DATE_BASIS.AD_CONVERSION,
+      lifecycle: DATE_BASIS.LIFECYCLE,
+      collectedRevenue: DATE_BASIS.PAYMENT_COLLECTION,
+    },
   };
 }
 
 function inWindow(at, window) {
-  const day = dayOf(at);
+  const day = dayOf(at, window.timeZone);
   return Boolean(day && day >= window.start && day <= window.end);
 }
 
@@ -250,6 +359,8 @@ function attributionFromWalkthrough(row) {
     raw,
     sourceKind: asText(attribution.provenance?.sourceKind || attribution.sourceKind) || 'walkthrough_request',
     capturedAt: iso(attribution.captured_at || attribution.provenance?.captured_at || row.created_at),
+    acquiredAt: iso(normalized.acquired_at) || null,
+    acquiredAtBasis: asText(normalized.acquired_at_basis) || null,
     evidenceId: row.id,
   };
 }
@@ -265,6 +376,8 @@ function attributionFromOpportunity(opp) {
     raw,
     sourceKind: asText(meta.sourceKind) || 'opportunities',
     capturedAt: iso(meta.captured_at || raw.captured_at) || null,
+    acquiredAt: iso(normalized.acquired_at) || null,
+    acquiredAtBasis: asText(normalized.acquired_at_basis) || null,
     evidenceId: opp.id,
   };
 }
@@ -642,7 +755,36 @@ function resolveSubjectAttribution(subject, ctx) {
     reasons: classified.reasons || [],
     conflicts,
     clickProvenance: clickProvenance(primary),
+    attributionClass: attributionClassOf(classified.scope, primary?.status),
+    originalAcquisition: primary
+      ? {
+        basis: primary.basis,
+        evidenceId: primary.evidenceId,
+        acquiredAt: primary.acquiredAt || null,
+        acquiredAtBasis: primary.acquiredAtBasis || null,
+        capturedAt: primary.capturedAt || null,
+      }
+      : null,
   };
+}
+
+/**
+ * PENNY-GADS-008 class. Campaign names alone never yield deterministic_campaign
+ * (classifyScope only grants campaign_deterministic for a stored, deterministic
+ * Google campaign id). Non-Google sources are channel-level at best.
+ */
+function attributionClassOf(scope, status) {
+  switch (scope) {
+    case ATTRIBUTION_SCOPE.CAMPAIGN_DETERMINISTIC: return ATTRIBUTION_CLASS.DETERMINISTIC_CAMPAIGN;
+    case ATTRIBUTION_SCOPE.CHANNEL_DETERMINISTIC: return ATTRIBUTION_CLASS.DETERMINISTIC_CHANNEL;
+    case ATTRIBUTION_SCOPE.CAMPAIGN_INFERRED:
+    case ATTRIBUTION_SCOPE.CHANNEL_INFERRED: return ATTRIBUTION_CLASS.INFERRED;
+    case ATTRIBUTION_SCOPE.NON_GOOGLE:
+      return DETERMINISTIC_STATUSES.has(asText(status).toLowerCase())
+        ? ATTRIBUTION_CLASS.DETERMINISTIC_CHANNEL
+        : ATTRIBUTION_CLASS.INFERRED;
+    default: return ATTRIBUTION_CLASS.UNKNOWN;
+  }
 }
 
 function buildSubjectRecord(subject, ctx) {
@@ -828,10 +970,18 @@ function normalizePlatform(platform, window) {
     platformConversions: available ? asNumber(agg.platformConversions) : null,
     platformConversionValueCents: available ? dollarsToCents(agg.platformConversionValue) : null,
     platformConversionsAreBusinessOutcomes: false,
+    accountTimeZone: available ? (asText(platform.accountTimeZone) || null) : null,
+    campaignScope: available ? (asText(platform.campaignScope) || 'operational') : null,
+    accountTotals: available ? normalizeAccountTotals(platform.accountTotals) : null,
+    platformConversionsByConversionDate: available && platform.conversionsByConversionDate
+      ? asNumber(platform.conversionsByConversionDate.conversions)
+      : null,
     campaigns: campaigns.map((c) => ({
       externalCampaignId: asText(c.externalCampaignId) || null,
       name: c.name || null,
       status: c.status || null,
+      currentlyOperational: asText(c.status).toUpperCase() === 'ENABLED',
+      optimizationEligible: Boolean(c.status) && asText(c.status).toUpperCase() !== 'REMOVED',
       spendCents: dollarsToCents(c.spend),
       impressions: asNumber(c.impressions),
       clicks: asNumber(c.clicks),
@@ -848,6 +998,87 @@ function normalizePlatform(platform, window) {
       }))
       : null,
   };
+}
+
+function normalizeAccountTotals(totals) {
+  if (!totals || typeof totals !== 'object') return null;
+  return {
+    spendCents: dollarsToCents(totals.spend),
+    impressions: asNumber(totals.impressions),
+    clicks: asNumber(totals.clicks),
+    platformConversions: asNumber(totals.platformConversions),
+    allConversions: asNumber(totals.allConversions),
+  };
+}
+
+const RECONCILIATION_STATUS = Object.freeze({
+  RECONCILED: 'RECONCILED',
+  MISMATCH: 'MISMATCH',
+  UNAVAILABLE: 'UNAVAILABLE',
+});
+
+/**
+ * Historical / current-operational / optimization-eligible scopes over the
+ * platform campaigns, and the account ↔ campaign reconciliation. Spend is
+ * reconciled in whole cents; conversions to 1/1000 (Google reports fractions).
+ */
+function buildPlatformScopes(platform) {
+  const pack = (rows) => ({
+    campaignCount: rows.length,
+    spendCents: rows.reduce((acc, c) => acc + (c.spendCents || 0), 0),
+    impressions: rows.reduce((acc, c) => acc + (c.impressions || 0), 0),
+    clicks: rows.reduce((acc, c) => acc + (c.clicks || 0), 0),
+    platformConversions: rows.some((c) => c.platformConversions == null)
+      ? null
+      : Math.round(rows.reduce((acc, c) => acc + c.platformConversions, 0) * 1000) / 1000,
+    externalCampaignIds: rows.map((c) => c.externalCampaignId),
+  });
+  const historicalScopeComplete = platform.campaignScope === 'historical';
+  const historical = pack(platform.campaigns);
+  const scopes = {
+    historical: {
+      ...historical,
+      includesRemovedCampaigns: historicalScopeComplete,
+      complete: historicalScopeComplete,
+      note: historicalScopeComplete
+        ? 'Every campaign with activity in the period, REMOVED included'
+        : 'Platform evidence read with the operational status filter (ENABLED, PAUSED); REMOVED campaigns are not included',
+    },
+    currentOperational: { ...pack(platform.campaigns.filter((c) => c.currentlyOperational)), statuses: ['ENABLED'] },
+    optimizationEligible: { ...pack(platform.campaigns.filter((c) => c.optimizationEligible)), statuses: ['ENABLED', 'PAUSED'] },
+    removed: pack(platform.campaigns.filter((c) => asText(c.status).toUpperCase() === 'REMOVED')),
+  };
+  const account = platform.accountTotals;
+  let reconciliation;
+  if (platform.availability !== 'AVAILABLE' || !account) {
+    reconciliation = { status: RECONCILIATION_STATUS.UNAVAILABLE, reason: platform.availability !== 'AVAILABLE' ? 'platform_unavailable' : 'account_totals_not_read' };
+  } else {
+    const diffs = [];
+    const cmp = (field, a, b, tolerance = 0) => {
+      if (a == null || b == null) return;
+      if (Math.abs(a - b) > tolerance) diffs.push({ field, account: a, campaignSum: b, difference: Math.round((a - b) * 1000) / 1000 });
+    };
+    cmp('spendCents', account.spendCents, historical.spendCents, 1);
+    cmp('impressions', account.impressions, historical.impressions);
+    cmp('clicks', account.clicks, historical.clicks);
+    cmp('platformConversions', account.platformConversions, historical.platformConversions, 0.001);
+    reconciliation = {
+      status: diffs.length ? RECONCILIATION_STATUS.MISMATCH : RECONCILIATION_STATUS.RECONCILED,
+      account,
+      campaignSum: {
+        spendCents: historical.spendCents,
+        impressions: historical.impressions,
+        clicks: historical.clicks,
+        platformConversions: historical.platformConversions,
+      },
+      differences: diffs,
+      basis: historicalScopeComplete ? 'historical (all campaign statuses)' : 'operational status filter',
+      note: diffs.length && !historicalScopeComplete
+        ? 'Account totals include campaigns outside the operational filter (e.g. REMOVED)'
+        : null,
+    };
+  }
+  return { scopes, reconciliation };
 }
 
 // ---------------------------------------------------------------------------
@@ -994,6 +1225,8 @@ function buildCampaignPerformance(platform, records, window) {
       externalCampaignId: c.externalCampaignId,
       name: c.name,
       status: c.status,
+      currentlyOperational: c.currentlyOperational,
+      optimizationEligible: c.optimizationEligible,
       attributionScope: ATTRIBUTION_SCOPE.CAMPAIGN_DETERMINISTIC,
       platform: {
         source: MEASURE_SOURCE.GOOGLE_PLATFORM,
@@ -1019,8 +1252,11 @@ function buildCampaignPerformance(platform, records, window) {
   const unmatched = deterministicCampaign.filter((r) => !platformIds.has(asText(r.attribution.campaignId)));
   const inferred = records.filter((r) => INFERRED_GOOGLE_SCOPES.has(r.attribution.scope));
 
+  const { scopes, reconciliation } = buildPlatformScopes(platform);
   return {
     campaigns,
+    scopes,
+    accountReconciliation: reconciliation,
     campaignLevelAttributionAvailable: deterministicCampaign.length > 0,
     channelLevelOnly: {
       attributionScope: ATTRIBUTION_SCOPE.CHANNEL_DETERMINISTIC,
@@ -1084,12 +1320,12 @@ function buildTimeSeries(platform, deterministic, window) {
     for (const m of r.money) {
       if (m.booked.at && m.booked.cents != null && inWindow(m.booked.at, window)
         && asText(m.outcomeStatus).toLowerCase() !== 'cancelled') {
-        const p = points.get(bucketKey(dayOf(m.booked.at), window.bucket));
+        const p = points.get(bucketKey(dayOf(m.booked.at, window.timeZone), window.bucket));
         if (p) p.bookedRevenueCents += m.booked.cents;
       }
       for (const e of m.collected.events) {
         if (!e.at || !inWindow(e.at, window)) continue;
-        const p = points.get(bucketKey(dayOf(e.at), window.bucket));
+        const p = points.get(bucketKey(dayOf(e.at, window.timeZone), window.bucket));
         if (p) p.collectedRevenueCents += e.cents;
       }
     }
@@ -1136,6 +1372,7 @@ function buildLedger(records, window) {
           ? 'unattributed'
           : (r.attribution.channel || r.attribution.leadSource || 'unattributed'),
         attributionScope: r.attribution.scope,
+        attributionClass: r.attribution.attributionClass,
         attributionStatus: r.attribution.attributionStatus,
         campaignId: r.attribution.campaignId,
         campaignName: r.attribution.campaignName,
@@ -1146,7 +1383,7 @@ function buildLedger(records, window) {
         collectedValue: collectedKnown || collectedCents > 0
           ? { cents: collectedCents, status: collectedCents === 0 ? MONEY_STATUS.KNOWN_ZERO : MONEY_STATUS.KNOWN }
           : { cents: null, status: MONEY_STATUS.UNKNOWN },
-        effectiveDate: effective ? dayOf(effective.at) : null,
+        effectiveDate: effective ? dayOf(effective.at, window.timeZone) : null,
         effectiveStage: effective ? LIFECYCLE_STAGES.find((s) => r.stages[s] === effective) : null,
         inWindow: LIFECYCLE_STAGES.some((s) => r.stages[s].reached && inWindow(r.stages[s].at, window)),
         provenance: {
@@ -1240,7 +1477,13 @@ function buildFirstPartyAcquisitionReadModel(input = {}) {
   if (!Number.isSafeInteger(tenantId) || tenantId <= 0) {
     throw Object.assign(new Error('A valid tenantId is required'), { code: 'TENANT_REQUIRED' });
   }
-  const window = resolveWindow(input.window || {}, input.now || new Date());
+  const reporting = resolveReportingTimeZone({
+    accountTimeZone: input.platform && asText(input.platform.availability || 'AVAILABLE').toUpperCase() === 'AVAILABLE'
+      ? input.platform.accountTimeZone
+      : null,
+  tenantTimeZone: input.tenantTimeZone ?? null,
+  });
+  const window = resolveWindow(input.window || {}, input.now || new Date(), reporting);
   const raw = input.bundle || {};
   const integrity = {
     crossTenantRowsRejected: 0,
@@ -1296,11 +1539,14 @@ function buildFirstPartyAcquisitionReadModel(input = {}) {
 
   return {
     spec: SPEC,
+    specRevision: SPEC_REVISION,
     readModel: READ_MODEL,
+    readModelCompatibleWith: READ_MODEL_COMPATIBLE_WITH,
     readOnly: true,
     googleAdsMutation: false,
     tenantId,
     window,
+    reportingTimeZone: { timeZone: window.timeZone, source: window.timeZoneSource },
     generatedAt: (input.now || new Date()).toISOString(),
     platform: {
       source: platform.source,
@@ -1318,7 +1564,12 @@ function buildFirstPartyAcquisitionReadModel(input = {}) {
       platformConversions: platform.platformConversions,
       platformConversionValueCents: platform.platformConversionValueCents,
       platformConversionsAreBusinessOutcomes: false,
+      platformConversionsByConversionDate: platform.platformConversionsByConversionDate,
+      platformConversionsDateBasis: DATE_BASIS.AD_INTERACTION,
+      accountTimeZone: platform.accountTimeZone,
+      campaignScope: platform.campaignScope,
       campaignCount: platform.campaigns.length,
+      accountReconciliation: campaignPerformance.accountReconciliation,
     },
     firstParty: {
       source: MEASURE_SOURCE.PULSEFORGE_FIRST_PARTY,
@@ -1336,6 +1587,9 @@ function buildFirstPartyAcquisitionReadModel(input = {}) {
       inferred: byScope[ATTRIBUTION_SCOPE.CHANNEL_INFERRED].subjects + byScope[ATTRIBUTION_SCOPE.CAMPAIGN_INFERRED].subjects,
     },
     byScope,
+    byAttributionClass: Object.fromEntries(Object.values(ATTRIBUTION_CLASS).map((cls) => [
+      cls, aggregateGroup(records.filter((r) => r.attribution.attributionClass === cls), window),
+    ])),
     funnel,
     metrics,
     campaignPerformance,
@@ -1407,6 +1661,41 @@ const QUERIES = Object.freeze({
                WHERE client_id = $1 AND id = ANY($2::uuid[])`,
 });
 
+/** PENNY-GADS-008: the tenant's own row, keyed by its id (clients has no client_id). */
+const TENANT_TIME_ZONE_SQL = `SELECT timezone FROM clients WHERE id = $1`;
+const TENANT_TIME_ZONE_COLUMN_SQL = `SELECT 1 AS present FROM information_schema.columns
+  WHERE table_schema = 'public' AND table_name = 'clients' AND column_name = 'timezone'`;
+
+/**
+ * The tenant's configured time zone (fallback reporting zone), in its own
+ * READ ONLY transaction. Returns { timeZone, availability }; never throws for
+ * an absent column.
+ */
+async function loadTenantTimeZone({ pool, tenantId } = {}) {
+  const id = Number(tenantId);
+  if (!Number.isSafeInteger(id) || id <= 0) throw Object.assign(new Error('A valid tenantId is required'), { code: 'TENANT_REQUIRED' });
+  if (!pool || typeof pool.connect !== 'function') {
+    throw Object.assign(new Error('Database pool is unavailable'), { code: 'POOL_UNAVAILABLE' });
+  }
+  const client = await pool.connect();
+  try {
+    await client.query('BEGIN TRANSACTION READ ONLY');
+    const column = await client.query(TENANT_TIME_ZONE_COLUMN_SQL);
+    let timeZone = null;
+    if (column.rows.length) {
+      const row = (await client.query(TENANT_TIME_ZONE_SQL, [id])).rows[0];
+      timeZone = row && row.timezone ? String(row.timezone) : null;
+    }
+    await client.query('COMMIT');
+    return { timeZone, availability: column.rows.length ? 'AVAILABLE' : 'COLUMN_ABSENT' };
+  } catch (err) {
+    try { await client.query('ROLLBACK'); } catch (_) { /* ignore */ }
+    throw err;
+  } finally {
+    client.release();
+  }
+}
+
 const OPTIONAL_TABLES = Object.freeze({
   receipts: 'operator_outcome_receipts',
   stageEvents: 'revenue_events',
@@ -1463,7 +1752,18 @@ async function loadFirstPartyAcquisitionBundle({ pool, tenantId, limit = DEFAULT
 
 module.exports = {
   SPEC,
+  SPEC_REVISION,
   READ_MODEL,
+  READ_MODEL_COMPATIBLE_WITH,
+  ATTRIBUTION_CLASS,
+  DATE_BASIS,
+  TIME_ZONE_SOURCE,
+  RECONCILIATION_STATUS,
+  dayOf,
+  inWindow,
+  resolveReportingTimeZone,
+  attributionClassOf,
+  buildPlatformScopes,
   MEASURE_SOURCE,
   ATTRIBUTION_SCOPE,
   STAGE_EVIDENCE,
@@ -1477,4 +1777,6 @@ module.exports = {
   classifyScope,
   buildFirstPartyAcquisitionReadModel,
   loadFirstPartyAcquisitionBundle,
+  loadTenantTimeZone,
+  TENANT_TIME_ZONE_SQL,
 };

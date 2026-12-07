@@ -894,8 +894,13 @@
     gclid: 256, gbraid: 256, wbraid: 256,
     oppref: 256, opref: 256, utm_source: 128, utm_medium: 128,
     utm_campaign: 256, utm_content: 256, utm_term: 256,
-    landing_page_url: 2048, referrer: 2048
+    landing_page_url: 2048, referrer: 2048,
+    campaign_id_param: 32, landed_at: 40
   };
+  // PENNY-GADS-008: accepted campaign-id parameters, in precedence order
+  // (final URL suffix campaign_id={campaignid}; bare ValueTrack; Google auto-tagging).
+  var ATTRIBUTION_CAMPAIGN_ID_PARAMS = ['campaign_id', 'campaignid', 'gad_campaignid'];
+  var ATTRIBUTION_META_KEYS = ['landing_page_url', 'referrer', 'campaign_id_param', 'landed_at'];
 
   function cleanAttributionValue(value, max) {
     if (value == null || typeof value === 'object') return '';
@@ -915,11 +920,13 @@
   function sanitizeAttributionObject(input) {
     if (!input || typeof input !== 'object' || Array.isArray(input)) return null;
     var out = {};
-    var keys = ATTRIBUTION_QUERY_KEYS.concat(['landing_page_url', 'referrer']);
+    var keys = ATTRIBUTION_QUERY_KEYS.concat(ATTRIBUTION_META_KEYS);
     keys.forEach(function (key) {
       var cleaned = cleanAttributionValue(input[key], ATTRIBUTION_MAX[key]);
       if (cleaned) out[key] = cleaned;
     });
+    if (out.campaign_id_param && (!out.campaign_id || ATTRIBUTION_CAMPAIGN_ID_PARAMS.indexOf(out.campaign_id_param) === -1)) delete out.campaign_id_param;
+    if (out.landed_at && isNaN(Date.parse(out.landed_at))) delete out.landed_at;
     return Object.keys(out).length ? out : null;
   }
 
@@ -927,8 +934,17 @@
     var params = new URLSearchParams(window.location.search || '');
     var raw = {};
     ATTRIBUTION_QUERY_KEYS.forEach(function (key) {
-      if (params.has(key)) raw[key] = params.get(key);
+      if (key !== 'campaign_id' && params.has(key)) raw[key] = params.get(key);
     });
+    for (var i = 0; i < ATTRIBUTION_CAMPAIGN_ID_PARAMS.length; i++) {
+      var value = params.get(ATTRIBUTION_CAMPAIGN_ID_PARAMS[i]);
+      // Skip empty values and an unsubstituted ValueTrack placeholder such as {campaignid}.
+      if (value != null && String(value).trim() && !/^\{.*\}$/.test(String(value).trim())) {
+        raw.campaign_id = value;
+        raw.campaign_id_param = ATTRIBUTION_CAMPAIGN_ID_PARAMS[i];
+        break;
+      }
+    }
     return sanitizeAttributionObject(raw);
   }
 
@@ -939,8 +955,9 @@
     if (!incomingSan) return existingSan;
     var existingPaid = hasPaidAttributionSignals(existingSan);
     var incomingPaid = hasPaidAttributionSignals(incomingSan);
-    if (existingPaid && !incomingPaid) return existingSan;
-    if (!existingPaid && incomingPaid) return Object.assign({}, existingSan, incomingSan);
+    // PENNY-GADS-008: the first paid touch is kept whole; a later click never mixes into it.
+    if (existingPaid) return existingSan;
+    if (incomingPaid) return Object.assign({}, existingSan, incomingSan);
     return Object.assign({}, incomingSan, existingSan, {
       landing_page_url: existingSan.landing_page_url || incomingSan.landing_page_url,
       referrer: existingSan.referrer || incomingSan.referrer
@@ -963,6 +980,7 @@
       ATTRIBUTION_MAX.landing_page_url
     );
     incoming.referrer = cleanAttributionValue(document.referrer || '', ATTRIBUTION_MAX.referrer);
+    incoming.landed_at = new Date().toISOString();
     var merged = mergeSessionAttribution(readStoredAttribution(), sanitizeAttributionObject(incoming));
     if (merged) {
       try { sessionStorage.setItem(ATTRIBUTION_STORAGE_KEY, JSON.stringify(merged)); } catch (_) {}
