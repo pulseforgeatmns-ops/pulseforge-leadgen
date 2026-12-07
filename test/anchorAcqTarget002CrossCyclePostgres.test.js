@@ -32,13 +32,7 @@ function cycleCandidates(plan, startId) {
 }
 
 async function withDisposablePostgres(t, fn) {
-  let pg;
-  try {
-    pg = await startDisposablePostgres('anchor-trigger-event-');
-  } catch (error) {
-    t.skip(`disposable postgres unavailable: ${error.message.split('\n')[0]}`);
-    return;
-  }
+  const pg = await startDisposablePostgres('anchor-trigger-event-');
   const pool = new Pool({ connectionString: pg.connectionString, max: 3 });
   // An idle client terminated by pg.stop() emits 'error' after the test ends;
   // that is teardown, not a test failure.
@@ -158,7 +152,7 @@ test('evidence invalidation removes delivered org and reopens deficits', { timeo
     await cycle.processTriggerEventResearchCycle(pool, { source, cycleId: 'inv1', candidates: [row] });
     const reportBefore = await cycle.buildMaxTriggerEventReporting(pool, source, { researchOnly: true });
     assert.equal(reportBefore.missionComplete, false);
-    await cycle.invalidateOrganization(pool, { source, organizationKey: row.organizationKey, reason: 'procurement_closed' });
+    await cycle.invalidateOrganization(pool, { source, organizationKey: reportBefore.organizations[0].organizationKey, reason: 'procurement_closed' });
     const after = await cycle.loadMissionAllocationState(pool, source);
     assert.equal(after.allocation.qualifiedByCategory.construction_turnover_or_occupancy, 0);
     assert.equal(after.complete, false);
@@ -181,7 +175,7 @@ test('hiring inventory promotes only when delivered batch stays under 20% hiring
       source, cycleId: 'h1', candidates: [mk(5001, 'hiring_shortage')],
     });
     const pending = await pool.query(`SELECT record_kind FROM anchor_trigger_event_records
-      WHERE mission_id=$1 AND organization_key=$2`, [mission.id, 'org-5001']);
+      WHERE mission_id=$1 AND organization_key=$2`, [mission.id, 'name:org 5001']);
     assert.equal(pending.rows[0]?.record_kind, 'inventory_pending');
     assert.equal(hiringOnly.allocation.qualifiedByCategory.hiring_shortage, 0);
     const nonHiring = [];

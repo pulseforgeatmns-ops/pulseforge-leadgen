@@ -58,13 +58,7 @@ async function applySpendSchema(pool) {
 }
 
 async function withPg(t, label, fn) {
-  let pg;
-  try {
-    pg = await startDisposablePostgres(label);
-  } catch (error) {
-    t.skip(`disposable postgres unavailable: ${error.message.split('\n')[0]}`);
-    return;
-  }
+  const pg = await startDisposablePostgres(label);
   const pool = new Pool({ connectionString: pg.connectionString, max: 6 });
   t.after(async () => {
     await pool.end().catch(() => {});

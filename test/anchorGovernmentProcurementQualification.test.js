@@ -78,6 +78,10 @@ test('verified open solicitation qualifies', () => {
       evidenceSummary: 'Open custodial RFP',
       procurement: {
         solicitationId: 'NH-OPEN-1',
+        issuingOrganization: 'Manchester School District',
+        title: 'Custodial services RFP',
+        placeOfPerformance: 'Manchester, NH',
+        submissionDeadline: new Date(Date.now() + 86400000).toISOString(),
         status: 'open',
         statusAuthority: 'verified',
         officialUrl: 'https://example.test/open',

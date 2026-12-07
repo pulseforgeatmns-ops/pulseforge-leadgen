@@ -47,8 +47,9 @@ test('mission allocation ledger matches three-cycle acceptance table', () => {
       targeting,
     });
     nextId += TOTALS[i] - (i ? TOTALS[i - 1] : 0);
-    delivered = plan.delivered;
-    inventory = plan.inventoryPending;
+    delivered.push(...plan.promoted, ...plan.admitted.filter(row => row.recordKind === 'delivered'));
+    inventory = inventory.filter(row => !plan.promoted.includes(row))
+      .concat(plan.admitted.filter(row => row.recordKind === 'inventory_pending'));
     summaries.push(plan.snapshot);
     assert.equal(plan.snapshot.qualifiedTotal, TOTALS[i]);
   }

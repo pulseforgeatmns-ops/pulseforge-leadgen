@@ -55,7 +55,6 @@ async function discoverTriggerEventSerpWorkload(searchDefinition = {}, opts = {}
       {
         triggerCategory: workload.triggerCategory,
         city: workload.city,
-        vertical: workload.vertical || (Array.isArray(workload.verticals) && workload.verticals[0]) || null,
         validateWithPlaces: opts.validateWithPlaces === true,
         placesProvider: opts.placesProvider,
         fetchPage: opts.fetchPage,

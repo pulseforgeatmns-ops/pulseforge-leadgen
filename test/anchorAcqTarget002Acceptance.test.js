@@ -103,9 +103,10 @@ test('C: allocation integrity — 30 unique, caps, shortfalls', () => {
 });
 
 test('D: evidence integrity', () => {
-  const { qualifiesActivePurchasing, qualifiesHiringShortage, evidenceRecord } = require('../services/anchorTriggerEventQualification');
+  const { qualifiesActivePurchasing, evidenceRecord } = require('../services/anchorTriggerEventQualification');
   assert.equal(qualifiesActivePurchasing({ opportunityStatus: 'expired', evidenceSummary: 'RFP' }).qualified, false);
-  assert.equal(qualifiesHiringShortage({ observedFacts: ['job posting only'] }).qualified, false);
+  const { observeTriggerEvent } = require('../services/anchorTriggerEventObservation');
+  assert.equal(observeTriggerEvent('job posting only', 'hiring_shortage'), null);
   const rec = evidenceRecord({ name: 'Acme', eventDate: null, evidenceSummary: 'observed fact', derivedConclusions: ['inferred need'] });
   assert.equal(rec.eventDate, null);
   assert.ok(rec.observedFacts.length || rec.evidenceSummary);

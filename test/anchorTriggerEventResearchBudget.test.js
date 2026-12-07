@@ -102,3 +102,10 @@ test('zero enrichment caps stay enforced regardless of defer flag', () => {
   }), { tenantId: '10' });
   assert.equal(isContactEnrichmentFullyBlocked(auth), true);
 });
+test('trigger authorization cannot raise the cycle dollar and Serp ceilings', () => {
+  const source = sourceWithBudget({ budget: { limits: { cycleUsd: 3, serpQueries: 10 } } });
+  const auth = resolveTriggerEventResearchBudgetAuthorization(source, { tenantId: '10' });
+  assert.equal(auth.limits.cycleUsd, 2);
+  assert.equal(auth.limits.serpQueries, 8);
+  assert.deepEqual(auth.limits.contactEnrichment, { hunter: 0, prospeo: 0, bouncer: 0 });
+});

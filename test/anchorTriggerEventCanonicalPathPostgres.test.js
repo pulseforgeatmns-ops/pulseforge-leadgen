@@ -19,13 +19,7 @@ const { loadMissionAllocationState } = require('../services/anchorTriggerEventAl
 const MIGRATION = path.join(__dirname, '..', 'migrations', '2026-12-07-anchor-trigger-event-allocation.sql');
 
 async function withPg(t, fn) {
-  let pg;
-  try {
-    pg = await startDisposablePostgres('anchor-te-canonical-');
-  } catch (error) {
-    t.skip(`disposable postgres unavailable: ${error.message.split('\n')[0]}`);
-    return;
-  }
+  const pg = await startDisposablePostgres('anchor-te-canonical-');
   const pool = new Pool({ connectionString: pg.connectionString, max: 4 });
   t.after(async () => {
     await pool.end().catch(() => {});
@@ -69,7 +63,7 @@ function nextOrganicHit(category, city) {
     title: `Facility Org ${id} ${city}`,
     link,
     snippet: snippets[category] || 'facility event',
-    _pageHtml: pageHtmlForCategory(category),
+    _pageHtml: pageHtmlForCategory(category, `Facility Org ${id}`, city),
   };
 }
 
@@ -120,7 +114,7 @@ test('canonical two-cycle path: Serp → investigation → PG allocation without
         const segment = url.split('/').filter(Boolean).pop();
         const category = url.split('/').slice(-2, -1)[0];
         if (Object.values(TRIGGER_CATEGORIES).includes(category)) {
-          html = pageHtmlForCategory(category);
+          html = pageHtmlForCategory(category, `Facility Org ${segment}`);
           pages.set(url, html);
         } else if (segment) {
           html = pageHtmlForCategory(TRIGGER_CATEGORIES.opening_or_expansion);
