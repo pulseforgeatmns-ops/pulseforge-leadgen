@@ -1,0 +1,133 @@
+'use strict';
+
+const { test } = require('node:test');
+const assert = require('node:assert/strict');
+const { anchorAcquisitionGatesActive } = require('../utils/anchorAcquisitionGates');
+const { canonicalQualificationForCandidate } = require('../services/acquisitionFacilityBuyerQualification');
+const { recomposeFrozenItemSnapshot, continueAfterRejectedCanaryItem } = require('../services/replacementCanaryAcquisitionRepair');
+const { runMaxPrioritization } = require('../packages/max/workspace/MaxPrioritizationExecutor');
+
+const crm = { prospect_id: 'contact-1', company_id: 'company-1', email: 'buyer@example.test' };
+function decisionPool(decision) {
+  return { async query(sql) {
+    if (sql.includes('to_regclass')) return { rows: [{ t: 'acquisition_candidate_decisions' }] };
+    if (sql.includes('FROM acquisition_candidate_decisions')) return { rows: decision ? [decision] : [] };
+    throw new Error(`Unexpected query: ${sql}`);
+  } };
+}
+
+test('current send-capable Anchor program and its child mission require acquisition gates', () => {
+  assert.equal(anchorAcquisitionGatesActive('10', {}, {
+    id: 'outbound_current', tenant_id: '10', mode: 'shadow', policy: { preparationOnly: false },
+  }), true);
+  assert.equal(anchorAcquisitionGatesActive('10', { orchestrationMissionId: 'source' }, {}), true);
+  assert.equal(anchorAcquisitionGatesActive('13', { orchestrationMissionId: 'source' }, {}), false);
+});
+
+test('ordinary governed Max holds office-interiors before Paige receives a ranked target', async () => {
+  const persisted = [];
+  const pool = { async query(sql, args) {
+    if (sql.includes('to_regclass')) return { rows: [{ t: 'acquisition_candidate_decisions' }] };
+    if (sql.includes('INSERT INTO acquisition_candidate_decisions')) {
+      persisted.push({ disposition: args[7], record: JSON.parse(args[8]), candidateId: args[2] });
+      return { rows: [{ id: args[0] }] };
+    }
+    throw new Error(`Unexpected query: ${sql}`);
+  } };
+  const result = await runMaxPrioritization({
+    mission: { id: 'daily', tenantId: '10', orchestrationMissionId: 'source' },
+    pool,
+    specialistInput: { structuredMission: { market: { segment: 'facility buyers' } },
+      discovery: { rankedProspects: [{ id: 'candidate-1', companyId: 'company-1',
+        name: 'Commercial Office Interiors LLC', vertical: 'commercial_office',
+        rationale: 'Office interiors supplier', evidence: [
+          { statement: 'Listed as office interiors', source: 'google_places', kind: 'facility_buyer' },
+        ] }] } },
+  });
+  assert.equal(result.status, 'SUCCESS');
+  assert.equal(result.contributions.rankedTargets.length, 0);
+  assert.equal(persisted[0].disposition, 'reject');
+  const evidence = [
+    { statement: 'Signs outsourcing janitorial contracts annually', source: 'public_site', kind: 'outsourcing_signal' },
+    { statement: 'Facility operations manager named on leadership page', source: 'public_site', kind: 'facility_operator' },
+  ];
+  const qualified = await runMaxPrioritization({
+    mission: { id: 'daily-2', tenantId: '10', orchestrationMissionId: 'source' }, pool,
+    specialistInput: { structuredMission: { market: { segment: 'facility buyers' } },
+      discovery: { rankedProspects: [{ id: 'candidate-2', companyId: 'company-2',
+        name: 'Example Facilities', vertical: 'medical_clinic', facilityBuyer: true,
+        targetingAlignment: { facilityBuyer: true },
+        rationale: `${evidence[0].statement} ${evidence[1].statement}`, evidence }] } },
+  });
+  assert.equal(qualified.contributions.rankedTargets.length, 1);
+  assert.equal(persisted[1].disposition, 'pursue');
+});
+
+test('persisted rejection remains a hold even when CRM evidence changes', async () => {
+  const decision = { disposition: 'reject', prospect_id: 'contact-1', company_id: 'company-1',
+    record_hash: '3c26ad2358aa47831ad49c9ba89d6f17356cefdbdb6e2becb81a6226b8439381',
+    record: { disqualifiers: ['misclassified_office_interiors_without_buyer_evidence','not_facility_buyer'] } };
+  const result = await canonicalQualificationForCandidate(decisionPool(decision), {
+    tenantId: '10', candidateId: '7004926c-436c-4547-9b03-4be29f313923', crm: {
+      ...crm, acquisition_metadata: { evidence: [
+        { statement: 'Facilities director listed', source: 'site', kind: 'verified_role' },
+        { statement: 'Janitorial RFP posted', source: 'site', kind: 'purchasing_signal' },
+      ] },
+    },
+  });
+  assert.equal(result.code, 'disposition_reject');
+});
+
+test('identity drift and unsourced pursue decisions fail closed', async () => {
+  const base = { disposition: 'pursue', prospect_id: 'contact-1', company_id: 'company-1',
+    record: { evidence: [] } };
+  assert.equal((await canonicalQualificationForCandidate(decisionPool(base), {
+    tenantId: '10', candidateId: 'company-1', crm: { ...crm, company_id: 'other-company' },
+  })).code, 'qualification_identity_mismatch');
+  assert.equal((await canonicalQualificationForCandidate(decisionPool(base), {
+    tenantId: '10', candidateId: 'company-1', crm,
+  })).code, 'insufficient_qualification_evidence');
+});
+
+test('missing decision enters canonical CRM qualification and only sourced buyers proceed', async () => {
+  const decisions = [];
+  const pool = { async query(sql, args) {
+    if (sql.includes('to_regclass')) return { rows: [{ t: 'acquisition_candidate_decisions' }] };
+    if (sql.includes('FROM acquisition_candidate_decisions')) return { rows: decisions.slice(-1) };
+    if (sql.includes('INSERT INTO acquisition_candidate_decisions')) {
+      decisions.push({ id: args[0], candidate_id: args[2], prospect_id: args[3],
+        company_id: args[4], disposition: args[7], record: JSON.parse(args[8]), record_hash: args[9] });
+      return { rows: [{ id: args[0] }] };
+    }
+    throw new Error(`Unexpected query: ${sql}`);
+  } };
+  const noEvidence = await canonicalQualificationForCandidate(pool, {
+    tenantId: '10', candidateId: 'company-1', crm,
+  });
+  assert.equal(noEvidence.ok, false);
+  assert.equal(noEvidence.decision.disposition, 'investigate');
+
+  decisions.length = 0;
+  const statements = [
+    { statement: 'Signs outsourcing janitorial contracts annually', source: 'public_site', kind: 'outsourcing_signal' },
+    { statement: 'Facility operations manager named on leadership page', source: 'public_site', kind: 'facility_operator' },
+  ];
+  const qualified = await canonicalQualificationForCandidate(pool, {
+    tenantId: '10', candidateId: 'company-1', crm: { ...crm, company_name: 'Example Facilities',
+      acquisition_metadata: { evidence: statements,
+        targetingRationale: `${statements[0].statement} ${statements[1].statement}`,
+        targetingAlignment: { facilityBuyer: true } } },
+  });
+  assert.equal(qualified.ok, true);
+  assert.equal(qualified.decision.disposition, 'pursue');
+  assert.equal(decisions.length, 1);
+});
+
+test('frozen repair requires supersession and makes no writes', async () => {
+  const pool = { query() { throw new Error('must not mutate'); } };
+  assert.equal((await recomposeFrozenItemSnapshot({ pool, item: { id: 'item-1' } })).code,
+    'frozen_manifest_immutable');
+  assert.equal((await continueAfterRejectedCanaryItem(pool, {
+    envelope: { id: 'envelope-1' }, rejectedItem: { id: 'item-1' }, qualification: { disposition: 'reject' },
+  })).code, 'envelope_supersession_required');
+});

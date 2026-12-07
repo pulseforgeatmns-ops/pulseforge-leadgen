@@ -207,7 +207,18 @@ async function selectRefillEntries({ prepared, program, store, adapters, existin
         companyId: String(crm?.company_id || ''), email: String(row.item.email || '').toLowerCase(),
         message: row.message, sender: senderResolution.sender, revision: prepared.revision,
         senderResolution: { usedAoSender: senderResolution.usedAoSender, reason: senderResolution.reason } };
-      const reason = candidateReason(row.item, crm, row.message, program?.policy)
+      const qualification = String(tenantId) === '10'
+        ? await require('./acquisitionFacilityBuyerQualification').canonicalQualificationForCandidate(pool, {
+          tenantId, candidateId: entry.candidateId, crm, programId: program.id,
+        }) : null;
+      if (qualification?.ok) {
+        entry.message = { ...entry.message,
+          qualificationRecordHash: qualification.decision.record_hash,
+          qualificationDisposition: 'pursue' };
+        entry.qualification = { disposition: 'pursue', recordHash: qualification.decision.record_hash };
+      }
+      const reason = (qualification && !qualification.ok ? qualification.code : null)
+        || candidateReason(row.item, crm, entry.message, program?.policy)
         || (!entry.companyId ? 'missing_company' : null)
         || existingReason(entry, [...existingItems, ...selected])
         || await store.suppression(entry)
@@ -252,7 +263,7 @@ function buildFirstTouchCopy(row, crm, sender) {
 }
 
 async function selectInventoryRefillEntries({ cleanRows = [], store, adapters, prepared, program,
-  existingItems = [], limit, decisions = [] } = {}) {
+  existingItems = [], limit, decisions = [], pool = null } = {}) {
   const cap = asNonNegInt(limit);
   const selected = [];
   for (const row of cleanRows) {
@@ -269,6 +280,14 @@ async function selectInventoryRefillEntries({ cleanRows = [], store, adapters, p
         || (!entry.companyId ? 'missing_company' : null)
         || (!entry.prospectId ? 'missing_contact' : null)
         || existingReason(entry, [...existingItems, ...selected]);
+      // The generic lifecycle template has no candidate-bound Paige artifact.
+      // Anchor must return to canonical Scout -> Max -> Paige preparation.
+      if (!reason && String(program?.tenant_id || program?.policy?.tenantId) === '10') {
+        const qualification = await require('./acquisitionFacilityBuyerQualification').canonicalQualificationForCandidate(pool, {
+          tenantId: '10', candidateId, crm, programId: program.id,
+        });
+        reason = qualification.ok ? 'candidate_bound_paige_copy_required' : qualification.code;
+      }
       // This fallback only has Anchor copy. Substral must use its reviewed Paige
       // candidates through selectRefillEntries until tenant-specific refill exists.
       if (!reason && [program?.tenant_id, program?.policy?.tenantId, crm?.client_id, crm?.tenant_id]

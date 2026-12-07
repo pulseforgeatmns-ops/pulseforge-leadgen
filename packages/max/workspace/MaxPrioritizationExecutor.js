@@ -169,9 +169,10 @@ async function qualifyPrioritizationPayload(prioritizationPayload, executionInpu
     || {};
   const tenantId = String(mission?.tenantId || mission?.clientId || '');
   const { anchorAcquisitionGatesActive } = require('../../../utils/anchorAcquisitionGates');
-  if (!pool || !anchorAcquisitionGatesActive(tenantId, mission || {}, program)) {
+  if (!anchorAcquisitionGatesActive(tenantId, mission || {}, program)) {
     return prioritizationPayload;
   }
+  if (!pool) throw Object.assign(new Error('qualification_store_required'), { code: 'qualification_store_required' });
   const { applyFacilityBuyerQualification } = require('../../../services/acquisitionFacilityBuyerQualification');
   return applyFacilityBuyerQualification(prioritizationPayload, {
     mission,
