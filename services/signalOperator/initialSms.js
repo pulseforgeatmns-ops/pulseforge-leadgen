@@ -56,8 +56,18 @@ class InitialSmsStore {
       AND $8::timestamptz>=w.starts_at AND $8::timestamptz<=clock_timestamp() AND $9::timestamptz<=clock_timestamp()
       AND $10::timestamptz>clock_timestamp()-interval '5 minutes'
       ON CONFLICT(tenant_id,namespace,event_id,channel) DO NOTHING RETURNING id`,
-    [id,this.tenantId,this.namespace,this.windowId,alert.id,JSON.stringify(alert),this.namespace==='test'?'TEST_ONLY':'PENDING',alert.occurredAt,alert.ingestedAt,alert.knowledgeAt]);
+    [id,this.tenantId,this.namespace,this.windowId,alert.id,JSON.stringify(alert),this.namespace==='test'?'TEST_ONLY':'PENDING',alert.occurredAt,alert.ingestedAt,alert.knowledgeAt])
+      .catch(error=>this.duplicateOf(error,id,alert.id));
     return {id,created:r.rowCount===1};
+  }
+  // The deterministic id encodes the same identity as the arbiter key, but ON CONFLICT
+  // arbitrates only one index: a racing identical insert can still hit the primary key.
+  // Resolve that one case to the stored record after verifying its identity; rethrow all else.
+  async duplicateOf(error,id,eventId) {
+    if(error?.code!=='23505'||error.constraint!=='signal_initial_sms_deliveries_pkey')throw error;
+    const d=(await this.pool.query('SELECT tenant_id,namespace,event_id,channel FROM signal_initial_sms_deliveries WHERE id=$1',[id])).rows[0];
+    if(!d||d.tenant_id!==this.tenantId||d.namespace!==this.namespace||d.event_id!==eventId||d.channel!=='sms')throw new Error('initial_sms_delivery_identity_conflict');
+    return {rowCount:0};
   }
   async claim() {
     if(this.namespace!=='operational')return null;
