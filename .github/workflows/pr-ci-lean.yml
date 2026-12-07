@@ -138,6 +138,19 @@ jobs:
           node-version: '22'
       - uses: ./.github/actions/setup-postgres-environment
       - run: npm ci --ignore-scripts
+      - name: ANCHOR-ACQ-TARGET-002 trigger-event research acceptance (disposable PostgreSQL)
+        run: >-
+          node --require ./test/helpers/denyExternalProviders.cjs --test
+          test/anchorAcqTarget002Acceptance.test.js
+          test/anchorAcqTarget002CrossCycleLedger.test.js
+          test/anchorTriggerEventSourceInvestigation.test.js
+          test/anchorTriggerEventProductionPath.test.js
+          test/anchorTriggerEventProductionPreflight.test.js
+          test/anchorTriggerEventResearchBudget.test.js
+          test/anchorAcqTarget002CrossCyclePostgres.test.js
+          test/anchorTriggerEventCanonicalPathPostgres.test.js
+          test/anchorTriggerEventResearchBudgetPostgres.test.js
+          test/anchorTriggerEventReconciliationWindow.test.js
       - name: Scout per-cycle release concurrency and native admin authorization (no providers)
         env:
           DATABASE_URL: postgresql://localhost:1/pulseforge_test_only

@@ -184,6 +184,27 @@ See GitHub Actions on branch `cursor/anchor-acq-target-002-f900` (PR #1245). Sub
 
 ---
 
+## 14. Canonical trigger-event research production (P0 completion)
+
+| Layer | Change |
+|-------|--------|
+| Max authority | `scoutInput` uses `workflow: trigger_event_research`, category-deficit `inventoryDeficit`, and trigger objectives on `targetContext.triggerEventResearch`; discovery continuation gates on `resolveTriggerEventResearchWorkTarget`, not outbound-only deficit. |
+| Event-first discovery | `services/anchorTriggerEventPublicWebDiscovery.js` + `anchorTriggerEventSourceInvestigation.js`; `DiscoveryCoverageEngine` schedules Serp workloads per objective/city/queryHint; Places remains identity validation only (optional). |
+| Evidence | `primaryTriggerCategory` + `triggerEvidence` preserved through `toDiscoveredCompany`; snippet-only government procurement still fails qualification. |
+| Budget | `trigger_event_serp_query` shares the mission `serpQueries` cap with procurement; `proposeCycleBudgetDistribution` documents the $2 ceiling split. |
+| Reporting | `anchorTriggerEventReporting.buildTriggerEventCycleReporting`; reconciliation prefers `usage.cycleId` + `budgetScope` with execution-window fallback. |
+| Tests | `test/anchorTriggerEventProductionPath.test.js` — Max→Scout delegation, discovery plan, mocked Serp boundary, five-category qualification gates. |
+
+**Proposed production authorization** (unchanged envelope; attach to existing mission payload only):
+
+- `structuredMission.triggerEventResearchBudget.authorized: true`
+- `limits.cycleUsd: 2.0`, `serpQueries: 8`, `google_places: { text_search: 3, place_details: 20 }`, contact enrichment caps `0`, `deferContactEnrichment: true`
+- `targetingHash` must match live `targetingStrategyHash`
+
+**Provider limitations:** Serp organic snippets do not verify open procurement status (`procurement_status_unknown` until verified page evidence); authenticated municipal/vendor portals not integrated; Places identity match may return `places_no_match` without blocking Serp investigation.
+
+---
+
 ## Phase 1 reference (unchanged concepts)
 
 Successor mission carries `structuredMission.targetingStrategy` with allocation **8/7/5/5/5**, eight NH cities, government procurement lane, hiring cap **20%**, segments `managed_facilities` + `restaurant_foh`.

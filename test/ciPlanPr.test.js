@@ -508,6 +508,7 @@ it('ANCHOR-ACQ-TARGET-002 paths select anchor-outbound and max orchestration in 
     'scripts/anchorTriggerEventProductionPreflight.cjs',
     'scripts/anchorTriggerEventBoundedDispatch.cjs',
     'test/anchorAcqTarget002ActivationIdempotencyPostgres.test.js',
+    'services/anchorTriggerEventSourcePage.js',
     'migrations/2026-12-07-anchor-trigger-event-allocation.sql',
   ];
   const maxPaths = [

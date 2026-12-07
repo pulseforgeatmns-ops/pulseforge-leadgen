@@ -170,7 +170,7 @@ async function cycleUsageTotals(client, authorization, cycleId) {
     byOp[row.operation] = Number(row.n);
     cycleUsd += Number(row.usd);
   }
-  const serp = byOp.procurement_serp_query || 0;
+  const serp = (byOp.procurement_serp_query || 0) + (byOp.trigger_event_serp_query || 0);
   return { byOp, cycleUsd, serpQueries: serp };
 }
 
@@ -215,7 +215,8 @@ function createResearchBudgetAdmission({ pool, authorization, cycleId }) {
         const cap = limits.google_places[limitKey];
         const used = totals.byOp[operation] || 0;
         if (used + 1 > cap) throw budgetError('anchor_trigger_research_budget_exhausted');
-      } else if (provider === 'serpapi' && operation === 'procurement_serp_query') {
+      } else if (provider === 'serpapi'
+        && (operation === 'procurement_serp_query' || operation === 'trigger_event_serp_query')) {
         if (totals.serpQueries + 1 > limits.serpQueries) {
           throw budgetError('anchor_trigger_research_budget_exhausted');
         }
