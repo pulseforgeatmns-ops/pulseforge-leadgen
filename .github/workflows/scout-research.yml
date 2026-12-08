@@ -3,6 +3,8 @@ on:
   pull_request:
     paths:
       - 'packages/scout/research/**'
+      - 'packages/scout/memory/**'
+      - 'test/scoutResearchMemory.test.js'
       - 'scripts/scoutEvidenceReaderEval.js'
       - 'services/anchorTriggerEventSourceInvestigation.js'
       - 'services/anchorTriggerEventPublicWebDiscovery.js'
@@ -23,7 +25,7 @@ jobs:
       - run: npm ci --ignore-scripts
       # Hermetic: no network, no database, no paid call is possible in these tests.
       - run: npm run test:scout:research
-      - run: node --test test/anchorTriggerEventYieldRecovery.test.js
+      - run: node --test test/anchorTriggerEventYieldRecovery.test.js test/scoutResearchMemory.test.js test/scoutIntelligenceMemory.test.js test/scoutMarketMemory.test.js
       # The checked-in results document must equal what the harness produces.
       - run: node scripts/scoutEvidenceReaderEval.js --write "$RUNNER_TEMP/results.md" && diff -u docs/SPEC-SCOUT-P0-INTELLIGENCE-FOUNDATION-001-EVAL-RESULTS.md "$RUNNER_TEMP/results.md"
       # A live run is never part of CI: it must refuse without explicit authorization.

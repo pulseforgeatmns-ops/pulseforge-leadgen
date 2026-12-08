@@ -21,6 +21,7 @@ function indexMemories(rows) {
     [MEMORY_TYPES.PERSON]: new Map(),
     [MEMORY_TYPES.CLAIM]: new Map(),
     [MEMORY_TYPES.INVESTIGATION]: new Map(),
+    [MEMORY_TYPES.RESEARCH_NOTE]: new Map(),
   };
   for (const row of rows) {
     const type = row.type;
@@ -141,6 +142,9 @@ function createMemoryIntelligenceStore(snapshot = null) {
       if (knowledge.investigation) {
         upsertMemory(idx[MEMORY_TYPES.INVESTIGATION], knowledge.investigation);
       }
+      for (const note of knowledge.researchNotes || []) {
+        idx[MEMORY_TYPES.RESEARCH_NOTE].set(note.entityKey, clone(note));
+      }
 
       const allRows = [
         ...idx[MEMORY_TYPES.MARKET].values(),
@@ -148,6 +152,7 @@ function createMemoryIntelligenceStore(snapshot = null) {
         ...idx[MEMORY_TYPES.PERSON].values(),
         ...idx[MEMORY_TYPES.CLAIM].values(),
         ...idx[MEMORY_TYPES.INVESTIGATION].values(),
+        ...idx[MEMORY_TYPES.RESEARCH_NOTE].values(),
       ];
       setRows(id, allRows);
 
@@ -346,6 +351,7 @@ function createPostgresIntelligenceStore(pool) {
         ...(knowledge.companies || []),
         ...(knowledge.people || []),
         ...(knowledge.claims || []),
+        ...(knowledge.researchNotes || []),
         knowledge.investigation,
       ].filter(Boolean);
 
