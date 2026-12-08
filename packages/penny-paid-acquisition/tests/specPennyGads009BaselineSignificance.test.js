@@ -21,9 +21,9 @@ function rows({ omit = [], today = 999, prior = 50, current = 20 } = {}) {
 
 function bundle({ dailyRows = rows(), sourceState = 'available', truncated = false, partial = true, campaignStatus = 'ENABLED', historyStart = START } = {}) {
   return {
-    tenantId: 10, identity: { established: true }, account: { customerId: '4171164743', identityVerified: true },
+    contract: 'penny_diagnostic_evidence_v1', tenantId: 10, identity: { established: true, customerId: '4171164743' }, account: { customerId: '4171164743', identityVerified: true },
     reportingTimeZone: { timeZone: 'America/New_York', source: 'google_ads_account_time_zone' },
-    window: { start: '2026-11-25', end: END, days: 14, includesPartialDay: partial, reportingToday: END },
+    window: { start: '2026-11-25', end: END, days: 14, timeZone: 'America/New_York', includesPartialDay: partial, reportingToday: END },
     historyCoverage: { collectedDays: 126, requestedStart: historyStart, satisfied: { priorPeriod: true, trailingMedian: true } },
     sources: {
       daily_metrics: { state: sourceState, truncated, rows: dailyRows, fields: { campaignId: available, date: available, impressions: available, clicks: available, conversions: available, costMicros: available }, windowCoverage: { requested: { start: historyStart, end: END }, earliestRowDate: dailyRows[0]?.date || null } },
@@ -118,6 +118,17 @@ describe('GADS-009 PR 2: observed baselines and four separate judgments', () => 
     const result = buildDiagnosticBaselines(input, { campaignId: ID });
     assert.equal(result.metrics.impressions.comparisons.prior.statisticalConfidence.state, 'not_applicable_inactive_campaign');
     assert.ok(result.limitations.includes('campaign_active_status_not_established'));
+  });
+
+  it('requires the canonical identity and account-local reporting zone before comparisons', () => {
+    const wrongAccount = bundle();
+    wrongAccount.identity.customerId = '9999999999';
+    assert.throws(() => buildDiagnosticBaselines(wrongAccount, { campaignId: ID }), /canonical verified/);
+    const fallbackZone = bundle();
+    fallbackZone.reportingTimeZone.source = 'tenant';
+    const result = buildDiagnosticBaselines(fallbackZone, { campaignId: ID });
+    assert.equal(result.metrics.impressions.current.state, 'baseline_insufficient');
+    assert.ok(result.metrics.impressions.current.reasons.includes('account_reporting_time_zone_not_established'));
   });
 
   it('keeps a paused campaign out of deterioration judgments', () => {

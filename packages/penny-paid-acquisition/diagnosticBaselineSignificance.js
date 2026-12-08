@@ -50,7 +50,7 @@ function campaignStatus(bundle, campaignId) {
   return { status: row.status, row };
 }
 
-function periodEvidence({ start, end, rowMap, zeroDays, activationDate, source, metric }) {
+function periodEvidence({ start, end, rowMap, zeroDays, activationDate, source, metric, zoneVerified }) {
   const expected = days(start, end);
   const missing = [];
   const duplicates = [];
@@ -79,8 +79,9 @@ function periodEvidence({ start, end, rowMap, zeroDays, activationDate, source, 
   const requestCoversPeriod = !!requested && requested.start <= start && requested.end >= end;
   const sourceUsable = source?.state === STATE.AVAILABLE && !source.truncated && source.fields?.[metric]?.state === STATE.AVAILABLE
     && source.fields?.campaignId?.state === STATE.AVAILABLE && source.fields?.date?.state === STATE.AVAILABLE;
-  const complete = sourceUsable && requestCoversPeriod && missing.length === 0 && duplicates.length === 0 && conflictingZeros.length === 0 && beforeActivation.length === 0;
+  const complete = zoneVerified && sourceUsable && requestCoversPeriod && missing.length === 0 && duplicates.length === 0 && conflictingZeros.length === 0 && beforeActivation.length === 0;
   const reasons = [];
+  if (!zoneVerified) reasons.push('account_reporting_time_zone_not_established');
   if (!sourceUsable) reasons.push('source_or_field_unavailable');
   if (!requestCoversPeriod) reasons.push('requested_history_does_not_cover_period');
   if (beforeActivation.length) reasons.push('period_precedes_verified_activation');
@@ -166,11 +167,15 @@ function hardFailureFindings(bundle, campaignId) {
 
 /** Pure PR 2 entrypoint. It consumes PR 1's bundle; it never collects, persists or dispatches. */
 function buildDiagnosticBaselines(bundle, { campaignId, confirmedZeroDays = [], activationEvidence = null, metricRules = {} } = {}) {
-  if (!bundle || !bundle.identity?.established || !bundle.account?.identityVerified || !bundle.tenantId || !bundle.window) throw new Error('verified tenant, account and window required');
+  if (!bundle || bundle.contract !== 'penny_diagnostic_evidence_v1' || !bundle.identity?.established || !bundle.account?.identityVerified
+    || !bundle.tenantId || !bundle.window || String(bundle.identity.customerId) !== String(bundle.account.customerId)) {
+    throw new Error('canonical verified tenant, account and window required');
+  }
   const id = String(campaignId || '');
   if (!/^\d+$/.test(id)) throw new Error('campaignId required');
   const source = bundle.sources?.daily_metrics;
   const window = bundle.window;
+  const zoneVerified = bundle.reportingTimeZone?.source === 'google_ads_account_time_zone' && bundle.reportingTimeZone.timeZone === window.timeZone;
   const partialDayExcluded = window.includesPartialDay === true;
   const end = partialDayExcluded ? shiftDay(window.end, -1) : window.end;
   const effectiveDays = end < window.start ? [] : days(window.start, end);
@@ -187,6 +192,7 @@ function buildDiagnosticBaselines(bundle, { campaignId, confirmedZeroDays = [], 
   const inactive = serving.status !== 'ENABLED';
   const limitations = [];
   if (partialDayExcluded) limitations.push('partial_reporting_day_excluded; equivalent_elapsed_time_unavailable_from_daily_rows');
+  if (!zoneVerified) limitations.push('account_reporting_time_zone_not_established');
   if (!activationDate) limitations.push('campaign_activation_date_unknown');
   if (serving.status === 'PAUSED' || serving.status === 'REMOVED') limitations.push('campaign_inactive_no_deterioration_finding');
   else if (inactive) limitations.push('campaign_active_status_not_established');
@@ -194,7 +200,7 @@ function buildDiagnosticBaselines(bundle, { campaignId, confirmedZeroDays = [], 
   const required = effectiveDays.length ? requiredHistoryDays(effectiveDays.length) : null;
   const metrics = {};
   for (const metric of Object.keys(METRICS)) {
-    const period = (s, e) => periodEvidence({ start: s, end: e, rowMap, zeroDays: zeros, activationDate, source, metric });
+    const period = (s, e) => periodEvidence({ start: s, end: e, rowMap, zeroDays: zeros, activationDate, source, metric, zoneVerified });
     const current = effectiveDays.length ? period(window.start, end) : { state: 'baseline_insufficient', value: null, reasons: ['no_complete_day_in_current_window'] };
     const prior = effectiveDays.length ? period(shiftDay(window.start, -required.shiftDays), shiftDay(end, -required.shiftDays))
       : { state: 'baseline_insufficient', value: null, reasons: ['no_complete_day_in_current_window'] };
