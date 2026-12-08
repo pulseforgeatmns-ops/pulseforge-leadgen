@@ -38,6 +38,19 @@ function isPublicWebTriggerWorkload(workload = {}) {
   return workload.source === SOURCE_TYPES.TRIGGER_EVENT_PUBLIC_WEB;
 }
 
+// Active purchasing qualifies only through the authoritative procurement lane
+// (qualifiesActivePurchasing requires discoveryChannel government_procurement
+// and verified solicitation evidence). Public-web results can never satisfy it.
+function isPublicWebPurchasingWorkload(workload = {}) {
+  return isPublicWebTriggerWorkload(workload)
+    && workload.triggerCategory === 'active_purchasing_or_renewal';
+}
+
+// A hint is demonstrably low-yield only after repeated searches that returned
+// results but never produced a single page-grounded event candidate. Searches
+// that failed or returned nothing say nothing about the strategy.
+const LOW_YIELD_MIN_SEARCHES = 3;
+
 /**
  * Authorized territory + prior coverage carried on the trigger objective
  * (`triggerEventResearch.geographyCoverage`). Absent → no territory filter and
@@ -51,14 +64,23 @@ function geographyContext(triggerEventResearch) {
   authorized.forEach((key, i) => { if (!order.has(key)) order.set(key, i); });
   const byCity = new Map();
   const byHint = new Map();
+  const yieldByHint = new Map();
   for (const row of Array.isArray(geo.searched) ? geo.searched : []) {
     const n = Math.max(0, Number(row.count) || 0);
+    if (row.yieldSearches != null) {
+      const yk = `${row.triggerCategory}|${String(row.queryHint || '').toLowerCase()}`;
+      const agg = yieldByHint.get(yk) || { searches: 0, organic: 0, candidates: 0 };
+      agg.searches += Math.max(0, Number(row.yieldSearches) || 0);
+      agg.organic += Math.max(0, Number(row.organicResults) || 0);
+      agg.candidates += Math.max(0, Number(row.candidates) || 0);
+      yieldByHint.set(yk, agg);
+    }
     const c = `${row.triggerCategory}|${cityKey(row.city)}`;
     byCity.set(c, (byCity.get(c) || 0) + n);
     const h = `${c}|${String(row.queryHint || '').toLowerCase()}`;
     byHint.set(h, (byHint.get(h) || 0) + n);
   }
-  return { authorized: new Set(authorized), order, byCity, byHint };
+  return { authorized: new Set(authorized), order, byCity, byHint, yieldByHint };
 }
 
 /**
@@ -66,6 +88,11 @@ function geographyContext(triggerEventResearch) {
  * least-searched hint first within a city, interleaved so consecutive picks
  * cover different cities before a city's second hint.
  */
+function isLowYieldHint(geo, category, hint) {
+  const agg = geo.yieldByHint.get(`${category}|${String(hint || '').toLowerCase()}`);
+  return Boolean(agg && agg.searches >= LOW_YIELD_MIN_SEARCHES && agg.organic > 0 && agg.candidates === 0);
+}
+
 function orderCategoryWorkloads(list, category, geo) {
   const cities = new Map();
   for (const row of list) {
@@ -76,7 +103,12 @@ function orderCategoryWorkloads(list, category, geo) {
   const hintCount = (row) => geo.byHint.get(
     `${category}|${cityKey(row.city)}|${String(row.queryHint || row.concept || '').toLowerCase()}`) || 0;
   for (const [, rows] of cities) {
-    rows.sort((a, b) => (hintCount(a) - hintCount(b))
+    // Within a city: strategies that have not proven barren first, then least
+    // searched, then the objective's vertical-tier order. A barren strategy is
+    // demoted, never removed: the city and category stay covered.
+    const barren = (row) => (isLowYieldHint(geo, category, row.queryHint || row.concept) ? 1 : 0);
+    rows.sort((a, b) => (barren(a) - barren(b)) || (hintCount(a) - hintCount(b))
+      || (Number(a.hintRank ?? 0) - Number(b.hintRank ?? 0))
       || String(a.queryHint || a.concept || '').localeCompare(String(b.queryHint || b.concept || '')));
   }
   const cityOrder = [...cities.keys()].sort((a, b) => {
@@ -117,8 +149,14 @@ function scheduleTriggerSerpWorkloads(workloads = [], opts = {}) {
   // category, so it can never yield a trigger candidate yet it spends a shared
   // query (or, for the procurement source, takes a slot without making one).
   const uncategorized = workloads.filter((w) => isSerpTriggerWorkload(w) && !w.triggerCategory);
+  // With the procurement lane off, purchasing research cannot qualify at all:
+  // neither the procurement workload nor a public-web purchasing query may take
+  // scarce research capacity. The purchasing deficit and mission allocation are
+  // untouched (deficits are read from the allocation, not from scheduled work).
+  const purchasingDeferred = procurementLaneOff ? workloads.filter(isPublicWebPurchasingWorkload) : [];
   const procurementDeferred = [
     ...(procurementLaneOff ? workloads.filter(isProcurementWorkload) : []),
+    ...purchasingDeferred,
     ...uncategorized,
   ].filter((w, i, all) => all.indexOf(w) === i);
   const serp = workloads.filter((w) => isSerpTriggerWorkload(w) && !procurementDeferred.includes(w));
@@ -194,6 +232,9 @@ function scheduleTriggerSerpWorkloads(workloads = [], opts = {}) {
       authorizedCities: geo.authorized.size ? [...geo.authorized] : null,
       outOfTerritoryDeferred: outOfTerritory.length,
       procurementLaneDeferred: procurementDeferred.filter(isProcurementWorkload).length,
+      purchasingPublicWebDeferred: purchasingDeferred.length,
+      lowYieldDemoted: selected.filter((w) => isPublicWebTriggerWorkload(w)
+        && isLowYieldHint(geo, w.triggerCategory, w.queryHint || w.concept)).length,
       uncategorizedDeferred: uncategorized.length,
       deficits,
       cycleKey,
@@ -204,6 +245,8 @@ function scheduleTriggerSerpWorkloads(workloads = [], opts = {}) {
 module.exports = {
   cityKey,
   isSerpTriggerWorkload,
+  isPublicWebPurchasingWorkload,
+  LOW_YIELD_MIN_SEARCHES,
   deficitMapFromContext,
   scheduleTriggerSerpWorkloads,
 };

@@ -161,7 +161,8 @@ async function settleApiCall(id, outcome = {}, { db = defaultDb() } = {}) {
   const estimate = outcome.estimatedUsd == null ? null : Number(outcome.estimatedUsd);
   if (estimate != null && (!Number.isFinite(estimate) || estimate < 0)) throw new ApiSpendError('invalid_api_estimate');
   await db.query(`UPDATE api_usage_events SET status = $2, estimated_usd = $3,
-    usage = $4::jsonb, http_status = $5, model = COALESCE($6, model), finished_at = NOW()
+    usage = $4::jsonb || jsonb_strip_nulls(jsonb_build_object('budgetScope', usage->'budgetScope',
+      'cycleId', usage->'cycleId', 'targetingHash', usage->'targetingHash')), http_status = $5, model = COALESCE($6, model), finished_at = NOW()
     WHERE id = $1 AND status = 'reserved'`,
   [id, status, estimate, JSON.stringify(outcome.usage || {}), Number.isInteger(outcome.httpStatus) ? outcome.httpStatus : null,
     outcome.model == null ? null : label(outcome.model)]);

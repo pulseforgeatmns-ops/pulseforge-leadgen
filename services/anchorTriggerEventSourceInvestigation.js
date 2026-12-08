@@ -21,6 +21,17 @@ const { canonicalBuyerKey, diagnoseTriggerEvent } = require('./anchorTriggerEven
 
 const GENERIC_BUSINESS_ONLY = /\b(commercial cleaning|janitorial services|we clean offices)\b/i;
 
+// A result that advertises a service, or is a job-board / directory listing, is
+// not a buyer reporting an event. These stop at the snippet screen (no source
+// fetch) unless the snippet itself carries an attributable event statement.
+const VENDOR_ADVERTISING = /\b(free (?:quote|estimate)s?|request a (?:quote|estimate)|get a (?:quote|estimate)|our services|we (?:offer|provide|specialize|serve)|call (?:us )?(?:today|now)|licensed (?:and|&) insured|contractors? (?:near|in) )\b/i;
+const EVENT_STATEMENT_VERB = /\b(opened|opens|will open|cited|was ordered|were ordered|took occupancy|will complete|reported|announced)\b/i;
+const JOB_DIRECTORY_HOSTS = /(?:^|\.)(?:indeed|ziprecruiter|glassdoor|simplyhired|monster|careerbuilder|snagajob|jooble|talent|learn4good|jobrapido|adzuna|neuvoo|salary|jobs\.com|workopolis)\.[a-z.]+$|(?:^|\.)linkedin\.com$/i;
+
+function hostOf(link) {
+  try { return new URL(link).hostname.toLowerCase(); } catch { return ''; }
+}
+
 function categorySupportedByText(category, text) {
   const pattern = CATEGORY_EVENT_PATTERNS[category];
   if (!pattern) return false;
@@ -34,8 +45,14 @@ function preScreenSerpHit(hit = {}, ctx = {}) {
   const snippet = asText(hit.snippet);
   if (!link) return { rejected: true, stage: 'preliminary_screening', reason: 'missing_source_url' };
   const blob = `${title} ${snippet}`.toLowerCase();
+  if (JOB_DIRECTORY_HOSTS.test(hostOf(link))) {
+    return { rejected: true, stage: 'preliminary_screening', reason: 'job_directory_listing' };
+  }
   if (GENERIC_BUSINESS_ONLY.test(blob) && !categorySupportedByText(category, blob)) {
     return { rejected: true, stage: 'preliminary_screening', reason: 'generic_business_description' };
+  }
+  if (VENDOR_ADVERTISING.test(blob) && !EVENT_STATEMENT_VERB.test(blob)) {
+    return { rejected: true, stage: 'preliminary_screening', reason: 'vendor_advertising' };
   }
   if (!categorySupportedByText(category, blob)) {
     return { rejected: true, stage: 'preliminary_screening', reason: 'trigger_event_not_supported_by_snippet' };
@@ -43,12 +60,39 @@ function preScreenSerpHit(hit = {}, ctx = {}) {
   return { rejected: false, link, category };
 }
 
+// Categories a result found under another category's query may be evaluated as.
+// Deficit-bound (ctx.alternateCategories carries only categories whose mission
+// deficit is still open) and never active purchasing, which qualifies only
+// through the authoritative procurement lane.
+function alternateCategoriesFor(ctx = {}) {
+  const seen = new Set([ctx.triggerCategory, TRIGGER_CATEGORIES.active_purchasing_or_renewal]);
+  return (Array.isArray(ctx.alternateCategories) ? ctx.alternateCategories : [])
+    .filter((c) => CATEGORY_EVENT_PATTERNS[c] && !seen.has(c) && seen.add(c));
+}
+
 /**
  * Investigate a Serp organic hit: snippet pre-screen → retrieve source page → page-grounded evidence only.
  * Snippet text is never treated as independently verified source evidence.
+ *
+ * Cross-category recovery: a page found while researching one category is also
+ * evaluated, with the identical strict extraction and qualification, against any
+ * other category whose mission deficit is open. The source page, not the query
+ * that surfaced it, decides which event it evidences; the originating category
+ * is kept as provenance.
  */
 async function investigateSerpHit(hit = {}, ctx = {}) {
-  const pre = preScreenSerpHit(hit, ctx);
+  const alternates = alternateCategoriesFor(ctx);
+  let category = ctx.triggerCategory;
+  let route = 'queried_category';
+  let pre = preScreenSerpHit(hit, ctx);
+  if (pre.rejected && pre.reason === 'trigger_event_not_supported_by_snippet') {
+    const blob = `${asText(hit.title)} ${asText(hit.snippet)}`.toLowerCase();
+    const alternate = alternates.find((c) => categorySupportedByText(c, blob));
+    if (alternate) {
+      const rescreened = preScreenSerpHit(hit, { ...ctx, triggerCategory: alternate });
+      if (!rescreened.rejected) { pre = rescreened; category = alternate; route = 'snippet_other_category'; }
+    }
+  }
   if (pre.rejected) return pre;
 
   const page = await fetchTriggerSourcePage(pre.link, { fetchPage: ctx.fetchPage });
@@ -62,7 +106,18 @@ async function investigateSerpHit(hit = {}, ctx = {}) {
     };
   }
 
-  const { observation, reason: extractionReason } = diagnoseTriggerEvent(page.pageText, pre.category, ctx.freshness);
+  let { observation, reason: extractionReason } = diagnoseTriggerEvent(page.pageText, category, ctx.freshness);
+  if (!observation) {
+    for (const alternate of alternates.filter((c) => c !== category)) {
+      const found = diagnoseTriggerEvent(page.pageText, alternate, ctx.freshness);
+      if (found.observation) {
+        ({ observation } = found);
+        category = alternate;
+        route = 'page_other_category';
+        break;
+      }
+    }
+  }
   if (!observation) {
     return {
       rejected: true,
@@ -72,6 +127,10 @@ async function investigateSerpHit(hit = {}, ctx = {}) {
       sourceInvestigation: page,
     };
   }
+  const crossCategory = category !== ctx.triggerCategory
+    ? { queriedCategory: ctx.triggerCategory, evaluatedCategory: category, route }
+    : null;
+  pre = { ...pre, category };
   const { organizationName, facilityLocation, eventDate, excerpt, purchasingStatus } = observation;
   const evidenceUrl = page.finalUrl || pre.link;
   const triggerEvidence = evidenceRecord({
@@ -92,6 +151,7 @@ async function investigateSerpHit(hit = {}, ctx = {}) {
       finalUrl: page.finalUrl,
       freshness: 'fresh',
       evidenceAuthority: 'source_page_excerpt',
+      ...(crossCategory ? { crossCategoryRecovery: crossCategory } : {}),
     },
   });
 
@@ -106,6 +166,7 @@ async function investigateSerpHit(hit = {}, ctx = {}) {
     primaryTriggerCategory: pre.category,
     triggerEvidence,
     organizationKey: canonicalBuyerKey(organizationName),
+    ...(crossCategory ? { crossCategoryRecovery: crossCategory } : {}),
   };
 
   if (ctx.validateWithPlaces) {
@@ -152,6 +213,7 @@ function buildCandidateFromSerpHit(hit, ctx) {
 
 module.exports = {
   CATEGORY_EVENT_PATTERNS,
+  alternateCategoriesFor,
   buildCandidateFromSerpHit,
   investigateSerpHit,
   preScreenSerpHit,
