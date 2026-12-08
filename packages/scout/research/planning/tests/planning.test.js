@@ -158,7 +158,8 @@ test('planning library is isolated: no production import, and no persistence, sc
   for (const f of fs.readdirSync(dir).filter((x) => x.endsWith('.js'))) {
     const src = fs.readFileSync(path.join(dir, f), 'utf8');
     for (const m of src.matchAll(/require\(\s*['"]([^'"]+)['"]\s*\)/g)) {
-      assert.ok(/^\.\/[A-Za-z]+$/.test(m[1]), `${f} requires ${m[1]}`);
+      // the only non-sibling import is the pure, side-effect-free shared price estimator
+      assert.ok(/^\.\/[A-Za-z]+$/.test(m[1]) || m[1] === '../../../../utils/apiPricing' || m[1] === 'node:crypto', `${f} requires ${m[1]}`);
     }
     assert.ok(!/process\.env|pool\.|DATABASE_URL|fetch\(|axios/.test(src), f);
   }

@@ -17,3 +17,12 @@ Planner failure policy: bounded replanning (at most 2, code-generated feedback o
 - 90-day retention for `confusable_actor_pattern` and `vocabulary` notes is an assumption.
 - The durable memory path is tested against a fake pool only, not a real PostgreSQL.
 - The planner, reflector and investigator have no model prompts yet; the shared budget is not wired into the production research budget admission.
+
+## R2: the integrated research loop (library, disabled)
+`planning/ResearchLoop.js` is one cycle: comprehend → plan (bounded replanning, then blocked) → execute ranked intents through a deterministic port → adaptive investigation → reflect, all on ONE shared mission budget.
+- **Comprehension** (`comprehension.js`, `scout_objective_comprehension_v1`): may only narrow the approved categories and cities; ambiguities are returned for the operator, never guessed through.
+- **Prompts** (`prompts.js`): planner, reflector, investigator and comprehension; every page, note or fact is delimited untrusted data; rejection feedback is code-generated only. Prompts grant no authority.
+- **Shared deterministic admission**: every call is priced by the shared `estimateClaudeReservation`, reserved on the mission budget, then settled; unpriced, unauthorized or over-ceiling requests are refused, and failed calls keep their reservation. The planner is priced at its maximum input bound because its reservation precedes its prompt. The planner operation allows 4 calls per cycle (one comprehension plus three planning attempts).
+- **Adaptive investigation** inside the single authorized cycle: depth ≤ 2, ≤ 4 followed steps, a step must quote the page and link only to a link on it, no repeated step, and budget refusal stops it quietly.
+- **Max seam** (`MaxResearchRequest.js`): accepts only a router-dispatched request, requires a durable task id when `MAX_DURABLE_TASKS` is on and an operator-authorized cycle budget; `SCOUT_RESEARCH_LOOP` and `SCOUT_RESEARCH_MODEL_EXECUTION` are both off and neither is set anywhere. It reports to Max a bounded `replenishment.status` and never "admitted".
+- **PostgreSQL**: `test/scoutResearchMemoryPostgres.test.js` runs the durable memory path on a disposable PostgreSQL (persist/retrieve, idempotence, tenant isolation, 30/90/180-day lifecycle and revalidation, no new tables). It cannot run as root, so it was not run in this container; the CI step fails on a skip.

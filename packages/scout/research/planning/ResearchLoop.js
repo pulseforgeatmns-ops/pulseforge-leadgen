@@ -1,0 +1,158 @@
+'use strict';
+
+/**
+ * One coherent research cycle: comprehend -> plan -> execute intents -> adaptive
+ * investigation -> reflect, inside ONE authorized cycle and ONE shared budget.
+ *
+ * Every model call goes through `admit()`: a deterministic price (shared
+ * `estimateClaudeReservation`) -> `budget.reserve` -> call -> `budget.settle`.
+ * An unpriced request, an unauthorized operation or an exhausted ceiling is a
+ * refusal, never a retry or a cheaper substitute. Failed or uncertain calls keep
+ * their full reservation. Adaptive investigation is bounded (depth, steps,
+ * per-cycle investigator cap, visited set) and stops quietly on refusal.
+ *
+ * Ports (all injected; this module owns no provider, database or scheduler):
+ *   models.{comprehend,plan,reflect,investigate}({system,user,maxTokens}) -> raw object
+ *   ports.executeIntent(intent) -> {hits:[Hit], facts:[{id,...}]}   deterministic search+read+verify
+ *   ports.followStep(step, hit) -> {hits:[Hit], facts:[...]}        deterministic follow of a validated step
+ *   ports.memory.{retrieve(), persist(notes)}                       optional advisory memory
+ * Hit = {sourceId, pageText, linkedUrls:Set, outcome:'verified'|'needs_investigation'|'rejected'|'no_event', missing?}
+ * Nothing here admits a candidate: `admissionEligible` is always false.
+ */
+
+const { estimateClaudeReservation } = require('../../../../utils/apiPricing');
+const { OPERATIONS } = require('./OperationContracts');
+const { validateComprehension, validateComprehensionAgainstMission } = require('./comprehension');
+const { validateReflection, validateNextStep } = require('./contracts');
+const { gateReflection, validateNextStepAgainstPage } = require('./PlanValidator');
+const { runPlanningCycle } = require('./PlanningLoop');
+const P = require('./prompts');
+
+const DEFAULTS = Object.freeze({ maxDepth: 2, maxFollowSteps: 4 });
+
+function priceFor(operation, model, system, user) {
+  const spec = OPERATIONS[operation];
+  if (!spec) return null;
+  const usd = estimateClaudeReservation({ model, max_tokens: spec.maxOutputTokens, system: [{ type: 'text', text: system }], messages: [{ role: 'user', content: [{ type: 'text', text: user.slice(0, spec.maxInputChars) }] }] });
+  return typeof usd === 'number' ? usd : null;
+}
+
+async function runResearchCycle({ request, mission, models, ports = {}, budget, modelId, limits = {} } = {}) {
+  if (!request || !mission || !models || !budget || !modelId) throw new Error('runResearchCycle requires request, mission, models, budget and modelId');
+  const lim = { ...DEFAULTS, ...limits };
+  const report = {
+    missionId: request.missionId, cycleId: request.cycleId, state: 'planned', replenishmentStatus: null,
+    comprehension: null, plan: null, attempts: [], hits: [], investigations: [], reflection: null, notes: [], stoppedBy: null,
+    admissionEligible: false, budget: null,
+  };
+  budget.startCycle();
+
+  // Deterministic admission wrapper: price, reserve, call, settle.
+  async function admit(operation, build, call) {
+    const { system, user } = build;
+    const usd = priceFor(operation, modelId, system, user);
+    const id = await budget.reserve({ operation, missionId: request.missionId, estimatedUsd: usd }); // throws BudgetRefusal
+    try {
+      const out = await call({ system, user, maxTokens: OPERATIONS[operation].maxOutputTokens });
+      await budget.settle(id, { status: 'ok', estimatedUsd: usd });
+      return out;
+    } catch (err) {
+      await budget.settle(id, { status: 'failed' });
+      throw err;
+    }
+  }
+  const finish = (state, replenishmentStatus, stoppedBy = null) => {
+    report.state = state; report.replenishmentStatus = replenishmentStatus; report.stoppedBy = stoppedBy || report.stoppedBy; report.budget = budget.snapshot(); return report;
+  };
+
+  // 1. Comprehension (one attempt; ambiguity is reported, not guessed through)
+  let comp;
+  try {
+    const raw = await admit('scout_research_planner', { system: P.SYSTEM.comprehension, user: P.comprehensionContent({ mission, objectiveText: request.objectiveText }) }, models.comprehend);
+    comp = validateComprehension(raw);
+    const v = validateComprehensionAgainstMission(comp, mission);
+    if (!v.ok) { report.attempts.push({ stage: 'comprehension', outcome: 'mission_rejected', findings: v.findings }); return finish('blocked', 'blocked', 'objective_not_comprehended'); }
+  } catch (err) {
+    report.attempts.push({ stage: 'comprehension', outcome: err.code === 'operation_not_authorized' || err.name === 'BudgetRefusal' ? 'budget_refused' : 'failed', findings: [] });
+    return finish('blocked', 'blocked', err.name === 'BudgetRefusal' ? 'planner_budget_refused' : 'objective_not_comprehended');
+  }
+  report.comprehension = comp;
+
+  // 2. Advisory memory + plan (bounded replanning, then blocked)
+  const notes = ports.memory ? await ports.memory.retrieve().catch(() => []) : [];
+  // The planner's reservation is taken BEFORE its prompt exists (feedback changes the size), so it is priced at the
+  // operation's maximum input bound: deterministic and conservative. Settlement happens after the call.
+  let held = null;
+  const plannerPrice = priceFor('scout_research_planner', modelId, P.SYSTEM.planner, 'x'.repeat(OPERATIONS.scout_research_planner.maxInputChars));
+  const planned = await runPlanningCycle({
+    mission, maxReplans: lim.maxReplans,
+    reserve: async () => { held = await budget.reserve({ operation: 'scout_research_planner', missionId: request.missionId, estimatedUsd: plannerPrice }); },
+    propose: async ({ attempt, feedback }) => {
+      const id = held; held = null;
+      try {
+        const out = await models.plan({ system: P.SYSTEM.planner, user: P.plannerContent({ mission, comprehension: comp, notes, observations: request.observations || [], attempt, feedback }), maxTokens: OPERATIONS.scout_research_planner.maxOutputTokens });
+        await budget.settle(id, { status: 'ok', estimatedUsd: plannerPrice });
+        return out;
+      } catch (err) { await budget.settle(id, { status: 'failed' }); throw err; }
+    },
+  });
+  report.attempts.push(...planned.attempts.map((a) => ({ stage: 'plan', ...a })));
+  if (planned.state !== 'planned') return finish('blocked', 'blocked', planned.blocked.reasonCode);
+  report.plan = planned.plan;
+
+  // 3. Execute intents in rank order (deterministic path), collecting funnel facts
+  const facts = [];
+  const hits = [];
+  for (const intent of [...planned.plan.intents].sort((a, b) => a.rank - b.rank)) {
+    const out = await ports.executeIntent(intent);
+    facts.push(...(out.facts || []));
+    for (const h of out.hits || []) hits.push({ ...h, intentId: intent.id, depth: 0 });
+  }
+
+  // 4. Adaptive investigation within this cycle only
+  const visited = new Set();
+  let steps = 0;
+  const queue = hits.filter((h) => h.outcome === 'needs_investigation');
+  while (queue.length && steps < lim.maxFollowSteps) {
+    const hit = queue.shift();
+    if (hit.depth >= lim.maxDepth) { report.investigations.push({ sourceId: hit.sourceId, outcome: 'depth_limit' }); continue; }
+    let step;
+    try {
+      const raw = await admit('scout_research_investigator', { system: P.SYSTEM.investigator, user: P.investigatorContent({ hit }) }, models.investigate);
+      step = validateNextStep(raw);
+    } catch (err) {
+      if (err.name === 'BudgetRefusal') { report.investigations.push({ sourceId: hit.sourceId, outcome: `stopped_${err.code}` }); report.stoppedBy = report.stoppedBy || err.code; break; }
+      report.investigations.push({ sourceId: hit.sourceId, outcome: 'step_invalid' }); continue;
+    }
+    const check = validateNextStepAgainstPage(step, { pageText: hit.pageText, linkedUrls: hit.linkedUrls || new Set() });
+    const dedupe = `${step.action}|${step.target}`;
+    if (!check.ok || step.hitRef.sourceId !== hit.sourceId || visited.has(dedupe)) {
+      report.investigations.push({ sourceId: hit.sourceId, outcome: check.ok ? 'duplicate_or_foreign' : 'step_rejected', findings: check.findings }); continue;
+    }
+    visited.add(dedupe); steps += 1;
+    const out = await ports.followStep(step, hit);
+    facts.push(...(out.facts || []));
+    report.investigations.push({ sourceId: hit.sourceId, outcome: 'followed', action: step.action });
+    for (const h of out.hits || []) {
+      const next = { ...h, intentId: hit.intentId, depth: hit.depth + 1, parentSourceId: hit.sourceId };
+      hits.push(next);
+      if (next.outcome === 'needs_investigation') queue.push(next);
+    }
+  }
+  report.hits = hits.map((h) => ({ sourceId: h.sourceId, intentId: h.intentId, depth: h.depth, outcome: h.outcome }));
+
+  // 5. Reflection (one call); only fact-cited output survives the gate
+  const verified = hits.filter((h) => h.outcome === 'verified').length;
+  try {
+    const raw = await admit('scout_research_reflector', { system: P.SYSTEM.reflector, user: P.reflectorContent({ missionId: request.missionId, cycleId: request.cycleId, facts }) }, models.reflect);
+    const gated = gateReflection(validateReflection(raw), new Set(facts.map((f) => f.id)), { missionId: request.missionId, cycleId: request.cycleId });
+    report.reflection = { diagnoses: gated.diagnoses, changes: gated.changes, dropped: gated.dropped };
+    report.notes = gated.notes;
+    if (ports.memory && gated.notes.length) await ports.memory.persist(gated.notes, { missionId: request.missionId, cycleId: request.cycleId });
+  } catch (err) {
+    report.reflection = { skipped: err.name === 'BudgetRefusal' ? err.code : 'reflection_invalid' };
+  }
+  return finish('completed', verified > 0 ? 'replenished' : 'zero_yield');
+}
+
+module.exports = { DEFAULTS, priceFor, runResearchCycle };

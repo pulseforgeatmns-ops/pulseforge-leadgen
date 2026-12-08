@@ -5,6 +5,8 @@ on:
       - 'packages/scout/research/**'
       - 'packages/scout/memory/**'
       - 'test/scoutResearchMemory.test.js'
+      - 'test/scoutResearchMemoryPostgres.test.js'
+      - 'test/helpers/disposablePostgres.js'
       - 'scripts/scoutEvidenceReaderEval.js'
       - 'services/anchorTriggerEventSourceInvestigation.js'
       - 'services/anchorTriggerEventPublicWebDiscovery.js'
@@ -26,6 +28,8 @@ jobs:
       # Hermetic: no network, no database, no paid call is possible in these tests.
       - run: npm run test:scout:research
       - run: node --test test/anchorTriggerEventYieldRecovery.test.js test/scoutResearchMemory.test.js test/scoutIntelligenceMemory.test.js test/scoutMarketMemory.test.js
+      # Real PostgreSQL verification of durable research memory. A skip is a failure here: the point is that it ran.
+      - run: node --test test/scoutResearchMemoryPostgres.test.js | tee "$RUNNER_TEMP/pg.log"; grep -q '^# skipped 0' "$RUNNER_TEMP/pg.log" && grep -q '^# fail 0' "$RUNNER_TEMP/pg.log"
       # The checked-in results document must equal what the harness produces.
       - run: node scripts/scoutEvidenceReaderEval.js --write "$RUNNER_TEMP/results.md" && diff -u docs/SPEC-SCOUT-P0-INTELLIGENCE-FOUNDATION-001-EVAL-RESULTS.md "$RUNNER_TEMP/results.md"
       # A live run is never part of CI: it must refuse without explicit authorization.
