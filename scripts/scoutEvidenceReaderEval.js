@@ -21,7 +21,8 @@ const fs = require('node:fs');
 const path = require('node:path');
 const { runEvaluation } = require('../packages/scout/research/eval/runEvaluation');
 const { formatReport } = require('../packages/scout/research/eval/formatReport');
-const { plan, runLiveEvaluation } = require('../packages/scout/research/eval/liveEvaluation');
+const { plan, runLiveEvaluation, runCompatibilityProbe } = require('../packages/scout/research/eval/liveEvaluation');
+const { sanitizedProviderError } = require('../packages/scout/research/eval/providerError');
 
 function parseArgs(argv) {
   const out = { _: [] };
@@ -36,6 +37,7 @@ function parseArgs(argv) {
 }
 
 async function live(a) {
+  if (a.live && a.probe) { console.error('choose --live or --probe'); process.exit(2); }
   const missing = [];
   if (!a['model-id']) missing.push('--model-id');
   if (!(Number(a['max-usd']) > 0)) missing.push('--max-usd <positive number>');
@@ -48,27 +50,29 @@ async function live(a) {
   const client = new Anthropic({ apiKey: process.env.SCOUT_EVAL_ANTHROPIC_API_KEY, maxRetries: 0 });
   if (a.preflight) {
     // Free: models.retrieve consumes no tokens. Confirms the id exists for this key.
-    try { const m = await client.models.retrieve(a['model-id']); console.error(`preflight ok: ${m && m.id}`); } catch (e) { console.error(`preflight failed: ${e.status || ''} ${e.message}`); process.exit(2); }
+    try { const m = await client.models.retrieve(a['model-id']); console.error(`preflight ok: ${m && m.id}`); } catch (e) { console.error(`preflight failed: ${JSON.stringify(sanitizedProviderError(e))}`); process.exit(2); }
   }
   let result;
   try {
-    result = await runLiveEvaluation({ client, modelId: a['model-id'], maxUsd: Number(a['max-usd']), maxCalls: Number(a['max-calls']) });
+    result = a.probe
+      ? await runCompatibilityProbe({ client, modelId: a['model-id'], maxUsd: Number(a['max-usd']), maxCalls: Number(a['max-calls']) })
+      : await runLiveEvaluation({ client, modelId: a['model-id'], maxUsd: Number(a['max-usd']), maxCalls: Number(a['max-calls']) });
   } catch (e) {
     if (e.code) { console.error(`live evaluation refused: ${e.message}`); process.exit(2); }
     throw e;
   }
   const outDir = a.out || path.join('artifacts', 'scout-evidence-reader-eval');
   fs.mkdirSync(outDir, { recursive: true });
-  const file = path.join(outDir, `live-${new Date().toISOString().replace(/[:.]/g, '-')}.json`);
+  const file = path.join(outDir, `${a.probe ? 'probe' : 'live'}-${new Date().toISOString().replace(/[:.]/g, '-')}.json`);
   fs.writeFileSync(file, JSON.stringify(result, null, 2));
   const { raw, ...summary } = result;
   console.log(JSON.stringify({ ...summary, rawResultFile: file }, null, 2));
-  process.exit(result.acceptance.verdict === 'PASS' ? 0 : 3);
+  process.exit(a.probe ? (result.status === 'read' && !result.spend.refused ? 0 : 3) : (result.acceptance.verdict === 'PASS' ? 0 : 3));
 }
 
 (async () => {
   const a = parseArgs(process.argv.slice(2));
-  if (a.live) return live(a);
+  if (a.live || a.probe) return live(a);
   if (a.plan) {
     if (!a['model-id']) { console.error('--plan requires --model-id'); process.exit(2); }
     console.log(JSON.stringify(plan(a['model-id']), null, 2));

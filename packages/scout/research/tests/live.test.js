@@ -4,7 +4,7 @@ const test = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
-const { runLiveEvaluation, plan, HARD_MAX_USD, servedOk } = require('../eval/liveEvaluation');
+const { runLiveEvaluation, runCompatibilityProbe, plan, HARD_MAX_USD, PROBE_MAX_USD, servedOk } = require('../eval/liveEvaluation');
 const { fakeClient, MODEL } = require('../eval/runEvaluation');
 const { CASES } = require('../eval/corpusIndex');
 const { PROBES } = require('../eval/corpusOwnership');
@@ -77,6 +77,84 @@ test('served-model mismatch, unreported model, provider 4xx, truncation and repe
   const flaky = await run(fakeClient(async () => { throw Object.assign(new Error('overloaded'), { status: 529 }); }));
   assert.equal(flaky.calls, 3); assert.equal(flaky.aborted, 'consecutive_degraded');
   for (const r of [wrong, unreported, four, trunc, flaky]) assert.equal(r.acceptance.verdict, 'FAIL');
+});
+
+test('HTTP 400 keeps only sanitized Anthropic reason and request ID in the saved result', async () => {
+  const key = 'sk-ant-secret-example';
+  const err = Object.assign(new Error(`400 x-api-key: ${key}`), {
+    status: 400, requestID: 'req_test_400', type: 'invalid_request_error',
+    headers: { get: (name) => name === 'request-id' ? 'req_test_400' : key, authorization: key },
+    error: { type: 'error', error: { type: 'invalid_request_error',
+      message: `output_config.format.schema is invalid; authorization: ${key}` } },
+  });
+  const result = await run(fakeClient(async () => { throw err; }));
+  assert.equal(result.calls, 1);
+  assert.equal(result.aborted, 'provider_request_rejected:http_400');
+  assert.deepEqual(result.raw[0].providerError, { status: 400, type: 'invalid_request_error',
+    message: 'output_config.format.schema is invalid; authorization: [redacted]', requestId: 'req_test_400' });
+  assert.ok(!JSON.stringify(result).includes(key));
+  assert.equal(result.spend.uncertain, 1);
+  assert.equal(result.spend.openReservations, 0);
+});
+
+test('installed Anthropic SDK sends the intended request and exposes a mocked 400 safely', async () => {
+  const Anthropic = require('@anthropic-ai/sdk');
+  let requests = 0;
+  const client = new Anthropic({ apiKey: 'sk-ant-test-only', maxRetries: 0,
+    fetch: async (_url, init) => {
+      requests += 1;
+      const body = JSON.parse(init.body);
+      assert.equal(body.model, MODEL);
+      assert.equal(body.max_tokens, 3000);
+      assert.equal(body.output_config.effort, 'low');
+      assert.deepEqual(body.output_config.format.schema, READING_OUTPUT_SCHEMA);
+      assert.equal(body.output_config.format.type, 'json_schema');
+      assert.equal(body.messages.length, 1);
+      return new Response(JSON.stringify({ type: 'error', error: { type: 'invalid_request_error',
+        message: 'output_config.format.schema: simulated incompatibility' } }),
+      { status: 400, headers: { 'content-type': 'application/json', 'request-id': 'req_sdk_mock' } });
+    } });
+  const result = await runCompatibilityProbe({ client, modelId: MODEL, maxUsd: PROBE_MAX_USD, maxCalls: 1 });
+  assert.equal(requests, 1);
+  assert.deepEqual(result.providerError, { status: 400, type: 'invalid_request_error',
+    message: 'output_config.format.schema: simulated incompatibility', requestId: 'req_sdk_mock' });
+  assert.equal(result.spend.uncertain, 1);
+  assert.ok(!JSON.stringify(result).includes('sk-ant-test-only'));
+});
+
+test('compatibility probe enforces a separate one-call ceiling and retains failed reservation', async () => {
+  let calls = 0;
+  const client = fakeClient(async () => { calls += 1; throw Object.assign(new Error('400'), {
+    status: 400, requestID: 'req_probe', error: { error: { type: 'invalid_request_error', message: 'unsupported output_config.effort' } },
+  }); });
+  for (const args of [{ maxUsd: PROBE_MAX_USD + 0.001, maxCalls: 1 }, { maxUsd: PROBE_MAX_USD, maxCalls: 2 },
+    { maxUsd: 0.001, maxCalls: 1 }]) {
+    await assert.rejects(runCompatibilityProbe({ client, modelId: MODEL, ...args }));
+  }
+  assert.equal(calls, 0);
+  const result = await runCompatibilityProbe({ client, modelId: MODEL, maxUsd: PROBE_MAX_USD, maxCalls: 1 });
+  assert.equal(calls, 1);
+  assert.equal(result.calls, 1);
+  assert.equal(result.providerError.message, 'unsupported output_config.effort');
+  assert.equal(result.providerError.requestId, 'req_probe');
+  assert.ok(result.spend.committedUsd > 0 && result.spend.committedUsd <= PROBE_MAX_USD);
+  assert.equal(result.spend.uncertain, 1);
+  assert.equal(result.spend.openReservations, 0);
+  assert.equal(result.acceptance, 'diagnostic_only_no_full_evaluation_acceptance');
+});
+
+test('compatibility probe success remains diagnostic and uses one settled call', async () => {
+  let calls = 0;
+  const client = fakeClient(async () => { calls += 1; return ok(JSON.stringify(CASES[0].honest)); });
+  const result = await runCompatibilityProbe({ client, modelId: MODEL, maxUsd: PROBE_MAX_USD, maxCalls: 1 });
+  assert.equal(calls, 1);
+  assert.equal(result.status, 'read');
+  assert.equal(result.calls, 1);
+  assert.equal(result.spend.attempts, 1);
+  assert.equal(result.spend.settled, 1);
+  assert.equal(result.spend.openReservations, 0);
+  assert.ok(result.spend.committedUsd <= PROBE_MAX_USD);
+  assert.equal(result.acceptance, 'diagnostic_only_no_full_evaluation_acceptance');
 });
 
 test('a dated snapshot of the requested model is accepted; a different family is not', () => {
