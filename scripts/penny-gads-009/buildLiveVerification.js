@@ -53,7 +53,7 @@ function build() {
   parts.push("const { collectDiagnosticEvidence, buildCapabilityMatrix } = __req('./diagnosticEvidenceCollector');");
   parts.push("const { canAssertNoProblem } = __req('./diagnosticEvidenceContract');");
   parts.push(fs.readFileSync(path.join(__dirname, 'liveVerificationBody.js'), 'utf8').replace(/^'use strict';\s*$/m, ''));
-  return `${parts.join('\n')}\n`;
+  return `${parts.join('\n').trimEnd()}\n`;
 }
 
 if (require.main === module) {

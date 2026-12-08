@@ -1377,5 +1377,4 @@ Read-only: Google Ads OAuth refresh + googleAds:search (budget ${SEARCH_BUDGET})
 }
 
 main().catch((e) => { console.error('FAIL: verification aborted:', e && e.code ? e.code : 'error', String((e && e.message) || e).slice(0, 200)); process.exit(1); });
-
 PENNY_GADS_009_EOF
