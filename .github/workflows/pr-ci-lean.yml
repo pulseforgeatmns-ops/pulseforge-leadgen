@@ -159,6 +159,8 @@ jobs:
           test/anchorTriggerEventDeliveredAllocation.test.js
           test/anchorTriggerEventBudgetSettlementPostgres.test.js
           test/anchorTriggerEventFullEntrypointPostgres.test.js
+          test/anchorTriggerEventYieldRecovery.test.js
+          test/anchorTriggerEventYieldRecoveryPostgres.test.js
       - name: Scout per-cycle release concurrency and native admin authorization (no providers)
         env:
           DATABASE_URL: postgresql://localhost:1/pulseforge_test_only

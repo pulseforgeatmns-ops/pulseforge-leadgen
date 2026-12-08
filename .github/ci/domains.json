@@ -327,6 +327,8 @@
       "test/anchorTriggerEventDeliveredAllocation.test.js",
       "test/anchorTriggerEventBudgetSettlementPostgres.test.js",
       "test/anchorTriggerEventFullEntrypointPostgres.test.js",
+      "test/anchorTriggerEventYieldRecovery",
+      "test/helpers/anchorTriggerEntrypointHarness.js",
       "test/anchorGovernmentProcurement"
     ],
     "decision-shadow": [

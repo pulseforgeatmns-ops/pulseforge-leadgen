@@ -3,7 +3,6 @@
 const { AsyncLocalStorage } = require('async_hooks');
 const { randomUUID } = require('node:crypto');
 const { LIMIT } = require('./scoutBoundedAcquisitionBudget');
-const { MAX_QUERIES_PER_CYCLE } = require('../config/anchorGovernmentProcurementSources');
 const {
   resolveTriggerEventTargeting,
   targetingStrategyHash,
@@ -11,6 +10,7 @@ const {
 const { PLACES_UPPER_BOUND } = require('../utils/apiPricing');
 const { ApiSpendError, reserveApiCall, settleApiCall } = require('../utils/apiSpendControl');
 const { assertResearchProviderAllowed } = require('../utils/anchorResearchProviderPause');
+const { createResearchFunnel } = require('./anchorTriggerEventResearchFunnel');
 
 const BUDGET_SCOPE = 'anchor_trigger_event_research';
 const LOCK_PREFIX = 'anchor-te-research-budget:';
@@ -49,8 +49,11 @@ function normalizeLimits(raw = {}) {
     },
     cycleUsd: Number.isFinite(Number(raw.cycleUsd))
       ? Math.min(DEFAULT_CYCLE_USD, Number(raw.cycleUsd)) : DEFAULT_CYCLE_USD,
+    // An unspecified ceiling is the documented shared maximum, the same value
+    // the scheduler, preflight and cycle estimate assume. A divergent default
+    // here made Scout schedule eight workloads under a six-call admission.
     serpQueries: Number.isFinite(Number(raw.serpQueries))
-      ? Math.min(MAX_SERP_QUERIES, Math.floor(Number(raw.serpQueries))) : MAX_QUERIES_PER_CYCLE,
+      ? Math.min(MAX_SERP_QUERIES, Math.floor(Number(raw.serpQueries))) : MAX_SERP_QUERIES,
     contactEnrichment: {
       hunter: Number.isFinite(Number(raw.contactEnrichment?.hunter))
         ? Number(raw.contactEnrichment.hunter) : 0,
@@ -288,6 +291,8 @@ function createResearchBudgetAdmission({ pool, authorization, cycleId }) {
     authorization,
     cycleId,
     usageBase,
+    // Observational per-cycle research funnel (never consulted by admission).
+    funnel: createResearchFunnel(),
     admitAndReserve,
     async reserveApiCall(metadata, options) {
       return admitAndReserve(metadata, options);
@@ -353,6 +358,8 @@ module.exports = {
   BUDGET_SCOPE,
   DEFAULT_CYCLE_USD,
   DEFAULT_SERP_PER_QUERY_USD,
+  MAX_SERP_QUERIES,
+  normalizeLimits,
   resolveTriggerEventResearchBudgetAuthorization,
   shouldDeferContactEnrichment,
   isContactEnrichmentFullyBlocked,
