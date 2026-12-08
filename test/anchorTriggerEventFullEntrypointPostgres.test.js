@@ -20,8 +20,8 @@ const path = require('node:path');
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const axios = require('axios');
-const { Pool } = require('pg');
 const { startDisposablePostgres } = require('./helpers/disposablePostgres');
+const { createTrackedPostgresPool, closePostgresFixture } = require('./helpers/closePostgresPool');
 const { TRIGGER_CATEGORIES } = require('../config/anchorTriggerEventTargeting');
 const productionFixtures = require('./helpers/anchorProductionTriggerFixtures');
 const { pageHtmlForCategory } = require('./helpers/triggerEventFixturePages');
@@ -75,7 +75,7 @@ function infrastructureStub() {
 async function startHarness(t) {
   // Never skip: the required CI job provides PostgreSQL and a missing server is a failure.
   const pg = await startDisposablePostgres('anchor-te-entry-');
-  const pool = new Pool({ connectionString: pg.connectionString, max: 8 });
+  const pool = createTrackedPostgresPool({ connectionString: pg.connectionString, max: 8 });
   const previous = Object.fromEntries(ENV_KEYS.map((k) => [k, process.env[k]]));
   Object.assign(process.env, {
     SCOUT_DURABLE_CANDIDATES_ENABLED: 'true',
@@ -94,8 +94,9 @@ async function startHarness(t) {
       if (previous[key] === undefined) delete process.env[key];
       else process.env[key] = previous[key];
     }
-    await pool.end().catch(() => {});
-    await pg.stop().catch(() => {});
+    // pool.end() can resolve before client sockets close; await their physical closure before
+    // stopping the server so no 'terminating connection' error fires after the test ended.
+    await closePostgresFixture(pool, pg);
   });
 
   // Synthetic CRM tables (columns Scout's CRM ownership reads), then the real
