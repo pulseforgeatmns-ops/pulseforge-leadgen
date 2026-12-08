@@ -1,0 +1,10 @@
+{
+  "_note": "The five cohorts named by the operator. Model ids are used exactly as specified and are never substituted: if an id is unavailable on the account, preflight fails for that cohort. Keys come from the named env vars (benchmark-only, one per provider), never from this file.",
+  "cohorts": [
+    { "cohortId": "google_gemini_3_1_flash_lite", "adapter": "gemini",            "modelId": "gemini-3.1-flash-lite",   "apiKeyEnv": "PAIGE_BENCH_GOOGLE_API_KEY", "baseUrl": "https://generativelanguage.googleapis.com" },
+    { "cohortId": "google_gemini_3_8_flash",      "adapter": "gemini",            "modelId": "gemini-3.8-flash",        "apiKeyEnv": "PAIGE_BENCH_GOOGLE_API_KEY", "baseUrl": "https://generativelanguage.googleapis.com" },
+    { "cohortId": "google_gemini_3_1_pro_preview","adapter": "gemini",            "modelId": "gemini-3.1-pro-preview",  "apiKeyEnv": "PAIGE_BENCH_GOOGLE_API_KEY", "baseUrl": "https://generativelanguage.googleapis.com" },
+    { "cohortId": "openai_gpt_6_1_terra",         "adapter": "openai_compatible", "modelId": "gpt-6.1-terra",           "apiKeyEnv": "PAIGE_BENCH_OPENAI_API_KEY", "baseUrl": "https://api.openai.com/v1", "tokenParam": "max_completion_tokens" },
+    { "cohortId": "openai_gpt_6_2_sol",           "adapter": "openai_compatible", "modelId": "gpt-6.2-sol",             "apiKeyEnv": "PAIGE_BENCH_OPENAI_API_KEY", "baseUrl": "https://api.openai.com/v1", "tokenParam": "max_completion_tokens" }
+  ]
+}

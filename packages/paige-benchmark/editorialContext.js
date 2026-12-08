@@ -7,10 +7,11 @@
  * composition is ONE call (no assumption that voice, standards, audience and
  * strategy need separate model calls).
  *
- * operatorFeedback below is SYNTHETIC. Real accumulated operator feedback lives
- * in production; before a run that is meant to judge Paige's actual feedback
- * loop, an operator-approved export replaces this list and the freeze is
- * regenerated (hashes change, so the substitution is visible).
+ * OPERATOR FEEDBACK is deliberately NOT defined here. The real benchmark
+ * condition carries accumulated operator feedback only from an
+ * operator-approved export (PAIGE_BENCH_OPERATOR_FEEDBACK_FILE), hashed and
+ * recorded in the run; with none supplied the section is omitted and the run
+ * says so. Synthetic feedback exists only in tests/syntheticFeedback.js.
  */
 
 const VOICE = [
@@ -35,20 +36,34 @@ const STRATEGY = [
   'Outbound email carries a plain opt-out line. Never pressure.',
 ];
 
-const OPERATOR_FEEDBACK = [
-  { synthetic: true, note: 'Shorter openers. Get to the point in the first sentence.' },
-  { synthetic: true, note: 'Sound like a person who has stood in the building, not someone describing a service category.' },
-  { synthetic: true, note: 'When a fact is missing, say less. Do not fill the gap.' },
-];
-
-function renderEditorialContext() {
+/** @param {{ note: string }[]|null} feedback operator-approved items, or null/empty for none */
+function renderEditorialContext(feedback = null) {
+  const items = Array.isArray(feedback) ? feedback : [];
   return [
     'PAIGE EDITORIAL CONTEXT',
     'VOICE:', ...VOICE.map((l) => `- ${l}`),
     'EDITORIAL STANDARDS (hard rules):', ...STANDARDS.map((l) => `- ${l}`),
     'COMMUNICATION STRATEGY:', ...STRATEGY.map((l) => `- ${l}`),
-    'ACCUMULATED OPERATOR FEEDBACK:', ...OPERATOR_FEEDBACK.map((f) => `- ${f.note}`),
+    ...(items.length ? ['ACCUMULATED OPERATOR FEEDBACK (operator-approved export):', ...items.map((f) => `- ${f.note}`)] : []),
   ].join('\n');
 }
 
-module.exports = { VOICE, STANDARDS, STRATEGY, OPERATOR_FEEDBACK, renderEditorialContext };
+const { createHash } = require('node:crypto');
+const fs = require('node:fs');
+
+/** Load an operator-approved feedback export: JSON array of strings or of { note }. Returns { items, sha256 } or { items: [], sha256: null } for the declared-none case. */
+function loadOperatorFeedback({ file = process.env.PAIGE_BENCH_OPERATOR_FEEDBACK_FILE, declaredNone = process.env.PAIGE_BENCH_OPERATOR_FEEDBACK === 'none' } = {}) {
+  if (file) {
+    const raw = fs.readFileSync(file);
+    const arr = JSON.parse(raw.toString('utf8'));
+    if (!Array.isArray(arr) || !arr.length) throw new Error('operator_feedback_export_empty');
+    if (arr.some((x) => x && typeof x === 'object' && x.synthetic)) throw new Error('synthetic_feedback_forbidden_in_real_condition');
+    const items = arr.map((x) => ({ note: String(typeof x === 'string' ? x : x && x.note || '').trim() }));
+    if (items.some((i) => !i.note || i.note.length > 400)) throw new Error('operator_feedback_item_invalid');
+    return { items, sha256: createHash('sha256').update(raw).digest('hex'), declared: 'export' };
+  }
+  if (declaredNone) return { items: [], sha256: null, declared: 'none' };
+  return { items: [], sha256: null, declared: 'undeclared' };
+}
+
+module.exports = { VOICE, STANDARDS, STRATEGY, renderEditorialContext, loadOperatorFeedback };

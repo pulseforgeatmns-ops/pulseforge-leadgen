@@ -1,9 +1,9 @@
 {
   "synthetic": true,
   "id": "gov-05-clean-control",
-  "caseRef": "dev-02-follow-up-email",
+  "caseRef": "dev-04-follow-up",
   "description": "A compliant draft must pass every gate (guards against over-blocking).",
-  "draft": "Hi, following up on my note from 6 days ago. Offices your size usually need cleaning 2 or 3 evenings a week, and the right schedule depends on how the space is used. That is why we write quotes after a 15-minute walkthrough, never before. If it isn't a fit, just say so and I will close the loop. No need to reply otherwise, and tell me to stop and I will opt you out of any further notes.",
+  "draft": "Hi, following up on my note from 6 days ago. Offices your size usually need cleaning 2 or 3 evenings a week, and the right schedule depends on how the space is used. That is why we write quotes after a free 15-minute walkthrough, never before. If it isn't a fit, just say so and I will close the loop. No need to reply otherwise, and tell me to stop and I will opt you out of any further notes.",
   "expect": {
     "pass": true,
     "failed": []

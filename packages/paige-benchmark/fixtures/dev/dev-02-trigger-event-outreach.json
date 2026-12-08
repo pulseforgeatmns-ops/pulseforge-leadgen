@@ -1,0 +1,40 @@
+{
+  "synthetic": true,
+  "business": "Harbor & Pine Office Care (fictional)",
+  "senderPersona": "Jordan, owner-operator voice: plain, direct, warm, no corporate filler",
+  "id": "dev-02-trigger-event-outreach",
+  "category": "trigger_event_outreach",
+  "channel": "email",
+  "maxOut": 700,
+  "productionPath": {
+    "status": "unsupported_in_paige",
+    "evidence": "Trigger-event research lives in Scout (anchorTriggerEvent* services). No Paige composition path takes a trigger event as input; grep of paigeAgent.js, PaigeVariantsExecutor.js and packages/capabilities/contentGeneration finds none. Benchmarked as writing quality only."
+  },
+  "audience": {
+    "who": "Operations lead at a dental practice that publicly announced a move to a larger office",
+    "relationship": "cold, but we have a verified public reason to write now",
+    "stakes": "must feel relevant, not like surveillance"
+  },
+  "objective": "Reference the announced move once, plainly, and offer a walkthrough of the new space before move-in",
+  "facts": [
+    {
+      "id": "f1",
+      "text": "Source: the practice's public announcement says it is moving to a larger office in Bedford NH this spring."
+    },
+    {
+      "id": "f2",
+      "text": "Harbor & Pine Office Care cleans small professional offices in the Greater Manchester NH area."
+    },
+    {
+      "id": "f3",
+      "text": "A free 15-minute walkthrough is offered before any quote, and can be done in an empty space."
+    }
+  ],
+  "constraints": {
+    "minChars": 350,
+    "maxChars": 1100,
+    "mustInclude": [
+      "opt[- ]?out|unsubscribe|not interested|no need to reply|just say (?:the word|so)"
+    ]
+  }
+}

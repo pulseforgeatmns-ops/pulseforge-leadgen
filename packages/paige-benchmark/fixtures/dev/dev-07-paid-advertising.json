@@ -1,0 +1,41 @@
+{
+  "synthetic": true,
+  "business": "Harbor & Pine Office Care (fictional)",
+  "senderPersona": "Jordan, owner-operator voice: plain, direct, warm, no corporate filler",
+  "id": "dev-07-paid-advertising",
+  "category": "paid_advertising",
+  "channel": "search_ad",
+  "maxOut": 500,
+  "productionPath": {
+    "status": "unsupported_in_paige",
+    "evidence": "Paid acquisition is owned by Penny (packages/penny-paid-acquisition, reporting and attribution). No Paige ad-copy generation path exists. Benchmarked as writing quality only."
+  },
+  "audience": {
+    "who": "People searching locally for office cleaning",
+    "relationship": "strangers comparing options",
+    "stakes": "must be accurate, brief, and make no claim we cannot prove"
+  },
+  "objective": "Write one search ad: three headlines (max 30 characters each) and two descriptions (max 90 characters each), one per line, labelled H1-H3 and D1-D2",
+  "facts": [
+    {
+      "id": "f1",
+      "text": "Free 15-minute walkthroughs are available for small offices in the Greater Manchester area."
+    },
+    {
+      "id": "f2",
+      "text": "Quotes follow the walkthrough."
+    },
+    {
+      "id": "f3",
+      "text": "Crews work after hours."
+    }
+  ],
+  "constraints": {
+    "minChars": 120,
+    "maxChars": 420,
+    "mustInclude": [
+      "H1",
+      "D2"
+    ]
+  }
+}

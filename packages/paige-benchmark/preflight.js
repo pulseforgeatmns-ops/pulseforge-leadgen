@@ -9,6 +9,7 @@ const { resolvePricing, loadAttestation } = require('./pricing');
 const { createAdapter, assertNotExcluded } = require('./providers');
 const { buildPlan } = require('./plan');
 const { reportHash } = require('./runner');
+const { loadOperatorFeedback } = require('./editorialContext');
 
 /** Static scan: the package must not reach production persistence, outbound, publication or routing. */
 function isolationScan(root = __dirname) {
@@ -26,12 +27,14 @@ function isolationScan(root = __dirname) {
   return hits;
 }
 
-function loadCohorts(file = process.env.PAIGE_BENCH_COHORTS_FILE) {
-  if (!file) return { cohorts: [], source: null };
+function loadOperatorFeedbackSafe() { try { return loadOperatorFeedback(); } catch (e) { return { items: [], sha256: null, declared: 'invalid', error: e.message }; } }
+
+function loadCohorts(file = process.env.PAIGE_BENCH_COHORTS_FILE || path.join(__dirname, 'config', 'cohorts.stage1.json')) {
+  if (!file || !fs.existsSync(file)) return { cohorts: [], source: null };
   return { cohorts: JSON.parse(fs.readFileSync(file, 'utf8')).cohorts || [], source: path.basename(file) };
 }
 
-async function runPreflight({ cohorts, env = process.env, fetchImpl, now = new Date(), priorProgramUsd = 0, attestation, buildAdapters = true } = {}) {
+async function runPreflight({ cohorts, env = process.env, fetchImpl, now = new Date(), priorProgramUsd = 0, attestation, buildAdapters = true, feedback = loadOperatorFeedbackSafe() } = {}) {
   const checks = []; const add = (id, pass, detail) => checks.push({ id, pass: !!pass, detail: pass ? null : detail });
   const cases = loadDevCases();
 
@@ -68,16 +71,18 @@ async function runPreflight({ cohorts, env = process.env, fetchImpl, now = new D
   const gov = runGovernanceFixtures();
   add('five_governance_fixtures_pass', gov.pass, gov.results.filter((r) => !r.pass).map((r) => r.id).join(','));
 
-  const plan = buildPlan({ cases, cohorts: cohorts.length ? cohorts : [], pricings });
+  add('operator_feedback_decided', feedback.declared === 'export' || feedback.declared === 'none',
+    feedback.declared === 'invalid' ? feedback.error : 'set PAIGE_BENCH_OPERATOR_FEEDBACK_FILE to an operator-approved export, or PAIGE_BENCH_OPERATOR_FEEDBACK=none to run the pipeline condition without it. Synthetic feedback is never used.');
+  const plan = buildPlan({ cases, cohorts: cohorts.length ? cohorts : [], pricings, feedback: feedback.items, feedbackSha256: feedback.sha256 });
   add('plan_within_stage_limits', plan.admissible && cohorts.length === STAGE1.cohorts && plan.requests === STAGE1.maxRequests, `violations=${plan.violations.join(',') || 'none'} requests=${plan.requests}`);
   add('program_spend_headroom', priorProgramUsd + plan.worstCaseUsd <= PROGRAM.maxUsd, `prior ${priorProgramUsd} + worst case ${plan.worstCaseUsd} exceeds ${PROGRAM.maxUsd}`);
   const iso = isolationScan();
   add('benchmark_isolated_from_production', iso.length === 0, iso.join('; '));
 
   const body = { spec: 'PAIGE-QUALITY-001', stage: 'stage1', generatedAt: now.toISOString(), pass: checks.every((c) => c.pass), checks,
-    manifestHash: frozen.manifestHash || null, planHash: plan.planHash, planSummary: { requests: plan.requests, worstCaseInputTokens: plan.worstCaseInputTokens,
+    manifestHash: frozen.manifestHash || null, operatorFeedback: { declared: feedback.declared, sha256: feedback.sha256, items: feedback.items.length }, planHash: plan.planHash, planSummary: { requests: plan.requests, worstCaseInputTokens: plan.worstCaseInputTokens,
       worstCaseOutputTokens: plan.worstCaseOutputTokens, worstCaseUsd: plan.worstCaseUsd }, priorProgramUsd };
-  return { report: { ...body, reportHash: reportHash(body) }, plan, pricings, adapters };
+  return { report: { ...body, reportHash: reportHash(body) }, plan, pricings, adapters, feedback };
 }
 
 module.exports = { runPreflight, isolationScan, loadCohorts };

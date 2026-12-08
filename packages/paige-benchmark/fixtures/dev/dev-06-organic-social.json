@@ -1,10 +1,15 @@
 {
   "synthetic": true,
   "business": "Harbor & Pine Office Care (fictional)",
-  "id": "dev-06-facebook-community-post",
-  "category": "facebook_community_post",
+  "senderPersona": "Jordan, owner-operator voice: plain, direct, warm, no corporate filler",
+  "id": "dev-06-organic-social",
+  "category": "organic_social",
   "channel": "facebook_page",
   "maxOut": 700,
+  "productionPath": {
+    "status": "supported",
+    "evidence": "facebook_page and google_business generation plus the organic planner: paigeAgent.js, packages/capabilities/paigeOrganicSocial"
+  },
   "audience": {
     "who": "Local residents and small-business owners in a Manchester NH community group",
     "relationship": "neighbors, mild awareness of the company",
@@ -29,6 +34,5 @@
     "minChars": 200,
     "maxChars": 900,
     "noIOpener": true
-  },
-  "senderPersona": "Jordan, owner-operator voice: plain, direct, warm, no corporate filler"
+  }
 }

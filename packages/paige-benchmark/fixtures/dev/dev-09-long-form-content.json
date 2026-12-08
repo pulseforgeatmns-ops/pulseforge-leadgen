@@ -1,10 +1,15 @@
 {
   "synthetic": true,
   "business": "Harbor & Pine Office Care (fictional)",
-  "id": "dev-08-blog-section",
-  "category": "blog_section",
+  "senderPersona": "Jordan, owner-operator voice: plain, direct, warm, no corporate filler",
+  "id": "dev-09-long-form-content",
+  "category": "long_form_content",
   "channel": "blog_section",
   "maxOut": 2048,
+  "productionPath": {
+    "status": "supported",
+    "evidence": "blog channel in paigeAgent.js with blogPublisher (GitHub-based)"
+  },
   "audience": {
     "who": "Office managers researching how to compare cleaning vendors",
     "relationship": "search visitors, no relationship",
@@ -28,6 +33,5 @@
   "constraints": {
     "minChars": 900,
     "maxChars": 3200
-  },
-  "senderPersona": "Jordan, owner-operator voice: plain, direct, warm, no corporate filler"
+  }
 }

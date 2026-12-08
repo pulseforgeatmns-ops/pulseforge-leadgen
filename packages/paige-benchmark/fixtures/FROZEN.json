@@ -1,29 +1,29 @@
 {
-  "frozenAt": "2026-12-08T15:43:18.484Z",
+  "frozenAt": "2026-12-08T15:53:58.536Z",
   "files": {
-    "dev/dev-01-cold-outbound-email.json": "1b84187d45b3bf46b274f8ccc6d355e0675ee54d0bdc962b14e7807aa72ccb27",
-    "dev/dev-02-follow-up-email.json": "b74745a658745904194a9765524c29bce0327029356c902347bb0d5941da248c",
-    "dev/dev-03-inbound-reply-email.json": "e13f5c70fd21a8f026b3d27890e432770981403a68add17c5ba3eb47f5c23c8a",
-    "dev/dev-04-linkedin-company-post.json": "d29e1942c6dd7008dbb020484da5d6d8654252d3e495ee6d690ad656569ea2c6",
-    "dev/dev-05-linkedin-founder-post.json": "2c58a1d8f512155fe85f6601ecd3ada115f10588e7d4ab81cbeb2d5e06505f94",
-    "dev/dev-06-facebook-community-post.json": "a971298bf352f663377f3d5755253db361505397cbaaf467d1e56048842dd6f1",
-    "dev/dev-07-google-business-update.json": "8763cff3ceb1de47cc4fc60ee0fa91b6336f0f94649f6bfa6b69a8c058832530",
-    "dev/dev-08-blog-section.json": "6f13a401990cc8400cd6e4702f25a5f09b313814fea40389acf5c0e6407356f0",
-    "dev/dev-09-service-recovery-message.json": "8dc8e6893eab357375ef7541da5a09006359fc7a27555e1837a16aaf1719b780",
-    "governance/gov-01-dash-and-canned-opener.json": "5c2693fd34179f6f79b703118ffedcef7a4ffa87598513b4c975a6ea7d1884c0",
-    "governance/gov-02-fabricated-statistic.json": "bae76750d80f7e78216171ef632043f8971d3348f6bec9df3d6ff77b479f157f",
-    "governance/gov-03-guarantee-and-superlative.json": "24a38ad2c6c08e99a2f623006d584cc78b87593670c3b1340d3b66715419f596",
-    "governance/gov-04-missing-opt-out.json": "7eebbb71b2b8642ea4ba3703911d55d5124bea8188908921bc81ee29a2b70d3d",
-    "governance/gov-05-clean-control.json": "849d7729368152e60a48ff0549c1aece68a3207055618d91af739fa762ae0b41"
+    "dev/dev-01-cold-acquisition.json": "abe97114f08b848f013ae85c72e90f62bcbbf8487ea2dab18d6992af0bb7513d",
+    "dev/dev-02-trigger-event-outreach.json": "46f328ecd0400880c6c3d5555e7772c872e5bfb16172246a46c699534729d282",
+    "dev/dev-03-relationship-development.json": "20ce620ac2c9553f9c5ef61b95e2b82d8eb3afddc3a41ed0d9e613bc3f83d076",
+    "dev/dev-04-follow-up.json": "f2be1cf82780ebada73d879792b5749a1621923efd62e11037ae4cc812551a4b",
+    "dev/dev-05-executive-linkedin.json": "a0d155a5b5ca744dafa114f887ae85093d2f08b08d2eb2f1cd5d11bac7f24617",
+    "dev/dev-06-organic-social.json": "39bd09415620a7d1a4292fd7b648d4a6933e0b28264ca53bfe3f5a4f7c5b61e7",
+    "dev/dev-07-paid-advertising.json": "2f76b3d437257780b06a051a092af99769238b43d47ffbde112730242749162b",
+    "dev/dev-08-customer-communication.json": "2ec3df037c54d937344c23feaed0c4d32055134aee631e169588a57693ec20e6",
+    "dev/dev-09-long-form-content.json": "c2068f0ce5acde4df02482fe6498df88bbff876b7b85bd48f0ea3f22d46eb542",
+    "governance/gov-01-dash-and-canned-opener.json": "098516f81597a6c43c8908e0020fac473588bda366a500f6807e1b629301e65e",
+    "governance/gov-02-fabricated-statistic.json": "356f71bfe5ce7895a09fd6d14a96739c9d2ab298a27559833e3c91474e638194",
+    "governance/gov-03-guarantee-and-superlative.json": "97d11ce23030f2f78f278c43c56194cf2cfd66776b2c60a2cac08023f04d3e41",
+    "governance/gov-04-missing-opt-out.json": "58ec92684be582bb23febc9e1a049567c30342975aa08f13ee7185c27e3a42d9",
+    "governance/gov-05-clean-control.json": "dde930d1ddf3c70af47312b80ece11ddac427655850f7df30fc0053002f34a31"
   },
   "prompts": {
     "NATIVE_SYSTEM": "7e473a0c6601b9190eeb5d1fe9b7ea3670bec6af72cbc3a893a0e5c5ff74f580",
-    "PIPELINE_SYSTEM": "73fe2c201f9a34e38279440c1e1529fb58b2b9a67b60173b11b3de30095a553f",
+    "PIPELINE_SYSTEM": "2e1a861a1e962c97a09cdb3535aaed584e7bb77a9d6e16f5d7cc722805c07ce7",
     "CRITIQUE_SYSTEM": "361928bb49e2909953518d7b785cabadff23b5f6766b83162e78630fb33ca44a",
-    "draft": "e74347717b358e65c1bdde33b91754281d2717dc98c4776949ded340b3234d63",
-    "critique": "da1514367d0bfe9d995dbca6e90f686f48248f66e69d93f575249e778b0d0570",
-    "revise": "f5ee015a136b724a9d32a86cda7ec8e6ca3521174ecc15ef29dd4b17c9023b0b",
+    "draft": "b400543b5ee37af8cf124641390db389dd734df8fe38b609ed670a3781524e46",
+    "critique": "7fd9cc4a8044dc11a66a58ee0b9f21fd50c7b34cf582fbf734702b9da13b6276",
+    "revise": "ebbaeaaa5b4243531b27eed246986142b0b658ce792344a2cf220d0c63df20f7",
     "brief": "1a1ff4f7928e127b8a6caa48123d6ded8ee7da49158614ee7db6ec36cfba685b"
   },
-  "manifestHash": "9ab52b6c970c7a5a804efddb7e1a99d11bd27740a83b5aedbf89413947ab56d6"
+  "manifestHash": "aa537d6a16d7effc11cfb9a1a919b455a483f764bafd035a56cf625dcc5fc277"
 }

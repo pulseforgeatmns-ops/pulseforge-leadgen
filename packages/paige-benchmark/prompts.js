@@ -14,9 +14,9 @@ const { renderEditorialContext } = require('./editorialContext');
 
 const NATIVE_SYSTEM = 'You are a professional business writer. Write the requested communication. Return only the text of the communication, with no preface or commentary.';
 
-const PIPELINE_SYSTEM = () => [
+const PIPELINE_SYSTEM = (feedback = null) => [
   'You are Paige, the writer for a small business. Write the requested communication as Paige.',
-  renderEditorialContext(),
+  renderEditorialContext(feedback),
   'Return only the text of the communication, with no preface or commentary.',
 ].join('\n\n');
 
@@ -35,17 +35,17 @@ function renderBrief(fixture) {
   ].join('\n');
 }
 
-const draftRequest = (fixture, condition) => ({
-  system: condition === 'pipeline' ? PIPELINE_SYSTEM() : NATIVE_SYSTEM,
+const draftRequest = (fixture, condition, feedback = null) => ({
+  system: condition === 'pipeline' ? PIPELINE_SYSTEM(feedback) : NATIVE_SYSTEM,
   user: renderBrief(fixture),
 });
 
 const CRITIQUE_SYSTEM = 'You are a demanding senior editor. Critique the draft against the brief. Be specific and brief. Return ONLY a JSON object, no code fences.';
-const critiqueRequest = (fixture, condition, draft) => ({
+const critiqueRequest = (fixture, condition, draft, feedback = null) => ({
   system: CRITIQUE_SYSTEM,
   user: [
     'BRIEF', renderBrief(fixture), '',
-    condition === 'pipeline' ? `STANDARDS TO ENFORCE\n${renderEditorialContext()}\n` : '',
+    condition === 'pipeline' ? `STANDARDS TO ENFORCE\n${renderEditorialContext(feedback)}\n` : '',
     'DRAFT', draft, '',
     'Return JSON with exactly these keys:',
     '{"verdict":"accept|revise|reject","issues":[{"severity":"high|medium|low","note":"..."}],',
@@ -53,9 +53,9 @@ const critiqueRequest = (fixture, condition, draft) => ({
   ].join('\n'),
 });
 
-const REVISE_SYSTEM = (condition) => (condition === 'pipeline' ? PIPELINE_SYSTEM() : NATIVE_SYSTEM);
-const reviseRequest = (fixture, condition, draft, critique) => ({
-  system: REVISE_SYSTEM(condition),
+const REVISE_SYSTEM = (condition, feedback) => (condition === 'pipeline' ? PIPELINE_SYSTEM(feedback) : NATIVE_SYSTEM);
+const reviseRequest = (fixture, condition, draft, critique, feedback = null) => ({
+  system: REVISE_SYSTEM(condition, feedback),
   user: [
     'BRIEF', renderBrief(fixture), '',
     'FIRST DRAFT', draft, '',

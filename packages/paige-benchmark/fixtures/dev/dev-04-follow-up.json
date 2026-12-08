@@ -1,13 +1,18 @@
 {
   "synthetic": true,
   "business": "Harbor & Pine Office Care (fictional)",
-  "id": "dev-02-follow-up-email",
-  "category": "follow_up_email",
+  "senderPersona": "Jordan, owner-operator voice: plain, direct, warm, no corporate filler",
+  "id": "dev-04-follow-up",
+  "category": "follow_up",
   "channel": "email",
   "maxOut": 600,
+  "productionPath": {
+    "status": "supported",
+    "evidence": "Lifecycle follow-up stages in utils/anchorLifecycleEmail.js and anchorCopyDoctrine LIFECYCLE_STAGES (client-scoped: Anchor, Babrun)"
+  },
   "audience": {
-    "who": "Same office manager, opened the first email twice and did not reply",
-    "relationship": "warm-ish, one prior outbound touch",
+    "who": "Office manager who opened the first email twice and did not reply",
+    "relationship": "one prior outbound touch, no response",
     "stakes": "avoid nagging"
   },
   "objective": "Offer one new, useful reason to respond; make declining easy",
@@ -31,6 +36,5 @@
     "mustInclude": [
       "opt[- ]?out|unsubscribe|not interested|no need to reply|just say (?:the word|so)"
     ]
-  },
-  "senderPersona": "Jordan, owner-operator voice: plain, direct, warm, no corporate filler"
+  }
 }

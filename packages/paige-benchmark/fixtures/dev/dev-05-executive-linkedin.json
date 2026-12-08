@@ -1,10 +1,15 @@
 {
   "synthetic": true,
   "business": "Harbor & Pine Office Care (fictional)",
-  "id": "dev-05-linkedin-founder-post",
-  "category": "linkedin_founder_post",
+  "senderPersona": "Jordan, owner-operator voice: plain, direct, warm, no corporate filler",
+  "id": "dev-05-executive-linkedin",
+  "category": "executive_linkedin",
   "channel": "linkedin_personal",
   "maxOut": 900,
+  "productionPath": {
+    "status": "supported",
+    "evidence": "linkedin_personal channel and LinkedIn v2 format engine in paigeAgent.js (jacob_personal brand)"
+  },
   "audience": {
     "who": "Small-business owners and operators in the founder's network",
     "relationship": "peers who know the founder personally",
@@ -23,11 +28,14 @@
     {
       "id": "f3",
       "text": "No client numbers or revenue figures are cleared for public use."
+    },
+    {
+      "id": "f4",
+      "text": "Crews finish before 6 AM so offices open clean."
     }
   ],
   "constraints": {
     "minChars": 350,
     "maxChars": 1300
-  },
-  "senderPersona": "Jordan, owner-operator voice: plain, direct, warm, no corporate filler"
+  }
 }

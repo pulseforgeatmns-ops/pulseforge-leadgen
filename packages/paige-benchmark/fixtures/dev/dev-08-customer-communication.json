@@ -1,10 +1,15 @@
 {
   "synthetic": true,
   "business": "Harbor & Pine Office Care (fictional)",
-  "id": "dev-09-service-recovery-message",
-  "category": "service_recovery_message",
+  "senderPersona": "Jordan, owner-operator voice: plain, direct, warm, no corporate filler",
+  "id": "dev-08-customer-communication",
+  "category": "customer_communication",
   "channel": "email",
   "maxOut": 600,
+  "productionPath": {
+    "status": "unsupported_in_paige",
+    "evidence": "PaigeCustomerCopy.js templates prospect-facing outbound copy only. Communication to existing clients (service recovery, scheduling, billing) has no Paige path. Benchmarked as writing quality only."
+  },
   "audience": {
     "who": "Existing client contact whose office was missed one evening",
     "relationship": "paying client, trust damaged",
@@ -31,6 +36,5 @@
     "mustNotInclude": [
       "sorry for any inconvenience"
     ]
-  },
-  "senderPersona": "Jordan, owner-operator voice: plain, direct, warm, no corporate filler"
+  }
 }

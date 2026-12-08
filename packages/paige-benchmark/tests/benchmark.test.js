@@ -188,7 +188,7 @@ describe('blind review and human-only winner', () => {
   test('same seed reproduces labels; labels do not reveal track', async () => {
     const r = await records(); const a = B.buildReviewPackage({ records: r, cases: B.loadDevCases(), seed: 's' }); const b = B.buildReviewPackage({ records: r, cases: B.loadDevCases(), seed: 's' });
     assert.deepEqual(a.key.entries, b.key.entries);
-    const case1 = a.key.entries.filter((e) => e.caseId === 'dev-01-cold-outbound-email').slice(0, 8).map((e) => e.track);
+    const case1 = a.key.entries.filter((e) => e.caseId === 'dev-01-cold-acquisition').slice(0, 8).map((e) => e.track);
     assert.ok(new Set(case1).size > 1, 'tracks are interleaved');
   });
   test('winner comes only from complete human ratings; model scores and gaps are refused', async () => {

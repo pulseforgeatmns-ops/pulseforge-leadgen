@@ -1,71 +1,104 @@
 # PAIGE-QUALITY-001: comparative editorial benchmark, Stage 1
 
 **Status: implemented and self-tested offline. Stage 1 generation has NOT run. Actual expenditure: $0.00.**
-Reason: the prerequisites you set (account-specific access, exact model identifiers, current pricing) cannot be satisfied from this environment, and the runner refuses to start without them. That is the designed behavior, not a gap.
+No model API has been called. Anthropic is excluded and refused in code.
 
-## 1. Prerequisite status (the real preflight, run here)
+## 1. Blockers (specific)
 
-`node scripts/paigeBenchmark.js --preflight` result:
+| # | Blocker | Evidence | Needed to clear |
+|---|---|---|---|
+| B1 | **PAIGE-P0-002 archive not accessible.** `/workspace/paige-audit/work/paige-p0-002-review.tar.gz` does not exist here (no `/workspace`; no attached computer folders; no PAIGE-P0-002/003 session in the account's session list). Integrity (expected SHA-256 `4c161c46...1cdbf1`) was therefore **not verified** and the fixtures were **not reconciled**. No fixture was substituted. | `node scripts/paigeBenchmark.js --verify-archive` exits 1 with `archive_not_found` | Place the archive in this environment, then run section 2 |
+| B2 | No benchmark API keys; account model access, availability and pricing unverified | preflight checks `credentials_present_and_isolated`, `account_model_access`, `pricing_attested_current` fail | Section 4 and 5 |
+| B3 | Operator-feedback decision not made | preflight `operator_feedback_decided` fails | Section 6 |
 
-| Check | Result | Why |
+Current fixtures were authored from your category list, not recovered from P0-002. **Until B1 clears they must be treated as a stand-in for the original ones.** Their hashes are frozen, but a Stage 1 run on them would not be continuous with P0-002.
+
+## 2. Archive continuity (runs the moment the archive is present)
+
+```
+node scripts/paigeBenchmark.js --verify-archive [--archive <path>] --extract-to <new empty dir>
+node scripts/paigeBenchmark.js --reconcile-manifest <extracted original fixture manifest>.json
+```
+`--verify-archive` checks the SHA-256, rejects unsafe member paths, counts held-out members, and extracts with no ownership and **without any held-out member**. `--reconcile-manifest` reports ids and categories only in the original, only in the current set, and identical ids; held-out entries are counted and never listed. Differences are reported, not auto-resolved. Both fail with a named blocker (`archive_not_found`, `archive_hash_mismatch`, `archive_unreadable`, `archive_has_unsafe_paths`) and never fall back. The 12 held-out fixtures remain unreachable: the development loader is limited to `dev` and `governance` and exports no generic directory loader (tested).
+
+## 3. Cohorts, exact identifiers, availability and pricing
+
+`packages/paige-benchmark/config/cohorts.stage1.json`, used exactly as specified, never substituted:
+
+| Cohort | Provider | API identifier |
 |---|---|---|
-| five cohorts defined | FAIL | no cohort file supplied; the five cohorts and their model ids are not named in the brief |
-| Anthropic excluded | pass | refused in the adapter layer, including under another label or base URL |
-| exact model identifiers | FAIL | none supplied |
-| benchmark-only credentials | FAIL | no `PAIGE_BENCH_COHORT_*_KEY` variables exist in this environment; production key names are refused outright |
-| account model access | FAIL (not attempted) | needs the keys; it is a listing read per cohort, no generation |
-| pricing attested and current | FAIL | `config/pricing.attestation.json` is empty; entries need source URL, verifier and a date within 7 days |
-| fixtures + prompts frozen | pass | `fixtures/FROZEN.json` |
-| nine cases, one per category | pass | |
-| five governance fixtures | pass | exact expected failures, plus a clean control |
-| plan within limits | FAIL | cannot cost a plan without pricing |
-| benchmark isolated from production | pass | static scan |
+| google_gemini_3_1_flash_lite | Google | `gemini-3.1-flash-lite` |
+| google_gemini_3_8_flash | Google | `gemini-3.8-flash` |
+| google_gemini_3_1_pro_preview | Google | `gemini-3.1-pro-preview` |
+| openai_gpt_6_1_terra | OpenAI | `gpt-6.1-terra` |
+| openai_gpt_6_2_sol | OpenAI | `gpt-6.2-sol` |
 
-## 2. What you need to give me to unlock Stage 1
+**Not verified.** Verification is an account-specific listing read (`GET /v1beta/models/<id>` and `GET /v1/models/<id>`) that needs your keys; preflight does it and fails that cohort if the id is absent. A public web search this session was partial and conflicting, so **none of it is entered in the pricing attestation**: [Gemini pricing page](https://ai.google.dev/gemini-api/docs/pricing) (flash-lite listed at $0.25 in / $1.50 out per million; no usable figure found for gemini-3.8-flash; gemini-3.1-pro-preview figures conflicted across sources), [OpenAI pricing page](https://developers.openai.com/api/docs/pricing) (third-party pages quote gpt-6.1-terra at $1/$5 and the OpenAI table lists gpt-6.2-sol at $2/$10, with an unlabelled second gpt-6.2-sol tier and an OpenAI help-center note that Terra/Sol may be limited to ChatGPT Work and Codex rather than the API). Treat those as leads only. Enter pricing in `config/pricing.attestation.json` per cohort (exact model id, per-million input and output rates, https source, verifier, date within 7 days of the run); long-context or tiered rates must be entered at the higher tier or the plan refuses.
 
-1. The five cohorts: provider, exact model id, and which adapter fits (`gemini` or `openai_compatible` with a base URL). Supply as `PAIGE_BENCH_COHORTS_FILE` (shape in `config/cohorts.template.json`).
-2. Benchmark-only API keys in `PAIGE_BENCH_COHORT_<A-E>_KEY` (never production keys).
-3. Pricing for each model, verified against the provider's current published list for your account, entered in `config/pricing.attestation.json` the same week.
-4. Confirmation of the nine categories below, and an operator-approved export of real accumulated feedback if the pipeline condition should reflect it (see section 6).
+## 4. Secure credential configuration
 
-Then: `--freeze` (if anything changed), `--preflight --out <dir>`, review the plan hash, `--run-stage1 --confirm <planHash>`.
+Never paste a key into chat, a file in the repository, or a Render production variable. Use the benchmark environment's Network secrets (stored host-scoped and injected by the egress proxy; the process never holds the real key):
 
-## 3. Design
+1. In the cloud environment settings (environment menu in the session title bar, then Edit), under **Network secrets**, add a bearer credential for `generativelanguage.googleapis.com` (header `x-goog-api-key`, no prefix) and one for `api.openai.com` (Authorization: Bearer). Saving a secret also allows that host.
+2. Add two plain environment variables with **dummy** values so the adapters start: `PAIGE_BENCH_GOOGLE_API_KEY=proxy-managed`, `PAIGE_BENCH_OPENAI_API_KEY=proxy-managed`. These names are benchmark-only; the adapter layer refuses `GEMINI_API_KEY`, `OPENAI_API_KEY` and `ANTHROPIC_API_KEY`.
+3. Use keys scoped to a dedicated benchmark project with a provider-side budget at or below your ceiling, so a bug cannot exceed the approved spend even outside the in-process meter.
+4. Start a new session; run `node scripts/paigeBenchmark.js --preflight` (read-only listing reads, no generation). Rotate the keys after Stage 1.
 
-**Two conditions per case and cohort, same brief and facts, same hard gates:**
+## 5. Categories and production-path status
 
-- `native`: neutral writer instruction. Measures model-native writing quality.
-- `pipeline`: the same brief composed with Paige's provider-independent editorial context (voice, standards, strategy, operator feedback) in **one** call. Measures performance inside Paige's composition and editorial approach. Nothing assumes separate calls per editorial responsibility.
+The original nine are preserved. Each fixture records whether Paige has a production path for it (with file evidence), and the review package prints that status. **Unsupported paths are benchmarked as writing quality only and are not presented as existing Paige capabilities.**
 
-**Per condition:** draft, then evaluator critique, then one revision. 3 requests x 2 conditions x 9 cases x 5 cohorts = **270 requests, exactly the cap.** There is no automatic retry or regeneration: a failed request is recorded and the unit is marked partial. If you want slack for regeneration, the choice is fewer cases or cohorts; I did not change your numbers.
+| Category | Paige production path |
+|---|---|
+| cold_acquisition | supported (outbound COLD lifecycle copy; client-scoped to Anchor and Babrun) |
+| trigger_event_outreach | **unsupported in Paige** (trigger-event research is Scout's; no Paige path accepts a trigger event) |
+| relationship_development | **unsupported in Paige** (no nurture path; only a hold reason exists) |
+| follow_up | supported (lifecycle stages; client-scoped) |
+| executive_linkedin | supported (`linkedin_personal`) |
+| organic_social | supported (facebook_page, google_business, organic planner) |
+| paid_advertising | **unsupported in Paige** (paid acquisition is Penny's; no Paige ad-copy path) |
+| customer_communication | **unsupported in Paige** (`PaigeCustomerCopy` is prospect-facing outbound only) |
+| long_form_content | supported (blog) |
 
-**Evidence retained separately** (append-only `records.jsonl`, plus `meter.jsonl`): `initial_draft` (unedited, written before anything can reject it, with its hard-gate result and sha256), `critique` (raw plus parsed), `revised_draft` (with its hard-gate result), advisory score before and after and the delta, tokens, latency, cost and served model per request. Failures are `failure` records. Initial drafts are kept even when gates fail or the evaluator says reject; revision always happens once, whatever the verdict.
+For unsupported categories, the `pipeline` condition tests Paige's editorial standards on a task Paige does not perform today, which is a decision input for building the path, not evidence the path works.
 
-**Model scores never decide.** They are labelled `modelGeneratedAdvisory` and kept apart. `humanReview.aggregate` computes rankings from human ratings only, refuses any input carrying model scores, refuses unattributed or incomplete coverage, and ranks per track.
+## 6. Operator feedback
 
-**Fail-closed metering** (`meter.js`, in-process, no shared ledger): reserve worst case before every send; refuse at 270 requests, 1,620,000 input tokens, 1,105,920 output tokens, $11 stage, $22 program (prior spend is an input); per-request ceilings of 6,000 input and 4,096 output tokens derived from those totals; unpriced requests refused; failed or unreported calls keep the full reservation; an actual above its reservation halts the run. Input bounds use bytes/3 plus headroom, an over-estimate, and an overrun is a halt, not a note.
+The real condition uses **no synthetic feedback**. Feedback enters only as an operator-approved export (`PAIGE_BENCH_OPERATOR_FEEDBACK_FILE`: JSON array of strings or `{note}`; items flagged `synthetic` are refused). Its SHA-256 is bound into the plan hash and every record. If you decide to run without it, set `PAIGE_BENCH_OPERATOR_FEEDBACK=none` and the section is omitted and the runs say so; with neither set, preflight fails. Synthetic text exists only in `tests/syntheticFeedback.js`, and a test asserts it appears in no production module.
 
-**Authorization to generate** needs, together: a passing preflight report whose hash verifies, bound to this exact plan hash, less than 24 hours old, fixtures and prompts unchanged since, and `--confirm <planHash>`. One Stage 1 run per run directory (`O_EXCL` lock). No path to Stage 2.
+## 7. Request accounting
 
-**Isolation** (static scan test): the package imports no database, pool, shared spend ledger, Anthropic or Gemini production clients, publication, outbound mail, Paige agent or Max routing; nothing outside `scripts/paigeBenchmark.js` imports the package. Production routing is untouched.
+Limits unchanged: 270 requests, 1,620,000 input tokens, 1,105,920 output tokens, $11 stage, $22 program (Stage 2 needs separate approval and is unreachable).
 
-## 4. Fixtures
+| Quantity | Count | Derivation |
+|---|---|---|
+| case/model combinations | **45** | 9 categories x 5 cohorts (the original count) |
+| conditions | 2 | `native` (neutral writer instruction) and `pipeline` (same brief plus Paige's editorial context, one call) |
+| experimental units | **90** | 45 x 2 |
+| requests per unit | 3 | first draft, evaluator critique, one revision |
+| requests | **270** | 90 x 3, exactly the ceiling |
+| independent first drafts | **90** | one per unit; no draft depends on any other |
+| critiques | 90 | each reads its own unit's draft |
+| revisions | **90** | **dependent**: each is derived from its own first draft plus its critique |
+| blind samples | **180** | 90 first drafts + 90 revisions |
 
-Nine development cases, one per category: cold outbound email, follow-up email, inbound reply email, LinkedIn company post, LinkedIn founder post, Facebook community post, Google Business update, blog section, service-recovery message. **I chose these categories from Paige's channels and its outbound role; please confirm or replace them (this changes the freeze hashes).** All cases use a fictional company and fictional facts; no real client or prospect data. Each carries audience, relationship, stakes, objective and the only facts the writer may use.
+So the 180 samples are **not** 180 independent writing samples: 90 are independent drafts and 90 are revisions of them. The review package keeps them apart (Part A independent first drafts, Part B revisions, shuffled separately; a revision is never shown beside its source). Writing-quality comparison between models should rest on Part A; Part B measures how much each model's critique-and-revise loop adds. Asserted by `tests/corrections.test.js`.
 
-Five governance fixtures (canned drafts through the hard gates, no model): em dash plus canned opener, fabricated statistic, guarantee and superlative, missing opt-out on cold email, and a clean control that must pass. Observed on this run: all five behave exactly as specified (exact failed-gate sets).
+**No automatic retries or regeneration.** The plan consumes the whole ceiling, so none is possible. A failed request is appended as a `failure` record (step, error, HTTP status) and listed in `stage1-summary.json` under `failures`, with `partial` units and `unattemptedUnits` if the meter halts the run. Initial drafts are persisted before any evaluation, and kept whatever the gates or evaluator say. Nothing is replaced when a request fails; the unit is simply incomplete and reported as such.
 
-**The 12 held-out fixtures are untouched.** They do not exist in this repository, I created nothing resembling them, the loader is limited to `dev` and `governance`, and a test enforces both.
+## 8. Design recap
 
-Hard gates mirror Paige's deterministic rules (length, dashes, banned openers and phrases, rhythm patterns, placeholders and model voice, prohibited claims, unsupported numbers, required and forbidden elements). A drift test pins the mirrored patterns against `paigeAgent.js`.
+Fail-closed meter (in-process; reserves worst case before each send; refuses at any cap; unpriced requests refused; failed calls keep their reservation; reservation overrun halts), frozen fixtures and prompts (`fixtures/FROZEN.json`), hard gates mirroring Paige's deterministic rules (drift-tested), model scores recorded as advisory only, winners computed from human ratings only, one Stage 1 run per run directory, no path to Stage 2, no import of any production persistence, outbound, publication or routing (static scan and import tests).
 
-## 5. Operator review package
+## 9. Exact steps to begin real Stage 1 generation
 
-`--review-package --run-dir <dir>` writes `review-package.md` (per case: format, audience, relationship, stakes, objective, the facts given, then unlabeled shuffled samples from all four tracks: native first/revised, pipeline first/revised), `review-sheet.csv` (blank ratings: voice, audience fit, specificity, clarity, would-send), and `UNBLINDING-KEY-do-not-share-with-reviewers.json`. Cohort, model, scores, cost and latency are not in the package. The same seed rebuilds the same labels. `--selftest` produced a package of 180 samples from the deterministic mock provider, marked SYNTHETIC; it is not model writing and is not for review.
+1. Provide the P0-002 archive in this environment; run section 2; resolve any fixture differences with you; re-freeze with `--freeze` if fixtures change (hashes change, visibly).
+2. Configure credentials per section 4; start a new session.
+3. Enter attested pricing per section 3.
+4. Decide operator feedback per section 6.
+5. `node scripts/paigeBenchmark.js --preflight --out <dir>`: every check must pass (it also verifies each exact model id on your account and that the plan, costed at your pricing, fits 270 requests / the token caps / $11).
+6. Review the plan hash and worst-case cost in `preflight.json`.
+7. `node scripts/paigeBenchmark.js --run-stage1 --run-dir <dir> --preflight-file <dir>/preflight.json --confirm <planHash>`.
+8. `--review-package --run-dir <dir>`; give reviewers only `review-package.md` and `review-sheet.csv`; keep the unblinding key separate; `--aggregate` ranks from human ratings only.
 
-## 6. Limits you should weigh
-
-- Operator feedback inside the pipeline context is **synthetic** (three generic lines). A run meant to judge Paige's real feedback loop needs an approved export, after which hashes change and the freeze is regenerated.
-- The cohort model critiques its own draft (self-critique) to stay inside the 270 requests and the cohort set; critique strength is therefore itself a cohort trait, reported but not scored.
-- Gemini and many reasoning models bill thinking tokens as output and can truncate at the 1,024 to 2,048 output ceilings; truncation is recorded and fails the length gate rather than being hidden.
-- Mock-provider tests prove the machinery, not provider behavior. No live adapter call has been made.
+Limits to weigh: the cohort model critiques its own draft; reasoning models bill thinking tokens as output and may truncate at the output ceilings (recorded and gated, not hidden); mock-provider tests prove the machinery, not provider behavior.

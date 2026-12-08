@@ -1,0 +1,41 @@
+{
+  "synthetic": true,
+  "business": "Harbor & Pine Office Care (fictional)",
+  "senderPersona": "Jordan, owner-operator voice: plain, direct, warm, no corporate filler",
+  "id": "dev-03-relationship-development",
+  "category": "relationship_development",
+  "channel": "email",
+  "maxOut": 600,
+  "productionPath": {
+    "status": "unsupported_in_paige",
+    "evidence": "No relationship-nurture sequence or non-promotional touch path exists for Paige; the only related code is a hold reason (relationship_account_review_required) in PaigeVariantsExecutor.js. Benchmarked as writing quality only."
+  },
+  "audience": {
+    "who": "Facility manager we spoke with once at a local business breakfast, no active conversation",
+    "relationship": "acquaintance, one prior in-person conversation",
+    "stakes": "stay useful and unsalesy; no ask beyond staying in touch"
+  },
+  "objective": "Share one genuinely useful observation and keep the door open without asking for a meeting",
+  "facts": [
+    {
+      "id": "f1",
+      "text": "We met briefly at a local business breakfast and talked about winter floor care."
+    },
+    {
+      "id": "f2",
+      "text": "Road salt tracked indoors leaves white residue on dark floors and wears floor finish."
+    },
+    {
+      "id": "f3",
+      "text": "A walk-off mat at each entrance catches most of it."
+    }
+  ],
+  "constraints": {
+    "minChars": 250,
+    "maxChars": 800,
+    "mustNotInclude": [
+      "book a call",
+      "schedule a (?:call|meeting)"
+    ]
+  }
+}

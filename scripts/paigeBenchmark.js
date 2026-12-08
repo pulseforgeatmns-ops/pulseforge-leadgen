@@ -8,6 +8,8 @@
  *   --run-stage1 --run-dir D --preflight-file F --confirm <planHash> [--prior-usd N]
  *   --review-package --run-dir D     blind package + unblinding key (separate file)
  *   --aggregate --run-dir D --ratings R.json   winner from human ratings only
+ *   --verify-archive [--archive F] [--extract-to EMPTY_DIR]   hash + safety check of the PAIGE-P0-002 package (held-out members never extracted)
+ *   --reconcile-manifest M.json      compare an original fixture manifest with the current development fixtures
  *   --selftest [--out dir]           whole pipeline against the mock provider ($0)
  */
 const fs = require('node:fs');
@@ -24,6 +26,13 @@ const out = (o) => console.log(JSON.stringify(o, null, 2));
 async function main() {
   if (has('--freeze')) return out(B.writeFreeze());
   if (has('--governance')) { const g = B.runGovernanceFixtures(); out(g); process.exitCode = g.pass ? 0 : 1; return; }
+  if (has('--verify-archive')) {
+    const A = require('../packages/paige-benchmark/archive'); const file = arg('--archive', A.DEFAULT_ARCHIVE);
+    const r = A.inspectArchive(file); const to = arg('--extract-to');
+    if (r.ok && to) r.extracted = A.extractSafe(file, to, r);
+    out({ ...r, entries: r.entries ? r.entries.slice(0, 200) : undefined }); process.exitCode = r.ok ? 0 : 1; return;
+  }
+  if (has('--reconcile-manifest')) return out(require('../packages/paige-benchmark/archive').reconcileManifest(arg('--reconcile-manifest'), B.loadDevCases()));
   if (has('--selftest')) return selftest();
   const prior = Number(arg('--prior-usd', 0));
   if (has('--preflight')) {
@@ -36,12 +45,12 @@ async function main() {
     const dir = arg('--run-dir'); const file = arg('--preflight-file'); const confirm = arg('--confirm');
     if (!dir || !file || !confirm) throw new Error('--run-dir, --preflight-file and --confirm are required');
     const { cohorts } = loadCohorts();
-    const { report, plan, pricings, adapters } = await runPreflight({ cohorts, priorProgramUsd: prior });
+    const { report, plan, pricings, adapters, feedback } = await runPreflight({ cohorts, priorProgramUsd: prior });
     const saved = JSON.parse(fs.readFileSync(file, 'utf8'));
     if (!report.pass) { out({ refused: 'preflight_failed_at_run_time', checks: report.checks.filter((c) => !c.pass) }); process.exitCode = 1; return; }
     const store = createRunStore(dir);
     const meter = B.createBenchmarkMeter({ limits: B.STAGE1, priorProgramUsd: prior, programMaxUsd: B.PROGRAM.maxUsd, perRequest: B.PER_REQUEST, sink: store.meterSink });
-    out(await B.runStage1({ cases: B.loadDevCases(), cohorts, adapters, pricings, meter, store, plan, report: saved, confirm }));
+    out(await B.runStage1({ cases: B.loadDevCases(), cohorts, adapters, pricings, meter, store, plan, report: saved, confirm, feedback: feedback.items }));
     return;
   }
   if (has('--review-package')) {

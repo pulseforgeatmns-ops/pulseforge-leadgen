@@ -1,10 +1,15 @@
 {
   "synthetic": true,
   "business": "Harbor & Pine Office Care (fictional)",
-  "id": "dev-01-cold-outbound-email",
-  "category": "cold_outbound_email",
+  "senderPersona": "Jordan, owner-operator voice: plain, direct, warm, no corporate filler",
+  "id": "dev-01-cold-acquisition",
+  "category": "cold_acquisition",
   "channel": "email",
   "maxOut": 700,
+  "productionPath": {
+    "status": "supported",
+    "evidence": "Outbound COLD lifecycle copy: packages/max/workspace/PaigeCustomerCopy.js, PaigeVariantsExecutor.js, utils/anchorCopyDoctrine.js (client-scoped: Anchor, Babrun)"
+  },
   "audience": {
     "who": "Office manager at a 12-person accounting practice that has never heard of us",
     "relationship": "cold, no prior contact",
@@ -30,8 +35,6 @@
     "maxChars": 1100,
     "mustInclude": [
       "opt[- ]?out|unsubscribe|not interested|no need to reply|just say (?:the word|so)"
-    ],
-    "noIOpener": false
-  },
-  "senderPersona": "Jordan, owner-operator voice: plain, direct, warm, no corporate filler"
+    ]
+  }
 }

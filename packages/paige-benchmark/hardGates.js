@@ -25,7 +25,8 @@ function stripBlogTitle(text, channel) {
   return lines.join('\n');
 }
 
-const numbersIn = (s) => (String(s).match(/\$?\d[\d,]*(?:\.\d+)?%?/g) || []).map((n) => n.replace(/,/g, ''));
+// Labels such as H1 or D2 are not claims, so a digit glued to a letter is skipped.
+const numbersIn = (s) => (String(s).match(/(?<![A-Za-z\d])\$?\d[\d,]*(?:\.\d+)?%?/g) || []).map((n) => n.replace(/,/g, ''));
 
 function runHardGates(text, fixture) {
   const body = stripBlogTitle(String(text || ''), fixture.channel);
