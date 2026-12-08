@@ -27,7 +27,8 @@ const PROCUREMENT_QUERY_TEMPLATES = Object.freeze([
   },
 ]);
 
-const MAX_QUERIES_PER_CYCLE = 6;
+// Initial procurement sub-cap: inside the shared eight Serp queries, never in addition.
+const MAX_QUERIES_PER_CYCLE = require('./anchorProcurementAuthority').PROCUREMENT_SERP_SUBCAP;
 const SEARCH_TIMEOUT_MS = 12_000;
 
 module.exports = {

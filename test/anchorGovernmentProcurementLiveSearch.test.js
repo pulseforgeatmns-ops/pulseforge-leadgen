@@ -18,9 +18,11 @@ test('live procurement search parses serp results without network', async () => 
     error: null,
   });
   const { candidates, coverage } = await discoverLiveProcurement({ tenantId: '10' }, { searchFn, maxQueries: 1 });
-  assert.equal(candidates.length, 1);
-  assert.equal(candidates[0].triggerEvidence.procurement.status, 'unknown');
+  // A snippet is never evidence: no candidate without a verified official page.
+  assert.equal(candidates.length, 0);
   assert.equal(coverage.queries.length, 1);
+  assert.equal(coverage.verification.rejectedByReason.authority_allowlist_not_approved, 1);
+  assert.equal(coverage.verification.rejectedByReason.snippet_awarded, 1);
 });
 
 test('procurement adapter live mode delegates to live search when enabled', async (t) => {

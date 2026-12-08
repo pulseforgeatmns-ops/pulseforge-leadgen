@@ -330,7 +330,11 @@
       "test/anchorTriggerEventYieldRecovery",
       "test/anchorTriggerEventProductionBudget",
       "test/helpers/anchorTriggerEntrypointHarness.js",
-      "test/anchorGovernmentProcurement"
+      "test/anchorGovernmentProcurement",
+      "test/anchorProcurement",
+      "services/anchorProcurementPageVerifier.js",
+      "config/anchorProcurementAuthority.js",
+      "test/helpers/anchorProcurementPages.js"
     ],
     "decision-shadow": [
       "services/decision",

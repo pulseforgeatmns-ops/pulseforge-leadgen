@@ -142,6 +142,10 @@ function buildDiscoveryPlan(searchDefinition = {}, opts = {}) {
     // more Serp workloads than the cycle is authorized to run.
     serpQueryBudget: opts.serpQueryBudget ?? normalizeLimits(budgetLimits).serpQueries,
     procurementLive: opts.procurementLive ?? !productionFixtureLaneDisabled(),
+    procurementQueryWeight: Math.min(
+      normalizeLimits(budgetLimits).procurementSerpQueries,
+      normalizeLimits(budgetLimits).serpQueries,
+    ),
     cycleKey: opts.cycleKey || searchDefinition.cycleKey || '0',
     triggerEventResearch: triggerResearch,
     allocation: opts.triggerEventAllocation,

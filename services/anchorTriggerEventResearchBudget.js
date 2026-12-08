@@ -11,6 +11,7 @@ const { PLACES_UPPER_BOUND } = require('../utils/apiPricing');
 const { ApiSpendError, reserveApiCall, settleApiCall } = require('../utils/apiSpendControl');
 const { assertResearchProviderAllowed } = require('../utils/anchorResearchProviderPause');
 const { createResearchFunnel } = require('./anchorTriggerEventResearchFunnel');
+const { PROCUREMENT_SERP_SUBCAP } = require('../config/anchorProcurementAuthority');
 
 const BUDGET_SCOPE = 'anchor_trigger_event_research';
 const LOCK_PREFIX = 'anchor-te-research-budget:';
@@ -57,6 +58,9 @@ function normalizeLimits(raw = {}) {
     // here made Scout schedule eight workloads under a six-call admission.
     serpQueries: Number.isFinite(Number(raw.serpQueries))
       ? Math.min(MAX_SERP_QUERIES, Math.floor(Number(raw.serpQueries))) : MAX_SERP_QUERIES,
+    // Procurement queries are a sub-cap INSIDE serpQueries (never additional).
+    procurementSerpQueries: Number.isFinite(Number(raw.procurementSerpQueries))
+      ? Math.max(0, Math.floor(Number(raw.procurementSerpQueries))) : PROCUREMENT_SERP_SUBCAP,
     contactEnrichment: {
       hunter: Number.isFinite(Number(raw.contactEnrichment?.hunter))
         ? Number(raw.contactEnrichment.hunter) : 0,
@@ -269,6 +273,10 @@ function createResearchBudgetAdmission({ pool, authorization, cycleId }) {
         && (operation === 'procurement_serp_query' || operation === 'trigger_event_serp_query')) {
         if (totals.serpQueries + 1 > limits.serpQueries) {
           throw budgetError('anchor_trigger_research_budget_exhausted', 'serp_query_ceiling');
+        }
+        if (operation === 'procurement_serp_query'
+          && (totals.byOp.procurement_serp_query || 0) + 1 > Math.min(limits.procurementSerpQueries, limits.serpQueries)) {
+          throw budgetError('anchor_trigger_research_budget_exhausted', 'procurement_serp_subcap');
         }
       } else if (ENRICHMENT_PROVIDERS.has(provider)) {
         const cap = limits.contactEnrichment[provider];

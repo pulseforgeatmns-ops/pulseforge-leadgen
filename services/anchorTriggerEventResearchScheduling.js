@@ -1,6 +1,7 @@
 'use strict';
 
 const { SOURCE_TYPES } = require('../packages/max/scoutAcquisition/Types');
+const { TRIGGER_CATEGORIES } = require('../config/anchorTriggerEventTargeting');
 
 function isSerpTriggerWorkload(workload = {}) {
   return workload.source === SOURCE_TYPES.TRIGGER_EVENT_PUBLIC_WEB
@@ -117,9 +118,18 @@ function scheduleTriggerSerpWorkloads(workloads = [], opts = {}) {
   // category, so it can never yield a trigger candidate yet it spends a shared
   // query (or, for the procurement source, takes a slot without making one).
   const uncategorized = workloads.filter((w) => isSerpTriggerWorkload(w) && !w.triggerCategory);
+  // With the verified procurement lane live, active purchasing can qualify ONLY
+  // through it (the final gate requires the government_procurement channel), so
+  // public-web purchasing queries would spend shared slots on results that can
+  // never qualify. Lane state unknown or off: unchanged.
+  const publicWebPurchasing = opts.procurementLive === true
+    ? workloads.filter((w) => isPublicWebTriggerWorkload(w)
+      && w.triggerCategory === TRIGGER_CATEGORIES.active_purchasing_or_renewal)
+    : [];
   const procurementDeferred = [
     ...(procurementLaneOff ? workloads.filter(isProcurementWorkload) : []),
     ...uncategorized,
+    ...publicWebPurchasing,
   ].filter((w, i, all) => all.indexOf(w) === i);
   const serp = workloads.filter((w) => isSerpTriggerWorkload(w) && !procurementDeferred.includes(w));
   const nonSerp = workloads.filter((w) => !isSerpTriggerWorkload(w));
@@ -159,16 +169,24 @@ function scheduleTriggerSerpWorkloads(workloads = [], opts = {}) {
   const deferred = [];
   const indices = Object.fromEntries(orderedCats.map((c) => [c, 0]));
 
-  while (selected.length < serpBudget) {
+  // A live procurement workload runs up to `procurementQueryWeight` queries
+  // (its sub-cap), all inside the shared budget, so it occupies that many slots.
+  const procurementWeight = Math.max(1, Number(opts.procurementQueryWeight) || 1);
+  const costOf = (row) => (isProcurementWorkload(row) ? procurementWeight : 1);
+  let slotsUsed = 0;
+  while (slotsUsed < serpBudget) {
     let progressed = false;
     for (const cat of orderedCats) {
-      if (selected.length >= serpBudget) break;
       const list = buckets.get(cat) || [];
       const idx = indices[cat];
       if (idx >= list.length) continue;
+      const cost = costOf(list[idx]);
+      if (slotsUsed + cost > serpBudget) continue;
       selected.push(list[idx]);
+      slotsUsed += cost;
       indices[cat] = idx + 1;
       progressed = true;
+      if (slotsUsed >= serpBudget) break;
     }
     if (!progressed) break;
   }
@@ -188,6 +206,7 @@ function scheduleTriggerSerpWorkloads(workloads = [], opts = {}) {
     scheduling: {
       serpBudget,
       serpScheduled: selected.length,
+      serpSlotsUsed: slotsUsed,
       serpDeferred: deferred.length,
       categoriesRepresented: [...new Set(selected.map((w) => w.triggerCategory).filter(Boolean))],
       citiesRepresented: [...new Set(selected.filter(isPublicWebTriggerWorkload).map((w) => w.city).filter(Boolean))],
@@ -195,6 +214,7 @@ function scheduleTriggerSerpWorkloads(workloads = [], opts = {}) {
       outOfTerritoryDeferred: outOfTerritory.length,
       procurementLaneDeferred: procurementDeferred.filter(isProcurementWorkload).length,
       uncategorizedDeferred: uncategorized.length,
+      publicWebPurchasingDeferred: publicWebPurchasing.length,
       deficits,
       cycleKey,
     },

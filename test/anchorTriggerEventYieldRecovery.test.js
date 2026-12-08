@@ -182,21 +182,24 @@ test('observation changes preserve every prior qualification safeguard', () => {
   assert.equal(qualifyTriggerEventCandidate({ vertical: 'warehouse', primaryTriggerCategory: C.opening_or_expansion, triggerEvidence: snippetOnly }, { targeting }).reason, 'snippet_only_evidence_not_verified');
 });
 
-test('live procurement search results cannot qualify: no verifier sets verified authority', async () => {
-  const { discoverLiveProcurement } = require('../services/anchorGovernmentProcurementLiveSearch');
+test('live procurement search results cannot qualify without a verified official page', async () => {
+  const { discoverLiveProcurement, parseSolicitationFromResult } = require('../services/anchorGovernmentProcurementLiveSearch');
+  const { toCandidate } = require('../services/anchorGovernmentProcurementDiscovery');
   const deadline = new Date(today); deadline.setUTCDate(deadline.getUTCDate() + 20);
-  const searchFn = async () => ({ organicResults: [
-    { title: 'Manchester School District - Custodial Services RFP 2026-14', link: 'https://www.manchesternh.gov/bids/2026-14',
-      snippet: `RFP 2026-14 custodial services Manchester NH. Due ${deadline.toISOString().slice(0, 10)}. Status: open` },
-  ] });
-  const { candidates } = await discoverLiveProcurement({ tenantId: '10' }, { searchFn, templates: [{ id: 't', label: 't', query: 'q' }] });
-  assert.equal(candidates.length, 1);
-  assert.equal(candidates[0].triggerEvidence.procurement.statusAuthority, 'search_snippet');
-  const result = qualifyTriggerEventCandidate(candidates[0], { targeting: { geography: { cities: SERVICE_CITIES } } });
+  const hit = { title: 'Manchester School District - Custodial Services RFP 2026-14', link: 'https://www.manchesternh.gov/bids/2026-14',
+    snippet: `RFP 2026-14 custodial services Manchester NH. Due ${deadline.toISOString().slice(0, 10)}. Status: open` };
+  const searchFn = async () => ({ organicResults: [hit] });
+  // The verifier refuses every page until the operator approves the authority allowlist.
+  const { candidates, coverage } = await discoverLiveProcurement({ tenantId: '10' }, { searchFn, templates: [{ id: 't', label: 't', query: 'q' }] });
+  assert.equal(candidates.length, 0);
+  assert.equal(coverage.verification.rejectedByReason.authority_allowlist_not_approved, 1);
+  // The final gate is unchanged: a snippet-shaped candidate, even one claiming "open", still fails it.
+  const snippetCandidate = toCandidate(parseSolicitationFromResult(hit), { tenantId: '10' });
+  assert.equal(snippetCandidate.triggerEvidence.procurement.statusAuthority, 'search_snippet');
+  const result = qualifyTriggerEventCandidate(snippetCandidate, { targeting: { geography: { cities: SERVICE_CITIES } } });
   assert.equal(result.qualified, false);
   assert.equal(result.reason, 'procurement_status_unknown');
-  // Even a snippet that claims "open" stays unverified.
-  const claimed = JSON.parse(JSON.stringify(candidates[0]));
+  const claimed = JSON.parse(JSON.stringify(snippetCandidate));
   claimed.triggerEvidence.opportunityStatus = 'open';
   claimed.triggerEvidence.procurement.status = 'open';
   claimed.triggerEvidence.procurement.solicitationId = '2026-14';
