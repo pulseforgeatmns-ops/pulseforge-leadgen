@@ -1953,6 +1953,7 @@ async function defaultScoutRampResearchScoped({
         cycleId,
         candidates: triggerEventBuffer,
       });
+      researchBudgetAdmission?.funnel?.recordQualification(triggerEvent?.qualification);
     } catch (error) {
       triggerEvent = error.code === 'anchor_trigger_allocation_schema_missing'
         ? { blocked: error.code }
@@ -2000,6 +2001,7 @@ async function defaultScoutRampResearchScoped({
           triggerEventResearch,
           triggerCandidates: triggerEventBuffer,
           providerUsage: triggerProviderUsage,
+          researchFunnel: researchBudgetAdmission?.funnel?.snapshot() || null,
           legacyAdmission: persisted.admission,
         });
         return reporting.buildTriggerEventCycleReporting({

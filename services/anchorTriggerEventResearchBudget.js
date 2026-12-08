@@ -3,7 +3,6 @@
 const { AsyncLocalStorage } = require('async_hooks');
 const { randomUUID } = require('node:crypto');
 const { LIMIT } = require('./scoutBoundedAcquisitionBudget');
-const { MAX_QUERIES_PER_CYCLE } = require('../config/anchorGovernmentProcurementSources');
 const {
   resolveTriggerEventTargeting,
   targetingStrategyHash,
@@ -11,6 +10,7 @@ const {
 const { PLACES_UPPER_BOUND } = require('../utils/apiPricing');
 const { ApiSpendError, reserveApiCall, settleApiCall } = require('../utils/apiSpendControl');
 const { assertResearchProviderAllowed } = require('../utils/anchorResearchProviderPause');
+const { createResearchFunnel } = require('./anchorTriggerEventResearchFunnel');
 
 const BUDGET_SCOPE = 'anchor_trigger_event_research';
 const LOCK_PREFIX = 'anchor-te-research-budget:';
@@ -29,8 +29,11 @@ const PLACES_OP_LIMIT_KEY = Object.freeze({
   nearby_search: 'text_search',
 });
 
-function budgetError(code) {
-  return Object.assign(new Error(code), { code });
+// `code` is the stable contract; `detail` says which limit refused the call so a
+// receipt can tell the shared Serp ceiling from the cycle USD ceiling or a
+// Places cap (all three previously surfaced as the same bare code).
+function budgetError(code, detail = null) {
+  return Object.assign(new Error(code), { code, ...(detail ? { detail } : {}) });
 }
 
 function missionPayload(source) {
@@ -49,8 +52,11 @@ function normalizeLimits(raw = {}) {
     },
     cycleUsd: Number.isFinite(Number(raw.cycleUsd))
       ? Math.min(DEFAULT_CYCLE_USD, Number(raw.cycleUsd)) : DEFAULT_CYCLE_USD,
+    // An unspecified ceiling is the documented shared maximum, the same value
+    // the scheduler, preflight and cycle estimate assume. A divergent default
+    // here made Scout schedule eight workloads under a six-call admission.
     serpQueries: Number.isFinite(Number(raw.serpQueries))
-      ? Math.min(MAX_SERP_QUERIES, Math.floor(Number(raw.serpQueries))) : MAX_QUERIES_PER_CYCLE,
+      ? Math.min(MAX_SERP_QUERIES, Math.floor(Number(raw.serpQueries))) : MAX_SERP_QUERIES,
     contactEnrichment: {
       hunter: Number.isFinite(Number(raw.contactEnrichment?.hunter))
         ? Number(raw.contactEnrichment.hunter) : 0,
@@ -242,7 +248,15 @@ function createResearchBudgetAdmission({ pool, authorization, cycleId }) {
       const limits = authorization.limits;
 
       if (totals.cycleUsd + (estimate || 0) > limits.cycleUsd + 1e-9) {
-        throw budgetError('anchor_trigger_research_budget_exhausted');
+        throw budgetError('anchor_trigger_research_budget_exhausted', 'cycle_usd_ceiling');
+      }
+      // Legacy Places spend shares the cycle ceiling and runs first in the plan.
+      // It may never consume the USD the authorized Serp queries still need.
+      if (provider === 'google_places') {
+        const serpRemaining = Math.max(0, limits.serpQueries - totals.serpQueries);
+        if (totals.cycleUsd + (estimate || 0) + serpRemaining * DEFAULT_SERP_PER_QUERY_USD > limits.cycleUsd + 1e-9) {
+          throw budgetError('anchor_trigger_research_budget_exhausted', 'cycle_usd_reserved_for_serp');
+        }
       }
 
       if (provider === 'google_places') {
@@ -250,11 +264,11 @@ function createResearchBudgetAdmission({ pool, authorization, cycleId }) {
         if (!limitKey) throw budgetError('anchor_trigger_research_operation_not_authorized');
         const cap = limits.google_places[limitKey];
         const used = totals.byOp[operation] || 0;
-        if (used + 1 > cap) throw budgetError('anchor_trigger_research_budget_exhausted');
+        if (used + 1 > cap) throw budgetError('anchor_trigger_research_budget_exhausted', 'places_operation_cap');
       } else if (provider === 'serpapi'
         && (operation === 'procurement_serp_query' || operation === 'trigger_event_serp_query')) {
         if (totals.serpQueries + 1 > limits.serpQueries) {
-          throw budgetError('anchor_trigger_research_budget_exhausted');
+          throw budgetError('anchor_trigger_research_budget_exhausted', 'serp_query_ceiling');
         }
       } else if (ENRICHMENT_PROVIDERS.has(provider)) {
         const cap = limits.contactEnrichment[provider];
@@ -288,6 +302,8 @@ function createResearchBudgetAdmission({ pool, authorization, cycleId }) {
     authorization,
     cycleId,
     usageBase,
+    // Observational per-cycle research funnel (never consulted by admission).
+    funnel: createResearchFunnel(),
     admitAndReserve,
     async reserveApiCall(metadata, options) {
       return admitAndReserve(metadata, options);
@@ -353,6 +369,8 @@ module.exports = {
   BUDGET_SCOPE,
   DEFAULT_CYCLE_USD,
   DEFAULT_SERP_PER_QUERY_USD,
+  MAX_SERP_QUERIES,
+  normalizeLimits,
   resolveTriggerEventResearchBudgetAuthorization,
   shouldDeferContactEnrichment,
   isContactEnrichmentFullyBlocked,

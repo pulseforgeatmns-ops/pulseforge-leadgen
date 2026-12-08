@@ -120,6 +120,43 @@ async function insertRecord(client, row) {
   return rowCount === 1;
 }
 
+function countBy(rows, reasonOf) {
+  const out = {};
+  for (const row of rows) {
+    const key = reasonOf(row) || 'unspecified';
+    out[key] = (out[key] || 0) + 1;
+  }
+  return out;
+}
+
+// One accountable disposition per candidate evaluated this cycle:
+// qualified (delivered), deferred (inventory pending), rejected, or duplicate.
+function summarizeQualification({ candidates, rejectedRows, plan, promoted }) {
+  const urlOf = (row) => row?.evidence?.evidenceUrl || row?.candidate?.triggerEvidence?.evidenceUrl || null;
+  const dispositions = [
+    ...rejectedRows.map(row => ({ url: urlOf(row) || row.candidate?.triggerEvidence?.evidenceUrl || null,
+      stage: 'qualification', disposition: 'rejected', reason: row.reason })),
+    ...plan.rejected.map(row => ({ url: urlOf(row.row), stage: 'allocation', disposition: 'rejected', reason: row.reason })),
+    ...plan.duplicates.map(row => ({ url: urlOf(row.row), stage: 'allocation', disposition: 'duplicate', reason: row.reason })),
+    ...plan.admitted.map(row => ({ url: urlOf(row), stage: 'allocation',
+      disposition: row.recordKind === 'delivered' ? 'qualified' : 'deferred',
+      reason: row.recordKind === 'delivered' ? null : 'inventory_pending' })),
+  ];
+  return {
+    evaluated: candidates.length,
+    // Dispositions of this cycle's candidates; earlier inventory promoted this
+    // cycle is reported separately and never double-counted against them.
+    qualified: plan.admitted.filter(row => row.recordKind === 'delivered').length,
+    deferred: plan.admitted.filter(row => row.recordKind !== 'delivered').length,
+    promotedFromInventory: promoted,
+    rejected: rejectedRows.length + plan.rejected.length,
+    duplicates: plan.duplicates.length,
+    rejectedByReason: countBy([...rejectedRows, ...plan.rejected], row => row.reason),
+    duplicatesByReason: countBy(plan.duplicates, row => row.reason),
+    dispositions,
+  };
+}
+
 async function processTriggerEventResearchCycle(db, { source, cycleId, candidates = [] }) {
   const identity = missionIdentity(source);
   const client = await db.connect();
@@ -232,8 +269,10 @@ async function processTriggerEventResearchCycle(db, { source, cycleId, candidate
     }
     const state = await loadMissionAllocationState(client, source);
     await client.query('COMMIT');
+    const qualification = summarizeQualification({ candidates, rejectedRows, plan, promoted });
     return {
       cycleId,
+      qualification,
       admitted: newDelivered + promoted,
       newDelivered,
       promoted,

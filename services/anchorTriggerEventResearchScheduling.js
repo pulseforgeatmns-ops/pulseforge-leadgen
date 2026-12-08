@@ -8,6 +8,10 @@ function isSerpTriggerWorkload(workload = {}) {
     || workload.source === 'government_procurement';
 }
 
+function isProcurementWorkload(workload = {}) {
+  return workload.source === SOURCE_TYPES.GOVERNMENT_PROCUREMENT || workload.source === 'government_procurement';
+}
+
 function deficitMapFromContext({ triggerEventResearch, allocation } = {}) {
   const map = Object.create(null);
   if (allocation?.deficits && typeof allocation.deficits === 'object') {
@@ -102,7 +106,22 @@ function scheduleTriggerSerpWorkloads(workloads = [], opts = {}) {
   const serpBudget = Math.max(0, Number(opts.serpQueryBudget ?? 8));
   const cycleKey = String(opts.cycleKey ?? '0');
   const deficits = deficitMapFromContext(opts);
-  const serp = workloads.filter(isSerpTriggerWorkload);
+  // A procurement workload only consumes Serp budget when its live lane runs.
+  // With the lane off it makes no provider call, so it must not take one of
+  // the shared query slots (it would be scheduled, count as a workload, and
+  // silently reduce the cycle's real searches). `procurementLive` omitted keeps
+  // the historical behavior for callers that do not know the lane state.
+  const procurementLaneOff = opts.procurementLive === false;
+  // A Serp workload without a trigger category is the generic city x concept
+  // expansion (e.g. "academy Manchester NH"): the snippet screen needs a
+  // category, so it can never yield a trigger candidate yet it spends a shared
+  // query (or, for the procurement source, takes a slot without making one).
+  const uncategorized = workloads.filter((w) => isSerpTriggerWorkload(w) && !w.triggerCategory);
+  const procurementDeferred = [
+    ...(procurementLaneOff ? workloads.filter(isProcurementWorkload) : []),
+    ...uncategorized,
+  ].filter((w, i, all) => all.indexOf(w) === i);
+  const serp = workloads.filter((w) => isSerpTriggerWorkload(w) && !procurementDeferred.includes(w));
   const nonSerp = workloads.filter((w) => !isSerpTriggerWorkload(w));
 
   const geo = geographyContext(opts.triggerEventResearch);
@@ -162,6 +181,7 @@ function scheduleTriggerSerpWorkloads(workloads = [], opts = {}) {
   for (const row of serp) {
     if (!eligible.includes(row)) deferred.push(row);
   }
+  deferred.push(...procurementDeferred);
 
   return {
     workloads: [...nonSerp, ...selected],
@@ -173,6 +193,8 @@ function scheduleTriggerSerpWorkloads(workloads = [], opts = {}) {
       citiesRepresented: [...new Set(selected.filter(isPublicWebTriggerWorkload).map((w) => w.city).filter(Boolean))],
       authorizedCities: geo.authorized.size ? [...geo.authorized] : null,
       outOfTerritoryDeferred: outOfTerritory.length,
+      procurementLaneDeferred: procurementDeferred.filter(isProcurementWorkload).length,
+      uncategorizedDeferred: uncategorized.length,
       deficits,
       cycleKey,
     },

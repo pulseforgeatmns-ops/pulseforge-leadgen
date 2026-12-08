@@ -135,8 +135,13 @@ function buildDiscoveryPlan(searchDefinition = {}, opts = {}) {
   const budgetLimits = searchDefinition.triggerEventResearch?.budgetLimits
     || searchDefinition.structuredMission?.triggerEventResearchBudget?.limits
     || {};
+  const { normalizeLimits } = require('../../../services/anchorTriggerEventResearchBudget');
+  const { productionFixtureLaneDisabled } = require('../../../services/anchorGovernmentProcurementDiscovery');
   const scheduled = scheduleTriggerSerpWorkloads(workloads, {
-    serpQueryBudget: opts.serpQueryBudget ?? budgetLimits.serpQueries ?? 8,
+    // The same normalization admission enforces, so the plan never schedules
+    // more Serp workloads than the cycle is authorized to run.
+    serpQueryBudget: opts.serpQueryBudget ?? normalizeLimits(budgetLimits).serpQueries,
+    procurementLive: opts.procurementLive ?? !productionFixtureLaneDisabled(),
     cycleKey: opts.cycleKey || searchDefinition.cycleKey || '0',
     triggerEventResearch: triggerResearch,
     allocation: opts.triggerEventAllocation,
@@ -332,6 +337,7 @@ async function executeCoveragePlan(plan, searchDefinition, adapters = [], opts =
       errors.push({
         code: 'provider_error',
         message: err.message || String(err),
+        ...(err.detail ? { detail: err.detail } : {}),
         workload,
       });
     }

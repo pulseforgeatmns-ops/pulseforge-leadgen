@@ -39,40 +39,95 @@ function exactServiceLocation(value, cities = SERVICE_CITIES) {
     ))) || null;
 }
 
-function observeTriggerEvent(pageText, category, freshnessOptions = {}) {
-  for (const statement of String(pageText || '').split(/(?<=[.!?])\s+/)) {
+// Sentence boundary: terminal punctuation followed by a capitalised start.
+// Corporate and street abbreviations ("Granite Distribution Inc. opened ...",
+// "100 Commerce Dr. in Nashua") are not boundaries.
+const ABBREVIATION_BEFORE_PERIOD = /(?<!\b(?:Inc|Corp|Co|Ltd|LLC|LLP|St|Dr|Rd|Ave|Blvd|Mt|Ste|No|Jr|Sr|Jan|Feb|Mar|Apr|Jun|Jul|Aug|Sep|Sept|Oct|Nov|Dec)\.)/;
+const SENTENCE_BOUNDARY = new RegExp(`${ABBREVIATION_BEFORE_PERIOD.source}(?<=[.!?])\\s+(?=[\\p{Lu}"“(])`, 'u');
+
+const DATELINE = /^\p{Lu}[\p{Lu}.,' ]{2,40}\s+[—–]\s+/u;
+
+// A street address may separate the facility from its municipality
+// ("a new warehouse at 100 Commerce Dr. in Nashua, NH"). It adds no authority:
+// the facility, single in-territory municipality, buyer and date are still required.
+const FACILITY_STREET_ADDRESS = /^\s*(?:at|on)\s+\d{1,6}\s+[\p{L}\p{N} .,'#-]{2,60}$/u;
+
+// Why a page yielded no attributable event, ordered by how far the statement
+// progressed. The furthest stage reached by any statement is the reported reason.
+const EXTRACTION_STAGES = Object.freeze([
+  'no_event_statement',
+  'facility_or_scope_unsupported',
+  'buyer_not_named',
+  'no_service_territory_location',
+  'multiple_locations',
+  'date_not_attached_to_event',
+  'event_date_missing',
+  'event_date_ambiguous',
+  'event_date_stale',
+  'event_date_not_current',
+]);
+
+function diagnoseTriggerEvent(pageText, category, freshnessOptions = {}) {
+  let furthest = 0;
+  const reached = (reason) => { furthest = Math.max(furthest, EXTRACTION_STAGES.indexOf(reason)); };
+  for (const raw of String(pageText || '').split(/\n+/).flatMap(line => line.split(SENTENCE_BOUNDARY))) {
+    // A press-release dateline ("NASHUA, N.H. — ") is not part of the buyer's name.
+    const statement = raw.replace(DATELINE, '').trim();
     const observation = actions[category]?.exec(statement)?.groups;
-    if (!observation || !scope[category].test(observation.event)) continue;
+    if (!observation) continue;
+    if (!scope[category].test(observation.event)) { reached('facility_or_scope_unsupported'); continue; }
     // An explicit, named subject. Pronouns and generic subjects leave identity unresolved.
     if (!/^\p{Lu}[\p{L}\p{N} &'’.-]*(?:\s+[\p{Lu}\p{N}][\p{L}\p{N} &'’.-]*)+$/u.test(observation.buyer)
-      || /^(?:The|Our|This|Your|Any)\b/.test(observation.buyer)) continue;
+      || /^(?:The|Our|This|Your|Any)\b/.test(observation.buyer)) { reached('buyer_not_named'); continue; }
     const locations = [...observation.event.matchAll(locationPattern)];
-    if (locations.length !== 1) continue;
+    if (locations.length !== 1) { reached(locations.length ? 'multiple_locations' : 'no_service_territory_location'); continue; }
     const [match] = locations;
     const eventObject = observation.event.slice(0, match.index).trim();
-    if (scope[category] === facility && facility.exec(eventObject)?.[0] !== eventObject) continue;
+    if (scope[category] === facility) {
+      const object = facility.exec(eventObject)?.[0];
+      if (object !== eventObject && !(object && FACILITY_STREET_ADDRESS.test(eventObject.slice(object.length)))) {
+        reached('facility_or_scope_unsupported');
+        continue;
+      }
+    }
     const tail = observation.event.slice(match.index + match[0].length);
     const isPurchasing = category === C.active_purchasing_or_renewal;
     const dateConnector = isPurchasing ? /^\s+(?:through|until|by)\s+/i : /^\s+(?:on|as of)\s+/i;
-    if (!dateConnector.test(tail)) continue;
+    if (!dateConnector.test(tail)) { reached('date_not_attached_to_event'); continue; }
     const facilityLocation = `${locations[0][1]}, NH`;
     const freshness = classifyFreshness(extractDatesFromText(tail), freshnessOptions);
-    if (freshness.status !== 'fresh') continue;
+    if (freshness.status !== 'fresh') {
+      reached(freshness.status === 'ambiguous_date' ? 'event_date_ambiguous'
+        : freshness.status === 'stale' ? 'event_date_stale' : 'event_date_missing');
+      continue;
+    }
     const today = (freshnessOptions.now || new Date()).toISOString().slice(0, 10);
     // A bid window must be demonstrably live. A future event is supported only
     // by an explicit announcement, not by a future-dated claim of completion.
     if (isPurchasing) {
-      if (freshness.eventDate < today) continue;
-    } else if (freshness.eventDate > today && !/\bwill (?:open|complete)\b/i.test(statement)) continue;
+      if (freshness.eventDate < today) { reached('event_date_not_current'); continue; }
+    } else if (freshness.eventDate > today && !/\bwill (?:open|complete)\b/i.test(statement)) {
+      reached('event_date_not_current');
+      continue;
+    }
     return {
-      organizationName: observation.buyer,
-      facilityLocation,
-      eventDate: freshness.eventDate,
-      excerpt: statement,
-      purchasingStatus: isPurchasing ? 'open' : null,
+      observation: {
+        organizationName: observation.buyer,
+        facilityLocation,
+        eventDate: freshness.eventDate,
+        excerpt: statement,
+        purchasingStatus: isPurchasing ? 'open' : null,
+      },
+      reason: null,
     };
   }
-  return null;
+  return { observation: null, reason: EXTRACTION_STAGES[furthest] };
 }
 
-module.exports = { canonicalBuyerKey, exactServiceLocation, observeTriggerEvent };
+function observeTriggerEvent(pageText, category, freshnessOptions = {}) {
+  return diagnoseTriggerEvent(pageText, category, freshnessOptions).observation;
+}
+
+module.exports = {
+  EXTRACTION_STAGES, canonicalBuyerKey, diagnoseTriggerEvent, exactServiceLocation, observeTriggerEvent,
+};

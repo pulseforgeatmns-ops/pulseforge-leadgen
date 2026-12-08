@@ -1,5 +1,7 @@
 'use strict';
 
+const { funnelAccounting } = require('./anchorTriggerEventResearchFunnel');
+
 const TRIGGER_RESEARCH_SOURCES = Object.freeze(['trigger_event_public_web', 'government_procurement']);
 const TRIGGER_RESEARCH_OPERATIONS = Object.freeze(['trigger_event_serp_query', 'procurement_serp_query']);
 
@@ -48,6 +50,7 @@ function buildTriggerEventExecutionRouting({
   providerUsage = null,
   legacyAdmission = null,
   discoveryAttempted = false,
+  researchFunnel = null,
 } = {}) {
   const source = delegation || {};
   const need = source.need || {};
@@ -111,14 +114,31 @@ function buildTriggerEventExecutionRouting({
       ? [{ reason: discovery.reason || discovery.kind, kind: discovery.kind }]
       : specialistBlocked
         ? [{ reason: specialistError?.message || specialistError?.code || 'scout_result_blocked',
-          kind: 'specialist_blocked', ...(specialistError?.code ? { errorCode: specialistError.code } : {}) }]
+          kind: 'specialist_blocked', ...(specialistError?.code ? { errorCode: specialistError.code } : {}),
+          ...(specialistError?.detail ? { detail: specialistError.detail } : {}) }]
       : workloadsDeferredByBudget
         ? [{ reason: 'trigger_workloads_deferred_by_cycle_budget', kind: 'budget',
           deferred: Number(plan.serpScheduling.serpDeferred), budget: Number(plan.serpScheduling.serpBudget ?? 0) }]
         : [],
     allocationFailure,
-    // Candidates whose source page was retrieved and supported the trigger category.
-    sourceInvestigations: (triggerCandidates || []).filter((c) => c?.triggerEvidence?.sourceInvestigation).length,
+    // Source investigations attempted this cycle: every organic result that passed
+    // the snippet screen and had its page retrieval attempted, whether it then
+    // produced a candidate or was rejected. (This previously counted only accepted
+    // candidates, so rejected investigations were invisible and a cycle that
+    // investigated many pages reported zero.)
+    sourceInvestigations: researchFunnel
+      ? Number(researchFunnel.sourceRetrieval?.attempted || 0)
+      : (triggerCandidates || []).filter((c) => c?.triggerEvidence?.sourceInvestigation).length,
+    sourceInvestigationsAccepted: (triggerCandidates || []).filter((c) => c?.triggerEvidence?.sourceInvestigation).length,
+    researchFunnel: researchFunnel
+      ? { ...researchFunnel, accounting: funnelAccounting(researchFunnel) }
+      : null,
+    // Provider calls and spend recorded against this cycle's authorized scope,
+    // every operation (Serp, legacy Places), not only trigger research calls.
+    cycleProviderUsage: providerUsage
+      ? { byOperation: providerUsage.byOp || {}, usd: Number(Number(providerUsage.cycleUsd || 0).toFixed(4)),
+        serpQueries: Number(providerUsage.serpQueries || 0) }
+      : null,
     triggerCandidatesProduced: (triggerCandidates || []).length,
     durableObjectiveFulfillment: {
       admitted,
@@ -160,6 +180,7 @@ function buildTriggerEventCycleReporting({
     discoveryKind: discovery?.kind || scout.discovery?.kind || null,
     executionRouting,
     objectiveExecutionStatus: executionRouting?.objectiveExecutionStatus || null,
+    researchFunnel: executionRouting?.researchFunnel || null,
   };
 }
 
