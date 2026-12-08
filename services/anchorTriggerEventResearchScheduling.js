@@ -1,6 +1,7 @@
 'use strict';
 
 const { SOURCE_TYPES } = require('../packages/max/scoutAcquisition/Types');
+const { TRIGGER_CATEGORIES } = require('../config/anchorTriggerEventTargeting');
 
 function isSerpTriggerWorkload(workload = {}) {
   return workload.source === SOURCE_TYPES.TRIGGER_EVENT_PUBLIC_WEB
@@ -149,11 +150,10 @@ function scheduleTriggerSerpWorkloads(workloads = [], opts = {}) {
   // category, so it can never yield a trigger candidate yet it spends a shared
   // query (or, for the procurement source, takes a slot without making one).
   const uncategorized = workloads.filter((w) => isSerpTriggerWorkload(w) && !w.triggerCategory);
-  // Purchasing research takes no scarce capacity here: the procurement workload is
-  // deferred while its lane is off, and public-web purchasing queries always are. The purchasing deficit and mission allocation are
-  // untouched (deficits are read from the allocation, not from scheduled work).
-  // Public-web purchasing discovery stays deferred until the authoritative-notice
-  // verification (#1264) is approved, whether or not the procurement lane is live.
+  // Public-web purchasing queries can never qualify (active purchasing qualifies only through
+  // the authoritative procurement lane), so they take no scarce capacity: always deferred,
+  // whether or not the procurement lane is live. The purchasing deficit and mission allocation
+  // are untouched (deficits are read from the allocation, not from scheduled work).
   const purchasingDeferred = workloads.filter(isPublicWebPurchasingWorkload);
   const procurementDeferred = [
     ...(procurementLaneOff ? workloads.filter(isProcurementWorkload) : []),
@@ -198,16 +198,24 @@ function scheduleTriggerSerpWorkloads(workloads = [], opts = {}) {
   const deferred = [];
   const indices = Object.fromEntries(orderedCats.map((c) => [c, 0]));
 
-  while (selected.length < serpBudget) {
+  // A live procurement workload runs up to `procurementQueryWeight` queries
+  // (its sub-cap), all inside the shared budget, so it occupies that many slots.
+  const procurementWeight = Math.max(1, Number(opts.procurementQueryWeight) || 1);
+  const costOf = (row) => (isProcurementWorkload(row) ? procurementWeight : 1);
+  let slotsUsed = 0;
+  while (slotsUsed < serpBudget) {
     let progressed = false;
     for (const cat of orderedCats) {
-      if (selected.length >= serpBudget) break;
       const list = buckets.get(cat) || [];
       const idx = indices[cat];
       if (idx >= list.length) continue;
+      const cost = costOf(list[idx]);
+      if (slotsUsed + cost > serpBudget) continue;
       selected.push(list[idx]);
+      slotsUsed += cost;
       indices[cat] = idx + 1;
       progressed = true;
+      if (slotsUsed >= serpBudget) break;
     }
     if (!progressed) break;
   }
@@ -227,6 +235,7 @@ function scheduleTriggerSerpWorkloads(workloads = [], opts = {}) {
     scheduling: {
       serpBudget,
       serpScheduled: selected.length,
+      serpSlotsUsed: slotsUsed,
       serpDeferred: deferred.length,
       categoriesRepresented: [...new Set(selected.map((w) => w.triggerCategory).filter(Boolean))],
       citiesRepresented: [...new Set(selected.filter(isPublicWebTriggerWorkload).map((w) => w.city).filter(Boolean))],
@@ -237,6 +246,7 @@ function scheduleTriggerSerpWorkloads(workloads = [], opts = {}) {
       lowYieldDemoted: selected.filter((w) => isPublicWebTriggerWorkload(w)
         && isLowYieldHint(geo, w.triggerCategory, w.queryHint || w.concept)).length,
       uncategorizedDeferred: uncategorized.length,
+      publicWebPurchasingDeferred: purchasingDeferred.length,
       deficits,
       cycleKey,
     },

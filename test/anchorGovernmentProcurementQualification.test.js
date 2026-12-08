@@ -3,7 +3,7 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
 
-test('live serp discovery keeps uncertain snippets at unknown status', async () => {
+test('live serp discovery emits no candidate for an unverified snippet', async () => {
   const { discoverLiveProcurement } = require('../services/anchorGovernmentProcurementLiveSearch');
   const searchFn = async () => ({
     organicResults: [{
@@ -14,8 +14,7 @@ test('live serp discovery keeps uncertain snippets at unknown status', async () 
     error: null,
   });
   const { candidates } = await discoverLiveProcurement({ tenantId: '10' }, { searchFn, maxQueries: 1 });
-  assert.equal(candidates.length, 1);
-  assert.equal(candidates[0].triggerEvidence.procurement.status, 'unknown');
+  assert.equal(candidates.length, 0);
 });
 
 test('unknown procurement status does not qualify for active purchasing batch', () => {
@@ -41,22 +40,19 @@ test('unknown procurement status does not qualify for active purchasing batch', 
   assert.equal(q.reason, 'procurement_status_unknown');
 });
 
-test('snippet-only open language does not qualify for purchasing batch', async () => {
-  const { discoverLiveProcurement } = require('../services/anchorGovernmentProcurementLiveSearch');
+test('snippet-only open language does not qualify for purchasing batch', () => {
+  const { parseSolicitationFromResult } = require('../services/anchorGovernmentProcurementLiveSearch');
+  const { toCandidate } = require('../services/anchorGovernmentProcurementDiscovery');
   const { qualifyTriggerEventCandidate } = require('../services/anchorTriggerEventQualification');
   const { buildTargetingStrategy } = require('../services/anchorTriggerEventMissionRevision');
-  const { candidates } = await discoverLiveProcurement({ tenantId: '10' }, {
-    searchFn: async () => ({
-      organicResults: [{
-        title: 'Manchester RFP',
-        link: 'https://example.test/rfp',
-        snippet: 'Open solicitation for janitorial services in Manchester NH',
-      }],
-    }),
-    maxQueries: 1,
-  });
+  // The live lane no longer emits snippet candidates, but the final gate itself still refuses one.
+  const candidate = toCandidate(parseSolicitationFromResult({
+    title: 'Manchester RFP',
+    link: 'https://example.test/rfp',
+    snippet: 'Open solicitation for janitorial services in Manchester NH',
+  }), { tenantId: '10' });
   const targeting = buildTargetingStrategy();
-  const q = qualifyTriggerEventCandidate(candidates[0], { targeting, missionCities: targeting.geography.cities });
+  const q = qualifyTriggerEventCandidate(candidate, { targeting, missionCities: targeting.geography.cities });
   assert.equal(q.qualified, false);
   assert.equal(q.reason, 'procurement_status_unknown');
 });

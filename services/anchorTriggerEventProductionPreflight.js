@@ -129,13 +129,16 @@ async function inspectAnchorTriggerEventPreflight(pool, options = {}) {
     report.blockers.push('scout_anchor_discovery_memory_required');
   }
 
+  const authority = require('../config/anchorProcurementAuthority').authorityStatus();
   report.procurement = {
     liveSearchEnv: env.ANCHOR_PROCUREMENT_LIVE_SEARCH === 'true',
     productionFixtureLaneDisabled: productionFixtureLaneDisabled(),
-    // Live procurement search yields snippet-only, status-unknown records; nothing in the
-    // repository verifies a solicitation page, so enabling it spends the shared Serp ceiling
-    // without being able to qualify an organization.
-    qualifiableViaLiveSearch: false,
+    // A live result can qualify only through the page verifier, and the verifier
+    // refuses every page until the operator approves the authority allowlist.
+    // The lane itself stays blocked below until separately authorized.
+    qualifiableViaLiveSearch: authority.approved && authority.verifiedHosts.length > 0,
+    authority,
+    procurementSerpSubcap: authority.subcap,
   };
   if (report.procurement.liveSearchEnv) {
     report.blockers.push('anchor_procurement_live_search_enabled');
