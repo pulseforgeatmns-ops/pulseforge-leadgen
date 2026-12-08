@@ -2,13 +2,18 @@
 
 function anchorAcquisitionGatesActive(tenantId, mission = {}, program = {}) {
   if (String(tenantId) !== '10') return false;
+  // The reviewed trigger-event source predates the missionKind marker. Bind
+  // that source explicitly; unrelated historical CRM programs keep their
+  // established qualification contract.
+  const reviewedSource = 'mission_anchor_trigger_events_d4485c27a777a54f886d';
+  if (program?.source_mission_id === reviewedSource
+    || mission?.id === reviewedSource
+    || mission?.orchestrationMissionId === reviewedSource) return true;
   const policy = program.policy || mission.policy || {};
   if (policy.anchorAcquisitionGates === false) return false;
   if (policy.anchorAcquisitionGates === true) return true;
   const missionKind = policy.missionKind || mission.missionKind;
-  if (missionKind && missionKind !== 'facility_buyer') return false;
-  if (missionKind === 'facility_buyer') return true;
-  return policy.preparationOnly === true && program.mode === 'shadow';
+  return missionKind === 'facility_buyer';
 }
 
 module.exports = {

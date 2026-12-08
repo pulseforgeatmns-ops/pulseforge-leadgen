@@ -205,6 +205,36 @@ See GitHub Actions on branch `cursor/anchor-acq-target-002-f900` (PR #1245). Sub
 
 ---
 
+## 15. Trigger-event execution correction (PR #1253)
+
+Production cycle `moc_10_073d1afad7b9e8c6` attempted discovery but made zero Serp calls while legacy backlog work progressed. Confirmed root causes, each reproduced through `runBoundedMaxOutboundControl` on disposable PostgreSQL (`test/anchorTriggerEventFullEntrypointPostgres.test.js`):
+
+| # | Boundary | Defect |
+|---|---|---|
+| 1 | `NeedAssessment` | Mandatory `trigger_event_research` with a positive deficit was refused (`kind: unrelated`). |
+| 2 | `normalizeTargetContext` | Dropped `triggerEventResearch` (no trigger workloads → no Serp) and the mission's `cities` (planner saw only `Manchester NH`). |
+| 3 | `EntityResolution.resolveCandidate` | Dropped trigger fields from new candidates. |
+| 4 | Control-loop persist hand-off | Ticket dispatcher discarded trigger candidates (no ticket) before trigger qualification. |
+| 5 | Research budget settlement | Settlement replaced `usage`, losing `budgetScope`/`cycleId`/`targetingHash`; settled calls fell out of the per-cycle caps. |
+| 6 | Control loop | `const delegationInput` shadowed the outer variable; reporting saw `null`. |
+
+**Geography (trigger workflow only).** `normalizeTargetContext` carries `cities`/`geographyScope` only together with `triggerEventResearch`; legacy replenishment delegations keep the pre-existing key set (tested). The objective carries `geographyCoverage` (`authorizedCities` = the eight mission cities; `searched` = per category/city/hint counts of prior trigger Serp reservations for this mission + targeting hash, read by `loadTriggerGeographyCoverage`). `scheduleTriggerSerpWorkloads` defers any public-web workload outside the authorized cities and orders each category's cities least-searched first (ties → mission order), interleaving cities before a second hint. Deficit priority, the eight-query ceiling and the $2 cycle ceiling are unchanged; not every city is searched every cycle. Without `geographyCoverage` the scheduler behaves as before apart from city order.
+
+**Settlement.** The admission's `usageBase` is frozen and applied last at reservation and settlement; reserved descriptive usage (`triggerCategory`, `coverageCity`, `queryHint`) survives settlement; provider/caller usage cannot replace scope keys. Failed, uncertain and retried calls each count as a reservation; a settled row is never re-settled. `test/anchorTriggerEventBudgetSettlementPostgres.test.js` covers sequential, concurrent, failed, retried and `$2` cases. Known pre-existing behaviour: the shared meter's one-time `ensureApiUsageSchema` runs on a second pool connection while the cycle lock is held, so a *cold* concurrent burst larger than the pool fails closed with `lock_timeout` (55P03) — never an overspend. Production trigger Serp calls are sequential.
+
+**Reporting.** Seven-state `objectiveExecutionStatus` (`not_reached`, `delegation_refused`, `research_blocked`, `research_not_executed`, `executed_no_qualifying_evidence`, `partially_fulfilled`, `completed`) and `legacyEvidenceProgressWithoutObjective`. Allocation `qualifiedTotal` is the *projected* batch (it counts promotable `inventory_pending`); `fulfillment` reports `deliveredQualified`, `pendingAllocation`, `promotablePending`, `projectedComplete` and `deliveredComplete` separately, and `completed` requires `deliveredComplete`. The cycle report and the reconciliation report use the same split.
+
+**Delivered-batch semantics (acceptance review).**
+- *Pending never reduces delivered-objective deficits.* `loadMissionAllocationState` returns `deliveredAllocation` (delivered rows only) beside the projected `allocation`. Max's objective, its continuation work target, the cycle result's `triggerEventResearch` and `buildMaxTriggerEventReporting` all use `deliveredAllocation`; only the projection counts promotable pending rows.
+- *Hiring share strictly below 20% of every delivered batch.* `canAssign` refuses a hiring row when the resulting share would be **≥** `hiringShortageMaxShare` (previously only **>**, so a partial batch could sit at exactly 20%, e.g. 1 of 5).
+- *Batch order is delivery order.* The ledger previously sorted `String(created_at)`: PostgreSQL returns `Date` objects, so rows were ordered by weekday name, and a promoted pending row (old `created_at`) was rebuilt first and refused — pending rows from an earlier cycle could never promote, and a rebuild could drop a delivered hiring row. Times now compare numerically; rows joining the batch in the current cycle sort last; promotion stamps `provenance.promotedAt` (no migration) and the rebuild orders the row by it.
+
+**Event location is not verified by geography scheduling.** The source investigator still derives `location` / `facilityLocation` / `placeOfPerformance` from the scheduled search city, and the qualification territory check reads that `location`. This PR does not change qualification (owned by a separate workstream). It labels the derivation: `triggerEvidence.locationProvenance = { basis: 'search_query_geography', verified: false, searchCity }` (also on the candidate and `procurement.placeOfPerformanceProvenance`), `missingInformation: ['verified_event_location']`, and `evidenceRecord` passes `locationProvenance` through. No decision reads these fields.
+
+**Known unused helper (left unchanged).** `services/anchorTriggerEventCycle.js` `resolveAuthorizedTriggerEventMission` calls `require('./maxOutboundControlLoop').loadSource`, which is not a top-level export (only `_test.loadSource` exists), so it would throw `TypeError: loadSource is not a function` if invoked. It is unreachable: no module or test references it besides its own export (`grep -rn resolveAuthorizedTriggerEventMission` → the definition and `module.exports` only). Not fixed here, by decision.
+
+---
+
 ## Phase 1 reference (unchanged concepts)
 
 Successor mission carries `structuredMission.targetingStrategy` with allocation **8/7/5/5/5**, eight NH cities, government procurement lane, hiring cap **20%**, segments `managed_facilities` + `restaurant_foh`.

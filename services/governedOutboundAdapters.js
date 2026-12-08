@@ -376,7 +376,8 @@ function adapters(pool, dependencies = {}) {
     try {
       if (!mission) {
         const input = { ...missionScope(source.mission), id: missionId, tenantId, clientId,
-          title: `Governed daily outbound ${day}`, createdBy: 'max', orchestrationMissionId: source.mission.id };
+          title: `Governed daily outbound ${day}`, createdBy: 'max', orchestrationMissionId: source.mission.id,
+          ...(tenantId === '10' ? { missionKind: 'facility_buyer' } : {}) };
         await runtime.create(input, { pool, persist: true });
       }
       const infra = await infrastructure(program);

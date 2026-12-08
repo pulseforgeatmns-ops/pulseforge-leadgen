@@ -26,6 +26,7 @@ function procurementRecord(input = {}) {
     officialUrl: asText(input.officialUrl || input.url),
     status: asText(input.status || 'unknown').toLowerCase(),
     statusAuthority: asText(input.statusAuthority || 'unverified'),
+    statusEvidence: input.statusEvidence ?? null,
   };
 }
 

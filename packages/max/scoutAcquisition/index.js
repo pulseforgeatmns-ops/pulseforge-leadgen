@@ -13,6 +13,7 @@ const { buildBoundedScoutContext, criteriaFingerprint } = require('./BoundedCont
 const {
   assessScoutNeed,
   isOutboundInventoryReplenishment,
+  isTriggerEventResearchRequired,
   looksLikeAcquisitionQuestion,
   looksLikeExplainPriority,
   looksLikeFollowUp,
@@ -266,9 +267,10 @@ async function runAcquisitionIntelligenceLoop(input = {}, opts = {}) {
     context: input.context,
     workflow: input.workflow,
     inventoryDeficit: input.inventoryDeficit,
+    triggerEventResearchDeficit: input.triggerEventResearchDeficit,
     targetContext: bounded.targetContext,
     businessContext: bounded.businessContext,
-    existingIntelligence: isOutboundInventoryReplenishment(input)
+    existingIntelligence: (isOutboundInventoryReplenishment(input) || isTriggerEventResearchRequired(input))
       ? { ...existingRepo, sufficient: existingRepo.sufficient }
       : priorState
         ? { ...priorState, sufficient: priorState.opportunityCount > 0 }
@@ -487,6 +489,8 @@ module.exports = {
   criteriaFingerprint,
   assessScoutNeed,
   isOutboundInventoryReplenishment,
+  isTriggerEventResearchRequired,
+  requiresMandatoryScoutDiscovery: require('./NeedAssessment').requiresMandatoryScoutDiscovery,
   looksLikeAcquisitionQuestion,
   looksLikeExplainPriority,
   looksLikeFollowUp,

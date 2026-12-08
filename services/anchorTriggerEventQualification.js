@@ -2,7 +2,7 @@
 
 const { TRIGGER_CATEGORIES, EXCLUDED_SEGMENTS } = require('../config/anchorTriggerEventTargeting');
 const { normalizeVertical } = require('../utils/normalize');
-const { isLocationInMissionGeography } = require('../utils/missionGeography');
+const { canonicalBuyerKey, exactServiceLocation, observeTriggerEvent } = require('./anchorTriggerEventObservation');
 
 const PROCUREMENT_CLOSED = new Set(['awarded', 'cancelled', 'closed', 'expired']);
 
@@ -34,11 +34,9 @@ function evidenceRecord(input = {}) {
     derivedConclusions: Array.isArray(input.derivedConclusions) ? input.derivedConclusions : [],
     procurement: input.procurement || null,
     sourceInvestigation: input.sourceInvestigation || null,
+    // Descriptive only (where facilityLocation came from); no decision reads it.
+    locationProvenance: input.locationProvenance || null,
   };
-}
-
-function hasOrganizationIdentity(evidence = {}, candidate = {}) {
-  return Boolean(text(evidence.organizationName || candidate.name || candidate.company_name));
 }
 
 function hasSourceAttribution(evidence = {}) {
@@ -51,6 +49,7 @@ function sourcePageEvidenceSufficient(evidence = {}) {
   if (inv.evidenceAuthority !== 'source_page_excerpt') {
     return { ok: false, reason: 'snippet_only_evidence_not_verified' };
   }
+  if (inv.finalUrl !== evidence.evidenceUrl) return { ok: false, reason: 'source_page_url_mismatch' };
   const facts = Array.isArray(evidence.observedFacts) ? evidence.observedFacts : [];
   if (!facts.length) return { ok: false, reason: 'missing_observed_page_facts' };
   return { ok: true, reason: null };
@@ -69,16 +68,6 @@ function classifyExcludedSegment(vertical) {
   return EXCLUDED_SEGMENTS.includes(key);
 }
 
-function qualifiesHiringShortage(evidence = {}) {
-  const facts = [...(evidence.observedFacts || []), text(evidence.evidenceSummary)];
-  const postingOnly = facts.some(f => /\bjob posting\b/i.test(f))
-    && !facts.some(f => /\b(shortage|unfilled|vacancy|vacancies|staffing gap)\b/i.test(f));
-  if (postingOnly && !(evidence.supportingSignals || []).length) {
-    return { qualified: false, reason: 'generic_job_posting_insufficient' };
-  }
-  return { qualified: true, reason: null };
-}
-
 function qualifiesActivePurchasing(evidence = {}) {
   const status = text(evidence.opportunityStatus || evidence.procurement?.status).toLowerCase();
   if (status && PROCUREMENT_CLOSED.has(status)) {
@@ -87,54 +76,44 @@ function qualifiesActivePurchasing(evidence = {}) {
   if (status === 'conflicting') {
     return { qualified: false, reason: 'procurement_status_conflicting' };
   }
-  const procurementLane = evidence.discoveryChannel === 'government_procurement'
-    || text(evidence.discoveryChannel) === 'government_procurement'
-    || evidence.procurement != null;
-  const authority = text(evidence.procurement?.statusAuthority).toLowerCase();
-  if (procurementLane) {
-    if (evidence.discoveryChannel === 'government_procurement' || text(evidence.discoveryChannel) === 'government_procurement') {
-      if (!status || status === 'unknown') {
-        return { qualified: false, reason: 'procurement_status_unknown' };
-      }
-      if (['open', 'active', 'posted'].includes(status)
-        && evidence.procurement?.solicitationId
-        && authority === 'verified') {
-        return { qualified: true, reason: null };
-      }
-      return { qualified: false, reason: 'procurement_status_unverified' };
-    }
-    const pageGate = sourcePageEvidenceSufficient(evidence);
-    if (!pageGate.ok) return { qualified: false, reason: pageGate.reason };
-    if (status !== 'open') return { qualified: false, reason: 'procurement_status_unknown' };
-    if (authority !== 'source_page_excerpt') return { qualified: false, reason: 'procurement_status_unverified' };
+  if (evidence.discoveryChannel !== 'government_procurement') {
+    return { qualified: false, reason: 'missing_purchasing_evidence' };
+  }
+  if (!status || status === 'unknown') {
+    return { qualified: false, reason: 'procurement_status_unknown' };
+  }
+  const proc = evidence.procurement;
+  const authority = text(proc?.statusAuthority).toLowerCase();
+  if (['open', 'active', 'posted'].includes(status) && status === proc?.status
+    && proc.solicitationId && authority === 'verified') {
     return { qualified: true, reason: null };
   }
-  return { qualified: false, reason: 'missing_purchasing_evidence' };
+  return { qualified: false, reason: 'procurement_status_unverified' };
 }
 
 function qualifiesByCategory(category, evidence = {}) {
-  switch (category) {
-    case TRIGGER_CATEGORIES.hiring_shortage: {
-      if (!hasSourceAttribution(evidence)) return { qualified: false, reason: 'missing_source_url' };
-      const pageGate = sourcePageEvidenceSufficient(evidence);
-      if (!pageGate.ok) return { qualified: false, reason: pageGate.reason };
-      const fresh = freshnessAcceptable(evidence);
-      if (!fresh.ok) return { qualified: false, reason: fresh.reason };
-      return qualifiesHiringShortage(evidence);
-    }
-    case TRIGGER_CATEGORIES.active_purchasing_or_renewal:
-      return qualifiesActivePurchasing(evidence);
-    default:
-      break;
-  }
   if (!hasSourceAttribution(evidence)) return { qualified: false, reason: 'missing_source_url' };
+  if (evidence.discoveryChannel === 'government_procurement') {
+    const gate = qualifiesActivePurchasing(evidence);
+    if (!gate.qualified) return gate;
+    const proc = evidence.procurement;
+    const deadline = typeof proc.submissionDeadline === 'string' ? Date.parse(proc.submissionDeadline) : NaN;
+    const today = Date.parse(new Date().toISOString().slice(0, 10));
+    if (category !== TRIGGER_CATEGORIES.active_purchasing_or_renewal
+      || proc.officialUrl !== evidence.evidenceUrl || !proc.issuingOrganization || !/\b(?:janitorial|custodial|commercial cleaning)\b/i.test(proc.title)
+      || !Number.isFinite(deadline) || deadline < today) {
+      return { qualified: false, reason: 'procurement_buyer_scope_or_deadline_unverified' };
+    }
+    return gate;
+  }
   const pageGate = sourcePageEvidenceSufficient(evidence);
   if (!pageGate.ok) return { qualified: false, reason: pageGate.reason };
   const fresh = freshnessAcceptable(evidence);
   if (!fresh.ok) return { qualified: false, reason: fresh.reason };
-  if ((evidence.derivedConclusions || []).some((line) => /\b(opportunity|intent|likely buyer)\b/i.test(String(line)))) {
-    return { qualified: false, reason: 'unsupported_commercial_inference' };
-  }
+  const observation = evidence.observedFacts.map(fact => observeTriggerEvent(fact, category))
+    .find(row => row && row.organizationName === evidence.organizationName
+      && row.facilityLocation === evidence.facilityLocation && row.eventDate === evidence.eventDate);
+  if (!observation) return { qualified: false, reason: 'event_evidence_incomplete' };
   return { qualified: true, reason: null };
 }
 
@@ -145,30 +124,33 @@ function qualifyTriggerEventCandidate(candidate = {}, context = {}) {
   if (classifyExcludedSegment(vertical)) {
     return { qualified: false, reason: 'excluded_segment', vertical };
   }
-  const location = text(candidate.location || candidate.address);
-  if (cities.length && location && !isLocationInMissionGeography({ location, allowedCities: cities })) {
-    return { qualified: false, reason: 'out_of_territory', location };
-  }
   const evidence = evidenceRecord({
     ...candidate,
     ...candidate.triggerEvidence,
-    organizationName: candidate.name || candidate.company_name,
     missionRevisionProvenance: context.missionRevisionId || null,
   });
   const category = text(candidate.primaryTriggerCategory || evidence.primaryTriggerCategory);
   if (!category || !Object.values(TRIGGER_CATEGORIES).includes(category)) {
     return { qualified: false, reason: 'missing_primary_trigger_category', evidence };
   }
-  if (!hasOrganizationIdentity(evidence, candidate)) {
-    return { qualified: false, reason: 'missing_organization_identity', evidence };
-  }
   const gate = qualifiesByCategory(category, evidence);
   if (!gate.qualified) {
     return { qualified: false, reason: gate.reason, evidence };
   }
+  const buyer = evidence.discoveryChannel === 'government_procurement'
+    ? evidence.procurement?.issuingOrganization : evidence.organizationName;
+  const organizationKey = canonicalBuyerKey(buyer);
+  if (!organizationKey) {
+    return { qualified: false, reason: 'missing_organization_identity', evidence };
+  }
+  const location = evidence.discoveryChannel === 'government_procurement'
+    ? evidence.procurement?.placeOfPerformance : evidence.facilityLocation;
+  if (!exactServiceLocation(location, cities.length ? cities : undefined)) {
+    return { qualified: false, reason: 'out_of_territory', location, evidence };
+  }
   return {
     qualified: true,
-    organizationKey: text(candidate.organizationKey || candidate.domain || candidate.website || candidate.name).toLowerCase(),
+    organizationKey,
     primaryTriggerCategory: category,
     evidence,
   };
@@ -178,11 +160,9 @@ module.exports = {
   evidenceRecord,
   qualifyTriggerEventCandidate,
   qualifiesByCategory,
-  qualifiesHiringShortage,
   qualifiesActivePurchasing,
   classifyExcludedSegment,
   sourcePageEvidenceSufficient,
-  hasOrganizationIdentity,
   hasSourceAttribution,
   freshnessAcceptable,
 };

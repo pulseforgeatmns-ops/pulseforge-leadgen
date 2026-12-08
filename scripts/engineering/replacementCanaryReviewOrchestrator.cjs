@@ -19,8 +19,9 @@ const ROOT = path.join(__dirname, '../..');
 const TENANT_ID = '10';
 const CLIENT_ID = 10;
 const OPERATOR_ID = 33;
-const PROGRAM_ID = 'outbound_9efe7a42b887124b7533c6d5';
-const SUPERSEDE_ENVELOPE_ID = 'daily_54ebcd884d30551f19cc0c8a';
+const bindingArg = (name) => process.argv.find(arg => arg.startsWith(`--${name}=`))?.slice(name.length + 3) || null;
+const PROGRAM_ID = bindingArg('program-id') || 'outbound_9efe7a42b887124b7533c6d5';
+const SUPERSEDE_ENVELOPE_ID = bindingArg('envelope-id') || 'daily_54ebcd884d30551f19cc0c8a';
 const APP_URL = process.env.APP_URL || 'https://pulseforge-api-migration.onrender.com';
 const BOUNCER_OK = new Set(['valid', 'deliverable', 'verified', 'accept_all']);
 /** Operator-approved shadow allowance (shell gate only; not read from runtime env). */
@@ -148,7 +149,9 @@ async function applyMigrations(pool) {
   return { applied };
 }
 
-async function readProductionSendingState(pool) {
+async function readProductionSendingState(pool, {
+  requirePreparationOnly = true, requirePreparationEnabled = true, requireSchedulerOff = true,
+} = {}) {
   const flags = {
     ANCHOR_GOVERNED_OUTBOUND_ENABLED: process.env.ANCHOR_GOVERNED_OUTBOUND_ENABLED,
     ANCHOR_GOVERNED_PREPARATION_ENABLED: process.env.ANCHOR_GOVERNED_PREPARATION_ENABLED,
@@ -177,13 +180,13 @@ async function readProductionSendingState(pool) {
   if (outboundOn) failures.push('governed_outbound_send_enabled');
   if (client?.autosend_enabled === true) failures.push('client_autosend_enabled');
   if (program.mode !== 'shadow') failures.push(`program_mode_${program.mode}`);
-  if (!prepOnly) failures.push('program_not_preparation_only');
+  if (requirePreparationOnly && !prepOnly) failures.push('program_not_preparation_only');
   if (program.id !== PROGRAM_ID) failures.push('program_id_mismatch');
   if (flags.ANCHOR_GOVERNED_OUTBOUND_ENABLED === 'true') failures.push('env_outbound_true');
   if (flags.ALLOW_FIXTURE_FALLBACK === 'true') failures.push('fixture_fallback_enabled');
-  if (flags.ANCHOR_GOVERNED_OUTBOUND_SCHEDULER_ENABLED === 'true') failures.push('env_outbound_scheduler_enabled');
-  if (process.env.GOVERNED_OUTBOUND_EXECUTION_CLOCK_ENABLED === 'true') failures.push('env_governed_execution_clock_enabled');
-  if (!prepOn) failures.push('preparation_not_enabled_in_production_env');
+  if (requireSchedulerOff && flags.ANCHOR_GOVERNED_OUTBOUND_SCHEDULER_ENABLED === 'true') failures.push('env_outbound_scheduler_enabled');
+  if (requireSchedulerOff && process.env.GOVERNED_OUTBOUND_EXECUTION_CLOCK_ENABLED === 'true') failures.push('env_governed_execution_clock_enabled');
+  if (requirePreparationEnabled && !prepOn) failures.push('preparation_not_enabled_in_production_env');
   return {
     ok: failures.length === 0,
     failures,
@@ -863,15 +866,16 @@ async function correlatedBouncerEvidence(pool, prospect, itemEmail) {
   };
 }
 
-async function buildCanaryReview(pool) {
+async function buildCanaryReview(pool, { allowPinned = false } = {}) {
   const envelope = (await pool.query(
     `SELECT * FROM acquisition_outbound_envelopes
      WHERE tenant_id=$1 AND program_id=$2 AND status='frozen' AND approval_id IS NULL
+       ${allowPinned ? 'AND id=$3' : ''}
      ORDER BY created_at DESC LIMIT 1`,
-    [TENANT_ID, PROGRAM_ID],
+    allowPinned ? [TENANT_ID, PROGRAM_ID, SUPERSEDE_ENVELOPE_ID] : [TENANT_ID, PROGRAM_ID],
   )).rows[0];
   if (!envelope) return { ok: false, reason: 'no_replacement_frozen_envelope' };
-  if (envelope.id === SUPERSEDE_ENVELOPE_ID) {
+  if (!allowPinned && envelope.id === SUPERSEDE_ENVELOPE_ID) {
     return { ok: false, reason: 'superseded_envelope_still_active', envelopeId: envelope.id };
   }
 
@@ -884,9 +888,9 @@ async function buildCanaryReview(pool) {
 
   const prospect = (await pool.query(
     `SELECT p.*, c.name AS company_name, c.industry
-     FROM prospects p LEFT JOIN companies c ON c.id=p.company_id
-     WHERE p.id::text=$1 OR p.id=$1::uuid LIMIT 1`,
-    [String(primary.prospect_id)],
+     FROM prospects p JOIN companies c ON c.id=p.company_id AND c.client_id=p.client_id
+     WHERE p.id::text=$1 AND p.client_id=$2 AND p.company_id::text=$3 LIMIT 1`,
+    [String(primary.prospect_id), CLIENT_ID, String(primary.company_id)],
   )).rows[0];
 
   const { latestDecision } = require(path.join(ROOT, 'services/acquisitionCandidateDecision'));
@@ -918,6 +922,11 @@ async function buildCanaryReview(pool) {
   const hashMatch = snapHash && recordHash && snapHash === recordHash;
 
   const record = qualification?.record || {};
+  const { hasSubstantiveBuyerEvidence } = require(path.join(ROOT, 'services/acquisitionFacilityBuyerQualification'));
+  const { evaluateTargetingRationale } = require(path.join(ROOT, 'utils/targetingRationaleGate'));
+  const buyerEvidenceOk = hasSubstantiveBuyerEvidence(record.evidence || []);
+  const targetingOk = evaluateTargetingRationale({ disposition: qualification?.disposition,
+    record, tenantId: TENANT_ID, missionKind: 'facility_buyer' }).allowed;
   const facilityContext = record.facilityContext || prospect?.acquisition_metadata?.facilityContext || {};
   const messageEval = evaluateOutreachMessage(
     { subject: paigeSubject, body: paigeBody },
@@ -964,6 +973,12 @@ async function buildCanaryReview(pool) {
 
   const pursue = qualification?.disposition === 'pursue';
   const reviewOk = pursue
+    && buyerEvidenceOk && targetingOk
+    && items.length === 1
+    && Boolean(prospect)
+    && String(primary.email).trim().toLowerCase() === String(prospect?.email || '').trim().toLowerCase()
+    && (!qualification?.prospect_id || String(qualification.prospect_id) === String(primary.prospect_id))
+    && (!qualification?.company_id || String(qualification.company_id) === String(primary.company_id))
     && bouncer.ok === true
     && messageEval.ok === true
     && hashMatch === true
@@ -1013,6 +1028,8 @@ async function buildCanaryReview(pool) {
     paigeEmail: { subject: paigeSubject, body: paigeBody },
     gates: {
       pursue,
+      buyerEvidenceOk,
+      targetingOk,
       bouncerOk: bouncer.ok,
       messageEvalOk: messageEval.ok,
       hashesMatch: hashMatch,
@@ -1026,6 +1043,36 @@ async function buildCanaryReview(pool) {
 async function main() {
   requireFlag(process.argv);
   const { prepareOnly } = parseMode(process.argv);
+  const reviewCurrent = process.argv.includes('--review-current');
+  const supersedeCurrent = process.argv.includes('--supersede-current');
+  if (reviewCurrent || supersedeCurrent) {
+    if (!bindingArg('program-id') || !bindingArg('envelope-id') || (reviewCurrent && supersedeCurrent)) {
+      die('exact_current_bindings_required');
+    }
+    if (!process.env.DATABASE_URL) die('database_url_missing');
+    const pool = require(path.join(ROOT, 'db'));
+    try {
+      const sending = await readProductionSendingState(pool, {
+        requirePreparationOnly: false, requirePreparationEnabled: false, requireSchedulerOff: false,
+      });
+      if (!sending.ok) die('production_sending_enabled', sending);
+      const program = await loadPinnedProgram(pool);
+      if (program.mode !== 'shadow' || program.policy?.preparationOnly === true) die('send_capable_shadow_grant_required');
+      const envelope = (await pool.query('SELECT * FROM acquisition_outbound_envelopes WHERE id=$1 AND tenant_id=$2 AND program_id=$3',
+        [SUPERSEDE_ENVELOPE_ID, TENANT_ID, PROGRAM_ID])).rows[0];
+      if (!envelope || envelope.status !== 'frozen' || envelope.approval_id) die('unapproved_frozen_envelope_required');
+      const review = await buildCanaryReview(pool, { allowPinned: true });
+      if (!supersedeCurrent) { console.log(JSON.stringify({ mode: 'review_current', review }, null, 2)); return; }
+      const approvalRef = bindingArg('approval-ref');
+      if (!approvalRef || !approvalRef.trim()) die('supersede_approval_ref_required');
+      const actor = await assertOperator33(pool);
+      process.env.SUPERSEDE_APPROVAL_REF = approvalRef;
+      const supersede = await supersedePinnedEnvelope(pool, actor);
+      console.log(JSON.stringify({ mode: 'supersede_current', supersede, previousReview: review,
+        sendingAuthorized: false, next: 'Run fresh governed shadow preparation; review its new envelope before activation.' }, null, 2));
+      return;
+    } finally { await pool.end(); }
+  }
   if (!process.env.DATABASE_URL) die('database_url_missing');
   if (!fs.existsSync(path.join(ROOT, 'server.js'))) die('app_root_invalid', { expected: ROOT });
 

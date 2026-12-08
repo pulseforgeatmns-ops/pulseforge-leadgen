@@ -17,10 +17,23 @@ test('live procurement search parses serp results without network', async () => 
     }],
     error: null,
   });
-  const { candidates, coverage } = await discoverLiveProcurement({ tenantId: '10' }, { searchFn, maxQueries: 1 });
-  assert.equal(candidates.length, 1);
-  assert.equal(candidates[0].triggerEvidence.procurement.status, 'unknown');
-  assert.equal(coverage.queries.length, 1);
+  let calls = 0;
+  const counting = async (...a) => { calls += 1; return searchFn(...a); };
+  const { candidates, coverage } = await discoverLiveProcurement({ tenantId: '10' }, { searchFn: counting, maxQueries: 1 });
+  // No approved verified registry: no query is spent and nothing becomes a candidate.
+  assert.equal(candidates.length, 0);
+  assert.equal(calls, 0);
+  assert.equal(coverage.skipped, 'authority_allowlist_not_approved');
+  // With a verified registry, a snippet alone still yields no candidate (the official page is required).
+  const { TEST_ALLOWLIST } = require('./helpers/anchorProcurementPages');
+  const withRegistry = await discoverLiveProcurement({ tenantId: '10' }, {
+    searchFn, maxQueries: 1, allowlist: TEST_ALLOWLIST, templates: [{ id: 't', label: 't', query: 'q' }],
+    fetchOnce: async () => ({ status: 404, text: '' }),
+  });
+  assert.equal(withRegistry.candidates.length, 0);
+  assert.equal(withRegistry.coverage.queries.length, 1);
+  assert.equal(withRegistry.coverage.verification.rejectedByReason.snippet_awarded, 1);
+  assert.equal(withRegistry.coverage.verification.rejectedByReason.source_page_inaccessible, 1);
 });
 
 test('procurement adapter live mode delegates to live search when enabled', async (t) => {

@@ -403,7 +403,7 @@ function promotionCleanDiagnostic(value) {
 const PREPARATION_SKIP_REASONS = [
   'no_clean_inventory', 'preparation_backoff', 'discovery_evidence', 'verified_inventory_shortfall',
   'no_remaining_capacity', 'preparation_disabled', 'no_deficit', 'control_execute_disabled',
-  'send_lock_overlap', 'preparation_not_executed', 'governor_halt', 'grant_inactive',
+  'send_lock_overlap', 'preparation_not_executed', 'governor_halt', 'grant_inactive', 'shadow_refill_not_authorized',
   'daily_authorization_exhausted', 'total_authorization_exhausted', 'no_remaining_slots',
   'pending_covers_capacity', 'batch_limit_reached',
   'no_program', 'shadow_mode', 'program_disabled', 'policy_changed',

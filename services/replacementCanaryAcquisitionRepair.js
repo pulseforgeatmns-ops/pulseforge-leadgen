@@ -40,21 +40,9 @@ async function loadReplacementCanaryPrimaryItem(pool, { tenantId, programId, sup
 async function ensurePersistedQualification(pool, { tenantId, programId, item, prospect }) {
   const candidateId = item?.candidate_id ? String(item.candidate_id) : null;
   if (!candidateId) return { ok: false, code: 'candidate_id_missing' };
-  let decision = await latestDecision(pool, { tenantId, candidateId });
-  if (!decision) {
-    decision = await requalifyHistoricalCandidate(pool, {
-      tenantId,
-      candidateId,
-      crm: prospect,
-      programId,
-    });
-  }
-  if (!decision) return { ok: false, code: 'qualification_record_missing' };
-  return {
-    ok: decision.disposition === 'pursue',
-    decision,
-    code: decision.disposition === 'pursue' ? null : `disposition_${decision.disposition}`,
-  };
+  return require('./acquisitionFacilityBuyerQualification').canonicalQualificationForCandidate(pool, {
+    tenantId, candidateId, crm: prospect, programId,
+  });
 }
 
 async function ensureProspectBouncerVerification(pool, prospect, { tenantId, now = Date.now() } = {}) {
@@ -124,20 +112,15 @@ async function composeGovernedItemSnapshot({
 }
 
 async function recomposeFrozenItemSnapshot(opts) {
-  const { pool } = opts;
-  const composed = await composeGovernedItemSnapshot(opts);
-  if (!composed.ok) return composed;
-  await pool.query(
-    'UPDATE acquisition_outbound_items SET snapshot=$2::jsonb WHERE id=$1',
-    [opts.item.id, JSON.stringify(composed.snapshot)],
-  );
-  return composed;
+  return { ok: false, code: 'frozen_manifest_immutable',
+    itemId: opts?.item?.id || null };
 }
 
 async function findNextPursueCandidate(pool, tenantId, { excludeCandidateIds = [] } = {}) {
   const exclude = new Set(excludeCandidateIds.map(String));
+  const { loadBestCrmProspectForMissionBoundKey } = require('../packages/max/workspace/MissionBoundCrmResolver');
   const pursueRows = (await pool.query(
-    `SELECT candidate_id, disposition, record, record_hash, decided_at
+    `SELECT id, candidate_id, prospect_id, company_id, disposition, record, record_hash, decided_at
      FROM acquisition_candidate_decisions
      WHERE tenant_id=$1 AND disposition='pursue'
      ORDER BY decided_at DESC`,
@@ -146,28 +129,27 @@ async function findNextPursueCandidate(pool, tenantId, { excludeCandidateIds = [
   for (const row of pursueRows) {
     const candidateId = String(row.candidate_id);
     if (exclude.has(candidateId)) continue;
+    const latest = await latestDecision(pool, { tenantId, candidateId });
+    if (latest?.id !== row.id) continue;
     const evidence = row.record?.evidence || [];
     if (!hasSubstantiveBuyerEvidence(evidence)) continue;
-    const prospect = (await pool.query(
-      `SELECT p.*, c.name AS company_name, c.industry
-       FROM prospects p LEFT JOIN companies c ON c.id=p.company_id
-       WHERE p.id::text=$1 OR p.id=$1::uuid LIMIT 1`,
-      [candidateId],
-    )).rows[0];
+    const prospect = await loadBestCrmProspectForMissionBoundKey({ pool, clientId: Number(tenantId), missionBoundKey: candidateId });
+    if ((row.prospect_id && String(row.prospect_id) !== String(prospect?.prospect_id || prospect?.id))
+      || (row.company_id && String(row.company_id) !== String(prospect?.company_id))) continue;
     if (!prospect?.email) continue;
-    return { candidateId, decision: row, prospect };
+    return { candidateId, decision: latest, prospect };
   }
   const inventory = (await pool.query(
     `SELECT p.*, c.name AS company_name, c.industry
      FROM prospects p
-     LEFT JOIN companies c ON c.id=p.company_id
+     JOIN companies c ON c.id=p.company_id AND c.client_id=p.client_id
      WHERE p.client_id=$1 AND COALESCE(p.do_not_contact, false)=false
      ORDER BY p.icp_score DESC NULLS LAST
      LIMIT 25`,
     [Number(tenantId)],
   )).rows;
   for (const prospect of inventory) {
-    const candidateId = String(prospect.id);
+    const candidateId = String(prospect.company_id);
     if (exclude.has(candidateId)) continue;
     let decision = await latestDecision(pool, { tenantId, candidateId });
     if (!decision) {
@@ -178,6 +160,8 @@ async function findNextPursueCandidate(pool, tenantId, { excludeCandidateIds = [
       });
     }
     if (!decision || decision.disposition !== 'pursue') continue;
+    if (decision.prospect_id && String(decision.prospect_id) !== String(prospect.id)) continue;
+    if (decision.company_id && String(decision.company_id) !== String(prospect.company_id)) continue;
     const evidence = decision.record?.evidence || [];
     if (!hasSubstantiveBuyerEvidence(evidence)) continue;
     return { candidateId, decision, prospect };
@@ -257,50 +241,9 @@ async function continueAfterRejectedCanaryItem(pool, {
   rejectedItem,
   qualification,
 }) {
-  const store = new GovernedOutboundStore(pool, tenantId);
-  const rejectCode = qualification?.code
-    || (qualification?.disqualifiers || []).join(',')
-    || qualification?.disposition
-    || 'rejected';
-  await store.finish(rejectedItem, 'suppressed', `qualification_reject:${rejectCode}`);
-
-  const program = await loadProgram(pool, programId, tenantId);
-  if (!program) return { ok: false, code: 'program_missing' };
-
-  const next = await findNextPursueCandidate(pool, tenantId, {
-    excludeCandidateIds: [String(rejectedItem.candidate_id)],
-  });
-  if (!next) return { ok: false, code: 'no_pursue_candidate' };
-
-  const built = await buildGovernedCanaryManifestEntry(pool, {
-    tenantId,
-    programId,
-    clientId,
-    candidateId: next.candidateId,
-    prospect: next.prospect,
-    decision: next.decision,
-    revision: envelope.revision,
-  });
-  if (!built.ok) return { ok: false, code: built.code, candidateId: next.candidateId, detail: built };
-
-  await store.appendToEnvelope(envelope, [built.entry], envelope.revision, { shadowProgram: program });
-
-  return {
-    ok: true,
-    retired: {
-      itemId: rejectedItem.id,
-      candidateId: rejectedItem.candidate_id,
-      reason: `qualification_reject:${rejectCode}`,
-    },
-    next: {
-      candidateId: next.candidateId,
-      prospectId: next.prospect.id,
-      company: next.prospect.company_name,
-      email: next.prospect.email,
-    },
-    bouncer: built.bouncer,
-    sender: built.sender,
-  };
+  return { ok: false, code: 'envelope_supersession_required',
+    envelopeId: envelope?.id, itemId: rejectedItem?.id,
+    reason: `qualification_reject:${qualification?.code || qualification?.disposition || 'rejected'}` };
 }
 
 async function repairReplacementCanaryAcquisitionPath(pool, {
@@ -317,9 +260,9 @@ async function repairReplacementCanaryAcquisitionPath(pool, {
 
   let prospect = (await pool.query(
     `SELECT p.*, c.name AS company_name, c.industry
-     FROM prospects p LEFT JOIN companies c ON c.id=p.company_id
-     WHERE p.id::text=$1 OR p.id=$1::uuid LIMIT 1`,
-    [String(loaded.item.prospect_id)],
+     FROM prospects p JOIN companies c ON c.id=p.company_id AND c.client_id=p.client_id
+     WHERE p.id::text=$1 AND p.client_id=$2 AND p.company_id::text=$3 LIMIT 1`,
+    [String(loaded.item.prospect_id), Number(tenantId), String(loaded.item.company_id)],
   )).rows[0];
 
   const clientSender = (await pool.query(
@@ -346,48 +289,18 @@ async function repairReplacementCanaryAcquisitionPath(pool, {
     prospect,
   });
 
-  let continuation = null;
-  if (!qualification.ok && qualification.decision?.disposition === 'reject' && _depth < 1) {
-    continuation = await continueAfterRejectedCanaryItem(pool, {
-      tenantId,
-      programId,
-      clientId,
-      envelope: loaded.envelope,
-      rejectedItem: loaded.item,
-      qualification: qualification.decision,
-    });
-    if (continuation.ok) {
-      return repairReplacementCanaryAcquisitionPath(pool, {
-        tenantId,
-        programId,
-        clientId,
-        supersedeEnvelopeId,
-        now,
-        _depth: _depth + 1,
-      });
-    }
-  }
+  // A frozen manifest is immutable. Rejected candidates require the audited
+  // envelope supersession path, followed by a new canonical preparation.
+  const continuation = !qualification.ok
+    ? { ok: false, code: 'envelope_supersession_required' }
+    : null;
 
-  const qualificationRejected = !qualification.ok
-    && ['reject', 'defer'].includes(String(qualification.decision?.disposition || ''));
-  const bouncer = (qualificationRejected || (continuation && !continuation.ok))
-    ? {
-      ok: false,
-      skipped: true,
-      code: 'bouncer_skipped_qualification_gate',
-      refresh: { skipped: true, code: qualificationRejected ? 'qualification_rejected' : 'no_pursue_candidate' },
-    }
-    : await ensureProspectBouncerVerification(pool, prospect, { tenantId, now });
-  const paige = qualification.ok
-    ? await recomposeFrozenItemSnapshot({
-      pool,
-      tenantId,
-      item: loaded.item,
-      prospect: bouncer.prospect || prospect,
-      qualification: qualification.decision,
-      sender: senderResolution?.sender,
-    })
-    : { ok: false, skipped: true, code: qualification.code };
+  const bouncer = {
+    ok: false, skipped: true, code: 'bouncer_skipped_qualification_gate',
+    refresh: { skipped: true, code: qualification.ok ? 'frozen_manifest_immutable' : 'qualification_rejected' },
+  };
+  const paige = { ok: false, skipped: true,
+    code: qualification.ok ? 'frozen_manifest_immutable' : qualification.code };
 
   return {
     envelopeId: loaded.envelope.id,

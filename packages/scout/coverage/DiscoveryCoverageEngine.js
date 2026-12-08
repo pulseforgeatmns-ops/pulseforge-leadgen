@@ -114,7 +114,9 @@ function buildDiscoveryPlan(searchDefinition = {}, opts = {}) {
             : ['business event'];
           const targetCities = cities.length ? cities : ['Manchester NH'];
           for (const city of targetCities) {
-            for (const hint of hints.slice(0, 2)) {
+            // Every buyer-event hint is a candidate workload (the scheduler caps the
+            // cycle); `hintRank` keeps the objective's vertical-tier order.
+            hints.forEach((hint, hintRank) => {
               workloads.push({
                 id: `${city}|${objective.triggerCategory}|trigger_serp|${hint}`,
                 city,
@@ -122,9 +124,10 @@ function buildDiscoveryPlan(searchDefinition = {}, opts = {}) {
                 source: SOURCE_TYPES.TRIGGER_EVENT_PUBLIC_WEB,
                 triggerCategory: objective.triggerCategory,
                 queryHint: hint,
+                hintRank,
                 verticals: objective.verticals,
               });
-            }
+            });
           }
         }
       }
@@ -135,8 +138,20 @@ function buildDiscoveryPlan(searchDefinition = {}, opts = {}) {
   const budgetLimits = searchDefinition.triggerEventResearch?.budgetLimits
     || searchDefinition.structuredMission?.triggerEventResearchBudget?.limits
     || {};
+  const { normalizeLimits } = require('../../../services/anchorTriggerEventResearchBudget');
+  const { productionFixtureLaneDisabled } = require('../../../services/anchorGovernmentProcurementDiscovery');
   const scheduled = scheduleTriggerSerpWorkloads(workloads, {
-    serpQueryBudget: opts.serpQueryBudget ?? budgetLimits.serpQueries ?? 8,
+    // The same normalization admission enforces, so the plan never schedules
+    // more Serp workloads than the cycle is authorized to run.
+    serpQueryBudget: opts.serpQueryBudget ?? normalizeLimits(budgetLimits).serpQueries,
+    // The lane only occupies Serp slots when it can actually run: enabled AND an approved,
+    // verified authority registry exists (otherwise it would be scheduled but make no call).
+    procurementLive: opts.procurementLive ?? (!productionFixtureLaneDisabled()
+      && require('../../../config/anchorProcurementAuthority').getAuthorityAllowlist().length > 0),
+    procurementQueryWeight: Math.min(
+      normalizeLimits(budgetLimits).procurementSerpQueries,
+      normalizeLimits(budgetLimits).serpQueries,
+    ),
     cycleKey: opts.cycleKey || searchDefinition.cycleKey || '0',
     triggerEventResearch: triggerResearch,
     allocation: opts.triggerEventAllocation,
@@ -332,6 +347,7 @@ async function executeCoveragePlan(plan, searchDefinition, adapters = [], opts =
       errors.push({
         code: 'provider_error',
         message: err.message || String(err),
+        ...(err.detail ? { detail: err.detail } : {}),
         workload,
       });
     }

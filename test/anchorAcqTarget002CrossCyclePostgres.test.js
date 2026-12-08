@@ -32,14 +32,11 @@ function cycleCandidates(plan, startId) {
 }
 
 async function withDisposablePostgres(t, fn) {
-  let pg;
-  try {
-    pg = await startDisposablePostgres('anchor-trigger-event-');
-  } catch (error) {
-    t.skip(`disposable postgres unavailable: ${error.message.split('\n')[0]}`);
-    return;
-  }
+  const pg = await startDisposablePostgres('anchor-trigger-event-');
   const pool = new Pool({ connectionString: pg.connectionString, max: 3 });
+  // An idle client terminated by pg.stop() emits 'error' after the test ends;
+  // that is teardown, not a test failure.
+  pool.on('error', () => {});
   t.after(async () => {
     await pool.end().catch(() => {});
     await pg.stop().catch(() => {});
@@ -155,7 +152,7 @@ test('evidence invalidation removes delivered org and reopens deficits', { timeo
     await cycle.processTriggerEventResearchCycle(pool, { source, cycleId: 'inv1', candidates: [row] });
     const reportBefore = await cycle.buildMaxTriggerEventReporting(pool, source, { researchOnly: true });
     assert.equal(reportBefore.missionComplete, false);
-    await cycle.invalidateOrganization(pool, { source, organizationKey: row.organizationKey, reason: 'procurement_closed' });
+    await cycle.invalidateOrganization(pool, { source, organizationKey: reportBefore.organizations[0].organizationKey, reason: 'procurement_closed' });
     const after = await cycle.loadMissionAllocationState(pool, source);
     assert.equal(after.allocation.qualifiedByCategory.construction_turnover_or_occupancy, 0);
     assert.equal(after.complete, false);
@@ -178,7 +175,7 @@ test('hiring inventory promotes only when delivered batch stays under 20% hiring
       source, cycleId: 'h1', candidates: [mk(5001, 'hiring_shortage')],
     });
     const pending = await pool.query(`SELECT record_kind FROM anchor_trigger_event_records
-      WHERE mission_id=$1 AND organization_key=$2`, [mission.id, 'org-5001']);
+      WHERE mission_id=$1 AND organization_key=$2`, [mission.id, 'name:org 5001']);
     assert.equal(pending.rows[0]?.record_kind, 'inventory_pending');
     assert.equal(hiringOnly.allocation.qualifiedByCategory.hiring_shortage, 0);
     const nonHiring = [];
@@ -248,5 +245,46 @@ test('advisory xact lock shares transaction with admission inserts', { timeout: 
     assert.equal(result.admitted, 1);
     const lockAfter = await pool.query(`SELECT count(*)::int AS n FROM pg_locks WHERE locktype='advisory'`);
     assert.equal(lockAfter.rows[0].n, 0);
+  });
+});
+test('pending inventory never reduces delivered-objective deficits; promotion is durable and ordered by delivery', { timeout: 120000 }, async (t) => {
+  await withDisposablePostgres(t, async (pool) => {
+    await pool.query(fs.readFileSync(MIGRATION, 'utf8'));
+    const { triggerEventSuccessorMission } = require('../services/anchorTriggerEventMissionRevision');
+    const cycle = require('../services/anchorTriggerEventCycle');
+    const mission = triggerEventSuccessorMission({ id: 'mission_pending_deficit', client_id: 10, objective: 'Anchor', payload: {} });
+    const source = { id: mission.id, payload: mission };
+    // Cycle 1: a hiring organization first (1 of 1 → held as inventory_pending),
+    // then five other organizations delivered. Record times are a day earlier
+    // than now, as they would be across production cycles.
+    await cycle.processTriggerEventResearchCycle(pool, { source, cycleId: 'pd1', candidates: [mk(7701, 'hiring_shortage')] });
+    const others = [0, 1, 2, 3, 4].map((i) => mk(7710 + i, 'opening_or_expansion'));
+    const c2 = await cycle.processTriggerEventResearchCycle(pool, { source, cycleId: 'pd2', candidates: others });
+    await pool.query(`UPDATE anchor_trigger_event_records SET created_at = created_at - interval '1 day' WHERE mission_id = $1`, [mission.id]);
+    await pool.query(`UPDATE anchor_trigger_event_records SET created_at = created_at - interval '1 hour'
+      WHERE mission_id = $1 AND record_kind = 'inventory_pending'`, [mission.id]);
+
+    const state = await cycle.loadMissionAllocationState(pool, source);
+    assert.equal(state.fulfillment.pendingAllocation, 0);
+    assert.equal(state.fulfillment.deliveredQualified, 6);
+    assert.equal(state.deliveredAllocation.deficits.hiring_shortage, 4, 'only the durable promotion reduces the deficit');
+    assert.equal(state.allocation.deficits.hiring_shortage, 4);
+    const objective = (await cycle.buildMaxTriggerEventReporting(pool, source)).triggerEventResearch.objectives
+      .find((o) => o.triggerCategory === 'hiring_shortage');
+    assert.equal(objective.remainingCount, 4, 'the research objective Max delegates uses delivered deficits');
+    assert.equal(c2.triggerEventResearch.objectives.find((o) => o.triggerCategory === 'hiring_shortage').remainingCount, 4);
+
+    // The second cycle promoted the row under the transaction lock. A later
+    // cycle keeps it counted without another promotion.
+    const c3 = await cycle.processTriggerEventResearchCycle(pool, { source, cycleId: 'pd3', candidates: [] });
+    const { rows } = await pool.query(`SELECT record_kind, provenance->>'promotedAt' AS promoted_at FROM anchor_trigger_event_records
+      WHERE mission_id = $1 AND organization_key = 'name:org 7701'`, [mission.id]);
+    assert.equal(rows[0].record_kind, 'delivered');
+    assert.ok(rows[0].promoted_at, 'promotion records its delivery time');
+    assert.equal(c3.deliveredAllocation.qualifiedByCategory.hiring_shortage, 1);
+    assert.equal(c3.fulfillment.pendingAllocation, 0);
+    const after = await cycle.loadMissionAllocationState(pool, source);
+    assert.equal(after.deliveredAllocation.qualifiedTotal, 6);
+    assert.ok(after.deliveredAllocation.hiringShortageShare < 0.2);
   });
 });

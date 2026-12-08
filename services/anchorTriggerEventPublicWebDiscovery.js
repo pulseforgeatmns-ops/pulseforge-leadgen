@@ -8,6 +8,7 @@
 const { asText, SOURCE_TYPES } = require('../packages/max/scoutAcquisition/Types');
 const { investigateSerpHit } = require('./anchorTriggerEventSourceInvestigation');
 const { formatCityState } = require('../packages/scout/coverage/SearchGeography');
+const { createResearchFunnel } = require('./anchorTriggerEventResearchFunnel');
 
 const SOURCE_ID = 'trigger_event_public_web';
 
@@ -31,37 +32,78 @@ async function discoverTriggerEventSerpWorkload(searchDefinition = {}, opts = {}
   const tenantId = searchDefinition.tenantId || '10';
   const query = buildSerpQuery(workload, searchDefinition);
   const operation = serpOperationForWorkload(workload);
-  const response = await searchFn({
-    query,
-    num: opts.num || 8,
-    tenantId,
-    operation,
-  });
+  let response;
+  try {
+    response = await searchFn({
+      query,
+      num: opts.num || 8,
+      tenantId,
+      operation,
+      coverage: {
+        triggerCategory: workload.triggerCategory,
+        city: workload.city,
+        queryHint: workload.queryHint || workload.concept,
+      },
+    });
+  } catch (err) {
+    // A refused or failed search is still a scheduled workload with a reason.
+    require('./anchorTriggerEventResearchBudget').getResearchBudgetScope()?.funnel?.recordSearchWorkload({
+      workload,
+      response: { organicResults: [], requestCount: 0,
+        error: { code: err.detail ? `${err.code}:${err.detail}` : (err.code || 'search_refused') } },
+    });
+    throw err;
+  }
   const errors = [];
   if (response?.error) {
     errors.push({ code: response.error.code || 'serp_error', message: response.error.message });
   }
   const candidates = [];
   const investigations = { attempted: 0, rejected: 0, accepted: 0 };
+  const outcomes = [];
+  // Other categories with an open mission deficit: a page found under this
+  // workload's query is also evaluated against them (same strict extraction and
+  // qualification). Satisfied categories and purchasing are never alternates.
+  const alternateCategories = (searchDefinition.triggerEventResearch?.objectives || [])
+    .filter((o) => o.triggerCategory && o.triggerCategory !== workload.triggerCategory
+      && Number(o.remainingCount ?? o.targetCount ?? 0) > 0)
+    .map((o) => o.triggerCategory);
   for (const item of response?.organicResults || []) {
     investigations.attempted += 1;
+    const hit = { ...item, sourceQuery: query };
     const outcome = await investigateSerpHit(
-      { ...item, sourceQuery: query },
+      hit,
       {
         triggerCategory: workload.triggerCategory,
+        alternateCategories,
         city: workload.city,
-        vertical: workload.vertical || (Array.isArray(workload.verticals) && workload.verticals[0]) || null,
         validateWithPlaces: opts.validateWithPlaces === true,
         placesProvider: opts.placesProvider,
         fetchPage: opts.fetchPage,
       },
     );
+    outcomes.push({ hit, outcome });
     if (outcome.rejected) {
       investigations.rejected += 1;
       continue;
     }
     investigations.accepted += 1;
     candidates.push(outcome.candidate);
+  }
+  // Every organic result is accounted for, whether or not it became a candidate.
+  const funnel = createResearchFunnel();
+  funnel.recordSearchWorkload({ workload, response, outcomes });
+  const funnelSnapshot = funnel.snapshot();
+  const budgetScope = require('./anchorTriggerEventResearchBudget').getResearchBudgetScope();
+  budgetScope?.funnel?.recordSearchWorkload({ workload, response, outcomes });
+  // What this search yielded, kept on its own reservation: later cycles order
+  // strategies by it (barren hints are demoted, never removed from coverage).
+  if (response?.reservationId != null && !response.error) {
+    await budgetScope?.recordSearchYield?.(response.reservationId, {
+      organicResults: (response.organicResults || []).length,
+      candidates: candidates.length,
+      crossCategory: candidates.filter((c) => c.crossCategoryRecovery).length,
+    });
   }
   return {
     candidates,
@@ -70,6 +112,7 @@ async function discoverTriggerEventSerpWorkload(searchDefinition = {}, opts = {}
       operation,
       triggerCategory: workload.triggerCategory,
       investigations,
+      funnel: funnelSnapshot,
       resultCount: (response?.organicResults || []).length,
     },
     errors,

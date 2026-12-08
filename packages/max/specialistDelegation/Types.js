@@ -261,6 +261,22 @@ function normalizeTargetContext(value) {
     priorDelegationId: asText(value.priorDelegationId),
     priorResultId: asText(value.priorResultId),
     seedCompanyId: asText(value.seedCompanyId),
+    // ANCHOR-ACQ-TARGET-002: the structured trigger-event research objective
+    // (category objectives, allocation, discovery lanes, budget limits) is the
+    // controlling Scout objective. It is kept whole so the search definition
+    // can schedule trigger workloads; it grants no authority by itself.
+    ...(isPlainObject(value.triggerEventResearch)
+      ? {
+        triggerEventResearch: clone(value.triggerEventResearch),
+        // The mission's authorized city list is part of the same objective.
+        // Kept only on this workflow: legacy replenishment geography (and its
+        // Places search volume) is unchanged.
+        ...(Array.isArray(value.cities)
+          ? { cities: value.cities.map(asText).filter(Boolean) }
+          : {}),
+        ...(asText(value.geographyScope) ? { geographyScope: asText(value.geographyScope) } : {}),
+      }
+      : {}),
   };
 }
 

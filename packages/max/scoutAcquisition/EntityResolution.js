@@ -153,6 +153,12 @@ function resolveCandidate(candidate, existingCompanies = []) {
       discoveredAt: candidate.discoveredAt || nowIso(),
       lastEvaluatedAt: candidate.lastEvaluatedAt || null,
       source: candidate.source || candidate.discoverySource || 'discovery',
+      // ANCHOR-ACQ-TARGET-002: trigger-event research evidence must survive
+      // identity resolution so the allocation store can qualify it.
+      ...(candidate.primaryTriggerCategory ? { primaryTriggerCategory: candidate.primaryTriggerCategory } : {}),
+      ...(candidate.triggerEvidence ? { triggerEvidence: clone(candidate.triggerEvidence) } : {}),
+      ...(candidate.discoveryChannel ? { discoveryChannel: asText(candidate.discoveryChannel) } : {}),
+      ...(candidate.organizationKey ? { organizationKey: asText(candidate.organizationKey) } : {}),
       aliases: [],
       resolvedFrom: [candidate.source || candidate.discoverySource].filter(Boolean),
     },

@@ -1,5 +1,7 @@
 'use strict';
 
+const { PLACES_UPPER_BOUND } = require('../utils/apiPricing');
+
 const { evaluateRevisionSatisfaction } = require('./anchorTriggerEventActivationIdempotency');
 const { productionFixtureLaneDisabled } = require('./anchorGovernmentProcurementDiscovery');
 const { estimateCanonicalMaxOutboundControlCycle } = require('./anchorTriggerEventCycleBudgetEstimate');
@@ -127,9 +129,16 @@ async function inspectAnchorTriggerEventPreflight(pool, options = {}) {
     report.blockers.push('scout_anchor_discovery_memory_required');
   }
 
+  const authority = require('../config/anchorProcurementAuthority').authorityStatus();
   report.procurement = {
     liveSearchEnv: env.ANCHOR_PROCUREMENT_LIVE_SEARCH === 'true',
     productionFixtureLaneDisabled: productionFixtureLaneDisabled(),
+    // A live result can qualify only through the page verifier, and the verifier
+    // refuses every page until the operator approves the authority allowlist.
+    // The lane itself stays blocked below until separately authorized.
+    qualifiableViaLiveSearch: authority.approved && authority.verifiedHosts.length > 0,
+    authority,
+    procurementSerpSubcap: authority.subcap,
   };
   if (report.procurement.liveSearchEnv) {
     report.blockers.push('anchor_procurement_live_search_enabled');
@@ -202,6 +211,21 @@ async function inspectAnchorTriggerEventPreflight(pool, options = {}) {
       publicWebIndependentOfProcurementFlag: true,
     },
   };
+  {
+    const { normalizeLimits, DEFAULT_SERP_PER_QUERY_USD } = require('./anchorTriggerEventResearchBudget');
+    const limits = normalizeLimits(authorizedLimits);
+    const serpUsd = limits.serpQueries * DEFAULT_SERP_PER_QUERY_USD;
+    const placesUsd = limits.google_places.text_search * PLACES_UPPER_BOUND.text_search
+      + limits.google_places.place_details * PLACES_UPPER_BOUND.place_details;
+    report.authorizedResearchBudget.worstCase = {
+      serpUsd: Number(serpUsd.toFixed(4)),
+      placesUsd: Number(placesUsd.toFixed(4)),
+      cycleUsd: limits.cycleUsd,
+      // Admission reserves the Serp share, so Places can never starve the authorized Serp queries.
+      serpHeadroomEnforced: true,
+      placesLimitedByHeadroom: serpUsd + placesUsd > limits.cycleUsd + 1e-9,
+    };
+  }
   if (missionBudget && missionBudget.authorized === false) {
     report.blockers.push('trigger_event_research_budget_not_authorized');
   }

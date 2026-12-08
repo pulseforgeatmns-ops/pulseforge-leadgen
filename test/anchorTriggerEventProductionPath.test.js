@@ -6,7 +6,7 @@ const assert = require('node:assert/strict');
 
 const { TRIGGER_CATEGORIES } = require('../config/anchorTriggerEventTargeting');
 
-const { fixtureFetchPage } = require('./helpers/triggerEventFixturePages');
+const { fixtureFetchPage, pageHtmlForCategory } = require('./helpers/triggerEventFixturePages');
 
 const FIXTURE_HITS = [
   {
@@ -92,7 +92,7 @@ test('Max scout delegation uses trigger category deficits as controlling objecti
   const input = scoutInput({ tenant_id: '10' }, source, plan, { tenantId: '10' });
   assert.equal(input.workflow, 'trigger_event_research');
   assert.equal(input.inventoryDeficit, 5);
-  assert.ok(input.targetContext?.triggerEventResearch?.objectives?.length >= 5);
+  assert.deepEqual(input.targetContext.triggerEventResearch.objectives.map(row => row.remainingCount), [3, 2]);
   assert.match(input.objective, /category deficits/i);
   assert.match(input.reason, /outbound inventory deficits do not gate/i);
 });
@@ -118,13 +118,28 @@ test('discovery plan materializes Serp workloads from triggerEventResearch objec
     },
   });
   const adapters = defaultDiscoveryAdapters({ searchDefinition: sd, triggerEventResearch: objectives });
-  const plan = buildDiscoveryPlan(sd, { adapters });
+  // Procurement lane live: every non-purchasing category is researched; public-web purchasing
+  // is deferred regardless (authoritative notice verification is separate work, #1264).
+  const live = buildDiscoveryPlan(sd, { adapters, procurementLive: true });
+  const liveCategories = new Set(live.workloads.filter((w) => w.source === 'trigger_event_public_web')
+    .map((w) => w.triggerCategory));
+  for (const cat of Object.values(TRIGGER_CATEGORIES)) {
+    if (cat === TRIGGER_CATEGORIES.active_purchasing_or_renewal) assert.ok(!liveCategories.has(cat));
+    else assert.ok(liveCategories.has(cat), `missing serp workload for ${cat}`);
+  }
+  // Procurement lane off: purchasing cannot qualify through public web, so it takes
+  // no research capacity, while every other category stays scheduled and the
+  // purchasing objective (deficit) is preserved untouched.
+  const plan = buildDiscoveryPlan(sd, { adapters, procurementLive: false });
   const serpLoads = plan.workloads.filter((w) => w.source === 'trigger_event_public_web');
-  assert.ok(serpLoads.length >= 5, 'expected serp workloads per category hints');
+  assert.ok(serpLoads.length >= 4, 'expected serp workloads per remaining category');
   const categories = new Set(serpLoads.map((w) => w.triggerCategory));
   for (const cat of Object.values(TRIGGER_CATEGORIES)) {
-    assert.ok(categories.has(cat), `missing serp workload for ${cat}`);
+    if (cat === TRIGGER_CATEGORIES.active_purchasing_or_renewal) assert.ok(!categories.has(cat), 'purchasing deferred');
+    else assert.ok(categories.has(cat), `missing serp workload for ${cat}`);
   }
+  assert.ok(plan.serpScheduling.purchasingPublicWebDeferred >= 1);
+  assert.equal(objectives.objectives.find((o) => o.triggerCategory === TRIGGER_CATEGORIES.active_purchasing_or_renewal).remainingCount, 8);
 });
 
 test('provider Serp responses undergo investigation and produce qualified trigger candidates', async () => {
@@ -179,8 +194,7 @@ test('mocked Serp boundary drives queries from deficits and feeds allocation buf
   };
   const serpQueryText = buildSerpQuery(workload, { geography: { state: 'NH' } });
   assert.match(serpQueryText, /new facility Manchester/i);
-  const pageHtml = `<p>Plant Co announced new location expansion with ribbon cutting on 2026-06-15.</p>
-    <p>Regional business journal coverage for Greater Manchester NH manufacturing and warehouse operators.</p>`;
+  const pageHtml = pageHtmlForCategory(workload.triggerCategory, 'Plant Co');
   const fetchPage = async (url) => ({
     ok: true, status: 200, url, text: pageHtml,
   });

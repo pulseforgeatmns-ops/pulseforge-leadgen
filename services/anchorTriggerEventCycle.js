@@ -24,7 +24,8 @@ async function buildMaxTriggerEventReporting(pool, source, meta = {}) {
   const state = await loadMissionAllocationState(pool, source);
   return {
     ...state,
-    triggerEventResearch: resolveMissionResearchObjectives(source, state.allocation),
+    // Outstanding research is measured against delivered organizations only.
+    triggerEventResearch: resolveMissionResearchObjectives(source, state.deliveredAllocation || state.allocation),
     missionComplete: state.complete,
     blockers: state.complete ? [] : ['allocation_incomplete', ...(meta.blockers || [])],
     researchOnlyExecutionStatus: meta.researchOnly ? 'research_only' : 'governed_preparation',

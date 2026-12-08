@@ -891,7 +891,8 @@ async function runScoutAcquisitionIntelligence(delegation, opts = {}) {
       uncertainties: ['Discovery provider failed. No opportunities were fabricated.'],
       recommendedNextAction: { type: 'retry', text: 'Retry discovery after the provider recovers.' },
       policyEvents: [],
-      errors: [{ code: 'provider_error', message: (universe.discoveryErrors[0] && universe.discoveryErrors[0].message) || 'Discovery provider failed.' }],
+      errors: [{ code: 'provider_error', message: (universe.discoveryErrors[0] && universe.discoveryErrors[0].message) || 'Discovery provider failed.',
+        ...(universe.discoveryErrors[0]?.detail ? { detail: universe.discoveryErrors[0].detail } : {}) }],
       startedAt,
       completedAt: packed.completedAt,
       payload: {

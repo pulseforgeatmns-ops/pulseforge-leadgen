@@ -59,9 +59,14 @@ async function buildAnchorTriggerEventReconciliationReport(pool, scope = {}) {
 
   const cycleRows = cycleId
     ? (await pool.query(
-      `SELECT record_kind, organization_key, primary_trigger_category, reason, created_at
+      `SELECT CASE WHEN cycle_id=$4 AND provenance->>'promotionCycleId' IS NOT NULL
+                     THEN 'inventory_pending' ELSE record_kind END AS record_kind,
+              record_kind AS current_record_kind, organization_key, primary_trigger_category, reason,
+              created_at, invalidated_at, cycle_id AS origin_cycle_id,
+              provenance->>'promotionCycleId' AS promotion_cycle_id
        FROM anchor_trigger_event_records
-       WHERE tenant_id=$1 AND mission_id=$2 AND targeting_hash=$3 AND cycle_id=$4
+       WHERE tenant_id=$1 AND mission_id=$2 AND targeting_hash=$3
+         AND (cycle_id=$4 OR provenance->>'promotionCycleId'=$4)
        ORDER BY created_at`,
       [tenantId, missionId, targetingHash, cycleId],
     )).rows
@@ -122,6 +127,28 @@ async function buildAnchorTriggerEventReconciliationReport(pool, scope = {}) {
     };
   }
 
+  // Provider spend recorded in this cycle's execution window that is NOT bound to
+  // the cycle's authorized budget scope (for example a legacy Places path running
+  // outside the admission). Cycle-scoped rows alone would hide it, so surface it
+  // explicitly; any such row means the $2 ceiling was not the whole story.
+  let unscopedWindowUsage = [];
+  if (cycleId && executionWindow?.found) {
+    const { rows } = await pool.query(
+      `SELECT provider, operation, count(*)::int AS calls,
+              coalesce(sum(coalesce(estimated_usd, reserved_usd)), 0)::numeric AS usd_sum
+       FROM api_usage_events
+       WHERE tenant_id = $1::int
+         AND created_at >= $2::timestamptz
+         AND created_at <= $3::timestamptz
+         AND provider IN ('serpapi', 'google_places', 'hunter', 'prospeo', 'bouncer')
+         AND (usage->>'budgetScope' IS DISTINCT FROM $4 OR usage->>'cycleId' IS DISTINCT FROM $5)
+       GROUP BY provider, operation
+       ORDER BY provider, operation`,
+      [Number(tenantId), executionWindow.startedAt, executionWindow.completedAt, budgetScope, cycleId],
+    );
+    unscopedWindowUsage = rows;
+  }
+
   const outbound = (await pool.query(
     `SELECT count(*) FILTER (WHERE i.status = 'sent')::int AS sent_items,
             count(*) FILTER (WHERE i.status IN ('pending','attempted','uncertain'))::int AS prepared_items,
@@ -134,10 +161,16 @@ async function buildAnchorTriggerEventReconciliationReport(pool, scope = {}) {
 
   let maxReporting = null;
   if (source) {
-    maxReporting = await cycleMod.buildMaxTriggerEventReporting(pool, source);
+    const { resolveTriggerEventTargeting, targetingStrategyHash } = require('../packages/acquisition-mission/AnchorTriggerEventTargeting');
+    if (targetingStrategyHash(resolveTriggerEventTargeting(source)) === targetingHash) {
+      maxReporting = await cycleMod.buildMaxTriggerEventReporting(pool, source);
+    }
   }
 
-  const deliveredQualified = maxReporting?.allocation?.qualifiedTotal ?? null;
+  // Delivered excludes pending inventory, including rows the next
+  // reconciliation would promote (counted in the projected qualifiedTotal).
+  const deliveredQualified = maxReporting?.fulfillment?.deliveredQualified
+    ?? maxReporting?.allocation?.qualifiedTotal ?? null;
   const inventoryPendingCount = Array.isArray(maxReporting?.inventoryPending)
     ? maxReporting.inventoryPending.length
     : ledgerByKind.filter(r => r.record_kind === 'inventory_pending')
@@ -153,12 +186,17 @@ async function buildAnchorTriggerEventReconciliationReport(pool, scope = {}) {
     fulfillment: {
       deliveredQualifiedOrganizations: deliveredQualified,
       inventoryPendingNotCountedInDelivered: inventoryPendingCount,
+      promotablePendingInventory: maxReporting?.fulfillment?.promotablePending ?? null,
+      projectedQualifiedTotal: maxReporting?.allocation?.qualifiedTotal ?? null,
       missionComplete: maxReporting?.complete ?? false,
+      missionCompleteDelivered: maxReporting?.fulfillment?.deliveredComplete ?? null,
       categoryDeficits: maxReporting?.allocation?.deficits ?? null,
       hiringShortageShare: maxReporting?.allocation?.hiringShortageShare ?? null,
     },
     providerUsageScope,
     providerUsage: apiUsage,
+    unscopedWindowUsage,
+    providerSpendFullyScoped: Boolean(cycleId && executionWindow?.found) ? unscopedWindowUsage.length === 0 : null,
     outboundInvariants: outbound,
     triggerEventResearchObjectives: maxReporting?.triggerEventResearch || null,
   };
