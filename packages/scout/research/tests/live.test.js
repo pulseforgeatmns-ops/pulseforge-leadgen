@@ -13,6 +13,9 @@ const { reading } = require('../eval/readingBuilder');
 const { evaluateAcceptance, THRESHOLDS } = require('../eval/acceptance');
 const { COMPACT_OUTPUT_SCHEMA, normalizeCompactReading, createCompactEvalProvider } = require('../eval/compactOutput');
 const { createEvidenceReader } = require('../EvidenceReader');
+const { validateReading, READING_VERSION, VERDICTS, DOCUMENT_TYPES, READER_CATEGORIES, ACTOR_ROLES,
+  FACILITY_KINDS, DATE_BASES, UNCERTAINTY_KINDS, MISSING_EVIDENCE_KINDS,
+  FOLLOW_UP_ACTIONS } = require('../contracts');
 
 const ROOT = path.resolve(__dirname, '../../../..');
 const ok = (text, extra = {}) => ({ stop_reason: 'end_turn', model: MODEL, usage: { input_tokens: 2500, output_tokens: 600 }, content: [{ type: 'text', text }], ...extra });
@@ -86,8 +89,67 @@ test('a complete scripted run makes exactly one call per page, spends within the
 });
 
 test('compact wire normalizes to the unchanged canonical contract', () => {
-  const honest = CASES[0].honest;
-  assert.deepEqual(normalizeCompactReading(wire(honest)), honest);
+  for (const c of CASES) {
+    const normalized = normalizeCompactReading(wire(c.honest));
+    assert.deepEqual(normalized, c.honest, c.id);
+    assert.deepEqual(validateReading(normalized), c.honest, c.id);
+  }
+});
+
+test('the wire description explicitly names every embedded canonical enum value', () => {
+  const root = COMPACT_OUTPUT_SCHEMA.properties;
+  const event = root.events.items.properties;
+  assert.deepEqual(root.version.enum, [READING_VERSION]);
+  for (const [wireValues, canonicalValues] of [
+    [root.verdict.enum, VERDICTS], [root.documentType.enum, DOCUMENT_TYPES],
+    [event.category.enum, READER_CATEGORIES], [event.actorRole.enum, ACTOR_ROLES],
+    [event.facilityKind.enum, FACILITY_KINDS],
+  ]) assert.deepEqual(wireValues, [...canonicalValues]);
+  const description = COMPACT_OUTPUT_SCHEMA.properties.events.items.properties.evidenceJson.description;
+  for (const [label, values] of [
+    ['eventDateBasis', DATE_BASES], ['kind', UNCERTAINTY_KINDS],
+    ['missingEvidence', MISSING_EVIDENCE_KINDS], ['action', FOLLOW_UP_ACTIONS],
+  ]) assert.ok(description.includes(`${label}: ${values.join(', ')}`), label);
+});
+
+test('invalid compact enums degrade closed with bounded field, value and allowed-value diagnostics', async () => {
+  const cases = [
+    ['eventDateBasis', (e) => { e.eventDateBasis = 'uncertain'; }, 'events[0].eventDate.basis', 'uncertain', DATE_BASES],
+    ['uncertainty kind', (e) => { e.uncertainties = [{ kind: 'ownership', note: 'Unclear', blocking: true }]; },
+      'events[0].uncertainties[0].kind', 'ownership', UNCERTAINTY_KINDS],
+    ['missing evidence kind', (e) => { e.missingEvidence = ['buyer']; },
+      'events[0].missingEvidence[0]', 'buyer', MISSING_EVIDENCE_KINDS],
+    ['follow-up action', (e) => { e.followUp = [{ action: 'search', target: 'operator', reason: 'Unclear' }]; },
+      'events[0].followUp[0].action', 'search', FOLLOW_UP_ACTIONS],
+    ['secret-shaped value', (e) => { e.followUp = [{ action: 'sk-ant-secret', target: 'operator', reason: 'Unclear' }]; },
+      'events[0].followUp[0].action', '[redacted]', FOLLOW_UP_ACTIONS],
+  ];
+  for (const [name, mutate, field, received, allowed] of cases) {
+    const value = wire(CASES[0].honest);
+    const evidence = JSON.parse(value.events[0].evidenceJson);
+    mutate(evidence);
+    value.events[0].evidenceJson = JSON.stringify(evidence);
+    const result = await runCompatibilityProbe({
+      client: fakeClient(async () => ok(JSON.stringify(value))), modelId: MODEL, maxUsd: PROBE_MAX_USD, maxCalls: 1,
+    });
+    assert.equal(result.status, 'degraded', name);
+    assert.equal(result.reason, 'reading_contract:reading_bad_enum', name);
+    assert.deepEqual(result.validationError, { field, received, allowed: [...allowed] }, name);
+    assert.equal(result.calls, 1);
+    assert.equal(result.spend.uncertain, 0);
+    assert.equal(result.spend.openReservations, 0);
+    assert.ok(result.spend.committedUsd <= PROBE_MAX_USD);
+    if (received === '[redacted]') assert.ok(!JSON.stringify(result).includes('sk-ant-secret'));
+  }
+  const value = wire(CASES[0].honest);
+  const evidence = JSON.parse(value.events[0].evidenceJson);
+  evidence.eventDateBasis = 'uncertain';
+  value.events[0].evidenceJson = JSON.stringify(evidence);
+  const full = await run(scripted({ 0: () => ok(JSON.stringify(value)) }));
+  assert.deepEqual(full.raw[0].validationError, {
+    field: 'events[0].eventDate.basis', received: 'uncertain', allowed: [...DATE_BASES],
+  });
+  assert.equal(full.raw[0].events.length, 0);
 });
 
 test('malformed, incomplete, fabricated and misattributed compact evidence admits nothing', async () => {
