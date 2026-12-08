@@ -16,6 +16,7 @@
  *   ports.executeIntent(intent) -> {hits:[Hit], facts:[{id,...}]}   deterministic search+read+verify
  *   ports.followStep(step, hit) -> {hits:[Hit], facts:[...]}        deterministic follow of a validated step
  *   ports.memory.{retrieve(), persist(notes)}                       optional advisory memory
+ *   ports.previousReport(scope) -> trusted prior terminal report    optional ranking input
  * Hit = {sourceId, pageText, linkedUrls:Set, outcome:'verified'|'needs_investigation'|'rejected'|'no_event', missing?}
  * Nothing here admits a candidate: `admissionEligible` is always false.
  */
@@ -31,6 +32,39 @@ const P = require('./prompts');
 const normalizeQuery = (value) => value.trim().toLowerCase().replace(/\s+/g, ' ');
 
 const DEFAULTS = Object.freeze({ maxDepth: 2, maxFollowSteps: 4 });
+const intentKey = (intent) => JSON.stringify([intent.category, normalizeQuery(intent.city), normalizeQuery(intent.queryText)]);
+
+function orderIntents(intents, previous, scope) {
+  const adjustment = new Map();
+  if (previous?.state === 'completed'
+    && previous.tenantId === scope.tenantId && previous.missionId === scope.missionId
+    && previous.targetingHash === scope.targetingHash && previous.cycleId !== scope.cycleId) {
+    for (const signal of previous.reflection?.rankingSignals || []) {
+      // Conflicting signals cancel. Each prior strategy can move into at most one priority band.
+      const sign = signal.action === 'raise_rank' ? -1 : signal.action === 'lower_rank' ? 1 : 0;
+      if (adjustment.has(signal.intentKey) && adjustment.get(signal.intentKey) !== sign) {
+        adjustment.set(signal.intentKey, 0);
+      } else {
+        adjustment.set(signal.intentKey, sign);
+      }
+    }
+  }
+  const priority = (intent) => adjustment.get(intentKey(intent)) || 0;
+  return [...intents].sort((a, b) => priority(a) - priority(b) || a.rank - b.rank);
+}
+
+function reflectionRankingSignals(changes, facts, intentsById) {
+  const attribution = new Map();
+  for (const fact of facts) {
+    attribution.set(fact.id, attribution.has(fact.id) && attribution.get(fact.id) !== fact.intentId ? null : fact.intentId);
+  }
+  return changes.flatMap((change) => {
+    if (!['raise_rank', 'lower_rank'].includes(change.action)) return [];
+    const intent = intentsById.get(change.target);
+    if (!intent || !change.citedFacts.every((id) => attribution.get(id) === intent.id)) return [];
+    return [{ intentKey: intentKey(intent), action: change.action, citedFacts: change.citedFacts }];
+  });
+}
 
 function priceFor(operation, model, system, user) {
   const spec = OPERATIONS[operation];
@@ -41,9 +75,11 @@ function priceFor(operation, model, system, user) {
 
 async function runResearchCycle({ request, mission, models, ports = {}, budget, modelId, limits = {} } = {}) {
   if (!request || !mission || !models || !budget || !modelId) throw new Error('runResearchCycle requires request, mission, models, budget and modelId');
+  if (request.missionId !== mission.missionId) throw new Error('Research request does not match the approved mission');
   const lim = { ...DEFAULTS, ...limits };
+  const scope = { tenantId: request.tenantId, missionId: mission.missionId, targetingHash: mission.targetingHash, cycleId: request.cycleId };
   const report = {
-    missionId: request.missionId, cycleId: request.cycleId, state: 'planned', replenishmentStatus: null,
+    ...scope, state: 'planned', replenishmentStatus: null,
     comprehension: null, plan: null, attempts: [], hits: [], investigations: [], reflection: null, notes: [], stoppedBy: null,
     admissionEligible: false, budget: null, unresolved: [],
   };
@@ -55,14 +91,15 @@ async function runResearchCycle({ request, mission, models, ports = {}, budget, 
     const boundedUser = user.slice(0, OPERATIONS[operation].maxInputChars);
     const usd = priceFor(operation, modelId, system, boundedUser);
     const id = await budget.reserve({ operation, missionId: request.missionId, estimatedUsd: usd }); // throws BudgetRefusal
+    let out;
     try {
-      const out = await call({ system, user: boundedUser, maxTokens: OPERATIONS[operation].maxOutputTokens });
-      await budget.settle(id, { status: 'ok', estimatedUsd: usd });
-      return out;
+      out = await call({ system, user: boundedUser, maxTokens: OPERATIONS[operation].maxOutputTokens });
     } catch (err) {
-      await budget.settle(id, { status: 'failed' });
+      await budget.settle(id, { status: 'uncertain' });
       throw err;
     }
+    await budget.settle(id, { status: 'ok', estimatedUsd: usd });
+    return out;
   }
   const finish = (state, replenishmentStatus, stoppedBy = null) => {
     if (state === 'blocked' && !report.unresolved.length) {
@@ -97,11 +134,15 @@ async function runResearchCycle({ request, mission, models, ports = {}, budget, 
     reserve: async () => { held = await budget.reserve({ operation: 'scout_research_planner', missionId: request.missionId, estimatedUsd: plannerPrice }); },
     propose: async ({ attempt, feedback }) => {
       const id = held; held = null;
+      let out;
       try {
-        const out = await models.plan({ system: P.SYSTEM.planner, user: P.plannerContent({ mission: understoodMission, comprehension: comp, notes, observations: request.observations || [], attempt, feedback }).slice(0, OPERATIONS.scout_research_planner.maxInputChars), maxTokens: OPERATIONS.scout_research_planner.maxOutputTokens });
-        await budget.settle(id, { status: 'ok', estimatedUsd: plannerPrice });
-        return out;
-      } catch (err) { await budget.settle(id, { status: 'failed' }); throw err; }
+        out = await models.plan({ system: P.SYSTEM.planner, user: P.plannerContent({ mission: understoodMission, comprehension: comp, notes, observations: request.observations || [], attempt, feedback }).slice(0, OPERATIONS.scout_research_planner.maxInputChars), maxTokens: OPERATIONS.scout_research_planner.maxOutputTokens });
+      } catch (err) {
+        await budget.settle(id, { status: 'uncertain' });
+        throw err;
+      }
+      await budget.settle(id, { status: 'ok', estimatedUsd: plannerPrice });
+      return out;
     },
   });
   report.attempts.push(...planned.attempts.map((a) => ({ stage: 'plan', ...a })));
@@ -114,9 +155,10 @@ async function runResearchCycle({ request, mission, models, ports = {}, budget, 
   const intentsById = new Map(planned.plan.intents.map((intent) => [intent.id, intent]));
   const queries = new Set(planned.plan.intents.map((intent) => normalizeQuery(intent.queryText)));
   let queryAttempts = planned.plan.intents.length;
-  for (const intent of [...planned.plan.intents].sort((a, b) => a.rank - b.rank)) {
+  const previous = ports.previousReport && scope.tenantId ? await ports.previousReport(scope) : null;
+  for (const intent of orderIntents(planned.plan.intents, previous, scope)) {
     const out = await ports.executeIntent(intent);
-    facts.push(...(out.facts || []));
+    facts.push(...(out.facts || []).map((fact) => ({ ...fact, intentId: intent.id })));
     for (const h of out.hits || []) hits.push({ ...h, intentId: intent.id, depth: 0 });
   }
 
@@ -167,7 +209,7 @@ async function runResearchCycle({ request, mission, models, ports = {}, budget, 
       queryAttempts += 1;
       out = await ports.executeIntent({ ...parent, queryText: step.target, rationale: step.reason });
     }
-    facts.push(...(out.facts || []));
+    facts.push(...(out.facts || []).map((fact) => ({ ...fact, intentId: hit.intentId })));
     report.investigations.push({ sourceId: hit.sourceId, outcome: 'followed', action: step.action });
     for (const h of out.hits || []) {
       const next = { ...h, intentId: hit.intentId, depth: hit.depth + 1, parentSourceId: hit.sourceId };
@@ -182,7 +224,10 @@ async function runResearchCycle({ request, mission, models, ports = {}, budget, 
   try {
     const raw = await admit('scout_research_reflector', { system: P.SYSTEM.reflector, user: P.reflectorContent({ missionId: request.missionId, cycleId: request.cycleId, facts }) }, models.reflect);
     const gated = gateReflection(validateReflection(raw), new Set(facts.map((f) => f.id)), { missionId: request.missionId, cycleId: request.cycleId });
-    report.reflection = { diagnoses: gated.diagnoses, changes: gated.changes, dropped: gated.dropped };
+    report.reflection = {
+      diagnoses: gated.diagnoses, changes: gated.changes, dropped: gated.dropped,
+      rankingSignals: reflectionRankingSignals(gated.changes, facts, intentsById),
+    };
     report.notes = gated.notes;
     if (ports.memory && gated.notes.length) await ports.memory.persist(gated.notes, { missionId: request.missionId, cycleId: request.cycleId });
   } catch (err) {

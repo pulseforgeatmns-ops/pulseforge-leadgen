@@ -32,6 +32,7 @@ const mk = (over = {}) => {
     executeIntent: async (intent) => over.exec ? over.exec(intent) : { hits: [{ sourceId: 's1', pageText: PAGE, linkedUrls: new Set(['https://ex.test/more']), outcome: 'needs_investigation', missing: 'operator' }], facts: [{ id: 'f1' }] },
     followStep: async (s) => { followed.push(s.target); return over.follow ? over.follow(s) : { hits: [{ sourceId: 's2', pageText: 'Acme Clinic opens', linkedUrls: new Set(), outcome: 'verified' }], facts: [{ id: 'f2' }] }; },
     memory: over.memory,
+    previousReport: over.previousReport,
   };
   return { calls, budget, models, ports, followed };
 };
@@ -164,4 +165,37 @@ test('a plan cannot search an approved city excluded by validated comprehension'
   assert.equal(r.state, 'blocked');
   assert.ok(r.attempts.some((attempt) => attempt.findings.some((finding) => finding.code === 'city_not_authorized')));
   assert.deepEqual(h.calls, ['comprehend', 'plan', 'plan', 'plan']);
+});
+
+test('fact-cited reflection can change which validated query the next cycle executes first', async () => {
+  const twoIntents = () => {
+    const result = plan();
+    result.intents.push({ ...result.intents[0], id: 'i2', rank: 2, queryText: 'Manchester outpatient clinic ribbon cutting' });
+    return result;
+  };
+  const prior = mk({
+    plan: twoIntents,
+    exec: (intent) => ({ facts: [{ id: intent.id === 'i2' ? 'f2' : 'f1' }] }),
+    reflect: () => ({
+      ...reflection(),
+      proposedPlanChanges: [
+        { action: 'raise_rank', target: 'i2', reason: 'Better yield', citedFacts: ['f2'] },
+        { action: 'lower_rank', target: 'i2', reason: 'Unrelated evidence', citedFacts: ['f1'] },
+      ],
+    }),
+  });
+  const report = await run(prior, { req: { tenantId: '10' } });
+  assert.deepEqual(report.reflection.rankingSignals.map((signal) => signal.action), ['raise_rank']);
+
+  const order = [];
+  const next = () => mk({
+    plan: twoIntents,
+    exec: (intent) => { order.push(intent.id); return {}; },
+    previousReport: async () => report,
+  });
+  await run(next(), { req: { tenantId: '10', cycleId: 'c2' } });
+  assert.deepEqual(order, ['i2', 'i1']);
+  order.length = 0;
+  await run(next(), { req: { tenantId: '11', cycleId: 'c2' } });
+  assert.deepEqual(order, ['i1', 'i2']);
 });
