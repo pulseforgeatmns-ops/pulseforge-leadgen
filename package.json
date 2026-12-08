@@ -13,7 +13,7 @@
     "test:decision:postgres": "node --test test/decisionShadowPostgres.test.js",
     "decision:review": "node scripts/reviewDecisionShadow.js",
     "decision:review:warnings": "node scripts/reviewDecisionShadowWarnings.js",
-    "test:knowledge": "node --test packages/knowledge/tests/knowledge.test.js packages/knowledge/tests/sync.test.js packages/knowledge/tests/query.test.js packages/knowledge/tests/dualWrite.test.js packages/knowledge/tests/ontology.test.js",
+    "test:knowledge": "node --test packages/knowledge/tests/knowledge.test.js packages/knowledge/tests/sync.test.js packages/knowledge/tests/query.test.js packages/knowledge/tests/dualWrite.test.js packages/knowledge/tests/ontology.test.js packages/knowledge/tests/authorityContract.test.js",
     "test:market-ontology": "node --test packages/market-ontology/tests/*.test.js",
     "test:dual-write": "node --test packages/knowledge/tests/dualWrite.test.js",
     "test:knowledge:postgres": "node --test packages/knowledge/tests/persistentRepository.test.js",
