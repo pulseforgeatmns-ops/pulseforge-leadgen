@@ -40,3 +40,7 @@ artifacts/max-semantic-eval/
 # Synthetic continuity CI evidence is uploaded by the dedicated workflow.
 artifacts/max-continuity-staging/
 artifacts/scout-evidence-reader-eval/
+
+# Paige benchmark account attestations and paid response captures stay local.
+benchmarks/paige/stage1-pricing-attestation.local.json
+benchmarks/paige/runs/

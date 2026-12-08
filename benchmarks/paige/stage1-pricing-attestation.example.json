@@ -1,0 +1,22 @@
+{
+  "checkedAt": "YYYY-MM-DD",
+  "reviewer": "REPLACE_WITH_REVIEWER",
+  "googleSource": "https://aistudio.google.com/docs/pricing",
+  "openaiSource": "https://developers.openai.com/api/docs/pricing",
+  "accountLimitsConfirmed": {
+    "stage1Usd": 11,
+    "developmentUsd": 22
+  },
+  "priorDevelopmentUsd": 0,
+  "providerSpendingControls": {
+    "google": { "configured": false, "accountOrProject": "REPLACE_WITH_BENCHMARK_PROJECT_LABEL", "stage1Usd": 11 },
+    "openai": { "configured": false, "accountOrProject": "REPLACE_WITH_BENCHMARK_PROJECT_LABEL", "stage1Usd": 11 }
+  },
+  "models": {
+    "gemini-3.1-flash-lite": { "input": 0.25, "output": 1.50 },
+    "gemini-3.8-flash": { "input": 0.75, "output": 3.75 },
+    "gemini-3.1-pro-preview": { "input": 2.00, "output": 12.00 },
+    "gpt-6.1-terra": { "input": 1.00, "output": 5.00 },
+    "gpt-6.2-sol": { "input": 2.00, "output": 10.00 }
+  }
+}
