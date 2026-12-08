@@ -153,7 +153,7 @@ test('degraded baseline: executive operator only, 72 hours, scoped, capped, just
   assert.deepEqual(P.authorizeDegradedBaseline(null, { now, missionId: 'm1' }).allowed, false);
 });
 
-test('planning library is isolated behind an unregistered Max adapter', () => {
+test('planning library is isolated behind the Max adapter', () => {
   const dir = path.join(ROOT, 'packages/scout/research/planning');
   for (const f of fs.readdirSync(dir).filter((x) => x.endsWith('.js'))) {
     const src = fs.readFileSync(path.join(dir, f), 'utf8');
@@ -172,7 +172,7 @@ test('planning library is isolated behind an unregistered Max adapter', () => {
       else if (/\.(c|m)?js$/.test(e.name) && !full.includes('/tests/') && !full.startsWith(path.join(ROOT, 'packages/scout/research/')) && !full.startsWith(path.join(ROOT, 'test/'))) {
         const source = fs.readFileSync(full, 'utf8');
         if (/research\/planning/.test(source) && path.relative(ROOT, full) !== 'services/maxReliability/scoutResearchCycle.js') offenders.push(path.relative(ROOT, full));
-        if (/require\(['"][^'"]*scoutResearchCycle['"]\)/.test(source)) offenders.push(path.relative(ROOT, full));
+        if (/require\(['"][^'"]*scoutResearchCycle['"]\)/.test(source) && path.relative(ROOT, full) !== 'services/scoutResearchOnlyCycle.js') offenders.push(path.relative(ROOT, full));
       }
     }
   })(ROOT);

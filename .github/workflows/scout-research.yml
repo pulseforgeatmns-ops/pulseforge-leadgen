@@ -7,6 +7,10 @@ on:
       - 'test/scoutResearchMemory.test.js'
       - 'test/scoutResearchMemoryPostgres.test.js'
       - 'test/scoutResearchCyclePostgres.test.js'
+      - 'test/scoutResearchOnlyGrantPostgres.test.js'
+      - 'services/scoutResearchOnlyCycle.js'
+      - 'services/scoutResearchOnlyGrant.js'
+      - 'services/maxReliability/researchObjectiveRunner.js'
       - 'services/maxReliability/scoutResearchCycle.js'
       - 'services/maxReliability/durableExecutionOwnership.js'
       - 'test/helpers/disposablePostgres.js'
@@ -45,6 +49,14 @@ jobs:
           grep -Eq '^# pass [1-9][0-9]*$' "$RUNNER_TEMP/scout-cycle-pg.log"
           grep -qx '# skipped 0' "$RUNNER_TEMP/scout-cycle-pg.log"
           grep -qx '# fail 0' "$RUNNER_TEMP/scout-cycle-pg.log"
+      - name: Verify the governed Max intelligence bridge on PostgreSQL
+        shell: bash
+        run: |
+          node --test --test-name-pattern='objective-bound research cycles' test/scoutResearchOnlyGrantPostgres.test.js | tee "$RUNNER_TEMP/scout-bridge-pg.log"
+          grep -Eq '^[[:space:]]+ok [0-9]+ - SPEC-SCOUT-P0-INTEGRATION-BRIDGE-001:' "$RUNNER_TEMP/scout-bridge-pg.log"
+          grep -Eq '^[[:space:]]+ok [0-9]+ - a crash before governed cycle publication' "$RUNNER_TEMP/scout-bridge-pg.log"
+          grep -qx '# skipped 0' "$RUNNER_TEMP/scout-bridge-pg.log"
+          grep -qx '# fail 0' "$RUNNER_TEMP/scout-bridge-pg.log"
       # The checked-in results document must equal what the harness produces.
       - run: node scripts/scoutEvidenceReaderEval.js --write "$RUNNER_TEMP/results.md" && diff -u docs/SPEC-SCOUT-P0-INTELLIGENCE-FOUNDATION-001-EVAL-RESULTS.md "$RUNNER_TEMP/results.md"
       # A live run is never part of CI: it must refuse without explicit authorization.

@@ -160,6 +160,9 @@ function createResearchObjectiveRunner({ pool, runCycle, gapMs = DEFAULT_GAP_MS,
     if (await binding.readHalt(pool, rootTaskId)) return { ran: false, reason: 'objective_halted' };
     const out = await run(cycleIdFor(rootTaskId, led.cycles + 1));
     if (!out) { raise('research_objective_no_grant', rootTaskId, {}); return { ran: false, reason: 'no_open_grant' }; }
+    if (out.intelligenceDisposition) {
+      return { ran: false, reason: 'blocked', detail: out.halted, disposition: out.intelligenceDisposition, accounting: await accounting(rootTaskId) };
+    }
     const halt = out.halted || null;
     const after = await accounting(rootTaskId);
     if (halt === 'research_only_objective_halted') return { ran: false, reason: 'objective_halted', accounting: after };

@@ -744,6 +744,84 @@ async function run(t, part) {
     for (const o of granted) await o.value.settle('ok', 200);
     await grants.finishResearchCycle(pool, claim, { completed: false, result: {} });
   });
+  await scenario('SPEC-SCOUT-P0-INTEGRATION-BRIDGE-001: two released Max cycles persist owned intelligence refusals', async () => {
+    const { createResearchObjectiveRunner, defaultRunCycle, cycleIdFor } = require('../services/maxReliability/researchObjectiveRunner');
+    const { reportClaimedScoutIntelligenceBlock, readScoutResearchDisposition } = require('../services/maxReliability/scoutResearchCycle');
+    const grant = await install();
+    const caps = { usd: 2, calls: 20 };
+    const contract = contractWith(caps);
+    const root = await newRoot(caps, { contract });
+    const env = { ...process.env, SCOUT_RESEARCH_LOOP: 'true', SCOUT_GOVERNED_INTELLIGENCE_BRIDGE: 'true' };
+    const before = places.calls.length;
+    await assert.rejects(reportClaimedScoutIntelligenceBlock(pool), { code: 'research_only_scope_required' });
+    const params = { tenantId: '10', rootTaskId: root, contract };
+    const runner = () => createResearchObjectiveRunner({ pool, env, gapMs: 1, now: () => Date.now() + 2000 });
+    assert.deepEqual(await runner().advance({ ...params, tenantId: '11' }), { ran: false, reason: 'tenant_not_permitted' });
+
+    for (const number of [1, 2]) {
+      if (number === 2) await releaseNextResearchCycle(pool, h.actor, grant.grantId, 'bridge-release-second-cycle');
+      // A fresh runner for each cycle, including fresh ledger reads.
+      const result = await runner().advance(params);
+      assert.equal(result.ran, false);
+      assert.equal(result.reason, 'blocked');
+      assert.equal(result.detail, 'research_only_intelligence_providers_not_granted');
+      assert.deepEqual(result.accounting, { spentUsd: 0, calls: 0 });
+      const report = result.disposition;
+      assert.equal(report.cycleId, cycleIdFor(root, number));
+      assert.equal(report.missionId, research.missionId);
+      assert.equal(report.objective.rootTaskId, root);
+      assert.equal(report.replenishment.status, 'blocked');
+      assert.equal(report.unresolved[0].reason, result.detail);
+      assert.equal(report.admissionEligible, false);
+      assert.deepEqual(await readScoutResearchDisposition({ pool, tenantId: '10', taskId: report.taskId }), report);
+      assert.equal(await readScoutResearchDisposition({ pool, tenantId: '11', taskId: report.taskId }), null);
+      const task = await tasks.get({ tenantId: '10', taskId: report.taskId });
+      assert.equal(task.immutable_input.grantId, grant.grantId);
+      assert.equal(task.immutable_input.targetingRevision, grant.manifest.researchMissionHash);
+      const [{ state, result: stored }] = (await pool.query(
+        'SELECT state,result FROM scout_research_only_cycles WHERE grant_id=$1 AND cycle_id=$2',
+        [grant.grantId, report.cycleId])).rows;
+      assert.equal(state, 'stopped');
+      assert.deepEqual(stored, report);
+      const replay = await defaultRunCycle(pool, env)(report.cycleId);
+      assert.equal(replay.halted, 'research_only_cycle_already_claimed');
+      assert.deepEqual(replay.intelligenceDisposition, report);
+    }
+
+    assert.equal(await count("SELECT count(*)::int n FROM max_durable_execution_tasks WHERE execution_scope->>'kind'='scout_research_cycle'"), 2);
+    assert.deepEqual(await ledger(root), { micros: '0', calls: 0 });
+    assert.equal(await count("SELECT count(*)::int n FROM api_usage_events WHERE provider IN ('anthropic','serpapi')"), 0);
+    assert.equal(places.calls.length, before);
+  });
+  await scenario('a crash before governed cycle publication replays only the terminal Max report', async () => {
+    const { createResearchObjectiveRunner, defaultRunCycle, cycleIdFor } = require('../services/maxReliability/researchObjectiveRunner');
+    const grant = await install();
+    const caps = { usd: 2, calls: 20 };
+    const contract = contractWith(caps);
+    const root = await newRoot(caps, { contract });
+    const env = { ...process.env, SCOUT_RESEARCH_LOOP: 'true', SCOUT_GOVERNED_INTELLIGENCE_BRIDGE: 'true' };
+    const cycleId = cycleIdFor(root, 1);
+    const before = places.calls.length;
+    await pool.query(`CREATE FUNCTION fixture_prevent_cycle_publish() RETURNS trigger LANGUAGE plpgsql AS $$
+      BEGIN RAISE EXCEPTION 'synthetic lost cycle publication'; END $$;
+      CREATE TRIGGER fixture_prevent_cycle_publish BEFORE UPDATE ON scout_research_only_cycles
+        FOR EACH ROW WHEN (NEW.state='stopped') EXECUTE FUNCTION fixture_prevent_cycle_publish();`);
+    try {
+      const runner = createResearchObjectiveRunner({ pool, env });
+      await assert.rejects(runner.advance({ tenantId: '10', rootTaskId: root, contract }), /synthetic lost cycle publication/);
+    } finally {
+      await pool.query(`DROP TRIGGER fixture_prevent_cycle_publish ON scout_research_only_cycles;
+        DROP FUNCTION fixture_prevent_cycle_publish();`);
+    }
+    const replay = await defaultRunCycle(pool, env)(cycleId);
+    assert.equal(replay.halted, 'research_only_cycle_already_claimed');
+    assert.equal(replay.intelligenceDisposition.replenishment.status, 'blocked');
+    assert.equal(replay.intelligenceDisposition.objective.rootTaskId, root);
+    assert.equal(await openCycles(), 1);
+    assert.equal(await count("SELECT count(*)::int n FROM scout_research_only_cycles WHERE grant_id=$1 AND state='claimed'", [grant.grantId]), 1);
+    assert.deepEqual(await ledger(root), { micros: '0', calls: 0 });
+    assert.equal(places.calls.length, before);
+  });
   }
 
 }

@@ -1,5 +1,7 @@
 'use strict';
 
+const { randomUUID } = require('node:crypto');
+
 const { createResearchBudgetAdmission, withResearchBudgetScope,
   getResearchBudgetScope, isBudgetExhaustionError, resolveTriggerEventResearchBudgetAuthorization,
   BUDGET_SCOPE } = require('../anchorTriggerEventResearchBudget');
@@ -232,6 +234,55 @@ async function executeOwnedScoutResearchCycle(args) {
   return publish(await journal.finish(report, maxReport));
 }
 
+/**
+ * Existing governed Max worker attachment. The current grant contract is
+ * Google Places only. Record the refusal on the owned task before any
+ * model or search stage, with no transport or external reservation.
+ */
+async function reportClaimedScoutIntelligenceBlock(pool) {
+  const binding = await require('../scoutResearchOnlyGrant').loadClaimedIntelligenceBinding();
+  const { tenantId, missionId, targetingRevision, grantId, cycleId, rootTaskId, objectiveId, deadlineAt } = binding;
+  const requestId = `scout-intelligence:${cycleId}`;
+  const ownership = createDurableExecutionOwnership(pool);
+  const { task } = await ownership.accept({
+    tenantId, missionId, objectiveId, logicalKey: requestId, deadlineAt, specialist: 'scout',
+    executionScope: { kind: 'scout_research_cycle' },
+    immutableInput: { requestId, cycleId, rootTaskId, grantId, targetingRevision },
+  });
+  const existing = task.result_ref?.scoutResearch;
+  if (existing) return existing;
+  const ownershipToken = randomUUID();
+  const claimed = await ownership.claimTask({ tenantId, taskId: task.id, ownerToken: ownershipToken });
+  if (!claimed) throw interrupted();
+  const owner = { tenantId, taskId: task.id, ownershipToken, fenceEpoch: claimed.fenceEpoch };
+  await ownership.start(owner);
+  const journal = await openJournal({
+    ownership, owner, task: claimed, identity: requestFingerprint(binding),
+  });
+  const reason = 'research_only_intelligence_providers_not_granted';
+  const report = {
+    tenantId, missionId, cycleId, targetingHash: targetingRevision,
+    state: 'blocked', replenishmentStatus: 'blocked', stoppedBy: reason,
+    hits: [], investigations: [], admissionEligible: false,
+    unresolved: [{ stage: 'authorization', objectiveId, reason,
+      nextAction: 'Keep the objective open pending approved intelligence provider authority.' }],
+  };
+  const maxReport = {
+    ...toMaxReport(report), taskId: task.id, objective: { objectiveId, rootTaskId, requestId },
+  };
+  const terminal = journal.terminal || await journal.finish(report, maxReport);
+  await ownership.reportCompletion({ ...owner, resultRef: { scoutResearch: terminal.maxReport }, evidenceRefs: [] });
+  return terminal.maxReport;
+}
+
+async function readClaimedScoutIntelligenceReport(pool, { tenantId, cycleId, grantId }) {
+  const ownership = createDurableExecutionOwnership(pool);
+  const task = await ownership.getByLogicalKey({ tenantId, logicalKey: `scout-intelligence:${cycleId}` });
+  if (task?.executionScope?.kind !== 'scout_research_cycle'
+    || task.immutableInput.cycleId !== cycleId || task.immutableInput.grantId !== grantId) return null;
+  return task.result_ref?.scoutResearch ?? task.progress_checkpoint?.terminal?.maxReport ?? null;
+}
+
 function objectiveFor(task) {
   return {
     objectiveId: task.objectiveId ?? null,
@@ -274,4 +325,4 @@ async function readScoutResearchDisposition({ pool, tenantId, taskId }) {
   };
 }
 
-module.exports = { openOwnedScoutResearchCycle, executeOwnedScoutResearchCycle, readScoutResearchDisposition };
+module.exports = { reportClaimedScoutIntelligenceBlock, readClaimedScoutIntelligenceReport, openOwnedScoutResearchCycle, executeOwnedScoutResearchCycle, readScoutResearchDisposition };

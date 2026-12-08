@@ -14,7 +14,7 @@ async function openGrant(pool) {
   const { rows } = await pool.query(`SELECT to_regclass('public.scout_research_only_grants') IS NOT NULL
     AND to_regclass('public.scout_research_missions') IS NOT NULL AS present`);
   if (!rows[0]?.present) return 'schema_missing';
-  return (await pool.query("SELECT search_fingerprint FROM scout_research_only_grants WHERE tenant_id='10' AND revoked_at IS NULL LIMIT 1")).rows[0] || null;
+  return (await pool.query("SELECT grant_id,search_fingerprint FROM scout_research_only_grants WHERE tenant_id='10' AND revoked_at IS NULL LIMIT 1")).rows[0] || null;
 }
 
 async function spendForCycle(pool, claim) {
@@ -53,15 +53,31 @@ async function runResearchOnlyCycleIfGranted({ pool, store, program, governed, c
   // An exhausted approved research plan buys nothing; never spend a cycle observing it.
   const backoff = await control.loadScoutDiscoveryBackoff(pool, '10', open.search_fingerprint, now);
   if (backoff?.reason === 'approved_search_plan_exhausted') return halt('scout_approved_search_plan_exhausted');
+  const intelligence = env.SCOUT_RESEARCH_LOOP === 'true' && env.SCOUT_GOVERNED_INTELLIGENCE_BRIDGE === 'true'
+    && require('./maxReliability/researchObjectiveBinding').isObjectiveCycleId(cycleId)
+    ? require('./maxReliability/scoutResearchCycle') : null;
   let claim;
   try { claim = await grants.claimResearchCycle(pool, { program, source, cycleId, env }); }
   catch (error) {
-    // A retried durable run reuses its id: the unique cycle id refuses a replay.
+    // Replay can recover a terminal task disposition if publication of the
+    // enclosing cycle failed. The claimed cycle is never executed again.
+    if (intelligence && error.code === 'research_only_cycle_already_claimed') {
+      const disposition = await intelligence.readClaimedScoutIntelligenceReport(pool, {
+        tenantId: '10', cycleId, grantId: open.grant_id,
+      });
+      if (disposition) return { ...(await halt(error.code)), intelligenceDisposition: disposition };
+    }
     return halt(error.code === '23505' ? 'research_only_cycle_already_claimed'
       : /^research_only_[a-z_]+$/.test(error.code || '') ? error.code : 'research_only_claim_failed',
     error.code === 'research_only_revision_mismatch' ? error.diagnostic || null : null);
   }
   if (!claim) return null;
+
+  if (intelligence) {
+    const disposition = await grants.runInResearchScope(claim, () => intelligence.reportClaimedScoutIntelligenceBlock(pool), pool);
+    await grants.finishResearchCycle(pool, claim, { completed: false, result: disposition });
+    return { ...(await halt('research_only_intelligence_providers_not_granted')), intelligenceDisposition: disposition };
+  }
 
   let scout = null, failure = null;
   try {

@@ -677,6 +677,40 @@ function assertResearchOnlyScope(tenantId) {
   if (String(tenantId) !== '10' || !liveScope()) fail('research_only_scope_required');
   return true;
 }
+// Only the current scope's durable lease can identify an objective's
+// intelligence task. Return identifiers and limits, never a provider grant.
+async function loadClaimedIntelligenceBinding() {
+  const scope = liveScope();
+  if (!scope) fail('research_only_scope_required');
+  const { claim, pool, tenantId } = scope;
+  return transaction(pool, async db => {
+    await recoveryLock(db);
+    const row = await one(db, `SELECT c.cycle_id,c.lease_expires_at,g.*
+      FROM scout_research_only_cycles c JOIN scout_research_only_grants g USING (grant_id)
+      WHERE c.grant_id=$1 AND c.cycle_number=$2 AND c.execution_token=$3
+        AND c.tenant_id=$4 AND g.tenant_id=$4 AND c.state='claimed'
+        AND c.lease_expires_at>clock_timestamp() AND g.revoked_at IS NULL
+      FOR SHARE OF c,g`, [claim.grantId, claim.cycleNumber, claim.token, tenantId], 'research_only_cycle_fenced');
+    const manifest = storedManifest(row);
+    assertEnvironment(manifest);
+    const now = await dbNow(db);
+    assertWindow(manifest, now);
+    await assertOperatorAccount(db, manifest.operator);
+    const { research } = await liveBindings(db, manifest);
+    const binding = require('./maxReliability/researchObjectiveBinding');
+    const objective = await binding.bindObjectiveCycle(db, { cycleId: row.cycle_id, nowMs: +now });
+    if (!objective.bound || objective.refused) fail(objectiveClaimCode(objective.reason));
+    const root = await one(db, `SELECT objective_id,deadline_at FROM max_durable_execution_tasks
+      WHERE tenant_id=$1 AND id=$2 FOR SHARE`, [tenantId, objective.rootTaskId], 'research_only_objective_not_authorized');
+    const deadlineAt = new Date(Math.min(+row.lease_expires_at, Date.parse(manifest.expiresAt), +root.deadline_at)).toISOString();
+    return {
+      tenantId, missionId: research.id, targetingRevision: manifest.researchMissionHash,
+      grantId: claim.grantId, cycleId: row.cycle_id, rootTaskId: objective.rootTaskId,
+      objectiveId: root.objective_id, deadlineAt,
+    };
+  });
+}
+
 // Consulted by the Tenant 10 research-provider pause. The generic research
 // entry is allowed for the claimed cycle; Google Places only inside one
 // metered attempt that already holds a durable Tenant 10 debit. Every other
@@ -779,6 +813,6 @@ module.exports = {
   schedulerEnabled, validateManifest, assertEnvironment, assertSchema,
   previewResearchOnlyGrant, installResearchOnlyGrant, revokeResearchOnlyGrant, inspectResearchOnlyGrant, revisionStatus,
   previewResearchCycleRelease, releaseResearchCycle, validateCycleRelease,
-  claimResearchCycle, finishResearchCycle, runInResearchScope, assertResearchOnlyScope,
+  claimResearchCycle, finishResearchCycle, runInResearchScope, assertResearchOnlyScope, loadClaimedIntelligenceBinding,
   allowsResearchOnlyProvider, googleMeter, policyLimits, effectiveDailyCap, validateOpenGrantBindings,
 };
