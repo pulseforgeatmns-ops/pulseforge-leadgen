@@ -12,9 +12,28 @@
  * budget). This module never constructs a client and never reads credentials.
  */
 
-const { estimateClaudeReservation } = require('../../../utils/apiPricing');
+const { estimateClaudeReservation, modelRates } = require('../../../utils/apiPricing');
 const { READING_OUTPUT_SCHEMA } = require('./contracts');
 const { SYSTEM_PROMPT, MAX_TOKENS, buildUserContent } = require('./prompt');
+
+// The API adds a structured-output system prompt of unstated size and counts the schema, neither of
+// which the shared bytes-based reservation names. This bound states them explicitly: every byte of
+// the request is at least one token, the system block is priced at the 1h cache-write premium (2x),
+// and 4096 + 1024 bytes cover the injected structured-output prompt and request envelope.
+const STRUCTURED_OUTPUT_ALLOWANCE_BYTES = 4096 + 1024;
+const bytesOf = (v) => (v === undefined ? 0 : Buffer.byteLength(JSON.stringify(v), 'utf8'));
+function structuredReservationUsd(params) {
+  const rates = modelRates(params.model);
+  if (!rates || !Number.isSafeInteger(params.max_tokens) || params.max_tokens < 1) return null;
+  const inputTokensUpper = bytesOf(params.system) * 2 + bytesOf(params.messages) + bytesOf(params.output_config)
+    + bytesOf(params.tools) + STRUCTURED_OUTPUT_ALLOWANCE_BYTES;
+  return (inputTokensUpper * rates[0] + params.max_tokens * rates[1]) / 1e6;
+}
+function readerReservationUsd(params) {
+  const shared = estimateClaudeReservation(params);
+  const own = structuredReservationUsd(params);
+  return shared == null || own == null ? null : Math.max(shared, own);
+}
 
 function finishFor(stopReason) {
   if (stopReason === 'end_turn') return 'complete';
@@ -39,7 +58,7 @@ function createAnthropicReaderProvider({ client } = {}) {
       };
     },
     // Null means unpriced: the reader refuses an unpriced call (fail closed).
-    estimateUsd: (params) => estimateClaudeReservation(params),
+    estimateUsd: (params) => readerReservationUsd(params),
     async complete(params, { timeoutMs, signal } = {}) {
       const response = await client.messages.create(params, { signal, timeout: timeoutMs, maxRetries: 0 });
       const rawStopReason = response && response.stop_reason ? response.stop_reason : null;
@@ -63,4 +82,4 @@ function createAnthropicReaderProvider({ client } = {}) {
 const isReaderProvider = (p) => Boolean(p && typeof p.name === 'string'
   && typeof p.buildRequest === 'function' && typeof p.estimateUsd === 'function' && typeof p.complete === 'function');
 
-module.exports = { createAnthropicReaderProvider, isReaderProvider, finishFor };
+module.exports = { createAnthropicReaderProvider, isReaderProvider, finishFor, structuredReservationUsd, STRUCTURED_OUTPUT_ALLOWANCE_BYTES };

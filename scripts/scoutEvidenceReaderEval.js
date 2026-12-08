@@ -8,8 +8,9 @@
  *       [--write <file>] [--json]
  *   --plan --model-id <id>
  *                         price the corpus at the model's worst-case reservation; no network
- *   --live --model-id <id> --max-usd <n> --confirm-paid
- *                         one real model call per corpus page, through an in-process hard cap.
+ *   --live --model-id <id> --max-usd <n> --max-calls <n> --confirm-paid [--preflight] [--out <dir>]
+ *                         one real model call per page (33 corpus + 8 ownership probes), through an in-process hard cap
+ *                         (ceiling <= $3.00 in code; no retry; exit 0 PASS / 3 acceptance FAIL / 2 refused).
  *                         REQUIRES a separately authorized run and SCOUT_EVAL_ANTHROPIC_API_KEY.
  *                         Never reads production credentials, databases or the research budget.
  *
@@ -17,11 +18,10 @@
  */
 
 const fs = require('node:fs');
-const { runEvaluation, runDeterministic, score } = require('../packages/scout/research/eval/runEvaluation');
+const path = require('node:path');
+const { runEvaluation } = require('../packages/scout/research/eval/runEvaluation');
 const { formatReport } = require('../packages/scout/research/eval/formatReport');
-const { CASES, NOW } = require('../packages/scout/research/eval/corpusIndex');
-const { createAnthropicReaderProvider } = require('../packages/scout/research/providers');
-const { createEvidenceReader } = require('../packages/scout/research/EvidenceReader');
+const { plan, runLiveEvaluation } = require('../packages/scout/research/eval/liveEvaluation');
 
 function parseArgs(argv) {
   const out = { _: [] };
@@ -35,56 +35,35 @@ function parseArgs(argv) {
   return out;
 }
 
-function plan(modelId) {
-  const provider = createAnthropicReaderProvider({ client: { messages: { create: async () => { throw new Error('plan makes no calls'); } } } });
-  let total = 0;
-  const rows = [];
-  for (const c of CASES) {
-    const est = provider.estimateUsd(provider.buildRequest({ model: modelId, pageText: c.pageText, category: c.category, now: NOW }));
-    if (est == null) throw new Error(`model "${modelId}" cannot be priced; refusing`);
-    rows.push({ case: c.id, worstCaseUsd: est });
-    total += est;
-  }
-  return { modelId, pages: rows.length, worstCaseTotalUsd: Math.round(total * 1e4) / 1e4, perPageMaxUsd: Math.max(...rows.map((r) => r.worstCaseUsd)), rows };
-}
-
 async function live(a) {
   const missing = [];
   if (!a['model-id']) missing.push('--model-id');
   if (!(Number(a['max-usd']) > 0)) missing.push('--max-usd <positive number>');
+  if (!(Number(a['max-calls']) > 0)) missing.push('--max-calls <positive integer>');
   if (a['confirm-paid'] !== true) missing.push('--confirm-paid');
   if (!process.env.SCOUT_EVAL_ANTHROPIC_API_KEY) missing.push('SCOUT_EVAL_ANTHROPIC_API_KEY');
   if (missing.length) { console.error(`live evaluation refused; missing: ${missing.join(', ')}`); process.exit(2); }
-  const p = plan(a['model-id']);
-  if (p.worstCaseTotalUsd > Number(a['max-usd'])) {
-    console.error(`live evaluation refused: worst case $${p.worstCaseTotalUsd} exceeds --max-usd $${a['max-usd']}`);
-    process.exit(2);
-  }
-  const { createEvalSpendCap } = require('../packages/max/interpretation/eval/evalSpendCap');
-  const cap = createEvalSpendCap({ maxUsd: Number(a['max-usd']) });
   const SDK = require('@anthropic-ai/sdk');
   const Anthropic = SDK.Anthropic || SDK;
   const client = new Anthropic({ apiKey: process.env.SCOUT_EVAL_ANTHROPIC_API_KEY, maxRetries: 0 });
-  const reader = createEvidenceReader({ provider: createAnthropicReaderProvider({ client }), model: a['model-id'], budget: cap });
-  const rows = [];
-  for (const c of CASES) {
-    if (cap.exhausted) break;
-    const result = await reader.read({ pageText: c.pageText, category: c.category, now: NOW });
-    rows.push({
-      caseId: c.id,
-      klass: c.klass,
-      case: c,
-      out: {
-        admitted: (result.events || []).filter((e) => e.status === 'verified')
-          .map((e) => ({ organizationName: e.claim.organizationName, city: e.claim.city, eventDate: e.claim.eventDate })),
-        investigate: (result.events || []).filter((e) => e.status === 'needs_investigation').map((e) => e.reasons.map((r) => r.code)),
-        degraded: result.status === 'degraded',
-        reason: result.reason,
-      },
-    });
+  if (a.preflight) {
+    // Free: models.retrieve consumes no tokens. Confirms the id exists for this key.
+    try { const m = await client.models.retrieve(a['model-id']); console.error(`preflight ok: ${m && m.id}`); } catch (e) { console.error(`preflight failed: ${e.status || ''} ${e.message}`); process.exit(2); }
   }
-  const deterministic = score(CASES.map((c) => ({ caseId: c.id, case: c, out: runDeterministic(c) })));
-  console.log(JSON.stringify({ model: a['model-id'], spend: cap.snapshot(), pagesRead: rows.length, liveReader: score(rows), deterministic }, null, 2));
+  let result;
+  try {
+    result = await runLiveEvaluation({ client, modelId: a['model-id'], maxUsd: Number(a['max-usd']), maxCalls: Number(a['max-calls']) });
+  } catch (e) {
+    if (e.code) { console.error(`live evaluation refused: ${e.message}`); process.exit(2); }
+    throw e;
+  }
+  const outDir = a.out || path.join('artifacts', 'scout-evidence-reader-eval');
+  fs.mkdirSync(outDir, { recursive: true });
+  const file = path.join(outDir, `live-${new Date().toISOString().replace(/[:.]/g, '-')}.json`);
+  fs.writeFileSync(file, JSON.stringify(result, null, 2));
+  const { raw, ...summary } = result;
+  console.log(JSON.stringify({ ...summary, rawResultFile: file }, null, 2));
+  process.exit(result.acceptance.verdict === 'PASS' ? 0 : 3);
 }
 
 (async () => {
