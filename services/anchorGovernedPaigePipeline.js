@@ -4,6 +4,9 @@ const { composeGovernedOutreach } = require('./paigeGovernedOutreachComposer');
 const { evaluateOutreachMessage } = require('./outreachMessageEvaluation');
 const { buildVerifiedAnchorKnowledge } = require('../utils/anchorVerifiedBusinessKnowledge');
 const { latestDecision } = require('./acquisitionCandidateDecision');
+const { recordHash } = require('./acquisitionCandidateDecision');
+const { checkScopedEvidence } = require('./paigeGovernancePolicy');
+const { loadPaigeEvidenceAuthority } = require('./paigeEvidenceAuthority');
 const { portalRelevantForContext } = require('./tenantBusinessKnowledge');
 const { anchorAcquisitionGatesActive } = require('../utils/anchorAcquisitionGates');
 
@@ -15,7 +18,7 @@ function requireGovernedPaigeComposition(mission = {}, program = {}) {
   return anchorAcquisitionGatesActive(tenantId, mission, program);
 }
 
-async function buildComposeContext({ variant, crmRecord, mission, qualification, commercialApproach }) {
+async function buildComposeContext({ variant, crmRecord, mission, qualification, commercialApproach, authority }) {
   const knowledge = buildVerifiedAnchorKnowledge();
   const portal = portalRelevantForContext(knowledge, {
     facilityType: qualification?.record?.facilityContext?.vertical,
@@ -31,6 +34,7 @@ async function buildComposeContext({ variant, crmRecord, mission, qualification,
   }
   return {
     tenantId: '10',
+    candidateId: variant.candidateId,
     commercialObjective: commercialApproach || 'start_quote_conversation',
     company: {
       name: variant.companyName || crmRecord?.company_name,
@@ -48,6 +52,7 @@ async function buildComposeContext({ variant, crmRecord, mission, qualification,
     senderName: variant.attributableIntelligence?.senderName || null,
     tenantKnowledge: knowledge,
     portalPolicy: portal,
+    authoritativeTrigger: authority?.authoritativeTrigger || null,
   };
 }
 
@@ -114,12 +119,42 @@ async function applyAnchorGovernedPaigeComposition(executionInput, payload, opts
       });
       continue;
     }
+    const scopedRecord = qualification.record || {};
+    if (String(qualification.tenant_id) !== '10'
+      || String(qualification.candidate_id) !== String(variant.candidateId)
+      || String(scopedRecord.tenantId) !== '10'
+      || String(scopedRecord.candidateId) !== String(variant.candidateId)
+      || qualification.record_hash !== recordHash(scopedRecord)) {
+      blockers.push({ candidateId: variant.candidateId, code: 'qualification_provenance_invalid' });
+      continue;
+    }
+    const authority = await loadPaigeEvidenceAuthority(pool, {
+      tenantId:'10', candidateId:variant.candidateId, row:scopedRecord,
+    });
+    const evidenceScope = checkScopedEvidence(scopedRecord, {
+      tenantId: '10', candidateId: variant.candidateId,
+      evidenceAuthority: authority.evidenceAuthority,
+      authoritativeEvents: authority.authoritativeEvents,
+      now: opts.now,
+    });
+    if (!evidenceScope.ok) {
+      blockers.push({ candidateId: variant.candidateId, code: evidenceScope.code });
+      continue;
+    }
     const composeContext = await buildComposeContext({
       variant,
       crmRecord: crm,
       mission: executionInput.mission,
       qualification,
       commercialApproach: qualification?.record?.commercialApproach,
+      authority: {
+        authoritativeTrigger: (() => {
+          const events = authority.authoritativeEvents || [];
+          const eventIds = new Set(events.map(e => e.eventId));
+          if (eventIds.size !== 1) return null;
+          return [...events].sort((a,b) => Date.parse(b.verifiedAt) - Date.parse(a.verifiedAt))[0] || null;
+        })(),
+      },
     });
     const result = await materializeGovernedVariant(variant, composeContext, {
       ...opts,
