@@ -305,19 +305,26 @@ test('automatic SDK retries are disabled on every request, and the CLI client is
 
 test('the output schema stays inside the provider structured-output limits (a violation is a 400 on the first paid call)', () => {
   const unsupported = new Set(['minimum', 'maximum', 'multipleOf', 'exclusiveMinimum', 'exclusiveMaximum', 'minLength', 'maxLength', 'maxItems', 'oneOf', 'not', 'pattern', 'patternProperties', 'uniqueItems']);
-  let unions = 0;
-  (function walk(n, where) {
-    if (Array.isArray(n)) return n.forEach((x, i) => walk(x, `${where}[${i}]`));
+  let unions = 0; let optional = 0; let objectDepth = 0;
+  (function walk(n, where, depth = 0) {
+    if (Array.isArray(n)) return n.forEach((x, i) => walk(x, `${where}[${i}]`, depth));
     if (!n || typeof n !== 'object') return undefined;
-    if (n.type === 'object') assert.equal(n.additionalProperties, false, `${where} must set additionalProperties:false`);
+    if (n.type === 'object') {
+      assert.equal(n.additionalProperties, false, `${where} must set additionalProperties:false`);
+      objectDepth = Math.max(objectDepth, depth + 1);
+      optional += Object.keys(n.properties || {}).filter((key) => !(n.required || []).includes(key)).length;
+    }
     for (const [k, v] of Object.entries(n)) {
       assert.ok(!unsupported.has(k), `${where}.${k} is unsupported`);
+      assert.notEqual(k, '$ref', `${where} must not contain references`);
       if (k === 'minItems') assert.ok(v === 0 || v === 1, `${where}.minItems`);
       if ((k === 'type' && Array.isArray(v)) || k === 'anyOf') unions += 1;
-      walk(v, `${where}.${k}`);
+      walk(v, `${where}.${k}`, depth + (n.type === 'object' ? 1 : 0));
     }
     return undefined;
   })(COMPACT_OUTPUT_SCHEMA, 'schema');
   assert.equal(unions, 0, 'the provider grammar has no unions');
+  assert.equal(optional, 0, 'the provider grammar has no optional fields');
+  assert.equal(objectDepth, 2, 'only the root and flat event are objects');
   assert.ok(Buffer.byteLength(JSON.stringify(COMPACT_OUTPUT_SCHEMA)) < 3000);
 });
