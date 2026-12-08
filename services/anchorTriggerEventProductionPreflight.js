@@ -136,7 +136,7 @@ async function inspectAnchorTriggerEventPreflight(pool, options = {}) {
     // A live result can qualify only through the page verifier, and the verifier
     // refuses every page until the operator approves the authority allowlist.
     // The lane itself stays blocked below until separately authorized.
-    qualifiableViaLiveSearch: authority.approved,
+    qualifiableViaLiveSearch: authority.approved && authority.verifiedHosts.length > 0,
     authority,
     procurementSerpSubcap: authority.subcap,
   };

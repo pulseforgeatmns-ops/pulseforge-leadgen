@@ -19,7 +19,7 @@ const { targetingStrategyHash } = require('../packages/acquisition-mission/Ancho
 const {
   startHarness, installMission, seedLegacyBacklog, controlOptions, serpUsage, triggerRecords,
 } = require('./helpers/anchorTriggerEntrypointHarness');
-const { solicitationPage, longDate } = require('./helpers/anchorProcurementPages');
+const { solicitationPage, longDate, TEST_ALLOWLIST } = require('./helpers/anchorProcurementPages');
 
 const organic = (position, title, link, snippet) => ({ position, title, link, snippet, displayed_link: link.replace(/^https?:\/\//, '') });
 const MANCH = 'https://www.manchesternh.gov/Bids';
@@ -37,27 +37,32 @@ const PAGES = new Map([
   [`${MANCH}/RFP-2026-20`, { html: solicitationPage('City of Manchester', { id: 'RFP-2026-20', status: ['Open', 'Closed'] }) }],
   [`${DAS}/IFB-2026-40`, { html: solicitationPage('NH Department of Administrative Services', { id: 'IFB-2026-40',
     issuer: 'NH Department of Administrative Services', place: 'Concord, NH' }) }],
-  [`${MANCH}/old-link`, { html: solicitationPage('City of Manchester', { id: 'RFP-2026-77' }), finalUrl: `${MANCH}/RFP-2026-77` }],
+  // A redirect to a vendor mirror and one into a private address: refused before they are requested.
+  [`${MANCH}/old-link`, { redirectTo: 'https://bids.vendor-portal.test/mirror/77' }],
+  [`${MANCH}/internal-link`, { redirectTo: 'https://169.254.169.254/latest/meta-data/' }],
   [`${MANCH}/RFP-2026-14-copy`, { html: solicitationPage('City of Manchester') }],
+  [`${MANCH}/js-shell`, { html: '<html><body><div id="root"></div><script>boot()</script></body></html>' }],
   ['https://www.bidlisting-aggregator.test/rfp/manchester-custodial', { html: solicitationPage('Bid Aggregator') }],
-  ['https://sam.gov/opp/7f3a91c2/view', { html: '<html><body><div id="root"></div><script>boot()</script></body></html>' }],
 ]);
 
+const TIER1 = '(site:das.nh.gov)';
+const TIER2 = '(site:www.manchesternh.gov OR site:manchesternh.gov)';
 const SERP_BY_QUERY = {
-  'site:nh.gov': [
-    organic(1, 'Custodial Services for Municipal Buildings - City of Manchester', `${MANCH}/RFP-2026-14`, 'Custodial services for municipal buildings in Manchester NH. RFP 2026-14.'),
-    organic(2, 'Janitorial Services, State Office Building | NH DAS', `${DAS}/IFB-2026-31`, 'Janitorial services solicitation IFB-2026-31, Nashua NH.'),
-    organic(3, 'Custodial Services - RFP 2025-88', `${MANCH}/RFP-2025-88`, 'Custodial services for municipal buildings in Manchester NH.'),
-    organic(4, 'Janitorial Services IFB-2025-12', `${DAS}/IFB-2025-12`, 'Janitorial services for state offices, Manchester NH.'),
-    organic(5, 'Custodial Services - RFP 2026-20', `${MANCH}/RFP-2026-20`, 'Custodial services contract, Manchester NH.'),
-    organic(6, 'Janitorial Services IFB-2026-40', `${DAS}/IFB-2026-40`, 'Janitorial services for state offices, Concord NH.'),
-    organic(7, 'Custodial Services Bid', `${MANCH}/old-link`, 'Custodial bid, Manchester NH, older link.'),
-    organic(8, 'Custodial Services for Municipal Buildings (copy)', `${MANCH}/RFP-2026-14-copy`, 'Custodial services for municipal buildings in Manchester NH.'),
-    organic(9, 'Open custodial solicitation - Manchester NH | BidListing', 'https://www.bidlisting-aggregator.test/rfp/manchester-custodial', 'Open solicitation for custodial services in Manchester NH. Status: open.'),
-    organic(10, 'Grounds maintenance and snow removal bid', `${MANCH}/RFP-2026-30`, 'Grounds maintenance services in Manchester NH.'),
+  [TIER1]: [
+    organic(1, 'Janitorial Services, State Office Building | NH DAS', `${DAS}/IFB-2026-31`, 'Janitorial services solicitation IFB-2026-31, Nashua NH.'),
+    organic(2, 'Janitorial Services IFB-2025-12', `${DAS}/IFB-2025-12`, 'Janitorial services for state offices, Manchester NH.'),
+    organic(3, 'Janitorial Services IFB-2026-40', `${DAS}/IFB-2026-40`, 'Janitorial services for state offices, Concord NH.'),
   ],
-  'site:sam.gov': [
-    organic(1, 'Janitorial services - Federal Building Manchester NH', 'https://sam.gov/opp/7f3a91c2/view', 'Janitorial services at a federal building in Manchester, NH. Opportunity notice.'),
+  [TIER2]: [
+    organic(1, 'Custodial Services for Municipal Buildings - City of Manchester', `${MANCH}/RFP-2026-14`, 'Custodial services for municipal buildings in Manchester NH. RFP 2026-14.'),
+    organic(2, 'Custodial Services - RFP 2025-88', `${MANCH}/RFP-2025-88`, 'Custodial services for municipal buildings in Manchester NH.'),
+    organic(3, 'Custodial Services - RFP 2026-20', `${MANCH}/RFP-2026-20`, 'Custodial services contract, Manchester NH.'),
+    organic(4, 'Custodial Services Bid', `${MANCH}/old-link`, 'Custodial bid, Manchester NH, older link.'),
+    organic(5, 'Custodial Services Bid (internal)', `${MANCH}/internal-link`, 'Custodial bid, Manchester NH, mirrored.'),
+    organic(6, 'Custodial Services for Municipal Buildings (copy)', `${MANCH}/RFP-2026-14-copy`, 'Custodial services for municipal buildings in Manchester NH.'),
+    organic(7, 'Open custodial solicitation - Manchester NH | BidListing', 'https://www.bidlisting-aggregator.test/rfp/manchester-custodial', 'Open solicitation for custodial services in Manchester NH. Status: open.'),
+    organic(8, 'Grounds maintenance and snow removal bid', `${MANCH}/RFP-2026-30`, 'Grounds maintenance services in Manchester NH.'),
+    organic(9, 'Custodial services (script-rendered portal)', `${MANCH}/js-shell`, 'Custodial services notice in Manchester NH.'),
   ],
 };
 
@@ -72,10 +77,11 @@ async function installNetwork(t, { pagesServed = true } = {}) {
       const key = Object.keys(SERP_BY_QUERY).find((k) => query.startsWith(k));
       return { status: 200, data: { organic_results: key ? SERP_BY_QUERY[key] : [] } };
     }
-    pageFetches.push(url);
+    pageFetches.push({ url, maxRedirects: opts.maxRedirects, guarded: Boolean(opts.httpsAgent) });
     const page = pagesServed ? PAGES.get(url) : null;
-    if (!page) return { status: 404, data: '', request: { res: { responseURL: url } } };
-    return { status: 200, data: page.html, request: { res: { responseURL: page.finalUrl || url } } };
+    if (!page) return { status: 404, data: '', headers: {} };
+    if (page.redirectTo) return { status: 301, data: '', headers: { location: page.redirectTo } };
+    return { status: 200, data: page.html, headers: {} };
   };
   t.after(() => { axios.get = original; });
   return { serpCalls, pageFetches };
@@ -85,7 +91,7 @@ function enableLane(t, { approved }) {
   const previousEnv = process.env.ANCHOR_PROCUREMENT_LIVE_SEARCH;
   const previousAllowlist = authority.getAuthorityAllowlist;
   process.env.ANCHOR_PROCUREMENT_LIVE_SEARCH = 'true';
-  if (approved) authority.getAuthorityAllowlist = () => authority.PROPOSED_AUTHORITIES;
+  if (approved) authority.getAuthorityAllowlist = () => TEST_ALLOWLIST;
   t.after(() => {
     authority.getAuthorityAllowlist = previousAllowlist;
     if (previousEnv === undefined) delete process.env.ANCHOR_PROCUREMENT_LIVE_SEARCH;
@@ -115,8 +121,10 @@ test('official solicitations qualify through the canonical entrypoint inside the
 
   // Shared ceilings: eight calls, two of them procurement, inside $2.
   assert.equal(net.serpCalls.length, 8);
-  const procurementQueries = net.serpCalls.filter(q => /^site:(nh|sam)\.gov/.test(q));
+  const procurementQueries = net.serpCalls.filter(q => q.startsWith('(site:'));
   assert.equal(procurementQueries.length, 2, 'procurement sub-cap');
+  assert.ok(procurementQueries[0].startsWith(TIER1) && procurementQueries[1].startsWith(TIER2), 'NH state first, then municipal; school districts only above the sub-cap');
+  assert.ok(!net.serpCalls.some(q => /sam\.gov/.test(q)), 'SAM.gov is deferred');
   const usage = await serpUsage(pool, mission.id);
   assert.equal(usage.length, 8);
   assert.equal(usage.filter(r => r.operation === 'procurement_serp_query').length, 2);
@@ -124,7 +132,9 @@ test('official solicitations qualify through the canonical entrypoint inside the
   assert.ok(usage.reduce((n, r) => n + r.usd, 0) <= 2 + 1e-9);
 
   // Pages are retrieved only for allowlisted hosts.
-  assert.ok(!net.pageFetches.some(u => /bidlisting-aggregator/.test(u)), 'a non-authoritative host is never fetched');
+  const fetched = net.pageFetches.map(f => f.url);
+  assert.ok(!fetched.some(u => /bidlisting-aggregator|vendor-portal|169\.254/.test(u)), 'a non-authoritative host or redirect target is never requested');
+  assert.ok(net.pageFetches.filter(f => PAGES.has(f.url)).every(f => f.maxRedirects === 0 && f.guarded), 'redirects are never auto-followed; the private-address guard is on every request');
 
   const routing = cycle.triggerEventExecution;
   const funnel = routing.researchFunnel;
@@ -132,14 +142,15 @@ test('official solicitations qualify through the canonical entrypoint inside the
   assert.equal(funnel.searchCalls, 8);
   assert.equal(routing.providerCallsAttempted, 8);
   assert.equal(funnel.preliminaryScreening.rejectedByReason.host_not_authoritative, 1);
+  assert.equal(funnel.preliminaryScreening.rejectedByReason.redirect_not_authoritative, 2, 'vendor mirror and private-address redirects');
   assert.equal(funnel.preliminaryScreening.rejectedByReason.snippet_not_cleaning_scope, 1);
   const failed = funnel.evidenceExtraction.failedByReason;
   for (const reason of ['status_closed', 'deadline_passed', 'status_ambiguous', 'place_out_of_territory', 'duplicate_solicitation']) {
     assert.ok(failed[reason] >= 1 || failed.procurement_page_unverified >= 1, `${reason}: ${JSON.stringify(failed)}`);
   }
   assert.ok(failed.status_closed >= 1 && failed.deadline_passed >= 1 && failed.status_ambiguous >= 1
-    && failed.place_out_of_territory >= 1 && failed.final_url_mismatch >= 1 && failed.duplicate_solicitation >= 1, JSON.stringify(failed));
-  assert.equal(funnel.sourceRetrieval.failedByReason['source_page_inaccessible:insufficient_page_text'], 1, 'script-rendered SAM shell');
+    && failed.place_out_of_territory >= 1 && failed.duplicate_solicitation >= 1, JSON.stringify(failed));
+  assert.equal(funnel.sourceRetrieval.failedByReason['source_page_inaccessible:insufficient_page_text'], 1, 'script-rendered portal shell');
 
   // Exactly the two verified official solicitations reach durable qualification.
   const records = (await triggerRecords(pool, mission.id)).filter(r => r.primary_trigger_category === 'active_purchasing_or_renewal');
@@ -160,7 +171,7 @@ test('official solicitations qualify through the canonical entrypoint inside the
   assert.deepEqual(after.triggerEventResearchBudget.limits, before.triggerEventResearchBudget.limits);
 });
 
-test('with the allowlist unapproved the live lane verifies nothing and fetches no official page', { timeout: 300000 }, async (t) => {
+test('with no verified registry the live lane is not scheduled, spends nothing and fetches nothing', { timeout: 300000 }, async (t) => {
   const pool = await startHarness(t);
   enableLane(t, { approved: false });
   const { mission } = await installMission(pool, { limits: { ...PRODUCTION_LIMITS } });
@@ -169,10 +180,13 @@ test('with the allowlist unapproved the live lane verifies nothing and fetches n
 
   const cycle = await runBoundedMaxOutboundControl(controlOptions(pool));
   assert.ok(cycle.programId && !cycle.halted);
-  assert.equal(net.serpCalls.length, 8);
-  assert.ok(net.pageFetches.every(u => !PAGES.has(u)), 'no solicitation page fetched');
+  const plan = cycle.scout.discovery.result.payload.discoveryPlan;
+  assert.equal(plan.workloads.filter(w => w.source === 'government_procurement').length, 0);
+  assert.ok(plan.serpScheduling.procurementLaneDeferred >= 1);
+  assert.equal(net.serpCalls.length, 8, 'the shared eight go to trigger research');
+  assert.ok(!net.serpCalls.some(q => q.startsWith('(site:')), 'no procurement query');
+  assert.equal(net.pageFetches.filter(f => PAGES.has(f.url)).length, 0, 'no solicitation page fetched');
   const funnel = cycle.triggerEventExecution.researchFunnel;
-  assert.equal(funnel.preliminaryScreening.rejectedByReason.authority_allowlist_not_approved >= 1, true);
   assert.equal(funnel.accounting.accountable, true, JSON.stringify(funnel.accounting));
   const records = (await triggerRecords(pool, mission.id)).filter(r => r.primary_trigger_category === 'active_purchasing_or_renewal');
   assert.equal(records.length, 0);

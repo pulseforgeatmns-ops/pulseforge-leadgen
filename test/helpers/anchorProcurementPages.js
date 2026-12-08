@@ -40,4 +40,15 @@ ${rows('Place of Performance', f.place)}</table>
 ${extra}</main><footer><p>&copy; 2026 ${site}. All rights reserved.</p></footer></body></html>`;
 }
 
-module.exports = { longDate, solicitationPage };
+// Test-only registry shaped like config/anchorProcurementAuthority entries (all 'verified'). Production
+// entries are not used by tests; the shipped registry has no verified entry.
+const TEST_ALLOWLIST = Object.freeze([
+  { id: 't-das', tier: 1, kind: 'state', entity: 'NH DAS (test)', hosts: ['das.nh.gov'], pathPatterns: ['^/purchasing/bids/'], issuerPattern: null,
+    verification: { status: 'verified', evidence: [] } },
+  { id: 't-manchester', tier: 2, kind: 'municipal', entity: 'City of Manchester (test)', hosts: ['www.manchesternh.gov', 'manchesternh.gov'],
+    pathPatterns: ['^/Bids/'], issuerPattern: 'manchester', verification: { status: 'verified', evidence: [] } },
+  { id: 't-school', tier: 3, kind: 'school_district', entity: 'Manchester School District (test)', hosts: ['www.mansd.org'],
+    pathPatterns: ['^/bids/'], issuerPattern: 'manchester', verification: { status: 'verified', evidence: [] } },
+]);
+
+module.exports = { longDate, solicitationPage, TEST_ALLOWLIST };

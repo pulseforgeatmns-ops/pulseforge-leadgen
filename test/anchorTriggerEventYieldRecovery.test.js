@@ -192,7 +192,7 @@ test('live procurement search results cannot qualify without a verified official
   // The verifier refuses every page until the operator approves the authority allowlist.
   const { candidates, coverage } = await discoverLiveProcurement({ tenantId: '10' }, { searchFn, templates: [{ id: 't', label: 't', query: 'q' }] });
   assert.equal(candidates.length, 0);
-  assert.equal(coverage.verification.rejectedByReason.authority_allowlist_not_approved, 1);
+  assert.equal(coverage.skipped, 'authority_allowlist_not_approved');
   // The final gate is unchanged: a snippet-shaped candidate, even one claiming "open", still fails it.
   const snippetCandidate = toCandidate(parseSolicitationFromResult(hit), { tenantId: '10' });
   assert.equal(snippetCandidate.triggerEvidence.procurement.statusAuthority, 'search_snippet');

@@ -18,51 +18,56 @@ No new provider, table, migration, flag or mission change. The mission, its targ
 
 ## 3. Verification rules (`verifyProcurementPage`)
 
-The authority check runs **before any fetch**. A result becomes a candidate only if **all** hold; each failure is a bounded reason.
+Authority is checked **before any fetch and again before every redirect hop**. A result becomes a candidate only if **all** hold; each failure is a bounded reason.
 
-1. Official URL is `https` on an allowlisted host (exact or subdomain). Not approved → `authority_allowlist_not_approved`; other host → `host_not_authoritative` (never fetched); `http`/garbage → `official_url_not_https`.
-2. The page is actually retrieved with page text (`source_page_inaccessible:<http_NNN|insufficient_page_text|…>`; a script-rendered shell has no text and fails here).
-3. Final URL equals the evidence URL (fragment/trailing slash ignored) and is still allowlisted (`final_url_mismatch`, `final_url_not_authoritative`).
-4. **Explicit labelled fields only** (`Label: value` or label/value table rows). Nothing is read from the snippet, title, URL or host:
-   * status — exactly open/active/posted (`status_not_stated`, `status_ambiguous` for conflicting labels, `status_closed` for awarded/cancelled/closed/expired, `status_not_explicitly_open`);
-   * no page-wide closing language ("has been awarded", "notice of award", "no longer accepting", "bid period has closed") → `closed_marker_present`;
-   * exactly one solicitation identifier (`solicitation_id_missing` / `_ambiguous`);
-   * exactly one issuing organization, consistent with the domain when the allowlist entry declares an `issuerPattern` (`issuing_organization_missing`/`_ambiguous`, `issuer_not_consistent_with_domain`);
-   * title in the gate's own scope — janitorial / custodial / commercial cleaning (`scope_not_janitorial_or_custodial`; generic "cleaning" is rejected exactly as the gate would);
-   * exactly one submission deadline that is today or later (`deadline_missing`, `deadline_ambiguous`, `deadline_passed`);
-   * place of performance names exactly one approved NH city **and** NH (`place_of_performance_missing`, `place_out_of_territory` incl. "Manchester, CT", `place_of_performance_multiple`).
-5. Only then `statusAuthority: 'verified'`. The record then still passes through the **unchanged** final gate and durable allocation.
+1. **Registry**: the registry is approved and the URL's host is one of an entry's **exact** hosts (no suffix/parent-domain match) and its path matches the entry's procurement `pathPatterns` (`authority_allowlist_not_approved`, `host_not_authoritative`, `path_not_procurement_page`). Only entries with `verification.status === 'verified'` count.
+2. **Network safety** (`services/anchorProcurementNetworkGuard.js`): https only, no credentials, default port, no IP literal, no internal hostname (`official_url_not_https`, `url_credentials_forbidden`, `url_port_forbidden`, `ip_literal_forbidden`, `internal_hostname_forbidden`). At connect time every resolved address is checked, so a public-looking name resolving or rebinding to a private, loopback, link-local (incl. cloud metadata 169.254.169.254), CGNAT, multicast, NAT64 or mapped address is refused (`private_address_forbidden`).
+3. **Redirects**: auto-follow is off (`maxRedirects: 0`). Each `Location` is resolved and validated against rules 1–2 **before it is requested**; a bad target is never contacted (`redirect_not_authoritative` with the cause in `detail`), at most 2 hops (`too_many_redirects`). The page actually read is the evidence URL.
+4. The page has text (`source_page_inaccessible:<http_NNN|insufficient_page_text|…>`; a script-rendered shell fails here).
+5. **Explicit labelled fields only** (`Label: value` or label/value table rows). Nothing is read from the snippet, title, URL or host:
+   * status exactly open/active/posted (`status_not_stated`, `status_ambiguous`, `status_closed`, `status_not_explicitly_open`), and no page-wide closing language (`closed_marker_present`);
+   * exactly one solicitation identifier; exactly one issuing organization, consistent with the entry's `issuerPattern`;
+   * title in the gate's scope — janitorial / custodial / commercial cleaning;
+   * exactly one deadline. **Same-day deadlines are ambiguous** (`deadline_same_day_unverified`) unless the page states an explicit clock time **and** an Eastern zone and that cutoff has not passed (`deadline_passed`). "Today" is the later of the Eastern and UTC dates, so a deadline is never accepted on the strength of the earlier calendar day;
+   * place of performance names exactly one approved NH city and NH (`place_out_of_territory`, e.g. "Manchester, CT"; `place_of_performance_multiple`).
+6. Only then `statusAuthority: 'verified'`, and the record still passes the **unchanged** final gate and durable allocation.
 
-## 4. Proposed authority allowlist (needs operator approval)
+## 4. Authority registry (`config/anchorProcurementAuthority.js`)
 
-`config/anchorProcurementAuthority.js` → `PROPOSED_AUTHORITIES`; inert while `APPROVAL.approved === false`. Approval is a reviewed code change setting `approved: true`, `approvedBy`, `approvedAt`.
+Approval is a reviewed change setting `APPROVAL.approved`; entries count only when `verification.status === 'verified'` (issuer ownership, canonical host and procurement URL pattern each confirmed from the issuer's own site **and** an independent source). Exact hosts only. No third-party bidding or shared-hosting platform is approved. `sam.gov` is deferred.
 
-| Host | Kind | Issuer must match | Note |
-| --- | --- | --- | --- |
-| `nh.gov` (+ subdomains) | state | — | State agencies, e.g. `das.nh.gov` |
-| `manchesternh.gov` | municipal | `manchester` | City of Manchester |
-| `nashuanh.gov` | municipal | `nashua` | City of Nashua |
-| `mansd.org` | school district | `manchester` | Manchester School District |
-| `sam.gov` | federal | — | **Likely unverifiable**: notices are largely script-rendered; static retrieval returns no text, so they are rejected `insufficient_page_text` rather than guessed. Operator may drop it to save a query. |
+**Current state: no entry is verified.** The verification session could not read issuer sites (the page-fetch tool's network path is separate from the environment allowlist, and a shell fetch was denied), so nothing was upgraded from a single search-engine observation.
 
-**Operator must confirm** each domain is the real issuer host, and **supply** the remaining approved territory issuers (Bedford, Londonderry, Hooksett, Auburn, Goffstown, Merrimack, their school districts). They were deliberately not guessed.
+| Tier | Entity | Candidate host(s) | Status | What is missing |
+| --- | --- | --- | --- | --- |
+| 1 State | NH DAS Bureau of Purchase and Property | `das.nh.gov` (`/purchasing/`), `apps.das.nh.gov` (`/bidscontracts/`) | unverified | fetch both; confirm nh.gov links to them; capture a solicitation detail URL and its field labels |
+| 2 Municipal | Manchester | `www.manchesternh.gov` `/Departments/Purchasing/` | search_corroborated | page fetch + independent directory |
+| 2 | Londonderry | `www.londonderrynh.gov` `…/bids…` | search_corroborated | same |
+| 2 | Goffstown | `www.goffstownnh.gov` `/Bids.aspx` | search_corroborated | same |
+| 2 | Merrimack | `www.merrimacknh.gov` | unverified | HTML solicitation page pattern (search shows only PDFs under a shared CivicPlus file path) |
+| 2 | Auburn | `www.auburnnh.us` (note `.us`) | unverified | same |
+| 2 | Hooksett | `www.hooksett.org` | unverified | current canonical host (older bids sit on `cmsarchive.civicplus.com`, **not** approved) |
+| 2 | Bedford | — | pending | official host not confirmed |
+| 2 | Nashua | — | pending | official host not confirmed; bids appear on `bidexpress.com` (**not** approved) |
+| 3 School | Manchester, Bedford (SAU 25), Londonderry (SAU 12), Hooksett/Auburn (SAU 15), Goffstown (SAU 19), Nashua, Merrimack (SAU 26) | — | pending | host, SAU membership and bids page for each; none guessed |
 
-## 5. Procurement sub-cap
+Because the lane is inert without a verified registry, this is safe to merge as-is: nothing can verify and no query is spent.
 
-`PROCUREMENT_SERP_SUBCAP = 2` (also `MAX_QUERIES_PER_CYCLE` for the lane, previously 6). It is a limit **inside** the shared `serpQueries: 8` and `$2` cycle ceiling, never additional:
+**Real-page caveat:** the verifier reads generic labels (`Solicitation Number`, `Status`, `Closing Date`, `Place of Performance`, …). Real issuer pages may label fields differently (e.g. "Bid Number", "Department", no place of performance). Per-issuer label sets must be confirmed from fetched pages before activation; until then a non-matching page is rejected, not guessed.
 
-* admission: a third `procurement_serp_query` is refused `anchor_trigger_research_budget_exhausted:procurement_serp_subcap`; the total still cannot pass `serp_query_ceiling` / `cycle_usd_ceiling`; trigger queries keep the remaining six;
-* scheduler: a live procurement workload occupies its two slots of the eight (`serpScheduling.serpSlotsUsed`), so the plan can never schedule more than eight calls; with the lane live, public-web `active_purchasing` workloads are deferred (`publicWebPurchasingDeferred`) because that category can only qualify through the lane. Lane off/unstated: scheduling is unchanged;
-* an optional mission limit `procurementSerpQueries` may lower it (never above `serpQueries`); the mission is not modified.
+## 5. Procurement sub-cap and query priority
 
-Query templates are unchanged; the first two (`nh_state`, `sam_local_pop`) are used. If `sam.gov` is dropped from the allowlist the second query should be reordered to a municipal/school template — an operator decision.
+`PROCUREMENT_SERP_SUBCAP = 2` (approved), inside the shared eight and $2:
+
+* admission refuses a third `procurement_serp_query` (`procurement_serp_subcap`); the scheduler counts the procurement workload as its two slots; with the lane live, public-web purchasing workloads are deferred (they cannot qualify);
+* the lane is scheduled **only when an approved, verified registry exists**; without one it makes no query, spends nothing and its slots go to trigger research;
+* queries are built from the verified registry hosts in priority order — 1 NH state, 2 municipal, 3 school districts/institutional (`buildProcurementTemplates`) — and restricted with `site:` to those hosts. The two-query cap runs state then municipal; school districts run only if the cap is raised or a tier is empty. SAM.gov is removed from the query set.
 
 ## 6. Evidence (offline)
 
-* `test/anchorProcurementPageVerifier.test.js` — 27 tests: inert-by-default, authority-before-fetch, final-URL rules, 20 negative controls (closed/awarded/cancelled/expired/ambiguous/missing fields/wrong scope/CT-vs-NH/out of territory/multiple places/closing language/snippet-only/JS shell), verified record passes the **unchanged** gate.
-* `test/anchorProcurementVerifierPostgres.test.js` — canonical `runBoundedMaxOutboundControl` on disposable PostgreSQL, lane enabled and allowlist approved **in the test only**, official-style HTML fixtures: two solicitations (City of Manchester; NH DAS for Nashua) qualify durably as `delivered` with `statusAuthority: 'verified'`; awarded, expired-deadline, conflicting-status, Concord, redirected URL, duplicate solicitation, non-authoritative aggregator (never fetched), non-cleaning and a SAM script shell are each accountable rejections; 8 calls = 2 procurement + 6 trigger, ≤ $2; funnel `accountable: true`; mission/targeting hash/allocations/limits unchanged. With the allowlist unapproved the same cycle fetches no solicitation page and qualifies none.
-* `test/anchorProcurementScheduling.test.js` — slot accounting and lane-off compatibility.
-* Existing `anchorTriggerEvent*`, `anchorGovernment*`, `anchorAcqTarget002*` and `ciPlanPr*` suites: 221 pass, 0 fail. Three previously snippet-based tests were rewritten: a snippet now yields **no** candidate (accountable rejection), and the gate's refusal of a snippet-shaped candidate is asserted directly.
+* `test/anchorProcurementPageVerifier.test.js` — 30 tests: shipped registry inert and exact-host only; authority/path/IP/credential/port checks before any fetch; **redirect targets validated before they are requested** (vendor mirror, look-alike host, http downgrade, metadata IP, private IP, localhost, non-procurement path; hop limit; valid same-issuer redirect followed); private-address classification incl. mapped/NAT64 and a real connect-time `localhost` refusal; 20 field negatives; closing language; **same-day deadline matrix** (date only, time without zone, zone without time, passed cutoff, valid future cutoff, Eastern-evening rollover); tier-ordered queries.
+* `test/anchorProcurementVerifierPostgres.test.js` — canonical `runBoundedMaxOutboundControl` on disposable PostgreSQL (test registry, lane enabled in the test only): two official solicitations qualify durably; awarded, expired, conflicting, Concord, vendor-mirror and private-address redirects (never requested), duplicate, aggregator (never requested), non-cleaning and a script shell are accountable rejections; 8 calls = 2 procurement (state then municipal) + 6 trigger, <= $2; every procurement request had redirects off and the private-address guard on; mission/hash/allocations/limits unchanged. With no verified registry the lane is not scheduled, makes no query and fetches nothing.
+* `test/anchorProcurementScheduling.test.js`, and the existing `anchorTriggerEvent*`, `anchorGovernment*`, `anchorAcqTarget002*`, `ciPlanPr*` suites.
 
 ## 7. Independence and limits
 
@@ -72,6 +77,6 @@ Query templates are unchanged; the first two (`nh_state`, `sam_local_pop`) are u
 
 ## 8. Activation (not performed; each step needs separate authorization)
 
-1. Operator reviews/edits the allowlist and sets `APPROVAL` in a reviewed change.
-2. Confirm the sub-cap (2) and the query order.
+1. Complete independent verification for each registry entry (§4 "What is missing"), including the per-issuer field labels; set those entries' `verification.status` to `verified` with the evidence URLs.
+2. Operator approves the registry (`APPROVAL`).
 3. Separately authorize removing the `anchor_procurement_live_search_enabled` preflight block and setting `ANCHOR_PROCUREMENT_LIVE_SEARCH=true`; run one bounded cycle and read `researchFunnel` (`searchCalls` = 8, `procurement_serp_query` = 2, procurement dispositions by reason, `qualification.qualified`).

@@ -14,7 +14,14 @@
 
 const { SERVICE_CITIES } = require('../config/anchorTriggerEventTargeting');
 const authorityConfig = require('../config/anchorProcurementAuthority');
-const { fetchTriggerSourcePage, extractDatesFromText } = require('./anchorTriggerEventSourcePage');
+const axios = require('axios');
+const { stripHtml, extractDatesFromText } = require('./anchorTriggerEventSourcePage');
+const guard = require('./anchorProcurementNetworkGuard');
+
+const FETCH_TIMEOUT_MS = 8000;
+const MAX_REDIRECT_HOPS = 2;
+const REDIRECT_STATUSES = new Set([301, 302, 303, 307, 308]);
+const MIN_PAGE_TEXT = 80;
 
 // Same scope wording the final gate requires of `procurement.title`.
 const CLEANING_SCOPE = /\b(?:janitorial|custodial|commercial cleaning)\b/i;
@@ -66,13 +73,6 @@ function distinct(values) {
   return [...new Set(values.map((v) => v.toLowerCase()))];
 }
 
-function hostOf(url) {
-  try {
-    const parsed = new URL(url);
-    return parsed.protocol === 'https:' ? parsed.hostname.toLowerCase() : null;
-  } catch { return null; }
-}
-
 function comparableUrl(url) {
   try {
     const u = new URL(url);
@@ -81,17 +81,53 @@ function comparableUrl(url) {
   } catch { return null; }
 }
 
+/**
+ * Is this URL an approved issuer's procurement page? Pure and offline. Registry entries list exact
+ * hosts and procurement path patterns; nothing is matched by suffix or parent domain.
+ */
 function authorityFor(url, allowlist = authorityConfig.getAuthorityAllowlist()) {
-  const host = hostOf(url);
   if (!allowlist.length) return { ok: false, reason: 'authority_allowlist_not_approved' };
-  if (!host) return { ok: false, reason: 'official_url_not_https' };
-  const entry = allowlist.find((row) => host === row.host || host.endsWith(`.${row.host}`));
-  return entry ? { ok: true, entry, host } : { ok: false, reason: 'host_not_authoritative', host };
+  const forbidden = guard.forbiddenUrlReason(url);
+  if (forbidden) return { ok: false, reason: forbidden };
+  const parsed = new URL(url);
+  const host = parsed.hostname.toLowerCase();
+  const entry = allowlist.find((row) => (row.hosts || []).includes(host));
+  if (!entry) return { ok: false, reason: 'host_not_authoritative', host };
+  const patterns = entry.pathPatterns || [];
+  if (!patterns.some((src) => new RegExp(src).test(parsed.pathname))) {
+    return { ok: false, reason: 'path_not_procurement_page', host };
+  }
+  return { ok: true, entry, host };
 }
 
-function today(now) {
-  return new Date(now).toISOString().slice(0, 10);
+// Eastern-time handling for same-day cutoffs (New Hampshire).
+const ET = 'America/New_York';
+function dayInZone(instant, timeZone) {
+  return new Intl.DateTimeFormat('en-CA', { timeZone, year: 'numeric', month: '2-digit', day: '2-digit' }).format(instant);
 }
+function easternInstant(dateIso, hour, minute) {
+  const [y, m, d] = dateIso.split('-').map(Number);
+  const guess = Date.UTC(y, m - 1, d, hour, minute);
+  const parts = new Intl.DateTimeFormat('en-US', { timeZone: ET, timeZoneName: 'shortOffset' }).formatToParts(new Date(guess));
+  const off = (parts.find((p) => p.type === 'timeZoneName')?.value || 'GMT-5').match(/GMT([+-]\d+)(?::(\d+))?/);
+  const minutes = off ? (Number(off[1]) * 60) + (Math.sign(Number(off[1])) * Number(off[2] || 0)) : -300;
+  return guess - (minutes * 60 * 1000);
+}
+
+/** Explicit clock time AND Eastern zone in a deadline value, e.g. "3:00 PM ET". Otherwise null. */
+function explicitCutoff(value, dateIso) {
+  const zone = /\b(?:E[SD]?T|Eastern(?:\s+(?:Standard|Daylight))?\s+Time|Eastern)\b/i.test(value);
+  const m = String(value).match(/\b(1[0-2]|0?[1-9])(?::([0-5]\d))?\s*([ap])\.?m\b\.?/i) || null;
+  const noon = /\bnoon\b/i.test(value) ? { h: 12, mi: 0 } : null;
+  const m24 = String(value).match(/\b([01]\d|2[0-3]):([0-5]\d)\b(?!\s*[ap]\.?m)/i);
+  let time = null;
+  if (m) time = { h: (Number(m[1]) % 12) + (m[3].toLowerCase() === 'p' ? 12 : 0), mi: Number(m[2] || 0) };
+  else if (noon) time = noon;
+  else if (m24) time = { h: Number(m24[1]), mi: Number(m24[2]) };
+  if (!zone || !time) return null;
+  return easternInstant(dateIso, time.h, time.mi);
+}
+
 
 function reject(stage, reason, extra = {}) {
   return { verified: false, stage, reason, ...extra };
@@ -130,11 +166,24 @@ function extractProcurementFields(pageText, { allowlistEntry = null, now = new D
   const title = titles.find((t) => CLEANING_SCOPE.test(t));
   if (!title) return reject('evidence_extraction', 'scope_not_janitorial_or_custodial');
 
-  const deadlineDates = distinct(labelledValues(lines, LABELS.deadline).flatMap((v) => extractDatesFromText(v)));
+  const deadlineValues = labelledValues(lines, LABELS.deadline);
+  const deadlineDates = distinct(deadlineValues.flatMap((v) => extractDatesFromText(v)));
   if (!deadlineDates.length) return reject('evidence_extraction', 'deadline_missing');
   if (deadlineDates.length > 1) return reject('evidence_extraction', 'deadline_ambiguous');
   const deadline = deadlineDates[0];
-  if (deadline < today(now)) return reject('evidence_extraction', 'deadline_passed', { detail: deadline });
+  // The gate compares against the UTC date; the issuer's day is Eastern. Use the later of the two so a
+  // deadline is never accepted on the strength of the earlier calendar day.
+  const nowDate = new Date(now);
+  const floorDay = [dayInZone(nowDate, ET), nowDate.toISOString().slice(0, 10)].sort().pop();
+  if (deadline < floorDay) return reject('evidence_extraction', 'deadline_passed', { detail: deadline });
+  if (deadline === floorDay) {
+    // A same-day deadline is ambiguous unless the page states an explicit clock time AND zone, and
+    // that cutoff has not passed.
+    const cutoffs = [...new Set(deadlineValues.filter((v) => extractDatesFromText(v).includes(deadline))
+      .map((v) => explicitCutoff(v, deadline)).filter((n) => Number.isFinite(n)))];
+    if (cutoffs.length !== 1) return reject('evidence_extraction', 'deadline_same_day_unverified');
+    if (cutoffs[0] <= nowDate.getTime()) return reject('evidence_extraction', 'deadline_passed', { detail: 'same_day_cutoff_passed' });
+  }
 
   const places = labelledValues(lines, LABELS.place);
   if (!places.length) return reject('evidence_extraction', 'place_of_performance_missing');
@@ -159,17 +208,76 @@ function extractProcurementFields(pageText, { allowlistEntry = null, now = new D
   };
 }
 
+async function defaultFetchOnce(url) {
+  const response = await axios.get(url, {
+    timeout: FETCH_TIMEOUT_MS,
+    maxContentLength: 1_500_000,
+    maxRedirects: 0, // redirects are followed by us, one validated hop at a time
+    httpsAgent: guard.guardedHttpsAgent(), // refuses private addresses at connect time
+    headers: { 'User-Agent': 'PulseforgeTriggerResearch/1.0' },
+    validateStatus: () => true,
+  });
+  return {
+    status: response.status,
+    location: response.headers?.location || null,
+    text: typeof response.data === 'string' ? response.data : JSON.stringify(response.data || ''),
+  };
+}
+
 /**
- * Verify one official solicitation URL. The authority check runs BEFORE any
- * fetch, so a non-authoritative host is never retrieved.
+ * Retrieve an official page, validating EVERY redirect destination against the registry and the
+ * network guard BEFORE it is requested. `fetchOnce(url)` performs one request with redirects off and
+ * returns `{ status, location?, text }`.
+ */
+async function fetchOfficialPage(url, { allowlist, fetchOnce = defaultFetchOnce, maxHops = MAX_REDIRECT_HOPS } = {}) {
+  const observedAt = new Date().toISOString();
+  let current = url;
+  const chain = [];
+  for (let hop = 0; hop <= maxHops; hop += 1) {
+    const authority = authorityFor(current, allowlist);
+    if (!authority.ok) {
+      return { status: 'refused', reason: hop === 0 ? authority.reason : 'redirect_not_authoritative', detail: authority.reason, host: authority.host || null, chain, observedAt };
+    }
+    let response;
+    try {
+      response = await fetchOnce(current);
+    } catch (err) {
+      return { status: 'inaccessible', httpStatus: null, reason: err.code || 'fetch_failed', chain, observedAt };
+    }
+    chain.push({ url: current, status: response.status });
+    if (REDIRECT_STATUSES.has(Number(response.status))) {
+      if (!response.location) return { status: 'inaccessible', httpStatus: response.status, reason: 'redirect_without_location', chain, observedAt };
+      try { current = new URL(response.location, current).toString(); } catch {
+        return { status: 'refused', reason: 'redirect_not_authoritative', detail: 'location_invalid', chain, observedAt };
+      }
+      continue;
+    }
+    if (!(response.status >= 200 && response.status < 300)) {
+      return { status: 'inaccessible', httpStatus: response.status, reason: null, chain, observedAt };
+    }
+    const pageText = stripHtml(response.text || '');
+    if (!pageText || pageText.length < MIN_PAGE_TEXT) {
+      return { status: 'inaccessible', httpStatus: response.status, reason: 'insufficient_page_text', chain, observedAt };
+    }
+    return { status: 'retrieved', httpStatus: response.status, pageText: pageText.slice(0, 12000), finalUrl: current, chain, observedAt };
+  }
+  return { status: 'refused', reason: 'too_many_redirects', chain, observedAt };
+}
+
+/**
+ * Verify one official solicitation URL. Authority is checked before any fetch and again before every
+ * redirect hop; the page actually read (the final URL) becomes the evidence URL.
  */
 async function verifyProcurementPage(officialUrl, opts = {}) {
   const allowlist = opts.allowlist || authorityConfig.getAuthorityAllowlist();
   const now = opts.now || new Date();
-  const authority = authorityFor(officialUrl, allowlist);
-  if (!authority.ok) return reject('preliminary_screening', authority.reason, { host: authority.host || null });
+  const first = authorityFor(officialUrl, allowlist);
+  if (!first.ok) return reject('preliminary_screening', first.reason, { host: first.host || null });
 
-  const page = await fetchTriggerSourcePage(officialUrl, { fetchPage: opts.fetchPage });
+  const page = await fetchOfficialPage(officialUrl, { allowlist, fetchOnce: opts.fetchOnce || opts.fetchPage });
+  if (page.status === 'refused') {
+    return reject('preliminary_screening', page.reason, { host: page.host || null, detail: page.detail || null });
+  }
   if (page.status !== 'retrieved') {
     return reject('source_retrieval', 'source_page_inaccessible', {
       detail: page.reason || (page.httpStatus != null ? `http_${page.httpStatus}` : 'no_response'),
@@ -178,13 +286,10 @@ async function verifyProcurementPage(officialUrl, opts = {}) {
   }
   const finalAuthority = authorityFor(page.finalUrl, allowlist);
   if (!finalAuthority.ok) {
-    return reject('evidence_extraction', 'final_url_not_authoritative', { httpStatus: page.httpStatus, detail: finalAuthority.host || null });
-  }
-  if (comparableUrl(page.finalUrl) !== comparableUrl(officialUrl)) {
-    return reject('evidence_extraction', 'final_url_mismatch', { httpStatus: page.httpStatus });
+    return reject('evidence_extraction', 'final_url_not_authoritative', { httpStatus: page.httpStatus, detail: finalAuthority.reason });
   }
 
-  const extracted = extractProcurementFields(page.pageText, { allowlistEntry: authority.entry, now });
+  const extracted = extractProcurementFields(page.pageText, { allowlistEntry: finalAuthority.entry, now });
   if (!extracted.verified) return { ...extracted, httpStatus: page.httpStatus };
   const f = extracted.fields;
   return {
@@ -198,7 +303,10 @@ async function verifyProcurementPage(officialUrl, opts = {}) {
         `Solicitation ${f.solicitationId}: ${f.title}`,
         `Issued by ${f.issuingOrganization}; status ${f.status}; submissions due ${f.submissionDeadline}; place of performance ${f.placeOfPerformance}`,
       ],
-      verification: { host: authority.host, authorityKind: authority.entry.kind, observedAt: page.observedAt },
+      verification: {
+        host: finalAuthority.host, authorityKind: finalAuthority.entry.kind, authorityId: finalAuthority.entry.id,
+        redirected: comparableUrl(page.finalUrl) !== comparableUrl(officialUrl), observedAt: page.observedAt,
+      },
     },
   };
 }
@@ -206,6 +314,7 @@ async function verifyProcurementPage(officialUrl, opts = {}) {
 module.exports = {
   CLEANING_SCOPE,
   authorityFor,
+  fetchOfficialPage,
   extractProcurementFields,
   verifyProcurementPage,
 };
