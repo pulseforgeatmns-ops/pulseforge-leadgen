@@ -179,3 +179,57 @@ test('governed Anchor path rechecks cancellation after a persisted pursue decisi
   assert.equal(result.blocked,true);
   assert.ok(result.blockers.some(x=>x.code==='trigger_not_current'));
 });
+
+test('unsupported guarantee paraphrases cannot bypass an unrelated approved sentence',()=>{
+  const context={tenantId:'10',tenantKnowledge:{tenantId:'10',approvedClaims:[{
+    tenantId:'10',status:'approved',statement:'We review cleaning scopes.',sourceRefs:['ref1'],
+  }]},approvedClaimEvidence:[{id:'ref1',tenantId:'10',verified:true}]};
+  for(const body of [
+    'We promise you will see a 30% cost reduction.',
+    'Your cleaning bill will be 30% lower.',
+    'We can cut your costs by 30%.',
+    'Every visit will meet the same standard.',
+    'There will be no disruption to your operations.',
+  ]){
+    const result=evaluateOutreachMessage({subject:'Scope',body},context);
+    assert.ok(result.failures.includes('claim_evidence_binding_required'),body);
+  }
+});
+test('contradictory nested tenant and candidate provenance fails before using a same-tenant source',()=>{
+  const statement='Facilities director oversees the new service review';
+  const authority=[{id:'ev11',tenantId:'10',candidateId:'c11',statementHash:statementHash(statement),verified:true}];
+  for(const evidence of [
+    {id:'ev11',tenantId:'10',candidateId:'c11',provenance:{tenantId:'99'},statement},
+    {id:'ev11',tenantId:'10',candidateId:'c11',provenance:{candidateId:'other'},statement},
+  ]){
+    const result=checkScopedEvidence({candidateId:'c11',evidence:[evidence]},
+      {tenantId:'10',candidateId:'c11',evidenceAuthority:authority});
+    assert.equal(result.ok,false);
+  }
+});
+test('tenant-scoped source with conflicting body metadata is not authoritative',async()=>{
+  const pool={query:async()=>({rows:[{id:'ev12',tenant_id:'10',body:{tenantId:'99',candidateId:'c12',statement:'Private fact'},
+    metadata:{paigeEvidenceStatus:'verified',verifiedBy:'operator',sourceSystem:'crm',sourceRecordId:'source12',
+      verifiedAt:'2026-12-08T10:00:00Z'}}]})};
+  const result=await loadPaigeEvidenceAuthority(pool,{tenantId:'10',candidateId:'c12',
+    row:{evidence:[{id:'ev12',tenantId:'10',candidateId:'c12',statement:'Private fact'}]}});
+  assert.deepEqual(result.evidenceAuthority,[]);
+});
+test('expired and cancelled triggers are blocked across realistic event paraphrases',()=>{
+  const base={tenantId:'10',candidateId:'c13',now:'2026-12-08T12:00:00Z'};
+  const messages=[
+    'I saw your team is adding a night shift in January.',
+    'With the new site opening next month, vendor coverage may matter.',
+    'Congratulations on expanding your facilities team.',
+    'Before you renew the contract, would a scope comparison help?',
+  ];
+  for(const body of messages){
+    for(const trigger of [
+      {tenantId:'10',candidateId:'c13',verified:true,status:'active',verifiedAt:'2026-10-01T00:00:00Z'},
+      {tenantId:'10',candidateId:'c13',verified:true,status:'cancelled',verifiedAt:'2026-12-07T00:00:00Z'},
+    ]){
+      const result=evaluateOutreachMessage({subject:'A quick question',body},{...base,authoritativeTrigger:trigger});
+      assert.ok(result.failures.includes('trigger_authority_or_freshness_required'),body);
+    }
+  }
+});

@@ -13,7 +13,9 @@ function object(value) {
 function verifiedRecord(row, tenantId, candidateId) {
   const body = object(row.body);
   const meta = object(row.metadata);
-  if (String(row.tenant_id) !== tenantId || asText(body.candidateId) !== candidateId) return null;
+  if (String(row.tenant_id) !== tenantId || asText(body.candidateId) !== candidateId
+    || (asText(body.tenantId) && asText(body.tenantId) !== tenantId)
+    || (asText(meta.tenantId) && asText(meta.tenantId) !== tenantId)) return null;
   if (meta.paigeEvidenceStatus !== 'verified' || !asText(meta.verifiedBy)
     || !asText(meta.sourceSystem) || !asText(meta.sourceRecordId)) return null;
   const verifiedAt = asText(meta.verifiedAt);

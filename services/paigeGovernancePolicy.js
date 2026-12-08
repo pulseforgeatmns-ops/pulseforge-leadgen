@@ -11,12 +11,13 @@ function checkScopedEvidence(row={},context={}){
   const tenantId=text(context.tenantId);if(!tenantId)return {ok:false,code:'tenant_scope_required'};
   const candidateId=text(context.candidateId||row.candidateId||row.id);
   for(const item of evidenceRows(row)){
-    const sourceTenant=text(item.tenantId||item.tenant_id||item.provenance?.tenantId);
+    const tenantClaims=[item.tenantId,item.tenant_id,item.provenance?.tenantId].map(text).filter(Boolean);
+    const sourceTenant=tenantClaims[0]||'';
     const publicSource=item.provenance?.public===true&&Boolean(text(item.sourceUrl||item.source_url));
-    if(sourceTenant&&sourceTenant!==tenantId)return {ok:false,code:'cross_tenant_evidence'};
+    if(tenantClaims.some(t=>t!==tenantId))return {ok:false,code:'cross_tenant_evidence'};
     if(!sourceTenant&&!publicSource)return {ok:false,code:'evidence_scope_unverified'};
-    const boundCandidate=text(item.candidateId||item.candidate_id);
-    if(boundCandidate&&candidateId&&boundCandidate!==candidateId)return {ok:false,code:'candidate_evidence_mismatch'};
+    const candidateClaims=[item.candidateId,item.candidate_id,item.provenance?.candidateId].map(text).filter(Boolean);
+    if(candidateClaims.some(c=>c!==candidateId))return {ok:false,code:'candidate_evidence_mismatch'};
     const authority=(context.evidenceAuthority||[]).find(a=>a.verified===true&&
       text(a.id)===text(item.id)&&text(a.tenantId)===tenantId&&
       text(a.candidateId)===candidateId&&text(a.statementHash)===statementHash(item.statement||item.summary||item.label||item.text));
@@ -40,7 +41,7 @@ function checkScopedEvidence(row={},context={}){
 function checkEvidenceBoundClaims(message={},context={}){
   const copy=[message.subject,message.body,message.cta].map(text).join('\n');
   const sentences=copy.match(/[^.!?\n]+[.!?]?/g)||[];
-  const claimPattern=/\bguarantee(?:d|s)?\b|\b(?:risk|worry)[- ]free\b|\b(?:zero|no)[- ]risk\b|\b(?:reduce|reduction|save|savings|increase|improve|improvement)\b[^.!?\n]{0,80}\b\d+(?:\.\d+)?\s*%/i;
+  const claimPattern=/\b(?:guarantee(?:d|s)?|promise(?:d)?|assur(?:e|ed)|risk[- ]free|worry[- ]free|zero[- ]risk|no[- ]risk|no[- ]disruption|never\s+miss|every\s+visit\s+(?:will|meets))\b|\b\d+(?:\.\d+)?\s*%\s*(?:less|lower|more|fewer|savings?|improvement)\b|\b(?:reduce|reduction|save|savings|increase|improve|improvement|cut|lower|boost)\b[^.!?\n]{0,80}\b\d+(?:\.\d+)?\s*%/i;
   const flagged=sentences.filter(s=>claimPattern.test(s));
   if(!flagged.length)return {ok:true,code:null};
   const tenantId=text(context.tenantId||context.tenantKnowledge?.tenantId);
@@ -57,7 +58,8 @@ function checkEvidenceBoundClaims(message={},context={}){
 }
 function checkTriggerClaim(message={},context={}){
   const copy=[message.subject,message.body].map(text).join('\n');
-  const eventClaim=/\b(?:event|expansion|new location|opening|second shift|launch|renewal)\b[^.!?\n]{0,100}\b(?:upcoming|coming up|next week|next quarter|scheduled|starting|starts)\b|\b(?:upcoming|coming up|next week|next quarter|scheduled)\b[^.!?\n]{0,100}\b(?:event|expansion|new location|opening|second shift|launch|renewal)\b/i.test(copy);
+  // Concrete event references require source authority even when the timing is paraphrased.
+  const eventClaim=/\b(?:expansion|expand(?:ing|ed|s)?|new (?:location|site|office|facility)|another (?:location|site|office)|open(?:ing|s|ed)? (?:a |your |another )?(?:location|site|office|facility)|second shift|add(?:ing|ed)? (?:a |your )?(?:second|night) shift|launch(?:ing|ed)?|renewal|renew(?:ing|ed)? (?:your |the )?contract|relocat(?:e|ing|ion)|mov(?:e|ing) into (?:a |the )?new)\b/i.test(copy);
   if(!eventClaim)return {ok:true,code:null};
   const t=context.authoritativeTrigger;
   const now=Date.parse(context.now||new Date().toISOString());

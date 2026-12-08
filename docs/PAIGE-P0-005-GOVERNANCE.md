@@ -14,4 +14,31 @@ The new evidence contract is stricter than historical data. Before any deploymen
 
 ## Verification completed offline
 
-Twelve targeted tests pass, including canonical qualification loading, rechecking a later cancellation before model use, rejecting foreign-tenant data, rejecting an unrelated approved-claim bypass, and accepting a current same-candidate trigger. The five development governance probes pass. The broader Anchor integration file starts but skips its database-dependent suite without an integration database. No production tests, model calls, sends or publication occurred.
+Sixteen targeted tests pass, including realistic guarantee and trigger paraphrases, contradictory nested tenant/candidate provenance, canonical qualification loading, rechecking a later cancellation before model use, rejecting foreign-tenant data, rejecting an unrelated approved-claim bypass, and accepting a current same-candidate trigger. The five development governance probes pass. The broader Anchor integration file starts but skips its database-dependent suite without an integration database. No production tests, model calls, sends or publication occurred.
+
+## Staging evidence verification still required
+
+The repository migration `2026-07-26-knowledge-graph-persistent.sql` defines `knowledge_evidence` with text `tenant_id` and `id`, JSONB `body` and `metadata`, and a `(tenant_id,id)` primary key. On 2026-12-08 the connected Render inventory exposed one Postgres instance named `pulseforge-production-migration` and no staging Postgres instance. We did not query production data as a substitute for staging. The staging schema and actual verified metadata therefore remain **unverified**, and this PR is not deployable.
+
+When a staging instance is identified, run the following body-free, read-only checks there and retain the catalog result and aggregate counts with the staging commit:
+
+```sql
+SELECT column_name, data_type, is_nullable
+FROM information_schema.columns
+WHERE table_schema='public' AND table_name='knowledge_evidence'
+  AND column_name IN ('tenant_id','id','body','metadata')
+ORDER BY column_name;
+
+SELECT count(*) AS total_rows,
+       count(*) FILTER (WHERE metadata->>'paigeEvidenceStatus'='verified') AS marked_verified,
+       count(*) FILTER (WHERE metadata->>'paigeEvidenceStatus'='verified'
+         AND nullif(metadata->>'verifiedBy','') IS NOT NULL
+         AND nullif(metadata->>'sourceSystem','') IS NOT NULL
+         AND nullif(metadata->>'sourceRecordId','') IS NOT NULL
+         AND nullif(metadata->>'verifiedAt','') IS NOT NULL
+         AND nullif(body->>'candidateId','') IS NOT NULL
+         AND nullif(body->>'statement','') IS NOT NULL) AS contract_complete
+FROM knowledge_evidence WHERE tenant_id='10';
+```
+
+Then test one consented synthetic candidate in staging with an active source event and a later cancellation, verifying the loader's source IDs, candidate binding and final block without exposing communication bodies. Empty or incomplete metadata counts preserve the fail-closed release block; they do not justify a fallback.
