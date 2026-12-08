@@ -19,14 +19,15 @@ function walk(dir, out = []) {
   return out;
 }
 
-test('the research package has only an unregistered Max composition point', () => {
+test('only the existing governed cycle can attach the Max composition point', () => {
   const offenders = [];
   for (const file of walk(ROOT)) {
     const rel = path.relative(ROOT, file);
     if (rel.startsWith('packages/scout/research/') || rel.startsWith('test/') || rel.includes('/tests/') || rel.startsWith('scripts/')) continue;
     const imports = requires(read(file));
+    if (imports.some((r) => /scoutIntelligenceBridgeFixture/.test(r))) offenders.push(rel);
     if (imports.some((r) => /scout\/research/.test(r)) && rel !== 'services/maxReliability/scoutResearchCycle.js') offenders.push(rel);
-    if (imports.some((r) => /(?:^|\/)scoutResearchCycle(?:\.js)?$/.test(r))) offenders.push(rel);
+    if (imports.some((r) => /(?:^|\/)scoutResearchCycle(?:\.js)?$/.test(r)) && rel !== 'services/scoutResearchOnlyCycle.js') offenders.push(rel);
   }
   assert.deepEqual(offenders, []);
 });

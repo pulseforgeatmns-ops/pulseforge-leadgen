@@ -63,6 +63,32 @@ test('expired leases enter bounded recovery, preserve checkpoints, and escalate 
   assert.equal((await store.get({ tenantId: input.tenantId, taskId: reclaimed.id })).state, STATES.ESCALATED);
 });
 
+test('targeted Scout recovery leaves the ordinary sweep and other tasks untouched', async () => {
+  const { pool } = await db();
+  const store = createDurableExecutionOwnership(pool);
+  const input = taskInput({ missionId: 'scout-target', specialist: 'scout', executionScope: { kind: 'scout_research_cycle' } });
+  const { tenantId } = input;
+  const { task: scout } = await store.accept(input);
+  const { task: other } = await store.accept(taskInput({ tenantId, missionId: 'other-mission' }));
+  const claimed = await store.claimTask({ tenantId, taskId: scout.id, ownerToken: 'scout-owner' });
+  const otherClaim = await store.claimTask({ tenantId, taskId: other.id, ownerToken: 'other-owner' });
+  await store.start(owner(claimed, 'scout-owner'));
+  await store.checkpoint({ ...owner(claimed, 'scout-owner'), checkpoint: { stage: 'dispatched' } });
+  await expire(pool, other.id);
+
+  assert.deepEqual(await store.recoverExpired({ tenantId, nonObjectiveTaskId: scout.id }), [], 'live Scout lease remains fenced');
+  await expire(pool, scout.id);
+  assert.deepEqual(await store.recoverExpired({ tenantId: 'different-tenant', nonObjectiveTaskId: scout.id }), []);
+
+  const recovered = await store.recoverExpired({ tenantId, nonObjectiveTaskId: scout.id });
+  assert.deepEqual(recovered.map(task => task.id), [scout.id]);
+  assert.equal(recovered[0].state, STATES.RECOVERY_REQUIRED);
+  assert.equal(recovered[0].recoveryAttempts, 1);
+  assert.deepEqual(recovered[0].progress_checkpoint, { stage: 'dispatched' });
+  assert.equal((await store.get({ tenantId, taskId: other.id })).state, otherClaim.state);
+  assert.deepEqual((await store.recoverExpired({ tenantId })).map(task => task.id), [other.id]);
+});
+
 test('dependency drift blocks recovery; cancellation fences further work; completion awaits evidence', async () => {
   const { pool } = await db(); const store = createDurableExecutionOwnership(pool); const input = taskInput(); const accepted = await store.accept(input);
   const claim = await store.claim({ tenantId: input.tenantId, ownerToken: 'owner-c', leaseMs: 1000 }); await pool.query("UPDATE max_durable_execution_tasks SET lease_expires_at=clock_timestamp()-interval '1 second' WHERE id=$1", [claim.id]);

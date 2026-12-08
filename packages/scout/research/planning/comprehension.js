@@ -31,7 +31,7 @@ function validateComprehension(raw) {
   exact(raw.objectiveRef, ['missionId', 'targetingHash'], 'comprehension.objectiveRef');
   return {
     version: COMPREHENSION_VERSION,
-    objectiveRef: { missionId: text(raw.objectiveRef.missionId, 'comprehension.objectiveRef.missionId', LIMITS.maxId), targetingHash: text(raw.objectiveRef.targetingHash, 'comprehension.objectiveRef.targetingHash', 128) },
+    objectiveRef: { missionId: text(raw.objectiveRef.missionId, 'comprehension.objectiveRef.missionId', LIMITS.maxScopeId), targetingHash: text(raw.objectiveRef.targetingHash, 'comprehension.objectiveRef.targetingHash', 128) },
     restatement: text(raw.restatement, 'comprehension.restatement'),
     targetBuyer: text(raw.targetBuyer, 'comprehension.targetBuyer'),
     categories: list(raw.categories, 'comprehension.categories', 8).map((c, i) => { if (!CATEGORIES.includes(c)) fail('planning_bad_enum', `comprehension.categories[${i}]`); return c; }),
