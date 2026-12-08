@@ -159,7 +159,9 @@ None. All new data lives in existing JSONB columns:
 is disclosed. No production data is backfilled; historical records keep exactly
 what they have.
 
-## 5. Tracking configuration requirements (operator, in Google Ads, not done here)
+## 5. Tracking configuration requirements (operator, in Google Ads)
+
+> **Status (2026-12-07): done by the operator and verified. See §9.**
 
 1. Keep auto-tagging on (GCLID / GBRAID / WBRAID).
 2. Add the account-level (or campaign-level) **final URL suffix**
@@ -191,7 +193,9 @@ has one describe per acceptance category (1–15). It includes:
   the window) shows as `claim_not_found_in_linked_account` even if it exists.
 - `conversions_by_conversion_date` is reported as an account total. Per-campaign
   conversion-date figures are not read.
-- The site changes take effect only after the separate site repo sync.
+- The site changes took effect when `anchor-cleaning` `34eab5e` was published (§9).
+- Paid leads that landed before the suffix went live carry no `campaign_id` and stay
+  channel-level. There is no backfill.
 
 ## 8. Unrelated pre-existing test failure
 
@@ -202,3 +206,103 @@ Manchester, New Hampshire … janitorial service" footer line. The page says
 `Call/Text (603) 420-2430` and has no such footer. The assertion came in #1127;
 the page copy predates it. Lean CI runs this file with
 `--test-name-pattern='walkthrough'`, which does not select that test.
+
+## 9. Activation evidence (recorded 2026-12-07)
+
+### 9.1 Anchor website (`goanchorcleaning.com`)
+- `pulseforgeatmns-ops/anchor-cleaning` `main` fast-forwarded `fff6692` to
+  `34eab5edec5d4f82b9db1d4fae378dc88458344b`. The change is the reviewed
+  attribution-only patch: 3 files (`index.html`, `residential/index.html`,
+  `residential/one-time/index.html`), +57/-22.
+- All three production pages serve the updated logic (`ATTRIBUTION_PAID_MEDIUM`,
+  `campaign_id_conflict`, `landed_at`, `gad_campaignid`). Outside the attribution
+  block they match the previous live pages. HOLIDAY40 (ends 2027-01-10), the
+  navigation CSS and the submit handler are unchanged.
+- The production-served attribution code passed 24/24 behaviour checks on each page;
+  the previous version failed 12/24 and 8/24.
+- Sandboxed browser landings on the production pages, with no submissions
+  (0 POST requests): `?gclid=...&campaign_id=24371561008` stored `campaign_id`,
+  `gclid`, `landed_at`, `campaign_id_param`; a disagreeing `gad_campaignid` set
+  `campaign_id_conflict`; `utm_source=google` alone stored no paid evidence.
+
+### 9.2 Google Ads tracking (operator-applied, operator-verified)
+Account 4171164743, residential search campaign 24371561008. Reported by the
+operator; Claude had no Google Ads write access and made no change.
+
+| Item | Before | After |
+|---|---|---|
+| Account final URL suffix | empty | `campaign_id={campaignid}` |
+| Auto-tagging | enabled | enabled (unchanged) |
+| Tracking template | empty | empty (unchanged) |
+| Campaign, ad group (3) and ad (4) overrides | none | none, so the account suffix is inherited everywhere |
+
+Google Ads tracking tests passed all four samples. They substituted campaign ID
+24371561008 and resolved the landing pages. No live ad was clicked.
+
+Rollback: clear the account final URL suffix (previous value was empty).
+Auto-tagging stays on.
+
+### 9.3 What this does not prove yet
+No genuine paid click carrying `campaign_id` has reached the server. Penny's
+`verified_in_linked_account` / `deterministic_campaign` for new leads is
+unobserved in production until one arrives, and an uncorroborated claim does not
+count as acceptance. See §10.
+
+## 10. Production attribution lifecycle verification plan
+
+Two evidence classes are kept apart. Only class B can close acceptance.
+
+| Class | Source | Allowed to prove | Never allowed to |
+|---|---|---|---|
+| A. Controlled synthetic | Sandbox browser, offline harness, read-only queries | The mechanism: capture, payload shape, classification, read-model rules | Appear in acquisition metrics, count as acquisition, or close acceptance |
+| B. Genuine paid acquisition | A real visitor who clicked a real ad, then a real submission | The lifecycle end to end | Be created, prompted or simulated by us |
+
+### 10.1 Prohibitions (both classes)
+No live ad click, no synthetic production prospect, no production POST to
+`/api/public/walkthrough`, no Google Ads conversion upload or conversion-action
+change, no outbound send, no database write, no backfill.
+
+### 10.2 Class A: done or runnable without production side effects
+| # | Check | Status |
+|---|---|---|
+| A1 | Production pages serve the 008 logic; unrelated content unchanged | Done (§9.1) |
+| A2 | 24 behaviours on the served code (aliases, click IDs, paid classification, conflict, first-paid-touch) | Done |
+| A3 | Sandbox landing stores the attribution record, no POST | Done |
+| A4 | Offline server parity: the test suite posts the captured shape into the intake handler with the DB stubbed and asserts payload, `campaign_verification: captured_claim_unverified` and the stored `acquisition_metadata.attribution` | Repo tests |
+| A5 | Read model with a fixture ledger: `deterministic_campaign` only when the campaign exists in the linked account for the period | Repo tests |
+| A6 | Operator read-only SQL: no prospect in the last 7 days has `attribution.landed_at` unless it came through the new site | Run after first lead |
+
+### 10.3 Class B: acceptance on the first genuine paid lead
+Trigger: a real paid lead arriving after 2026-12-07 (the suffix is live). We do
+not wait on it, create it or influence it. Until one arrives, acceptance stays
+open for this item.
+
+| # | Check (read-only) | Pass when |
+|---|---|---|
+| B1 | Prospect `acquisition_metadata.attribution` | Has a click ID, `click_id_type`, `campaign_id` = `24371561008`, `landed_at`, `campaign_id_param`, no `campaign_id_conflict` |
+| B2 | Intake `agent_actions` payload | Carries the same fields; `campaign_verification` = `captured_claim_unverified` |
+| B3 | Penny workspace row for that prospect | **Corroborating pass:** `campaignVerification` = `verified_in_linked_account` and `attributionClass` = `deterministic_campaign`. **Expected but not accepting:** `claim_not_found_in_linked_account` (the campaign had no activity in the reporting window). That is the correct, fail-safe result under reporting-period activity semantics, but it does **not** satisfy campaign-level attribution acceptance (see 10.3.1) |
+| B4 | Scope tables | **Corroborating pass:** the lead appears under campaign 24371561008 as `deterministic_campaign`. An uncorroborated claim stays at channel level and does not satisfy this check |
+| B5 | Reporting window | `landed_at` and the account-timezone day agree |
+| B6 | Earlier leads | Unchanged: no backfill, Milan still channel-level on 2026-11-11 |
+| B7 | Governance | No outbound, no new external-action claims, `enabled_agents` unchanged |
+
+### 10.3.1 Acceptance gates for the first genuine paid lead
+The checks split into two gates so an expected, fail-safe result is never mistaken for acceptance:
+
+| Gate | Checks | Passes when |
+|---|---|---|
+| Capture and integrity | B1, B2, B5, B6, B7 | Every one passes. The captured record is complete, dated correctly, earlier leads are unchanged and governance is unchanged. |
+| Campaign-level attribution | B3, B4 | The claim is **corroborated** (`verified_in_linked_account`, `deterministic_campaign`). |
+
+- If the lead passes the capture gate but the claim is uncorroborated, record the result as **captured, uncorroborated**. The campaign-level gate stays **PENDING**. GADS-008 production acceptance stays open.
+- Corroboration needs no new lead. Verification is computed when the workspace loads, from the stored claim and the linked account's evidence for the reporting period. Re-run B3 and B4 with a reporting window that includes the click date, once the linked account shows activity for that campaign in that window. The claim must still be present and unchanged, and nothing is backfilled or edited.
+- An uncorroborated claim is never promoted, and a campaign name or UTM label is never accepted in its place.
+
+### 10.4 Remaining acceptance requirements
+1. First genuine paid lead passes the capture gate (B1, B2, B5, B6, B7) **and** the campaign-level gate (B3, B4: corroborated). An uncorroborated claim leaves the campaign-level gate **pending**. **Open.**
+2. GADS-005 authenticated browser checks (B1 to B7 in the earlier plan). **Open, operator.**
+3. Check 11g: historical outbound flag-value comparison. **Open, UNVERIFIED by design.**
+4. Check 8e closed as reconciled on reporting-period activity semantics. **Closed.**
+5. Wording: `claim_not_found_in_linked_account` overstates a zero-activity campaign. **Proposed for 009**, no change now.
+6. Site and monorepo drift (holiday content, navigation CSS, sync script omits `residential/one-time/`). **Open follow-up**, separate change.

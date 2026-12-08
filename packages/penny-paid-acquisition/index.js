@@ -24,6 +24,8 @@ const visualWorkspaceGate7Contract = require('./visualWorkspaceGate7Contract');
 const performanceFunnel = require('./performanceFunnel');
 const firstPartyAcquisition = require('./firstPartyAcquisitionReadModel');
 const acquisitionWorkspace = require('./acquisitionWorkspace');
+const diagnosticEvidenceContract = require('./diagnosticEvidenceContract');
+const diagnosticEvidenceCollector = require('./diagnosticEvidenceCollector');
 const metaAds = require('./adapters/metaAds');
 const chatgptAds = require('./adapters/chatgptAds');
 const stubPlatform = require('./adapters/stubPlatform');
@@ -65,6 +67,10 @@ module.exports = {
   loadFirstPartyAcquisitionBundle: firstPartyAcquisition.loadFirstPartyAcquisitionBundle,
   buildPennyAcquisitionWorkspace: acquisitionWorkspace.buildPennyAcquisitionWorkspace,
   loadPennyAcquisitionWorkspace: acquisitionWorkspace.loadPennyAcquisitionWorkspace,
+  // SPEC-PENNY-GADS-009 PR 1: library only, not wired into any production path.
+  collectDiagnosticEvidence: diagnosticEvidenceCollector.collectDiagnosticEvidence,
+  buildDiagnosticCapabilityMatrix: diagnosticEvidenceCollector.buildCapabilityMatrix,
+  diagnosticEvidenceContract,
   selectPennyAcquisitionObjects: acquisitionWorkspace.selectPennyAcquisitionObjects,
   readMetaAdsEvidence: metaAds.readMetaAdsEvidence,
   readChatGptAdsEvidence: chatgptAds.readChatGptAdsEvidence,
