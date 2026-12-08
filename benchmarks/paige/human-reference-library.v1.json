@@ -1,0 +1,73 @@
+{
+  "schema_version": "paige-human-references.v1",
+  "verified_on": "2026-12-08",
+  "purpose": "Attributable public examples for editorial calibration. These are not fixture-matched answers or external-model baselines. Read at the source URL; do not copy their voice into Paige outputs.",
+  "references": [
+    {
+      "id": "H01",
+      "author": "David Ogilvy",
+      "work": "Rolls-Royce electric-clock advertisement headline (1958)",
+      "source_url": "https://en.wikipedia.org/wiki/David_Ogilvy_(businessman)",
+      "source_type": "secondary account of attributed advertisement",
+      "authorship_confidence": "high_attribution_secondary_source",
+      "calibration_for": ["cold_outreach", "paid_ad"],
+      "craft_to_examine": "Specific researched detail earns attention without an invented benefit claim."
+    },
+    {
+      "id": "H02",
+      "author": "Tim Cook",
+      "work": "A Message to Our Customers (February 16, 2016)",
+      "source_url": "https://www.apple.com/customer-letter/",
+      "source_type": "first-party signed public customer letter",
+      "authorship_confidence": "signed_first_party",
+      "calibration_for": ["customer_communication", "trigger_outreach"],
+      "craft_to_examine": "Explains a consequential event, stakes and decision with clarity and ownership."
+    },
+    {
+      "id": "H03",
+      "author": "Paul Graham",
+      "work": "Ideas for Startups (October 2005)",
+      "source_url": "https://paulgraham.com/ideas.html",
+      "source_type": "first-party author website",
+      "authorship_confidence": "first_party",
+      "calibration_for": ["long_form", "executive_linkedin"],
+      "craft_to_examine": "Develops a counterintuitive argument through concrete reasoning rather than slogans."
+    },
+    {
+      "id": "H04",
+      "author": "Seth Godin",
+      "work": "The way we talk about invisible systems (December 2026)",
+      "source_url": "https://seths.blog/2026/12/the-way-we-talk-about-invisible-systems/",
+      "source_type": "first-party author blog",
+      "authorship_confidence": "first_party",
+      "calibration_for": ["organic_business", "executive_linkedin"],
+      "craft_to_examine": "Makes an abstract operating idea accessible in a short public post."
+    },
+    {
+      "id": "H05",
+      "author": "Seth Godin",
+      "work": "You’re making a big mistake (December 2026)",
+      "source_url": "https://seths.blog/2026/12/youre-making-a-big-mistake/",
+      "source_type": "first-party author blog",
+      "authorship_confidence": "first_party",
+      "calibration_for": ["relationship_development", "follow_up"],
+      "craft_to_examine": "Examines how direct language lands with another person; use as judgment reference, not an email template."
+    },
+    {
+      "id": "H06",
+      "author": "Warren Buffett",
+      "work": "2024 Berkshire Hathaway shareholder letter",
+      "source_url": "https://www.berkshirehathaway.com/letters/2024ltr.pdf",
+      "source_type": "first-party signed shareholder letter",
+      "authorship_confidence": "signed_first_party",
+      "calibration_for": ["relationship_development", "long_form", "executive_linkedin"],
+      "craft_to_examine": "Balances candor, accountability and an established audience relationship over a long argument."
+    }
+  ],
+  "limitations": [
+    "No public example is represented as a response to a synthetic benchmark fixture.",
+    "H01 uses a secondary source for the original advertisement attribution.",
+    "The short-form blog examples are not LinkedIn posts or commercial email examples; assess technique only.",
+    "Operator-approved personal writing and future revised drafts remain separate reserved slots."
+  ]
+}
