@@ -26,8 +26,10 @@ const { PROBES } = require('./corpusOwnership');
 const { runDeterministic, score } = require('./runEvaluation');
 const { assessProbe, summarizeProbes } = require('./ownershipAssessment');
 const { evaluateAcceptance } = require('./acceptance');
+const { diagnosticClient } = require('./providerError');
 
 const HARD_MAX_USD = 3;
+const PROBE_MAX_USD = 0.07;
 const CONSECUTIVE_DEGRADED_ABORT = 3;
 
 const servedOk = (requested, served) => typeof served === 'string' && (served === requested || served.startsWith(`${requested}-`));
@@ -50,10 +52,33 @@ function plan(modelId) {
   return { modelId, corpusPages: CASES.length, probePages: PROBES.length, hardMaxUsd: HARD_MAX_USD, ...priceAll(provider, modelId) };
 }
 
+async function runCompatibilityProbe({ client, modelId, maxUsd, maxCalls }) {
+  if (maxCalls !== 1) throw Object.assign(new Error('compatibility probe requires exactly one call'), { code: 'probe_call_limit' });
+  if (!(maxUsd > 0) || maxUsd > PROBE_MAX_USD) {
+    throw Object.assign(new Error(`probe maxUsd must be in (0, ${PROBE_MAX_USD}]`), { code: 'probe_ceiling_invalid' });
+  }
+  let providerError = null;
+  const provider = createAnthropicReaderProvider({ client: diagnosticClient(client, (error) => { providerError = error; }) });
+  const page = CASES[0];
+  const request = provider.buildRequest({ model: modelId, pageText: page.pageText, category: page.category, now: NOW });
+  const reservedUsd = provider.estimateUsd(request);
+  if (reservedUsd == null || reservedUsd > maxUsd) {
+    throw Object.assign(new Error('probe reservation exceeds its ceiling or model is unpriced'), { code: 'probe_unpriced_or_over_ceiling' });
+  }
+  const cap = createEvalSpendCap({ maxUsd });
+  const reader = createEvidenceReader({ provider, model: modelId, budget: cap });
+  const result = await reader.read({ pageText: page.pageText, category: page.category, now: NOW });
+  return { kind: 'single_request_compatibility_probe', model: modelId, page: page.id, calls: result.telemetry.calls,
+    status: result.status, reason: result.reason, providerError,
+    servedModel: result.telemetry.servedModel, reservedUsd, spend: cap.snapshot(),
+    acceptance: 'diagnostic_only_no_full_evaluation_acceptance' };
+}
+
 async function runLiveEvaluation({ client, modelId, maxUsd, maxCalls }) {
   if (!modelId) throw new Error('modelId required');
   if (!(maxUsd > 0) || maxUsd > HARD_MAX_USD) throw Object.assign(new Error(`maxUsd must be in (0, ${HARD_MAX_USD}]`), { code: 'ceiling_invalid' });
-  const provider = createAnthropicReaderProvider({ client });
+  let providerError = null;
+  const provider = createAnthropicReaderProvider({ client: diagnosticClient(client, (error) => { providerError = error; }) });
   const p = priceAll(provider, modelId);
   if (!(maxCalls >= p.pages)) throw Object.assign(new Error(`maxCalls ${maxCalls} below page count ${p.pages}`), { code: 'max_calls_too_low' });
   if (p.worstCaseTotalUsd > maxUsd) throw Object.assign(new Error(`worst case $${p.worstCaseTotalUsd} exceeds ceiling $${maxUsd}`), { code: 'ceiling_below_worst_case' });
@@ -68,9 +93,12 @@ async function runLiveEvaluation({ client, modelId, maxUsd, maxCalls }) {
     if (cap.exhausted) { aborted = `cap_exhausted:${cap.snapshot().refused}`; return null; }
     if (calls >= maxCalls) { aborted = 'max_calls_reached'; return null; }
     calls += 1;
+    providerError = null;
     const result = await reader.read({ pageText, category, now: NOW });
     const t = result.telemetry || {};
-    raw.push({ page: id, status: result.status, reason: result.reason, servedModel: t.servedModel, usage: t.usage, estimatedUsd: t.estimatedUsd, latencyMs: t.latencyMs, reading: result.reading, events: result.events });
+    raw.push({ page: id, status: result.status, reason: result.reason, providerError,
+      servedModel: t.servedModel, usage: t.usage, estimatedUsd: t.estimatedUsd, latencyMs: t.latencyMs,
+      reading: result.reading, events: result.events });
     const responded = t.stopReason != null; // a provider response arrived (so a served model is reportable)
     if (responded && !servedOk(modelId, t.servedModel)) { servedModelMismatches += 1; aborted = `served_model_mismatch:${t.servedModel || 'unreported'}`; }
     else if (result.status === 'degraded') {
@@ -117,4 +145,4 @@ async function runLiveEvaluation({ client, modelId, maxUsd, maxCalls }) {
   };
 }
 
-module.exports = { HARD_MAX_USD, plan, runLiveEvaluation, servedOk };
+module.exports = { HARD_MAX_USD, PROBE_MAX_USD, plan, runLiveEvaluation, runCompatibilityProbe, servedOk };
