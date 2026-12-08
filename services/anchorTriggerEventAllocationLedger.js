@@ -15,6 +15,14 @@ function isHiring(row) {
   return categoryOf(row) === TRIGGER_CATEGORIES.hiring_shortage;
 }
 
+function deliveryTime(row = {}) {
+  const raw = row.deliveredAt ?? row.provenance?.promotedAt ?? row.created_at ?? row.admittedAt;
+  if (raw == null) return Number.POSITIVE_INFINITY;
+  if (typeof raw === 'number') return Number.isFinite(raw) ? raw : Number.POSITIVE_INFINITY;
+  const ms = raw instanceof Date ? raw.getTime() : Date.parse(String(raw));
+  return Number.isFinite(ms) ? ms : Number.POSITIVE_INFINITY;
+}
+
 function rebuildDeliveredBatch(deliveredRows, targeting) {
   const allocator = createAllocator(targeting);
   const accepted = [];
@@ -29,6 +37,20 @@ function rebuildDeliveredBatch(deliveredRows, targeting) {
     if (result.accepted) accepted.push(row);
   }
   return { allocator, accepted, snapshot: allocator.snapshot() };
+}
+
+function promoteInventoryPending(deliveredRows, inventoryRows, targeting, canPromote = () => true) {
+  const delivered = [...deliveredRows];
+  const promoted = [];
+  const inventoryPending = [];
+  const { allocator } = rebuildDeliveredBatch(delivered, targeting);
+  for (const row of [...inventoryRows].sort((a, b) => deliveryTime(a) - deliveryTime(b))) {
+    if (canPromote(row) && allocator.tryAssign({ organizationKey: keyOf(row), primaryTriggerCategory: categoryOf(row) }).accepted) {
+      delivered.push({ ...row, deliveredAt: Number.MAX_SAFE_INTEGER });
+      promoted.push(row);
+    } else inventoryPending.push(row);
+  }
+  return { delivered, inventoryPending, promoted, snapshot: allocator.snapshot() };
 }
 
 function planCycleAdmissions({ deliveredRows, inventoryRows, newQualifiedRows = [], targeting, canPromote = () => true }) {
@@ -64,7 +86,10 @@ function planCycleAdmissions({ deliveredRows, inventoryRows, newQualifiedRows = 
   for (const row of newQualifiedRows.filter(isHiring)) admit(row);
 
   const snapshot = allocator.snapshot();
-  return { admitted, promoted, rejected, duplicates, snapshot, complete: snapshot.complete };
+  const delivered = [...deliveredRows, ...admitted.filter(row => row.recordKind === 'delivered'), ...promoted];
+  const inventoryPending = [...inventoryRows.filter(row => !promoted.includes(row)),
+    ...admitted.filter(row => row.recordKind === 'inventory_pending')];
+  return { admitted, promoted, rejected, duplicates, snapshot, delivered, inventoryPending, complete: snapshot.complete };
 }
 
-module.exports = { rebuildDeliveredBatch, planCycleAdmissions };
+module.exports = { deliveryTime, rebuildDeliveredBatch, promoteInventoryPending, planCycleAdmissions };

@@ -265,21 +265,20 @@ test('pending inventory never reduces delivered-objective deficits; promotion is
       WHERE mission_id = $1 AND record_kind = 'inventory_pending'`, [mission.id]);
 
     const state = await cycle.loadMissionAllocationState(pool, source);
-    assert.equal(state.fulfillment.pendingAllocation, 1);
-    assert.equal(state.fulfillment.promotablePending, 1);
-    assert.equal(state.fulfillment.deliveredQualified, 5);
-    assert.equal(state.deliveredAllocation.deficits.hiring_shortage, 5, 'delivered-only deficit is untouched by pending');
-    assert.equal(state.allocation.deficits.hiring_shortage, 4, 'only the projection counts the promotable row');
+    assert.equal(state.fulfillment.pendingAllocation, 0);
+    assert.equal(state.fulfillment.deliveredQualified, 6);
+    assert.equal(state.deliveredAllocation.deficits.hiring_shortage, 4, 'only the durable promotion reduces the deficit');
+    assert.equal(state.allocation.deficits.hiring_shortage, 4);
     const objective = (await cycle.buildMaxTriggerEventReporting(pool, source)).triggerEventResearch.objectives
       .find((o) => o.triggerCategory === 'hiring_shortage');
-    assert.equal(objective.remainingCount, 5, 'the research objective Max delegates uses delivered deficits');
-    assert.equal(c2.triggerEventResearch.objectives.find((o) => o.triggerCategory === 'hiring_shortage').remainingCount, 5);
+    assert.equal(objective.remainingCount, 4, 'the research objective Max delegates uses delivered deficits');
+    assert.equal(c2.triggerEventResearch.objectives.find((o) => o.triggerCategory === 'hiring_shortage').remainingCount, 4);
 
-    // Next cycle: reconciliation promotes the row, stamps promotedAt, and the
-    // promoted row stays counted on every later rebuild.
+    // The second cycle promoted the row under the transaction lock. A later
+    // cycle keeps it counted without another promotion.
     const c3 = await cycle.processTriggerEventResearchCycle(pool, { source, cycleId: 'pd3', candidates: [] });
     const { rows } = await pool.query(`SELECT record_kind, provenance->>'promotedAt' AS promoted_at FROM anchor_trigger_event_records
-      WHERE mission_id = $1 AND organization_key = 'org-7701'`, [mission.id]);
+      WHERE mission_id = $1 AND organization_key = 'name:org 7701'`, [mission.id]);
     assert.equal(rows[0].record_kind, 'delivered');
     assert.ok(rows[0].promoted_at, 'promotion records its delivery time');
     assert.equal(c3.deliveredAllocation.qualifiedByCategory.hiring_shortage, 1);

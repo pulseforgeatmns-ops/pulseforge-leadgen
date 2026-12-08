@@ -4,8 +4,8 @@ const test = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
-const { Pool } = require('pg');
 const { startDisposablePostgres } = require('./helpers/disposablePostgres');
+const { createTrackedPostgresPool, closePostgresFixture } = require('./helpers/closePostgresPool');
 const config = require('../config/anchorTriggerEventTargeting');
 const {
   resolveTriggerEventTargeting,
@@ -59,11 +59,8 @@ async function applySpendSchema(pool) {
 
 async function withPg(t, label, fn) {
   const pg = await startDisposablePostgres(label);
-  const pool = new Pool({ connectionString: pg.connectionString, max: 6 });
-  t.after(async () => {
-    await pool.end().catch(() => {});
-    await pg.stop().catch(() => {});
-  });
+  const pool = createTrackedPostgresPool({ connectionString: pg.connectionString, max: 6 });
+  t.after(() => closePostgresFixture(pool, pg));
   await applySpendSchema(pool);
   await fn(pool);
 }

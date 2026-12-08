@@ -3,7 +3,7 @@
 const { hash } = require('../packages/acquisition-mission/DailyOutboundPolicy');
 const { resolveTriggerEventTargeting, targetingStrategyHash } = require('../packages/acquisition-mission/AnchorTriggerEventTargeting');
 const { qualifyTriggerEventCandidate } = require('./anchorTriggerEventQualification');
-const { planCycleAdmissions, rebuildDeliveredBatch } = require('./anchorTriggerEventAllocationLedger');
+const { planCycleAdmissions, rebuildDeliveredBatch, promoteInventoryPending } = require('./anchorTriggerEventAllocationLedger');
 
 const LOCK_NS = 'anchor_trigger_event_allocation';
 
@@ -70,12 +70,22 @@ async function loadMissionAllocationState(db, source) {
   const rows = await loadActiveRecords(db, identity);
   const parts = partitionRecords(rows);
   const { snapshot, accepted } = rebuildDeliveredBatch(parts.delivered, identity.targeting);
+  const promotablePending = promoteInventoryPending(parts.delivered, parts.inventoryPending, identity.targeting,
+    row => qualifyTriggerEventCandidate({ triggerEvidence: row.evidence, vertical: row.evidence?.vertical,
+      primaryTriggerCategory: row.primary_trigger_category }, { targeting: identity.targeting }).qualified).promoted.length;
+  const fulfillment = {
+    deliveredQualified: snapshot.qualifiedTotal,
+    pendingAllocation: parts.inventoryPending.length,
+    promotablePending,
+    deliveredComplete: snapshot.complete,
+  };
   return {
     missionRevisionId: identity.missionId,
     parentMissionId: identity.parentMissionId,
     targetingStrategyHash: identity.targetingHash,
     authorizationProvenance: identity.authorizationEvidence,
     allocation: { ...snapshot, deliveredTotal: snapshot.qualifiedTotal, inventoryPending: parts.inventoryPending.length },
+    deliveredAllocation: snapshot,
     organizations: accepted.map(r => ({
       organizationKey: r.organization_key,
       primaryTriggerCategory: r.primary_trigger_category,
@@ -89,6 +99,7 @@ async function loadMissionAllocationState(db, source) {
     duplicateCount: parts.duplicates.length,
     governmentProcurementDiscovered: parts.procurementCount,
     complete: snapshot.complete,
+    fulfillment,
     outboundDisabled: true,
   };
 }
@@ -215,7 +226,7 @@ async function processTriggerEventResearchCycle(db, { source, cycleId, candidate
     }
     for (const row of plan.promoted) {
       const { rowCount } = await client.query(`UPDATE anchor_trigger_event_records
-        SET record_kind='delivered', provenance=provenance || jsonb_build_object('promotionCycleId', $2::text)
+        SET record_kind='delivered', provenance=provenance || jsonb_build_object('promotionCycleId', $2::text, 'promotedAt', now())
         WHERE id=$1 AND record_kind='inventory_pending' AND invalidated_at IS NULL`, [row.id, cycleId]);
       promoted += rowCount;
     }
@@ -230,6 +241,8 @@ async function processTriggerEventResearchCycle(db, { source, cycleId, candidate
       rejected: plan.rejected.length + rejectedRows.length,
       duplicates: plan.duplicates.length,
       allocation: state.allocation,
+      deliveredAllocation: state.deliveredAllocation,
+      fulfillment: state.fulfillment,
       complete: state.complete,
       triggerEventResearch: require('./anchorTriggerEventResearchObjectives').resolveMissionResearchObjectives(source, state.allocation),
       outboundDisabled: true,
