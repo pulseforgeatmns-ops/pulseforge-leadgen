@@ -4,12 +4,14 @@
 // unchanged. Anthropic compiles this shallow grammar; the local validator
 // still checks every nested evidence field and every quote after normalization.
 const { createAnthropicReaderProvider } = require('../providers');
-const { READING_VERSION, VERDICTS, DOCUMENT_TYPES, READER_CATEGORIES, ACTOR_ROLES, FACILITY_KINDS } = require('../contracts');
+const { READING_VERSION, VERDICTS, DOCUMENT_TYPES, READER_CATEGORIES, ACTOR_ROLES, FACILITY_KINDS,
+  DATE_BASES, UNCERTAINTY_KINDS, MISSING_EVIDENCE_KINDS, FOLLOW_UP_ACTIONS } = require('../contracts');
 
 const eventFields = ['id', 'category', 'actorName', 'actorRole', 'eventStatement',
   'facilityKind', 'facilityDescription', 'city', 'state', 'eventDate', 'evidenceJson', 'confidence'];
 const rootFields = ['version', 'verdict', 'documentType', 'sourceContainsInstructions', 'publicationDateJson', 'events'];
 const scalar = { type: 'string' };
+const evidenceDescription = `JSON object string with exactly actorQuotes, eventStatementQuotes, facilityQuotes, placeQuotes, eventDateBasis, eventDateQuotes, observedFacts, derivedConclusions, uncertainties, missingEvidence, contradictions, followUp. Quotes are arrays of verbatim page strings. eventDateBasis: ${DATE_BASES.join(', ')}. observedFacts: [{id,statement,quotes}]. derivedConclusions: [{statement,basisFactIds}]. uncertainties: [{kind,note,blocking}], kind: ${UNCERTAINTY_KINDS.join(', ')}. missingEvidence: ${MISSING_EVIDENCE_KINDS.join(', ')} (array). contradictions: [{note,quotes}]. followUp: [{action,target,reason}], action: ${FOLLOW_UP_ACTIONS.join(', ')}. Use empty arrays when none. Never omit a key or invent support; local verification checks every claim.`;
 const COMPACT_OUTPUT_SCHEMA = Object.freeze({
   type: 'object', additionalProperties: false, required: rootFields,
   properties: {
@@ -24,7 +26,7 @@ const COMPACT_OUTPUT_SCHEMA = Object.freeze({
         actorRole: { type: 'string', enum: [...ACTOR_ROLES] }, eventStatement: scalar,
         facilityKind: { type: 'string', enum: [...FACILITY_KINDS] }, facilityDescription: scalar,
         city: scalar, state: scalar, eventDate: { type: 'string', description: 'ISO event date, or empty string when not stated.' },
-        evidenceJson: { type: 'string', description: 'JSON object string with exactly actorQuotes, eventStatementQuotes, facilityQuotes, placeQuotes, eventDateBasis, eventDateQuotes, observedFacts, derivedConclusions, uncertainties, missingEvidence, contradictions, followUp. Quotes are arrays of verbatim page strings. eventDateBasis is stated_in_source, month_day_with_publication, relative_to_publication, or not_stated. observedFacts are {id,statement,quotes}; derivedConclusions are {statement,basisFactIds}; uncertainties are {kind,note,blocking}; missingEvidence is an array of enum strings; contradictions are {note,quotes}; followUp are {action,target,reason}. Use empty arrays when none. Never omit a key or invent support. The local verifier checks all claims.' },
+        evidenceJson: { type: 'string', description: evidenceDescription },
         confidence: { type: 'number' },
       } } },
   },

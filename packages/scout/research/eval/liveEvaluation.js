@@ -27,6 +27,7 @@ const { runDeterministic, score } = require('./runEvaluation');
 const { assessProbe, summarizeProbes } = require('./ownershipAssessment');
 const { evaluateAcceptance } = require('./acceptance');
 const { diagnosticClient } = require('./providerError');
+const { sanitizedValidationDiagnostic } = require('./validationDiagnostic');
 
 const HARD_MAX_USD = 3;
 const PROBE_MAX_USD = 0.07;
@@ -70,6 +71,7 @@ async function runCompatibilityProbe({ client, modelId, maxUsd, maxCalls }) {
   const result = await reader.read({ pageText: page.pageText, category: page.category, now: NOW });
   return { kind: 'single_request_compatibility_probe', model: modelId, page: page.id, calls: result.telemetry.calls,
     status: result.status, reason: result.reason, providerError,
+    validationError: sanitizedValidationDiagnostic(result),
     servedModel: result.telemetry.servedModel, reservedUsd, spend: cap.snapshot(),
     acceptance: 'diagnostic_only_no_full_evaluation_acceptance' };
 }
@@ -97,6 +99,7 @@ async function runLiveEvaluation({ client, modelId, maxUsd, maxCalls }) {
     const result = await reader.read({ pageText, category, now: NOW });
     const t = result.telemetry || {};
     raw.push({ page: id, status: result.status, reason: result.reason, providerError,
+      validationError: sanitizedValidationDiagnostic(result),
       servedModel: t.servedModel, usage: t.usage, estimatedUsd: t.estimatedUsd, latencyMs: t.latencyMs,
       reading: result.reading, events: result.events });
     const responded = t.stopReason != null; // a provider response arrived (so a served model is reportable)
