@@ -29,8 +29,11 @@ const PLACES_OP_LIMIT_KEY = Object.freeze({
   nearby_search: 'text_search',
 });
 
-function budgetError(code) {
-  return Object.assign(new Error(code), { code });
+// `code` is the stable contract; `detail` says which limit refused the call so a
+// receipt can tell the shared Serp ceiling from the cycle USD ceiling or a
+// Places cap (all three previously surfaced as the same bare code).
+function budgetError(code, detail = null) {
+  return Object.assign(new Error(code), { code, ...(detail ? { detail } : {}) });
 }
 
 function missionPayload(source) {
@@ -245,7 +248,15 @@ function createResearchBudgetAdmission({ pool, authorization, cycleId }) {
       const limits = authorization.limits;
 
       if (totals.cycleUsd + (estimate || 0) > limits.cycleUsd + 1e-9) {
-        throw budgetError('anchor_trigger_research_budget_exhausted');
+        throw budgetError('anchor_trigger_research_budget_exhausted', 'cycle_usd_ceiling');
+      }
+      // Legacy Places spend shares the cycle ceiling and runs first in the plan.
+      // It may never consume the USD the authorized Serp queries still need.
+      if (provider === 'google_places') {
+        const serpRemaining = Math.max(0, limits.serpQueries - totals.serpQueries);
+        if (totals.cycleUsd + (estimate || 0) + serpRemaining * DEFAULT_SERP_PER_QUERY_USD > limits.cycleUsd + 1e-9) {
+          throw budgetError('anchor_trigger_research_budget_exhausted', 'cycle_usd_reserved_for_serp');
+        }
       }
 
       if (provider === 'google_places') {
@@ -253,11 +264,11 @@ function createResearchBudgetAdmission({ pool, authorization, cycleId }) {
         if (!limitKey) throw budgetError('anchor_trigger_research_operation_not_authorized');
         const cap = limits.google_places[limitKey];
         const used = totals.byOp[operation] || 0;
-        if (used + 1 > cap) throw budgetError('anchor_trigger_research_budget_exhausted');
+        if (used + 1 > cap) throw budgetError('anchor_trigger_research_budget_exhausted', 'places_operation_cap');
       } else if (provider === 'serpapi'
         && (operation === 'procurement_serp_query' || operation === 'trigger_event_serp_query')) {
         if (totals.serpQueries + 1 > limits.serpQueries) {
-          throw budgetError('anchor_trigger_research_budget_exhausted');
+          throw budgetError('anchor_trigger_research_budget_exhausted', 'serp_query_ceiling');
         }
       } else if (ENRICHMENT_PROVIDERS.has(provider)) {
         const cap = limits.contactEnrichment[provider];

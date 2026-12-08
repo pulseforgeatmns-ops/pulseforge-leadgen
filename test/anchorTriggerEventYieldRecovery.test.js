@@ -113,3 +113,92 @@ test('funnel accounts for every organic result and merges across workloads', () 
   broken.organicResults += 1;
   assert.equal(funnelAccounting(broken).accountable, false);
 });
+
+test('category-less Serp workloads are never scheduled', () => {
+  const workloads = [
+    { id: 'g1', city: 'Manchester NH', source: 'trigger_event_public_web', concept: 'academy' },
+    { id: 'g2', city: 'Manchester NH', source: 'government_procurement', concept: 'academy' },
+    { id: 'c1', city: 'Manchester NH', source: 'trigger_event_public_web', triggerCategory: C.opening_or_expansion, queryHint: 'business expansion' },
+  ];
+  const out = scheduleTriggerSerpWorkloads(workloads, { serpQueryBudget: 8, procurementLive: true });
+  assert.deepEqual(out.workloads.map(w => w.id), ['c1']);
+  assert.equal(out.scheduling.uncategorizedDeferred, 2);
+});
+
+const { pageSentence } = require('./helpers/triggerEventFixturePages');
+const { qualifyTriggerEventCandidate } = require('../services/anchorTriggerEventQualification');
+const { TRIGGER_CATEGORY_ALLOCATION, SERVICE_CITIES } = require('../config/anchorTriggerEventTargeting');
+
+test('observation changes preserve every prior qualification safeguard', () => {
+  const date = daysAgo(5);
+  const future = new Date(today); future.setUTCDate(future.getUTCDate() + 30);
+  const futureDate = future.toISOString().slice(0, 10);
+  const observe = (category, sentence) => diagnoseTriggerEvent(sentence, category);
+
+  // Unchanged behavior: the canonical grammar for each category still yields the same observation.
+  for (const category of Object.keys(TRIGGER_CATEGORY_ALLOCATION)) {
+    const when = category === C.active_purchasing_or_renewal ? futureDate : date;
+    const result = observe(category, pageSentence(category, 'Acme Holdings', 'Nashua, NH', when));
+    assert.equal(result.observation.organizationName, 'Acme Holdings', category);
+    assert.equal(result.observation.facilityLocation, 'Nashua, NH', category);
+    assert.equal(result.observation.eventDate, when, category);
+  }
+
+  // Safeguards: each of these must remain unobservable in the category they target.
+  const rejected = [
+    [C.opening_or_expansion, `It opened a new warehouse in Nashua, NH on ${date}.`, 'buyer_not_named'],
+    [C.opening_or_expansion, `Our company opened a new warehouse in Nashua, NH on ${date}.`, 'buyer_not_named'],
+    [C.opening_or_expansion, `Acme Holdings opened a new warehouse in Nashua, MA on ${date}.`, 'no_service_territory_location'],
+    [C.opening_or_expansion, `Acme Holdings opened a new warehouse in Concord, NH on ${date}.`, 'no_service_territory_location'],
+    [C.opening_or_expansion, `Acme Holdings opened a new warehouse in Nashua, NH.`, 'date_not_attached_to_event'],
+    [C.opening_or_expansion, `Acme Holdings opened a new warehouse in Nashua, NH on ${date} and on ${daysAgo(30)}.`, 'event_date_ambiguous'],
+    [C.opening_or_expansion, `Acme Holdings opened a new warehouse in Nashua, NH on ${futureDate}.`, 'event_date_not_current'],
+    [C.opening_or_expansion, `Acme Holdings opened a new bakery in Nashua, NH on ${date}.`, 'facility_or_scope_unsupported'],
+    [C.opening_or_expansion, `Acme Holdings opened a new warehouse and a new school in Nashua, NH on ${date}.`, 'facility_or_scope_unsupported'],
+    [C.opening_or_expansion, `Acme Holdings opened a new warehouse at 5 Main St in Nashua, NH and in Bedford, NH on ${date}.`, 'multiple_locations'],
+    [C.hiring_shortage, `Acme Holdings reported unfilled janitorial openings at its school in Nashua, NH as of ${date}.`, 'no_event_statement'],
+    [C.active_purchasing_or_renewal, `Acme Holdings is accepting bids for janitorial services at its campus in Nashua, NH until ${daysAgo(3)}.`, 'event_date_not_current'],
+    // Wrong category for the sentence: an opening is not a regulatory event.
+    [C.regulatory_or_compliance, `Acme Holdings opened a new warehouse in Nashua, NH on ${date}.`, 'no_event_statement'],
+  ];
+  for (const [category, sentence, reason] of rejected) {
+    const result = observe(category, sentence);
+    assert.equal(result.observation, null, sentence);
+    assert.equal(result.reason, reason, sentence);
+  }
+  // A street address never substitutes for the approved municipality.
+  assert.equal(observe(C.opening_or_expansion, `Acme Holdings opened a new warehouse at 5 Main St. in Concord, NH on ${date}.`).observation, null);
+  assert.equal(SERVICE_CITIES.includes('Concord'), false);
+  // Final qualification still re-derives the event from the retained excerpt and requires page authority.
+  const evidence = {
+    organizationName: 'Acme Holdings', facilityLocation: 'Nashua, NH', eventDate: date, evidenceUrl: 'https://x.test/a',
+    discoveryChannel: 'trigger_event_public_web', primaryTriggerCategory: C.opening_or_expansion,
+    observedFacts: [pageSentence(C.opening_or_expansion, 'Acme Holdings', 'Nashua, NH', date)],
+    sourceInvestigation: { status: 'retrieved', freshness: 'fresh', evidenceAuthority: 'source_page_excerpt', finalUrl: 'https://x.test/a' },
+  };
+  const targeting = { geography: { cities: SERVICE_CITIES } };
+  assert.equal(qualifyTriggerEventCandidate({ vertical: 'warehouse', primaryTriggerCategory: C.opening_or_expansion, triggerEvidence: evidence }, { targeting }).qualified, true);
+  const snippetOnly = { ...evidence, sourceInvestigation: { ...evidence.sourceInvestigation, evidenceAuthority: 'search_snippet' } };
+  assert.equal(qualifyTriggerEventCandidate({ vertical: 'warehouse', primaryTriggerCategory: C.opening_or_expansion, triggerEvidence: snippetOnly }, { targeting }).reason, 'snippet_only_evidence_not_verified');
+});
+
+test('live procurement search results cannot qualify: no verifier sets verified authority', async () => {
+  const { discoverLiveProcurement } = require('../services/anchorGovernmentProcurementLiveSearch');
+  const deadline = new Date(today); deadline.setUTCDate(deadline.getUTCDate() + 20);
+  const searchFn = async () => ({ organicResults: [
+    { title: 'Manchester School District - Custodial Services RFP 2026-14', link: 'https://www.manchesternh.gov/bids/2026-14',
+      snippet: `RFP 2026-14 custodial services Manchester NH. Due ${deadline.toISOString().slice(0, 10)}. Status: open` },
+  ] });
+  const { candidates } = await discoverLiveProcurement({ tenantId: '10' }, { searchFn, templates: [{ id: 't', label: 't', query: 'q' }] });
+  assert.equal(candidates.length, 1);
+  assert.equal(candidates[0].triggerEvidence.procurement.statusAuthority, 'search_snippet');
+  const result = qualifyTriggerEventCandidate(candidates[0], { targeting: { geography: { cities: SERVICE_CITIES } } });
+  assert.equal(result.qualified, false);
+  assert.equal(result.reason, 'procurement_status_unknown');
+  // Even a snippet that claims "open" stays unverified.
+  const claimed = JSON.parse(JSON.stringify(candidates[0]));
+  claimed.triggerEvidence.opportunityStatus = 'open';
+  claimed.triggerEvidence.procurement.status = 'open';
+  claimed.triggerEvidence.procurement.solicitationId = '2026-14';
+  assert.equal(qualifyTriggerEventCandidate(claimed, { targeting: { geography: { cities: SERVICE_CITIES } } }).reason, 'procurement_status_unverified');
+});

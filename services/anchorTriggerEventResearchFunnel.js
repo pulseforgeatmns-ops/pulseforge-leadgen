@@ -31,7 +31,7 @@ function emptyFunnel() {
     searchFailures: {},
     organicResults: 0,
     preliminaryScreening: { screened: 0, passed: 0, rejected: 0, rejectedByReason: {} },
-    sourceRetrieval: { attempted: 0, retrieved: 0, failed: 0, failedByReason: {} },
+    sourceRetrieval: { attempted: 0, retrieved: 0, failed: 0, httpResponses: 0, failedByReason: {} },
     evidenceExtraction: { attempted: 0, extracted: 0, failed: 0, failedByReason: {} },
     candidatesProduced: 0,
     inCycleDuplicates: { count: 0, byReason: {} },
@@ -92,6 +92,8 @@ function createResearchFunnel() {
         } else {
           funnel.preliminaryScreening.passed += 1;
           funnel.sourceRetrieval.attempted += 1;
+          // An HTTP response was received (vs. no response / transport failure).
+          if (outcome.sourceInvestigation?.httpStatus != null) funnel.sourceRetrieval.httpResponses += 1;
           if (stage === 'source_retrieval') {
             funnel.sourceRetrieval.failed += 1;
             bump(funnel.sourceRetrieval.failedByReason, outcome.detail ? `${outcome.reason}:${outcome.detail}` : outcome.reason);

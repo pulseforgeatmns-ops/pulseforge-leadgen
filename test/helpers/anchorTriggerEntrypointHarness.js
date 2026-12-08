@@ -123,7 +123,7 @@ async function startHarness(t) {
   return pool;
 }
 
-async function installMission(pool, { serpQueries = SERP_QUERIES_PER_CYCLE, omitSerpQueries = false } = {}) {
+async function installMission(pool, { serpQueries = SERP_QUERIES_PER_CYCLE, omitSerpQueries = false, limits = null } = {}) {
   const predecessor = {
     id: 'mission_predecessor_entrypoint',
     client_id: 10,
@@ -140,7 +140,7 @@ async function installMission(pool, { serpQueries = SERP_QUERIES_PER_CYCLE, omit
     authorized: true,
     targetingHash: targetingStrategyHash(mission.structuredMission.targetingStrategy),
     deferContactEnrichment: true,
-    limits: {
+    limits: limits || {
       cycleUsd: 2,
       ...(omitSerpQueries ? {} : { serpQueries }),
       google_places: { text_search: 0, place_details: 0 },

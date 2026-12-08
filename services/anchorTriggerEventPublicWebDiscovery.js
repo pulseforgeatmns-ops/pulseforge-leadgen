@@ -49,7 +49,8 @@ async function discoverTriggerEventSerpWorkload(searchDefinition = {}, opts = {}
     // A refused or failed search is still a scheduled workload with a reason.
     require('./anchorTriggerEventResearchBudget').getResearchBudgetScope()?.funnel?.recordSearchWorkload({
       workload,
-      response: { organicResults: [], requestCount: 0, error: { code: err.code || 'search_refused' } },
+      response: { organicResults: [], requestCount: 0,
+        error: { code: err.detail ? `${err.code}:${err.detail}` : (err.code || 'search_refused') } },
     });
     throw err;
   }

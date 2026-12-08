@@ -112,7 +112,15 @@ function scheduleTriggerSerpWorkloads(workloads = [], opts = {}) {
   // silently reduce the cycle's real searches). `procurementLive` omitted keeps
   // the historical behavior for callers that do not know the lane state.
   const procurementLaneOff = opts.procurementLive === false;
-  const procurementDeferred = procurementLaneOff ? workloads.filter(isProcurementWorkload) : [];
+  // A Serp workload without a trigger category is the generic city x concept
+  // expansion (e.g. "academy Manchester NH"): the snippet screen needs a
+  // category, so it can never yield a trigger candidate yet it spends a shared
+  // query (or, for the procurement source, takes a slot without making one).
+  const uncategorized = workloads.filter((w) => isSerpTriggerWorkload(w) && !w.triggerCategory);
+  const procurementDeferred = [
+    ...(procurementLaneOff ? workloads.filter(isProcurementWorkload) : []),
+    ...uncategorized,
+  ].filter((w, i, all) => all.indexOf(w) === i);
   const serp = workloads.filter((w) => isSerpTriggerWorkload(w) && !procurementDeferred.includes(w));
   const nonSerp = workloads.filter((w) => !isSerpTriggerWorkload(w));
 
@@ -185,7 +193,8 @@ function scheduleTriggerSerpWorkloads(workloads = [], opts = {}) {
       citiesRepresented: [...new Set(selected.filter(isPublicWebTriggerWorkload).map((w) => w.city).filter(Boolean))],
       authorizedCities: geo.authorized.size ? [...geo.authorized] : null,
       outOfTerritoryDeferred: outOfTerritory.length,
-      procurementLaneDeferred: procurementDeferred.length,
+      procurementLaneDeferred: procurementDeferred.filter(isProcurementWorkload).length,
+      uncategorizedDeferred: uncategorized.length,
       deficits,
       cycleKey,
     },

@@ -114,7 +114,8 @@ function buildTriggerEventExecutionRouting({
       ? [{ reason: discovery.reason || discovery.kind, kind: discovery.kind }]
       : specialistBlocked
         ? [{ reason: specialistError?.message || specialistError?.code || 'scout_result_blocked',
-          kind: 'specialist_blocked', ...(specialistError?.code ? { errorCode: specialistError.code } : {}) }]
+          kind: 'specialist_blocked', ...(specialistError?.code ? { errorCode: specialistError.code } : {}),
+          ...(specialistError?.detail ? { detail: specialistError.detail } : {}) }]
       : workloadsDeferredByBudget
         ? [{ reason: 'trigger_workloads_deferred_by_cycle_budget', kind: 'budget',
           deferred: Number(plan.serpScheduling.serpDeferred), budget: Number(plan.serpScheduling.serpBudget ?? 0) }]

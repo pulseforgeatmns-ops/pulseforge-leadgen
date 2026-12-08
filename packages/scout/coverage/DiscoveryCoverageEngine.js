@@ -337,6 +337,7 @@ async function executeCoveragePlan(plan, searchDefinition, adapters = [], opts =
       errors.push({
         code: 'provider_error',
         message: err.message || String(err),
+        ...(err.detail ? { detail: err.detail } : {}),
         workload,
       });
     }

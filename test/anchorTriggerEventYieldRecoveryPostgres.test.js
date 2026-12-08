@@ -138,9 +138,10 @@ function serpHits(cat, nth) {
     // A vendor marketing result: generic business description, must stop at the snippet screen.
     hits.push(organic(10, 'Granite State Commercial Cleaning', 'https://www.cleaner-vendor.test/',
       'Commercial cleaning and janitorial services for offices. We clean offices across NH.'));
-  } else if (cat === C.opening_or_expansion) {
-    // Second query: a duplicate article about the same buyer (cross-source duplicate), plus an in-territory repeat.
-    hits.push({ ...CREDIBLE.granite.serp, link: 'https://www.biznh-news.test/granite-distribution-nashua', pageHtml: CREDIBLE.granite.html });
+    // A second outlet reporting the same buyer's event (cross-source duplicate).
+    if (cat === C.opening_or_expansion) {
+      hits.push({ ...CREDIBLE.granite.serp, position: 6, link: 'https://www.biznh-news.test/granite-distribution-nashua', pageHtml: CREDIBLE.granite.html });
+    }
   }
   return hits;
 }
