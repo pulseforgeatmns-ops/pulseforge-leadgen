@@ -6,6 +6,7 @@ const { verifyReading, followingPlaces, groundingProblem, containsName } = requi
 const { validateReading } = require('../contracts');
 const { CASES, NOW } = require('../eval/corpusIndex');
 const { clone } = require('../eval/readingBuilder');
+const { qualifyTriggerEventCandidate } = require('../../../../services/anchorTriggerEventQualification');
 
 const byId = (id) => CASES.find((c) => c.id === id);
 const verify = (c, reading) => verifyReading(validateReading(reading), c.pageText, { now: NOW });
@@ -24,6 +25,21 @@ test('every genuine honest reading verifies, with an observation shaped for the 
     assert.equal(res.shadow, true);
     assert.equal(res.admissionEligible, false, 'a verification result never grants admission in this release');
   }
+});
+
+test('a source-grounded shadow observation cannot substitute for canonical qualification evidence', () => {
+  const source = CASES.find((entry) => entry.truth.length > 0 && entry.id !== 'n20_landlord_vs_tenant');
+  const result = verify(source, clone(source.honest));
+  const event = result.events.find((candidate) => candidate.status === 'verified');
+  assert.ok(event, 'the deterministic verifier accepts the cited evidence');
+  const qualified = qualifyTriggerEventCandidate({
+    ...event.observation,
+    evidenceUrl: 'https://example.test/source',
+    qualificationStatus: 'qualified',
+  });
+  assert.equal(result.admissionEligible, false);
+  assert.equal(qualified.qualified, false);
+  assert.equal(qualified.reason, 'source_page_not_retrieved');
 });
 
 test('only verified events carry an observation; rejected and investigate events never do', () => {
