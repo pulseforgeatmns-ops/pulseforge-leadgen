@@ -163,6 +163,7 @@ test('owned Scout cycle uses canonical spend and Max recovery on real PostgreSQL
     const report = { state: 'blocked' };
     const maxReport = { missionId: args.cer.missionId, needsOperator: true };
     await journal.finish(report, maxReport);
+    await assert.rejects(journal.runStage('search', { intentId: 'late' }, () => assert.fail('terminal cycle dispatched')), INTERRUPTED);
     const next = await takeOver(args);
     const result = await executeOwnedScoutResearchCycle(next);
     assert.deepEqual(result, { ok: true, report, maxReport });

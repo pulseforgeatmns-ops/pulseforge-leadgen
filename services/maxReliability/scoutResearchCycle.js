@@ -70,6 +70,7 @@ async function openJournal({ ownership, owner, task, identity, runScoped, recove
     },
     get pending() { return checkpoint.stages.at(-1)?.state === 'attempted' ? checkpoint.stages.at(-1) : null; },
     async runStage(stage, detail, work) {
+      if (checkpoint.terminal) throw interrupted();
       const index = position++;
       const key = `${task.id}:${index}`;
       const prior = checkpoint.stages[index];
@@ -100,6 +101,7 @@ async function openJournal({ ownership, owner, task, identity, runScoped, recove
       return recoverPending(pending.key);
     },
     async finish(report, maxReport) {
+      if (checkpoint.terminal) return checkpoint.terminal;
       // Keep dispositions and evidence summaries after completion. Replay payloads
       // such as source page text and raw model output are no longer needed.
       await write({ ...checkpoint, stages: checkpoint.stages.map(({ result, ...stage }) => stage),
