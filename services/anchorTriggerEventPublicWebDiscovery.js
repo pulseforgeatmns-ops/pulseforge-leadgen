@@ -80,6 +80,7 @@ async function discoverTriggerEventSerpWorkload(searchDefinition = {}, opts = {}
         validateWithPlaces: opts.validateWithPlaces === true,
         placesProvider: opts.placesProvider,
         fetchPage: opts.fetchPage,
+        shadowReader: opts.shadowReader,
       },
     );
     outcomes.push({ hit, outcome });

@@ -106,6 +106,16 @@ async function investigateSerpHit(hit = {}, ctx = {}) {
     };
   }
 
+  // Shadow Evidence Reader seam (SPEC-SCOUT-P0-INTELLIGENCE-FOUNDATION-001).
+  // Inert unless a caller injects `ctx.shadowReader`; nothing in production does.
+  // Its record is observational only: it never feeds extraction, qualification,
+  // candidates, allocation or spend decisions, and a failure here is contained.
+  let shadowReading = null;
+  if (typeof ctx.shadowReader === 'function') {
+    try { shadowReading = await ctx.shadowReader({ page, category, hit }); } catch { shadowReading = null; }
+  }
+  const withShadow = (outcome) => (shadowReading ? { ...outcome, shadowReading } : outcome);
+
   let { observation, reason: extractionReason } = diagnoseTriggerEvent(page.pageText, category, ctx.freshness);
   if (!observation) {
     for (const alternate of alternates.filter((c) => c !== category)) {
@@ -119,13 +129,13 @@ async function investigateSerpHit(hit = {}, ctx = {}) {
     }
   }
   if (!observation) {
-    return {
+    return withShadow({
       rejected: true,
       stage: 'evidence_extraction',
       reason: 'event_evidence_incomplete',
       detail: extractionReason,
       sourceInvestigation: page,
-    };
+    });
   }
   const crossCategory = category !== ctx.triggerCategory
     ? { queriedCategory: ctx.triggerCategory, evaluatedCategory: category, route }
@@ -175,7 +185,7 @@ async function investigateSerpHit(hit = {}, ctx = {}) {
       city: facilityLocation,
     });
   }
-  return { rejected: false, candidate, sourceInvestigation: page };
+  return withShadow({ rejected: false, candidate, sourceInvestigation: page });
 }
 
 async function validateIdentityWithPlaces(candidate, { placesProvider, city } = {}) {

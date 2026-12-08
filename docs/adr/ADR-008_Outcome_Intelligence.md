@@ -1,5 +1,8 @@
 # ADR-008 — Outcome Intelligence
 
+> **Scoped amendment (ADR-SCOUT-P0-005).** Unchanged: outcome intelligence still never alters reasoning or confidence. The amendment concerns only model-driven research inside Scout, which feeds this system as ordinary verified evidence. See `docs/adr/ADR-SCOUT-P0-005_Model_Driven_Research_Intelligence.md`.
+
+
 | Field | Value |
 |---|---|
 | **Status** | Accepted |

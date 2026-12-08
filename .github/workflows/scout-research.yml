@@ -1,0 +1,30 @@
+name: Scout research intelligence
+on:
+  pull_request:
+    paths:
+      - 'packages/scout/research/**'
+      - 'scripts/scoutEvidenceReaderEval.js'
+      - 'services/anchorTriggerEventSourceInvestigation.js'
+      - 'services/anchorTriggerEventPublicWebDiscovery.js'
+      - 'services/anchorTriggerEventObservation.js'
+      - 'services/anchorTriggerEventSourcePage.js'
+      - 'services/anchorTriggerEventResearchBudget.js'
+      - 'utils/apiPricing.js'
+      - 'docs/SPEC-SCOUT-P0-INTELLIGENCE-FOUNDATION-001*.md'
+      - '.github/workflows/scout-research.yml'
+jobs:
+  offline:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - run: npm ci --ignore-scripts
+      # Hermetic: no network, no database, no paid call is possible in these tests.
+      - run: npm run test:scout:research
+      - run: node --test test/anchorTriggerEventYieldRecovery.test.js
+      # The checked-in results document must equal what the harness produces.
+      - run: node scripts/scoutEvidenceReaderEval.js --write "$RUNNER_TEMP/results.md" && diff -u docs/SPEC-SCOUT-P0-INTELLIGENCE-FOUNDATION-001-EVAL-RESULTS.md "$RUNNER_TEMP/results.md"
+      # A live run is never part of CI: it must refuse without explicit authorization.
+      - run: node scripts/scoutEvidenceReaderEval.js --live --model-id claude-sonnet-5-5 --max-usd 1 && exit 1 || test $? -eq 2

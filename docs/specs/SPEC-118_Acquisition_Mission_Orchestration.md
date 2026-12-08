@@ -1,5 +1,8 @@
 # SPEC-118 — Acquisition Mission Orchestration
 
+> **Scoped amendment (ADR-SCOUT-P0-005).** The deterministic-reasoning rule for mission health, confidence, blockers and "why" is unchanged. Scout research may use models to propose and interpret, but a model contribution enters a mission only as verified, source-attributed evidence through the existing contribution and qualification path. See `docs/adr/ADR-SCOUT-P0-005_Model_Driven_Research_Intelligence.md`.
+
+
 | Field | Value |
 |---|---|
 | **Status** | Implemented (v1 thin slice) |

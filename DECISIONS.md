@@ -74,6 +74,7 @@ Canonical Architectural Decision Records live in [`docs/adr/`](docs/adr/). This 
 | [ADR-089](docs/adr/ADR-089_Mission_Ownership_Shall_Not_Cross_Runtime_Boundaries.md) | Mission Ownership Shall Not Cross Runtime Boundaries | Accepted | Specialists execute only inside the runtime that owns the mission |
 | [ADR-090](docs/adr/ADR-090_Canonical_Execution_Routing.md) | Canonical Execution Routing | Accepted | Every executable intent is a Canonical Execution Request dispatched by one router |
 | [ADR-092](docs/adr/ADR-092_Identity_Before_Enrichment.md) | Identity Before Enrichment | Accepted | Business identity precedes enrichment; vertical keys are market hypotheses that expand into multi-source search strategies |
+| [ADR-SCOUT-P0-005](docs/adr/ADR-SCOUT-P0-005_Model_Driven_Research_Intelligence.md) | Model-driven research intelligence within Scout | Accepted (scoped; shadow only) | Models may hypothesize, plan, interpret and assess uncertainty inside Scout research; they may not manufacture evidence, authorize execution or spend, override budgets, bypass qualification or control persistence. Scoped amendment of ADR-005, ADR-008, SPEC-118 |
 
 ## Local proposals pending release approval
 

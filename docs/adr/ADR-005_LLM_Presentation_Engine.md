@@ -1,5 +1,8 @@
 # ADR-005 — LLM Presentation Engine
 
+> **Scoped amendment (ADR-SCOUT-P0-005).** Unchanged for Max conversation and every non-Scout surface. Within Scout's research function only, models may now propose hypotheses, research plans and source interpretations; every output remains a proposal verified deterministically against retrieved source text, and models still may not manufacture evidence, authorize execution or spend, override budgets, bypass qualification or control persistence. See `docs/adr/ADR-SCOUT-P0-005_Model_Driven_Research_Intelligence.md`.
+
+
 | Field | Value |
 |---|---|
 | **Status** | Accepted |
