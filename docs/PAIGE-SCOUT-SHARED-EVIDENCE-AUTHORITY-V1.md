@@ -9,6 +9,9 @@ and content SHA-256, the verifier and its method version, verification time,
 revocation state, and an expiry. Event claims also bind an event ID, status and
 status verification time. The consumer must resolve the latest authoritative
 event state; a previously active snapshot cannot override a cancellation.
+It must also resolve current verification authority so a stored verdict cannot
+override a later revocation. The source digest must come from an authorized
+snapshot resolver, not the claim itself.
 Source changes require re-verification, not a metadata refresh. Facts and
 derived conclusions must remain distinct.
 
@@ -50,9 +53,15 @@ binding is absent. Related records may change a preliminary classification,
 and every recovered source must be verified again. No historical row is
 modified or promoted by the inventory.
 
-The supplied production diagnostic establishes 25 rows and zero contract-ready
-rows, but not the per-row lineage fields. Execute this inventory in the live
-Render shell to establish the three counts; until then all 25 remain unclassified.
+The live read-only inventory completed: **25 of 25 are unresolved** under the
+explicit candidate-binding criteria; none is recoverable or classified as
+fresh-research-required by this inventory. Twenty-three evidence IDs embed CRM
+prospect identifiers, but an identifier inside an evidence ID is not an
+explicit, authoritative candidate binding. Two rows retain source locators.
+None retains a source snapshot, verifier identity, or verification timestamp.
+These rows remain historical CRM identity observations, not verified
+intelligence. Do not delete, backfill, or automatically verify them. No further
+historical investigation is planned absent an operational dependency.
 
 ## Admission dependency
 

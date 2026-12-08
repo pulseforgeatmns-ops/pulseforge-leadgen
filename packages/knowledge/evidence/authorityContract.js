@@ -26,6 +26,16 @@ function evaluateEvidenceAuthority(record, context = {}) {
   if (record.verification?.status !== 'verified' || !text(record.verification?.authority) ||
       !text(record.verification?.methodVersion) || !validTime(record.verification?.verifiedAt) ||
       record.verification.revokedAt) return fail('evidence_verification_not_current');
+  // Re-read authority: an old stored verdict cannot overrule a revocation.
+  const currentVerification = context.currentVerification;
+  if (!currentVerification || text(currentVerification.evidenceId) !== record.evidenceId ||
+      text(currentVerification.tenantId) !== tenantId ||
+      text(currentVerification.candidateId) !== candidateId ||
+      currentVerification.sourceSha256 !== record.source.contentSha256 ||
+      !validTime(currentVerification.verifiedAt))
+    return fail('evidence_verification_authority_missing');
+  if (currentVerification.status !== 'verified' || currentVerification.revokedAt)
+    return fail('evidence_verification_not_current');
   if (record.verification.sourceSha256 !== record.source.contentSha256) return fail('evidence_source_changed');
   // This digest must come from the authorized snapshot resolver, not the claim.
   if (!SHA256.test(text(context.currentSourceSha256)) ||
@@ -33,6 +43,7 @@ function evaluateEvidenceAuthority(record, context = {}) {
     return fail('evidence_source_changed');
   const now = Date.parse(context.now || new Date().toISOString());
   if (!Number.isFinite(now) || Date.parse(record.verification.verifiedAt) > now ||
+      Date.parse(currentVerification.verifiedAt) > now ||
       !validTime(record.freshness?.expiresAt) || Date.parse(record.freshness.expiresAt) <= now)
     return fail('evidence_expired');
   if (record.event != null) {

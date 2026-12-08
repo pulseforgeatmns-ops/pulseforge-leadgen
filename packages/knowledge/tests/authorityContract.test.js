@@ -18,6 +18,8 @@ function fixture() {
 }
 const context = () => ({ tenantId: '10', candidateId: 'candidate-1', now: NOW,
   currentSourceSha256: SOURCE_HASH,
+  currentVerification: { evidenceId: 'ev-1', tenantId: '10', candidateId: 'candidate-1',
+    sourceSha256: SOURCE_HASH, status: 'verified', verifiedAt: '2026-12-07T12:00:00.000Z' },
   currentEvent: { id: 'event-1', tenantId: '10', candidateId: 'candidate-1',
     status: 'active', statusVerifiedAt: '2026-12-08T10:00:00.000Z' } });
 
@@ -41,6 +43,15 @@ test('rejects changed source content and modified claims', () => {
 test('rejects revoked verification', () => {
   const row = fixture(); row.verification.revokedAt = '2026-12-08T09:00:00.000Z';
   assert.equal(evaluateEvidenceAuthority(row, context()).code, 'evidence_verification_not_current');
+});
+test('rejects a later revocation despite a stored verified verdict', () => {
+  const ctx = context(); ctx.currentVerification.status = 'revoked';
+  ctx.currentVerification.revokedAt = '2026-12-08T09:00:00.000Z';
+  assert.equal(evaluateEvidenceAuthority(fixture(), ctx).code, 'evidence_verification_not_current');
+});
+test('rejects a verification authority resolved for another tenant', () => {
+  const ctx = context(); ctx.currentVerification.tenantId = '11';
+  assert.equal(evaluateEvidenceAuthority(fixture(), ctx).code, 'evidence_verification_authority_missing');
 });
 test('rejects cancelled authoritative event', () => {
   const ctx = context(); ctx.currentEvent.status = 'cancelled';
