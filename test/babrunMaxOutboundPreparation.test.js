@@ -171,3 +171,17 @@ test('tenant-10 grant inactive skips preparation demand in observability', async
   assert.equal(observed.prepareRequested, 0);
   assert.equal(observed.prepareSkippedReason, 'grant_inactive');
 });
+
+test('shadow grant reports refill authority separately from daily shadow preparation', async () => {
+  const observed = await capturePreparationObservability({
+    store: { tenantId: '10', envelope: async () => null, items: async () => [] },
+    program: { mode: 'shadow', policy: { dailyCap: 1, totalCap: 1, startHour: 9,
+      endHour: 17, timeZone: 'America/New_York', spacingMinutes: 60 } },
+    operating: { planningDailyCapacity: 1, authorizationLimitedCapacity: 1,
+      dispatchCapacityNow: 1, governor: 'proceed' },
+    cleanInventory: 1,
+    now: businessWindow,
+  });
+  assert.equal(observed.prepareRequested, 0);
+  assert.equal(observed.prepareSkippedReason, 'shadow_refill_not_authorized');
+});

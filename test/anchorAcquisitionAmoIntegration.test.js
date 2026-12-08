@@ -231,7 +231,7 @@ describe('Anchor acquisition AMO integration', { skip: pgSkip, timeout: 120000 }
   });
 
   it('blocks Josh at Max qualification and prevents Paige variants', async () => {
-    const mission = { id: 'daily', tenantId: '10', clientId: 10 };
+    const mission = { id: 'daily', tenantId: '10', clientId: 10, missionKind: 'facility_buyer' };
     const maxResult = await runMaxPrioritization({
       mission,
       pool,
