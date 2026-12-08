@@ -1,6 +1,8 @@
 'use strict';
 
 const { persistDecision, buildRecord, latestDecision } = require('./acquisitionCandidateDecision');
+const { checkScopedEvidence } = require('./paigeGovernancePolicy');
+const { loadPaigeEvidenceAuthority } = require('./paigeEvidenceAuthority');
 
 const BUYER_EVIDENCE_KINDS = new Set([
   'facility_operator',
@@ -31,7 +33,10 @@ function dedupeEvidence(items = []) {
     const key = `${source.toLowerCase()}|${statement.toLowerCase()}|${subjectId}`;
     if (seen.has(key)) continue;
     seen.add(key);
-    out.push({ statement, source, observedAt, kind, candidateId: subjectId || null });
+    out.push({ id: asText(item.id) || null, statement, source, observedAt, kind, candidateId: subjectId || null,
+      tenantId: asText(item.tenantId || item.tenant_id || item.provenance?.tenantId) || null,
+      eventId: asText(item.eventId || item.event_id) || null,
+      sourceUrl: asText(item.sourceUrl || item.source_url) || null });
   }
   return out;
 }
@@ -110,6 +115,19 @@ function evaluateFacilityBuyerCandidate(row = {}, context = {}) {
     contactEvidence: row.contactEvidence || null,
   };
 
+  if (context.tenantId) {
+    const scope = checkScopedEvidence({ candidateId:row.candidateId || row.id, evidence }, { tenantId: context.tenantId,
+      candidateId: row.candidateId || row.id, evidenceAuthority: context.evidenceAuthority,
+      authoritativeEvents: context.authoritativeEvents,
+      now: context.now });
+    if (!scope.ok) {
+      record.evidence = [];
+      record.purchasingSignals = [];
+      record.disqualifiers.push(scope.code);
+      return { disposition: 'defer', eligible: false, code: scope.code, record };
+    }
+  }
+
   if (/office.?interior|interior.?design|furniture/i.test(`${row.name || ''} ${facilityContext.vertical}`)) {
     if (!hasSubstantiveBuyerEvidence(evidence)) {
       record.disqualifiers.push('misclassified_office_interiors_without_buyer_evidence');
@@ -144,7 +162,10 @@ async function applyFacilityBuyerQualification(prioritizationPayload, { mission,
   const rankedTargets = [];
   const held = [];
   for (const row of priorities) {
-    const evaluation = evaluateFacilityBuyerCandidate(row, { allowHistoricalInvestigation: true });
+    const authority = await loadPaigeEvidenceAuthority(pool, { tenantId,
+      candidateId:row.candidateId || row.id, row:{ evidence:normalizedEvidenceRows(row) } });
+    const evaluation = evaluateFacilityBuyerCandidate(row, { tenantId,
+      ...authority, allowHistoricalInvestigation: true });
     await persistDecision(pool, {
       tenantId,
       candidateId: row.candidateId || row.id,
@@ -187,7 +208,10 @@ async function requalifyHistoricalCandidate(pool, {
     acquisition_metadata: crm.acquisition_metadata,
     evidence: crm.acquisition_metadata?.evidence,
   };
-  const evaluation = evaluateFacilityBuyerCandidate(row, { allowHistoricalInvestigation: true });
+  const authority = await loadPaigeEvidenceAuthority(pool, { tenantId:String(tenantId),
+    candidateId, row:{ evidence:normalizedEvidenceRows(row) } });
+  const evaluation = evaluateFacilityBuyerCandidate(row, { tenantId: String(tenantId),
+    ...authority, allowHistoricalInvestigation: true });
   await persistDecision(pool, {
     tenantId: String(tenantId),
     candidateId,

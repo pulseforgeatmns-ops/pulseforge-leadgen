@@ -1,5 +1,6 @@
 'use strict';
 const { createHash } = require('crypto');
+const { checkEvidenceBoundClaims, checkTriggerClaim } = require('../../../services/paigeGovernancePolicy');
 const {
   validateAnchorSocialCopy,
   buildAnchorCopyDoctrineViolationError,
@@ -26,6 +27,13 @@ function assertApproval(a, account) {
 }
 function assertSocialCopy(a) {
   if (!a.body || typeof a.body !== 'string') throw new Error('content_required');
+  const claims = checkEvidenceBoundClaims({ body: a.body }, { tenantId: String(a.tenantId),
+    tenantKnowledge: { tenantId: String(a.tenantId), approvedClaims: [] } });
+  if (!claims.ok) throw new Error(claims.code);
+  const trigger = checkTriggerClaim({ body: a.body }, {
+    tenantId: String(a.tenantId), candidateId: a.provenance?.candidateId || null,
+  });
+  if (!trigger.ok) throw new Error(trigger.code);
   // Text-only adapters must never silently discard approved media or auxiliary content.
   if ((a.mediaRefs && (!Array.isArray(a.mediaRefs) || a.mediaRefs.length)) || a.meta?.firstComment || a.meta?.first_comment) throw new Error('unsupported_social_media_or_first_comment');
   if (Number(a.clientId) !== 10) return;
