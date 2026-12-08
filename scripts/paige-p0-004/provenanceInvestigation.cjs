@@ -1,32 +1,149 @@
 #!/usr/bin/env node
 'use strict';
 /**
- * PAIGE-P0-004 Workstream A: case-level provenance investigation.
+ * PAIGE-P0-004: case-level provenance investigation. STANDALONE: needs only the
+ * deployed service's own `pg` module and DATABASE_URL, no repository files, so it
+ * can be pasted into a Render shell as `node - [flags] <<'EOF' ... EOF`.
  *
  * READ ONLY. One BEGIN READ ONLY transaction, SELECT-only, statement timeout.
- * Communication bodies are read into memory solely to compute sha256 copy
- * hashes and are never printed; before output the report is checked against
- * every fetched body and the run fails closed if any body text would be shown.
+ * Communication bodies are read into memory solely to compute sha256 copy hashes
+ * and are never printed; before output the report is checked against every
+ * fetched body and the run fails closed if any body text would be shown.
  *
- *   node scripts/paige-p0-004/provenanceInvestigation.cjs [--tenant N]
- *        [--expect-exceptions 15] [--expect-unclassified 2] [--include-clean]
+ * PROVISIONAL CLASSIFICATION: the original PAIGE-P0-002 v2 diagnostic predicates
+ * (10 missing-variant, 5 copy-mismatch, 2 unclassified) could not be recovered in
+ * this environment. Section `rawFacts` is classification-free; `cases` use this
+ * script's own predicates and are labelled provisional. Nothing is forced to 15/5/2.
+ *
+ *   flags: --tenant N  --include-clean  --expect-copy-mismatch 5  --expect-unclassified 2  --expect-exceptions 15
  */
-process.env.DOTENV_CONFIG_QUIET = 'true'; // dotenv's banner must not pollute the JSON on stdout
+process.env.DOTENV_CONFIG_QUIET = 'true';
 const { createHash } = require('node:crypto');
-const path = require('node:path');
-const root = path.join(__dirname, '..', '..');
-const pool = require(path.join(root, 'db'));
-const { contentHash } = require(path.join(root, 'packages/capabilities/contentPublication/approvalBinding'));
-const P = require(path.join(root, 'services/paigeProvenance'));
+const { Pool } = require('pg');
+const pool = new Pool({ connectionString: process.env.DATABASE_URL, ssl: String(process.env.DATABASE_SSL || '').toLowerCase() === 'false' ? false : { rejectUnauthorized: false } });
 
+// --- approval content hash: byte-identical to packages/capabilities/contentPublication/approvalBinding.js ---
+function stable(value) {
+  if (Array.isArray(value)) return value.map(stable);
+  if (value && typeof value === 'object') return Object.fromEntries(Object.keys(value).sort().map((k) => [k, stable(value[k])]));
+  return value;
+}
+const hashOf = (value) => createHash('sha256').update(JSON.stringify(stable(value))).digest('hex');
+const contentHash = (a) => hashOf({ id: a.id, tenantId: a.tenantId, clientId: a.clientId, platform: a.platform, body: a.body, label: a.label, mediaRefs: a.mediaRefs, meta: a.meta,
+  missionId: a.missionId, contentObjective: a.contentObjective, businessId: a.businessId, companyName: a.companyName, contentType: a.contentType, provenance: a.provenance });
+
+// --- provisional classification (was services/paigeProvenance.js) ---
+const REASONS = Object.freeze({
+  MIRROR_MISSING: 'mirror_missing',                 // pending artifact with no pending_comments row behind it
+  MIRROR_STATE_MISMATCH: 'mirror_state_mismatch',   // artifact and mirror disagree on the decision state
+  MIRROR_COPY_MISMATCH: 'mirror_copy_mismatch',     // artifact body hash differs from the mirrored copy hash
+  STALE_PENDING: 'stale_pending',                   // pending beyond the review window
+  APPROVED_WITHOUT_BINDING: 'approved_without_binding',
+  APPROVED_BINDING_CONTENT_DRIFT: 'approved_binding_content_drift',
+  PUBLISH_STATE_WITHOUT_APPROVAL: 'publish_state_without_approval',
+  LEGACY_PUBLISHED_APPROVAL_STATE: 'legacy_published_approval_state',
+  DUPLICATE_COPY: 'duplicate_copy_in_queue',
+  ORPHAN_PENDING_COMMENT: 'pending_comment_without_artifact',
+  BACKLOG_ARTIFACT_MISSING: 'backlog_points_to_missing_artifact',
+});
+
+const STALE_PENDING_DAYS = 14;
+const STUCK_PUBLISHING_MS = 60 * 60 * 1000;
+
+function queueExceptionReasons(a, ctx = {}) {
+  const now = ctx.now || new Date();
+  const reasons = [];
+  const pending = a.approval_state === 'PENDING_APPROVAL';
+  const mirror = ctx.mirror || null;
+  if (pending) {
+    if (!a.pending_comment_id || !mirror) reasons.push(REASONS.MIRROR_MISSING);
+    else if (mirror.status !== 'pending') reasons.push(REASONS.MIRROR_STATE_MISMATCH);
+    if (now - new Date(a.created_at) > STALE_PENDING_DAYS * 86_400_000) reasons.push(REASONS.STALE_PENDING);
+  }
+  if (mirror && a.body_sha256 && mirror.copy_sha256 && a.body_sha256 !== mirror.copy_sha256) reasons.push(REASONS.MIRROR_COPY_MISMATCH);
+  if (a.approval_state === 'APPROVED') {
+    if (!a.approval_binding) reasons.push(REASONS.APPROVED_WITHOUT_BINDING);
+    else if (a.approval_binding.contentHash && ctx.currentContentHash && a.approval_binding.contentHash !== ctx.currentContentHash) reasons.push(REASONS.APPROVED_BINDING_CONTENT_DRIFT);
+  }
+  if (a.approval_state !== 'APPROVED' && a.approval_state !== 'PUBLISHED' && ['PUBLISHING', 'PUBLISHED', 'VERIFYING', 'UNKNOWN'].includes(a.publish_state)) reasons.push(REASONS.PUBLISH_STATE_WITHOUT_APPROVAL);
+  if (a.approval_state === 'PUBLISHED') reasons.push(REASONS.LEGACY_PUBLISHED_APPROVAL_STATE);
+  if (ctx.duplicateOf && ctx.duplicateOf.length) reasons.push(REASONS.DUPLICATE_COPY);
+  return reasons;
+}
+
+/**
+ * Publication classes. Only `verified_published` is a clean terminal state.
+ * `unclassified_*` means the stored evidence cannot establish what happened.
+ */
+function classifyPublication(a, ctx = {}) {
+  const now = ctx.now || new Date();
+  const pub = a.publication && typeof a.publication === 'object' ? a.publication : {};
+  const receipt = pub.receipt || null;
+  const postId = pub.providerPostId || (receipt && receipt.externalPostId) || null;
+  const touched = a.publish_state !== 'NOT_PUBLISHED' || a.published_at || a.published_url || a.approval_state === 'PUBLISHED' || Object.keys(pub).length > 0;
+  if (!touched) return { relevant: false };
+  const base = { relevant: true, hasReceipt: !!postId, hasUrl: !!a.published_url, hasBinding: !!a.approval_binding, verified: !!pub.verificationContentHash };
+  if (a.publish_state === 'PUBLISHED' && postId && a.published_url && base.verified && base.hasBinding) return { ...base, class: 'verified_published' };
+  if (a.publish_state === 'PUBLISHED' && !postId && !Object.keys(pub).length) return { ...base, class: 'unclassified_legacy_published_no_evidence' };
+  if (a.publish_state === 'PUBLISHED') return { ...base, class: 'unclassified_published_incomplete_evidence' };
+  if (a.publish_state === 'VERIFYING' && postId) return { ...base, class: 'accepted_unverified' };
+  if (a.publish_state === 'UNKNOWN') return { ...base, class: 'outcome_unknown' };
+  if (a.publish_state === 'PUBLISHING') return { ...base, class: now - new Date(a.updated_at) > STUCK_PUBLISHING_MS ? 'outcome_unknown' : 'in_flight' };
+  if (a.publish_state === 'FAILED') return { ...base, class: 'failed' };
+  return { ...base, class: 'unclassified_residue_on_unpublished' }; // e.g. NOT_PUBLISHED but url/timestamp/legacy state present
+}
+
+function actionableStatus(a, reasons, pubClass) {
+  if (a.approval_state === 'REJECTED') return { status: 'terminal', why: 'rejected' };
+  if (pubClass && pubClass.class === 'verified_published') return { status: 'terminal', why: 'verified_published' };
+  if (pubClass && (pubClass.class === 'outcome_unknown' || pubClass.class === 'accepted_unverified')) return { status: 'blocked', why: `reconcile_before_any_new_post:${pubClass.class}` };
+  const hard = reasons.filter((r) => [REASONS.MIRROR_MISSING, REASONS.MIRROR_STATE_MISMATCH, REASONS.MIRROR_COPY_MISMATCH, REASONS.APPROVED_BINDING_CONTENT_DRIFT, REASONS.APPROVED_WITHOUT_BINDING, REASONS.PUBLISH_STATE_WITHOUT_APPROVAL].includes(r));
+  if (hard.length) return { status: 'blocked', why: hard.join(',') };
+  if (a.approval_state === 'PENDING_APPROVAL') return { status: 'actionable_now', why: 'awaiting_operator_decision' };
+  if (a.approval_state === 'APPROVED' && a.publish_state === 'NOT_PUBLISHED') return { status: 'actionable_now', why: 'approved_awaiting_publication' };
+  return { status: 'review', why: 'no_rule_matched' };
+}
+
+// Only identifier-like lineage keys are surfaced; values must be short id-shaped scalars (never prose).
+const LINEAGE_KEY = /(revis|supersed|parent|origin|lineage|delegation|mission|backlog|artifact|source_?id|previous|replace)/i;
+const ID_VALUE = /^[A-Za-z0-9_.:-]{1,80}$/;
+function lineageRefs(...objs) {
+  const out = {};
+  const walk = (o, prefix, depth) => {
+    if (!o || typeof o !== 'object' || depth > 3) return;
+    for (const [k, v] of Object.entries(o)) {
+      const key = prefix ? `${prefix}.${k}` : k;
+      if (LINEAGE_KEY.test(k) && (typeof v === 'string' || typeof v === 'number') && ID_VALUE.test(String(v))) out[key] = v;
+      else if (v && typeof v === 'object' && !Array.isArray(v)) walk(v, key, depth + 1);
+    }
+  };
+  objs.forEach((o, i) => walk(o, ['meta', 'provenance', 'publication'][i] || `o${i}`, 0));
+  return out;
+}
+
+
+const P = { REASONS, queueExceptionReasons, classifyPublication, actionableStatus, lineageRefs };
 const arg = (n, d = null) => { const i = process.argv.indexOf(n); return i > -1 ? process.argv[i + 1] : d; };
 const sha = (s) => (s == null ? null : createHash('sha256').update(String(s)).digest('hex'));
 const camel = (r) => ({ id: r.id, tenantId: r.tenant_id, clientId: r.client_id, platform: r.platform, missionId: r.mission_id, label: r.label, body: r.body, meta: r.meta, provenance: r.provenance,
   mediaRefs: r.media_refs, approvalBinding: r.approval_binding, businessId: r.business_id, companyName: r.company_name, contentType: r.content_type, contentObjective: r.content_objective });
 
+// Classification-free tallies of the stored states, so any predicate can be checked against them.
+function rawFacts(arts, mirrors) {
+  const tally = {};
+  for (const a of arts) {
+    const m = a.pending_comment_id ? mirrors.get(String(a.pending_comment_id)) : null;
+    const k = [`approval=${a.approval_state}`, `publish=${a.publish_state}`, `mirror=${m ? m.status : (a.pending_comment_id ? 'row_missing' : 'no_pointer')}`,
+      `binding=${a.approval_binding ? 'yes' : 'no'}`, `publication_json=${Object.keys(a.publication || {}).length ? 'present' : 'empty'}`, `url=${a.published_url ? 'yes' : 'no'}`,
+      `mirror_copy_equal=${m ? String(sha(a.body) === sha(m.comment)) : 'n/a'}`].join(' | ');
+    tally[k] = (tally[k] || 0) + 1;
+  }
+  return { artifactStateCombinations: Object.entries(tally).sort((x, y) => y[1] - x[1]).map(([state, count]) => ({ state, count })) };
+}
+
 async function main() {
   const tenant = arg('--tenant') ? Number(arg('--tenant')) : null;
-  const expectEx = Number(arg('--expect-exceptions', 15)); const expectUn = Number(arg('--expect-unclassified', 2));
+  const expectEx = Number(arg('--expect-exceptions', 15)); const expectUn = Number(arg('--expect-unclassified', 2)); const expectCopy = Number(arg('--expect-copy-mismatch', 5));
   const now = new Date();
   const c = await pool.connect();
   const bodies = [];
@@ -102,9 +219,14 @@ async function main() {
     const report = { spec: 'PAIGE-P0-004', generatedAt: now.toISOString(), readOnly: true, scope: tenant ? { clientId: tenant } : 'all_tenants',
       totals: { artifactsScanned: arts.length, queueExceptionCases: exCases.length + orphans.length, ofWhichArtifactCases: exCases.length, ofWhichOrphanPendingComments: orphans.length, unclassifiedPublicationRecords: unclassified.length },
       reasonCounts: byReason,
-      reconciliation: { reportedQueueExceptions: expectEx, found: exCases.length + orphans.length, queueExceptionsMatch: exCases.length + orphans.length === expectEx,
-        reportedUnclassifiedPublications: expectUn, foundUnclassified: unclassified.length, unclassifiedMatch: unclassified.length === expectUn,
-        note: 'Case predicates are defined in services/paigeProvenance.js. If counts differ from the PAIGE-P0-003 report, the PAIGE-P0-003 selection rule differs from these predicates: send that rule and the case ids it named, do not force a match.' },
+      provisional: true, originalP0002PredicatesRecovered: false,
+      rawFacts: rawFacts(arts, mirrors),
+      reconciliation: {
+        original: { queueExceptions: expectEx, missingVariant: expectEx - expectCopy, copyMismatch: expectCopy, unclassifiedPublications: expectUn },
+        thisScript: { copyMismatchCases: byReason[P.REASONS.MIRROR_COPY_MISMATCH] || 0, unclassifiedPublications: unclassified.length, allQueueExceptionCases: exCases.length + orphans.length,
+          missingVariantCases: 'not computable: the P0-002 definition of "missing variant" was not recovered' },
+        copyMismatchMatches: (byReason[P.REASONS.MIRROR_COPY_MISMATCH] || 0) === expectCopy, unclassifiedMatches: unclassified.length === expectUn,
+        note: 'Provisional. Send the original PAIGE-P0-002 v2 SQL and these predicates are replaced by it; a mismatch is reported, never forced.' },
       optionalSources: { backlog: backlogRes.unavailable || 'ok' },
       cases, orphanPendingComments: orphans };
     const text = JSON.stringify(report, null, 2);
@@ -113,4 +235,6 @@ async function main() {
     console.log(text);
   } finally { try { await c.query('ROLLBACK'); } catch (_) { /* already ended */ } c.release(); await pool.end(); }
 }
-main().catch((e) => { console.error('provenance investigation failed:', e.code || e.message); process.exitCode = 1; });
+
+if (!process.env.PAIGE_PROVENANCE_NO_MAIN) main().catch((e) => { console.error('provenance investigation failed:', e.code || e.message); process.exitCode = 1; });
+else module.exports = P;

@@ -132,6 +132,8 @@ class PaigeSchemaNotMigratedError extends Error {
   constructor(missing) { super('paige_schema_not_migrated'); this.code = 'paige_schema_not_migrated'; this.missing = missing; }
 }
 
+let warned = false;
+
 /** What an ensureSchema() does in each mode. `legacy` runs the supplied DDL; `verify` never writes. */
 async function ensureOrVerify(db, tables, legacyDdl, env = process.env) {
   if (mode(env) === 'verify') {
@@ -139,6 +141,7 @@ async function ensureOrVerify(db, tables, legacyDdl, env = process.env) {
     if (!v.ok) throw new PaigeSchemaNotMigratedError(v.missing);
     return { mode: 'verify', ok: true };
   }
+  if (!warned) { warned = true; console.warn('[paige-schema] legacy runtime DDL is active; set PAIGE_SCHEMA_MODE=verify once the canonical migrations are applied (docs/PAIGE-P0-004-SCHEMA-REVIEW.md).'); }
   await legacyDdl();
   return { mode: 'legacy', ok: true };
 }

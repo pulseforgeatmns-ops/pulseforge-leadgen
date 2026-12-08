@@ -8,7 +8,9 @@ const { execFileSync } = require('node:child_process');
 const path = require('node:path');
 const { Pool } = require('pg');
 const { createHash, randomUUID } = require('node:crypto');
-const P = require('../services/paigeProvenance');
+process.env.PAIGE_PROVENANCE_NO_MAIN = '1';
+const P = require('../scripts/paige-p0-004/provenanceInvestigation.cjs');
+delete process.env.PAIGE_PROVENANCE_NO_MAIN;
 const { ensureSocialContentArtifactsTable } = require('../packages/capabilities/contentGeneration/SocialContentStore');
 
 const url = process.env.PAIGE_PROVENANCE_TEST_DATABASE_URL;
@@ -86,12 +88,37 @@ describe('PAIGE-P0-004 provenance classification (pure)', () => {
     assert.equal(r.orphanPendingComments.length, 1);
     assert.equal(r.cases.find((c) => c.artifactId === ids.clean), undefined);
     assert.match(by[ids.noMirror].copyHashes.artifactBodySha256, /^[0-9a-f]{64}$/);
-    assert.equal(r.reconciliation.queueExceptionsMatch, false); // 15 expected, synthetic set differs: must be reported, not forced
+    assert.equal(r.provisional, true); assert.equal(r.originalP0002PredicatesRecovered, false);
+    assert.equal(r.reconciliation.copyMismatchMatches, false); // 5 expected; the synthetic set differs and must be reported, not forced
+    assert.match(String(r.reconciliation.thisScript.missingVariantCases), /not computable/);
+    assert.ok(r.rawFacts.artifactStateCombinations.length >= 5);
     assert.ok(by[ids.noMirror].chronology.length >= 2);
   });
 
   it('cannot write: the transaction is READ ONLY', async () => {
     const c = await pool.connect();
     try { await c.query('BEGIN READ ONLY'); await assert.rejects(c.query("UPDATE pending_comments SET status='x'"), /read-only transaction/); } finally { await c.query('ROLLBACK'); c.release(); }
+  });
+});
+
+describe('standalone: runnable from stdin with only pg, no repository files', () => {
+  it('has no relative or repository requires', () => {
+    const src = require('node:fs').readFileSync(path.join(__dirname, '..', 'scripts/paige-p0-004/provenanceInvestigation.cjs'), 'utf8');
+    const reqs = [...src.matchAll(/require\(['"]([^'"]+)['"]\)/g)].map((m) => m[1]);
+    assert.deepEqual([...new Set(reqs)].sort(), ['node:crypto', 'pg']);
+  });
+  (url ? it : it.skip)('executes via `node -` with a heredoc-style stdin from an unrelated directory', () => {
+    const src = require('node:fs').readFileSync(path.join(__dirname, '..', 'scripts/paige-p0-004/provenanceInvestigation.cjs'), 'utf8');
+    const out = execFileSync('node', ['-', '--tenant', '10'], { input: src, cwd: path.join(__dirname, '..'), env: { ...process.env, DATABASE_URL: url, DATABASE_SSL: 'false' }, encoding: 'utf8' });
+    assert.equal(JSON.parse(out).readOnly, true);
+  });
+});
+
+describe('the pasted command in the doc is the file', () => {
+  it('docs/PAIGE-P0-004-WORKSTREAM-A.md embeds the script byte for byte', () => {
+    const fs = require('node:fs');
+    const doc = fs.readFileSync(path.join(__dirname, '..', 'docs/PAIGE-P0-004-WORKSTREAM-A.md'), 'utf8');
+    const src = fs.readFileSync(path.join(__dirname, '..', 'scripts/paige-p0-004/provenanceInvestigation.cjs'), 'utf8');
+    assert.ok(doc.includes(`node - > /tmp/paige-provenance.json <<'EOF'\n${src}EOF\n`));
   });
 });
