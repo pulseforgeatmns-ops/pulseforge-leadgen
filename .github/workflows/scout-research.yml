@@ -29,7 +29,12 @@ jobs:
       - run: npm run test:scout:research
       - run: node --test test/anchorTriggerEventYieldRecovery.test.js test/scoutResearchMemory.test.js test/scoutIntelligenceMemory.test.js test/scoutMarketMemory.test.js
       # Real PostgreSQL verification of durable research memory. A skip is a failure here: the point is that it ran.
-      - run: node --test test/scoutResearchMemoryPostgres.test.js | tee "$RUNNER_TEMP/pg.log"; grep -q '^# skipped 0' "$RUNNER_TEMP/pg.log" && grep -q '^# fail 0' "$RUNNER_TEMP/pg.log"
+      - shell: bash
+        run: |
+          node --test test/scoutResearchMemoryPostgres.test.js | tee "$RUNNER_TEMP/pg.log"
+          grep -Eq '^# pass [1-9][0-9]*$' "$RUNNER_TEMP/pg.log"
+          grep -qx '# skipped 0' "$RUNNER_TEMP/pg.log"
+          grep -qx '# fail 0' "$RUNNER_TEMP/pg.log"
       # The checked-in results document must equal what the harness produces.
       - run: node scripts/scoutEvidenceReaderEval.js --write "$RUNNER_TEMP/results.md" && diff -u docs/SPEC-SCOUT-P0-INTELLIGENCE-FOUNDATION-001-EVAL-RESULTS.md "$RUNNER_TEMP/results.md"
       # A live run is never part of CI: it must refuse without explicit authorization.
