@@ -15,6 +15,8 @@ Status: **prepared, not authorized for production execution**.
 
 ## Proposed execution, only after separate approval
 
+**Required order:** approve the exact migration and deployed commit; run the read-only dependency preflight; execute the versioned migration through the approved migration operator; verify tables, constraints and both indexes; only then deploy the verification-only runtime code. Deploying this PR's runtime change before the migration would make organic-social access fail closed with `paige_organic_schema_missing`. This ordering is a release gate, not an instruction to execute now.
+
 Run the single versioned forward file inside a transaction with `ON_ERROR_STOP=1`, using the production migration operator:
 
 ```bash
@@ -22,6 +24,10 @@ cd /app && psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -1 -f migrations/2026-10-07-p
 ```
 
 Do not run runtime `ensureSchema` as a substitute for the versioned file. Verify all three tables, their columns, primary/unique keys and two indexes from the catalog. Then run the application's schema check read-only. Record that verification alongside the applied commit and SQL hashes.
+
+## Reconciliation with draft #1275
+
+The three-table migration already contains `paige_media_assets_client_discovered_idx` and `paige_content_backlog_client_state_idx`; neither index is lost by removing runtime DDL here. Draft #1275 adds the former index to its retained legacy runtime path, which is unnecessary after this PR's migration-first cutover. Its separate `paige_social_content_artifacts` creating migration addresses an artifact-table dependency outside these three tables and must be reviewed independently before any migration-only fresh database build. Its read-only schema verification and dependency tooling may be retained in a follow-up focused PR. Do not merge #1275's legacy organic `ensureSchema` wrapper over this verification-only implementation; that would restore a second schema owner.
 
 ## Rollback decision
 
