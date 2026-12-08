@@ -23,7 +23,7 @@ TASK: propose a ranked research plan. Each intent is one search for a buyer-side
   reflector: `${COMMON}
 TASK: diagnose why strategies did or did not yield, using ONLY the numbered funnel facts. Every diagnosis, note and plan change must cite fact ids that exist. Probable causes: ${PROBABLE_CAUSES.join(', ')}. Note kinds: ${MEMORY_KINDS.join(', ')}. Plan change actions: ${PLAN_CHANGE_ACTIONS.join(', ')}. Say insufficient_data rather than inventing a cause. Version "${REFLECTION_VERSION}".`,
   investigator: `${COMMON}
-TASK: a source page was found that might hold a qualifying event but lacks one material fact. Propose exactly one next step (${NEXT_STEP_ACTIONS.join(', ')}). It must follow from a passage you quote verbatim from the page, and a link target must be a link that appears on the page. Do not propose anything that is not supported by the page. Version "${NEXT_STEP_VERSION}".`,
+TASK: a source page was found that might hold a qualifying event but lacks one material fact. Propose exactly one next step (${NEXT_STEP_ACTIONS.join(', ')}). Use a linked page if it can answer the question. Otherwise propose a new search query aimed at the missing date, location or operator. Anchor either action in a passage you quote from the page. A link target must appear on the page. Version "${NEXT_STEP_VERSION}".`,
 });
 
 const neutralize = (t) => String(t == null ? '' : t).replace(/<\s*\/?\s*research_data[^>]*>/gi, '[removed-delimiter]');
@@ -40,7 +40,7 @@ function comprehensionContent({ mission, objectiveText, nonce = newNonce() }) {
 function plannerContent({ mission, comprehension, notes = [], observations = [], attempt = 1, feedback = [], nonce = newNonce() }) {
   return [`missionId: ${mission.missionId}`, `targetingHash: ${mission.targetingHash}`, `attempt: ${attempt}`, `maximum intents: ${mission.serpQueries}`,
     `approved categories: ${[...mission.categories].join(', ')}`, `approved cities: ${[...mission.cities].join(', ')}`,
-    `comprehension: ${j({ restatement: comprehension.restatement, targetBuyer: comprehension.targetBuyer, categories: comprehension.categories, cities: comprehension.cities })}`,
+    'Validated objective comprehension (data):', wrap(nonce, j({ restatement: comprehension.restatement, targetBuyer: comprehension.targetBuyer, successCriteria: comprehension.successCriteria })),
     feedback.length ? `Your previous plan was rejected. Fix these findings (code-generated):\n${safeFindings(feedback)}` : null,
     'Prior funnel observations and advisory notes (data):', wrap(nonce, j({ observations, notes: notes.map((n) => ({ kind: n.kind, text: n.text, lifecycle: n.lifecycle, weight: n.weight })) }))]
     .filter(Boolean).join('\n');
@@ -51,7 +51,11 @@ function reflectorContent({ missionId, cycleId, facts, nonce = newNonce() }) {
 }
 
 function investigatorContent({ hit, nonce = newNonce() }) {
-  return [`sourceId: ${hit.sourceId}`, `missing: ${hit.missing || 'a material fact'}`, `links on page: ${[...(hit.linkedUrls || [])].slice(0, 20).join(' | ')}`, 'Page text (data):', wrap(nonce, String(hit.pageText || '').slice(0, 12000))].join('\n');
+  return ['Investigation evidence (data):', wrap(nonce, j({
+    sourceId: hit.sourceId, missing: hit.missing || 'a material fact',
+    linkedUrls: [...(hit.linkedUrls || [])].slice(0, 20),
+    pageText: String(hit.pageText || '').slice(0, 12000),
+  }))].join('\n');
 }
 
 const promptHash = (k) => createHash('sha256').update(SYSTEM[k]).digest('hex');

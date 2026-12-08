@@ -9,7 +9,7 @@
  * An unpriced request, an unauthorized operation or an exhausted ceiling is a
  * refusal, never a retry or a cheaper substitute. Failed or uncertain calls keep
  * their full reservation. Adaptive investigation is bounded (depth, steps,
- * per-cycle investigator cap, visited set) and stops quietly on refusal.
+ * per-cycle investigator cap, visited set) and records unresolved work on refusal.
  *
  * Ports (all injected; this module owns no provider, database or scheduler):
  *   models.{comprehend,plan,reflect,investigate}({system,user,maxTokens}) -> raw object
@@ -28,6 +28,8 @@ const { gateReflection, validateNextStepAgainstPage } = require('./PlanValidator
 const { runPlanningCycle } = require('./PlanningLoop');
 const P = require('./prompts');
 
+const normalizeQuery = (value) => value.trim().toLowerCase().replace(/\s+/g, ' ');
+
 const DEFAULTS = Object.freeze({ maxDepth: 2, maxFollowSteps: 4 });
 
 function priceFor(operation, model, system, user) {
@@ -43,17 +45,18 @@ async function runResearchCycle({ request, mission, models, ports = {}, budget, 
   const report = {
     missionId: request.missionId, cycleId: request.cycleId, state: 'planned', replenishmentStatus: null,
     comprehension: null, plan: null, attempts: [], hits: [], investigations: [], reflection: null, notes: [], stoppedBy: null,
-    admissionEligible: false, budget: null,
+    admissionEligible: false, budget: null, unresolved: [],
   };
   budget.startCycle();
 
   // Deterministic admission wrapper: price, reserve, call, settle.
   async function admit(operation, build, call) {
     const { system, user } = build;
-    const usd = priceFor(operation, modelId, system, user);
+    const boundedUser = user.slice(0, OPERATIONS[operation].maxInputChars);
+    const usd = priceFor(operation, modelId, system, boundedUser);
     const id = await budget.reserve({ operation, missionId: request.missionId, estimatedUsd: usd }); // throws BudgetRefusal
     try {
-      const out = await call({ system, user, maxTokens: OPERATIONS[operation].maxOutputTokens });
+      const out = await call({ system, user: boundedUser, maxTokens: OPERATIONS[operation].maxOutputTokens });
       await budget.settle(id, { status: 'ok', estimatedUsd: usd });
       return out;
     } catch (err) {
@@ -62,6 +65,9 @@ async function runResearchCycle({ request, mission, models, ports = {}, budget, 
     }
   }
   const finish = (state, replenishmentStatus, stoppedBy = null) => {
+    if (state === 'blocked' && !report.unresolved.length) {
+      report.unresolved.push({ stage: 'planning', reason: stoppedBy });
+    }
     report.state = state; report.replenishmentStatus = replenishmentStatus; report.stoppedBy = stoppedBy || report.stoppedBy; report.budget = budget.snapshot(); return report;
   };
 
@@ -77,6 +83,8 @@ async function runResearchCycle({ request, mission, models, ports = {}, budget, 
     return finish('blocked', 'blocked', err.name === 'BudgetRefusal' ? 'planner_budget_refused' : 'objective_not_comprehended');
   }
   report.comprehension = comp;
+  if (comp.ambiguities.length) return finish('blocked', 'blocked', 'objective_ambiguous');
+  const understoodMission = { ...mission, categories: new Set(comp.categories), cities: new Set(comp.cities) };
 
   // 2. Advisory memory + plan (bounded replanning, then blocked)
   const notes = ports.memory ? await ports.memory.retrieve().catch(() => []) : [];
@@ -85,12 +93,12 @@ async function runResearchCycle({ request, mission, models, ports = {}, budget, 
   let held = null;
   const plannerPrice = priceFor('scout_research_planner', modelId, P.SYSTEM.planner, 'x'.repeat(OPERATIONS.scout_research_planner.maxInputChars));
   const planned = await runPlanningCycle({
-    mission, maxReplans: lim.maxReplans,
+    mission: understoodMission, maxReplans: Math.min(2, lim.maxReplans ?? 2),
     reserve: async () => { held = await budget.reserve({ operation: 'scout_research_planner', missionId: request.missionId, estimatedUsd: plannerPrice }); },
     propose: async ({ attempt, feedback }) => {
       const id = held; held = null;
       try {
-        const out = await models.plan({ system: P.SYSTEM.planner, user: P.plannerContent({ mission, comprehension: comp, notes, observations: request.observations || [], attempt, feedback }), maxTokens: OPERATIONS.scout_research_planner.maxOutputTokens });
+        const out = await models.plan({ system: P.SYSTEM.planner, user: P.plannerContent({ mission: understoodMission, comprehension: comp, notes, observations: request.observations || [], attempt, feedback }).slice(0, OPERATIONS.scout_research_planner.maxInputChars), maxTokens: OPERATIONS.scout_research_planner.maxOutputTokens });
         await budget.settle(id, { status: 'ok', estimatedUsd: plannerPrice });
         return out;
       } catch (err) { await budget.settle(id, { status: 'failed' }); throw err; }
@@ -103,6 +111,9 @@ async function runResearchCycle({ request, mission, models, ports = {}, budget, 
   // 3. Execute intents in rank order (deterministic path), collecting funnel facts
   const facts = [];
   const hits = [];
+  const intentsById = new Map(planned.plan.intents.map((intent) => [intent.id, intent]));
+  const queries = new Set(planned.plan.intents.map((intent) => normalizeQuery(intent.queryText)));
+  let queryAttempts = planned.plan.intents.length;
   for (const intent of [...planned.plan.intents].sort((a, b) => a.rank - b.rank)) {
     const out = await ports.executeIntent(intent);
     facts.push(...(out.facts || []));
@@ -121,7 +132,14 @@ async function runResearchCycle({ request, mission, models, ports = {}, budget, 
       const raw = await admit('scout_research_investigator', { system: P.SYSTEM.investigator, user: P.investigatorContent({ hit }) }, models.investigate);
       step = validateNextStep(raw);
     } catch (err) {
-      if (err.name === 'BudgetRefusal') { report.investigations.push({ sourceId: hit.sourceId, outcome: `stopped_${err.code}` }); report.stoppedBy = report.stoppedBy || err.code; break; }
+      if (err.name === 'BudgetRefusal') {
+        for (const pending of [hit, ...queue.splice(0)]) {
+          report.investigations.push({ sourceId: pending.sourceId, outcome: `stopped_${err.code}` });
+          report.unresolved.push({ stage: 'investigation', intentId: pending.intentId, sourceId: pending.sourceId, reason: err.code });
+        }
+        report.stoppedBy = err.code;
+        break;
+      }
       report.investigations.push({ sourceId: hit.sourceId, outcome: 'step_invalid' }); continue;
     }
     const check = validateNextStepAgainstPage(step, { pageText: hit.pageText, linkedUrls: hit.linkedUrls || new Set() });
@@ -130,7 +148,25 @@ async function runResearchCycle({ request, mission, models, ports = {}, budget, 
       report.investigations.push({ sourceId: hit.sourceId, outcome: check.ok ? 'duplicate_or_foreign' : 'step_rejected', findings: check.findings }); continue;
     }
     visited.add(dedupe); steps += 1;
-    const out = await ports.followStep(step, hit);
+    let out;
+    if (step.action === 'open_linked_page') {
+      out = await ports.followStep(step, hit);
+    } else {
+      const parent = intentsById.get(hit.intentId);
+      const query = normalizeQuery(step.target);
+      if (queries.has(query) || understoodMission.excludedPatterns.some((pattern) => pattern.test(step.target))) {
+        report.investigations.push({ sourceId: hit.sourceId, outcome: 'query_rejected' });
+        continue;
+      }
+      if (queryAttempts >= understoodMission.serpQueries) {
+        report.unresolved.push({ stage: 'investigation', intentId: hit.intentId, sourceId: hit.sourceId, reason: 'serp_query_ceiling' });
+        report.stoppedBy ||= 'serp_query_ceiling';
+        continue;
+      }
+      queries.add(query);
+      queryAttempts += 1;
+      out = await ports.executeIntent({ ...parent, queryText: step.target, rationale: step.reason });
+    }
     facts.push(...(out.facts || []));
     report.investigations.push({ sourceId: hit.sourceId, outcome: 'followed', action: step.action });
     for (const h of out.hits || []) {
@@ -151,8 +187,12 @@ async function runResearchCycle({ request, mission, models, ports = {}, budget, 
     if (ports.memory && gated.notes.length) await ports.memory.persist(gated.notes, { missionId: request.missionId, cycleId: request.cycleId });
   } catch (err) {
     report.reflection = { skipped: err.name === 'BudgetRefusal' ? err.code : 'reflection_invalid' };
+    if (err.name === 'BudgetRefusal') {
+      report.unresolved.push({ stage: 'reflection', reason: err.code });
+      report.stoppedBy ||= err.code;
+    }
   }
-  return finish('completed', verified > 0 ? 'replenished' : 'zero_yield');
+  return finish(report.unresolved.length ? 'partial' : 'completed', verified > 0 ? 'replenished' : 'zero_yield');
 }
 
 module.exports = { DEFAULTS, priceFor, runResearchCycle };

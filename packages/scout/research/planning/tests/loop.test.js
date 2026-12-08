@@ -29,13 +29,13 @@ const mk = (over = {}) => {
   };
   const followed = [];
   const ports = {
-    executeIntent: async () => over.exec ? over.exec() : { hits: [{ sourceId: 's1', pageText: PAGE, linkedUrls: new Set(['https://ex.test/more']), outcome: 'needs_investigation', missing: 'operator' }], facts: [{ id: 'f1' }] },
+    executeIntent: async (intent) => over.exec ? over.exec(intent) : { hits: [{ sourceId: 's1', pageText: PAGE, linkedUrls: new Set(['https://ex.test/more']), outcome: 'needs_investigation', missing: 'operator' }], facts: [{ id: 'f1' }] },
     followStep: async (s) => { followed.push(s.target); return over.follow ? over.follow(s) : { hits: [{ sourceId: 's2', pageText: 'Acme Clinic opens', linkedUrls: new Set(), outcome: 'verified' }], facts: [{ id: 'f2' }] }; },
     memory: over.memory,
   };
   return { calls, budget, models, ports, followed };
 };
-const run = (h, over = {}) => P.runResearchCycle({ request: { missionId: 'm1', cycleId: 'c1', objectiveText: 'Find new facilities in Manchester', ...over.req }, mission: mission(), models: h.models, ports: h.ports, budget: h.budget, modelId: MODEL });
+const run = (h, over = {}) => P.runResearchCycle({ request: { missionId: 'm1', cycleId: 'c1', objectiveText: 'Find new facilities in Manchester', ...over.req }, mission: over.mission || mission(), models: h.models, ports: h.ports, budget: h.budget, modelId: MODEL });
 
 test('one cycle: comprehend -> plan -> execute -> adaptive follow -> reflect, all on one shared budget', async () => {
   const persisted = [];
@@ -85,10 +85,12 @@ test('adaptive investigation is bounded: depth, steps and investigator cap; a fa
   void deep;
 });
 
-test('budget exhaustion mid-cycle stops investigation quietly and keeps what was learned', async () => {
+test('budget refusal preserves unresolved work for Max', async () => {
   const h = mk({ ops: new Set(['scout_research_planner', 'scout_research_reflector']) });
   const r = await run(h);
-  assert.equal(r.state, 'completed'); assert.equal(r.stoppedBy, 'operation_not_authorized');
+  assert.equal(r.state, 'partial'); assert.equal(r.stoppedBy, 'operation_not_authorized');
+  assert.equal(P.toMaxReport(r).needsOperator, true);
+  assert.deepEqual(P.toMaxReport(r).unresolved, [{ stage: 'investigation', intentId: 'i1', sourceId: 's1', reason: 'operation_not_authorized' }]);
   assert.deepEqual(h.followed, []); assert.ok(r.investigations.every((i) => /^stopped_/.test(i.outcome)));
 });
 
@@ -125,4 +127,41 @@ test('Max seam: disabled by default, router-only, authorization required, model 
   const ok = P.buildResearchCycleRequest(cer, { env: on });
   assert.equal(ok.ok, true); assert.equal(ok.modelExecution, false); assert.equal(ok.budget.authorizedOperations.size, 0);
   assert.equal(P.buildResearchCycleRequest(cer, { env: { ...on, SCOUT_RESEARCH_MODEL_EXECUTION: 'true' } }).budget.authorizedOperations.size, 1);
+});
+
+test('an investigation can reformulate a search within the same mission scope and query allowance', async () => {
+  const issued = [];
+  const h = mk({
+    investigate: () => step({ action: 'search_for_operator', target: 'Manchester new clinic licensing announcement' }),
+    exec: (intent) => {
+      issued.push(intent);
+      return issued.length === 1
+        ? { hits: [{ sourceId: 's1', pageText: PAGE, outcome: 'needs_investigation' }] }
+        : { hits: [{ sourceId: 's2', outcome: 'verified' }] };
+    },
+  });
+  const r = await run(h);
+  assert.deepEqual(issued.map((intent) => [intent.city, intent.category, intent.queryText]), [
+    ['Manchester', 'opening_or_expansion', plan().intents[0].queryText],
+    ['Manchester', 'opening_or_expansion', 'Manchester new clinic licensing announcement'],
+  ]);
+  assert.equal(r.replenishmentStatus, 'replenished');
+  assert.deepEqual(h.followed, []);
+
+  issued.length = 0;
+  const capped = await run(mk({ exec: h.ports.executeIntent, investigate: () => step({ action: 'search_for_operator', target: 'Manchester new clinic licensing announcement' }) }), { mission: { ...mission(), serpQueries: 1 } });
+  assert.equal(issued.length, 1);
+  assert.equal(capped.unresolved[0].reason, 'serp_query_ceiling');
+});
+
+test('a plan cannot search an approved city excluded by validated comprehension', async () => {
+  const h = mk({ plan: () => {
+    const result = plan();
+    result.intents[0].city = 'Nashua';
+    return result;
+  } });
+  const r = await run(h, { mission: { ...mission(), cities: new Set(['Manchester', 'Nashua']) } });
+  assert.equal(r.state, 'blocked');
+  assert.ok(r.attempts.some((attempt) => attempt.findings.some((finding) => finding.code === 'city_not_authorized')));
+  assert.deepEqual(h.calls, ['comprehend', 'plan', 'plan', 'plan']);
 });

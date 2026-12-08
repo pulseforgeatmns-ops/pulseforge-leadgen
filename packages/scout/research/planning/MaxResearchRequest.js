@@ -54,6 +54,10 @@ function toMaxReport(report) {
       ambiguities: report.comprehension ? report.comprehension.ambiguities.map((x) => ({ kind: x.kind, question: x.question })) : [],
     },
     spendUsd: report.budget ? report.budget.committedUsd : 0,
+    unresolved: report.unresolved || [],
+    nextAction: report.unresolved?.length
+      ? 'Review the unresolved work and its refusal reason before reopening the cycle.'
+      : null,
     needsOperator: !done || (report.comprehension && report.comprehension.ambiguities.length > 0),
     admissionEligible: false,
   };
