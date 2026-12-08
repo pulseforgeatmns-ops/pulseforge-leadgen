@@ -18,6 +18,9 @@ const scopeStorage = new AsyncLocalStorage();
 
 const DEFAULT_CYCLE_USD = 2.0;
 const MAX_SERP_QUERIES = 8;
+// Yield evidence ages out: a demoted strategy is re-tried once its evidence is older
+// than this, so no strategy is penalised permanently (coverage counts are all-time).
+const YIELD_EVIDENCE_WINDOW_DAYS = 30;
 const DEFAULT_SERP_PER_QUERY_USD = 0.05;
 const ENRICHMENT_PROVIDERS = new Set(['hunter', 'prospeo', 'bouncer']);
 
@@ -191,11 +194,17 @@ async function cycleUsageTotals(client, authorization, cycleId) {
  */
 async function loadTriggerGeographyCoverage(pool, authorization) {
   if (!pool || !authorization?.ok) return [];
+  // `yield` is recorded after each search's source investigation (see
+  // recordSearchYield). Rows without it (older cycles, failed searches) count
+  // toward coverage only and never toward a strategy's yield evidence.
   const { rows } = await pool.query(
     `SELECT usage->>'triggerCategory' AS "triggerCategory",
             usage->>'coverageCity' AS city,
             usage->>'queryHint' AS "queryHint",
-            count(*)::int AS count
+            count(*)::int AS count,
+            count(*) FILTER (WHERE usage->'yield' IS NOT NULL AND created_at >= now() - make_interval(days => $5))::int AS "yieldSearches",
+            coalesce(sum((usage->'yield'->>'organicResults')::int) FILTER (WHERE created_at >= now() - make_interval(days => $5)), 0)::int AS "organicResults",
+            coalesce(sum((usage->'yield'->>'candidates')::int) FILTER (WHERE created_at >= now() - make_interval(days => $5)), 0)::int AS candidates
        FROM api_usage_events
       WHERE tenant_id = $1::int
         AND mission_id = $2
@@ -204,9 +213,15 @@ async function loadTriggerGeographyCoverage(pool, authorization) {
         AND operation = 'trigger_event_serp_query'
         AND usage->>'coverageCity' IS NOT NULL
       GROUP BY 1, 2, 3`,
-    [Number(authorization.tenantId), authorization.missionId, BUDGET_SCOPE, authorization.targetingHash],
+    [Number(authorization.tenantId), authorization.missionId, BUDGET_SCOPE, authorization.targetingHash, YIELD_EVIDENCE_WINDOW_DAYS],
   );
-  return rows.map((r) => ({ ...r, count: Number(r.count) }));
+  return rows.map((r) => ({
+    ...r,
+    count: Number(r.count),
+    yieldSearches: Number(r.yieldSearches),
+    organicResults: Number(r.organicResults),
+    candidates: Number(r.candidates),
+  }));
 }
 
 function mapPlacesEndpoint(endpoint) {
@@ -302,6 +317,28 @@ function createResearchBudgetAdmission({ pool, authorization, cycleId }) {
     authorization,
     cycleId,
     usageBase,
+    pool,
+    // True for a reservation this admission took: its settlement is part of the
+    // same authorized cycle budget and must keep the cycle attribution.
+    ownsReservation(id) { return id != null && reservedUsage.has(String(id)); },
+    // The outcome with this admission's authoritative attribution applied last.
+    scopedOutcome(id, outcome = {}) {
+      const reserved = reservedUsage.get(String(id)) || {};
+      return { ...outcome, usage: { ...(outcome.usage || {}), ...reserved, ...usageBase } };
+    },
+    // Observational: what one search yielded, kept on its own reservation row so
+    // later cycles can order strategies by evidence. Never touches attribution.
+    async recordSearchYield(id, yieldSummary = {}) {
+      if (!this.ownsReservation(id)) return false;
+      try {
+        await pool.query(
+          `UPDATE api_usage_events SET usage = usage || jsonb_build_object('yield', $2::jsonb)
+            WHERE id = $1 AND usage->>'cycleId' = $3 AND usage->>'budgetScope' = $4`,
+          [id, JSON.stringify(yieldSummary), cycleId, BUDGET_SCOPE],
+        );
+        return true;
+      } catch { return false; }
+    },
     // Observational per-cycle research funnel (never consulted by admission).
     funnel: createResearchFunnel(),
     admitAndReserve,
@@ -347,6 +384,13 @@ function wrapSpendControl(spend = {}) {
     },
     settleApiCall: async (id, outcome, options) => {
       const scope = getResearchBudgetScope();
+      // A reservation taken under the cycle budget settles under it, whichever
+      // transport the caller injected: a caller-supplied settle (Places always
+      // supplies one) would otherwise replace `usage` and drop the cycle keys,
+      // removing a settled call from the cycle's ceiling and operation caps.
+      if (scope?.ownsReservation?.(id)) {
+        return baseSettle(id, scope.scopedOutcome(id, outcome), { ...options, db: options?.db || scope.pool });
+      }
       if (scope && !spend.settleApiCall) return scope.settleApiCall(id, outcome, options);
       return baseSettle(id, outcome, options);
     },
@@ -370,6 +414,7 @@ module.exports = {
   DEFAULT_CYCLE_USD,
   DEFAULT_SERP_PER_QUERY_USD,
   MAX_SERP_QUERIES,
+  YIELD_EVIDENCE_WINDOW_DAYS,
   normalizeLimits,
   resolveTriggerEventResearchBudgetAuthorization,
   shouldDeferContactEnrichment,

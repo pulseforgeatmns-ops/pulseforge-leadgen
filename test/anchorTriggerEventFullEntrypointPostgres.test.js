@@ -299,6 +299,11 @@ test(`${ENTRYPOINT}: two consecutive trigger-research cycles fulfil category def
     if (category === TRIGGER_CATEGORIES.hiring_shortage) return [
       control(category, names[category], 'brookside-second-notice'),
     ];
+    // A second credible non-hiring buyer: with purchasing deferred (procurement off)
+    // it is what lifts delivered inventory enough to promote the pending hiring record.
+    if (category === TRIGGER_CATEGORIES.construction_turnover_or_occupancy) return [
+      control(category, 'Cedar Office Partners', 'cedar-occupancy', 'Bedford'),
+    ];
     return [];
   };
   const net = await installNetworkBoundary(t, pool, source, hitsFor);
@@ -339,8 +344,14 @@ test(`${ENTRYPOINT}: two consecutive trigger-research cycles fulfil category def
   const serpCycle1 = net.serpCalls.length;
   const triggerPageFetches = net.pageFetches.filter((u) => u.startsWith('https://entrypoint.test/'));
   assert.ok(triggerPageFetches.length >= 1, 'trigger source pages must be investigated');
+  // Every previously invalidated production source is accounted for: either its
+  // page was investigated, or the snippet screen stopped it (vendor advertising)
+  // before any fetch. Neither admits it.
+  const screened = new Map((cycle1.triggerEventExecution?.researchFunnel?.dispositions || [])
+    .filter((d) => d.disposition === 'rejected_preliminary').map((d) => [d.url, d.reason]));
   for (const record of productionFixtures) {
-    assert.ok(net.pageFetches.includes(record.link), `investigated production source ${record.link}`);
+    assert.ok(net.pageFetches.includes(record.link) || screened.has(record.link),
+      `investigated or screened production source ${record.link}`);
   }
 
   // Cycle-scoped spend reservations, settled without losing their scope.
@@ -354,22 +365,24 @@ test(`${ENTRYPOINT}: two consecutive trigger-research cycles fulfil category def
   // Qualification + durable allocation.
   const te1 = scout1.triggerEvent;
   assert.ok(te1 && !te1.error && !te1.blocked, JSON.stringify(te1));
-  assert.equal(te1.admitted, 4);
+  // Procurement is off: no purchasing capacity is spent, so three categories deliver.
+  assert.equal(te1.admitted, 3);
   const records1 = await triggerRecords(pool, mission.id);
   const delivered1 = records1.filter(row => row.record_kind === 'delivered');
-  assert.equal(delivered1.length, 4);
+  assert.equal(delivered1.length, 3);
   assert.equal(te1.allocation.qualifiedTotal, delivered1.length);
   assert.equal(te1.allocation.inventoryPending, 1);
   assert.equal(te1.allocation.hiringShortageShare, 0);
   assert.equal(te1.allocation.deficits.hiring_shortage, 5);
-  assert.equal(scout1.triggerEventReporting.deliveredQualifiedOrganizations, 4);
+  assert.equal(scout1.triggerEventReporting.deliveredQualifiedOrganizations, 3);
   assert.equal(scout1.triggerEventReporting.pendingAllocation, 1);
-  assert.equal(sum(te1.allocation.deficits), 26);
+  assert.equal(sum(te1.allocation.deficits), 27);
+  assert.equal(te1.allocation.deficits.active_purchasing_or_renewal, 8, 'purchasing deficit preserved');
   const pending = records1.find(row => row.record_kind === 'inventory_pending');
   assert.equal(pending.organization_key, 'name:brookside school district',
     'one in five would hit the cap exactly and must remain pending');
   assert.deepEqual(delivered1.map(row => row.organization_key).sort(),
-    ['name:elm manufacturing', 'name:granite distribution', 'name:merrimack school district', 'name:pine office group']);
+    ['name:elm manufacturing', 'name:granite distribution', 'name:pine office group']);
   assert.ok(delivered1.every(row => row.evidence.facilityLocation === 'Nashua, NH'));
   assert.ok(net.serpCalls.some(row => !row.query.includes('Nashua')), 'event geography is independent of query');
   assert.ok(records1.every(row => !productionFixtures.some(fixture => fixture.link === row.evidence?.evidenceUrl)));
@@ -388,7 +401,7 @@ test(`${ENTRYPOINT}: two consecutive trigger-research cycles fulfil category def
   assert.ok(routing1.scheduledTriggerWorkloads > 0);
   assert.ok(routing1.sourceInvestigations >= te1.admitted);
   assert.equal(routing1.durableObjectiveFulfillment.admitted, te1.admitted);
-  assert.equal(routing1.outstandingObjective, 26);
+  assert.equal(routing1.outstandingObjective, 27);
   assert.equal(routing1.legacyEvidenceProgressWithoutObjective, false);
 
   // Contact enrichment, preparation and sending disabled.
@@ -433,7 +446,7 @@ test(`${ENTRYPOINT}: two consecutive trigger-research cycles fulfil category def
   const deliveredKeys = records2.filter(row => row.record_kind === 'delivered').map(row => row.organization_key);
   assert.equal(new Set(deliveredKeys).size, 6);
   assert.equal(deliveredKeys.length, 6);
-  assert.equal(te2.admitted, 2, 'one new delivery and one durable promotion');
+  assert.equal(te2.admitted, 3, 'two new deliveries and one durable promotion');
   assert.equal(te2.allocation.inventoryPending, 0);
   assert.equal(te2.allocation.hiringShortageShare, 1 / 6);
   assert.equal(te2.allocation.deficits.hiring_shortage, 4);
