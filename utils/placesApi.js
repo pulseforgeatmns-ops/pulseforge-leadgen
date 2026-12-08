@@ -56,7 +56,9 @@ async function guardedAttempt(row, deps, execute, debit) {
   const estimate = PLACES_UPPER_BOUND[row.endpoint] ?? null;
   let id;
   try { id = await reserve({ provider: 'google_places', agentName: row.caller,
-    tenantId: row.tenantId, missionId: row.missionId, operation: row.endpoint,
+    // The verified claim owns mission attribution for a research debit. Some
+    // discovery and detail calls have no mission in their Places context.
+    tenantId: row.tenantId, missionId: debit?.missionId ?? row.missionId, operation: row.endpoint,
     estimatedUsd: estimate, pricingBasis: 'places_gross_upper_field_tier_2026_10_14' }, { db: deps.db });
   } catch (err) {
     await debit?.settle('error');

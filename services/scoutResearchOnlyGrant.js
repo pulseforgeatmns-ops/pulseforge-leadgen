@@ -747,7 +747,7 @@ async function reserveGoogle(claim, { endpoint, tenantId }, pool) {
   const marker = { active: true, token: claim.token, id };
   let settled = false;
   return {
-    id, micros,
+    id, micros, missionId: claim.researchMissionId,
     run: fn => attemptScope.run(marker, fn),
     async link(apiUsageId) {
       const linked = await pool.query(`UPDATE scout_research_google_spend SET api_usage_id=$2 WHERE id=$1 AND state='reserved'

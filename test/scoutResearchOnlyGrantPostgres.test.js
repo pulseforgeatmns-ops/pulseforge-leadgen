@@ -744,6 +744,99 @@ async function run(t, part) {
     for (const o of granted) await o.value.settle('ok', 200);
     await grants.finishResearchCycle(pool, claim, { completed: false, result: {} });
   });
+  await scenario('SPEC-SCOUT-P0-INTEGRATION-ACCEPTANCE-001: Max runs the real governed research path and the grant does not authorize intelligence providers', async () => {
+    const { createResearchObjectiveRunner, defaultRunCycle, cycleIdFor } = require('../services/maxReliability/researchObjectiveRunner');
+    const { readScoutResearchDisposition } = require('../services/maxReliability/scoutResearchCycle');
+    const grant = await install();
+    const caps = { usd: 2, calls: 30 };
+    const contract = contractWith(caps);
+    const root = await newRoot(caps, { contract });
+    const runner = createResearchObjectiveRunner({ pool });
+    const beforeCalls = places.calls.length;
+
+    const other = await runner.advance({ tenantId: '11', rootTaskId: root, contract });
+    assert.deepEqual(other, { ran: false, reason: 'tenant_not_permitted' });
+    const deniedContract = contractWith(caps, { allowedProviders: ['deterministic_fixture'] });
+    const deniedRoot = await newRoot(caps, { contract: deniedContract });
+    const blocked = await runner.advance({ tenantId: '10', rootTaskId: deniedRoot, contract: deniedContract });
+    assert.equal(blocked.ran, false);
+    assert.equal(await openCycles(), 0);
+    assert.equal(places.calls.length, beforeCalls);
+
+    const result = await runner.advance({ tenantId: '10', rootTaskId: root, contract });
+    assert.equal(result.ran, true, JSON.stringify(result));
+    assert.equal(result.stopped, false, JSON.stringify(result));
+    assert.ok(places.calls.length > beforeCalls, 'native Scout invoked the mocked Places transport');
+    assert.ok(result.retained > 0, 'the real research-only retention path ran');
+    const cycleId = cycleIdFor(root, 1);
+    const [{ state, result: persisted }] = (await pool.query(
+      'SELECT state, result FROM scout_research_only_cycles WHERE cycle_id=$1 AND grant_id=$2', [cycleId, grant.grantId])).rows;
+    assert.equal(state, 'completed');
+    assert.equal(persisted.retainedCandidates, result.retained);
+    assert.equal(persisted.outreachReady, false);
+    assert.equal(persisted.queuedForEnrichment, 0);
+    assert.equal(await count('SELECT count(*)::int n FROM scout_research_candidates WHERE research_mission_id=$1', [persisted.researchMissionId]), result.retained);
+    assert.equal(await count('SELECT count(*)::int n FROM scout_research_candidates WHERE lower(domain)=$1', [OWNED_DOMAIN]), 0);
+    const usage = (await pool.query(`
+      SELECT d.state AS debit_state, e.status, e.provider, e.tenant_id, e.mission_id
+        FROM scout_research_google_spend d
+        JOIN scout_research_only_cycles c USING (grant_id, cycle_number)
+        LEFT JOIN api_usage_events e ON e.id=d.api_usage_id
+       WHERE c.cycle_id=$1
+    `, [cycleId])).rows;
+    assert.equal(usage.length, result.accounting.calls);
+    assert.equal(usage.length, places.calls.length - beforeCalls);
+    assert.ok(result.accounting.spentUsd > 0 && result.accounting.spentUsd <= caps.usd);
+    for (const row of usage) {
+      assert.equal(row.provider, 'google_places');
+      assert.equal(row.tenant_id, 10);
+      assert.equal(row.mission_id, persisted.researchMissionId);
+      assert.equal(row.status, 'ok');
+      assert.equal(row.debit_state, 'ok');
+    }
+
+    const beforeReplay = places.calls.length;
+    const replay = await defaultRunCycle(pool)(cycleId);
+    assert.equal(replay.halted, 'research_only_cycle_already_claimed');
+    assert.equal(places.calls.length, beforeReplay);
+    assert.equal(await openCycles(), 1);
+    assert.equal(await readScoutResearchDisposition({ pool, tenantId: '10', taskId: root }), null);
+    assert.equal(await count("SELECT count(*)::int n FROM max_durable_execution_tasks WHERE execution_scope->>'kind'='scout_research_cycle'"), 0,
+      'the canonical objective runner did not dispatch the merged intelligence loop');
+
+    await releaseNextResearchCycle(pool, h.actor, grant.grantId, 'integration-acceptance-second-cycle');
+    const uncertainCycle = cycleIdFor(root, 2);
+    const claim = await claimDirect(uncertainCycle);
+    let uncertainAttempts = 0;
+    await grants.runInResearchScope(claim, async () => {
+      for (const provider of ['anthropic', 'serpapi']) {
+        assert.throws(() => pause.assertResearchProviderAllowed(provider, '10'), { code: 'anchor_research_provider_paused' });
+      }
+      await assert.rejects(pause.withResearchProviderScope('10', () => placesApi.legacyTextSearch({
+        record: { tenantId: '10', missionId: 'untrusted-caller-mission' },
+        query: 'synthetic uncertain search Manchester NH', apiKey: 'synthetic-key', useCache: false,
+        fetchImpl: async () => { uncertainAttempts += 1; throw new Error('synthetic lost provider response'); },
+      }, { db: pool })), /synthetic lost provider response/);
+    }, pool);
+    await grants.finishResearchCycle(pool, claim, { completed: false, result: { reason: 'intelligence_provider_authority_unavailable' } });
+    const [{ state: stopped, result: stoppedResult }] = (await pool.query(
+      'SELECT state, result FROM scout_research_only_cycles WHERE cycle_id=$1', [uncertainCycle])).rows;
+    assert.equal(stopped, 'stopped');
+    assert.equal(stoppedResult.reason, 'intelligence_provider_authority_unavailable');
+    assert.equal((await defaultRunCycle(pool)(uncertainCycle)).halted, 'research_only_cycle_already_claimed');
+    assert.equal(uncertainAttempts, 1);
+    const uncertain = (await pool.query(`
+      SELECT d.state, e.status, e.mission_id FROM scout_research_google_spend d
+        JOIN scout_research_only_cycles c USING (grant_id, cycle_number)
+        JOIN api_usage_events e ON e.id=d.api_usage_id WHERE c.cycle_id=$1
+    `, [uncertainCycle])).rows;
+    assert.deepEqual(uncertain, [{ state: 'uncertain', status: 'uncertain', mission_id: persisted.researchMissionId }]);
+    assert.deepEqual(await ledger(root), {
+      micros: String(Math.round(result.accounting.spentUsd * 1e6) + 40_000), calls: result.accounting.calls + 1,
+    });
+    assert.equal(await count("SELECT count(*)::int n FROM api_usage_events WHERE provider IN ('anthropic', 'serpapi')"), 0);
+    assert.equal(places.calls.length, beforeReplay);
+  });
   }
 
 }
