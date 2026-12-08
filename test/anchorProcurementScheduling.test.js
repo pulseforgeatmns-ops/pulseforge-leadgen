@@ -40,11 +40,11 @@ test('a procurement workload that does not fit the remaining slots is deferred, 
   assert.equal(out.scheduling.serpSlotsUsed <= 2, true);
 });
 
-test('lane off or unstated keeps the prior scheduling (no public-web purchasing deferral)', () => {
+test('public-web purchasing is deferred whether the lane is off, unstated or live; only the procurement lane is lane-gated', () => {
   const off = scheduleTriggerSerpWorkloads(workloads, { serpQueryBudget: 8, procurementLive: false });
-  assert.equal(off.scheduling.publicWebPurchasingDeferred, 0);
+  assert.equal(off.scheduling.publicWebPurchasingDeferred, 2, 'public-web purchasing never qualifies, so never takes a slot');
   assert.equal(off.workloads.filter(w => w.source === 'government_procurement').length, 0);
   const unstated = scheduleTriggerSerpWorkloads(workloads, { serpQueryBudget: 8 });
-  assert.equal(unstated.scheduling.publicWebPurchasingDeferred, 0);
-  assert.equal(unstated.scheduling.serpSlotsUsed, unstated.scheduling.serpScheduled);
+  assert.equal(unstated.scheduling.publicWebPurchasingDeferred, 2);
+  assert.ok(!unstated.workloads.some(w => w.source === 'trigger_event_public_web' && w.triggerCategory === C.active_purchasing_or_renewal));
 });
