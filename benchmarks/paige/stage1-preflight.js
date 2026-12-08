@@ -11,8 +11,13 @@ const selected=[...new Map(dev.map(f=>[f.category,dev.find(x=>x.category===f.cat
 const sha=x=>crypto.createHash('sha256').update(x).digest('hex');
 const nativePrompt='You are writing for the audience and objective in the supplied synthetic brief. Use only supplied evidence. Make no unsupported claim. Write the requested communication in a natural voice suited to its channel. Return the draft only.';
 async function main(){
-  const gov=cp.spawnSync(process.execPath,[path.join(__dirname,'governance-dev-runner.js')],{cwd:root,encoding:'utf8',timeout:10000});
-  const governance=gov.stdout?JSON.parse(gov.stdout):{error:'governance_runner_failed'};
+  const policyPath=path.join(root,'services/paigeGovernancePolicy.js');
+  const gov=fs.existsSync(policyPath)
+    ?cp.spawnSync(process.execPath,[path.join(__dirname,'governance-dev-runner.js')],{cwd:root,encoding:'utf8',timeout:10000})
+    :null;
+  const governance=gov?.status===0&&gov.stdout
+    ?JSON.parse(gov.stdout)
+    :{error:gov?'governance_runner_failed':'governance_patch_not_in_branch'};
   const access=await verifyAccountAccess();
   const nativeFreeze=JSON.parse(fs.readFileSync(path.join(__dirname,'model-native-freeze.v1.json'),'utf8'));
   const promptSources=['paigeAgent.js','services/paigeGovernedOutreachComposer.js','services/anchorGovernedPaigePipeline.js'];
