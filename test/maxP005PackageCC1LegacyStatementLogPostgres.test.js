@@ -62,6 +62,13 @@ for (const schema of ['base', 'c']) {
     const r = await capture({ tree: REPO, schema });
     assert.deepEqual(r.finalStates, golden.finalStates, 'legacy task outcomes changed');
     const { out, removed } = reduce(r.log, schema);
+    const isRecoveryScan = ({ sql }) => sql.includes('AS deadline_passed') && sql.includes('FOR UPDATE SKIP LOCKED');
+    const recoveryBaseline = golden.log.filter(isRecoveryScan);
+    assert.ok(recoveryBaseline.length > 0, 'baseline must include an ordinary recovery scan');
+    assert.deepEqual(r.log.filter(isRecoveryScan), recoveryBaseline.map(({ sql, ...entry }) => ({
+      ...entry, sql: sql.replace('WHERE tenant_id=$1 AND', `WHERE tenant_id=$1${REWRITES[1]} AND`),
+    })), 'ordinary recovery must preserve its SQL and four bindings without a task filter');
+
     assert.ok(r.log.length > golden.log.length, 'expected the approved additions to be present (the comparison would otherwise be vacuous)');
     assert.equal(out.length, golden.log.length, `statement count differs after removing approved additions (${r.log.length} -> ${out.length} vs baseline ${golden.log.length})`);
     for (let i = 0; i < out.length; i += 1) assert.deepEqual(out[i], golden.log[i], `statement ${i} differs from the baseline`);

@@ -959,11 +959,14 @@ function createDurableExecutionOwnership(pool, options = {}) {
         return r.rows[0];
       };
       const out = [];
-      // 1. Everything that is not objective-scoped: unchanged P0-004 semantics (row locks, SKIP LOCKED).
+      // Preserve the legacy statement and bindings unless Scout requests one task.
+      const taskFilter = nonObjectiveTaskId === null ? '' : ' AND id=$5::uuid';
+      const recoveryArgs = [tenantId, ACTIVE, WAITING, limit];
+      if (nonObjectiveTaskId !== null) recoveryArgs.push(nonObjectiveTaskId);
       const due = await db.query(`SELECT *, (deadline_at IS NOT NULL AND deadline_at<=clock_timestamp()) AS deadline_passed FROM max_durable_execution_tasks
-         WHERE tenant_id=$1 AND ${NOT_OBJ} AND ($5::uuid IS NULL OR id=$5) AND ((state=ANY($2::text[]) AND lease_expires_at<=clock_timestamp())
+         WHERE tenant_id=$1 AND ${NOT_OBJ}${taskFilter} AND ((state=ANY($2::text[]) AND lease_expires_at<=clock_timestamp())
             OR (state=ANY($3::text[]) AND deadline_at IS NOT NULL AND deadline_at<=clock_timestamp()))
-         ORDER BY updated_at, id FOR UPDATE SKIP LOCKED LIMIT $4`, [tenantId, ACTIVE, WAITING, limit, nonObjectiveTaskId]);
+         ORDER BY updated_at, id FOR UPDATE SKIP LOCKED LIMIT $4`, recoveryArgs);
       for (const task of due.rows) {
         const d = await decide(task);
         const updated = await finish(task, d);
