@@ -118,13 +118,28 @@ test('discovery plan materializes Serp workloads from triggerEventResearch objec
     },
   });
   const adapters = defaultDiscoveryAdapters({ searchDefinition: sd, triggerEventResearch: objectives });
-  const plan = buildDiscoveryPlan(sd, { adapters });
+  // Procurement lane live: every non-purchasing category is researched; public-web purchasing
+  // is deferred regardless (authoritative notice verification is separate work, #1264).
+  const live = buildDiscoveryPlan(sd, { adapters, procurementLive: true });
+  const liveCategories = new Set(live.workloads.filter((w) => w.source === 'trigger_event_public_web')
+    .map((w) => w.triggerCategory));
+  for (const cat of Object.values(TRIGGER_CATEGORIES)) {
+    if (cat === TRIGGER_CATEGORIES.active_purchasing_or_renewal) assert.ok(!liveCategories.has(cat));
+    else assert.ok(liveCategories.has(cat), `missing serp workload for ${cat}`);
+  }
+  // Procurement lane off: purchasing cannot qualify through public web, so it takes
+  // no research capacity, while every other category stays scheduled and the
+  // purchasing objective (deficit) is preserved untouched.
+  const plan = buildDiscoveryPlan(sd, { adapters, procurementLive: false });
   const serpLoads = plan.workloads.filter((w) => w.source === 'trigger_event_public_web');
-  assert.ok(serpLoads.length >= 5, 'expected serp workloads per category hints');
+  assert.ok(serpLoads.length >= 4, 'expected serp workloads per remaining category');
   const categories = new Set(serpLoads.map((w) => w.triggerCategory));
   for (const cat of Object.values(TRIGGER_CATEGORIES)) {
-    assert.ok(categories.has(cat), `missing serp workload for ${cat}`);
+    if (cat === TRIGGER_CATEGORIES.active_purchasing_or_renewal) assert.ok(!categories.has(cat), 'purchasing deferred');
+    else assert.ok(categories.has(cat), `missing serp workload for ${cat}`);
   }
+  assert.ok(plan.serpScheduling.purchasingPublicWebDeferred >= 1);
+  assert.equal(objectives.objectives.find((o) => o.triggerCategory === TRIGGER_CATEGORIES.active_purchasing_or_renewal).remainingCount, 8);
 });
 
 test('provider Serp responses undergo investigation and produce qualified trigger candidates', async () => {

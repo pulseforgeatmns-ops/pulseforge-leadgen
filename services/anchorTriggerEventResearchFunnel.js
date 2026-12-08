@@ -34,6 +34,7 @@ function emptyFunnel() {
     sourceRetrieval: { attempted: 0, retrieved: 0, failed: 0, httpResponses: 0, failedByReason: {} },
     evidenceExtraction: { attempted: 0, extracted: 0, failed: 0, failedByReason: {} },
     candidatesProduced: 0,
+    crossCategoryRecovery: { candidates: 0, byRoute: {}, byCategoryPair: {} },
     inCycleDuplicates: { count: 0, byReason: {} },
     qualification: {
       evaluated: 0, qualified: 0, deferred: 0, rejected: 0, duplicates: 0,
@@ -51,7 +52,11 @@ function dispositionForOutcome(hit = {}, outcome = {}, workload = {}) {
     triggerCategory: workload.triggerCategory || null,
     city: workload.city || null,
   };
-  if (!outcome.rejected) return { ...base, stage: 'candidate', disposition: 'candidate_produced', reason: null };
+  if (!outcome.rejected) {
+    const cross = outcome.candidate?.crossCategoryRecovery;
+    return { ...base, stage: 'candidate', disposition: 'candidate_produced', reason: null,
+      ...(cross ? { evaluatedCategory: cross.evaluatedCategory, crossCategoryRoute: cross.route } : {}) };
+  }
   return {
     ...base,
     stage: outcome.stage || 'unknown',
@@ -106,6 +111,12 @@ function createResearchFunnel() {
             } else {
               funnel.evidenceExtraction.extracted += 1;
               funnel.candidatesProduced += 1;
+              const cross = outcome.candidate?.crossCategoryRecovery;
+              if (cross) {
+                funnel.crossCategoryRecovery.candidates += 1;
+                bump(funnel.crossCategoryRecovery.byRoute, cross.route);
+                bump(funnel.crossCategoryRecovery.byCategoryPair, `${cross.queriedCategory}->${cross.evaluatedCategory}`);
+              }
               // One buyer is qualified once per cycle; a second article about the
               // same organization is an accountable duplicate, not a lost result.
               const key = outcome.candidate?.organizationKey;
@@ -153,6 +164,9 @@ function mergeFunnelSnapshots(snapshots = []) {
       merged[key] += Number(snap[key] || 0);
     }
     mergeCounts(merged.searchFailures, snap.searchFailures);
+    merged.crossCategoryRecovery.candidates += Number(snap.crossCategoryRecovery?.candidates || 0);
+    mergeCounts(merged.crossCategoryRecovery.byRoute, snap.crossCategoryRecovery?.byRoute);
+    mergeCounts(merged.crossCategoryRecovery.byCategoryPair, snap.crossCategoryRecovery?.byCategoryPair);
     merged.inCycleDuplicates.count += Number(snap.inCycleDuplicates?.count || 0);
     mergeCounts(merged.inCycleDuplicates.byReason, snap.inCycleDuplicates?.byReason);
     for (const part of ['preliminaryScreening', 'sourceRetrieval', 'evidenceExtraction']) {

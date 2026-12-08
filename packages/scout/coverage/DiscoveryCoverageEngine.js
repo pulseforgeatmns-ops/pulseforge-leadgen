@@ -114,7 +114,9 @@ function buildDiscoveryPlan(searchDefinition = {}, opts = {}) {
             : ['business event'];
           const targetCities = cities.length ? cities : ['Manchester NH'];
           for (const city of targetCities) {
-            for (const hint of hints.slice(0, 2)) {
+            // Every buyer-event hint is a candidate workload (the scheduler caps the
+            // cycle); `hintRank` keeps the objective's vertical-tier order.
+            hints.forEach((hint, hintRank) => {
               workloads.push({
                 id: `${city}|${objective.triggerCategory}|trigger_serp|${hint}`,
                 city,
@@ -122,9 +124,10 @@ function buildDiscoveryPlan(searchDefinition = {}, opts = {}) {
                 source: SOURCE_TYPES.TRIGGER_EVENT_PUBLIC_WEB,
                 triggerCategory: objective.triggerCategory,
                 queryHint: hint,
+                hintRank,
                 verticals: objective.verticals,
               });
-            }
+            });
           }
         }
       }

@@ -61,6 +61,13 @@ async function discoverTriggerEventSerpWorkload(searchDefinition = {}, opts = {}
   const candidates = [];
   const investigations = { attempted: 0, rejected: 0, accepted: 0 };
   const outcomes = [];
+  // Other categories with an open mission deficit: a page found under this
+  // workload's query is also evaluated against them (same strict extraction and
+  // qualification). Satisfied categories and purchasing are never alternates.
+  const alternateCategories = (searchDefinition.triggerEventResearch?.objectives || [])
+    .filter((o) => o.triggerCategory && o.triggerCategory !== workload.triggerCategory
+      && Number(o.remainingCount ?? o.targetCount ?? 0) > 0)
+    .map((o) => o.triggerCategory);
   for (const item of response?.organicResults || []) {
     investigations.attempted += 1;
     const hit = { ...item, sourceQuery: query };
@@ -68,6 +75,7 @@ async function discoverTriggerEventSerpWorkload(searchDefinition = {}, opts = {}
       hit,
       {
         triggerCategory: workload.triggerCategory,
+        alternateCategories,
         city: workload.city,
         validateWithPlaces: opts.validateWithPlaces === true,
         placesProvider: opts.placesProvider,
@@ -86,9 +94,17 @@ async function discoverTriggerEventSerpWorkload(searchDefinition = {}, opts = {}
   const funnel = createResearchFunnel();
   funnel.recordSearchWorkload({ workload, response, outcomes });
   const funnelSnapshot = funnel.snapshot();
-  require('./anchorTriggerEventResearchBudget').getResearchBudgetScope()?.funnel?.recordSearchWorkload({
-    workload, response, outcomes,
-  });
+  const budgetScope = require('./anchorTriggerEventResearchBudget').getResearchBudgetScope();
+  budgetScope?.funnel?.recordSearchWorkload({ workload, response, outcomes });
+  // What this search yielded, kept on its own reservation: later cycles order
+  // strategies by it (barren hints are demoted, never removed from coverage).
+  if (response?.reservationId != null && !response.error) {
+    await budgetScope?.recordSearchYield?.(response.reservationId, {
+      organicResults: (response.organicResults || []).length,
+      candidates: candidates.length,
+      crossCategory: candidates.filter((c) => c.crossCategoryRecovery).length,
+    });
+  }
   return {
     candidates,
     coverage: {
