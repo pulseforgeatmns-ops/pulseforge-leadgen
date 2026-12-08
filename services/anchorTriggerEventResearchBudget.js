@@ -18,6 +18,9 @@ const scopeStorage = new AsyncLocalStorage();
 
 const DEFAULT_CYCLE_USD = 2.0;
 const MAX_SERP_QUERIES = 8;
+// Yield evidence ages out: a demoted strategy is re-tried once its evidence is older
+// than this, so no strategy is penalised permanently (coverage counts are all-time).
+const YIELD_EVIDENCE_WINDOW_DAYS = 30;
 const DEFAULT_SERP_PER_QUERY_USD = 0.05;
 const ENRICHMENT_PROVIDERS = new Set(['hunter', 'prospeo', 'bouncer']);
 
@@ -199,9 +202,9 @@ async function loadTriggerGeographyCoverage(pool, authorization) {
             usage->>'coverageCity' AS city,
             usage->>'queryHint' AS "queryHint",
             count(*)::int AS count,
-            count(*) FILTER (WHERE usage->'yield' IS NOT NULL)::int AS "yieldSearches",
-            coalesce(sum((usage->'yield'->>'organicResults')::int), 0)::int AS "organicResults",
-            coalesce(sum((usage->'yield'->>'candidates')::int), 0)::int AS candidates
+            count(*) FILTER (WHERE usage->'yield' IS NOT NULL AND created_at >= now() - make_interval(days => $5))::int AS "yieldSearches",
+            coalesce(sum((usage->'yield'->>'organicResults')::int) FILTER (WHERE created_at >= now() - make_interval(days => $5)), 0)::int AS "organicResults",
+            coalesce(sum((usage->'yield'->>'candidates')::int) FILTER (WHERE created_at >= now() - make_interval(days => $5)), 0)::int AS candidates
        FROM api_usage_events
       WHERE tenant_id = $1::int
         AND mission_id = $2
@@ -210,7 +213,7 @@ async function loadTriggerGeographyCoverage(pool, authorization) {
         AND operation = 'trigger_event_serp_query'
         AND usage->>'coverageCity' IS NOT NULL
       GROUP BY 1, 2, 3`,
-    [Number(authorization.tenantId), authorization.missionId, BUDGET_SCOPE, authorization.targetingHash],
+    [Number(authorization.tenantId), authorization.missionId, BUDGET_SCOPE, authorization.targetingHash, YIELD_EVIDENCE_WINDOW_DAYS],
   );
   return rows.map((r) => ({
     ...r,
@@ -411,6 +414,7 @@ module.exports = {
   DEFAULT_CYCLE_USD,
   DEFAULT_SERP_PER_QUERY_USD,
   MAX_SERP_QUERIES,
+  YIELD_EVIDENCE_WINDOW_DAYS,
   normalizeLimits,
   resolveTriggerEventResearchBudgetAuthorization,
   shouldDeferContactEnrichment,

@@ -149,11 +149,12 @@ function scheduleTriggerSerpWorkloads(workloads = [], opts = {}) {
   // category, so it can never yield a trigger candidate yet it spends a shared
   // query (or, for the procurement source, takes a slot without making one).
   const uncategorized = workloads.filter((w) => isSerpTriggerWorkload(w) && !w.triggerCategory);
-  // With the procurement lane off, purchasing research cannot qualify at all:
-  // neither the procurement workload nor a public-web purchasing query may take
-  // scarce research capacity. The purchasing deficit and mission allocation are
+  // Purchasing research takes no scarce capacity here: the procurement workload is
+  // deferred while its lane is off, and public-web purchasing queries always are. The purchasing deficit and mission allocation are
   // untouched (deficits are read from the allocation, not from scheduled work).
-  const purchasingDeferred = procurementLaneOff ? workloads.filter(isPublicWebPurchasingWorkload) : [];
+  // Public-web purchasing discovery stays deferred until the authoritative-notice
+  // verification (#1264) is approved, whether or not the procurement lane is live.
+  const purchasingDeferred = workloads.filter(isPublicWebPurchasingWorkload);
   const procurementDeferred = [
     ...(procurementLaneOff ? workloads.filter(isProcurementWorkload) : []),
     ...purchasingDeferred,

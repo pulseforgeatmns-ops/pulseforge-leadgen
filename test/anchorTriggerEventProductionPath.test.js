@@ -118,12 +118,14 @@ test('discovery plan materializes Serp workloads from triggerEventResearch objec
     },
   });
   const adapters = defaultDiscoveryAdapters({ searchDefinition: sd, triggerEventResearch: objectives });
-  // Procurement lane live: every category, purchasing included, is researched.
+  // Procurement lane live: every non-purchasing category is researched; public-web purchasing
+  // is deferred regardless (authoritative notice verification is separate work, #1264).
   const live = buildDiscoveryPlan(sd, { adapters, procurementLive: true });
   const liveCategories = new Set(live.workloads.filter((w) => w.source === 'trigger_event_public_web')
     .map((w) => w.triggerCategory));
   for (const cat of Object.values(TRIGGER_CATEGORIES)) {
-    assert.ok(liveCategories.has(cat), `missing serp workload for ${cat}`);
+    if (cat === TRIGGER_CATEGORIES.active_purchasing_or_renewal) assert.ok(!liveCategories.has(cat));
+    else assert.ok(liveCategories.has(cat), `missing serp workload for ${cat}`);
   }
   // Procurement lane off: purchasing cannot qualify through public web, so it takes
   // no research capacity, while every other category stays scheduled and the

@@ -225,3 +225,53 @@ test('reconciliation: a cycle with only budgeted calls is fully scoped; an out-o
   assert.equal(leaked.providerSpendFullyScoped, false);
   assert.equal(leaked.unscopedWindowUsage[0].operation, 'place_details');
 });
+
+test('strategy yield history is tenant/mission/targeting scoped and ages out (never permanent)', { timeout: 120_000 }, async (t) => {
+  const pool = await startPg(t, 'anchor-te-yield-scope-');
+  const auth = budget.resolveTriggerEventResearchBudgetAuthorization(missionRow('mission_yield_a'), { tenantId: '10' });
+  assert.equal(auth.ok, true);
+  const insert = (tenant, mission, hash, ageDays, hint) => pool.query(
+    `INSERT INTO api_usage_events (id, provider, agent_name, tenant_id, mission_id, operation, status, pricing_basis, usage, created_at)
+     VALUES (gen_random_uuid(), 'google_places', 'test', $1, $2, 'trigger_event_serp_query', 'ok', 'test', $3::jsonb, now() - make_interval(days => $4))`,
+    [tenant, mission, JSON.stringify({ budgetScope: 'anchor_trigger_event_research', targetingHash: hash, triggerCategory: 'regulatory_or_compliance',
+      coverageCity: 'Manchester', queryHint: hint, yield: { organicResults: 8, candidates: 0 } }), ageDays]);
+  await insert(10, 'mission_yield_a', auth.targetingHash, 1, 'recent');
+  await insert(10, 'mission_yield_a', auth.targetingHash, budget.YIELD_EVIDENCE_WINDOW_DAYS + 5, 'old');
+  await insert(11, 'mission_yield_a', auth.targetingHash, 1, 'other-tenant');
+  await insert(10, 'mission_yield_b', auth.targetingHash, 1, 'other-mission');
+  await insert(10, 'mission_yield_a', 'other-hash', 1, 'other-targeting');
+  const rows = await budget.loadTriggerGeographyCoverage(pool, auth);
+  assert.deepEqual(rows.map((r) => r.queryHint).sort(), ['old', 'recent'], 'only this tenant, mission and targeting');
+  assert.equal(rows.find((r) => r.queryHint === 'recent').yieldSearches, 1);
+  const old = rows.find((r) => r.queryHint === 'old');
+  assert.equal(old.count, 1, 'coverage still counts the old search');
+  assert.equal(old.yieldSearches, 0, 'but its yield evidence has aged out, so the strategy is retried');
+  assert.equal(old.organicResults, 0);
+});
+
+test('failure and retry paths keep attribution and still count against caps and the shared ceiling (mixed Serp + Places)', { timeout: 120_000 }, async (t) => {
+  const pool = await startPg(t, 'anchor-te-fail-retry-');
+  const failing = async () => ({ ok: false, status: 503, json: async () => ({}) });
+  const throwing = async () => { throw new Error('socket hang up'); };
+  // Cap: 3 details; two fail (HTTP error, thrown), one retry succeeds: all three occupy the cap.
+  const admission = admissionFor(pool, 'mission_fail_retry', 'moc_10_fail',
+    { cycleUsd: 0.3, serpQueries: 2, google_places: { text_search: 0, place_details: 3 } });
+  const run = (fetchImpl, n) => budget.withResearchBudgetScope(admission, () => placesApi.legacyPlaceDetails(
+    { placeId: `p-${n}`, fields: 'name', apiKey: 'k', fetchImpl, useCache: false }, { db: pool })).catch((e) => e);
+  await run(failing, 1);
+  await run(throwing, 2);
+  await run(fetchImpl, 3);
+  const after = await run(fetchImpl, 4);
+  assert.equal(after.detail, 'places_operation_cap', 'failed attempts are not free retries');
+  const rows = await usageRows(pool, 'mission_fail_retry');
+  assert.equal(rows.length, 3);
+  for (const row of rows) {
+    assert.notEqual(row.status, 'reserved', 'every reservation is settled, never left open');
+    for (const key of SCOPE_KEYS) assert.equal(row.usage[key], admission.usageBase[key], `${row.status} row keeps ${key}`);
+  }
+  // Mixed operations: Serp reservations and Places spend draw on one $ ceiling.
+  const serpHeadroom = 2 * budget.DEFAULT_SERP_PER_QUERY_USD;
+  const usage = await admission.cycleUsage();
+  assert.ok(usage.cycleUsd >= 0.025, 'Places attempts counted in the shared ceiling');
+  assert.ok(usage.cycleUsd + serpHeadroom <= 0.3 + 1e-9);
+});

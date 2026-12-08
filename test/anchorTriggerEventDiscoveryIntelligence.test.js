@@ -197,11 +197,12 @@ test('procurement off: no purchasing capacity is spent and the deficit is preser
   assert.equal(out.scheduling.deficits[C.active_purchasing_or_renewal], 8, 'purchasing deficit unchanged');
   assert.deepEqual(new Set(out.scheduling.categoriesRepresented),
     new Set([C.opening_or_expansion, C.regulatory_or_compliance, C.construction_turnover_or_occupancy, C.hiring_shortage]));
-  // Procurement lane live restores purchasing research (public web and the authoritative lane).
+  // Procurement lane live restores only the authoritative procurement workload; public-web
+  // purchasing discovery stays deferred until the authoritative-notice work (#1264) is approved.
   const live = scheduleTriggerSerpWorkloads(workloads({ procurement: true }), { serpQueryBudget: 8, cycleKey: 'c',
     allocation: { deficits: DEFICITS }, procurementLive: true, triggerEventResearch: research() });
-  assert.ok(live.workloads.some((w) => w.triggerCategory === C.active_purchasing_or_renewal));
-  assert.equal(live.scheduling.purchasingPublicWebDeferred, 0);
+  assert.ok(live.workloads.every((w) => w.triggerCategory !== C.active_purchasing_or_renewal || w.source !== 'trigger_event_public_web'));
+  assert.ok(live.scheduling.purchasingPublicWebDeferred >= CITIES.length);
 });
 
 test('a barren strategy is demoted within a city, never removed; geography and deficits still decide', () => {

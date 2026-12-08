@@ -73,3 +73,10 @@ reconciliation report (`providerSpendFullyScoped=false`).
   positive controls, cross-category expansion; multi-cycle yield demotion with geographic rotation).
 * `test/anchorTriggerEventPlacesAttributionPostgres.test.js` — real Places client + real spend meter;
   5 of 6 tests fail against the pre-fix budget/ledger (including the cap-bypass test).
+
+## Merge-readiness follow-up (review checklist)
+
+1. **Attribution/ceiling.** `budgetScope/cycleId/targetingHash` are fixed at reservation and re-applied by `wrapSpendControl` and by the ledger's `settleApiCall` SQL, so success, HTTP-error, thrown-error and retry rows all keep them. Failed attempts occupy their operation cap and ceiling (no free retries). Serp reservations and Places spend share one `$` ceiling, with Serp headroom reserved. Tests: `anchorTriggerEventPlacesAttributionPostgres.test.js`.
+2. **Cross-category recovery** uses the same extraction and unchanged qualification gate (freshness, NH geography, named buyer, supported facility). Alternates are only categories with `remainingCount > 0` (so hiring stays inside its 20% allocation, satisfied categories are never recovered) and never purchasing.
+3. **Yield history** is loaded per tenant + mission + targeting hash. It only reorders hints inside a city (never removes a category or city) and ages out after `YIELD_EVIDENCE_WINDOW_DAYS` (30), so a demoted strategy is retried. Coverage counts remain all-time.
+4. **Purchasing / #1264.** Public-web purchasing workloads are now always deferred (not only when the procurement lane is off); the purchasing deficit and allocation are untouched. This PR does not change purchasing qualification. For #1264: government purchasing must verify through the authoritative procurement source; private purchasing needs an authoritative buyer-issued notice with verified scope, identity, geography and current status; aggregators and snippets alone must never qualify.
