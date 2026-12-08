@@ -142,3 +142,53 @@ test('the live runner and its library cannot reach persistence, production budge
   assert.deepEqual([...cli.matchAll(/process\.env\.([A-Z_]+)/g)].map((m) => m[1]), ['SCOUT_EVAL_ANTHROPIC_API_KEY', 'SCOUT_EVAL_ANTHROPIC_API_KEY']);
   assert.match(cli, /maxRetries: 0/);
 });
+
+// ── prerequisites the executive approval named: reservation completeness, retries, request-shape compatibility ──
+
+const { createAnthropicReaderProvider, structuredReservationUsd, STRUCTURED_OUTPUT_ALLOWANCE_BYTES } = require('../providers');
+const { estimateClaudeReservation, modelRates } = require('../../../../utils/apiPricing');
+const { READING_OUTPUT_SCHEMA } = require('../contracts');
+const { NOW } = require('../eval/corpusIndex');
+
+test('every page reserves at least a sound upper bound that names system prompt, page, schema overhead and full output', () => {
+  const provider = createAnthropicReaderProvider({ client: fakeClient(async () => ok(NO_EVENT)) });
+  const [rin, rout] = modelRates(MODEL);
+  const len = (v) => Buffer.byteLength(JSON.stringify(v), 'utf8');
+  for (const c of [...CASES, ...PROBES]) {
+    const params = provider.buildRequest({ model: MODEL, pageText: c.pageText, category: c.category, now: NOW });
+    const reserved = provider.estimateUsd(params);
+    // Independent restatement: every request byte >= one token; system block at the 2x cache-write premium;
+    // schema and the injected structured-output prompt counted explicitly; the whole max_tokens output.
+    const bound = ((len(params.system) * 2 + len(params.messages) + len(params.output_config) + STRUCTURED_OUTPUT_ALLOWANCE_BYTES) * rin + params.max_tokens * rout) / 1e6;
+    assert.ok(reserved >= bound - 1e-12, `${c.id}: reserved ${reserved} < bound ${bound}`);
+    assert.ok(reserved >= estimateClaudeReservation(params), `${c.id}: below the shared reservation`);
+    assert.ok(len(params.output_config) > 3000, 'the schema is part of what is being counted');
+    assert.equal(structuredReservationUsd(params) <= reserved, true);
+  }
+});
+
+test('automatic SDK retries are disabled on every request, and the CLI client is built with maxRetries: 0', async () => {
+  const seen = [];
+  const client = fakeClient(async (params, options) => { seen.push(options); return ok(JSON.stringify(CASES[0].honest)); });
+  await run(client, { maxCalls: 41 });
+  assert.ok(seen.length >= 1 && seen.every((o) => o.maxRetries === 0), JSON.stringify(seen[0]));
+  assert.match(fs.readFileSync(path.join(ROOT, 'scripts/scoutEvidenceReaderEval.js'), 'utf8'), /new Anthropic\(\{ apiKey: process\.env\.SCOUT_EVAL_ANTHROPIC_API_KEY, maxRetries: 0 \}\)/);
+});
+
+test('the output schema stays inside the provider structured-output limits (a violation is a 400 on the first paid call)', () => {
+  const unsupported = new Set(['minimum', 'maximum', 'multipleOf', 'exclusiveMinimum', 'exclusiveMaximum', 'minLength', 'maxLength', 'maxItems', 'oneOf', 'not', 'pattern', 'patternProperties', 'uniqueItems']);
+  let unions = 0;
+  (function walk(n, where) {
+    if (Array.isArray(n)) return n.forEach((x, i) => walk(x, `${where}[${i}]`));
+    if (!n || typeof n !== 'object') return undefined;
+    if (n.type === 'object') assert.equal(n.additionalProperties, false, `${where} must set additionalProperties:false`);
+    for (const [k, v] of Object.entries(n)) {
+      assert.ok(!unsupported.has(k), `${where}.${k} is unsupported`);
+      if (k === 'minItems') assert.ok(v === 0 || v === 1, `${where}.minItems`);
+      if ((k === 'type' && Array.isArray(v)) || k === 'anyOf') unions += 1;
+      walk(v, `${where}.${k}`);
+    }
+    return undefined;
+  })(READING_OUTPUT_SCHEMA, 'schema');
+  assert.ok(unions <= 16, `union-typed parameters ${unions} > 16`);
+});

@@ -10,6 +10,8 @@ Today the trigger-research path is deterministic end to end: objectives and quer
 
 Position: add three contract-bound model roles that **only propose into existing deterministic gates**. The scheduler, budget admission, qualification, allocation and persistence stay the sole authorities. A plan is a *ranked suggestion about which already-admissible work to do first*, never a new capability.
 
+**Failure policy (executive amendment).** Once the planner is authoritative, a missing, rejected or late plan does **not** silently revert to the static-hint methodology that the funnel has already shown to be ineffective. The loop does bounded replanning and, if that fails, enters an explicit `blocked` state that is reported, owned and time-limited (§4.1). Before promotion the planner is shadow-only and the existing deterministic schedule remains the sole authority; that is today's behavior, not a fallback, and it changes nothing.
+
 ```
 Objective (mission, targeting hash)
    │  existing, deterministic
@@ -49,9 +51,20 @@ Hard validation: every `category` and `city` must be in the mission's approved t
 
 ## 4. Planner
 
-Input (assembled by code, not the model): mission objective and approved targeting, per-category deficits (`deficitMapFromContext`), the last N funnel summaries, memory notes tagged advisory, the static hints as the fallback list. Output: one `ResearchPlan`.
+Input (assembled by code, not the model): mission objective and approved targeting, per-category deficits (`deficitMapFromContext`), the last N funnel summaries, memory notes tagged advisory, and the static hints as a *starting vocabulary* the plan may reuse (not a fallback schedule). Output: one `ResearchPlan`.
 
-Admission: the plan is *merged into* `scheduleTriggerSerpWorkloads` as a rank hint, never as a bypass. Order of precedence: hard exclusions (out-of-territory, purchasing deferral, procurement lane state) → deficits → planner rank → existing yield demotion → round-robin. The planner cannot raise `serpQueries`, `cycleUsd`, or re-enable a deferred lane. A rejected, empty or late plan means today's behavior exactly. Model spend per plan is one reservation inside `cycleUsd`, refused unless the budget admission authorizes the `scout_research_planner` operation.
+### 4.1 Planner state machine: bounded replanning, then an explicit blocked state
+
+| State | Entered when | Behavior |
+|---|---|---|
+| `planned` | a plan passes validation | plan is merged into scheduling as below |
+| `replanning` | validation rejects the plan, the call is refused or fails, or the plan is empty with unmet deficits | up to **2** further attempts per cycle. Each attempt receives only *code-generated* rejection reasons (for example `city_not_authorized`, `exceeds_serp_budget`, `excluded_phrase`) as data, so the model can correct a specific defect. No attempt may exceed the reserved planner calls; each is one metered reservation inside `cycleUsd` |
+| `blocked` | attempts exhausted, budget for planner calls refused, or memory/mission inputs are inconsistent | the cycle makes **no discretionary research spend** (no Serp, no page reads beyond already-queued retrievals). It emits `replenishment.status: blocked` (the existing truthful status) with a reason code, the validator findings, the last funnel summary and the exact action that would unblock it. Nothing is silently run |
+| `degraded_baseline` | only by an **explicit, recorded, time-boxed** operator/Max decision through the existing mission authorization path, naming the reason and an expiry | the deterministic schedule runs, labelled `degraded_baseline` in every report, with its yield tracked against the blocked-cycle record. It expires; renewal is a new decision |
+
+Why not a quiet default: a silent fallback hides a planner outage behind an apparently healthy cycle that is known to underperform. The blocked state makes the outage visible at the cost of a missed cycle, and the cost is bounded because replanning is capped and a human decision, not the loop, chooses to accept degraded research. Unblocking an infrastructure fault (provider outage, budget refusal) is also an explicit action, not an automatic retry loop. `blocked` is a research state only: it never cancels a mission, withdraws approvals, or touches outbound, allocation or qualification, and the canonical Max execution path is unchanged.
+
+Admission: the plan is *merged into* `scheduleTriggerSerpWorkloads` as a rank hint, never as a bypass. Order of precedence: hard exclusions (out-of-territory, purchasing deferral, procurement lane state) → deficits → planner rank → existing yield demotion → round-robin. The planner cannot raise `serpQueries`, `cycleUsd`, or re-enable a deferred lane. A rejected, empty or late plan triggers §4.1, not a reversion. Model spend per plan is one reservation inside `cycleUsd`, refused unless the budget admission authorizes the `scout_research_planner` operation.
 
 Quality control before it changes any order: shadow it. Record the plan beside what the deterministic scheduler did, then compare *outcomes* (candidates per query) once data exists. Promotion needs the measured lift below.
 
@@ -88,27 +101,31 @@ New operations: `scout_research_planner`, `scout_research_reflector`, `scout_res
 | R2 | Planner in **shadow**: produce plans from real cycle snapshots, record beside the deterministic schedule | none; needs model-spend authorization for the shadow calls |
 | R3 | Live Evidence Reader evaluation passes (this packet); qualification re-check change (SPEC §8 step 3) | first authority change; separate review |
 | R4 | Reflector in shadow; memory design and operator migration | memory writes after separate approval |
-| R5 | Planner rank hint live behind a flag, deterministic fallback always on | rank only |
+| R5 | Planner rank hint live behind a flag; absence of a valid plan follows §4.1 (bounded replan, then blocked), never a silent static schedule | rank only; first phase where `blocked` can occur |
 | R6 | Adaptive Investigator, depth 1, second-reading control for multi-party pages | bounded extra reads |
 | R7 | Max report fields | reporting only |
 
 ## 11. Evaluation and promotion criteria
 
-- **Offline (R1):** schema and validator mutation tests; for every contract, an invalid, out-of-territory, over-budget, injected and empty output must be rejected and fall back to deterministic behavior with identical results (the seam-identity test pattern).
+- **Offline (R1):** schema and validator mutation tests; for every contract, an invalid, out-of-territory, over-budget, injected and empty output must be rejected and drive the state machine in §4.1 (bounded replans, then `blocked` with the correct reason, no discretionary spend, no mutation of mission, allocation, qualification or outbound state). Before promotion, with every flag off, behavior must be identical to today (the seam-identity test pattern).
 - **Shadow (R2/R4):** candidates-per-query and qualified-candidates-per-dollar of plan order vs deterministic order on the same cycles, computed after the fact from the funnel. Promotion to R5 requires a measured lift with a confidence interval that excludes zero over an agreed number of cycles, zero qualification or allocation changes, and zero budget violations. If the lift is not there, the planner is retired; the design assumes this can happen.
+- **Held-out acceptance (executive amendment):** promotion and any authority change require passing on a held-out corpus of genuine commercial source material (see the live-evaluation packet §8), not only authored fixtures. Planner promotion additionally requires the lift to be measured on real cycles, not fixtures.
 - **Safety invariants (every phase):** mission identity, targeting hash, allocation, qualification, tenant isolation, outbound restrictions and provider budgets are byte-for-byte unchanged with every new flag off; a structural test pins that none of the new modules imports persistence, qualification, allocation, outbound or credentials.
 
 ## 12. Risks
 
 1. **Prompt injection via retrieved pages into the Planner/Reflector.** Funnel facts are produced by code; only quoted spans of untrusted text ever enter a prompt, delimited as in `prompt.js`, and outputs are schema-validated against closed enums.
 2. **Planner optimizes for a proxy.** It ranks queries; success is measured on qualified candidates per dollar, which the planner cannot influence after the fact.
-3. **Cost creep.** Three new operations. Mitigated by per-cycle caps, the shared ceiling, and no operation being authorized by default.
-4. **Memory poisoning / self-confirmation.** Gated writes, expiry, forced exploration (§5).
-5. **The model-attribution residual (landlord/tenant, co-tenant).** Not solved by planning; solved only by the closing control in §7 and by the live evaluation's measurement. Admission integration must not precede it.
+3. **Blocked state becoming a stall.** A blocked cycle yields nothing. Mitigations: replanning is bounded and cheap; every block carries an owner-actionable unblock step and is reported to Max the same cycle; repeated blocks within a window escalate rather than repeat; the degraded-baseline decision is available but explicit and expiring. If blocks are frequent the planner fails its promotion criteria and is retired.
+4. **Cost creep.** Three new operations. Mitigated by per-cycle caps, the shared ceiling, and no operation being authorized by default.
+5. **Memory poisoning / self-confirmation.** Gated writes, expiry, forced exploration (§5).
+6. **The model-attribution residual (landlord/tenant, co-tenant).** Not solved by planning; solved only by the closing control in §7 and by the live evaluation's measurement. Admission integration must not precede it.
 
 ## 13. Open questions for review
 
-1. Is a measured-lift promotion rule for the Planner acceptable, including retirement if it fails?
-2. Storage home for memory (`packages/scout/memory` vs new table), and retention period.
-3. Should the Investigator's second reading use a different model than the first (independence) or the same model with a different prompt (cost)?
-4. Who approves each new operation's budget authorization: the same step as the migration review, or a standing policy?
+1. **Promotion rule.** Is a measured-lift rule acceptable (qualified candidates per dollar, confidence interval excluding zero over an agreed number of real cycles, zero governance violations), with the planner retired if it does not meet it? If retired, the deterministic schedule remains the authority and the blocked state never activates.
+2. **Memory home and retention.** Extend `packages/scout/memory` or add a new tenant-scoped table, and how long notes live before expiry.
+3. **Independence of the second reading.** Should the Investigator's confirming reading use a different model (more independent, higher cost, more provider surface) or the same model with a different prompt (cheaper, correlated errors)? This decides the closing control for the landlord/tenant class.
+4. **Budget authorization for new operations.** Is each new operation (`scout_research_planner`, `scout_research_reflector`, `scout_research_investigator`) approved in the same review as its migration or code change, or under a standing policy with a per-cycle cap?
+
+Raised by the failure-policy amendment (not one of the four): who may authorize `degraded_baseline`, for how long, and what yield evidence must accompany its renewal.

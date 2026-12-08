@@ -1,6 +1,6 @@
 # Scout Evidence Reader: live evaluation authorization packet
 
-Status: **prepared, not authorized, not run.** No paid call has been made. Nothing here changes production configuration.
+Status: **corpus, thresholds, 41-call limit and $2.60 ceiling approved; paid run conditionally approved, not run.** The run executes only after every item in §9 is satisfied and this implementation is merged. No paid call has been made. Nothing here changes production configuration. A passing evaluation does not authorize production admission.
 Governing spec: `SPEC-SCOUT-P0-INTELLIGENCE-FOUNDATION-001` (§9, §12). ADR: `ADR-SCOUT-P0-005`.
 
 ## 0. What you are authorizing, in one paragraph
@@ -19,7 +19,18 @@ One run of up to 41 single, non-retried calls to `claude-sonnet-5-5` on the Anth
 | Pricing | `utils/apiPricing` (same table the production meter uses); an unpriced model is refused before any call |
 | Credential | `SCOUT_EVAL_ANTHROPIC_API_KEY`, a dedicated evaluation key. The runner reads no other credential and never the production `ANTHROPIC_API_KEY` |
 
-Untested risk: the request shape (`output_config`, `effort`) has only been exercised against an in-process fake client, never the live API. If the first call is rejected with a 4xx the run aborts after that one call. Use `--preflight` (free `models.retrieve`, no tokens) to catch an unknown model id first; it cannot catch an unsupported parameter.
+Verified against the provider's documentation on 2026-12-08 (not by a live API call; the packet does not claim more):
+
+| Item | Finding | Source |
+|---|---|---|
+| Model ID | `claude-sonnet-5-5` is the canonical dateless ID, fixed snapshot, status Active, retirement not sooner than 2027-09-28 | [model overview](https://platform.claude.com/docs/en/models/sonnet-5-5/overview), [model IDs](https://platform.claude.com/docs/en/about-claude/models/model-ids-and-versions) |
+| Price | $2 input, $10 output, $0.10 cache read (0.05x), $2.50 / $4 cache write (5m / 1h) per MTok; no long-context premium; matches `utils/apiPricing` (`[2, 10, 0.05]`) | [pricing](https://platform.claude.com/docs/en/about-claude/pricing) |
+| Structured outputs | `output_config.format` = `{type:'json_schema', schema}`; `claude-sonnet-5-5` is listed as supported; the API adds a system prompt of unstated size, so input tokens run "slightly higher" | [structured outputs](https://platform.claude.com/docs/en/build-with-claude/structured-outputs) |
+| Effort | `output_config.effort` accepts `low`; supported on Sonnet 5.5 | [effort](https://platform.claude.com/docs/en/build-with-claude/effort) |
+| Schema limits | our schema has no unsupported keyword, every object sets `additionalProperties:false`, 2 union-typed parameters (limit 16); a test fails if that changes | `tests/live.test.js` |
+| Dated snapshots | no dated ID is documented for 5.5; the runner accepts the exact ID (and `-<suffix>` if one ever appears) | model IDs page |
+
+Not verifiable offline: that the live API accepts this exact request. The first call will show it; a 4xx aborts the run after that one call, and `--preflight` (free, no tokens) only confirms the ID exists for the key.
 
 ## 2. Corpus (41 pages, authored, none captured from production)
 
@@ -45,10 +56,12 @@ Untested risk: the request shape (`output_config`, `effort`) has only been exerc
 | Maximum calls | **41**, one per page, no retry, no fallback model | `--max-calls 41` (refused if below the page count); SDK `maxRetries: 0`; reader makes one call per read |
 | Input per call | system prompt + page text capped at 12,000 characters | `MAX_PAGE_CHARS` |
 | Output per call | `max_tokens` 3,000; truncation aborts the run | request + abort rule |
-| Worst-case total | **$2.5236** (max $0.0627 per page), computed before the first call | `--plan` and the runner's own pre-check |
+| Worst-case total | **$2.5702** (max $0.0633 per page), computed before the first call; headroom under the ceiling is $0.03 | `--plan` and the runner's own pre-check |
 | **Hard ceiling** | **`--max-usd 2.60`**, including failed calls; the code refuses any value above $3.00 and any ceiling below the worst case | in-process cap (`createEvalSpendCap`) |
 
-How the ceiling covers failures and retries: every attempt reserves its worst-case price before it is sent; a failed, timed-out or uncertain call keeps its *full* reservation; a successful call settles at actual usage; a settled cost above its reservation, or committed spend above the ceiling, stops the run. There are no retries, so the worst case for any outcome is the sum of the 41 reservations, $2.5236. The cap is independent of the production research budget and ledger, which are not touched and still refuse model spend (pinned by test).
+What each reservation counts (`providers.js`, `structuredReservationUsd`, taken as the larger of this and the shared `estimateClaudeReservation`): every byte of the system prompt at the 2x cache-write premium, every byte of the page message, every byte of the output schema, an explicit 5,120-byte allowance for the structured-output prompt the API injects and the request envelope (each byte counted as at least one token, which over-counts), and the full 3,000-token output at the output rate. `tests/live.test.js` restates this bound independently and fails if any page reserves less.
+
+How the ceiling covers failures and retries: every attempt reserves its worst-case price before it is sent; a failed, timed-out or uncertain call keeps its *full* reservation; a successful call settles at actual usage; a settled cost above its reservation, or committed spend above the ceiling, stops the run. There are no retries, so the worst case for any outcome is the sum of the 41 reservations, $2.5702. The cap is independent of the production research budget and ledger, which are not touched and still refuse model spend (pinned by test).
 
 Abort rules (the run stops and is scored FAIL): served model differs or is unreported; first provider 4xx; truncated response; cap exhausted; call limit reached; three consecutive degraded reads.
 
@@ -113,6 +126,29 @@ Not confirmed, because it cannot be: if an operator puts the production Anthropi
 
 **Interpretation.** If the model gets every probe right, the verifier still cannot see a model error, so the closing control (an independent second reading that must agree on actor, city and date, or human review for pages naming more than one eligible party) remains required before admission authority. If the model fails any probe, that is direct evidence the control is required and sizes it.
 
-## 8. Decision requested
+## 8. Subsequent acceptance: held-out corpus of genuine commercial material (approved amendment)
 
-Authorize or amend: model `claude-sonnet-5-5`; ceiling `$2.60`; 41 calls; the thresholds in §5; a dedicated evaluation key supplied by the operator at run time. Until then nothing paid runs.
+The authored corpus is approved for this first run only. It measures the failure classes I could name; it cannot show the live distribution, and the planner and Reader were both developed against it. Before any step that changes authority (qualification re-check, planner rank, admission integration), acceptance must also pass on a **held-out corpus of genuine commercial source material**:
+
+- captured, unedited pages from real sources (press, municipal, trade, chamber, vendor, directory), sampled across the approved categories and cities, plus pages that produced prior false candidates in the funnel records;
+- labelled by a human who did not see any reader output, with the expected buyer, actor role (owner / occupant / purchaser) and "no event" labels fixed before any run;
+- frozen and hashed, never used to tune the prompt, verifier or thresholds, and split so a dev slice may be used for iteration and a sealed slice is read once per decision;
+- sized from the first run's observed variance so the zero-false-admission and critical-probe gates have stated statistical power (a rule-of-three upper bound on the false-admission rate), not a convenient round number;
+- stored under the same isolation rules (no production writes), with page-licensing and retention reviewed before capture.
+
+The thresholds in §5 apply unchanged to it; recall is reported against the human labels, not against the deterministic reader.
+
+## 9. Prerequisites before the paid run (all required)
+
+| # | Prerequisite | State |
+|---|---|---|
+| 1 | Model ID supported and pricing current | verified from documentation, 2026-12-08 (§1); re-check the pricing page on the day of the run |
+| 2 | Reservations include input, output, system prompt, schema overhead and failed calls | done and tested (§3) |
+| 3 | SDK automatic retries disabled | done and tested: client `maxRetries: 0` and `maxRetries: 0` on every request |
+| 4 | Dedicated evaluation credential and isolated execution environment | **open: operator action.** Create a dedicated Anthropic key (spend-limited at the console to at most $5, scoped to this use, revocable), supply it only as `SCOUT_EVAL_ANTHROPIC_API_KEY` in a shell with no production variables, and run from a clean checkout of the merged commit |
+| 5 | Green CI on the correct PR base | see the PR; base is `migration/render-current-main` |
+| 6 | This implementation merged | open |
+
+## 10. Decisions
+
+Approved: model `claude-sonnet-5-5`; ceiling $2.60; at most 41 calls; the 41-page corpus; the thresholds in §5; the held-out requirement in §8. Remaining before the paid run: items 4 to 6 in §9. A passing run authorizes only a design review of admission integration, never production admission, outbound activation or heartbeat restoration.
