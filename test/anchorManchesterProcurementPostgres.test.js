@@ -15,6 +15,7 @@ const { targetingStrategyHash } = require('../packages/acquisition-mission/Ancho
 const {
   startHarness, installMission, seedLegacyBacklog, controlOptions, serpUsage, triggerRecords,
 } = require('./helpers/anchorTriggerEntrypointHarness');
+const { loadMissionAllocationState } = require('../services/anchorTriggerEventAllocationStore');
 const fx = require('./helpers/manchesterFixtures');
 
 const organic = (position, title, link, snippet) => ({ position, title, link, snippet, displayed_link: link.replace(/^https?:\/\//, '') });
@@ -100,6 +101,7 @@ test('Manchester listing + PDF verification qualifies through the canonical entr
   await seedLegacyBacklog(pool, mission);
   const net = installNetwork(t, buildSite());
   const before = (await pool.query('SELECT payload FROM acquisition_missions WHERE id=$1', [mission.id])).rows[0].payload.structuredMission;
+  const allocBefore = await loadMissionAllocationState(pool, mission);
 
   const cycle = await runBoundedMaxOutboundControl(controlOptions(pool));
   assert.ok(cycle.programId && !cycle.halted, `control loop must complete: ${cycle.halted}`);
@@ -131,7 +133,7 @@ test('Manchester listing + PDF verification qualifies through the canonical entr
   assert.ok(official.length >= 1 && official.every((f) => f.maxRedirects === 0 && f.guarded && f.responseType === 'arraybuffer' && f.maxContentLength > 0));
   assert.ok(urls.includes(fx.LISTING_URL));
   assert.ok(!urls.includes(fx.docUrl(docName(ROWS[3]))), 'non-cleaning rows never cost a document retrieval');
-  assert.ok(urls.length <= 1 + 5, `bounded retrievals: ${urls.length}`);
+  assert.ok(urls.length <= 8, `eight-retrieval cap includes every request (listing, documents, addenda, hops, failures): ${urls.length}`);
 
   // Exactly the one open, in-territory, consistent cleaning solicitation reaches durable qualification.
   const records = (await triggerRecords(pool, mission.id)).filter((r) => r.primary_trigger_category === 'active_purchasing_or_renewal');
@@ -151,6 +153,21 @@ test('Manchester listing + PDF verification qualifies through the canonical entr
   const failed = funnel.evidenceExtraction.failedByReason;
   assert.ok(failed.place_out_of_territory >= 1 || failed.document_closure_wording >= 1, JSON.stringify(failed));
   assert.equal(funnel.preliminaryScreening.rejectedByReason.host_not_authoritative, 1, 'aggregator');
+
+  // Production-equivalent allocation controls: one verified solicitation fills exactly one purchasing slot
+  // of the mission's per-category allocation; no other category's deficit is consumed by procurement.
+  const allocAfter = await loadMissionAllocationState(pool, mission);
+  const defBefore = allocBefore.allocation.deficits || {};
+  const defAfter = allocAfter.allocation.deficits || {};
+  assert.equal(allocAfter.allocation.deliveredTotal, allocBefore.allocation.deliveredTotal + 1, 'exactly one delivered');
+  assert.equal(allocAfter.governmentProcurementDiscovered, allocBefore.governmentProcurementDiscovered + 1);
+  assert.equal(defAfter.active_purchasing_or_renewal, (defBefore.active_purchasing_or_renewal ?? 0) - 1, 'purchasing deficit consumed once');
+  for (const category of Object.keys(defBefore).filter((c) => c !== 'active_purchasing_or_renewal')) {
+    assert.ok((defAfter[category] ?? 0) >= 0, category);
+    assert.ok((defAfter[category] ?? 0) <= defBefore[category], `${category} never grows`);
+  }
+  assert.equal(allocAfter.organizations.filter((o) => o.primaryTriggerCategory === 'active_purchasing_or_renewal').length, 1);
+  assert.ok(allocAfter.allocation.deliveredTotal <= (before.targetingStrategy?.batchSize ?? Infinity), 'batch size respected');
 
   // Mission, targeting hash, allocations and limits are untouched; purchasing allocation not consumed twice.
   const after = (await pool.query('SELECT payload FROM acquisition_missions WHERE id=$1', [mission.id])).rows[0].payload.structuredMission;

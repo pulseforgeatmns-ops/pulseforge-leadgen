@@ -9,6 +9,8 @@
  * OCR and no browser. A PDF without a text layer is refused, never guessed at.
  */
 
+const path = require('node:path');
+const { Worker } = require('node:worker_threads');
 const axios = require('axios');
 const guard = require('./anchorProcurementNetworkGuard');
 const verifier = require('./anchorProcurementPageVerifier');
@@ -53,7 +55,7 @@ function toBuffer(body) {
  * Retrieve one official resource. `kind` is 'html' or 'pdf'. Returns
  * { status:'retrieved', buffer, finalUrl, contentType, chain, observedAt } or a refusal/failure.
  */
-async function fetchOfficialResource(url, { kind, allowlist, fetchOnce, maxHops = verifier.MAX_REDIRECT_HOPS, limits = LIMITS } = {}) {
+async function fetchOfficialResource(url, { kind, allowlist, fetchOnce, beforeRequest, maxHops = verifier.MAX_REDIRECT_HOPS, limits = LIMITS } = {}) {
   const observedAt = new Date().toISOString();
   const maxBytes = kind === 'pdf' ? limits.pdfMaxBytes : limits.listingMaxBytes;
   const once = fetchOnce || ((u) => defaultFetchBytesOnce(u, { maxBytes, timeoutMs: limits.fetchTimeoutMs }));
@@ -63,6 +65,11 @@ async function fetchOfficialResource(url, { kind, allowlist, fetchOnce, maxHops 
     const authority = verifier.authorityFor(current, allowlist);
     if (!authority.ok) {
       return { status: 'refused', reason: hop === 0 ? authority.reason : 'redirect_not_authoritative', detail: authority.reason, chain, observedAt };
+    }
+    try {
+      beforeRequest?.(current);
+    } catch (err) {
+      return { status: 'refused', reason: err.code || 'request_not_allowed', chain, observedAt };
     }
     let response;
     try {
@@ -98,66 +105,39 @@ async function fetchOfficialResource(url, { kind, allowlist, fetchOnce, maxHops 
   return { status: 'refused', reason: 'too_many_redirects', chain, observedAt };
 }
 
-let pdfjsPromise = null;
-function loadPdfjs() {
-  if (!pdfjsPromise) pdfjsPromise = import('pdfjs-dist/legacy/build/pdf.mjs');
-  return pdfjsPromise;
-}
-
-function withTimeout(promise, ms, onTimeout) {
-  let timer;
-  const timeout = new Promise((_, reject) => { timer = setTimeout(() => { onTimeout?.(); reject(Object.assign(new Error('pdf_processing_timeout'), { code: 'pdf_processing_timeout' })); }, ms); });
-  return Promise.race([promise, timeout]).finally(() => clearTimeout(timer));
-}
+const WORKER_PATH = path.join(__dirname, 'anchorProcurementPdfWorker.js');
+// A runaway or hostile document is contained by the worker's heap limits as well as its wall clock.
+const WORKER_RESOURCE_LIMITS = Object.freeze({ maxOldGenerationSizeMb: 192, maxYoungGenerationSizeMb: 32, stackSizeMb: 4 });
 
 /**
- * Text layer of a PDF. No OCR. Returns { ok:true, text, pages, truncated } or { ok:false, reason }.
- * Lines are rebuilt from text positions; the caller must tolerate PDF word-fragment spacing.
+ * Text layer of a PDF. No OCR. Extraction runs in a dedicated worker thread with its own heap limit,
+ * an empty environment (no secrets) and a hard wall-clock limit enforced by `worker.terminate()`, so a
+ * parser that never yields is actually killed (not just abandoned). `workerPath` is a test seam only;
+ * production callers never supply it. Returns { ok:true, text, pages, truncated } or { ok:false, reason }.
  */
-async function extractPdfText(buffer, { limits = LIMITS } = {}) {
+async function extractPdfText(buffer, { limits = LIMITS, workerPath = WORKER_PATH } = {}) {
   if (!buffer || buffer.length < 8 || buffer.subarray(0, 5).toString('latin1') !== '%PDF-') return { ok: false, reason: 'not_a_pdf' };
   if (buffer.length > limits.pdfMaxBytes) return { ok: false, reason: 'resource_too_large' };
-  let task = null;
+  const bytes = new Uint8Array(buffer); // a copy: the worker owns its bytes
+  let worker = null;
+  let timer = null;
   try {
-    const pdfjs = await loadPdfjs();
-    task = pdfjs.getDocument({
-      data: new Uint8Array(buffer), isEvalSupported: false, disableFontFace: true, useSystemFonts: false,
-      useWorkerFetch: false, verbosity: 0, stopAtErrors: false,
+    worker = new Worker(workerPath, { workerData: { bytes, limits }, env: {}, resourceLimits: WORKER_RESOURCE_LIMITS, stdout: true, stderr: true });
+    return await new Promise((resolve) => {
+      let settled = false;
+      const done = (value) => { if (!settled) { settled = true; resolve(value); } };
+      timer = setTimeout(() => done({ ok: false, reason: 'pdf_processing_timeout' }), limits.pdfProcessMs);
+      worker.once('message', (message) => done(message && typeof message.ok === 'boolean' ? message : { ok: false, reason: 'pdf_unreadable' }));
+      worker.once('error', (err) => done({ ok: false, reason: err?.code === 'ERR_WORKER_OUT_OF_MEMORY' ? 'pdf_resource_limit' : 'pdf_unreadable' }));
+      worker.once('exit', () => done({ ok: false, reason: 'pdf_unreadable' }));
     });
-    const run = (async () => {
-      const doc = await task.promise;
-      const pageCount = Math.min(doc.numPages, limits.pdfMaxPages);
-      let text = '';
-      for (let n = 1; n <= pageCount && text.length < limits.textMaxChars; n += 1) {
-        const page = await doc.getPage(n);
-        const content = await page.getTextContent();
-        let lastY = null;
-        let line = '';
-        const lines = [];
-        for (const item of content.items) {
-          if (typeof item.str !== 'string') continue;
-          const y = item.transform?.[5];
-          if (lastY !== null && Math.abs(y - lastY) > 2.5) { lines.push(line); line = ''; }
-          line += item.str + (item.hasEOL ? '\n' : ' ');
-          lastY = y;
-        }
-        lines.push(line);
-        text += `${lines.join('\n')}\n`;
-        page.cleanup?.();
-      }
-      return { text, pages: doc.numPages, truncated: doc.numPages > pageCount };
-    })();
-    const result = await withTimeout(run, limits.pdfProcessMs, () => task?.destroy?.());
-    const cleaned = result.text.split('\n').map((l) => l.replace(/[ \t]+/g, ' ').trim()).filter(Boolean).join('\n').slice(0, limits.textMaxChars);
-    if (cleaned.replace(/\s/g, '').length < 80) return { ok: false, reason: 'pdf_no_text_layer' };
-    return { ok: true, text: cleaned, pages: result.pages, truncated: result.truncated };
-  } catch (err) {
-    if (err?.code === 'pdf_processing_timeout') return { ok: false, reason: 'pdf_processing_timeout' };
-    if (err?.name === 'PasswordException') return { ok: false, reason: 'pdf_encrypted' };
+  } catch {
     return { ok: false, reason: 'pdf_unreadable' };
   } finally {
-    try { task?.destroy?.(); } catch { /* best effort */ }
+    clearTimeout(timer);
+    // terminate() interrupts a running isolate; awaiting it confirms the thread has ended.
+    if (worker) { try { await worker.terminate(); } catch { /* already gone */ } }
   }
 }
 
-module.exports = { LIMITS, fetchOfficialResource, extractPdfText };
+module.exports = { LIMITS, WORKER_RESOURCE_LIMITS, fetchOfficialResource, extractPdfText };

@@ -240,3 +240,126 @@ test('retrievals are memoized per discovery call and capped (no fan-out from a c
   await m.verifyManchesterSolicitations(fx.LISTING_URL, { allowlist, now: NOW, fetchBytesOnce: fx.fakeSite(map, log), cache });
   assert.equal(log.length, before, 'cached listing and documents are not re-fetched');
 });
+
+// ---- Resource enforcement (pre-merge review of #1266) -------------------------------------------------
+
+const HANG = path.join(FIXTURES, 'pdfHangWorker.cjs');
+const MEMORY = path.join(FIXTURES, 'pdfMemoryWorker.cjs');
+
+test('the PDF processing timeout terminates the worker thread: a non-yielding parser is killed, the caller stays responsive', async () => {
+  const pdf = fx.bidInvitation({ id: '2600099', due: due(20) });
+  const before = process.getActiveResourcesInfo().length;
+  let ticks = 0;
+  const heartbeat = setInterval(() => { ticks += 1; }, 20);
+  const started = Date.now();
+  const out = await documents.extractPdfText(pdf, { limits: { ...documents.LIMITS, pdfProcessMs: 300 }, workerPath: HANG });
+  clearInterval(heartbeat);
+  const elapsed = Date.now() - started;
+  assert.deepEqual(out, { ok: false, reason: 'pdf_processing_timeout' });
+  assert.ok(elapsed < 3000, `returned promptly after the limit (${elapsed}ms)`);
+  assert.ok(ticks >= 5, 'main thread event loop kept running while the worker spun');
+  // terminate() was awaited: no worker thread is left behind (a spinning thread would hold the process open).
+  const after = process.getActiveResourcesInfo().length;
+  assert.ok(after <= before + 1, `no leaked worker handle (${before} -> ${after})`);
+});
+
+test('a memory-hungry parser is contained by the worker heap limit and never takes the host down', async () => {
+  const pdf = fx.bidInvitation({ id: '2600099', due: due(20) });
+  const rssBefore = process.memoryUsage().rss;
+  const out = await documents.extractPdfText(pdf, { limits: { ...documents.LIMITS, pdfProcessMs: 4_000 }, workerPath: MEMORY });
+  assert.equal(out.ok, false);
+  assert.ok(['pdf_resource_limit', 'pdf_unreadable', 'pdf_processing_timeout'].includes(out.reason), out.reason);
+  assert.ok(process.memoryUsage().rss - rssBefore < 1.2 * 1024 * 1024 * 1024, 'host process memory stayed bounded');
+});
+
+test('the shipped worker path produces the same extraction as the in-process function and runs with no secrets', async () => {
+  const textModule = require('../services/anchorProcurementPdfText');
+  const pdf = fx.bidInvitation({ id: '2600099', due: due(20) });
+  const viaWorker = await documents.extractPdfText(pdf);
+  const inProcess = await textModule.extractTextInProcess(pdf, documents.LIMITS);
+  assert.equal(viaWorker.ok, true);
+  assert.equal(viaWorker.text, inProcess.text);
+  assert.ok(documents.WORKER_RESOURCE_LIMITS.maxOldGenerationSizeMb <= 256);
+});
+
+test('embedded scripting and dynamic evaluation are disabled: an /OpenAction JavaScript PDF is read as text and executes nothing', async () => {
+  const textModule = require('../services/anchorProcurementPdfText');
+  assert.equal(textModule.OPEN_OPTIONS.isEvalSupported, false);
+  assert.equal(textModule.OPEN_OPTIONS.enableXfa, false);
+  assert.equal(textModule.OPEN_OPTIONS.disableFontFace, true);
+  assert.equal(textModule.OPEN_OPTIONS.useWorkerFetch, false);
+  assert.equal(textModule.OPEN_OPTIONS.maxImageSize, 0);
+  delete globalThis.__pdfScriptRan;
+  const body = 'BT /F1 12 Tf 72 700 Td (CITY OF MANCHESTER janitorial services text layer present here for the extractor to read aloud.) Tj ET';
+  const objs = [
+    '<< /Type /Catalog /Pages 2 0 R /OpenAction 6 0 R /AA << /O 6 0 R >> >>',
+    '<< /Type /Pages /Kids [3 0 R] /Count 1 >>',
+    '<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Contents 4 0 R /Resources << /Font << /F1 5 0 R >> >> /AA << /O 6 0 R >> >>',
+    `<< /Length ${body.length} >>\nstream\n${body}\nendstream`,
+    '<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>',
+    '<< /Type /Action /S /JavaScript /JS (globalThis.__pdfScriptRan = true; app.alert\\("x"\\);) >>',
+  ];
+  let pdf = '%PDF-1.4\n';
+  const offsets = [];
+  objs.forEach((o, i) => { offsets.push(pdf.length); pdf += `${i + 1} 0 obj\n${o}\nendobj\n`; });
+  const xref = pdf.length;
+  pdf += `xref\n0 ${objs.length + 1}\n0000000000 65535 f \n${offsets.map((o) => `${String(o).padStart(10, '0')} 00000 n \n`).join('')}trailer\n<< /Size ${objs.length + 1} /Root 1 0 R >>\nstartxref\n${xref}\n%%EOF\n`;
+  const buf = Buffer.from(pdf, 'latin1');
+  const inProcess = await textModule.extractTextInProcess(buf, documents.LIMITS);
+  assert.equal(inProcess.ok, true, JSON.stringify(inProcess));
+  assert.match(inProcess.text, /CITY OF MANCHESTER/);
+  assert.equal(globalThis.__pdfScriptRan, undefined, 'embedded JavaScript did not run');
+  const viaWorker = await documents.extractPdfText(buf);
+  assert.equal(viaWorker.ok, true);
+  assert.equal(globalThis.__pdfScriptRan, undefined);
+});
+
+// ---- Retrieval budget counts every request ------------------------------------------------------------
+
+test('the eight-retrieval cap counts every HTTP request: listing, documents, addenda, redirect hops and failed requests', async () => {
+  const id = '2600099';
+  const d = due(20);
+  const redirected = `${fx.DOC_PREFIX}Redirected%20${id}.pdf`;
+  const map = site({ id, addenda: [fx.addendum({ id })], extra: new Map([
+    [fx.docUrl(DOC(id)), { redirectTo: redirected }],
+    [redirected, { body: fx.bidInvitation({ id, due: d }), contentType: 'application/pdf' }],
+  ]) });
+  const log = [];
+  const cache = { results: new Map(), count: 0 };
+  const out = await run(map, fx.LISTING_URL, { log, cache });
+  assert.equal(reasons(out)[0], 'verified');
+  assert.equal(log.length, 4, 'listing + doc(301) + doc(final) + addendum');
+  assert.equal(cache.count, log.length, 'redirect hops are retrievals');
+
+  // A failed request (404 addendum) is a retrieval too.
+  const log2 = [];
+  const cache2 = { results: new Map(), count: 0 };
+  const failing = site({ id, addenda: [fx.addendum({ id })] });
+  failing.delete(`${fx.docUrl(`${id} Addendum 1.pdf`)}?ver=2026-11-17-140257-203`);
+  await run(failing, fx.LISTING_URL, { log: log2, cache: cache2 });
+  assert.equal(cache2.count, log2.length);
+  assert.ok(log2.some((u) => u.includes('Addendum')), 'the failing addendum request was attempted and counted');
+
+  // Budget exhausted mid-redirect: no further request is made and the row fails closed.
+  const log3 = [];
+  const cache3 = { results: new Map(), count: 6 };
+  const out3 = await run(map, fx.LISTING_URL, { log: log3, cache: cache3 });
+  assert.ok(log3.length <= 2, `only the remaining budget is spent (${log3.length})`);
+  assert.ok(cache3.count <= 8, `counter never exceeds the cap (${cache3.count})`);
+  assert.ok(!reasons(out3).includes('verified'));
+});
+
+test('a redirect chain cannot exceed the cap: hops past the budget are refused before the request', async () => {
+  const hops = Array.from({ length: 6 }, (_, i) => `${fx.DOC_PREFIX}hop-${i}.pdf`);
+  const map = new Map(hops.map((h, i) => [h, { redirectTo: hops[i + 1] || hops[0] }]));
+  const log = [];
+  const cache = { results: new Map(), count: 5 };
+  let thrown = null;
+  const out = await documents.fetchOfficialResource(hops[0], { kind: 'pdf', allowlist, fetchOnce: fx.fakeSite(map, log), maxHops: 10,
+    beforeRequest: () => { if (cache.count >= 8) { thrown = true; throw Object.assign(new Error('x'), { code: 'retrieval_budget_exhausted' }); } cache.count += 1; } });
+  assert.equal(out.status, 'refused');
+  assert.equal(out.reason, 'retrieval_budget_exhausted');
+  assert.equal(thrown, true);
+  assert.equal(log.length, 3, 'exactly the remaining budget was requested');
+  assert.equal(cache.count, 8);
+});

@@ -210,11 +210,19 @@ function deadlineStillOpen(deadline, now) {
 
 // Retrievals are memoized per discovery call and capped, so several Serp hits on one listing never
 // re-download it and a crafted listing cannot fan out into unbounded fetches.
+// The budget counts every HTTP request actually issued — redirect hops, failed requests, listings,
+// solicitation documents and addenda alike — not logical retrievals.
+function requestBudget(ctx) {
+  return () => {
+    if (ctx.cache.count >= MAX_RETRIEVALS_PER_DISCOVERY) throw Object.assign(new Error('retrieval budget exhausted'), { code: 'retrieval_budget_exhausted' });
+    ctx.cache.count += 1;
+  };
+}
+
 async function cachedRetrieve(ctx, key, load) {
   const cache = ctx.cache;
   if (cache.results.has(key)) return cache.results.get(key);
   if (cache.count >= MAX_RETRIEVALS_PER_DISCOVERY) return { status: 'refused', reason: 'retrieval_budget_exhausted' };
-  cache.count += 1;
   const result = await load();
   cache.results.set(key, result);
   return result;
@@ -222,7 +230,7 @@ async function cachedRetrieve(ctx, key, load) {
 
 async function readPdf(url, ctx, role) {
   const res = await cachedRetrieve(ctx, `pdf:${url}`, async () => {
-    const fetched = await documents.fetchOfficialResource(url, { kind: 'pdf', allowlist: ctx.allowlist, fetchOnce: ctx.fetchBytesOnce, limits: ctx.limits });
+    const fetched = await documents.fetchOfficialResource(url, { kind: 'pdf', allowlist: ctx.allowlist, fetchOnce: ctx.fetchBytesOnce, beforeRequest: requestBudget(ctx), limits: ctx.limits });
     if (fetched.status !== 'retrieved') return fetched;
     const pdf = await documents.extractPdfText(fetched.buffer, { limits: ctx.limits });
     return { ...fetched, buffer: null, pdf };
@@ -333,7 +341,7 @@ async function verifyManchesterSolicitations(url, opts = {}) {
     cache: opts.cache || { results: new Map(), count: 0 },
   };
 
-  const listingRes = await cachedRetrieve(ctx, `html:${listingUrl}`, () => documents.fetchOfficialResource(listingUrl, { kind: 'html', allowlist, fetchOnce: ctx.fetchBytesOnce, limits: ctx.limits }));
+  const listingRes = await cachedRetrieve(ctx, `html:${listingUrl}`, () => documents.fetchOfficialResource(listingUrl, { kind: 'html', allowlist, fetchOnce: ctx.fetchBytesOnce, beforeRequest: requestBudget(ctx), limits: ctx.limits }));
   if (listingRes.status === 'refused') return { verdicts: [fail('preliminary_screening', listingRes.reason, listingRes.detail)], rowsSeen: 0 };
   if (listingRes.status !== 'retrieved') {
     return { verdicts: [fail('source_retrieval', 'listing_inaccessible', listingRes.reason || (listingRes.httpStatus != null ? `http_${listingRes.httpStatus}` : 'no_response'))], rowsSeen: 0 };
