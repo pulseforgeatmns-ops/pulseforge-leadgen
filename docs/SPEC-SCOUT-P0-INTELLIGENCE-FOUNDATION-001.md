@@ -125,14 +125,8 @@ The package is not imported by production. The seam is a no-op without an inject
 
 ## 11. Verification
 
-`npm run test:scout:research` (45 tests: contracts, source text, verifier incl. per-rule negative cases, reader fail-closed ladder, shadow and seam identity, evaluation gates incl. results-document drift check, structural isolation). `node scripts/scoutEvidenceReaderEval.js --plan --model-id claude-sonnet-5-5` prices a live run without calling anything.
+`npm run test:scout:research` (56 tests: contracts, source text, verifier incl. per-rule negative cases, reader fail-closed ladder, shadow and seam identity, evaluation gates incl. results-document drift check, structural isolation). `node scripts/scoutEvidenceReaderEval.js --plan --model-id claude-sonnet-5-5` prices a live run without calling anything.
 
-## 10. Proposed live evaluation (requires separate written authorization; not run)
+## 12. Live evaluation (requires separate written authorization; not run)
 
-- **Model:** `claude-sonnet-5-5`, pinned by id; a served-model mismatch aborts.
-- **Corpus:** 33 authored pages (14 genuine, 19 negative/adversarial incl. `n20`), one call per page.
-- **Token limits:** input page text capped at 12,000 characters (`MAX_PAGE_CHARS`); output `max_tokens` 3,000 (`MAX_TOKENS`); a truncated response fails closed.
-- **Maximum calls:** 33. No retry, no fallback model.
-- **Hard aggregate ceiling:** `--max-usd 2.50` (worst-case reservation total is $2.0306; refused up front if the plan exceeds the ceiling). Enforced by the in-process cap; does not touch the research budget or the production ledger.
-- **Command (do not run without authorization):** `SCOUT_EVAL_ANTHROPIC_API_KEY=<eval key> node scripts/scoutEvidenceReaderEval.js --live --model-id claude-sonnet-5-5 --max-usd 2.50 --confirm-paid`
-- Free preview: `node scripts/scoutEvidenceReaderEval.js --plan --model-id claude-sonnet-5-5`.
+Superseded by `docs/SCOUT-EVIDENCE-READER-LIVE-EVALUATION-AUTHORIZATION.md`. Correction to the first version of this section: it said a served-model mismatch aborts the run, but the runner merged in #1271 only recorded the served model; it did not enforce it. The runner now enforces it, and the corpus gained eight ownership/occupancy/purchasing probes (41 pages, worst case $2.5702, proposed ceiling $2.60). Landlord/tenant evidence is widened to a family: see the packet and `packages/scout/research/tests/ownership.test.js` (the verifier admits both the landlord and the co-tenant misattributions; n20 is not the only residual).
