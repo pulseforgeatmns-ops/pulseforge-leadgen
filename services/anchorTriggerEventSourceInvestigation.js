@@ -6,11 +6,11 @@ const { asText } = require('../packages/max/scoutAcquisition/Types');
 const { fetchTriggerSourcePage } = require('./anchorTriggerEventSourcePage');
 
 const CATEGORY_EVENT_PATTERNS = Object.freeze({
-  [TRIGGER_CATEGORIES.opening_or_expansion]: /\b(new location|expansion|opening|grand opening|relocated|ribbon cutting)\b/i,
-  [TRIGGER_CATEGORIES.regulatory_or_compliance]: /\b(inspection|violation|compliance|sanitation|remediation|order to correct)\b/i,
-  [TRIGGER_CATEGORIES.construction_turnover_or_occupancy]: /\b(permit|renovation|tenant improvement|occupancy|construction completion|build-out)\b/i,
+  [TRIGGER_CATEGORIES.opening_or_expansion]: /\b(new location|expansion|opened|expanded|will open|opening|grand opening|relocated|ribbon cutting)\b/i,
+  [TRIGGER_CATEGORIES.regulatory_or_compliance]: /\b(inspection|violation|compliance|sanitation|remediation|cited for|ordered to correct|order to correct)\b/i,
+  [TRIGGER_CATEGORIES.construction_turnover_or_occupancy]: /\b(permit|renovation|tenant improvement|occupancy|completed|will complete|construction completion|build-out)\b/i,
   [TRIGGER_CATEGORIES.hiring_shortage]: /\b(staffing shortage|unfilled|vacancy|vacancies|hiring surge|staffing gap)\b/i,
-  [TRIGGER_CATEGORIES.active_purchasing_or_renewal]: /\b(rfp|solicitation|bid opportunity|contract renewal|procurement)\b/i,
+  [TRIGGER_CATEGORIES.active_purchasing_or_renewal]: /\b(rfp|solicitation|bids?|bid opportunity|contract renewal|procurement)\b/i,
 });
 
 const { canonicalBuyerKey, observeTriggerEvent } = require('./anchorTriggerEventObservation');

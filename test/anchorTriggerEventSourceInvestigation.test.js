@@ -27,6 +27,16 @@ test('pre-screen rejects snippet without category signal and generic cleaning on
   assert.equal(bad.reason, 'generic_business_description');
 });
 
+test('a buyer action in a search snippet reaches source investigation', () => {
+  for (const [category, snippet] of [
+    [TRIGGER_CATEGORIES.opening_or_expansion, 'Granite Distribution opened a new warehouse in Nashua'],
+    [TRIGGER_CATEGORIES.active_purchasing_or_renewal, 'Merrimack School District invites bids for custodial services'],
+  ]) {
+    const out = preScreenSerpHit({ link: 'https://buyer.test/notice', snippet }, { triggerCategory: category });
+    assert.equal(out.rejected, false, snippet);
+  }
+});
+
 test('investigateSerpHit rejects inaccessible source pages', async () => {
   const out = await investigateSerpHit({
     title: 'Plant expansion Manchester',
