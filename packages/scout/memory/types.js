@@ -11,6 +11,8 @@ const MEMORY_TYPES = Object.freeze({
   PERSON: 'person',
   CLAIM: 'claim',
   INVESTIGATION: 'investigation',
+  // SPEC-SCOUT-P0-RESEARCH-PLANNER-001: advisory research lessons (see ResearchMemory.js). Rows only; no new table.
+  RESEARCH_NOTE: 'research_note',
 });
 
 const MEMORY_STATUS = Object.freeze({

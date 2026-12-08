@@ -62,7 +62,7 @@
     "test:max:semantic": "node --require ./test/helpers/denyWebsiteEvidenceNetwork.cjs --test packages/max/workspace/tests/maxSemanticGeneralization.test.js",
     "max:semantic-eval": "node scripts/maxSemanticEval.js --controls",
     "test:max:interpretation": "node --test packages/max/interpretation/tests/*.test.js",
-    "test:scout:research": "node --test packages/scout/research/tests/*.test.js",
+    "test:scout:research": "node --test packages/scout/research/tests/*.test.js packages/scout/research/planning/tests/*.test.js",
     "scout:evidence-reader-eval": "node scripts/scoutEvidenceReaderEval.js",
     "max:interpretation-eval": "node scripts/maxInterpretationEval.js",
     "test:max:expectations:postgres": "node --test test/maxExpectationVerificationPostgres.test.js test/maxCanonicalAoEvidencePostgres.test.js",

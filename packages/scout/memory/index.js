@@ -116,4 +116,5 @@ module.exports = {
   persistDiscoveryKnowledge,
   ...marketMemory,
   ...require('./TerminologyLearning'),
+  ...require('./ResearchMemory'),
 };
