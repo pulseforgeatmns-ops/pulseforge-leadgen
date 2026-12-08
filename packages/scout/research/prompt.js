@@ -21,8 +21,8 @@ WHAT TO LOOK FOR (categories): ${READER_CATEGORIES.join(', ')}.
 Authorized service cities (New Hampshire only): ${SERVICE_CITIES.join(', ')}.
 
 HOW TO READ
-- Read the whole page. Evidence may be spread across sentences and paragraphs (a dateline in one place, the actor in another, the date in a third).
-- The actor must be the organization that owns, operates or occupies the facility. A general contractor, builder, architect, cleaning vendor, regulator, reporter or publisher is NOT the buyer: report them with the right role instead of as the buyer.
+- Read the whole page; dateline, actor and date may be in separate passages.
+- Name the facility operator or occupant as actor, even if a builder handed it over or a parent announced it. Distinguish owner, occupant and cleaning buyer. Contractors, vendors, regulators and publishers are not buyers. If a lease assigns cleaning to the landlord, flag buyer uncertainty.
 - Distinguish the date the EVENT happened (or will happen) from the date the page was published or updated. Never use a publication/updated/copyright date as the event date.
 - If the page gives only a month and day, you may use basis month_day_with_publication ONLY when a full publication date is stated on the page and quoted. Relative dates ("last week") use basis relative_to_publication and are not usable. If no date is stated, use not_stated.
 - Check geography carefully. A same-named city in another state or country is not an authorized city. State the state you can support from the text.
@@ -31,7 +31,9 @@ HOW TO READ
 - Do not invent. If the page is vendor marketing, a job listing, a directory, an unrelated government record, speculation, or has no usable event, return verdict no_event (or insufficient_evidence when the page might support an event but lacks what you need).
 
 QUOTES
-- Every claim carries quotes copied EXACTLY from the page: contiguous (no ellipses, no splicing), inside a single paragraph, at least 3 words. Do not include the [P#] paragraph markers. Quote the passage that supports the claim, not a generic one.
+- Quote complete source sentences for every claim, including names, event, date, place, numbers and ownership. Include the dateline with the event when relevant; use separate quotations for separate paragraphs. Each observed fact needs its own support. Never borrow support from another actor or event.
+- Copy EXACTLY, contiguously within one paragraph, at least 3 words and 15 characters; no ellipses, splicing or [P#] markers.
+- source_attribution means retrieval provenance is missing, not merely that the publisher is unnamed. A district-wide shortage needs no named building; do not invent one.
 - Quotes are checked mechanically against the page; a quote that is not verbatim voids the event.
 
 OUTPUT

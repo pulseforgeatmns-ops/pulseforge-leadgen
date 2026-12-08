@@ -22,7 +22,7 @@ function formatReport(r) {
   L.push('### What each arm does and does not prove', '');
   L.push('- **A** is real: the production regex reader run on the corpus. Its recall is shaped by how the pages were authored (the multi-sentence pages were written to exercise a known limitation); it is not an estimate of live recall.');
   L.push('- **B** uses hand-written correct readings. It shows the verifier does not wrongly reject a correct, well-quoted reading (false-reject rate). It says **nothing** about how often a real model reads correctly.');
-  L.push('- **C** uses hand-built and mutated faulty readings. It measures how many corrupted readings are wrongly admitted. The mutations were designed alongside the verifier, so a clean C is necessary evidence, not sufficient; the documented residual below is the honest counterweight.');
+  L.push('- **C** uses hand-built and mutated faulty readings. It measures how many corrupted readings are wrongly admitted. The mutations were designed alongside the verifier, so a clean C is necessary evidence, not sufficient.');
   L.push('- Real model recall, attribution and spend can only be measured by an authorized, capped live run.', '');
 
   L.push('## Deterministic reader false admissions (arm A)', '');

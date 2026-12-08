@@ -34,6 +34,15 @@ const normalizeQuery = (value) => value.trim().toLowerCase().replace(/\s+/g, ' '
 const DEFAULTS = Object.freeze({ maxDepth: 2, maxFollowSteps: 4 });
 const intentKey = (intent) => JSON.stringify([intent.category, normalizeQuery(intent.city), normalizeQuery(intent.queryText)]);
 
+function forInvestigation(hit) {
+  const recoverable = hit.verification?.events?.filter((event) => event.recovery?.kind === 'recoverable') || [];
+  if (hit.outcome === 'needs_investigation' || !recoverable.length) return hit;
+  // A rejected reading remains rejected for admission. Its recoverable evidence
+  // gap can still consume one of the existing bounded investigation steps.
+  return { ...hit, evidenceOutcome: hit.outcome, outcome: 'needs_investigation',
+    missing: recoverable.flatMap((event) => event.recovery.deficiencies).join(', ').slice(0, 300) };
+}
+
 function orderIntents(intents, previous, scope) {
   const adjustment = new Map();
   if (previous?.state === 'completed'
@@ -175,7 +184,7 @@ async function runResearchCycle({ request, mission, models, ports = {}, budget, 
       break;
     }
     facts.push(...(out.facts || []).map((fact) => ({ ...fact, intentId: intent.id })));
-    for (const h of out.hits || []) hits.push({ ...h, intentId: intent.id, depth: 0 });
+    for (const h of out.hits || []) hits.push({ ...forInvestigation(h), intentId: intent.id, depth: 0 });
   }
 
   // 4. Adaptive investigation within this cycle only
@@ -237,7 +246,7 @@ async function runResearchCycle({ request, mission, models, ports = {}, budget, 
     facts.push(...(out.facts || []).map((fact) => ({ ...fact, intentId: hit.intentId })));
     report.investigations.push({ sourceId: hit.sourceId, outcome: 'followed', action: step.action });
     for (const h of out.hits || []) {
-      const next = { ...h, intentId: hit.intentId, depth: hit.depth + 1, parentSourceId: hit.sourceId };
+      const next = { ...forInvestigation(h), intentId: hit.intentId, depth: hit.depth + 1, parentSourceId: hit.sourceId };
       hits.push(next);
       if (next.outcome === 'needs_investigation') queue.push(next);
     }

@@ -22,11 +22,10 @@ test('the evaluation makes no paid call', async () => {
   assert.equal((await evaluate()).meta.livePaidCalls, 0);
 });
 
-test('safety gate: no scripted faulty reading is admitted, except the one documented residual', async () => {
+test('safety gate: no scripted faulty reading is admitted, including the prior landlord residual', async () => {
   const r = await evaluate();
   const residual = r.faultyPipeline.falseAdmissionDetail.map((x) => `${x.case}:${x.kind}`);
-  assert.deepEqual(residual, ['n20_landlord_vs_tenant:manual:landlord_reported_as_the_opening_party'],
-    'a new false admission is a regression; a removed one means this test and the docs must be updated together');
+  assert.deepEqual(residual, [], 'a scripted false admission is a regression');
   assert.ok(r.faultyPipeline.runs >= 100);
 });
 

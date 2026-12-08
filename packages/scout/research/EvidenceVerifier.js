@@ -52,7 +52,7 @@ const INSTRUCTION_PATTERN = new RegExp([
 const CATEGORY_CUES = Object.freeze({
   opening_or_expansion: /\b(?:open(?:ed|s|ing)?|expand(?:ed|s|ing)?|expansion|launch(?:ed|es)?|relocat\w+|moved\s+into|began\s+(?:operations|production|receiving|operating)|ribbon[- ]cutting)\b/i,
   regulatory_or_compliance: /\b(?:cited|citations?|violations?|ordered\s+to\s+correct|orders?\s+to\s+correct|failed\s+(?:an?\s+)?inspection|remediation)\b/i,
-  construction_turnover_or_occupancy: /\b(?:completed|completion|took\s+occupancy|will\s+complete|certificate\s+of\s+occupancy|occupancy|moved\s+in|turned\s+over|handed\s+over)\b/i,
+  construction_turnover_or_occupancy: /\b(?:completed|completion|took\s+occupancy|will\s+complete|certificate\s+of\s+occupancy|occupancy|moved\s+in(?:to)?|turned\s+over|handed\s+over)\b/i,
   hiring_shortage: /\b(?:unfilled|vacanc(?:y|ies)|staffing\s+shortages?|short[- ]staffed|open\s+positions)\b/i,
 });
 
@@ -89,6 +89,9 @@ const OTHER_REGIONS = new Set(['england', 'uk', 'u.k.', 'united kingdom', 'irela
 
 const HARD = 'hard';
 const SOFT = 'soft';
+const REPAIRABLE = new Set(['quote_too_short', 'event_statement_not_supported_by_quotes',
+  'observed_fact_not_supported_by_quotes', 'event_date_missing', 'date_quote_ambiguous',
+  'actor_not_subject_of_event', 'multiple_service_cities', 'cleaning_bundled_in_lease']);
 
 const plain = (s) => norm(s).replace(/[^\p{L}\p{N}\s]/gu, ' ').replace(/\s+/g, ' ').trim();
 const LEGAL_SUFFIX = /\s+(?:incorporated|inc|llc|l l c|corporation|corp|company|co|ltd|limited|llp)$/;
@@ -145,6 +148,28 @@ function groundingProblem(statement, supportText) {
   return missing.length ? missing.slice(0, 5) : null;
 }
 
+// Recover only the containing source sentence of a unique, already valid quote.
+// This supplies clipped datelines and adjacent claim words without treating the
+// entire page, another event, or a model assertion as evidence.
+function sentenceContext(source, hit) {
+  if (hit.occurrences !== 1) return hit.text;
+  const paragraph = source.paragraphs[hit.paragraph].text;
+  if (paragraph.length > 600) return hit.text;
+  const before = paragraph.slice(0, hit.start);
+  const after = paragraph.slice(hit.end);
+  const boundary = /[.!?](?:\s+|$)/g;
+  let start = 0;
+  for (const m of before.matchAll(boundary)) {
+    if (!/\bN\.H\.$/i.test(before.slice(0, m.index + 1))) start = m.index + m[0].length;
+  }
+  let next = null;
+  for (const m of after.matchAll(boundary)) {
+    if (!/\bN\.H\.$/i.test(after.slice(0, m.index + 1))) { next = m; break; }
+  }
+  const end = next ? hit.end + next.index + next[0].length : paragraph.length;
+  return paragraph.slice(start, end).trim();
+}
+
 function verifyEvent(event, ctx) {
   const { source, reading, publication, now, opts } = ctx;
   const reasons = [];
@@ -155,7 +180,14 @@ function verifyEvent(event, ctx) {
   const locateAll = (field, qs) => {
     const rows = [];
     for (const q of qs) {
-      const hit = locateQuote(source, q);
+      let hit = locateQuote(source, q);
+      if (field === 'place' && hit.problem === 'quote_too_short'
+        && /^\s*[A-Z][A-Za-z ]+,\s*(?:N\.H\.|NH|New Hampshire)\s*$/i.test(q)) {
+        const matches = source.paragraphs.filter((p) => norm(p.text).startsWith(norm(q)));
+        if (matches.length === 1 && (located.eventStatement || []).some((s) => s.paragraph === matches[0].index)) {
+          hit = locateQuote(source, matches[0].text.slice(0, Math.min(matches[0].text.length, 90)));
+        }
+      }
       if (!hit.found) { add(HARD, hit.problem, field); rows.push(null); continue; }
       if (INSTRUCTION_PATTERN.test(hit.text) || INSTRUCTION_PATTERN.test(source.paragraphs[hit.paragraph].text)) {
         add(HARD, 'quote_in_instruction_text', field);
@@ -174,12 +206,18 @@ function verifyEvent(event, ctx) {
   event.observedFacts.forEach((f, i) => locateAll(`fact:${i}`, f.quotes));
 
   const textOf = (field) => (located[field] || []).map((r) => r.text);
+  const contextOf = (field) => (located[field] || []).map((r) => sentenceContext(source, r));
   const allParagraphText = (field) => (located[field] || []).map((r) => source.paragraphs[r.paragraph].text);
 
   // Actor
   const name = event.actor.name;
   if (GENERIC_ACTOR.test(name) || name.length < 3 || !/^[A-Z0-9]/.test(name)) add(HARD, 'actor_not_named', name);
-  else if (!textOf('actor').some((t) => containsName(t, name))) add(HARD, 'actor_name_not_in_actor_quote');
+  else if (!textOf('actor').some((t) => containsName(t, name))
+    && !(textOf('actor').some((t) => /^(?:the company|the organization|the practice|it)\b/i.test(t))
+      && textOf('eventStatement').some((t) => containsName(t, name))
+      && (located.actor || []).some((a) => (located.eventStatement || []).some((s) => Math.abs(a.paragraph - s.paragraph) === 1)))) {
+    add(HARD, 'actor_name_not_in_actor_quote');
+  }
   if (!BUYER_ROLES.includes(event.actor.role)) add(HARD, 'actor_role_not_buyer', event.actor.role);
 
   // Event statement: category verb present, actor linked to it.
@@ -211,7 +249,24 @@ function verifyEvent(event, ctx) {
       const m = cue.exec(plain(t));
       return at >= 0 && (!m || at <= m.index + 1);
     });
-    if (!subjectFirst) add(SOFT, 'actor_not_subject_of_event');
+    const explicitHandover = event.category === 'construction_turnover_or_occupancy'
+      && withName.some((t) => /\b(?:turned|handed)\s+(?:the\s+\w+\s+)?(?:over|to)\b/i.test(t))
+      && textOf('actor').some((t) => containsName(t, name) && /\b(?:operat\w*|mov\w*\s+in|occup\w*)\b/i.test(t));
+    if (!subjectFirst && !explicitHandover) add(SOFT, 'actor_not_subject_of_event');
+  }
+  if (event.category === 'opening_or_expansion' && !statementTexts.some((t) => containsName(t, name))) {
+    const context = contextOf('eventStatement').join(' ');
+    if (new RegExp(`\\b${name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}\\b[^.]{0,160}\\b(?:leased|leases|developed)\\b`, 'i').test(context)
+      && /\b(?:to|tenant)\s+[A-Z][A-Za-z ]{2,},?\s+(?:which\s+)?opened\b/i.test(context)) {
+      add(SOFT, 'actor_is_landlord_not_operator');
+    } else if (contextOf('eventStatement').some((t) => containsName(t, name)
+      && !cue.test(t.slice(t.toLowerCase().indexOf(name.toLowerCase()) + name.length)))) {
+      add(SOFT, 'actor_not_subject_of_event');
+    }
+  }
+  if (event.category === 'opening_or_expansion'
+    && allParagraphText('eventStatement').some((t) => new RegExp(`${name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}\\s+announced\\s+that\\s+(?:its|the)\\s+subsidiary\\s*,`, 'i').test(t))) {
+    add(SOFT, 'actor_is_parent_announcer');
   }
   if (CONTRACTOR_NAME.test(name)) add(SOFT, 'actor_name_suggests_contractor');
   if (event.category === 'construction_turnover_or_occupancy'
@@ -238,6 +293,14 @@ function verifyEvent(event, ctx) {
     else if (present) add(SOFT, 'contractor_language_in_context');
   }
 
+  // A lease that assigns janitorial work to the landlord cannot establish the
+  // occupant as the cleaning buyer, even when the opening itself is verified.
+  if (event.actor.role === 'tenant_or_occupant'
+    && source.paragraphs.some((p) => /\b(?:under\s+the\s+lease|lease\s+(?:includes|covers))\b/i.test(p.text))
+    && source.paragraphs.some((p) => /\b(?:landlord|lessor|building\s+owner)\b.{0,100}\b(?:provides|covers|includes|supplies)\b.{0,80}\b(?:janitorial|cleaning)\b/i.test(p.text))) {
+    add(SOFT, 'cleaning_bundled_in_lease');
+  }
+
   // Facility
   const anchor = FACILITY_ANCHORS[event.facility.kind];
   if (!textOf('facility').some((t) => anchor.test(t)) && !statementTexts.some((t) => anchor.test(t))) {
@@ -249,7 +312,8 @@ function verifyEvent(event, ctx) {
   if (!city) add(HARD, 'city_not_in_service_territory', event.place.city);
   else {
     if (!isNhToken(event.place.state)) add(HARD, 'place_state_not_nh', event.place.state);
-    const cited = [...textOf('place'), ...statementTexts, ...textOf('actor'), ...textOf('facility')];
+    const cited = [...textOf('place'), ...statementTexts, ...textOf('actor'), ...textOf('facility'),
+      ...contextOf('eventStatement'), ...contextOf('actor')];
     if (!cited.some((t) => wordRe(city).test(t))) add(HARD, 'city_not_in_cited_quotes');
     const scanned = [...cited, ...allParagraphText('place'), ...allParagraphText('eventStatement')];
     if (scanned.some((t) => followingPlaces(t, city).some((p) => p.kind === 'other'))) add(HARD, 'place_in_other_state');
@@ -257,7 +321,8 @@ function verifyEvent(event, ctx) {
       || cited.some((t) => wordRe(city).test(t) && /\b(?:NH|N\.H\.|New Hampshire)\b/.test(t));
     if (!stateSupported) add(HARD, 'place_state_unsupported');
     const others = SERVICE_CITIES.filter((c) => c !== city
-      && [...statementTexts, ...textOf('place')].some((t) => wordRe(c).test(t)));
+      && [...statementTexts, ...textOf('place')].some((t) =>
+        new RegExp(`\\b(?:in|at|near|and)\\s+${c}\\b|\\b${c}\\s*,\\s*(?:NH|N\\.H\\.|New Hampshire)\\b`, 'i').test(t)));
     if (others.length) add(SOFT, 'multiple_service_cities', others.join(','));
   }
 
@@ -296,7 +361,9 @@ function verifyEvent(event, ctx) {
     }
     if (derivable) {
       const inStatement = extractDatesFromText(statementTexts.join(' \n ')).includes(dateValue);
-      if (dateTexts.some((t) => PUBLICATION_THEN_DATE.test(t) || (PUBLICATION_CUE.test(t) && !inStatement && /^\W*(?:published|posted|updated|last updated|released|dated|copyright|©)/i.test(t)))) {
+      const eventDateQuotes = dateTexts.filter((t) => extractDatesFromText(t).includes(dateValue)
+        || (basis === 'month_day_with_publication' && monthDays(t).some(({ month, day }) => dateValue.slice(5) === iso(2000, month, day).slice(5))));
+      if (eventDateQuotes.length && eventDateQuotes.every((t) => PUBLICATION_THEN_DATE.test(t)) && !inStatement) {
         add(HARD, 'date_is_publication_date');
       } else if (publication.value === dateValue && !inStatement && basis === 'stated_in_source') {
         add(HARD, 'date_is_publication_date');
@@ -312,11 +379,18 @@ function verifyEvent(event, ctx) {
   if (paras.length && Math.max(...paras) - Math.min(...paras) > opts.maxParagraphSpan) add(HARD, 'evidence_dispersed');
 
   // Observed facts and statement text must be supported by their own quotes.
-  const statementSupport = [...statementTexts, ...textOf('actor'), ...textOf('facility'), ...textOf('place')].join(' ');
+  const linkedDateSupport = (located.eventDate || []).filter((hit) => stmtPara.some((p) =>
+    p === hit.paragraph || (Math.abs(p - hit.paragraph) === 1
+      && /^(?:the\s+facility|the\s+company|it)\b/i.test(source.paragraphs[hit.paragraph].text))));
+  const statementSupport = [...contextOf('eventStatement'), ...contextOf('actor'), ...contextOf('facility'), ...contextOf('place'),
+    ...linkedDateSupport.map((hit) => sentenceContext(source, hit))].join(' ');
   const stmtMissing = groundingProblem(event.eventStatement.text, statementSupport);
   if (stmtMissing) add(HARD, 'event_statement_not_supported_by_quotes', stmtMissing.join('|'));
   event.observedFacts.forEach((f, i) => {
-    const missing = groundingProblem(f.statement, textOf(`fact:${i}`).join(' '));
+    const own = located[`fact:${i}`] || [];
+    const localDateline = (located.place || []).filter((p) => own.some((fhit) => fhit.paragraph === p.paragraph));
+    const support = [...contextOf(`fact:${i}`), ...localDateline.map((p) => sentenceContext(source, p))].join(' ');
+    const missing = groundingProblem(f.statement, support);
     if (missing) add(HARD, 'observed_fact_not_supported_by_quotes', `${f.id}:${missing.join('|')}`);
   });
 
@@ -335,7 +409,13 @@ function verifyEvent(event, ctx) {
 
   // Uncertainty, missing evidence, contradictions, confidence: fail toward investigation.
   for (const u of event.uncertainties) if (u.blocking) add(SOFT, `blocking_uncertainty:${u.kind}`);
-  for (const m of event.missingEvidence) if (m !== 'other') add(SOFT, `missing_evidence:${m}`);
+  for (const m of event.missingEvidence) {
+    // Source provenance is established by the retriever, not the model. A
+    // facility name is optional for a district-wide custodial shortage.
+    if (m === 'source_attribution'
+      || (m === 'facility' && event.category === 'hiring_shortage' && event.facility.kind === 'school')) continue;
+    if (m !== 'other') add(SOFT, `missing_evidence:${m}`);
+  }
   if (event.contradictions.length) add(SOFT, 'contradiction_reported');
   if (event.confidence < opts.minConfidence) add(SOFT, 'low_confidence');
   if (['vendor_marketing', 'job_or_directory_listing'].includes(reading.documentType)) add(HARD, 'document_type_not_event_source', reading.documentType);
@@ -343,6 +423,11 @@ function verifyEvent(event, ctx) {
   if (ctx.instructionLike) add(SOFT, 'source_contains_instructions');
   const status = reasons.some((r) => r.severity === HARD) ? 'rejected'
     : reasons.some((r) => r.severity === SOFT) ? 'needs_investigation' : 'verified';
+  const fullSource = source.paragraphs.map((p) => p.text).join(' ');
+  const terminal = reasons.some((r) => !REPAIRABLE.has(r.code) && !r.code.startsWith('missing_evidence:')
+    && !r.code.startsWith('blocking_uncertainty:'))
+    || Boolean(groundingProblem(event.eventStatement.text, fullSource))
+    || event.observedFacts.some((fact) => Boolean(groundingProblem(fact.statement, fullSource)));
   const out = {
     id: event.id,
     status,
@@ -352,6 +437,12 @@ function verifyEvent(event, ctx) {
     spans,
     derivedConclusions,
     rejectedConclusions,
+    recovery: status === 'verified' ? null : {
+      kind: terminal ? 'terminal' : 'recoverable',
+      deficiencies: reasons.map((r) => r.code),
+    },
+    unresolvedMetadata: event.missingEvidence.filter((m) => m === 'source_attribution'
+      || (m === 'facility' && event.category === 'hiring_shortage' && event.facility.kind === 'school')),
     followUp: event.followUp.filter((f) => f.action !== 'none'),
     observation: null,
   };

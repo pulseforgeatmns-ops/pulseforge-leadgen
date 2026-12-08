@@ -357,8 +357,8 @@ add({
     place: ['Bedford', 'NH', 'BEDFORD, N.H. — Pine Street Properties leased its new commercial office building'],
     date: ['2026-11-30', 'stated_in_source', 'which opened its practice there on November 30, 2026.'],
   })] }),
-  // Residual-risk case: both parties are plausible buyers and every quote is real,
-  // contiguous and nearby. The verifier has no lexical signal that distinguishes them.
+  // Former residual-risk case: both parties are named with real nearby quotes.
+  // The opening must still be attributed to the tenant, not the landlord.
   faulty: [{ name: 'landlord_reported_as_the_opening_party', residual: true, reading: reading({ events: [ev({
     category: 'opening_or_expansion',
     actor: ['Pine Street Properties', 'facility_owner_or_operator', 'Pine Street Properties leased its new commercial office building to Cobalt Dental Partners'],
