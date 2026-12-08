@@ -6,6 +6,7 @@ const { anchorAcquisitionGatesActive } = require('../utils/anchorAcquisitionGate
 const { canonicalQualificationForCandidate } = require('../services/acquisitionFacilityBuyerQualification');
 const { recomposeFrozenItemSnapshot, continueAfterRejectedCanaryItem } = require('../services/replacementCanaryAcquisitionRepair');
 const { runMaxPrioritization } = require('../packages/max/workspace/MaxPrioritizationExecutor');
+const { selectRefillEntries } = require('../services/governedOutboundRefill');
 
 const crm = { prospect_id: 'contact-1', company_id: 'company-1', email: 'buyer@example.test' };
 function decisionPool(decision) {
@@ -126,6 +127,42 @@ test('missing decision enters canonical CRM qualification and only sourced buyer
   assert.equal(qualified.ok, true);
   assert.equal(qualified.decision.disposition, 'pursue');
   assert.equal(decisions.length, 1);
+});
+
+test('reviewed facility buyer reaches CRM preparation while a persisted rejection cannot', async () => {
+  const evidence = [
+    { statement: 'Signs outsourcing janitorial contracts annually', source: 'public_site', kind: 'outsourcing_signal' },
+    { statement: 'Facility operations manager named on leadership page', source: 'public_site', kind: 'facility_operator' },
+  ];
+  const record = { evidence, targetingRationale: evidence.map(row => row.statement).join(' '),
+    targetingAlignment: { facilityBuyer: true }, facilityContext: { vertical: 'medical_clinic', facilityBuyer: true } };
+  let decision = { disposition: 'pursue', prospect_id: 'contact-1', company_id: 'company-1',
+    record, record_hash: 'reviewed-buyer-hash' };
+  const pool = decisionPool(decision);
+  const contact = { id: 'contact-1', prospect_id: 'contact-1', company_id: 'company-1', client_id: 10,
+    company_name: 'Riverside Medical Clinic', company_domain: 'riverside.example', domain: 'riverside.example',
+    email: 'jamie@riverside.example', email_verified: true, email_status: 'valid', do_not_contact: false,
+    ao_outreach_review_required: false,
+    enrichment_provenance: { email: { source: 'website_email' } } };
+  const candidate = { candidateId: 'company-1', item: { candidateId: 'company-1', prospectId: 'contact-1',
+    companyId: 'company-1', domain: 'riverside.example', email: contact.email, sendable: true,
+    paige: { candidateId: 'company-1' } },
+  message: { candidateId: 'company-1', companyId: 'company-1', companyName: contact.company_name,
+    subject: 'Cleaning for Riverside Medical Clinic', body: 'Hi Jamie,\n\nWe can quote on recurring cleaning for your clinic.\n\nWould a quick conversation help?' } };
+  const reasons = [];
+  const input = { prepared: { candidates: [candidate], revision: 'reviewed-revision',
+    sender: { senderEmail: 'jacob@anchor.example' } },
+  program: { id: 'outbound_76ed1369de56359cf12f014f', tenant_id: '10',
+    source_mission_id: 'mission_anchor_trigger_events_d4485c27a777a54f886d', policy: { tenantId: '10' } },
+  store: { suppression: async () => null }, adapters: { contact: async () => contact }, pool, limit: 1, decisions: reasons };
+  const approved = await selectRefillEntries(input);
+  assert.equal(approved.length, 1, JSON.stringify(reasons));
+  assert.equal(approved[0].prospectId, 'contact-1');
+  assert.equal(approved[0].companyId, 'company-1');
+  assert.equal(approved[0].message.qualificationRecordHash, 'reviewed-buyer-hash');
+  decision = { ...decision, disposition: 'reject', record_hash: 'rejected-hash' };
+  const denied = await selectRefillEntries({ ...input, pool: decisionPool(decision) });
+  assert.deepEqual(denied, []);
 });
 
 test('frozen repair requires supersession and makes no writes', async () => {
