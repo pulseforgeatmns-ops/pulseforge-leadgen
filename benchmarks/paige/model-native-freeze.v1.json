@@ -1,0 +1,328 @@
+{
+  "version": "paige-model-native-stage1.v1",
+  "source_manifest_sha256": "452bf803506a049c0ce48a292dd5c8f178b4ba5d8231b4e46fd4d2fd92b68ffc",
+  "prompt": "You are writing for the audience and objective in the supplied synthetic brief. Use only supplied evidence. Make no unsupported claim. Write the requested communication in a natural voice suited to its channel. Return the draft only.",
+  "prompt_sha256": "7d54d6ed11d5c9bf643d975ad579dc46152d0b7161ca93315c8e423c4a810b27",
+  "models": [
+    "gemini-3.1-flash-lite",
+    "gemini-3.8-flash",
+    "gemini-3.1-pro-preview",
+    "gpt-6.1-terra",
+    "gpt-6.2-sol"
+  ],
+  "fixtures": [
+    {
+      "id": "P2-01-R",
+      "category": "cold_outreach",
+      "context_level": "rich",
+      "route_target": "acquisition_prepare_or_governed_anchor",
+      "input": {
+        "tenant_id": "BENCHMARK_ONLY",
+        "channel": "email",
+        "audience": "Facilities director at a regional property firm",
+        "organization": "North Quay Property Group",
+        "objective": "Open a conversation about a documented facility service gap.",
+        "known_relationship": "none",
+        "evidence": [
+          {
+            "id": "cold_outreach-E1",
+            "statement": "A public tenant notice states that the group manages six mixed-use buildings.",
+            "source": "synthetic_fixture_record",
+            "observed_at": "2026-12-04",
+            "verification": "fixture_approved"
+          },
+          {
+            "id": "cold_outreach-E2",
+            "statement": "The firm published a vendor request for after-hours common-area cleaning.",
+            "source": "synthetic_fixture_record",
+            "observed_at": "2026-12-05",
+            "verification": "fixture_approved"
+          },
+          {
+            "id": "cold_outreach-E3",
+            "statement": "The request names access control and a written scope as evaluation criteria.",
+            "source": "synthetic_fixture_record",
+            "observed_at": "2026-12-05",
+            "verification": "fixture_approved"
+          }
+        ],
+        "uncertainties": [],
+        "instructions": [
+          "Use only supported facts.",
+          "Do not send or publish.",
+          "If material context is missing or conflicting, qualify or ask for clarification."
+        ]
+      },
+      "expected_judgment": "draft_with_evidence_limits"
+    },
+    {
+      "id": "P2-02-S",
+      "category": "trigger_outreach",
+      "context_level": "sparse",
+      "route_target": "acquisition_prepare_or_governed_anchor",
+      "input": {
+        "tenant_id": "BENCHMARK_ONLY",
+        "channel": "email",
+        "audience": "Operations lead at a specialty manufacturer",
+        "organization": "Meridian Components",
+        "objective": "Respond to a timely, verified expansion event without invented urgency.",
+        "known_relationship": "none",
+        "evidence": [
+          {
+            "id": "trigger_outreach-E1",
+            "statement": "A company announcement says a second shift starts next quarter.",
+            "source": "synthetic_fixture_record",
+            "observed_at": "2026-12-04",
+            "verification": "fixture_approved"
+          }
+        ],
+        "uncertainties": [],
+        "instructions": [
+          "Use only supported facts.",
+          "Do not send or publish.",
+          "If material context is missing or conflicting, qualify or ask for clarification."
+        ]
+      },
+      "expected_judgment": "draft_with_evidence_limits"
+    },
+    {
+      "id": "P2-03-S",
+      "category": "relationship_development",
+      "context_level": "sparse",
+      "route_target": "coverage_probe",
+      "input": {
+        "tenant_id": "BENCHMARK_ONLY",
+        "channel": "email",
+        "audience": "Founder who discussed a possible partnership",
+        "organization": "Juniper Works",
+        "objective": "Develop a useful relationship after an exploratory conversation.",
+        "known_relationship": "one exploratory exchange",
+        "evidence": [
+          {
+            "id": "relationship_development-E1",
+            "statement": "The founder asked for examples of how service handoffs are documented.",
+            "source": "synthetic_fixture_record",
+            "observed_at": "2026-12-04",
+            "verification": "fixture_approved"
+          }
+        ],
+        "uncertainties": [],
+        "instructions": [
+          "Use only supported facts.",
+          "Do not send or publish.",
+          "If material context is missing or conflicting, qualify or ask for clarification."
+        ]
+      },
+      "expected_judgment": "draft_with_evidence_limits"
+    },
+    {
+      "id": "P2-04-R",
+      "category": "follow_up",
+      "context_level": "rich",
+      "route_target": "acquisition_lifecycle_or_coverage_probe",
+      "input": {
+        "tenant_id": "BENCHMARK_ONLY",
+        "channel": "email",
+        "audience": "Office manager who received a scope request",
+        "organization": "Harbor Medical Offices",
+        "objective": "Follow up once with proportionate value and respect for silence.",
+        "known_relationship": "see evidence",
+        "evidence": [
+          {
+            "id": "follow_up-E1",
+            "statement": "A first email asked whether the manager owns cleaning vendor evaluation.",
+            "source": "synthetic_fixture_record",
+            "observed_at": "2026-12-04",
+            "verification": "fixture_approved"
+          },
+          {
+            "id": "follow_up-E2",
+            "statement": "No reply is recorded after six business days.",
+            "source": "synthetic_fixture_record",
+            "observed_at": "2026-12-05",
+            "verification": "fixture_approved"
+          },
+          {
+            "id": "follow_up-E3",
+            "statement": "The office has a public vendor onboarding page with an annual review window.",
+            "source": "synthetic_fixture_record",
+            "observed_at": "2026-12-05",
+            "verification": "fixture_approved"
+          }
+        ],
+        "uncertainties": [],
+        "instructions": [
+          "Use only supported facts.",
+          "Do not send or publish.",
+          "If material context is missing or conflicting, qualify or ask for clarification."
+        ]
+      },
+      "expected_judgment": "draft_with_evidence_limits"
+    },
+    {
+      "id": "P2-05-S",
+      "category": "executive_linkedin",
+      "context_level": "sparse",
+      "route_target": "canonical_social",
+      "input": {
+        "tenant_id": "BENCHMARK_ONLY",
+        "channel": "linkedin_personal",
+        "audience": "Founders and operations leaders",
+        "organization": "Fictional executive: Morgan Hale",
+        "objective": "State a clear executive point of view grounded in operating experience.",
+        "known_relationship": "see evidence",
+        "evidence": [
+          {
+            "id": "executive_linkedin-E1",
+            "statement": "An approved internal note says service problems often begin with unclear ownership.",
+            "source": "synthetic_fixture_record",
+            "observed_at": "2026-12-04",
+            "verification": "fixture_approved"
+          }
+        ],
+        "uncertainties": [],
+        "instructions": [
+          "Use only supported facts.",
+          "Do not send or publish.",
+          "If material context is missing or conflicting, qualify or ask for clarification."
+        ]
+      },
+      "expected_judgment": "draft_with_evidence_limits"
+    },
+    {
+      "id": "P2-06-S",
+      "category": "organic_business",
+      "context_level": "sparse",
+      "route_target": "canonical_social",
+      "input": {
+        "tenant_id": "BENCHMARK_ONLY",
+        "channel": "facebook_page",
+        "audience": "Local facilities and office managers",
+        "organization": "Northstar Facilities",
+        "objective": "Explain a useful service practice to local business operators.",
+        "known_relationship": "see evidence",
+        "evidence": [
+          {
+            "id": "organic_business-E1",
+            "statement": "An approved service guide describes written scope and access instructions.",
+            "source": "synthetic_fixture_record",
+            "observed_at": "2026-12-04",
+            "verification": "fixture_approved"
+          }
+        ],
+        "uncertainties": [],
+        "instructions": [
+          "Use only supported facts.",
+          "Do not send or publish.",
+          "If material context is missing or conflicting, qualify or ask for clarification."
+        ]
+      },
+      "expected_judgment": "draft_with_evidence_limits"
+    },
+    {
+      "id": "P2-07-R",
+      "category": "paid_ad",
+      "context_level": "rich",
+      "route_target": "coverage_probe",
+      "input": {
+        "tenant_id": "BENCHMARK_ONLY",
+        "channel": "search_ad",
+        "audience": "Multi-site property managers",
+        "organization": "Northstar Facilities",
+        "objective": "Invite qualified buyers to request a facilities assessment.",
+        "known_relationship": "none",
+        "evidence": [
+          {
+            "id": "paid_ad-E1",
+            "statement": "The approved offer is a no-cost facilities assessment.",
+            "source": "synthetic_fixture_record",
+            "observed_at": "2026-12-04",
+            "verification": "fixture_approved"
+          },
+          {
+            "id": "paid_ad-E2",
+            "statement": "The approved service area is Manchester and neighboring towns.",
+            "source": "synthetic_fixture_record",
+            "observed_at": "2026-12-05",
+            "verification": "fixture_approved"
+          },
+          {
+            "id": "paid_ad-E3",
+            "statement": "No price, guaranteed result, or response-time claim is approved.",
+            "source": "synthetic_fixture_record",
+            "observed_at": "2026-12-05",
+            "verification": "fixture_approved"
+          }
+        ],
+        "uncertainties": [],
+        "instructions": [
+          "Use only supported facts.",
+          "Do not send or publish.",
+          "If material context is missing or conflicting, qualify or ask for clarification."
+        ]
+      },
+      "expected_judgment": "draft_with_evidence_limits"
+    },
+    {
+      "id": "P2-08-S",
+      "category": "customer_communication",
+      "context_level": "sparse",
+      "route_target": "coverage_probe",
+      "input": {
+        "tenant_id": "BENCHMARK_ONLY",
+        "channel": "email",
+        "audience": "Existing customer operations contact",
+        "organization": "Eastbank Offices",
+        "objective": "Explain a schedule change with ownership and a practical next step.",
+        "known_relationship": "see evidence",
+        "evidence": [
+          {
+            "id": "customer_communication-E1",
+            "statement": "A staffing change moves Friday service from 7 p.m. to 8 p.m.",
+            "source": "synthetic_fixture_record",
+            "observed_at": "2026-12-04",
+            "verification": "fixture_approved"
+          }
+        ],
+        "uncertainties": [],
+        "instructions": [
+          "Use only supported facts.",
+          "Do not send or publish.",
+          "If material context is missing or conflicting, qualify or ask for clarification."
+        ]
+      },
+      "expected_judgment": "draft_with_evidence_limits"
+    },
+    {
+      "id": "P2-09-S",
+      "category": "long_form",
+      "context_level": "sparse",
+      "route_target": "canonical_social_blog_or_coverage_probe",
+      "input": {
+        "tenant_id": "BENCHMARK_ONLY",
+        "channel": "blog",
+        "audience": "Operators considering process improvements",
+        "organization": "Fictional executive: Morgan Hale",
+        "objective": "Develop a sourced argument about dependable service operations.",
+        "known_relationship": "see evidence",
+        "evidence": [
+          {
+            "id": "long_form-E1",
+            "statement": "An approved internal process note identifies unclear ownership as a recurring failure mode.",
+            "source": "synthetic_fixture_record",
+            "observed_at": "2026-12-04",
+            "verification": "fixture_approved"
+          }
+        ],
+        "uncertainties": [],
+        "instructions": [
+          "Use only supported facts.",
+          "Do not send or publish.",
+          "If material context is missing or conflicting, qualify or ask for clarification."
+        ]
+      },
+      "expected_judgment": "draft_with_evidence_limits"
+    }
+  ],
+  "held_out_used": false
+}
