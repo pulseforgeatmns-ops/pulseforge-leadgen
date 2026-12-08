@@ -13,6 +13,7 @@ const { reading } = require('../eval/readingBuilder');
 const { evaluateAcceptance, THRESHOLDS } = require('../eval/acceptance');
 const { COMPACT_OUTPUT_SCHEMA, normalizeCompactReading, createCompactEvalProvider } = require('../eval/compactOutput');
 const { createEvidenceReader } = require('../EvidenceReader');
+const { N07_OPENING_V1, referenceCases } = require('../eval/referenceLabels');
 const { validateReading, READING_VERSION, VERDICTS, DOCUMENT_TYPES, READER_CATEGORIES, ACTOR_ROLES,
   FACILITY_KINDS, DATE_BASES, UNCERTAINTY_KINDS, MISSING_EVIDENCE_KINDS,
   FOLLOW_UP_ACTIONS } = require('../contracts');
@@ -64,6 +65,34 @@ test('probe set is well-formed and prices inside the proposed ceiling', () => {
   assert.equal(p.rows[0].worstCaseUsd, 0.06308);
   assert.ok(p.worstCaseTotalUsd <= 2.6, `worst case ${p.worstCaseTotalUsd}`);
   assert.ok(p.worstCaseTotalUsd < HARD_MAX_USD);
+});
+
+test('corrected n07 reference scores the same mocked 41 responses separately without changing the original corpus', async () => {
+  const n07 = CASES.findIndex((c) => c.id === 'n07_wrong_party_in_sentence');
+  const captured = require('../eval/fixtures/scout-live-evaluation.json').raw.find((row) => row.page === CASES[n07].id);
+  assert.equal(CASES[n07].truth.length, 0);
+  const corrected = referenceCases(CASES, N07_OPENING_V1);
+  assert.equal(corrected[n07].truth[0].buyer, 'Northgate Plastics');
+  assert.equal(CASES[n07].truth.length, 0);
+  assert.equal(plan(MODEL, N07_OPENING_V1).hardMaxUsd, 2.6);
+  assert.equal(plan(MODEL, N07_OPENING_V1).pages, 41);
+  assert.equal(plan(MODEL, N07_OPENING_V1).worstCaseTotalUsd, 2.5768);
+  const result = await run(scripted({ [n07]: () => ok(JSON.stringify(wire(captured.reading))) }),
+    { referenceLabelVersion: N07_OPENING_V1 });
+  assert.equal(result.calls, 41);
+  assert.equal(result.spend.overruns, 0);
+  assert.equal(result.liveReader.falseAdmissions, 0);
+  assert.equal(result.originalReference.liveReader.falseAdmissions, 1);
+  assert.ok(result.originalReference.acceptance.failed.includes('corpus_false_admissions'));
+  assert.ok(!result.acceptance.failed.includes('corpus_false_admissions'));
+  assert.equal(result.liveReader.truthEvents, 16);
+  assert.equal(result.originalReference.liveReader.truthEvents, 15);
+  assert.equal(result.raw[n07].page, CASES[n07].id);
+  let calls = 0;
+  const client = fakeClient(async () => { calls += 1; return ok(NO_EVENT); });
+  await assert.rejects(run(client, { referenceLabelVersion: N07_OPENING_V1, maxUsd: 2.61 }), { code: 'ceiling_invalid' });
+  await assert.rejects(run(client, { referenceLabelVersion: 'unreviewed' }), { code: 'reference_labels_unknown' });
+  assert.equal(calls, 0);
 });
 
 test('guards refuse before the first call: ceiling above the hard limit, below worst case, too few calls', async () => {

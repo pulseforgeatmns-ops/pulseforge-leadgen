@@ -8,7 +8,10 @@
  *       [--write <file>] [--json]
  *   --plan --model-id <id>
  *                         price the corpus at the model's worst-case reservation; no network
+ *       [--reference-labels n07-opening-v1] uses the separately audited scoring reference
  *   --live --model-id <id> --max-usd <n> --max-calls <n> --confirm-paid [--preflight] [--out <dir>]
+ *       [--reference-labels n07-opening-v1] scores n07 as Northgate's opening while
+ *                         retaining the original score separately; ceiling stays <= $2.60
  *                         one real model call per page (33 corpus + 8 ownership probes), through an in-process hard cap
  *                         (ceiling <= $3.00 in code; no retry; exit 0 PASS / 3 acceptance FAIL / 2 refused).
  *                         REQUIRES a separately authorized run and SCOUT_EVAL_ANTHROPIC_API_KEY.
@@ -56,7 +59,8 @@ async function live(a) {
   try {
     result = a.probe
       ? await runCompatibilityProbe({ client, modelId: a['model-id'], maxUsd: Number(a['max-usd']), maxCalls: Number(a['max-calls']) })
-      : await runLiveEvaluation({ client, modelId: a['model-id'], maxUsd: Number(a['max-usd']), maxCalls: Number(a['max-calls']) });
+      : await runLiveEvaluation({ client, modelId: a['model-id'], maxUsd: Number(a['max-usd']),
+        maxCalls: Number(a['max-calls']), referenceLabelVersion: a['reference-labels'] || 'original' });
   } catch (e) {
     if (e.code) { console.error(`live evaluation refused: ${e.message}`); process.exit(2); }
     throw e;
@@ -75,7 +79,7 @@ async function live(a) {
   if (a.live || a.probe) return live(a);
   if (a.plan) {
     if (!a['model-id']) { console.error('--plan requires --model-id'); process.exit(2); }
-    console.log(JSON.stringify(plan(a['model-id']), null, 2));
+    console.log(JSON.stringify(plan(a['model-id'], a['reference-labels'] || 'original'), null, 2));
     return undefined;
   }
   const result = await runEvaluation();

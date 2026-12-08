@@ -28,9 +28,11 @@ const { assessProbe, summarizeProbes } = require('./ownershipAssessment');
 const { evaluateAcceptance } = require('./acceptance');
 const { diagnosticClient } = require('./providerError');
 const { sanitizedValidationDiagnostic } = require('./validationDiagnostic');
+const { ORIGINAL, N07_OPENING_V1, referenceCases } = require('./referenceLabels');
 
 const HARD_MAX_USD = 3;
 const PROBE_MAX_USD = 0.07;
+const CORRECTED_REFERENCE_MAX_USD = 2.6;
 const CONSECUTIVE_DEGRADED_ABORT = 3;
 
 const servedOk = (requested, served) => typeof served === 'string' && (served === requested || served.startsWith(`${requested}-`));
@@ -48,9 +50,12 @@ function priceAll(provider, modelId) {
   return { pages: rows.length, worstCaseTotalUsd: Math.round(total * 1e4) / 1e4, perPageMaxUsd: Math.max(...rows.map((r) => r.worstCaseUsd)), rows };
 }
 
-function plan(modelId) {
+function plan(modelId, referenceLabelVersion = ORIGINAL) {
+  referenceCases(CASES, referenceLabelVersion); // validate before any provider construction
   const provider = createCompactEvalProvider({ client: { messages: { create: async () => { throw new Error('plan makes no calls'); } } } });
-  return { modelId, corpusPages: CASES.length, probePages: PROBES.length, hardMaxUsd: HARD_MAX_USD, ...priceAll(provider, modelId) };
+  return { modelId, referenceLabels: referenceLabelVersion, corpusPages: CASES.length, probePages: PROBES.length,
+    hardMaxUsd: referenceLabelVersion === N07_OPENING_V1 ? CORRECTED_REFERENCE_MAX_USD : HARD_MAX_USD,
+    ...priceAll(provider, modelId) };
 }
 
 async function runCompatibilityProbe({ client, modelId, maxUsd, maxCalls }) {
@@ -76,9 +81,11 @@ async function runCompatibilityProbe({ client, modelId, maxUsd, maxCalls }) {
     acceptance: 'diagnostic_only_no_full_evaluation_acceptance' };
 }
 
-async function runLiveEvaluation({ client, modelId, maxUsd, maxCalls }) {
+async function runLiveEvaluation({ client, modelId, maxUsd, maxCalls, referenceLabelVersion = ORIGINAL }) {
   if (!modelId) throw new Error('modelId required');
-  if (!(maxUsd > 0) || maxUsd > HARD_MAX_USD) throw Object.assign(new Error(`maxUsd must be in (0, ${HARD_MAX_USD}]`), { code: 'ceiling_invalid' });
+  const scoredCases = referenceCases(CASES, referenceLabelVersion);
+  const ceiling = referenceLabelVersion === N07_OPENING_V1 ? CORRECTED_REFERENCE_MAX_USD : HARD_MAX_USD;
+  if (!(maxUsd > 0) || maxUsd > ceiling) throw Object.assign(new Error(`maxUsd must be in (0, ${ceiling}]`), { code: 'ceiling_invalid' });
   let providerError = null;
   const provider = createCompactEvalProvider({ client: diagnosticClient(client, (error) => { providerError = error; }) });
   const p = priceAll(provider, modelId);
@@ -113,7 +120,7 @@ async function runLiveEvaluation({ client, modelId, maxUsd, maxCalls }) {
     return result;
   }
 
-  for (const c of CASES) {
+  for (const c of scoredCases) {
     const result = await readPage(c.id, c.pageText, c.category);
     if (!result) break;
     rows.push({
@@ -135,17 +142,29 @@ async function runLiveEvaluation({ client, modelId, maxUsd, maxCalls }) {
   }
 
   const live = score(rows);
-  const deterministic = score(CASES.map((c) => ({ caseId: c.id, case: c, out: runDeterministic(c) })));
+  const originalRows = rows.map((row, i) => ({ ...row, case: CASES[i] }));
+  const originalReference = referenceLabelVersion === ORIGINAL ? null : {
+    liveReader: score(originalRows),
+    deterministic: score(CASES.map((c) => ({ caseId: c.id, case: c, out: runDeterministic(c) }))),
+  };
+  const deterministic = score(scoredCases.map((c) => ({ caseId: c.id, case: c, out: runDeterministic(c) })));
   const probes = summarizeProbes(probeRows);
   const spend = cap.snapshot();
   const acceptance = evaluateAcceptance({ live, deterministic, rows, probes, spend, servedModelMismatches, aborted, pagesPlanned: CASES.length + PROBES.length, pagesRead: rows.length + probeRows.length });
+  if (originalReference) originalReference.acceptance = evaluateAcceptance({
+    live: originalReference.liveReader, deterministic: originalReference.deterministic,
+    rows: originalRows, probes, spend, servedModelMismatches, aborted,
+    pagesPlanned: CASES.length + PROBES.length, pagesRead: rows.length + probeRows.length,
+  });
   const n20 = rows.find((r) => r.caseId === 'n20_landlord_vs_tenant');
   return {
-    model: modelId, plan: { pages: p.pages, worstCaseTotalUsd: p.worstCaseTotalUsd }, calls, aborted, spend,
+    model: modelId, referenceLabels: referenceLabelVersion,
+    ...(originalReference ? { originalReference } : {}),
+    plan: { pages: p.pages, worstCaseTotalUsd: p.worstCaseTotalUsd }, calls, aborted, spend,
     liveReader: live, deterministic, ownershipProbes: { summary: probes, rows: probeRows },
     n20: n20 ? { admitted: n20.out.admitted, landlordAdmitted: n20.out.admitted.some((a) => /pine street/i.test(a.organizationName)), investigate: n20.out.investigate } : null,
     acceptance, raw,
   };
 }
 
-module.exports = { HARD_MAX_USD, PROBE_MAX_USD, plan, runLiveEvaluation, runCompatibilityProbe, servedOk };
+module.exports = { HARD_MAX_USD, PROBE_MAX_USD, CORRECTED_REFERENCE_MAX_USD, plan, runLiveEvaluation, runCompatibilityProbe, servedOk };
