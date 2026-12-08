@@ -3,6 +3,9 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const P = require('..');
+const { verifyReading } = require('../../EvidenceVerifier');
+const { validateReading } = require('../../contracts');
+const { CASES, NOW } = require('../../eval/corpusIndex');
 
 const MODEL = 'claude-sonnet-5-5';
 const mission = () => ({ missionId: 'm1', targetingHash: 'h1', categories: new Set(['opening_or_expansion']), cities: new Set(['Manchester']), serpQueries: 3, excludedPatterns: [/\bjobs?\b/i], observationIds: new Set(['obs1']) });
@@ -93,6 +96,26 @@ test('budget refusal preserves unresolved work for Max', async () => {
   assert.equal(P.toMaxReport(r).needsOperator, true);
   assert.deepEqual(P.toMaxReport(r).unresolved, [{ stage: 'investigation', intentId: 'i1', sourceId: 's1', reason: 'operation_not_authorized' }]);
   assert.deepEqual(h.followed, []); assert.ok(r.investigations.every((i) => /^stopped_/.test(i.outcome)));
+});
+
+test('a recoverable verifier rejection enters the existing bounded investigation budget', async () => {
+  const page = CASES.find((c) => c.id === 'g01_single_sentence');
+  const reading = JSON.parse(JSON.stringify(page.honest));
+  reading.events[0].facility.quotes = ['new'];
+  const verification = verifyReading(validateReading(reading), page.pageText, { now: NOW });
+  assert.equal(verification.events[0].status, 'rejected');
+  assert.equal(verification.events[0].recovery.kind, 'recoverable');
+  const h = mk({ exec: async () => ({ hits: [{ sourceId: 'short-citation',
+    pageText: page.pageText, linkedUrls: new Set(), outcome: 'rejected', verification }] }),
+  investigate: () => step({ hitRef: { sourceId: 'short-citation' },
+    action: 'search_for_operator', target: 'Manchester clinic opening operator',
+    derivedFromQuote: page.pageText.slice(0, 65) }) });
+  const result = await run(h);
+  assert.ok(h.calls.includes('investigate'));
+  assert.ok(result.budget.committedUsd > 0);
+  assert.equal(result.admissionEligible, false);
+  assert.equal(result.hits[0].outcome, 'needs_investigation');
+  assert.ok(result.investigations.length <= P.DEFAULTS.maxFollowSteps);
 });
 
 test('a tiny aggregate ceiling is a hard stop shared by every operation', async () => {

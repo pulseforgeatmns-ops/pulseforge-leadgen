@@ -82,9 +82,9 @@ const WRONG = {
   },
 };
 
-// Characterization, not a quality claim: some of these outcomes depend on how the scripted
-// reading is phrased (o05, o08), and o04 is caught only because "janitorial ... services" trips
-// the lexical contractor cue, not because the verifier understands purchasing responsibility.
+// Characterization, not a quality claim: some outcomes depend on how the
+// scripted reading is phrased. The lease hold must survive independently of
+// generic contractor-language detection.
 const VERIFIED_RESIDUALS = ['o01_landlord_leases_tenant_opens', 'o07_renewal_beside_opening'];
 
 test('verifier layer: a same-paragraph landlord or co-tenant misattribution is admitted (the n20 class, widened)', () => {
@@ -98,7 +98,8 @@ test('verifier layer: contractor, manager, parent-company and seller attribution
   assert.deepEqual(run('o03_property_manager_named', WRONG.o03_property_manager_named).reasons, ['actor_role_not_buyer']);
 });
 
-test('the verifier has no purchasing-responsibility signal: o04 is held only by an incidental contractor cue', () => {
+test('lease-bundled cleaning has an explicit purchasing-responsibility hold', () => {
   const r = run('o04_cleaning_bundled_in_lease', WRONG.o04_cleaning_bundled_in_lease);
-  assert.deepEqual(r.reasons, ['contractor_language_in_context']);
+  assert.ok(r.reasons.includes('cleaning_bundled_in_lease'));
+  assert.notEqual(r.status, 'verified');
 });

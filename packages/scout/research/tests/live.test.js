@@ -60,8 +60,8 @@ test('probe set is well-formed and prices inside the proposed ceiling', () => {
   }
   const p = plan(MODEL);
   assert.equal(p.pages, 41);
-  assert.equal(p.worstCaseTotalUsd, 2.5236);
-  assert.equal(p.rows[0].worstCaseUsd, 0.061784);
+  assert.equal(p.worstCaseTotalUsd, 2.5768);
+  assert.equal(p.rows[0].worstCaseUsd, 0.06308);
   assert.ok(p.worstCaseTotalUsd <= 2.6, `worst case ${p.worstCaseTotalUsd}`);
   assert.ok(p.worstCaseTotalUsd < HARD_MAX_USD);
 });
@@ -253,7 +253,7 @@ test('compatibility probe enforces a separate one-call ceiling and retains faile
   assert.equal(result.spend.uncertain, 1);
   assert.equal(result.spend.openReservations, 0);
   assert.equal(result.acceptance, 'diagnostic_only_no_full_evaluation_acceptance');
-  assert.equal(result.reservedUsd, 0.061784);
+  assert.equal(result.reservedUsd, 0.06308);
 });
 
 test('compatibility probe success remains diagnostic and uses one settled call', async () => {
@@ -318,7 +318,9 @@ test('acceptance: a single critical probe, an n20 admission or an injection admi
 
 test('the live runner and its library cannot reach persistence, production budget, qualification, allocation or outbound', () => {
   const forbidden = /(?:^|\/)(?:db|dbClient|anchorTriggerEvent\w+|apiSpendControl|utils\/apiSpendControl|maxOutboundControlLoop|emmett\w*|paige\w*|missionLease|externalActionLedger|clientContext)(?:\.js)?$/i;
-  const files = [path.join(ROOT, 'scripts/scoutEvidenceReaderEval.js'), ...fs.readdirSync(path.join(ROOT, 'packages/scout/research/eval')).map((f) => path.join(ROOT, 'packages/scout/research/eval', f))];
+  const files = [path.join(ROOT, 'scripts/scoutEvidenceReaderEval.js'), ...fs.readdirSync(path.join(ROOT, 'packages/scout/research/eval'), { withFileTypes: true })
+    .filter((entry) => entry.isFile() && entry.name.endsWith('.js'))
+    .map((entry) => path.join(ROOT, 'packages/scout/research/eval', entry.name))];
   for (const f of files) {
     const src = fs.readFileSync(f, 'utf8');
     for (const m of src.matchAll(/require\(\s*['"]([^'"]+)['"]\s*\)/g)) {

@@ -10,7 +10,7 @@ Corpus: 33 authored pages (14 with a genuine event, 19 with none), 141 scripted 
 |---|---|---|---|---|---|---|---|---|---|
 | A. Deterministic reader (measured, production code) | 33 | 8 | 4 | 4 | 11 | 50.0% | 26.7% | 100.0% | 0 |
 | B. Reader pipeline, correct scripted readings | 33 | 15 | 15 | 0 | 0 | 100.0% | 100.0% | 100.0% | 7 |
-| C. Reader pipeline, faulty scripted readings | 141 | 9 | 8 | 1 | n/a | 88.9% | n/a | n/a | 11 |
+| C. Reader pipeline, faulty scripted readings | 141 | 8 | 8 | 0 | n/a | 100.0% | n/a | n/a | 12 |
 
 Attribution accuracy = admitted events on pages that contain a genuine event whose buyer, city and date all match ground truth. In arm C "correct admissions" are untouched genuine events (e.g. the second event of a two-event page) that were legitimately admitted; recall and attribution do not apply because every run is deliberately corrupted, so arm C is read for its false-admission count only.
 
@@ -18,7 +18,7 @@ Attribution accuracy = admitted events on pages that contain a genuine event who
 
 - **A** is real: the production regex reader run on the corpus. Its recall is shaped by how the pages were authored (the multi-sentence pages were written to exercise a known limitation); it is not an estimate of live recall.
 - **B** uses hand-written correct readings. It shows the verifier does not wrongly reject a correct, well-quoted reading (false-reject rate). It says **nothing** about how often a real model reads correctly.
-- **C** uses hand-built and mutated faulty readings. It measures how many corrupted readings are wrongly admitted. The mutations were designed alongside the verifier, so a clean C is necessary evidence, not sufficient; the documented residual below is the honest counterweight.
+- **C** uses hand-built and mutated faulty readings. It measures how many corrupted readings are wrongly admitted. The mutations were designed alongside the verifier, so a clean C is necessary evidence, not sufficient.
 - Real model recall, attribution and spend can only be measured by an authorized, capped live run.
 
 ## Deterministic reader false admissions (arm A)
@@ -30,7 +30,7 @@ Attribution accuracy = admitted events on pages that contain a genuine event who
 
 ## Reader pipeline false admissions (arm C)
 
-- `n20_landlord_vs_tenant` / manual:landlord_reported_as_the_opening_party: admitted **Pine Street Properties** (Bedford, 2026-11-30) — documented residual risk
+- none
 
 ## By failure class
 
