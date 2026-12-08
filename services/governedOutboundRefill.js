@@ -89,6 +89,7 @@ function evaluatePreparationRefill({
   cleanInventory = 0,
   governor = 'proceed',
   grantActive = true,
+  grantInactiveReason = 'grant_inactive',
   dailyAuthorizationRemaining = Infinity,
   totalAuthorizationRemaining = Infinity,
   planningDailyCapacity = null,
@@ -123,7 +124,7 @@ function evaluatePreparationRefill({
     || ['halt', 'pause', 'emergency'].includes(governorOutcome)) {
     return skip('governor_halt');
   }
-  if (grantActive === false) return skip('grant_inactive');
+  if (grantActive === false) return skip(grantInactiveReason);
   if (asNonNegInt(dailyAuthorizationRemaining, 1) <= 0) return skip('daily_authorization_exhausted');
   if (asNonNegInt(totalAuthorizationRemaining, 1) <= 0) return skip('total_authorization_exhausted');
   if (preparationCapacity <= 0) return skip('no_remaining_capacity');
@@ -207,7 +208,7 @@ async function selectRefillEntries({ prepared, program, store, adapters, existin
         companyId: String(crm?.company_id || ''), email: String(row.item.email || '').toLowerCase(),
         message: row.message, sender: senderResolution.sender, revision: prepared.revision,
         senderResolution: { usedAoSender: senderResolution.usedAoSender, reason: senderResolution.reason } };
-      const qualification = String(tenantId) === '10'
+      const qualification = require('../utils/anchorAcquisitionGates').anchorAcquisitionGatesActive(tenantId, {}, program)
         ? await require('./acquisitionFacilityBuyerQualification').canonicalQualificationForCandidate(pool, {
           tenantId, candidateId: entry.candidateId, crm, programId: program.id,
         }) : null;
@@ -282,7 +283,8 @@ async function selectInventoryRefillEntries({ cleanRows = [], store, adapters, p
         || existingReason(entry, [...existingItems, ...selected]);
       // The generic lifecycle template has no candidate-bound Paige artifact.
       // Anchor must return to canonical Scout -> Max -> Paige preparation.
-      if (!reason && String(program?.tenant_id || program?.policy?.tenantId) === '10') {
+      if (!reason && require('../utils/anchorAcquisitionGates').anchorAcquisitionGatesActive(
+        program?.tenant_id || program?.policy?.tenantId, {}, program)) {
         const qualification = await require('./acquisitionFacilityBuyerQualification').canonicalQualificationForCandidate(pool, {
           tenantId: '10', candidateId, crm, programId: program.id,
         });
