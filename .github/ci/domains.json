@@ -329,6 +329,7 @@
       "test/anchorTriggerEventFullEntrypointPostgres.test.js",
       "test/anchorTriggerEventYieldRecovery",
       "test/anchorTriggerEventProductionBudget",
+      "test/anchorTriggerEventReportingPersistence",
       "test/helpers/anchorTriggerEntrypointHarness.js",
       "test/anchorGovernmentProcurement",
       "test/anchorProcurement",

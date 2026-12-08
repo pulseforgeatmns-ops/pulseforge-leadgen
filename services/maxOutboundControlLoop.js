@@ -2491,6 +2491,22 @@ async function runMaxOutboundControlLoop(options = {}) {
 
   const ramp = typeof store.rampMetrics === 'function'
     ? await store.rampMetrics(program, clock(controlNow).day) : null;
+  // Exactly the objects the cycle returns (see the return value below), so the
+  // durable event and the result can never diverge. Omitted from the event when
+  // null, keeping non-trigger tenants' persisted payloads unchanged.
+  const triggerEventReporting = scout?.triggerEventReporting || null;
+  const triggerEventExecution = triggerEventReporting?.executionRouting
+    || (triggerTargeting && governed.tenantId === '10'
+      ? {
+        requestedWorkflow: 'trigger_event_research',
+        selectedExecutionPath: discoveryBlockedReason ? 'discovery_blocked' : 'not_reached',
+        providerCallsAttempted: 0,
+        providerCallsBlocked: discoveryBlockedReason ? [{ reason: discoveryBlockedReason, kind: 'blocked' }] : [],
+        objectiveExecutionStatus: discoveryBlockedReason ? 'research_blocked' : 'not_reached',
+        objectiveExecutionFailed: Boolean(discoveryBlockedReason),
+        objectiveExecuted: false,
+      }
+      : null);
   const controlEvent = {
     programId: program.id,
     cycleId,
@@ -2613,6 +2629,8 @@ async function runMaxOutboundControlLoop(options = {}) {
     lastRecoveryAt,
     lastSuccessfulReplenishmentAt,
     lastSuccessfulPromotionAt,
+    ...(triggerEventExecution ? { triggerEventExecution } : {}),
+    ...(triggerEventReporting ? { triggerEventReporting } : {}),
   };
   if (recoveryState.mode === 'legacy') await store.event('max_outbound_control', [program.id, cycleId], controlEvent);
   if (scout) {
@@ -2659,19 +2677,8 @@ async function runMaxOutboundControlLoop(options = {}) {
       lastSuccessfulPromotionAt,
       exclusionCounts: inventoryAfter.exclusionCounts || {},
     },
-    triggerEventExecution: scout?.triggerEventReporting?.executionRouting
-      || (triggerTargeting && governed.tenantId === '10'
-        ? {
-          requestedWorkflow: 'trigger_event_research',
-          selectedExecutionPath: discoveryBlockedReason ? 'discovery_blocked' : 'not_reached',
-          providerCallsAttempted: 0,
-          providerCallsBlocked: discoveryBlockedReason ? [{ reason: discoveryBlockedReason, kind: 'blocked' }] : [],
-          objectiveExecutionStatus: discoveryBlockedReason ? 'research_blocked' : 'not_reached',
-          objectiveExecutionFailed: Boolean(discoveryBlockedReason),
-          objectiveExecuted: false,
-        }
-        : null),
-    triggerEventReporting: scout?.triggerEventReporting || null,
+    triggerEventExecution,
+    triggerEventReporting,
     scout,
     discoveryBlockedReason,
     replenishment,

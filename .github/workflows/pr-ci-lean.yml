@@ -165,6 +165,7 @@ jobs:
           test/anchorTriggerEventDiscoveryIntelligencePostgres.test.js
           test/anchorTriggerEventPlacesAttributionPostgres.test.js
           test/anchorTriggerEventProductionBudgetPostgres.test.js
+          test/anchorTriggerEventReportingPersistencePostgres.test.js
           test/anchorProcurementPageVerifier.test.js
           test/anchorProcurementScheduling.test.js
           test/anchorProcurementVerifierPostgres.test.js
