@@ -54,6 +54,8 @@ describe('GADS-009 PR 2: observed baselines and four separate judgments', () => 
     assert.equal(m.comparisons.trailingMedian.statisticalConfidence.state, 'inconclusive_reference_distribution');
     assert.equal(result.metrics.costMicros.comparisons.prior.statisticalConfidence.state, 'not_assessed_non_count_metric');
     assert.equal(result.history.activationDate, null);
+    assert.deepEqual(result.evidenceLimits, { billingWarning: 'unsupported', conversionTagHealth: 'unsupported', lastConversionReceivedAt: 'unavailable' });
+    assert.ok(result.limitations.includes('billingWarning:unsupported'));
   });
 
   it('does not turn requested coverage or the earliest returned row into observed coverage or activation', () => {

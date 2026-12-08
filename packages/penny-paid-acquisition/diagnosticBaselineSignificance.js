@@ -190,10 +190,16 @@ function buildDiagnosticBaselines(bundle, { campaignId, confirmedZeroDays = [], 
   }
   const serving = campaignStatus(bundle, id);
   const inactive = serving.status !== 'ENABLED';
+  const evidenceLimits = {
+    billingWarning: bundle.sources?.billing_status?.fields?.paymentDeclineWarning?.state || STATE.UNAVAILABLE,
+    conversionTagHealth: bundle.sources?.conversion_actions?.fields?.tagStatus?.state || STATE.UNAVAILABLE,
+    lastConversionReceivedAt: bundle.sources?.conversion_actions?.fields?.lastConversionReceivedAt?.state || STATE.UNAVAILABLE,
+  };
   const limitations = [];
   if (partialDayExcluded) limitations.push('partial_reporting_day_excluded; equivalent_elapsed_time_unavailable_from_daily_rows');
   if (!zoneVerified) limitations.push('account_reporting_time_zone_not_established');
   if (!activationDate) limitations.push('campaign_activation_date_unknown');
+  for (const [field, state] of Object.entries(evidenceLimits)) if (state !== STATE.AVAILABLE) limitations.push(`${field}:${state}`);
   if (serving.status === 'PAUSED' || serving.status === 'REMOVED') limitations.push('campaign_inactive_no_deterioration_finding');
   else if (inactive) limitations.push('campaign_active_status_not_established');
   if (!effectiveDays.length) limitations.push('no_complete_day_in_current_window');
@@ -228,7 +234,7 @@ function buildDiagnosticBaselines(bundle, { campaignId, confirmedZeroDays = [], 
     spec: SPEC, contract: 'penny_diagnostic_baselines_v1', tenantId: bundle.tenantId, account: bundle.account, campaignId: id,
     reportingTimeZone: bundle.reportingTimeZone, window: { requested: window, effective: effectiveDays.length ? { start: window.start, end, days: effectiveDays.length } : null, partialDayExcluded, equivalentElapsedTime: partialDayExcluded ? 'unavailable_from_daily_rows' : 'not_needed' },
     history: { requested: bundle.historyCoverage || null, observed: source?.windowCoverage || null, requiredForEffectiveWindow: required, activationDate, activationEvidence: activationDate ? { source: activationEvidence.source, evidenceId: activationEvidence.evidenceId } : null },
-    metrics, hardFailures: hardFailureFindings(bundle, id), limitations,
+    metrics, hardFailures: hardFailureFindings(bundle, id), evidenceLimits, limitations,
   };
 }
 
