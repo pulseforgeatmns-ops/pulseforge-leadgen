@@ -18,4 +18,20 @@ This track uses nine synthetic development briefs and five model cohorts. It mak
 5. Run `node benchmarks/paige/model-native-stage1.js --run` only after all prior checks pass. Its durable ledger reserves each request before transport and enforces 270 requests, 1.62 million input tokens, 1,105,920 output tokens and $11 as hard Stage 1 ceilings; the cumulative development ceiling is $22. The native run uses 45 requests within those ceilings and stops on unknown provider outcomes.
 6. After the run, use `node benchmarks/paige/build-blinded-review.js`. Keep its `blind-key.json` restricted until human review is recorded. Reviewers compare raw unedited drafts first; factual integrity and governance remain separate hard gates. Cost, latency and reliability are reviewed separately from writing quality.
 
+## Exact credential and access check
+
+From the repository root, use a local shell that has no production service environment loaded. Obtain the two dedicated keys from their provider consoles. In that shell, enter them without echoing them or saving them to a file:
+
+```bash
+cd /path/to/pulseforge-leadgen
+umask 077
+read -r -s -p 'Dedicated Google benchmark API key: ' PAIGE_BENCHMARK_GEMINI_API_KEY; printf '\n'
+export PAIGE_BENCHMARK_GEMINI_API_KEY
+read -r -s -p 'Dedicated OpenAI benchmark API key: ' PAIGE_BENCHMARK_OPENAI_API_KEY; printf '\n'
+export PAIGE_BENCHMARK_OPENAI_API_KEY
+node benchmarks/paige/stage1-preflight.js
+```
+
+The preflight uses model-list GET requests, not generation. Its `accountAccess` must list all three frozen Gemini identifiers and both frozen OpenAI identifiers. An initial `account_pricing_attestation_missing` blocker is expected. Record current per-million input and output token rates and the confirmed account spend limits in a local copy of `benchmarks/paige/stage1-pricing-attestation.example.json` named `benchmarks/paige/stage1-pricing-attestation.local.json`. Rerun the preflight and require `modelNativeBlockers` to be empty. Then run `node benchmarks/paige/model-native-stage1.js` and require `ready: true`. If any identifier, price, quota, credential or isolation check differs, stop and revise the reviewed plan before a paid request. Unset both keys after the session.
+
 No Stage 2 transition is automatic. The model-list GET establishes advertised account access, while the first bounded generation response confirms actual generation permission and returned model identity.
