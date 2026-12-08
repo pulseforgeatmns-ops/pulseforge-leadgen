@@ -848,10 +848,10 @@ function createDurableExecutionOwnership(pool, options = {}) {
   }
 
   /** One fenced compare-and-set plus its event, in one transaction. */
-  async function ownedUpdate(input, { set, params = [], fromStates = ACTIVE, eventName, toState, detail, message }) {
+  async function ownedUpdate(input, { set, params = [], fromStates = ACTIVE, eventName, toState, detail, message, guard = '' }) {
     const o = validOwner(input);
     return tx(async (db) => {
-      const r = await db.query(`WITH prior AS (SELECT id, state AS prior_state FROM max_durable_execution_tasks WHERE ${OWNER_PREDICATE} AND state=ANY($5::text[]) FOR UPDATE)
+      const r = await db.query(`WITH prior AS (SELECT id, state AS prior_state FROM max_durable_execution_tasks WHERE ${OWNER_PREDICATE} AND state=ANY($5::text[]) ${guard} FOR UPDATE)
         UPDATE max_durable_execution_tasks t SET ${set}, updated_at=clock_timestamp() FROM prior WHERE t.id=prior.id RETURNING t.*, prior.prior_state`,
       [o.taskId, o.tenantId, o.ownershipToken, o.fenceEpoch, fromStates, ...params]);
       const task = r.rows[0];
@@ -868,7 +868,14 @@ function createDurableExecutionOwnership(pool, options = {}) {
     return ownedUpdate(input, { set: "heartbeat_at=clock_timestamp(), lease_expires_at=clock_timestamp()+($6 * interval '1 millisecond')", params: [leaseMs], message: 'Task lease cannot be renewed by this owner.' });
   }
   function checkpoint(input = {}) {
-    return ownedUpdate(input, { set: 'progress_checkpoint=$6::jsonb', params: [JSON.stringify(json(input.checkpoint, {}))], eventName: 'checkpointed', message: 'Checkpoint rejected for stale owner.' });
+    const compare = Object.hasOwn(input, 'expectedCheckpoint');
+    const params = [JSON.stringify(json(input.checkpoint, {}))];
+    if (compare) params.push(JSON.stringify(json(input.expectedCheckpoint, {})));
+    return ownedUpdate(input, {
+      set: 'progress_checkpoint=$6::jsonb', params,
+      guard: compare ? "AND COALESCE(progress_checkpoint, '{}'::jsonb) = $7::jsonb" : '',
+      eventName: 'checkpointed', message: 'Checkpoint rejected for stale owner or changed progress.',
+    });
   }
   /**
    * Specialist completion moves to awaiting_verification. If the task still

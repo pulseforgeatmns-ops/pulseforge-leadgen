@@ -153,12 +153,13 @@ test('degraded baseline: executive operator only, 72 hours, scoped, capped, just
   assert.deepEqual(P.authorizeDegradedBaseline(null, { now, missionId: 'm1' }).allowed, false);
 });
 
-test('planning library is isolated: no production import, and no persistence, scheduler, provider or credential access', () => {
+test('planning library is isolated behind an unregistered Max adapter', () => {
   const dir = path.join(ROOT, 'packages/scout/research/planning');
   for (const f of fs.readdirSync(dir).filter((x) => x.endsWith('.js'))) {
     const src = fs.readFileSync(path.join(dir, f), 'utf8');
     for (const m of src.matchAll(/require\(\s*['"]([^'"]+)['"]\s*\)/g)) {
-      assert.ok(/^\.\/[A-Za-z]+$/.test(m[1]), `${f} requires ${m[1]}`);
+      // the only non-sibling import is the pure, side-effect-free shared price estimator
+      assert.ok(/^\.\/[A-Za-z]+$/.test(m[1]) || m[1] === '../../../../utils/apiPricing' || m[1] === 'node:crypto', `${f} requires ${m[1]}`);
     }
     assert.ok(!/process\.env|pool\.|DATABASE_URL|fetch\(|axios/.test(src), f);
   }
@@ -169,7 +170,9 @@ test('planning library is isolated: no production import, and no persistence, sc
       const full = path.join(d, e.name);
       if (e.isDirectory()) walk(full);
       else if (/\.(c|m)?js$/.test(e.name) && !full.includes('/tests/') && !full.startsWith(path.join(ROOT, 'packages/scout/research/')) && !full.startsWith(path.join(ROOT, 'test/'))) {
-        if (/research\/planning/.test(fs.readFileSync(full, 'utf8'))) offenders.push(path.relative(ROOT, full));
+        const source = fs.readFileSync(full, 'utf8');
+        if (/research\/planning/.test(source) && path.relative(ROOT, full) !== 'services/maxReliability/scoutResearchCycle.js') offenders.push(path.relative(ROOT, full));
+        if (/require\(['"][^'"]*scoutResearchCycle['"]\)/.test(source)) offenders.push(path.relative(ROOT, full));
       }
     }
   })(ROOT);

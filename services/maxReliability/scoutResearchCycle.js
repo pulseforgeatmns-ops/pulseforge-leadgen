@@ -1,0 +1,277 @@
+'use strict';
+
+const { createResearchBudgetAdmission, withResearchBudgetScope,
+  getResearchBudgetScope, isBudgetExhaustionError, resolveTriggerEventResearchBudgetAuthorization,
+  BUDGET_SCOPE } = require('../anchorTriggerEventResearchBudget');
+const { resolveTriggerEventTargeting } = require('../../packages/acquisition-mission/AnchorTriggerEventTargeting');
+const { isResearchProviderControlError } = require('../../utils/anchorResearchProviderPause');
+const { requestFingerprint } = require('./externalActionLedger');
+const { createDurableExecutionOwnership } = require('./durableExecutionOwnership');
+const { BudgetRefusal } = require('../../packages/scout/research/planning/OperationContracts');
+const { runResearchCycle } = require('../../packages/scout/research/planning/ResearchLoop');
+const { buildResearchCycleRequest, toMaxReport } = require('../../packages/scout/research/planning/MaxResearchRequest');
+
+const VERSION = 1;
+const RECOVERY = 'scout_research_interrupted';
+const SEARCH_STAGES = new Set(['search', 'follow', 'follow_search']);
+const INACTIVE_TASK_STATES = new Set(['recovery_required', 'escalated', 'cancelled', 'blocked_dependency']);
+const MAX_CHECKPOINT_BYTES = 1024 * 1024;
+
+function interrupted(cause) {
+  return Object.assign(new Error('Scout research stage requires recovery', { cause }), { code: RECOVERY });
+}
+
+function asBudgetRefusal(error) {
+  if (error instanceof BudgetRefusal) return error;
+  if (isBudgetExhaustionError(error) || isResearchProviderControlError(error)
+    || error?.code === 'anchor_trigger_research_operation_not_authorized') {
+    return new BudgetRefusal(error.detail ? `${error.code}:${error.detail}` : error.code);
+  }
+  return null;
+}
+
+function pack(stage, result) {
+  if (!SEARCH_STAGES.has(stage)) return result ?? null;
+  return { ...result, hits: (result.hits || []).map((hit) => ({ ...hit, linkedUrls: [...(hit.linkedUrls || [])] })) };
+}
+
+function unpack(stage, result) {
+  if (!SEARCH_STAGES.has(stage)) return result;
+  return { ...result, hits: result.hits.map((hit) => ({ ...hit, linkedUrls: new Set(hit.linkedUrls) })) };
+}
+
+// Store one checkpoint on the canonical Max task. An attempted stage belongs to
+// the writing fence epoch. Replay saved results or stop for reconciliation.
+async function openJournal({ ownership, owner, task, identity, runScoped, recoverPending }) {
+  let checkpoint = task.progress_checkpoint || {};
+  let position = 0;
+  if (Object.keys(checkpoint).length && (checkpoint.version !== VERSION || checkpoint.identity !== identity)) {
+    throw new Error('Scout research checkpoint identity mismatch');
+  }
+
+  async function write(next) {
+    const value = JSON.parse(JSON.stringify(next));
+    if (Buffer.byteLength(JSON.stringify(value)) > MAX_CHECKPOINT_BYTES) throw interrupted();
+    try {
+      await ownership.checkpoint({ ...owner, expectedCheckpoint: checkpoint, checkpoint: value });
+    } catch (err) {
+      throw interrupted(err);
+    }
+    checkpoint = value;
+  }
+
+  if (!checkpoint.identity) await write({ version: VERSION, identity, stages: [] });
+
+  return {
+    get terminal() { return checkpoint.terminal; },
+    get recoveredHits() {
+      return checkpoint.stages.filter((stage) => stage.state === 'completed' && SEARCH_STAGES.has(stage.stage))
+        .flatMap((stage) => (stage.result?.hits || []).map(({ sourceId, outcome }) => ({ sourceId, outcome, intentId: stage.detail.intentId })));
+    },
+    get pending() { return checkpoint.stages.at(-1)?.state === 'attempted' ? checkpoint.stages.at(-1) : null; },
+    async runStage(stage, detail, work) {
+      if (checkpoint.terminal) throw interrupted();
+      const index = position++;
+      const key = `${task.id}:${index}`;
+      const prior = checkpoint.stages[index];
+      if (prior) {
+        if (prior.stage !== stage || requestFingerprint(prior.detail) !== requestFingerprint(detail)) throw interrupted();
+        if (prior.state === 'refused') throw new BudgetRefusal(prior.reason);
+        if (prior.state === 'completed') return unpack(stage, prior.result);
+        throw interrupted();
+      }
+      const record = { key, stage, detail, state: 'attempted', fenceEpoch: task.fenceEpoch };
+      const prefix = checkpoint.stages;
+      await write({ ...checkpoint, stages: [...prefix, record] });
+      let result;
+      try {
+        result = await runScoped(key, work);
+      } catch (error) {
+        const refusal = asBudgetRefusal(error);
+        if (!refusal) throw interrupted(error);
+        await write({ ...checkpoint, stages: [...prefix, { ...record, state: 'refused', reason: refusal.code }] });
+        throw refusal;
+      }
+      const completed = { ...record, state: 'completed', result: pack(stage, result) };
+      await write({ ...checkpoint, stages: [...prefix, completed] });
+      return unpack(stage, completed.result);
+    },
+    async markRecovery(pending) {
+      if (pending.fenceEpoch >= task.fenceEpoch) throw interrupted();
+      return recoverPending(pending.key);
+    },
+    async finish(report, maxReport) {
+      if (checkpoint.terminal) return checkpoint.terminal;
+      // Keep dispositions and evidence summaries after completion. Replay payloads
+      // such as source page text and raw model output are no longer needed.
+      await write({ ...checkpoint, stages: checkpoint.stages.map(({ result, ...stage }) => stage),
+        terminal: { report, maxReport } });
+      return checkpoint.terminal;
+    },
+  };
+}
+
+function createCycleBudget(admission, prepared, modelId) {
+  const { request, budget } = prepared;
+  return {
+    async startCycle() {},
+    async reserve({ operation, missionId, estimatedUsd }) {
+      if (missionId !== request.missionId || !budget.authorizedOperations.has(operation)) throw new BudgetRefusal('operation_not_authorized');
+      if (!Number.isFinite(estimatedUsd) || estimatedUsd < 0) throw new BudgetRefusal('unpriced_request');
+      try {
+        return await getResearchBudgetScope().admitAndReserve({
+          provider: 'anthropic', agentName: 'scout', operation, model: modelId,
+          estimatedUsd, pricingBasis: 'claude_research_upper_bound',
+        });
+      } catch (error) {
+        throw asBudgetRefusal(error) || interrupted(error);
+      }
+    },
+    async settle(id, outcome) {
+      if (!admission.ownsReservation(id)) throw interrupted();
+      try {
+        await admission.settleApiCall(id, outcome);
+      } catch (error) {
+        throw interrupted(error);
+      }
+    },
+    async snapshot() {
+      const totals = await admission.cycleUsage();
+      return { committedUsd: totals.cycleUsd, callsThisCycle: totals.byOp, ceilingUsd: admission.authorization.limits.cycleUsd };
+    },
+  };
+}
+
+/**
+ * Disabled composition point for a trusted Max worker. The worker supplies the
+ * persisted mission and its current lease. All model operations still fail
+ * closed in canonical admission. No provider SDK or schedule is registered here.
+ */
+async function openOwnedScoutResearchCycle({ pool, owner, cer, source, mission, modelId, env }) {
+  const prepared = buildResearchCycleRequest(cer, { env });
+  if (!prepared.ok) return prepared;
+  const { request } = prepared;
+  const ownership = createDurableExecutionOwnership(pool);
+  const task = await ownership.requireOwner(owner);
+  const authorization = resolveTriggerEventResearchBudgetAuthorization(source);
+  const targeting = resolveTriggerEventTargeting(source);
+  const approvedCities = new Set(targeting?.geography?.cities);
+  const accepted = task.immutableInput || {};
+  const operations = [...new Set(cer.authorization.researchCycle.operations || [])].sort();
+  if (task.state !== 'running' || task.id !== cer.durableTaskId || task.tenantId !== String(request.tenantId)
+    || task.missionId !== request.missionId || task.executionScope?.kind !== 'scout_research_cycle'
+    || accepted.cycleId !== request.cycleId || accepted.requestId !== request.requestId
+    || accepted.objectiveText !== request.objectiveText || accepted.budgetUsd !== prepared.budget.ceilingUsd
+    || requestFingerprint(accepted.operations || []) !== requestFingerprint(operations)
+    || !authorization.ok || authorization.tenantId !== task.tenantId || authorization.missionId !== task.missionId
+    || authorization.targetingHash !== mission.targetingHash || mission.missionId !== task.missionId
+    || ![...mission.cities].every((city) => approvedCities.has(city))
+    || ![...mission.categories].every((category) => (targeting.triggerCategoryAllocation[category] || 0) > 0)
+    || !Number.isInteger(mission.serpQueries) || mission.serpQueries < 0 || mission.serpQueries > authorization.limits.serpQueries) {
+    return { ok: false, refusal: 'research_cycle_binding_mismatch' };
+  }
+  authorization.limits.cycleUsd = Math.min(authorization.limits.cycleUsd, prepared.budget.ceilingUsd);
+  const admission = createResearchBudgetAdmission({ pool, authorization, cycleId: request.cycleId });
+  const budget = createCycleBudget(admission, prepared, modelId);
+  const identity = requestFingerprint({ request, modelId, targetingHash: mission.targetingHash,
+    limits: authorization.limits, operations: [...prepared.budget.authorizedOperations].sort(),
+    excludedPatterns: mission.excludedPatterns.map(String), observationIds: [...mission.observationIds].sort(),
+    categories: [...mission.categories].sort(), cities: [...mission.cities].sort(), serpQueries: mission.serpQueries });
+
+  const journal = await openJournal({ ownership, owner, task, identity,
+    runScoped: (key, work) => {
+      const scoped = { ...admission,
+        async admitAndReserve(metadata) {
+          await ownership.requireOwner(owner);
+          return admission.admitAndReserve({
+            ...metadata, usage: { ...metadata.usage, scoutResearchStage: key },
+          }, { existingSchemaOnly: true });
+        },
+      };
+      scoped.reserveApiCall = scoped.admitAndReserve;
+      return withResearchBudgetScope(scoped, work);
+    },
+    recoverPending: (key) => stageReservations(pool, task, key),
+  });
+  return { ok: true, ownership, task, request, journal, budget };
+}
+
+async function executeOwnedScoutResearchCycle(args) {
+  const opened = await openOwnedScoutResearchCycle(args);
+  if (!opened.ok) return opened;
+  const { owner, mission, models, modelId, ports = {} } = args;
+  const { task, request, journal, budget, ownership } = opened;
+  async function previousReport() {
+    const previousId = task.immutableInput?.previousTaskId;
+    if (!previousId || previousId === task.id) return null;
+    const previous = await ownership.get({ tenantId: task.tenantId, taskId: previousId });
+    if (previous?.executionScope?.kind !== 'scout_research_cycle'
+      || previous.missionId !== task.missionId || !previous.result_ref?.scoutResearch) return null;
+    return previous.progress_checkpoint?.terminal?.report ?? null;
+  }
+  async function publish(terminal) {
+    await ownership.reportCompletion({ ...owner, resultRef: { scoutResearch: terminal.maxReport }, evidenceRefs: [] });
+    return { ok: true, ...terminal };
+  }
+  if (journal.terminal) return publish(journal.terminal);
+  let report;
+  if (journal.pending) {
+    const pending = journal.pending;
+    const reservations = (await journal.markRecovery(pending)).map(({ id, status }) => ({ id, status }));
+    report = {
+      tenantId: task.tenantId, missionId: task.missionId, cycleId: request.cycleId,
+      state: 'recovery_required', replenishmentStatus: 'unresolved', stoppedBy: RECOVERY,
+      hits: journal.recoveredHits, investigations: [], budget: await budget.snapshot(), admissionEligible: false,
+      unresolved: [{ stage: pending.stage, ...pending.detail, reason: RECOVERY, reservations }],
+    };
+  } else {
+    report = await runResearchCycle({ request, mission, models,
+      ports: { ...ports, previousReport, runStage: journal.runStage }, budget, modelId });
+  }
+  const maxReport = { ...toMaxReport(report), objective: objectiveFor(task) };
+  return publish(await journal.finish(report, maxReport));
+}
+
+function objectiveFor(task) {
+  return {
+    objectiveId: task.objectiveId ?? null,
+    requestId: task.immutableInput.requestId,
+    text: task.immutableInput.objectiveText,
+  };
+}
+
+async function stageReservations(pool, task, stageKey) {
+  const { rows } = await pool.query(`SELECT id, status FROM api_usage_events
+    WHERE tenant_id=$1 AND mission_id=$2 AND usage->>'cycleId'=$3
+      AND usage->>'budgetScope'=$4 AND usage->>'scoutResearchStage'=$5
+    ORDER BY created_at, id`,
+  [task.tenantId, task.missionId, task.immutableInput.cycleId, BUDGET_SCOPE, stageKey]);
+  return rows;
+}
+
+async function readScoutResearchDisposition({ pool, tenantId, taskId }) {
+  const task = await createDurableExecutionOwnership(pool).get({ tenantId, taskId });
+  if (task?.executionScope?.kind !== 'scout_research_cycle') return null;
+  const checkpoint = task.progress_checkpoint;
+  const persisted = task.result_ref?.scoutResearch ?? checkpoint?.terminal?.maxReport;
+  if (persisted) return persisted;
+  if (!INACTIVE_TASK_STATES.has(task.state) || checkpoint?.version !== VERSION) return null;
+
+  const last = checkpoint.stages.at(-1);
+  const rows = last?.state === 'attempted' ? await stageReservations(pool, task, last.key) : [];
+  return {
+    ...toMaxReport({
+      missionId: task.missionId, cycleId: task.immutableInput.cycleId,
+      state: 'recovery_required', replenishmentStatus: 'unresolved', stoppedBy: last?.reason || RECOVERY,
+      hits: [], investigations: [],
+      unresolved: [{ stage: last?.stage || 'cycle', ...last?.detail, reason: last?.reason || RECOVERY,
+        reservations: rows.map(({ id, status }) => ({ id, status })) }],
+    }),
+    // This is an interim disposition. Totals come from the terminal cycle
+    // report, since other stages may also have consumed the shared budget.
+    spendUsd: null,
+    objective: objectiveFor(task),
+  };
+}
+
+module.exports = { openOwnedScoutResearchCycle, executeOwnedScoutResearchCycle, readScoutResearchDisposition };

@@ -19,8 +19,9 @@ const OPERATIONS = Object.freeze({
     role: 'evidence_reader', modelClass: 'standard', maxCallsPerCycle: 24, maxOutputTokens: 3000, maxInputChars: 12000,
     outputContract: 'scout_evidence_reading_v1', productionAuthorized: false,
   }),
+  // one objective-comprehension call plus up to three planning attempts (initial + two replans)
   scout_research_planner: Object.freeze({
-    role: 'planner', modelClass: 'standard', maxCallsPerCycle: 3, maxOutputTokens: 4000, maxInputChars: 24000,
+    role: 'planner', modelClass: 'standard', maxCallsPerCycle: 4, maxOutputTokens: 4000, maxInputChars: 24000,
     outputContract: 'scout_research_plan_v1', productionAuthorized: false,
   }),
   scout_research_reflector: Object.freeze({

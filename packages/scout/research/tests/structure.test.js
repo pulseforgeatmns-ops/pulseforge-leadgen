@@ -19,12 +19,14 @@ function walk(dir, out = []) {
   return out;
 }
 
-test('nothing in production imports the research package: the only attachment is the injected seam', () => {
+test('the research package has only an unregistered Max composition point', () => {
   const offenders = [];
   for (const file of walk(ROOT)) {
     const rel = path.relative(ROOT, file);
     if (rel.startsWith('packages/scout/research/') || rel.startsWith('test/') || rel.includes('/tests/') || rel.startsWith('scripts/')) continue;
-    if (requires(read(file)).some((r) => /scout\/research/.test(r))) offenders.push(rel);
+    const imports = requires(read(file));
+    if (imports.some((r) => /scout\/research/.test(r)) && rel !== 'services/maxReliability/scoutResearchCycle.js') offenders.push(rel);
+    if (imports.some((r) => /(?:^|\/)scoutResearchCycle(?:\.js)?$/.test(r))) offenders.push(rel);
   }
   assert.deepEqual(offenders, []);
 });
