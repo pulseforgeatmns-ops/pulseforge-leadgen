@@ -25,7 +25,7 @@ const T = Object.freeze({ STATE: 1, MUNICIPAL: 2, SCHOOL: 3 });
 
 // Procurement URL shapes only (never the site root or news/agenda areas).
 const PATHS = Object.freeze({
-  manchester: ['^/Departments/Purchasing/'],
+  manchester: ['^/Departments/Purchasing/', '^/Portals/2/Departments/purchasing/[^/]+\\.pdf$'],
   londonderry: ['^/(?:[a-z0-9-]+/)*bids(?:/|\\.aspx|$)'],
   goffstown: ['^/[Bb]ids\\.aspx$'],
 });
@@ -42,7 +42,14 @@ const AUTHORITIES = Object.freeze([
   // ---- Tier 2: municipalities ----
   { id: 'manchester-nh', tier: T.MUNICIPAL, kind: 'municipal', entity: 'City of Manchester, NH (Purchasing Division)',
     hosts: ['www.manchesternh.gov', 'manchesternh.gov'], pathPatterns: PATHS.manchester, issuerPattern: 'manchester',
-    verification: { status: 'search_corroborated', evidence: ['Search result: www.manchesternh.gov/Departments/Purchasing/Bid-Opportunities-and-Results, Purchasing Division, 475 Valley Street, Manchester NH 03103. Single source; page not fetched.'] } },
+    // Manchester publishes no per-bid page: one HTML listing table + PDF solicitation documents.
+    reader: 'manchester_bid_table',
+    listingPath: '/Departments/Purchasing/Bid-Opportunities-and-Results',
+    documentPathPattern: '^/Portals/2/Departments/purchasing/[^/]+\\.pdf$',
+    verification: { status: 'search_corroborated', evidence: [
+      'Search result: www.manchesternh.gov/Departments/Purchasing/Bid-Opportunities-and-Results, Purchasing Division, 475 Valley Street, Manchester NH 03103. Single source; page not fetched.',
+      'Dec 2026 read-only retrieval (SPEC-SCOUT-P0-PROCUREMENT-MANCHESTER-001): the listing returns 200 server-rendered HTML ("Bids - Current Opportunities", table Bid/RFP Information); solicitation documents are text-layer PDFs under /Portals/2/Departments/purchasing/. Ownership corroborated by independent search results for the same Purchasing Division address and phone. Not approved.',
+    ] } },
   { id: 'londonderry-nh', tier: T.MUNICIPAL, kind: 'municipal', entity: 'Town of Londonderry, NH',
     hosts: ['www.londonderrynh.gov', 'londonderrynh.gov'], pathPatterns: PATHS.londonderry, issuerPattern: 'londonderry',
     verification: { status: 'search_corroborated', evidence: ['Search results: londonderrynh.gov/bids.aspx and /<department>/bids/<slug> pages; finance dept 268B Mammoth Road. Single source; not fetched.'] } },

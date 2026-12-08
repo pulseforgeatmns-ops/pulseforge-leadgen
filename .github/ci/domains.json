@@ -333,6 +333,11 @@
       "test/anchorGovernmentProcurement",
       "test/anchorProcurement",
       "services/anchorProcurementPageVerifier.js",
+      "services/anchorProcurementDocuments.js",
+      "services/anchorManchesterProcurement.js",
+      "test/anchorManchester",
+      "test/helpers/manchesterFixtures.js",
+      "test/fixtures/manchester/",
       "config/anchorProcurementAuthority.js",
       "test/helpers/anchorProcurementPages.js"
     ],
