@@ -111,6 +111,8 @@ Each step is flag-gated, default-off, schema-contracted like the Reader, and sep
 
 ## 9. Acceptance criteria before any admission authority
 
+> **BLOCKER to admission authority: landlord-versus-tenant misattribution (`n20_landlord_vs_tenant`).** The verifier admits a reading that attributes a facility event to the landlord when a tenant is the real actor and every quote is real, contiguous and adjacent. No admission authority may be granted, and no reading may reach qualification, until a closing control (an independent second reading that must agree on actor, city and date, or mandatory human review for pages naming more than one eligible party) is built and shown to reduce this class to zero false admissions on a held-out set. The test suite pins this as the only permitted false admission.
+
 - Zero admitted events lacking verifier-confirmed quotes; mutation suite and the full failure-handling table green in CI.
 - On a held-out set that includes captured production pages and the negative controls, live-model false admissions = 0 and reader recall exceeds the deterministic baseline by an agreed margin; attribution accuracy ≥ an agreed floor; the landlord/tenant class has a closing control (second reading or review).
 - Model spend recorded per cycle inside `cycleUsd`; Serp/Places ceilings unchanged; refused when unauthorized.
@@ -124,3 +126,13 @@ The package is not imported by production. The seam is a no-op without an inject
 ## 11. Verification
 
 `npm run test:scout:research` (45 tests: contracts, source text, verifier incl. per-rule negative cases, reader fail-closed ladder, shadow and seam identity, evaluation gates incl. results-document drift check, structural isolation). `node scripts/scoutEvidenceReaderEval.js --plan --model-id claude-sonnet-5-5` prices a live run without calling anything.
+
+## 10. Proposed live evaluation (requires separate written authorization; not run)
+
+- **Model:** `claude-sonnet-5-5`, pinned by id; a served-model mismatch aborts.
+- **Corpus:** 33 authored pages (14 genuine, 19 negative/adversarial incl. `n20`), one call per page.
+- **Token limits:** input page text capped at 12,000 characters (`MAX_PAGE_CHARS`); output `max_tokens` 3,000 (`MAX_TOKENS`); a truncated response fails closed.
+- **Maximum calls:** 33. No retry, no fallback model.
+- **Hard aggregate ceiling:** `--max-usd 2.50` (worst-case reservation total is $2.0306; refused up front if the plan exceeds the ceiling). Enforced by the in-process cap; does not touch the research budget or the production ledger.
+- **Command (do not run without authorization):** `SCOUT_EVAL_ANTHROPIC_API_KEY=<eval key> node scripts/scoutEvidenceReaderEval.js --live --model-id claude-sonnet-5-5 --max-usd 2.50 --confirm-paid`
+- Free preview: `node scripts/scoutEvidenceReaderEval.js --plan --model-id claude-sonnet-5-5`.
