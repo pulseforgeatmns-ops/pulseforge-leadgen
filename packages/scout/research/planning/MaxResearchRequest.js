@@ -26,10 +26,10 @@ function buildResearchCycleRequest(cer, { env } = {}) {
   if (!cer.id || !cer.tenantId || !cer.missionId) return refusal('request_identity_required');
   if (env.MAX_DURABLE_TASKS === 'true' && !cer.durableTaskId) return refusal('durable_task_owner_required');
   const a = cer.authorization && cer.authorization.researchCycle;
-  if (!a || !a.cycleId || !(a.budgetUsd > 0)) return refusal('research_cycle_authorization_required');
+  if (!a || !a.cycleId || (!Number.isFinite(a.budgetUsd) || a.budgetUsd <= 0)) return refusal('research_cycle_authorization_required');
   if (typeof cer.objectiveText !== 'string' || !cer.objectiveText.trim()) return refusal('objective_required');
   const requested = Array.isArray(a.operations) ? a.operations : [];
-  const unknown = requested.filter((op) => !OPERATIONS[op]);
+  const unknown = requested.filter((op) => !Object.hasOwn(OPERATIONS, op));
   if (unknown.length) return refusal('operation_unknown');
   const modelAllowed = env.SCOUT_RESEARCH_MODEL_EXECUTION === 'true';
   return {
@@ -55,9 +55,10 @@ function toMaxReport(report) {
     },
     spendUsd: report.budget ? report.budget.committedUsd : 0,
     unresolved: report.unresolved || [],
-    nextAction: report.unresolved?.length
-      ? 'Review the unresolved work and its refusal reason before reopening the cycle.'
-      : null,
+    nextAction: report.state === 'recovery_required'
+      ? 'Reconcile the listed reservations and evidence before requesting a new authorized cycle.'
+      : report.unresolved?.[0]?.nextAction
+        || (report.unresolved?.length ? 'Review the listed refusal, then have the operator resolve the constraint before requesting another cycle.' : null),
     needsOperator: !done || (report.comprehension && report.comprehension.ambiguities.length > 0),
     admissionEligible: false,
   };

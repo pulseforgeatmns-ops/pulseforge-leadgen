@@ -22,7 +22,7 @@
  */
 
 const { estimateClaudeReservation } = require('../../../../utils/apiPricing');
-const { OPERATIONS } = require('./OperationContracts');
+const { OPERATIONS, BudgetRefusal } = require('./OperationContracts');
 const { validateComprehension, validateComprehensionAgainstMission } = require('./comprehension');
 const { validateReflection, validateNextStep } = require('./contracts');
 const { gateReflection, validateNextStepAgainstPage } = require('./PlanValidator');
@@ -83,7 +83,8 @@ async function runResearchCycle({ request, mission, models, ports = {}, budget, 
     comprehension: null, plan: null, attempts: [], hits: [], investigations: [], reflection: null, notes: [], stoppedBy: null,
     admissionEligible: false, budget: null, unresolved: [],
   };
-  budget.startCycle();
+  await budget.startCycle();
+  const runStage = ports.runStage || ((_stage, _detail, work) => work());
 
   // Deterministic admission wrapper: price, reserve, call, settle.
   async function admit(operation, build, call) {
@@ -101,21 +102,23 @@ async function runResearchCycle({ request, mission, models, ports = {}, budget, 
     await budget.settle(id, { status: 'ok', estimatedUsd: usd });
     return out;
   }
-  const finish = (state, replenishmentStatus, stoppedBy = null) => {
+  const finish = async (state, replenishmentStatus, stoppedBy = null) => {
     if (state === 'blocked' && !report.unresolved.length) {
       report.unresolved.push({ stage: 'planning', reason: stoppedBy });
     }
-    report.state = state; report.replenishmentStatus = replenishmentStatus; report.stoppedBy = stoppedBy || report.stoppedBy; report.budget = budget.snapshot(); return report;
+    report.state = state; report.replenishmentStatus = replenishmentStatus; report.stoppedBy = stoppedBy || report.stoppedBy; report.budget = await budget.snapshot(); return report;
   };
 
   // 1. Comprehension (one attempt; ambiguity is reported, not guessed through)
   let comp;
   try {
-    const raw = await admit('scout_research_planner', { system: P.SYSTEM.comprehension, user: P.comprehensionContent({ mission, objectiveText: request.objectiveText }) }, models.comprehend);
+    const raw = await runStage('comprehension', {}, () => admit('scout_research_planner', { system: P.SYSTEM.comprehension, user: P.comprehensionContent({ mission, objectiveText: request.objectiveText }) }, models.comprehend));
     comp = validateComprehension(raw);
     const v = validateComprehensionAgainstMission(comp, mission);
     if (!v.ok) { report.attempts.push({ stage: 'comprehension', outcome: 'mission_rejected', findings: v.findings }); return finish('blocked', 'blocked', 'objective_not_comprehended'); }
   } catch (err) {
+    if (err.code === 'scout_research_interrupted') throw err;
+    if (err instanceof BudgetRefusal) report.unresolved.push({ stage: 'comprehension', reason: err.code });
     report.attempts.push({ stage: 'comprehension', outcome: err.code === 'operation_not_authorized' || err.name === 'BudgetRefusal' ? 'budget_refused' : 'failed', findings: [] });
     return finish('blocked', 'blocked', err.name === 'BudgetRefusal' ? 'planner_budget_refused' : 'objective_not_comprehended');
   }
@@ -124,12 +127,12 @@ async function runResearchCycle({ request, mission, models, ports = {}, budget, 
   const understoodMission = { ...mission, categories: new Set(comp.categories), cities: new Set(comp.cities) };
 
   // 2. Advisory memory + plan (bounded replanning, then blocked)
-  const notes = ports.memory ? await ports.memory.retrieve().catch(() => []) : [];
+  const notes = ports.memory ? await runStage('memory_read', {}, () => ports.memory.retrieve().catch(() => [])) : [];
   // The planner's reservation is taken BEFORE its prompt exists (feedback changes the size), so it is priced at the
   // operation's maximum input bound: deterministic and conservative. Settlement happens after the call.
   let held = null;
   const plannerPrice = priceFor('scout_research_planner', modelId, P.SYSTEM.planner, 'x'.repeat(OPERATIONS.scout_research_planner.maxInputChars));
-  const planned = await runPlanningCycle({
+  const planned = await runStage('plan', {}, () => runPlanningCycle({
     mission: understoodMission, maxReplans: Math.min(2, lim.maxReplans ?? 2),
     reserve: async () => { held = await budget.reserve({ operation: 'scout_research_planner', missionId: request.missionId, estimatedUsd: plannerPrice }); },
     propose: async ({ attempt, feedback }) => {
@@ -144,9 +147,13 @@ async function runResearchCycle({ request, mission, models, ports = {}, budget, 
       await budget.settle(id, { status: 'ok', estimatedUsd: plannerPrice });
       return out;
     },
-  });
+  }));
   report.attempts.push(...planned.attempts.map((a) => ({ stage: 'plan', ...a })));
-  if (planned.state !== 'planned') return finish('blocked', 'blocked', planned.blocked.reasonCode);
+  if (planned.state !== 'planned') {
+    report.unresolved.push({ stage: 'planning', reason: planned.attempts.at(-1)?.refusal || planned.blocked.reasonCode,
+      nextAction: planned.blocked.unblockAction });
+    return finish('blocked', 'blocked', planned.blocked.reasonCode);
+  }
   report.plan = planned.plan;
 
   // 3. Execute intents in rank order (deterministic path), collecting funnel facts
@@ -155,9 +162,18 @@ async function runResearchCycle({ request, mission, models, ports = {}, budget, 
   const intentsById = new Map(planned.plan.intents.map((intent) => [intent.id, intent]));
   const queries = new Set(planned.plan.intents.map((intent) => normalizeQuery(intent.queryText)));
   let queryAttempts = planned.plan.intents.length;
-  const previous = ports.previousReport && scope.tenantId ? await ports.previousReport(scope) : null;
-  for (const intent of orderIntents(planned.plan.intents, previous, scope)) {
-    const out = await ports.executeIntent(intent);
+  const previous = ports.previousReport && scope.tenantId ? await runStage('previous_report', {}, async () => (await ports.previousReport(scope)) ?? null) : null;
+  const ordered = orderIntents(planned.plan.intents, previous, scope);
+  for (const [index, intent] of ordered.entries()) {
+    let out;
+    try {
+      out = await runStage('search', { intentId: intent.id }, () => ports.executeIntent(intent));
+    } catch (err) {
+      if (!(err instanceof BudgetRefusal)) throw err;
+      for (const pending of ordered.slice(index)) report.unresolved.push({ stage: 'search', intentId: pending.id, reason: err.code });
+      report.stoppedBy = err.code;
+      break;
+    }
     facts.push(...(out.facts || []).map((fact) => ({ ...fact, intentId: intent.id })));
     for (const h of out.hits || []) hits.push({ ...h, intentId: intent.id, depth: 0 });
   }
@@ -171,7 +187,7 @@ async function runResearchCycle({ request, mission, models, ports = {}, budget, 
     if (hit.depth >= lim.maxDepth) { report.investigations.push({ sourceId: hit.sourceId, outcome: 'depth_limit' }); continue; }
     let step;
     try {
-      const raw = await admit('scout_research_investigator', { system: P.SYSTEM.investigator, user: P.investigatorContent({ hit }) }, models.investigate);
+      const raw = await runStage('investigate', { intentId: hit.intentId, sourceId: hit.sourceId }, () => admit('scout_research_investigator', { system: P.SYSTEM.investigator, user: P.investigatorContent({ hit }) }, models.investigate));
       step = validateNextStep(raw);
     } catch (err) {
       if (err.name === 'BudgetRefusal') {
@@ -182,6 +198,7 @@ async function runResearchCycle({ request, mission, models, ports = {}, budget, 
         report.stoppedBy = err.code;
         break;
       }
+      if (err.code === 'scout_research_interrupted') throw err;
       report.investigations.push({ sourceId: hit.sourceId, outcome: 'step_invalid' }); continue;
     }
     const check = validateNextStepAgainstPage(step, { pageText: hit.pageText, linkedUrls: hit.linkedUrls || new Set() });
@@ -191,23 +208,31 @@ async function runResearchCycle({ request, mission, models, ports = {}, budget, 
     }
     visited.add(dedupe); steps += 1;
     let out;
-    if (step.action === 'open_linked_page') {
-      out = await ports.followStep(step, hit);
-    } else {
-      const parent = intentsById.get(hit.intentId);
-      const query = normalizeQuery(step.target);
-      if (queries.has(query) || understoodMission.excludedPatterns.some((pattern) => pattern.test(step.target))) {
-        report.investigations.push({ sourceId: hit.sourceId, outcome: 'query_rejected' });
-        continue;
+    try {
+      if (step.action === 'open_linked_page') {
+        out = await runStage('follow', { intentId: hit.intentId, sourceId: hit.sourceId }, () => ports.followStep(step, hit));
+      } else {
+        const parent = intentsById.get(hit.intentId);
+        const query = normalizeQuery(step.target);
+        if (queries.has(query) || understoodMission.excludedPatterns.some((pattern) => pattern.test(step.target))) {
+          report.investigations.push({ sourceId: hit.sourceId, outcome: 'query_rejected' });
+          continue;
+        }
+        if (queryAttempts >= understoodMission.serpQueries) {
+          report.unresolved.push({ stage: 'investigation', intentId: hit.intentId, sourceId: hit.sourceId, reason: 'serp_query_ceiling' });
+          report.stoppedBy ||= 'serp_query_ceiling';
+          continue;
+        }
+        queries.add(query);
+        queryAttempts += 1;
+        out = await runStage('follow_search', { intentId: hit.intentId, sourceId: hit.sourceId },
+          () => ports.executeIntent({ ...parent, queryText: step.target, rationale: step.reason }));
       }
-      if (queryAttempts >= understoodMission.serpQueries) {
-        report.unresolved.push({ stage: 'investigation', intentId: hit.intentId, sourceId: hit.sourceId, reason: 'serp_query_ceiling' });
-        report.stoppedBy ||= 'serp_query_ceiling';
-        continue;
-      }
-      queries.add(query);
-      queryAttempts += 1;
-      out = await ports.executeIntent({ ...parent, queryText: step.target, rationale: step.reason });
+    } catch (err) {
+      if (!(err instanceof BudgetRefusal)) throw err;
+      for (const pending of [hit, ...queue]) report.unresolved.push({ stage: 'investigation', intentId: pending.intentId, sourceId: pending.sourceId, reason: err.code });
+      report.stoppedBy = err.code;
+      break;
     }
     facts.push(...(out.facts || []).map((fact) => ({ ...fact, intentId: hit.intentId })));
     report.investigations.push({ sourceId: hit.sourceId, outcome: 'followed', action: step.action });
@@ -222,15 +247,21 @@ async function runResearchCycle({ request, mission, models, ports = {}, budget, 
   // 5. Reflection (one call); only fact-cited output survives the gate
   const verified = hits.filter((h) => h.outcome === 'verified').length;
   try {
-    const raw = await admit('scout_research_reflector', { system: P.SYSTEM.reflector, user: P.reflectorContent({ missionId: request.missionId, cycleId: request.cycleId, facts }) }, models.reflect);
+    const raw = await runStage('reflect', {}, () => admit('scout_research_reflector', { system: P.SYSTEM.reflector, user: P.reflectorContent({ missionId: request.missionId, cycleId: request.cycleId, facts }) }, models.reflect));
     const gated = gateReflection(validateReflection(raw), new Set(facts.map((f) => f.id)), { missionId: request.missionId, cycleId: request.cycleId });
     report.reflection = {
       diagnoses: gated.diagnoses, changes: gated.changes, dropped: gated.dropped,
       rankingSignals: reflectionRankingSignals(gated.changes, facts, intentsById),
     };
     report.notes = gated.notes;
-    if (ports.memory && gated.notes.length) await ports.memory.persist(gated.notes, { missionId: request.missionId, cycleId: request.cycleId });
+    if (ports.memory && gated.notes.length) {
+      await runStage('memory_write', {}, async () => {
+        await ports.memory.persist(gated.notes, { missionId: request.missionId, cycleId: request.cycleId });
+        return null;
+      });
+    }
   } catch (err) {
+    if (err.code === 'scout_research_interrupted') throw err;
     report.reflection = { skipped: err.name === 'BudgetRefusal' ? err.code : 'reflection_invalid' };
     if (err.name === 'BudgetRefusal') {
       report.unresolved.push({ stage: 'reflection', reason: err.code });

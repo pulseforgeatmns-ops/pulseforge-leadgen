@@ -49,11 +49,13 @@ async function runPlanningCycle({ propose, reserve, mission, maxReplans = DEFAUL
   let feedback = [];
   for (let attempt = 1; attempt <= limit; attempt += 1) {
     try { await reserve({ operation: 'scout_research_planner', attempt }); } catch (err) {
-      attempts.push({ attempt, outcome: 'budget_refused', findings: [] });
+      if (err.code === 'scout_research_interrupted') throw err;
+      attempts.push({ attempt, outcome: 'budget_refused', findings: [], ...(err.name === 'BudgetRefusal' ? { refusal: err.code } : {}) });
       return blocked('planner_budget_refused', attempts, []);
     }
     let raw;
-    try { raw = await propose({ attempt, feedback }); } catch {
+    try { raw = await propose({ attempt, feedback }); } catch (err) {
+      if (err.code === 'scout_research_interrupted') throw err;
       attempts.push({ attempt, outcome: 'provider_error', findings: [{ code: 'provider_error', path: 'propose' }] });
       feedback = [{ code: 'provider_error', path: 'propose' }];
       continue;
