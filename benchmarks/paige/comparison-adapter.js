@@ -16,6 +16,11 @@ const PRICE_SOURCE=Object.freeze({
   note:'Standard text rates; Gemini 3.8 promotional rate ends 2026-12-31. Reverify before a paid run.',
 });
 function fail(code){throw Object.assign(new Error(code),{code});}
+function returnedModelMatches(requested,returned){
+  if(typeof returned!=='string'||!MODELS[requested])return false;
+  if(MODELS[requested].provider==='openai')return returned===requested;
+  return returned===requested||returned.startsWith(requested+'-');
+}
 class Budget{
   constructor({maxRequests=270,maxInputTokens=1620000,maxOutputTokens=1105920,maxUsd=11,developmentMaxUsd=22,priorDevelopmentUsd=0,ledgerPath=null}={}){
     if(!Number.isFinite(priorDevelopmentUsd)||priorDevelopmentUsd<0||priorDevelopmentUsd>developmentMaxUsd)fail('invalid_prior_development_spend');
@@ -119,4 +124,4 @@ async function generate({model,system,user,outputCap=4096,budget,env=process.env
   const usd=budget.settle(ticket,{inputTokens:input,outputTokens:output});
   return {modelRequested:model,modelReturned:raw.model||null,provider:'openai',text:(raw.output||[]).flatMap(x=>x.content||[]).map(x=>x.text||'').join(''),usage:{inputTokens:input,outputTokens:output},usd,latencyMs:Date.now()-started,raw};
 }
-module.exports={MODELS,PRICE_SOURCE,Budget,verifyAccountAccess,generate};
+module.exports={MODELS,PRICE_SOURCE,Budget,verifyAccountAccess,generate,returnedModelMatches};

@@ -2,7 +2,13 @@
 const {test}=require('node:test');
 const assert=require('node:assert/strict');
 const fs=require('node:fs'),os=require('node:os'),path=require('node:path');
-const {Budget,verifyAccountAccess,generate}=require('./comparison-adapter');
+const {Budget,verifyAccountAccess,generate,returnedModelMatches}=require('./comparison-adapter');
+test('returned model identity rejects a related but different cohort',()=>{
+  assert.equal(returnedModelMatches('gpt-6.2-sol','gpt-6.2-sol-extra'),false);
+  assert.equal(returnedModelMatches('gpt-6.2-sol','gpt-6.2-sol'),true);
+  assert.equal(returnedModelMatches('gemini-3.8-flash','gemini-3.8-flash-001'),true);
+  assert.equal(returnedModelMatches('gemini-3.8-flash','gemini-3.8-flashlite'),false);
+});
 test('reservation fails closed before transport',async()=>{
   const b=new Budget({maxRequests:1,maxInputTokens:2000,maxOutputTokens:20,maxUsd:0.001});
   let calls=0;

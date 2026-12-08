@@ -1,7 +1,7 @@
 'use strict';
 // Synthetic-only, isolated benchmark. No production imports, DB, sender or publisher.
 const fs=require('fs'),path=require('path'),crypto=require('crypto');
-const {Budget,generate}=require('./comparison-adapter');
+const {Budget,generate,returnedModelMatches}=require('./comparison-adapter');
 const {inspectNativeReadiness,LIMITS}=require('./native-readiness');
 const sha=b=>crypto.createHash('sha256').update(b).digest('hex');
 async function main(){
@@ -31,7 +31,7 @@ async function main(){
         // Append and sync before another provider request. Raw output is retained verbatim.
         const fd=fs.openSync(capturePath,'a',0o600);
         try{fs.writeSync(fd,JSON.stringify(record)+'\n');fs.fsyncSync(fd);}finally{fs.closeSync(fd);}
-        if(!result.modelReturned||!result.modelReturned.startsWith(model))throw Error('returned_model_unverified');
+        if(!returnedModelMatches(model,result.modelReturned))throw Error('returned_model_unverified');
       }
     }
     process.stdout.write(JSON.stringify({status:'captured',drafts:45,ledger:budget.ledger,output:capturePath})+'\n');

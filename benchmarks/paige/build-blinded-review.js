@@ -1,6 +1,7 @@
 'use strict';
 // Offline packaging only. Reads synthetic Stage 1 captures; makes no provider calls.
 const fs=require('fs'),path=require('path'),crypto=require('crypto');
+const {returnedModelMatches}=require('./comparison-adapter');
 const root=__dirname;
 const expectedFreezeHash='37e71460ecb17a6ae17608f67d6c8407b5c8b73bc35facc1cca953b9a8532a95';
 const sha=x=>crypto.createHash('sha256').update(x).digest('hex');
@@ -20,7 +21,7 @@ function buildReviewPackage({freezePath=path.join(root,'model-native-freeze.v1.j
     if(!fixture||!freeze.models.includes(row.modelRequested)||row.track!=='model_native'||
       row.stage!=='initial_unedited'||row.promptSha256!==freeze.prompt_sha256||
       row.fixtureSha256!==sha(JSON.stringify(fixture.input))||!row.text||
-      !row.modelReturned||!row.modelReturned.startsWith(row.modelRequested)||
+      !returnedModelMatches(row.modelRequested,row.modelReturned)||
       !Number.isFinite(row.usd)||!row.usage||!Number.isFinite(row.latencyMs))throw Error('capture_invalid');
     const key=row.fixtureId+'|'+row.modelRequested;
     if(keys.has(key))throw Error('capture_duplicate');
