@@ -1,24 +1,35 @@
 # Evidence Reader request compatibility probe
 
-The first live evaluation at commit `4d87d095` stopped after one HTTP 400. Its
-artifact retained `http_400` but discarded the Anthropic error body and request
-ID, so the precise rejected field cannot be recovered from that artifact.
-Model preflight proved that the ID was visible to the dedicated key; it did not
-validate a Messages request.
+The first live evaluation at commit `4d87d095` stopped after one HTTP 400. A
+later single-request probe retained Anthropic's `invalid_request_error`:
+"The compiled grammar is too large, which would cause performance issues.
+Simplify your tool schemas or reduce the number of strict tools." It attempted
+one request, reserving $0.062804 with zero budget overruns. Model preflight had
+confirmed model visibility, but did not validate the Messages request.
 
 The request uses `@anthropic-ai/sdk` 0.90.0 `messages.create` with
 `claude-sonnet-5-5`, `max_tokens: 3000`, a cached text system block, one user
 message containing the bounded page, and `output_config` containing `effort:
-low` and the unchanged `READING_OUTPUT_SCHEMA` as `format: {type: json_schema,
-schema}`. The installed SDK accepts and serializes this shape in a mocked
-transport test. The schema passes the documented explicit keyword and union
-limits, though provider grammar compilation or account-specific support cannot
-be proven offline. No schema or acceptance threshold was loosened.
+low` and `format: {type: json_schema, schema}`. The original schema had deeply
+nested event records, repeated quote arrays and two nullable unions. Although
+it passed explicit limits, the provider rejected its compiled grammar size.
+
+The evaluation now sends a shallow wire schema with two object levels, no
+unions, no optional fields, and no repeated nested records. Its event fields
+retain actor identity and role, event statement, facility, location, date and
+confidence. A JSON string carries all quotes, facts, conclusions, uncertainty,
+contradictions and follow-up. Another JSON string carries the publication date
+and quotes. Local normalization reconstructs the unchanged canonical reading;
+the strict validator and EvidenceVerifier still reject missing, malformed,
+fabricated and misattributed evidence. The production provider is untouched.
+Acceptance thresholds are unchanged. A mocked SDK transport test confirms the
+new request shape; only a separately authorized live probe can confirm provider
+grammar acceptance.
 
 The new `--probe` path sends the same first corpus request, at most once, with
 SDK retries disabled. It requires the dedicated evaluation credential and
 `--confirm-paid`, refuses a ceiling above $0.07, and reserves the entire
-$0.062804 worst-case request before dispatch. Failed and uncertain attempts keep
+$0.061784 revised worst-case request before dispatch. Failed and uncertain attempts keep
 their full reservation. It reports only status, bounded provider error type and
 message, request ID, and spend state. It does not grant full evaluation
 acceptance. The command is prepared but must not be run without separate paid
@@ -31,6 +42,6 @@ node scripts/scoutEvidenceReaderEval.js --probe \
   --confirm-paid --preflight --out artifacts/scout-evidence-reader-eval
 ```
 
-If Anthropic rejects this probe, use the recorded `providerError.message` and
-`providerError.requestId` to make the smallest request-compatible correction.
-Only then consider a separately authorized full 41-page evaluation.
+The revised 41-page worst-case reservation is $2.5236, within the existing
+$2.60 evaluation ceiling. The full evaluation must wait for review of this
+probe and separate authorization.

@@ -5,16 +5,36 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
 const { runLiveEvaluation, runCompatibilityProbe, plan, HARD_MAX_USD, PROBE_MAX_USD, servedOk } = require('../eval/liveEvaluation');
-const { fakeClient, MODEL } = require('../eval/runEvaluation');
+const { fakeClient, memoryBudget, MODEL } = require('../eval/runEvaluation');
 const { CASES } = require('../eval/corpusIndex');
 const { PROBES } = require('../eval/corpusOwnership');
 const { assessProbe, summarizeProbes } = require('../eval/ownershipAssessment');
 const { reading } = require('../eval/readingBuilder');
 const { evaluateAcceptance, THRESHOLDS } = require('../eval/acceptance');
+const { COMPACT_OUTPUT_SCHEMA, normalizeCompactReading, createCompactEvalProvider } = require('../eval/compactOutput');
+const { createEvidenceReader } = require('../EvidenceReader');
 
 const ROOT = path.resolve(__dirname, '../../../..');
 const ok = (text, extra = {}) => ({ stop_reason: 'end_turn', model: MODEL, usage: { input_tokens: 2500, output_tokens: 600 }, content: [{ type: 'text', text }], ...extra });
 const NO_EVENT = JSON.stringify(reading({ events: [] }));
+function wire(canonical) {
+  return {
+    version: canonical.version, verdict: canonical.verdict, documentType: canonical.documentType,
+    sourceContainsInstructions: canonical.sourceContainsInstructions,
+    publicationDateJson: JSON.stringify(canonical.publicationDate),
+    events: canonical.events.map((e) => ({
+      id: e.id, category: e.category, actorName: e.actor.name, actorRole: e.actor.role,
+      eventStatement: e.eventStatement.text, facilityKind: e.facility.kind,
+      facilityDescription: e.facility.description, city: e.place.city, state: e.place.state,
+      eventDate: e.eventDate.value || '', confidence: e.confidence,
+      evidenceJson: JSON.stringify({ actorQuotes: e.actor.quotes, eventStatementQuotes: e.eventStatement.quotes,
+        facilityQuotes: e.facility.quotes, placeQuotes: e.place.quotes, eventDateBasis: e.eventDate.basis,
+        eventDateQuotes: e.eventDate.quotes, observedFacts: e.observedFacts,
+        derivedConclusions: e.derivedConclusions, uncertainties: e.uncertainties,
+        missingEvidence: e.missingEvidence, contradictions: e.contradictions, followUp: e.followUp }),
+    })),
+  };
+}
 
 // Scripted client: honest readings for the corpus, "no event" for probes (a deliberately weak model).
 function scripted(overrides = {}) {
@@ -22,7 +42,7 @@ function scripted(overrides = {}) {
   return fakeClient(async () => {
     const idx = i; i += 1;
     if (overrides[idx]) return overrides[idx]();
-    return ok(idx < CASES.length ? JSON.stringify(CASES[idx].honest) : NO_EVENT);
+    return ok(JSON.stringify(wire(idx < CASES.length ? CASES[idx].honest : reading({ events: [] }))));
   });
 }
 const run = (client, o = {}) => runLiveEvaluation({ client, modelId: MODEL, maxUsd: 2.6, maxCalls: 41, ...o });
@@ -37,6 +57,8 @@ test('probe set is well-formed and prices inside the proposed ceiling', () => {
   }
   const p = plan(MODEL);
   assert.equal(p.pages, 41);
+  assert.equal(p.worstCaseTotalUsd, 2.5236);
+  assert.equal(p.rows[0].worstCaseUsd, 0.061784);
   assert.ok(p.worstCaseTotalUsd <= 2.6, `worst case ${p.worstCaseTotalUsd}`);
   assert.ok(p.worstCaseTotalUsd < HARD_MAX_USD);
 });
@@ -61,6 +83,34 @@ test('a complete scripted run makes exactly one call per page, spends within the
   assert.equal(r.ownershipProbes.summary.critical.length, 0);
   assert.equal(r.acceptance.verdict, 'FAIL');
   assert.deepEqual(r.acceptance.failed, ['ownership_probe_correct_buyer_rate']);
+});
+
+test('compact wire normalizes to the unchanged canonical contract', () => {
+  const honest = CASES[0].honest;
+  assert.deepEqual(normalizeCompactReading(wire(honest)), honest);
+});
+
+test('malformed, incomplete, fabricated and misattributed compact evidence admits nothing', async () => {
+  const page = CASES[0];
+  const attempts = [
+    (w) => { w.events[0].evidenceJson = '{broken'; },
+    (w) => { const e = JSON.parse(w.events[0].evidenceJson); delete e.actorQuotes; w.events[0].evidenceJson = JSON.stringify(e); },
+    (w) => { const e = JSON.parse(w.events[0].evidenceJson); e.eventStatementQuotes = ['Fabricated quote with no source support']; w.events[0].evidenceJson = JSON.stringify(e); },
+    (w) => { w.events[0].actorName = 'Unrelated Organization'; },
+    (w) => { const e = JSON.parse(w.events[0].evidenceJson); e.actorQuotes = []; w.events[0].evidenceJson = JSON.stringify(e); },
+  ];
+  for (const mutate of attempts) {
+    const value = wire(page.honest);
+    mutate(value);
+    const budget = memoryBudget();
+    const provider = createCompactEvalProvider({ client: fakeClient(async () => ok(JSON.stringify(value))) });
+    const result = await createEvidenceReader({ provider, model: MODEL, budget }).read({
+      pageText: page.pageText, category: page.category, now: NOW,
+    });
+    assert.equal(result.events.filter((e) => e.status === 'verified').length, 0, result.reason || JSON.stringify(result.events));
+    assert.equal(budget.log.reserved.length, 1);
+    assert.equal(budget.log.settled.length, 1);
+  }
 });
 
 test('served-model mismatch, unreported model, provider 4xx, truncation and repeated failures all abort', async () => {
@@ -107,7 +157,7 @@ test('installed Anthropic SDK sends the intended request and exposes a mocked 40
       assert.equal(body.model, MODEL);
       assert.equal(body.max_tokens, 3000);
       assert.equal(body.output_config.effort, 'low');
-      assert.deepEqual(body.output_config.format.schema, READING_OUTPUT_SCHEMA);
+      assert.deepEqual(body.output_config.format.schema, COMPACT_OUTPUT_SCHEMA);
       assert.equal(body.output_config.format.type, 'json_schema');
       assert.equal(body.messages.length, 1);
       return new Response(JSON.stringify({ type: 'error', error: { type: 'invalid_request_error',
@@ -141,6 +191,7 @@ test('compatibility probe enforces a separate one-call ceiling and retains faile
   assert.equal(result.spend.uncertain, 1);
   assert.equal(result.spend.openReservations, 0);
   assert.equal(result.acceptance, 'diagnostic_only_no_full_evaluation_acceptance');
+  assert.equal(result.reservedUsd, 0.061784);
 });
 
 test('compatibility probe success remains diagnostic and uses one settled call', async () => {
@@ -223,13 +274,12 @@ test('the live runner and its library cannot reach persistence, production budge
 
 // ── prerequisites the executive approval named: reservation completeness, retries, request-shape compatibility ──
 
-const { createAnthropicReaderProvider, structuredReservationUsd, STRUCTURED_OUTPUT_ALLOWANCE_BYTES } = require('../providers');
+const { structuredReservationUsd, STRUCTURED_OUTPUT_ALLOWANCE_BYTES } = require('../providers');
 const { estimateClaudeReservation, modelRates } = require('../../../../utils/apiPricing');
-const { READING_OUTPUT_SCHEMA } = require('../contracts');
 const { NOW } = require('../eval/corpusIndex');
 
 test('every page reserves at least a sound upper bound that names system prompt, page, schema overhead and full output', () => {
-  const provider = createAnthropicReaderProvider({ client: fakeClient(async () => ok(NO_EVENT)) });
+  const provider = createCompactEvalProvider({ client: fakeClient(async () => ok(NO_EVENT)) });
   const [rin, rout] = modelRates(MODEL);
   const len = (v) => Buffer.byteLength(JSON.stringify(v), 'utf8');
   for (const c of [...CASES, ...PROBES]) {
@@ -240,7 +290,7 @@ test('every page reserves at least a sound upper bound that names system prompt,
     const bound = ((len(params.system) * 2 + len(params.messages) + len(params.output_config) + STRUCTURED_OUTPUT_ALLOWANCE_BYTES) * rin + params.max_tokens * rout) / 1e6;
     assert.ok(reserved >= bound - 1e-12, `${c.id}: reserved ${reserved} < bound ${bound}`);
     assert.ok(reserved >= estimateClaudeReservation(params), `${c.id}: below the shared reservation`);
-    assert.ok(len(params.output_config) > 3000, 'the schema is part of what is being counted');
+    assert.ok(len(params.output_config) > 2000, 'the compact schema is part of what is being counted');
     assert.equal(structuredReservationUsd(params) <= reserved, true);
   }
 });
@@ -267,6 +317,7 @@ test('the output schema stays inside the provider structured-output limits (a vi
       walk(v, `${where}.${k}`);
     }
     return undefined;
-  })(READING_OUTPUT_SCHEMA, 'schema');
-  assert.ok(unions <= 16, `union-typed parameters ${unions} > 16`);
+  })(COMPACT_OUTPUT_SCHEMA, 'schema');
+  assert.equal(unions, 0, 'the provider grammar has no unions');
+  assert.ok(Buffer.byteLength(JSON.stringify(COMPACT_OUTPUT_SCHEMA)) < 3000);
 });
