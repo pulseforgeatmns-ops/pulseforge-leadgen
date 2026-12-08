@@ -10,6 +10,7 @@ const {
   GRAPH_REPOSITORY_METHODS,
 } = require('./repositories/GraphRepository');
 const { EvidenceEngine } = require('./evidence/EvidenceEngine');
+const evidenceAuthority = require('./evidence/authorityContract');
 const { ClaimEngine } = require('./claims/ClaimEngine');
 const { KnowledgeEventBus, KNOWLEDGE_EVENTS } = require('./events/KnowledgeEventBus');
 const { KnowledgeIngestor } = require('./events/KnowledgeIngestor');
@@ -97,6 +98,7 @@ module.exports = {
   PersistentGraphRepository,
   ensureKnowledgeSchema,
   EvidenceEngine,
+  evidenceAuthority,
   ClaimEngine,
   KnowledgeEventBus,
   KnowledgeIngestor,

@@ -9,7 +9,7 @@
   },
   "type": "commonjs",
   "scripts": {
-    "test": "node --test tests/knowledge.test.js tests/sync.test.js tests/query.test.js tests/ontology.test.js",
+    "test": "node --test tests/knowledge.test.js tests/sync.test.js tests/query.test.js tests/ontology.test.js tests/authorityContract.test.js",
     "test:postgres": "node --test tests/persistentRepository.test.js"
   },
   "license": "ISC",
