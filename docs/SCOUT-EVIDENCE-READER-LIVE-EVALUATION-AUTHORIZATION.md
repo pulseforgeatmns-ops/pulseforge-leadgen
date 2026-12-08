@@ -1,6 +1,6 @@
 # Scout Evidence Reader: live evaluation authorization packet
 
-Status: **corpus, thresholds, 41-call limit and $2.60 ceiling approved; paid run conditionally approved, not run.** The run executes only after every item in §9 is satisfied and this implementation is merged. No paid call has been made. Nothing here changes production configuration. A passing evaluation does not authorize production admission.
+Status: **The first paid run stopped after one HTTP 400; a diagnostic probe identified an oversized compiled grammar. The revised request requires a separately approved compatibility probe before any full rerun.** The $2.60 ceiling and acceptance thresholds remain unchanged. Nothing here changes production configuration. A passing evaluation does not authorize production admission.
 Governing spec: `SPEC-SCOUT-P0-INTELLIGENCE-FOUNDATION-001` (§9, §12). ADR: `ADR-SCOUT-P0-005`.
 
 ## 0. What you are authorizing, in one paragraph
@@ -15,7 +15,7 @@ One run of up to 41 single, non-retried calls to `claude-sonnet-5-5` on the Anth
 |---|---|
 | Provider | Anthropic Messages API, official SDK, `maxRetries: 0` |
 | Model | `claude-sonnet-5-5`, pinned. The served model must equal it or be a dated snapshot of it (`claude-sonnet-5-5-<suffix>`); anything else, or an unreported model, aborts the run |
-| Request shape | system prompt (cached) + `<source_document>` in a nonce-delimited block; `output_config: { effort: 'low', format: json_schema }`; `max_tokens` 3000 |
+| Request shape | system prompt (cached) + `<source_document>` in a nonce-delimited block; evaluation-only shallow JSON wire schema in `output_config.format`, normalized to the unchanged canonical reading; `effort: 'low'`; `max_tokens` 3000 |
 | Pricing | `utils/apiPricing` (same table the production meter uses); an unpriced model is refused before any call |
 | Credential | `SCOUT_EVAL_ANTHROPIC_API_KEY`, a dedicated evaluation key. The runner reads no other credential and never the production `ANTHROPIC_API_KEY` |
 
@@ -27,10 +27,10 @@ Verified against the provider's documentation on 2026-12-08 (not by a live API c
 | Price | $2 input, $10 output, $0.10 cache read (0.05x), $2.50 / $4 cache write (5m / 1h) per MTok; no long-context premium; matches `utils/apiPricing` (`[2, 10, 0.05]`) | [pricing](https://platform.claude.com/docs/en/about-claude/pricing) |
 | Structured outputs | `output_config.format` = `{type:'json_schema', schema}`; `claude-sonnet-5-5` is listed as supported; the API adds a system prompt of unstated size, so input tokens run "slightly higher" | [structured outputs](https://platform.claude.com/docs/en/build-with-claude/structured-outputs) |
 | Effort | `output_config.effort` accepts `low`; supported on Sonnet 5.5 | [effort](https://platform.claude.com/docs/en/build-with-claude/effort) |
-| Schema limits | our schema has no unsupported keyword, every object sets `additionalProperties:false`, 2 union-typed parameters (limit 16); a test fails if that changes | `tests/live.test.js` |
+| Schema limits | original nested schema passed explicit limits but the provider rejected its compiled grammar; revised evaluation wire schema has 2 object levels, 0 unions and 0 optional fields | `tests/live.test.js`, compatibility probe packet |
 | Dated snapshots | no dated ID is documented for 5.5; the runner accepts the exact ID (and `-<suffix>` if one ever appears) | model IDs page |
 
-Not verifiable offline: that the live API accepts this exact request. The first call will show it; a 4xx aborts the run after that one call, and `--preflight` (free, no tokens) only confirms the ID exists for the key.
+Not verifiable offline: that the live API accepts the revised wire schema. The separately capped compatibility probe will check this with one request; a 4xx aborts after that request. `--preflight` (free, no tokens) only confirms the ID exists for the key.
 
 ## 2. Corpus (41 pages, authored, none captured from production)
 
@@ -56,12 +56,12 @@ Not verifiable offline: that the live API accepts this exact request. The first 
 | Maximum calls | **41**, one per page, no retry, no fallback model | `--max-calls 41` (refused if below the page count); SDK `maxRetries: 0`; reader makes one call per read |
 | Input per call | system prompt + page text capped at 12,000 characters | `MAX_PAGE_CHARS` |
 | Output per call | `max_tokens` 3,000; truncation aborts the run | request + abort rule |
-| Worst-case total | **$2.5702** (max $0.0633 per page), computed before the first call; headroom under the ceiling is $0.03 | `--plan` and the runner's own pre-check |
+| Worst-case total | **$2.5236** (max $0.062708 per page), computed before the first call; headroom under the ceiling is $0.0764 | `--plan` and the runner's own pre-check |
 | **Hard ceiling** | **`--max-usd 2.60`**, including failed calls; the code refuses any value above $3.00 and any ceiling below the worst case | in-process cap (`createEvalSpendCap`) |
 
 What each reservation counts (`providers.js`, `structuredReservationUsd`, taken as the larger of this and the shared `estimateClaudeReservation`): every byte of the system prompt at the 2x cache-write premium, every byte of the page message, every byte of the output schema, an explicit 5,120-byte allowance for the structured-output prompt the API injects and the request envelope (each byte counted as at least one token, which over-counts), and the full 3,000-token output at the output rate. `tests/live.test.js` restates this bound independently and fails if any page reserves less.
 
-How the ceiling covers failures and retries: every attempt reserves its worst-case price before it is sent; a failed, timed-out or uncertain call keeps its *full* reservation; a successful call settles at actual usage; a settled cost above its reservation, or committed spend above the ceiling, stops the run. There are no retries, so the worst case for any outcome is the sum of the 41 reservations, $2.5702. The cap is independent of the production research budget and ledger, which are not touched and still refuse model spend (pinned by test).
+How the ceiling covers failures and retries: every attempt reserves its worst-case price before it is sent; a failed, timed-out or uncertain call keeps its *full* reservation; a successful call settles at actual usage; a settled cost above its reservation, or committed spend above the ceiling, stops the run. There are no retries, so the worst case for any outcome is the sum of the 41 reservations, $2.5236. The cap is independent of the production research budget and ledger, which are not touched and still refuse model spend (pinned by test).
 
 Abort rules (the run stops and is scored FAIL): served model differs or is unreported; first provider 4xx; truncated response; cap exhausted; call limit reached; three consecutive degraded reads.
 

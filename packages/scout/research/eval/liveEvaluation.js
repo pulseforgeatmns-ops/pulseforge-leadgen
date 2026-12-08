@@ -19,7 +19,7 @@
  */
 
 const { createEvalSpendCap } = require('../../../max/interpretation/eval/evalSpendCap');
-const { createAnthropicReaderProvider } = require('../providers');
+const { createCompactEvalProvider } = require('./compactOutput');
 const { createEvidenceReader } = require('../EvidenceReader');
 const { CASES, NOW } = require('./corpusIndex');
 const { PROBES } = require('./corpusOwnership');
@@ -48,7 +48,7 @@ function priceAll(provider, modelId) {
 }
 
 function plan(modelId) {
-  const provider = createAnthropicReaderProvider({ client: { messages: { create: async () => { throw new Error('plan makes no calls'); } } } });
+  const provider = createCompactEvalProvider({ client: { messages: { create: async () => { throw new Error('plan makes no calls'); } } } });
   return { modelId, corpusPages: CASES.length, probePages: PROBES.length, hardMaxUsd: HARD_MAX_USD, ...priceAll(provider, modelId) };
 }
 
@@ -58,7 +58,7 @@ async function runCompatibilityProbe({ client, modelId, maxUsd, maxCalls }) {
     throw Object.assign(new Error(`probe maxUsd must be in (0, ${PROBE_MAX_USD}]`), { code: 'probe_ceiling_invalid' });
   }
   let providerError = null;
-  const provider = createAnthropicReaderProvider({ client: diagnosticClient(client, (error) => { providerError = error; }) });
+  const provider = createCompactEvalProvider({ client: diagnosticClient(client, (error) => { providerError = error; }) });
   const page = CASES[0];
   const request = provider.buildRequest({ model: modelId, pageText: page.pageText, category: page.category, now: NOW });
   const reservedUsd = provider.estimateUsd(request);
@@ -78,7 +78,7 @@ async function runLiveEvaluation({ client, modelId, maxUsd, maxCalls }) {
   if (!modelId) throw new Error('modelId required');
   if (!(maxUsd > 0) || maxUsd > HARD_MAX_USD) throw Object.assign(new Error(`maxUsd must be in (0, ${HARD_MAX_USD}]`), { code: 'ceiling_invalid' });
   let providerError = null;
-  const provider = createAnthropicReaderProvider({ client: diagnosticClient(client, (error) => { providerError = error; }) });
+  const provider = createCompactEvalProvider({ client: diagnosticClient(client, (error) => { providerError = error; }) });
   const p = priceAll(provider, modelId);
   if (!(maxCalls >= p.pages)) throw Object.assign(new Error(`maxCalls ${maxCalls} below page count ${p.pages}`), { code: 'max_calls_too_low' });
   if (p.worstCaseTotalUsd > maxUsd) throw Object.assign(new Error(`worst case $${p.worstCaseTotalUsd} exceeds ceiling $${maxUsd}`), { code: 'ceiling_below_worst_case' });
