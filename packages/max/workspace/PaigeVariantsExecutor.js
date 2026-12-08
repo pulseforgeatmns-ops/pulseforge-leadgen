@@ -532,6 +532,30 @@ async function runPaigeVariants(executionInput = {}, opts = {}) {
     });
   }
   const governedPayload = governed.payload;
+  const { checkEvidenceBoundClaims, checkTriggerClaim } = require('../../../services/paigeGovernancePolicy');
+  const claimKnowledge = clientId === ANCHOR_CLIENT_ID
+    ? require('../../../utils/anchorVerifiedBusinessKnowledge').buildVerifiedAnchorKnowledge()
+    : { tenantId: String(clientId), approvedClaims: [] };
+  for (const variant of governedPayload.variants || []) {
+    const claimCheck = checkEvidenceBoundClaims(variant, { tenantId: String(clientId), tenantKnowledge: claimKnowledge });
+    if (!claimCheck.ok) {
+      return createExecutionResult({ specialist: SPECIALISTS.PAIGE, transactionId,
+        status: EXECUTION_STATUSES.BLOCKED, reason: 'Paige copy lacks a bound approved claim.',
+        requiredPrecondition: claimCheck.code,
+        blockers: [{ candidateId: variant.candidateId || null, code: claimCheck.code }] });
+    }
+    if (!governedAcquisitionPaige) {
+      const triggerCheck = checkTriggerClaim(variant, {
+        tenantId: String(clientId), candidateId: variant.candidateId || null,
+      });
+      if (!triggerCheck.ok) {
+        return createExecutionResult({ specialist: SPECIALISTS.PAIGE, transactionId,
+          status: EXECUTION_STATUSES.BLOCKED, reason: 'Paige trigger claim lacks current evidence.',
+          requiredPrecondition: triggerCheck.code,
+          blockers: [{ candidateId: variant.candidateId || null, code: triggerCheck.code }] });
+      }
+    }
+  }
   if (governedAcquisitionPaige && executionInput.approvedCopies) {
     for (const variant of governedPayload.variants || []) {
       const evaluation = require('../../../services/outreachMessageEvaluation').evaluateOutreachMessage(variant, {

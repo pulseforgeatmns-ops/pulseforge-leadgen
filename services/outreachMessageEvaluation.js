@@ -3,12 +3,17 @@
 const { validatePaigeVariantCopy } = require('../packages/max/workspace/PaigeCopySafety');
 const { deterministicChecks } = require('./paigeGovernedOutreachComposer');
 const { portalRelevantForContext } = require('./tenantBusinessKnowledge');
+const { checkEvidenceBoundClaims, checkTriggerClaim } = require('./paigeGovernancePolicy');
 
 function evaluateOutreachMessage(message, context = {}) {
   const failures = [];
   const safety = validatePaigeVariantCopy(message);
   if (!safety.safe) failures.push(...(safety.reasons || ['unsafe_paige_copy']));
   failures.push(...deterministicChecks(message, context));
+  const claimCheck = checkEvidenceBoundClaims(message, context);
+  if (!claimCheck.ok) failures.push(claimCheck.code);
+  const triggerCheck = checkTriggerClaim(message, context);
+  if (!triggerCheck.ok) failures.push(triggerCheck.code);
   const body = String(message?.body || '');
   const rationale = String(context.targetingRationale || '').toLowerCase();
   const evidenceBlob = (context.evidenceStatements || []).join(' ').toLowerCase();
