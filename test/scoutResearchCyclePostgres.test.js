@@ -74,6 +74,12 @@ test('owned Scout cycle uses canonical spend and Max recovery on real PostgreSQL
     const { tenantId, taskId } = args.owner;
     await pool.query("UPDATE max_durable_execution_tasks SET lease_expires_at=clock_timestamp()-interval '1 second' WHERE id=$1", [taskId]);
     await ownership.recoverExpired({ tenantId });
+    const awaitingOwner = await readScoutResearchDisposition({ pool, tenantId, taskId });
+    assert.equal(awaitingOwner.needsOperator, true);
+    if (awaitingOwner.replenishment.state === 'recovery_required') {
+      assert.equal(awaitingOwner.objective.requestId, args.cer.id);
+      assert.equal(awaitingOwner.objective.text, args.cer.objectiveText);
+    }
     await ownership.revalidateDependencies({ tenantId, taskId, dependencyRefs: [] });
     return { ...args, owner: await claim({ tenantId, id: taskId }, 'recovered') };
   }

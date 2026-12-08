@@ -14,6 +14,7 @@ const { buildResearchCycleRequest, toMaxReport } = require('../../packages/scout
 const VERSION = 1;
 const RECOVERY = 'scout_research_interrupted';
 const SEARCH_STAGES = new Set(['search', 'follow', 'follow_search']);
+const INACTIVE_TASK_STATES = new Set(['recovery_required', 'escalated', 'cancelled', 'blocked_dependency']);
 const MAX_CHECKPOINT_BYTES = 1024 * 1024;
 
 function interrupted(cause) {
@@ -188,14 +189,7 @@ async function openOwnedScoutResearchCycle({ pool, owner, cer, source, mission, 
       scoped.reserveApiCall = scoped.admitAndReserve;
       return withResearchBudgetScope(scoped, work);
     },
-    async recoverPending(key) {
-      const { rows } = await pool.query(`SELECT id, status FROM api_usage_events
-        WHERE tenant_id=$1 AND mission_id=$2 AND usage->>'targetingHash'=$3
-          AND usage->>'cycleId'=$4 AND usage->>'budgetScope'=$5 AND usage->>'scoutResearchStage'=$6
-        ORDER BY created_at, id`, [task.tenantId, task.missionId, mission.targetingHash, request.cycleId, BUDGET_SCOPE, key]);
-      // Reserved rows remain charged and retain their original attribution.
-      return rows.map(({ id, status }) => ({ id, status }));
-    },
+    recoverPending: (key) => stageReservations(pool, task, key),
   });
   return { ok: true, ownership, task, request, journal, budget };
 }
@@ -221,7 +215,7 @@ async function executeOwnedScoutResearchCycle(args) {
   let report;
   if (journal.pending) {
     const pending = journal.pending;
-    const reservations = await journal.markRecovery(pending);
+    const reservations = (await journal.markRecovery(pending)).map(({ id, status }) => ({ id, status }));
     report = {
       tenantId: task.tenantId, missionId: task.missionId, cycleId: request.cycleId,
       state: 'recovery_required', replenishmentStatus: 'unresolved', stoppedBy: RECOVERY,
@@ -232,13 +226,50 @@ async function executeOwnedScoutResearchCycle(args) {
     report = await runResearchCycle({ request, mission, models,
       ports: { ...ports, previousReport, runStage: journal.runStage }, budget, modelId });
   }
-  return publish(await journal.finish(report, toMaxReport(report)));
+  const maxReport = { ...toMaxReport(report), objective: objectiveFor(task) };
+  return publish(await journal.finish(report, maxReport));
+}
+
+function objectiveFor(task) {
+  return {
+    objectiveId: task.objectiveId ?? null,
+    requestId: task.immutableInput.requestId,
+    text: task.immutableInput.objectiveText,
+  };
+}
+
+async function stageReservations(pool, task, stageKey) {
+  const { rows } = await pool.query(`SELECT id, status FROM api_usage_events
+    WHERE tenant_id=$1 AND mission_id=$2 AND usage->>'cycleId'=$3
+      AND usage->>'budgetScope'=$4 AND usage->>'scoutResearchStage'=$5
+    ORDER BY created_at, id`,
+  [task.tenantId, task.missionId, task.immutableInput.cycleId, BUDGET_SCOPE, stageKey]);
+  return rows;
 }
 
 async function readScoutResearchDisposition({ pool, tenantId, taskId }) {
   const task = await createDurableExecutionOwnership(pool).get({ tenantId, taskId });
   if (task?.executionScope?.kind !== 'scout_research_cycle') return null;
-  return task.result_ref?.scoutResearch ?? task.progress_checkpoint?.terminal?.maxReport ?? null;
+  const checkpoint = task.progress_checkpoint;
+  const persisted = task.result_ref?.scoutResearch ?? checkpoint?.terminal?.maxReport;
+  if (persisted) return persisted;
+  if (!INACTIVE_TASK_STATES.has(task.state) || checkpoint?.version !== VERSION) return null;
+
+  const last = checkpoint.stages.at(-1);
+  const rows = last?.state === 'attempted' ? await stageReservations(pool, task, last.key) : [];
+  return {
+    ...toMaxReport({
+      missionId: task.missionId, cycleId: task.immutableInput.cycleId,
+      state: 'recovery_required', replenishmentStatus: 'unresolved', stoppedBy: last?.reason || RECOVERY,
+      hits: [], investigations: [],
+      unresolved: [{ stage: last?.stage || 'cycle', ...last?.detail, reason: last?.reason || RECOVERY,
+        reservations: rows.map(({ id, status }) => ({ id, status })) }],
+    }),
+    // This is an interim disposition. Totals come from the terminal cycle
+    // report, since other stages may also have consumed the shared budget.
+    spendUsd: null,
+    objective: objectiveFor(task),
+  };
 }
 
 module.exports = { openOwnedScoutResearchCycle, executeOwnedScoutResearchCycle, readScoutResearchDisposition };
