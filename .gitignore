@@ -39,3 +39,4 @@ artifacts/max-semantic-eval/
 
 # Synthetic continuity CI evidence is uploaded by the dedicated workflow.
 artifacts/max-continuity-staging/
+artifacts/scout-evidence-reader-eval/
