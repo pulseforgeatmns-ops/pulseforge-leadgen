@@ -42,7 +42,10 @@ function checkEvidenceBoundClaims(message={},context={}){
   const copy=[message.subject,message.body,message.cta].map(text).join('\n');
   const sentences=copy.match(/[^.!?\n]+[.!?]?/g)||[];
   const claimPattern=/\b(?:guarantee(?:d|s)?|promise(?:d)?|assur(?:e|ed)|risk[- ]free|worry[- ]free|zero[- ]risk|no[- ]risk|no[- ]disruption|never\s+miss|every\s+visit\s+(?:will|meets))\b|\b\d+(?:\.\d+)?\s*%\s*(?:less|lower|more|fewer|savings?|improvement)\b|\b(?:reduce|reduction|save|savings|increase|improve|improvement|cut|lower|boost)\b[^.!?\n]{0,80}\b\d+(?:\.\d+)?\s*%/i;
-  const flagged=sentences.filter(s=>claimPattern.test(s));
+  // A caution such as "a signal, not a guarantee" does not make a guarantee.
+  // Remove only the explicit negation phrase, then inspect the rest of the sentence.
+  const affirmative=s=>s.replace(/\b(?:not|never|no|without)\s+(?:an?\s+)?guarantee(?:d|s)?\b|\b(?:cannot|can't|do not|don't)\s+guarantee\b/gi,'');
+  const flagged=sentences.filter(s=>claimPattern.test(affirmative(s)));
   if(!flagged.length)return {ok:true,code:null};
   const tenantId=text(context.tenantId||context.tenantKnowledge?.tenantId);
   const claims=context.tenantKnowledge?.approvedClaims||[];

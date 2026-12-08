@@ -195,6 +195,15 @@ test('unsupported guarantee paraphrases cannot bypass an unrelated approved sent
     assert.ok(result.failures.includes('claim_evidence_binding_required'),body);
   }
 });
+test('a disavowal is not an affirmative guarantee, but a later promise still blocks',()=>{
+  const context={tenantId:'10',tenantKnowledge:{tenantId:'10',approvedClaims:[]}};
+  const caution=evaluateOutreachMessage({subject:'Scope',
+    body:'Two replies are a signal, not a guarantee. We should keep the next step narrow.'},context);
+  assert.equal(caution.ok,true);
+  const laterPromise=evaluateOutreachMessage({subject:'Scope',
+    body:'This is not a guarantee, but we promise a 30% reduction.'},context);
+  assert.ok(laterPromise.failures.includes('claim_evidence_binding_required'));
+});
 test('contradictory nested tenant and candidate provenance fails before using a same-tenant source',()=>{
   const statement='Facilities director oversees the new service review';
   const authority=[{id:'ev11',tenantId:'10',candidateId:'c11',statementHash:statementHash(statement),verified:true}];
