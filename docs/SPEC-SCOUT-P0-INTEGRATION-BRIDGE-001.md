@@ -2,7 +2,7 @@
 
 **Disposition** The governed authorization and durable refusal bridge is implemented. Positive intelligence acceptance remains blocked. This draft is based on `migration/render-current-main` at `84d44127`. The acceptance baseline and Places attribution correction are tracked separately in #1276.
 
-The existing Max research objective runner enters the existing research-only cycle. The intelligence attachment requires both `SCOUT_RESEARCH_LOOP` and `SCOUT_GOVERNED_INTELLIGENCE_BRIDGE`. The claim establishes the tenant, research mission, targeting revision, grant and cycle. The bridge re-reads the durable lease, approved manifest, operator, mission binding and objective before opening the existing owned Scout task. The currently verified grant authorizes Google Places only. The owned task and the enclosing cycle persist a blocked disposition. A duplicate claim can recover the task's terminal report when cycle publication failed.
+The existing Max research objective runner enters the existing research-only cycle. The intelligence attachment requires both `SCOUT_RESEARCH_LOOP` and `SCOUT_GOVERNED_INTELLIGENCE_BRIDGE`. The claim establishes the tenant, research mission, targeting revision, grant and cycle. The bridge re-reads the durable lease, approved manifest, operator, mission binding and objective before opening the existing owned Scout task. The currently verified grant authorizes Google Places only. The owned task and the enclosing cycle persist a blocked disposition, and the Max driver records its task reference on the objective. A duplicate claim can recover the task's terminal report when cycle publication failed.
 
 | Gate | Result |
 | --- | --- |

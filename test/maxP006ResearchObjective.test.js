@@ -299,3 +299,26 @@ test('P6-12 (review B1) an authorized emergency halt is durable with the objecti
   assert.equal((await runner.advance({ contract: RC, tenantId: T, rootTaskId: o.rootId })).ran, true);
   assert.equal(mine().length, 1);
 });
+
+test('Max records a blocked Scout task reference on the owning objective once across ticks', async () => {
+  const objective = await fx.admitted(T, contract());
+  const cycleId = `obj:${objective.rootId}:1`;
+  const taskId = '4351257c-662d-4404-882c-37617a82c339';
+  const reason = 'research_only_intelligence_providers_not_granted';
+  const mk = () => ({
+    advance: async ({ rootTaskId }) => rootTaskId === objective.rootId ? {
+      ran: false, reason: 'blocked',
+      disposition: { taskId, cycleId, objective: { rootTaskId }, replenishment: { status: 'blocked', stoppedBy: reason } },
+    } : { ran: false },
+    nextAt: async () => null,
+  });
+  await lifetime(mk);
+  await lifetime(mk);
+  const rows = await fx.q(`SELECT detail FROM max_durable_execution_task_events
+    WHERE tenant_id=$1 AND task_id=$2 AND event='objective_driver_decision'
+      AND detail->>'decision'='research_blocked'`, [T, objective.rootId]);
+  assert.equal(rows.length, 1);
+  assert.deepEqual(rows[0].detail, {
+    decision: 'research_blocked', researchTaskId: taskId, cycleId, reason, dedupeKey: `research-blocked:${cycleId}`,
+  });
+});

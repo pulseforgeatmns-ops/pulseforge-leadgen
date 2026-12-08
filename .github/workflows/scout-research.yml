@@ -8,6 +8,8 @@ on:
       - 'test/scoutResearchMemoryPostgres.test.js'
       - 'test/scoutResearchCyclePostgres.test.js'
       - 'test/scoutResearchOnlyGrantPostgres.test.js'
+      - 'test/maxP006ResearchObjective.test.js'
+      - 'services/maxReliability/maxObjectiveDriver.js'
       - 'services/scoutResearchOnlyCycle.js'
       - 'services/scoutResearchOnlyGrant.js'
       - 'services/maxReliability/researchObjectiveRunner.js'
@@ -57,6 +59,13 @@ jobs:
           grep -Eq '^[[:space:]]+ok [0-9]+ - a crash before governed cycle publication' "$RUNNER_TEMP/scout-bridge-pg.log"
           grep -qx '# skipped 0' "$RUNNER_TEMP/scout-bridge-pg.log"
           grep -qx '# fail 0' "$RUNNER_TEMP/scout-bridge-pg.log"
+      - name: Verify Max records the blocked Scout task on PostgreSQL
+        shell: bash
+        run: |
+          node --test --test-name-pattern='Max records a blocked Scout task' test/maxP006ResearchObjective.test.js | tee "$RUNNER_TEMP/scout-bridge-driver.log"
+          grep -Eq '^ok [0-9]+ - Max records a blocked Scout task' "$RUNNER_TEMP/scout-bridge-driver.log"
+          grep -qx '# skipped 0' "$RUNNER_TEMP/scout-bridge-driver.log"
+          grep -qx '# fail 0' "$RUNNER_TEMP/scout-bridge-driver.log"
       # The checked-in results document must equal what the harness produces.
       - run: node scripts/scoutEvidenceReaderEval.js --write "$RUNNER_TEMP/results.md" && diff -u docs/SPEC-SCOUT-P0-INTELLIGENCE-FOUNDATION-001-EVAL-RESULTS.md "$RUNNER_TEMP/results.md"
       # A live run is never part of CI: it must refuse without explicit authorization.
