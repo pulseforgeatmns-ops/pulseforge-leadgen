@@ -26,6 +26,7 @@ const firstPartyAcquisition = require('./firstPartyAcquisitionReadModel');
 const acquisitionWorkspace = require('./acquisitionWorkspace');
 const diagnosticEvidenceContract = require('./diagnosticEvidenceContract');
 const diagnosticEvidenceCollector = require('./diagnosticEvidenceCollector');
+const diagnosticBaselineSignificance = require('./diagnosticBaselineSignificance');
 const metaAds = require('./adapters/metaAds');
 const chatgptAds = require('./adapters/chatgptAds');
 const stubPlatform = require('./adapters/stubPlatform');
@@ -71,6 +72,8 @@ module.exports = {
   collectDiagnosticEvidence: diagnosticEvidenceCollector.collectDiagnosticEvidence,
   buildDiagnosticCapabilityMatrix: diagnosticEvidenceCollector.buildCapabilityMatrix,
   diagnosticEvidenceContract,
+  // GADS-009 PR 2: pure computation on PR 1 evidence; no production caller yet.
+  buildDiagnosticBaselines: diagnosticBaselineSignificance.buildDiagnosticBaselines,
   selectPennyAcquisitionObjects: acquisitionWorkspace.selectPennyAcquisitionObjects,
   readMetaAdsEvidence: metaAds.readMetaAdsEvidence,
   readChatGptAdsEvidence: chatgptAds.readChatGptAdsEvidence,
