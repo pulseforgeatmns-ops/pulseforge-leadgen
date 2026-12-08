@@ -685,7 +685,7 @@ async function loadClaimedIntelligenceBinding() {
   const { claim, pool, tenantId } = scope;
   return transaction(pool, async db => {
     await recoveryLock(db);
-    const row = await one(db, `SELECT c.cycle_id,c.lease_expires_at,g.*
+    const row = await one(db, `SELECT c.cycle_id,c.cycle_number,c.lease_expires_at,g.*
       FROM scout_research_only_cycles c JOIN scout_research_only_grants g USING (grant_id)
       WHERE c.grant_id=$1 AND c.cycle_number=$2 AND c.execution_token=$3
         AND c.tenant_id=$4 AND g.tenant_id=$4 AND c.state='claimed'
@@ -705,7 +705,9 @@ async function loadClaimedIntelligenceBinding() {
     const deadlineAt = new Date(Math.min(+row.lease_expires_at, Date.parse(manifest.expiresAt), +root.deadline_at)).toISOString();
     return {
       tenantId, missionId: research.id, targetingRevision: manifest.researchMissionHash,
-      grantId: claim.grantId, cycleId: row.cycle_id, rootTaskId: objective.rootTaskId,
+      grantId: claim.grantId, cycleId: row.cycle_id, cycleNumber: row.cycle_number, rootTaskId: objective.rootTaskId,
+      approvalRef: manifest.approvalRef, approvalStatement: manifest.authorizationEvidence.statement,
+      cities: research.payload.structuredMission.geography.cities,
       objectiveId: root.objective_id, deadlineAt,
     };
   });

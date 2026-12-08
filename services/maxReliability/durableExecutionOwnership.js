@@ -935,6 +935,7 @@ function createDurableExecutionOwnership(pool, options = {}) {
    */
   async function recoverExpired(input = {}) {
     const tenantId = text(input.tenantId, 'tenantId'); const limit = Math.min(100, Math.max(1, Number(input.limit) || 100));
+    const nonObjectiveTaskId = input.nonObjectiveTaskId == null ? null : text(input.nonObjectiveTaskId, 'nonObjectiveTaskId');
     return familyTx(async (db) => {
       const NOT_OBJ = "execution_scope->>'kind' IS DISTINCT FROM 'objective_orchestration'";
       const decide = async (task) => {
@@ -960,16 +961,16 @@ function createDurableExecutionOwnership(pool, options = {}) {
       const out = [];
       // 1. Everything that is not objective-scoped: unchanged P0-004 semantics (row locks, SKIP LOCKED).
       const due = await db.query(`SELECT *, (deadline_at IS NOT NULL AND deadline_at<=clock_timestamp()) AS deadline_passed FROM max_durable_execution_tasks
-         WHERE tenant_id=$1 AND ${NOT_OBJ} AND ((state=ANY($2::text[]) AND lease_expires_at<=clock_timestamp())
+         WHERE tenant_id=$1 AND ${NOT_OBJ} AND ($5::uuid IS NULL OR id=$5) AND ((state=ANY($2::text[]) AND lease_expires_at<=clock_timestamp())
             OR (state=ANY($3::text[]) AND deadline_at IS NOT NULL AND deadline_at<=clock_timestamp()))
-         ORDER BY updated_at, id FOR UPDATE SKIP LOCKED LIMIT $4`, [tenantId, ACTIVE, WAITING, limit]);
+         ORDER BY updated_at, id FOR UPDATE SKIP LOCKED LIMIT $4`, [tenantId, ACTIVE, WAITING, limit, nonObjectiveTaskId]);
       for (const task of due.rows) {
         const d = await decide(task);
         const updated = await finish(task, d);
         if (d.escalate) await propagateDependencyFailure(db, tenantId, task.id, 'dependency_escalated');
         out.push(row(updated));
       }
-      if (out.length >= limit) return out;
+      if (nonObjectiveTaskId || out.length >= limit) return out;
       // 2. Objective-scoped: candidates are read WITHOUT locks, then each family is locked root-first (skipping a busy
       // one) and the candidate re-validated under the lock. Awaiting-verification tasks have a deadline path too.
       const cand = await db.query(`SELECT id FROM max_durable_execution_tasks

@@ -282,15 +282,16 @@ function createMaxObjectiveDriver(deps = {}) {
             summary.escalated.push({ taskId, reason });
           }
         } });
-      const blocked = res?.disposition;
-      if (blocked?.replenishment?.status === 'blocked' && blocked.objective?.rootTaskId === root.id
-        && typeof blocked.taskId === 'string' && typeof blocked.cycleId === 'string') {
+      const disposition = res?.disposition;
+      const status = disposition?.replenishment?.status;
+      if (['blocked', 'replenished', 'zero_yield'].includes(status) && disposition.objective?.rootTaskId === root.id
+        && typeof disposition.taskId === 'string' && typeof disposition.cycleId === 'string') {
         await note(root.tenantId, root.id, 'objective_driver_decision', {
-          decision: 'research_blocked',
-          researchTaskId: blocked.taskId.slice(0, 64),
-          cycleId: blocked.cycleId.slice(0, 200),
-          reason: String(blocked.replenishment.stoppedBy || 'blocked').slice(0, 80),
-        }, `research-blocked:${blocked.cycleId}`);
+          decision: `research_${status}`,
+          researchTaskId: disposition.taskId.slice(0, 64),
+          cycleId: disposition.cycleId.slice(0, 200),
+          reason: String(disposition.replenishment.stoppedBy || status).slice(0, 80),
+        }, `research-${status}:${disposition.cycleId}`);
       }
       if (res && (res.ran || res.terminal)) await decide(root, root.id, 'research_advanced', { ran: res.ran === true, terminal: res.terminal === true, reason: String(res.reason || '').slice(0, 60), ...(res.accounting ? { accounting: res.accounting } : {}) });
     } catch (err) {

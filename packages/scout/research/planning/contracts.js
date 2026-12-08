@@ -22,7 +22,7 @@ const PLAN_CHANGE_ACTIONS = Object.freeze(['raise_rank', 'lower_rank', 'retire_i
 const NEXT_STEP_ACTIONS = Object.freeze(['open_linked_page', 'search_for_event_date', 'search_for_location', 'search_for_operator']);
 
 const LIMITS = Object.freeze({
-  maxHypotheses: 6, maxIntents: 12, maxAbstentions: 12, maxString: 400, maxQuery: 160, maxId: 40,
+  maxHypotheses: 6, maxIntents: 12, maxAbstentions: 12, maxString: 400, maxQuery: 160, maxId: 40, maxScopeId: 200,
   maxDiagnoses: 12, maxNotes: 8, maxChanges: 8, maxFacts: 6,
 });
 
@@ -66,7 +66,7 @@ function validatePlan(raw) {
   exactKeys(raw.objectiveRef, ['missionId', 'targetingHash'], 'plan.objectiveRef');
   const plan = {
     version: PLAN_VERSION,
-    objectiveRef: { missionId: str(raw.objectiveRef.missionId, 'plan.objectiveRef.missionId', LIMITS.maxId), targetingHash: str(raw.objectiveRef.targetingHash, 'plan.objectiveRef.targetingHash', 128) },
+    objectiveRef: { missionId: str(raw.objectiveRef.missionId, 'plan.objectiveRef.missionId', LIMITS.maxScopeId), targetingHash: str(raw.objectiveRef.targetingHash, 'plan.objectiveRef.targetingHash', 128) },
     attempt: int(raw.attempt, 'plan.attempt', 1, 10),
     hypotheses: arr(raw.hypotheses, 'plan.hypotheses', LIMITS.maxHypotheses).map((h, i) => {
       const w = `plan.hypotheses[${i}]`;
@@ -96,7 +96,7 @@ function validateReflection(raw) {
   exactKeys(raw.cycleRef, ['missionId', 'cycleId'], 'reflection.cycleRef');
   return {
     version: REFLECTION_VERSION,
-    cycleRef: { missionId: str(raw.cycleRef.missionId, 'reflection.cycleRef.missionId', LIMITS.maxId), cycleId: str(raw.cycleRef.cycleId, 'reflection.cycleRef.cycleId', LIMITS.maxId) },
+    cycleRef: { missionId: str(raw.cycleRef.missionId, 'reflection.cycleRef.missionId', LIMITS.maxScopeId), cycleId: str(raw.cycleRef.cycleId, 'reflection.cycleRef.cycleId', LIMITS.maxScopeId) },
     diagnoses: arr(raw.diagnoses, 'reflection.diagnoses', LIMITS.maxDiagnoses).map((d, i) => {
       const w = `reflection.diagnoses[${i}]`;
       exactKeys(d, ['strategyKey', 'probableCause', 'citedFacts', 'confidence'], w);

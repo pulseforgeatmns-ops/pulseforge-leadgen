@@ -75,8 +75,11 @@ async function runResearchOnlyCycleIfGranted({ pool, store, program, governed, c
 
   if (intelligence) {
     const disposition = await grants.runInResearchScope(claim, () => intelligence.reportClaimedScoutIntelligenceBlock(pool), pool);
-    await grants.finishResearchCycle(pool, claim, { completed: false, result: disposition });
-    return { ...(await halt('research_only_intelligence_providers_not_granted')), intelligenceDisposition: disposition };
+    const completed = disposition.replenishment.state === 'completed'
+      && ['replenished', 'zero_yield'].includes(disposition.replenishment.status);
+    await grants.finishResearchCycle(pool, claim, { completed, result: disposition });
+    const result = completed ? {} : await halt(disposition.replenishment.stoppedBy || 'research_only_intelligence_incomplete');
+    return { ...result, intelligenceDisposition: disposition };
   }
 
   let scout = null, failure = null;

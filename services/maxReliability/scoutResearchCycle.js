@@ -201,7 +201,10 @@ async function openOwnedScoutResearchCycle({ pool, owner, cer, source, mission, 
 async function executeOwnedScoutResearchCycle(args) {
   const opened = await openOwnedScoutResearchCycle(args);
   if (!opened.ok) return opened;
-  const { owner, mission, models, modelId, ports = {} } = args;
+  return runOwnedScoutResearchCycle(opened, args);
+}
+
+async function runOwnedScoutResearchCycle(opened, { owner, mission, models, modelId, ports = {} }) {
   const { task, request, journal, budget, ownership } = opened;
   async function previousReport() {
     const previousId = task.immutableInput?.previousTaskId;
@@ -209,6 +212,9 @@ async function executeOwnedScoutResearchCycle(args) {
     const previous = await ownership.get({ tenantId: task.tenantId, taskId: previousId });
     if (previous?.executionScope?.kind !== 'scout_research_cycle'
       || previous.missionId !== task.missionId || !previous.result_ref?.scoutResearch) return null;
+    if (task.immutableInput?.rootTaskId && (previous.immutableInput?.rootTaskId !== task.immutableInput.rootTaskId
+      || previous.immutableInput?.grantId !== task.immutableInput.grantId
+      || previous.immutableInput?.targetingRevision !== task.immutableInput.targetingRevision)) return null;
     return previous.progress_checkpoint?.terminal?.report ?? null;
   }
   async function publish(terminal) {
@@ -230,35 +236,40 @@ async function executeOwnedScoutResearchCycle(args) {
     report = await runResearchCycle({ request, mission, models,
       ports: { ...ports, previousReport, runStage: journal.runStage }, budget, modelId });
   }
-  const maxReport = { ...toMaxReport(report), objective: objectiveFor(task) };
+  if (task.immutableInput?.rootTaskId && report.state !== 'completed') report.replenishmentStatus = 'blocked';
+  const maxReport = { ...toMaxReport(report), taskId: task.id, objective: { ...objectiveFor(task), rootTaskId: task.immutableInput?.rootTaskId } };
   return publish(await journal.finish(report, maxReport));
 }
 
-/**
- * Existing governed Max worker attachment. The current grant contract is
- * Google Places only. Record the refusal on the owned task before any
- * model or search stage, with no transport or external reservation.
- */
-async function reportClaimedScoutIntelligenceBlock(pool) {
+async function openClaimedScoutIntelligenceTask(pool, journalOptions = {}, previousTaskId = null) {
   const binding = await require('../scoutResearchOnlyGrant').loadClaimedIntelligenceBinding();
   const { tenantId, missionId, targetingRevision, grantId, cycleId, rootTaskId, objectiveId, deadlineAt } = binding;
   const requestId = `scout-intelligence:${cycleId}`;
   const ownership = createDurableExecutionOwnership(pool);
   const { task } = await ownership.accept({
-    tenantId, missionId, objectiveId, logicalKey: requestId, deadlineAt, specialist: 'scout',
+    tenantId, missionId, objectiveId, logicalKey: requestId, deadlineAt, specialist: 'scout', retryBudget: 1,
     executionScope: { kind: 'scout_research_cycle' },
-    immutableInput: { requestId, cycleId, rootTaskId, grantId, targetingRevision },
+    immutableInput: { requestId, cycleId, rootTaskId, grantId, targetingRevision, ...(previousTaskId ? { previousTaskId } : {}) },
   });
   const existing = task.result_ref?.scoutResearch;
-  if (existing) return existing;
+  if (existing) return { existing };
   const ownershipToken = randomUUID();
   const claimed = await ownership.claimTask({ tenantId, taskId: task.id, ownerToken: ownershipToken });
   if (!claimed) throw interrupted();
   const owner = { tenantId, taskId: task.id, ownershipToken, fenceEpoch: claimed.fenceEpoch };
   await ownership.start(owner);
   const journal = await openJournal({
-    ownership, owner, task: claimed, identity: requestFingerprint(binding),
+    ...journalOptions, ownership, owner, task: claimed, identity: requestFingerprint(binding),
   });
+  return { binding, task: claimed, journal, owner, ownership, requestId };
+}
+
+/** The production grant remains Places-only, including when the bridge is selected. */
+async function reportClaimedScoutIntelligenceBlock(pool) {
+  const opened = await openClaimedScoutIntelligenceTask(pool);
+  if (opened.existing) return opened.existing;
+  const { binding, task, journal, ownership, owner, requestId } = opened;
+  const { tenantId, missionId, cycleId, targetingRevision, objectiveId, rootTaskId } = binding;
   const reason = 'research_only_intelligence_providers_not_granted';
   const report = {
     tenantId, missionId, cycleId, targetingHash: targetingRevision,
@@ -280,14 +291,51 @@ async function readClaimedScoutIntelligenceReport(pool, { tenantId, cycleId, gra
   const task = await ownership.getByLogicalKey({ tenantId, logicalKey: `scout-intelligence:${cycleId}` });
   if (task?.executionScope?.kind !== 'scout_research_cycle'
     || task.immutableInput.cycleId !== cycleId || task.immutableInput.grantId !== grantId) return null;
-  return task.result_ref?.scoutResearch ?? task.progress_checkpoint?.terminal?.maxReport ?? null;
+  if (task.result_ref?.scoutResearch) return task.result_ref.scoutResearch;
+  const checkpoint = task.progress_checkpoint;
+  const terminal = checkpoint?.terminal?.maxReport;
+  const pending = checkpoint?.stages?.at(-1);
+  if (!terminal && pending?.state !== 'attempted') return null;
+
+  // A duplicate governed claim can recover the stale owned task for reporting
+  // only. It never gets a transport or reserves a new call.
+  const [expired] = await ownership.recoverExpired({ tenantId, nonObjectiveTaskId: task.id });
+  if (expired?.state !== 'recovery_required') return terminal ?? null;
+  await ownership.revalidateDependencies({ tenantId, taskId: task.id, dependencyRefs: [] });
+  const ownershipToken = randomUUID();
+  const claimed = await ownership.claimTask({ tenantId, taskId: task.id, ownerToken: ownershipToken });
+  if (!claimed) return terminal ?? null;
+  const owner = { tenantId, taskId: task.id, ownershipToken, fenceEpoch: claimed.fenceEpoch };
+  await ownership.start(owner);
+  if (terminal) {
+    await ownership.reportCompletion({ ...owner, resultRef: { scoutResearch: terminal }, evidenceRefs: [] });
+    return terminal;
+  }
+  const journal = await openJournal({ ownership, owner, task: claimed, identity: checkpoint.identity,
+    recoverPending: (key) => stageReservations(pool, task, key) });
+  const reservations = await journal.markRecovery(journal.pending);
+  const report = {
+    tenantId, missionId: task.missionId, cycleId, targetingHash: task.immutableInput.targetingRevision,
+    state: 'recovery_required', replenishmentStatus: 'blocked', stoppedBy: RECOVERY,
+    hits: journal.recoveredHits, investigations: [], admissionEligible: false,
+    unresolved: [{ stage: pending.stage, ...pending.detail, reason: RECOVERY, reservations }],
+  };
+  const usage = await pool.query(`SELECT COALESCE(sum(COALESCE(estimated_usd,reserved_usd,0)),0) AS spend
+    FROM api_usage_events WHERE tenant_id=$1 AND mission_id=$2 AND usage->>'cycleId'=$3 AND usage->>'budgetScope'=$4`,
+  [tenantId, task.missionId, cycleId, BUDGET_SCOPE]);
+  report.budget = { committedUsd: Number(usage.rows[0].spend) };
+  const maxReport = { ...toMaxReport(report), taskId: task.id,
+    objective: { ...objectiveFor(task), rootTaskId: task.immutableInput.rootTaskId } };
+  await journal.finish(report, maxReport);
+  await ownership.reportCompletion({ ...owner, resultRef: { scoutResearch: maxReport }, evidenceRefs: [] });
+  return maxReport;
 }
 
 function objectiveFor(task) {
   return {
     objectiveId: task.objectiveId ?? null,
     requestId: task.immutableInput.requestId,
-    text: task.immutableInput.objectiveText,
+    ...(task.immutableInput.objectiveText ? { text: task.immutableInput.objectiveText } : {}),
   };
 }
 
@@ -325,4 +373,4 @@ async function readScoutResearchDisposition({ pool, tenantId, taskId }) {
   };
 }
 
-module.exports = { reportClaimedScoutIntelligenceBlock, readClaimedScoutIntelligenceReport, openOwnedScoutResearchCycle, executeOwnedScoutResearchCycle, readScoutResearchDisposition };
+module.exports = { openClaimedScoutIntelligenceTask, runOwnedScoutResearchCycle, reportClaimedScoutIntelligenceBlock, readClaimedScoutIntelligenceReport, openOwnedScoutResearchCycle, executeOwnedScoutResearchCycle, readScoutResearchDisposition };

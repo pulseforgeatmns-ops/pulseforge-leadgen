@@ -58,9 +58,9 @@ async function run(t, part) {
     out.programs = (await pool.query(`SELECT to_jsonb(x)-'last_tick_at'-'last_error' AS row FROM acquisition_outbound_programs x ORDER BY id`)).rows;
     return out;
   }
-  async function install({ expiresIn = 86400000, actor = h.actor, mutate, blockers = [] } = {}) {
+  async function install({ expiresIn = 86400000, actor = h.actor, mutate, blockers = [], statement = 'Synthetic operator approval for research-only Scout discovery.' } = {}) {
     const preview = await grants.previewResearchOnlyGrant(pool, { approvalRef: `synthetic-research-only-${++approvals}`,
-      expiresAt: iso(expiresIn), statement: 'Synthetic operator approval for research-only Scout discovery.',
+      expiresAt: iso(expiresIn), statement,
       researchMissionId: research.missionId }, actor);
     assert.deepEqual(preview.blockers, blockers); assert.equal(preview.previewOnly, true);
     const manifest = structuredClone(preview.manifest); if (mutate) mutate(manifest);
@@ -608,6 +608,7 @@ async function run(t, part) {
   const fs = require('node:fs'), path = require('node:path');
   const F = require('./helpers/maxObjectiveGraphFixtures');
   for (const file of [...F.BASE, F.C1, F.C2, F.D1]) await pool.query(fs.readFileSync(path.join(__dirname, '..', 'migrations', file), 'utf8'));
+  await pool.query(fs.readFileSync(path.join(__dirname, '../migrations/2026-12-07-serpapi-api-spend-provider.sql'), 'utf8'));
   const { createDurableExecutionOwnership } = require('../services/maxReliability/durableExecutionOwnership');
   const operatorObjectives = require('../services/operatorObjectives');
   const policy = require('../services/maxReliability/objectiveAdmissionAuthorization');
@@ -836,6 +837,7 @@ async function run(t, part) {
     });
     assert.equal(await count("SELECT count(*)::int n FROM api_usage_events WHERE provider IN ('anthropic', 'serpapi')"), 0);
     assert.equal(places.calls.length, beforeReplay);
+  });
   await scenario('SPEC-SCOUT-P0-INTEGRATION-BRIDGE-001: two released Max cycles persist owned intelligence refusals', async () => {
     const { createResearchObjectiveRunner, defaultRunCycle, cycleIdFor } = require('../services/maxReliability/researchObjectiveRunner');
     const { reportClaimedScoutIntelligenceBlock, readScoutResearchDisposition } = require('../services/maxReliability/scoutResearchCycle');
@@ -914,6 +916,166 @@ async function run(t, part) {
     assert.deepEqual(await ledger(root), { micros: '0', calls: 0 });
     assert.equal(places.calls.length, before);
   });
+  await scenario('SPEC-SCOUT-P0-INTEGRATION-BRIDGE-001: two fixture-authorized cycles change the actual search order', async () => {
+    const { mock } = require('node:test');
+    const { APPROVAL, QUERIES, createScoutIntelligenceFixture } = require('./helpers/scoutIntelligenceBridgeFixture');
+    const scout = require('../services/maxReliability/scoutResearchCycle');
+    const { createResearchObjectiveRunner, defaultRunCycle, cycleIdFor } = require('../services/maxReliability/researchObjectiveRunner');
+    const grant = await install({ statement: APPROVAL });
+    const caps = { usd: 2, calls: 14 };
+    const contract = contractWith(caps);
+    const root = await newRoot(caps, { contract });
+    const env = { ...process.env, SCOUT_RESEARCH_LOOP: 'true', SCOUT_GOVERNED_INTELLIGENCE_BRIDGE: 'true' };
+    const searches = [];
+    const transport = mock.method(scout, 'reportClaimedScoutIntelligenceBlock', createScoutIntelligenceFixture({ pool, searches }));
+    const before = places.calls.length;
+    try {
+      const params = { tenantId: '10', rootTaskId: root, contract };
+      const runner = () => createResearchObjectiveRunner({ pool, env, gapMs: 1, now: () => Date.now() + 2000 });
+      const first = await runner().advance(params);
+      assert.equal(first.reason, 'replenished', JSON.stringify(first));
+      assert.equal(first.disposition.admissionEligible, false);
+      assert.equal(first.disposition.summary.verified, 1);
+      assert.equal(first.accounting.calls, 7);
+      const firstTask = await tasks.get({ tenantId: '10', taskId: first.disposition.taskId });
+      const terminal = firstTask.progress_checkpoint.terminal.report;
+      assert.ok(terminal.hits.some(hit => hit.outcome === 'verified' && hit.sourceId === 'https://fixture.example/civic-center'));
+      assert.deepEqual(terminal.reflection.rankingSignals[0].citedFacts, ['qualified-b']);
+      assert.equal(searches[0].query, QUERIES[0]);
+      await releaseNextResearchCycle(pool, h.actor, grant.grantId, 'fixture-second-cycle');
+      const second = await runner().advance(params);
+      assert.equal(second.reason, 'replenished', JSON.stringify(second));
+      const secondCycle = cycleIdFor(root, 2);
+      assert.equal(searches.find((s) => s.cycleId === secondCycle).query, QUERIES[1]);
+      assert.equal(second.accounting.calls, caps.calls);
+      assert.ok(second.accounting.spentUsd <= caps.usd);
+      assert.equal(second.disposition.admissionEligible, false);
+      assert.equal((await runner().advance(params)).reason, 'research_budget_exhausted');
+      assert.equal((await defaultRunCycle(pool, env)(secondCycle)).halted, 'research_only_cycle_already_claimed');
+      assert.equal(searches.length, 6);
+      assert.equal(places.calls.length, before);
+      for (const report of [first.disposition, second.disposition]) {
+        assert.deepEqual(await scout.readScoutResearchDisposition({ pool, tenantId: '10', taskId: report.taskId }), report);
+        assert.equal(await scout.readScoutResearchDisposition({ pool, tenantId: '11', taskId: report.taskId }), null);
+      }
+      const rows = (await pool.query(`SELECT e.provider,e.status,e.tenant_id,e.mission_id FROM api_usage_events e
+        JOIN scout_research_google_spend debit ON debit.api_usage_id=e.id WHERE debit.grant_id=$1`, [grant.grantId])).rows;
+      assert.equal(rows.length, caps.calls);
+      assert.deepEqual(new Set(rows.map((row) => row.provider)), new Set(['anthropic','serpapi']));
+      assert.ok(rows.every((row) => row.status === 'ok' && row.tenant_id === 10 && row.mission_id === research.missionId));
+    } finally { transport.mock.restore(); }
+  });
+  await scenario('fixture transport refuses a grant without the operator fixture statement', async () => {
+    const { mock } = require('node:test');
+    const scout = require('../services/maxReliability/scoutResearchCycle');
+    const { createScoutIntelligenceFixture } = require('./helpers/scoutIntelligenceBridgeFixture');
+    const { createResearchObjectiveRunner } = require('../services/maxReliability/researchObjectiveRunner');
+    await install();
+    const caps = { usd: 1, calls: 10 };
+    const contract = contractWith(caps);
+    const root = await newRoot(caps, { contract });
+    const env = { ...process.env, SCOUT_RESEARCH_LOOP: 'true', SCOUT_GOVERNED_INTELLIGENCE_BRIDGE: 'true' };
+    const searches = [];
+    const transport = mock.method(scout, 'reportClaimedScoutIntelligenceBlock', createScoutIntelligenceFixture({ pool, searches }));
+    try {
+      const result = await createResearchObjectiveRunner({ pool, env }).advance({ tenantId: '10', rootTaskId: root, contract });
+      assert.equal(result.detail, 'research_only_intelligence_providers_not_granted');
+      assert.equal(result.disposition.replenishment.status, 'blocked');
+      assert.deepEqual(await ledger(root), { micros: '0', calls: 0 });
+      assert.deepEqual(searches, []);
+    } finally { transport.mock.restore(); }
+  });
+  for (const outcome of ['before', 'reserved', 'uncertain', 'failed', 'empty', 'publish', 'report', 'usd_ceiling']) {
+    await scenario(`governed fixture ${outcome} settles or recovers without redispatch`, async () => {
+      const { mock } = require('node:test');
+      const { APPROVAL, createScoutIntelligenceFixture } = require('./helpers/scoutIntelligenceBridgeFixture');
+      const scout = require('../services/maxReliability/scoutResearchCycle');
+      const { createResearchObjectiveRunner, defaultRunCycle, cycleIdFor } = require('../services/maxReliability/researchObjectiveRunner');
+      const grant = await install({ statement: APPROVAL });
+      const caps = { usd: outcome === 'usd_ceiling' ? 0.2 : 1, calls: 10 };
+      const contract = contractWith(caps);
+      const root = await newRoot(caps, { contract });
+      const env = { ...process.env, SCOUT_RESEARCH_LOOP: 'true', SCOUT_GOVERNED_INTELLIGENCE_BRIDGE: 'true' };
+      const cycleId = cycleIdFor(root, 1);
+      const searches = [];
+      const transport = mock.method(scout, 'reportClaimedScoutIntelligenceBlock',
+        createScoutIntelligenceFixture({ pool, searches, fault: () => outcome }));
+      try {
+        const advance = createResearchObjectiveRunner({ pool, env }).advance;
+        const params = { tenantId: '10', rootTaskId: root, contract };
+        const interrupted = ['before', 'reserved', 'uncertain'].includes(outcome);
+        let report;
+        if (interrupted) {
+          await assert.rejects(advance(params), { code: 'scout_research_interrupted' });
+          assert.equal((await defaultRunCycle(pool, env)(cycleId)).intelligenceDisposition, undefined,
+            'a live task owner cannot be displaced by replay');
+          const task = await tasks.getByLogicalKey({ tenantId: '10', logicalKey: `scout-intelligence:${cycleId}` });
+          await pool.query(`UPDATE max_durable_execution_tasks SET lease_expires_at=clock_timestamp()-interval '1 second'
+            WHERE id=$1 AND tenant_id='10'`, [task.id]);
+          report = (await defaultRunCycle(pool, env)(cycleId)).intelligenceDisposition;
+          assert.equal(report.replenishment.state, 'recovery_required');
+          assert.equal(report.unresolved[0].reservations.length, outcome === 'before' ? 0 : 1);
+          assert.equal((await tasks.get({ tenantId: '10', taskId: task.id })).fenceEpoch, task.fenceEpoch + 1);
+        } else if (outcome === 'report') {
+          await pool.query(`CREATE FUNCTION fixture_prevent_owned_report() RETURNS trigger LANGUAGE plpgsql AS $$
+            BEGIN RAISE EXCEPTION 'synthetic owned report publication failure'; END $$;
+            CREATE TRIGGER fixture_prevent_owned_report BEFORE UPDATE ON max_durable_execution_tasks
+              FOR EACH ROW WHEN (NEW.state='awaiting_verification' AND NEW.execution_scope->>'kind'='scout_research_cycle')
+              EXECUTE FUNCTION fixture_prevent_owned_report();`);
+          try {
+            await assert.rejects(advance(params), /synthetic owned report publication failure/);
+          } finally {
+            await pool.query(`DROP TRIGGER fixture_prevent_owned_report ON max_durable_execution_tasks;
+              DROP FUNCTION fixture_prevent_owned_report();`);
+          }
+          const task = await tasks.getByLogicalKey({ tenantId: '10', logicalKey: `scout-intelligence:${cycleId}` });
+          assert.equal(task.result_ref, null);
+          await pool.query(`UPDATE max_durable_execution_tasks SET lease_expires_at=clock_timestamp()-interval '1 second'
+            WHERE id=$1 AND tenant_id='10'`, [task.id]);
+          report = (await defaultRunCycle(pool, env)(cycleId)).intelligenceDisposition;
+          const recovered = await tasks.get({ tenantId: '10', taskId: task.id });
+          assert.equal(recovered.fenceEpoch, task.fenceEpoch + 1);
+          assert.deepEqual(recovered.result_ref.scoutResearch, report);
+        } else if (outcome === 'publish') {
+          await pool.query(`CREATE FUNCTION fixture_prevent_completed_publish() RETURNS trigger LANGUAGE plpgsql AS $$
+            BEGIN RAISE EXCEPTION 'synthetic intelligence cycle publication failure'; END $$;
+            CREATE TRIGGER fixture_prevent_completed_publish BEFORE UPDATE ON scout_research_only_cycles
+              FOR EACH ROW WHEN (NEW.state='completed') EXECUTE FUNCTION fixture_prevent_completed_publish();`);
+          try {
+            await assert.rejects(advance(params), /synthetic intelligence cycle publication failure/);
+          } finally {
+            await pool.query(`DROP TRIGGER fixture_prevent_completed_publish ON scout_research_only_cycles;
+              DROP FUNCTION fixture_prevent_completed_publish();`);
+          }
+          report = (await defaultRunCycle(pool, env)(cycleId)).intelligenceDisposition;
+          assert.equal(report.summary.verified, 1);
+        } else {
+          report = (await advance(params)).disposition;
+        }
+        const rows = (await pool.query(`SELECT e.status, d.state, d.reserved_usd_micros FROM api_usage_events e
+          JOIN scout_research_google_spend d ON d.api_usage_id=e.id WHERE d.grant_id=$1 ORDER BY e.created_at`,
+        [grant.grantId])).rows;
+        const expected = { before: [], reserved: ['reserved'], uncertain: ['uncertain'], failed: ['error'], empty: ['ok', 'ok'], publish: ['ok', 'ok'], report: ['ok', 'ok'], usd_ceiling: [] }[outcome];
+        assert.deepEqual(rows.slice(2, 2 + expected.length).map(row => row.status), expected);
+        assert.ok(rows.every(row => row.status === row.state));
+        assert.deepEqual(await ledger(root), {
+          micros: String(rows.reduce((sum, row) => sum + row.reserved_usd_micros, 0)), calls: rows.length,
+        });
+        assert.ok(Number((await ledger(root)).micros) <= caps.usd * 1e6);
+        assert.equal(report.replenishment.status, outcome === 'empty' ? 'zero_yield' : ['report', 'publish'].includes(outcome) ? 'replenished' : 'blocked');
+        if (outcome === 'usd_ceiling') {
+          assert.equal(rows.length, 1, 'the unaffordable planner was refused before reservation');
+          assert.equal(report.unresolved[0].reason, 'research_budget_exhausted');
+        }
+        assert.equal(report.admissionEligible, false);
+        assert.equal(searches.length, { before: 0, reserved: 0, uncertain: 1, failed: 1, empty: 2, publish: 3, report: 3, usd_ceiling: 0 }[outcome]);
+        const accounted = await ledger(root);
+        assert.deepEqual((await defaultRunCycle(pool, env)(cycleId)).intelligenceDisposition, report);
+        assert.deepEqual(await ledger(root), accounted);
+        assert.equal(transport.mock.callCount(), 1);
+      } finally { transport.mock.restore(); }
+    });
+  }
   }
 
 }

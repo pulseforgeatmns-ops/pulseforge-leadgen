@@ -14,6 +14,7 @@ on:
       - 'services/scoutResearchOnlyGrant.js'
       - 'services/maxReliability/researchObjectiveRunner.js'
       - 'test/helpers/scoutResearchOnlyFixture.js'
+      - 'test/helpers/scoutIntelligenceBridgeFixture.js'
       - 'utils/placesApi.js'
       - 'services/maxReliability/scoutResearchCycle.js'
       - 'services/maxReliability/durableExecutionOwnership.js'
@@ -57,20 +58,23 @@ jobs:
         shell: bash
         run: |
           node --test --test-name-pattern='objective-bound research cycles' test/scoutResearchOnlyGrantPostgres.test.js | tee "$RUNNER_TEMP/scout-bridge-pg.log"
-          grep -Eq '^[[:space:]]+ok [0-9]+ - SPEC-SCOUT-P0-INTEGRATION-BRIDGE-001:' "$RUNNER_TEMP/scout-bridge-pg.log"
+          grep -Eq '^[[:space:]]+ok [0-9]+ - SPEC-SCOUT-P0-INTEGRATION-ACCEPTANCE-001:' "$RUNNER_TEMP/scout-bridge-pg.log"
+          grep -Eq '^[[:space:]]+ok [0-9]+ - SPEC-SCOUT-P0-INTEGRATION-BRIDGE-001: two released' "$RUNNER_TEMP/scout-bridge-pg.log"
+          grep -Eq '^[[:space:]]+ok [0-9]+ - SPEC-SCOUT-P0-INTEGRATION-BRIDGE-001: two fixture-authorized' "$RUNNER_TEMP/scout-bridge-pg.log"
           grep -Eq '^[[:space:]]+ok [0-9]+ - a crash before governed cycle publication' "$RUNNER_TEMP/scout-bridge-pg.log"
+          grep -Eq '^[[:space:]]+ok [0-9]+ - fixture transport refuses a grant' "$RUNNER_TEMP/scout-bridge-pg.log"
+          for scenario in before reserved uncertain failed empty publish report usd_ceiling; do
+            grep -Eq "^[[:space:]]+ok [0-9]+ - governed fixture $scenario settles or recovers" "$RUNNER_TEMP/scout-bridge-pg.log"
+          done
           grep -qx '# skipped 0' "$RUNNER_TEMP/scout-bridge-pg.log"
           grep -qx '# fail 0' "$RUNNER_TEMP/scout-bridge-pg.log"
       - name: Verify Max records the blocked Scout task on PostgreSQL
+        shell: bash
+        run: |
           node --test --test-name-pattern='Max records a blocked Scout task' test/maxP006ResearchObjective.test.js | tee "$RUNNER_TEMP/scout-bridge-driver.log"
           grep -Eq '^ok [0-9]+ - Max records a blocked Scout task' "$RUNNER_TEMP/scout-bridge-driver.log"
           grep -qx '# skipped 0' "$RUNNER_TEMP/scout-bridge-driver.log"
           grep -qx '# fail 0' "$RUNNER_TEMP/scout-bridge-driver.log"
-      - name: Verify the existing Max objective path with mocked Places and PostgreSQL
-          node --test --test-name-pattern='objective-bound research cycles' test/scoutResearchOnlyGrantPostgres.test.js | tee "$RUNNER_TEMP/scout-acceptance-pg.log"
-          grep -Eq '^[[:space:]]+ok [0-9]+ - SPEC-SCOUT-P0-INTEGRATION-ACCEPTANCE-001:' "$RUNNER_TEMP/scout-acceptance-pg.log"
-          grep -qx '# skipped 0' "$RUNNER_TEMP/scout-acceptance-pg.log"
-          grep -qx '# fail 0' "$RUNNER_TEMP/scout-acceptance-pg.log"
       # The checked-in results document must equal what the harness produces.
       - run: node scripts/scoutEvidenceReaderEval.js --write "$RUNNER_TEMP/results.md" && diff -u docs/SPEC-SCOUT-P0-INTELLIGENCE-FOUNDATION-001-EVAL-RESULTS.md "$RUNNER_TEMP/results.md"
       # A live run is never part of CI: it must refuse without explicit authorization.
