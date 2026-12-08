@@ -1,46 +1,34 @@
 'use strict';
 
-const { TRIGGER_CATEGORIES } = require('../../config/anchorTriggerEventTargeting');
+const { TRIGGER_CATEGORIES: C } = require('../../config/anchorTriggerEventTargeting');
 
-const FRESH_DATE = '2026-06-15';
+function fixtureEventDate(category) {
+  const date = new Date();
+  date.setUTCDate(date.getUTCDate() + (category === C.active_purchasing_or_renewal ? 30 : -5));
+  return date.toISOString().slice(0, 10);
+}
 
-const PAGE_SENTENCES = Object.freeze({
-  [TRIGGER_CATEGORIES.opening_or_expansion]:
-    `Acme announced a new location expansion with ribbon cutting on ${FRESH_DATE}.`,
-  [TRIGGER_CATEGORIES.regulatory_or_compliance]:
-    `State sanitation inspection identified compliance remediation requirements (${FRESH_DATE}).`,
-  [TRIGGER_CATEGORIES.construction_turnover_or_occupancy]:
-    `Commercial renovation permit for occupancy build-out approved ${FRESH_DATE}.`,
-  [TRIGGER_CATEGORIES.hiring_shortage]:
-    `Hospital reports staffing shortage with unfilled custodial vacancies as of ${FRESH_DATE}.`,
-  [TRIGGER_CATEGORIES.active_purchasing_or_renewal]:
-    `Custodial services solicitation RFP open for bids. Posted ${FRESH_DATE}. Currently open for vendor proposals.`,
-});
+function pageSentence(category, name, location, date = fixtureEventDate(category)) {
+  return {
+    [C.opening_or_expansion]: `${name} opened a new warehouse in ${location} on ${date}.`,
+    [C.regulatory_or_compliance]: `${name} was cited for facility sanitation violations at its factory in ${location} on ${date}.`,
+    [C.construction_turnover_or_occupancy]: `${name} took occupancy of a commercial office in ${location} on ${date}.`,
+    [C.hiring_shortage]: `${name} reported unfilled custodial vacancies at its school in ${location} as of ${date}.`,
+    [C.active_purchasing_or_renewal]: `${name} is accepting bids for janitorial services at its campus in ${location} until ${date}.`,
+  }[category];
+}
 
-function pageHtmlForCategory(category) {
-  const lead = PAGE_SENTENCES[category] || 'Facility event notice for local organizations.';
-  const pad = 'Facility operators documented this update for the Greater Manchester NH service area and regional business press.';
-  return `<html><body><article><p>${lead}</p><p>${pad}</p></article></body></html>`;
+function pageHtmlForCategory(category, name = 'Acme Manufacturing', city = 'Manchester') {
+  const lead = pageSentence(category, name, `${city}, NH`);
+  return `<html><body><article><p>${lead}</p><p>Facility operators published this notice for public review.</p></article></body></html>`;
 }
 
 function fixtureFetchPage(hits = []) {
-  const byLink = Object.create(null);
-  for (const hit of hits) {
-    if (hit.link && hit.pageHtml) byLink[hit.link] = hit.pageHtml;
-    else if (hit.link && hit.triggerCategory) byLink[hit.link] = pageHtmlForCategory(hit.triggerCategory);
-  }
-  return async (url) => {
-    const text = byLink[url];
-    if (!text) {
-      return { ok: false, status: 404, url, text: '' };
-    }
-    return { ok: true, status: 200, url, text };
-  };
+  const byLink = new Map(hits.map(hit => [hit.link,
+    hit.pageHtml || pageHtmlForCategory(hit.triggerCategory, hit.name)]));
+  return async (url) => ({
+    ok: byLink.has(url), status: byLink.has(url) ? 200 : 404, url, text: byLink.get(url) || '',
+  });
 }
 
-module.exports = {
-  FRESH_DATE,
-  PAGE_SENTENCES,
-  pageHtmlForCategory,
-  fixtureFetchPage,
-};
+module.exports = { fixtureEventDate, pageSentence, pageHtmlForCategory, fixtureFetchPage };

@@ -1,17 +1,20 @@
 'use strict';
 
-/**
- * Pure mission-level allocation ledger: delivered batch + inventory_pending promotion.
- */
-
 const { TRIGGER_CATEGORIES } = require('../config/anchorTriggerEventTargeting');
 const { createAllocator } = require('./anchorTriggerEventAllocation');
 
-// Batch order is delivery order: a promoted inventory row joins the delivered
-// batch when it is promoted (provenance.promotedAt / deliveredAt), not when it
-// was first recorded. Times compare numerically (PostgreSQL returns Date
-// objects; String(Date) would order by weekday name). A row with no time sorts
-// last, keeping insertion order (sort is stable).
+function keyOf(row) {
+  return row.organization_key || row.organizationKey;
+}
+
+function categoryOf(row) {
+  return row.primary_trigger_category || row.primaryTriggerCategory;
+}
+
+function isHiring(row) {
+  return categoryOf(row) === TRIGGER_CATEGORIES.hiring_shortage;
+}
+
 function deliveryTime(row = {}) {
   const raw = row.deliveredAt ?? row.provenance?.promotedAt ?? row.created_at ?? row.admittedAt;
   if (raw == null) return Number.POSITIVE_INFINITY;
@@ -20,116 +23,73 @@ function deliveryTime(row = {}) {
   return Number.isFinite(ms) ? ms : Number.POSITIVE_INFINITY;
 }
 
-function sortByCreated(rows) {
-  return [...rows].sort((a, b) => {
-    const ta = deliveryTime(a);
-    const tb = deliveryTime(b);
-    if (ta === tb) return 0;
-    return ta < tb ? -1 : 1;
-  });
-}
-
 function rebuildDeliveredBatch(deliveredRows, targeting) {
   const allocator = createAllocator(targeting);
   const accepted = [];
-  for (const row of sortByCreated(deliveredRows)) {
+  // Rebuild the denominator first. The order a now-delivered hiring row was
+  // originally discovered must not determine whether the batch is supported.
+  const ordered = [...deliveredRows.filter(row => !isHiring(row)), ...deliveredRows.filter(isHiring)];
+  for (const row of ordered) {
     const result = allocator.tryAssign({
-      organizationKey: row.organization_key || row.organizationKey,
-      primaryTriggerCategory: row.primary_trigger_category || row.primaryTriggerCategory,
+      organizationKey: keyOf(row),
+      primaryTriggerCategory: categoryOf(row),
     });
     if (result.accepted) accepted.push(row);
   }
   return { allocator, accepted, snapshot: allocator.snapshot() };
 }
 
-function promoteInventoryPending(deliveredRows, inventoryRows, targeting) {
+function promoteInventoryPending(deliveredRows, inventoryRows, targeting, canPromote = () => true) {
   const delivered = [...deliveredRows];
-  let { snapshot } = rebuildDeliveredBatch(delivered, targeting);
   const promoted = [];
-  const remainingInventory = [];
-  for (const row of sortByCreated(inventoryRows)) {
-    // A promotion would join the batch now, after every delivered row.
-    const asPromoted = { ...row, deliveredAt: Number.MAX_SAFE_INTEGER };
-    const trial = [...delivered, asPromoted];
-    const next = rebuildDeliveredBatch(trial, targeting);
-    const cat = row.primary_trigger_category || row.primaryTriggerCategory;
-    if ((next.snapshot.qualifiedByCategory[cat] || 0) > (snapshot.qualifiedByCategory[cat] || 0)
-      && next.snapshot.qualifiedTotal === snapshot.qualifiedTotal + 1) {
-      delivered.push(asPromoted);
-      snapshot = next.snapshot;
+  const inventoryPending = [];
+  const { allocator } = rebuildDeliveredBatch(delivered, targeting);
+  for (const row of [...inventoryRows].sort((a, b) => deliveryTime(a) - deliveryTime(b))) {
+    if (canPromote(row) && allocator.tryAssign({ organizationKey: keyOf(row), primaryTriggerCategory: categoryOf(row) }).accepted) {
+      delivered.push({ ...row, deliveredAt: Number.MAX_SAFE_INTEGER });
       promoted.push(row);
-    } else {
-      remainingInventory.push(row);
-    }
+    } else inventoryPending.push(row);
   }
-  return { delivered, inventoryPending: remainingInventory, promoted, snapshot };
+  return { delivered, inventoryPending, promoted, snapshot: allocator.snapshot() };
 }
 
-function planCycleAdmissions({ deliveredRows, inventoryRows, newQualifiedRows, targeting }) {
-  const base = promoteInventoryPending(deliveredRows, inventoryRows, targeting);
-  let delivered = base.delivered.map(r => ({ ...r }));
-  const inventoryPending = [...base.inventoryPending];
+function planCycleAdmissions({ deliveredRows, inventoryRows, newQualifiedRows = [], targeting, canPromote = () => true }) {
+  const { allocator } = rebuildDeliveredBatch(deliveredRows, targeting);
+  const seen = new Set([...deliveredRows, ...inventoryRows].map(keyOf));
   const admitted = [];
+  const promoted = [];
   const rejected = [];
   const duplicates = [];
-  const seen = new Set(delivered.map(r => String(r.organization_key || r.organizationKey || '').toLowerCase()));
-  let snapshot = base.snapshot;
 
-  for (const row of newQualifiedRows || []) {
-    const key = String(row.organizationKey || '').toLowerCase();
+  function admit(row) {
+    const key = keyOf(row);
     if (!key || seen.has(key)) {
       duplicates.push({ row, reason: 'duplicate' });
-      continue;
+      return;
     }
-    // Joins the batch now: after every recorded and earlier-admitted row.
-    const trial = [...delivered, {
-      organization_key: key,
-      primary_trigger_category: row.primaryTriggerCategory,
-      deliveredAt: Number.MAX_SAFE_INTEGER,
-    }];
-    const next = rebuildDeliveredBatch(trial, targeting);
-    const increased = next.snapshot.qualifiedTotal > snapshot.qualifiedTotal;
-    if (increased) {
-      delivered.push({ organization_key: key, primary_trigger_category: row.primaryTriggerCategory, evidence: row.evidence,
-        deliveredAt: Number.MAX_SAFE_INTEGER });
-      admitted.push({ ...row, recordKind: 'delivered' });
+    const result = allocator.tryAssign(row);
+    if (result.accepted || result.reason === 'hiring_shortage_cap') {
       seen.add(key);
-      snapshot = next.snapshot;
-      continue;
-    }
-    if (row.primaryTriggerCategory === TRIGGER_CATEGORIES.hiring_shortage) {
-      const capBlocked = (next.snapshot.qualifiedByCategory[TRIGGER_CATEGORIES.hiring_shortage] || 0)
-        === (snapshot.qualifiedByCategory[TRIGGER_CATEGORIES.hiring_shortage] || 0)
-        && (snapshot.deficits[TRIGGER_CATEGORIES.hiring_shortage] || 0) > 0;
-      if (capBlocked) {
-        inventoryPending.push({ organization_key: key, primary_trigger_category: row.primaryTriggerCategory, evidence: row.evidence });
-        admitted.push({ ...row, recordKind: 'inventory_pending' });
-        seen.add(key);
-        continue;
-      }
-    }
-    const cat = row.primaryTriggerCategory;
-    if ((snapshot.qualifiedByCategory[cat] || 0) >= (targeting.triggerCategoryAllocation[cat] || 0)) {
-      rejected.push({ row, reason: 'category_full' });
+      admitted.push({ ...row, recordKind: result.accepted ? 'delivered' : 'inventory_pending' });
     } else {
-      rejected.push({ row, reason: 'allocation_blocked' });
+      rejected.push({ row, reason: result.reason });
     }
   }
 
-  return {
-    admitted,
-    rejected,
-    duplicates,
-    snapshot,
-    delivered,
-    inventoryPending,
-    complete: snapshot.complete,
-  };
+  for (const row of newQualifiedRows.filter(row => !isHiring(row))) admit(row);
+  for (const row of inventoryRows) {
+    if (canPromote(row) && allocator.tryAssign({
+      organizationKey: keyOf(row),
+      primaryTriggerCategory: categoryOf(row),
+    }).accepted) promoted.push(row);
+  }
+  for (const row of newQualifiedRows.filter(isHiring)) admit(row);
+
+  const snapshot = allocator.snapshot();
+  const delivered = [...deliveredRows, ...admitted.filter(row => row.recordKind === 'delivered'), ...promoted];
+  const inventoryPending = [...inventoryRows.filter(row => !promoted.includes(row)),
+    ...admitted.filter(row => row.recordKind === 'inventory_pending')];
+  return { admitted, promoted, rejected, duplicates, snapshot, delivered, inventoryPending, complete: snapshot.complete };
 }
 
-module.exports = {
-  deliveryTime,
-  rebuildDeliveredBatch,
-  promoteInventoryPending,
-  planCycleAdmissions,
-};
+module.exports = { deliveryTime, rebuildDeliveredBatch, promoteInventoryPending, planCycleAdmissions };

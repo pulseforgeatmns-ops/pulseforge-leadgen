@@ -21,9 +21,7 @@ function buildResearchObjectives(targeting, allocationState = {}) {
     || Object.fromEntries(Object.entries(targeting.triggerCategoryAllocation).map(([k, v]) => [k, v]));
   const objectives = [];
   for (const [category, target] of Object.entries(targeting.triggerCategoryAllocation)) {
-    const remaining = allocationState.qualifiedByCategory
-      ? Math.max(0, target - (allocationState.qualifiedByCategory[category] || 0))
-      : target;
+    const remaining = Math.max(0, Number(deficits[category] || 0));
     if (remaining <= 0) continue;
     objectives.push({
       triggerCategory: category,
@@ -40,20 +38,12 @@ function buildResearchObjectives(targeting, allocationState = {}) {
       quotaFillForbidden: true,
     });
   }
-  if (targeting.discoveryLanes.governmentProcurement) {
-    objectives.push({
-      triggerCategory: TRIGGER_CATEGORIES.active_purchasing_or_renewal,
-      lane: 'government_procurement',
-      targetCount: targeting.triggerCategoryAllocation[TRIGGER_CATEGORIES.active_purchasing_or_renewal],
-      discoveryChannels: ['government_procurement'],
-      evidenceRequired: true,
-    });
-  }
   return {
     specId: targeting.specId,
     version: targeting.version,
     batchSize: targeting.batchSize,
     objectives,
+    outstandingCount: objectives.reduce((sum, row) => sum + row.remainingCount, 0),
     outstandingCategories: Object.entries(deficits)
       .filter(([, n]) => n > 0)
       .map(([category, remaining]) => ({ category, remaining })),

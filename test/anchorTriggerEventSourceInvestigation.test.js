@@ -17,10 +17,6 @@ function targeting() {
   return mission.structuredMission.targetingStrategy;
 }
 
-const fetchOk = fixtureFetchPage([
-  { link: 'https://ex.test/open', triggerCategory: TRIGGER_CATEGORIES.opening_or_expansion },
-]);
-
 test('pre-screen rejects snippet without category signal and generic cleaning only', () => {
   const bad = preScreenSerpHit({
     title: 'Janitorial vendor',
@@ -29,6 +25,16 @@ test('pre-screen rejects snippet without category signal and generic cleaning on
   }, { triggerCategory: TRIGGER_CATEGORIES.opening_or_expansion, city: 'Manchester' });
   assert.equal(bad.rejected, true);
   assert.equal(bad.reason, 'generic_business_description');
+});
+
+test('a buyer action in a search snippet reaches source investigation', () => {
+  for (const [category, snippet] of [
+    [TRIGGER_CATEGORIES.opening_or_expansion, 'Granite Distribution opened a new warehouse in Nashua'],
+    [TRIGGER_CATEGORIES.active_purchasing_or_renewal, 'Merrimack School District invites bids for custodial services'],
+  ]) {
+    const out = preScreenSerpHit({ link: 'https://buyer.test/notice', snippet }, { triggerCategory: category });
+    assert.equal(out.rejected, false, snippet);
+  }
 });
 
 test('investigateSerpHit rejects inaccessible source pages', async () => {
@@ -85,7 +91,7 @@ test('all five categories qualify only with retrieved source-page facts', async 
 
 test('stale and ambiguous dates reject qualification', async () => {
   const link = 'https://ex.test/stale';
-  const stalePage = `<p>Grand opening new location expansion on 2018-01-01.</p><p>Archived regional business journal coverage for Greater Manchester NH manufacturing expansion history records.</p>`;
+  const stalePage = `<p>Acme Manufacturing opened a new warehouse in Manchester, NH on 2018-01-01.</p><p>Archived regional business journal coverage for Greater Manchester NH manufacturing expansion history records.</p>`;
   const out = await investigateSerpHit({
     title: 'Old expansion',
     link,
@@ -96,9 +102,9 @@ test('stale and ambiguous dates reject qualification', async () => {
     fetchPage: fixtureFetchPage([{ link, pageHtml: stalePage }]),
   });
   assert.equal(out.rejected, true);
-  assert.equal(out.reason, 'stale_event');
+  assert.equal(out.reason, 'event_evidence_incomplete');
   const ambLink = 'https://ex.test/ambig';
-  const ambPage = '<p>new location expansion on 2026-01-01 and also 2026-02-01.</p><p>Regional business journal coverage for Greater Manchester NH facility operators and warehouse expansion planning.</p>';
+  const ambPage = '<p>Acme Manufacturing opened a new warehouse in Manchester, NH on 2026-01-01 and also 2026-02-01.</p><p>Regional business journal coverage for Greater Manchester NH facility operators and warehouse expansion planning.</p>';
   const amb = await investigateSerpHit({
     title: 'Expansion',
     link: ambLink,
@@ -109,7 +115,7 @@ test('stale and ambiguous dates reject qualification', async () => {
     fetchPage: fixtureFetchPage([{ link: ambLink, pageHtml: ambPage }]),
   });
   assert.equal(amb.rejected, true);
-  assert.equal(amb.reason, 'ambiguous_event_date');
+  assert.equal(amb.reason, 'event_evidence_incomplete');
 });
 
 test('snippet-only path does not produce verified page authority', async () => {
@@ -148,5 +154,17 @@ test('generic job posting without shortage language rejects', async () => {
     fetchPage: fixtureFetchPage([{ link, pageHtml }]),
   });
   assert.equal(out.rejected, true);
-  assert.match(out.reason, /generic_job_posting|not_supported_by_source_page/);
+  assert.match(out.reason, /event_evidence_incomplete/);
+});
+test('a local office reference cannot relocate an expansion event', () => {
+  const { observeTriggerEvent } = require('../services/anchorTriggerEventObservation');
+  const category = TRIGGER_CATEGORIES.opening_or_expansion;
+  const now = new Date('2026-12-07T12:00:00Z');
+  const remoteEvent = 'Core Scientific opened a new data center in Auburn, Alabama with a back office in Nashua, NH on November 18, 2026.';
+  assert.equal(observeTriggerEvent(remoteEvent, category, { now }), null);
+
+  const localEvent = 'Granite Distribution opened a new warehouse in Auburn, New Hampshire on November 18, 2026.';
+  const observation = observeTriggerEvent(localEvent, category, { now });
+  assert.equal(observation?.facilityLocation, 'Auburn, NH');
+  assert.equal(observation?.eventDate, '2026-11-18');
 });

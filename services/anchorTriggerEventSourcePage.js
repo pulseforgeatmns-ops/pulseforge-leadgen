@@ -14,21 +14,27 @@ function stripHtml(html = '') {
     .trim();
 }
 
-function parseIsoDate(token) {
-  const m = String(token).match(/\b(20\d{2})[-/](\d{1,2})[-/](\d{1,2})\b/);
-  if (!m) return null;
-  const d = new Date(Date.UTC(Number(m[1]), Number(m[2]) - 1, Number(m[3])));
-  return Number.isNaN(d.getTime()) ? null : d.toISOString().slice(0, 10);
+const MONTHS = [
+  'january', 'february', 'march', 'april', 'may', 'june',
+  'july', 'august', 'september', 'october', 'november', 'december',
+];
+const NAMED_DATE = new RegExp(`\\b(${MONTHS.join('|')})\\s+(\\d{1,2}),?\\s+(20\\d{2})\\b`, 'gi');
+
+function isoDate(year, month, day) {
+  const value = new Date(Date.UTC(Number(year), Number(month) - 1, Number(day)));
+  return value.getUTCMonth() + 1 === Number(month) && value.getUTCDate() === Number(day)
+    ? value.toISOString().slice(0, 10) : null;
 }
 
 function extractDatesFromText(text = '') {
-  const iso = [];
-  const matches = String(text).match(/\b20\d{2}[-/]\d{1,2}[-/]\d{1,2}\b/g) || [];
-  for (const raw of matches) {
-    const parsed = parseIsoDate(raw);
-    if (parsed && !iso.includes(parsed)) iso.push(parsed);
+  const dates = new Set();
+  for (const [, year, month, day] of String(text).matchAll(/\b(20\d{2})[-/](\d{1,2})[-/](\d{1,2})\b/g)) {
+    dates.add(isoDate(year, month, day));
   }
-  return iso;
+  for (const [, month, day, year] of String(text).matchAll(NAMED_DATE)) {
+    dates.add(isoDate(year, MONTHS.indexOf(month.toLowerCase()) + 1, day));
+  }
+  return [...dates].filter(Boolean);
 }
 
 function classifyFreshness(dates = [], { maxAgeDays = DEFAULT_MAX_AGE_DAYS, now = new Date() } = {}) {

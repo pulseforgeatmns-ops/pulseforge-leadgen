@@ -103,9 +103,10 @@ test('C: allocation integrity — 30 unique, caps, shortfalls', () => {
 });
 
 test('D: evidence integrity', () => {
-  const { qualifiesActivePurchasing, qualifiesHiringShortage, evidenceRecord } = require('../services/anchorTriggerEventQualification');
+  const { qualifiesActivePurchasing, evidenceRecord } = require('../services/anchorTriggerEventQualification');
   assert.equal(qualifiesActivePurchasing({ opportunityStatus: 'expired', evidenceSummary: 'RFP' }).qualified, false);
-  assert.equal(qualifiesHiringShortage({ observedFacts: ['job posting only'] }).qualified, false);
+  const { observeTriggerEvent } = require('../services/anchorTriggerEventObservation');
+  assert.equal(observeTriggerEvent('job posting only', 'hiring_shortage'), null);
   const rec = evidenceRecord({ name: 'Acme', eventDate: null, evidenceSummary: 'observed fact', derivedConclusions: ['inferred need'] });
   assert.equal(rec.eventDate, null);
   assert.ok(rec.observedFacts.length || rec.evidenceSummary);
@@ -184,7 +185,19 @@ test('F: end-to-end fixture reconciliation and read-back', () => {
   const { buildTargetingOperationalReadModel } = require('../services/anchorTriggerEventReconciliation');
   const { qualifyTriggerEventCandidate } = require('../services/anchorTriggerEventQualification');
   const targeting = source.payload.structuredMission.targetingStrategy;
-  const procurement = fixtureDiscover({ tenantId: '10', geography: { cities: targeting.geography.cities } });
+  const { fixtureEventDate } = require('./helpers/triggerEventFixturePages');
+  const procurement = fixtureDiscover({ tenantId: '10', geography: { cities: targeting.geography.cities } }, {
+    fixtures: [{
+      solicitationId: 'NH-JAN-ACCEPTANCE',
+      issuingOrganization: 'Manchester School District',
+      title: 'Custodial services RFP',
+      placeOfPerformance: 'Manchester, NH',
+      submissionDeadline: fixtureEventDate('active_purchasing_or_renewal'),
+      status: 'open',
+      statusAuthority: 'verified',
+      officialUrl: 'https://example.test/manchester-custodial-rfp',
+    }],
+  });
   const qualified = procurement
     .filter(c => c.triggerEvidence?.opportunityStatus === 'open')
     .map(c => {

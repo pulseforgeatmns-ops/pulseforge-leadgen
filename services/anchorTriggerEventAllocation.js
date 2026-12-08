@@ -1,6 +1,6 @@
 'use strict';
 
-const { TRIGGER_CATEGORIES, HIRING_SHORTAGE_MAX_SHARE } = require('../config/anchorTriggerEventTargeting');
+const { TRIGGER_CATEGORIES } = require('../config/anchorTriggerEventTargeting');
 
 function emptyCounts(allocation = {}) {
   const counts = {};
@@ -23,10 +23,8 @@ function createAllocator(targeting) {
     if (!Object.hasOwn(allocation, category)) return { ok: false, reason: 'unknown_category' };
     if (assigned[category] >= allocation[category]) return { ok: false, reason: 'category_full' };
     if (category === TRIGGER_CATEGORIES.hiring_shortage) {
-      // Strictly below the cap for every delivered batch, partial or final:
-      // a share equal to the cap (e.g. 1 of 5 at 20%) is refused.
       const projected = (assigned[category] + 1) / Math.max(1, batchCount + 1);
-      if (projected >= targeting.hiringShortageMaxShare - 1e-9) {
+      if (projected >= targeting.hiringShortageMaxShare) {
         return { ok: false, reason: 'hiring_shortage_cap' };
       }
     }
