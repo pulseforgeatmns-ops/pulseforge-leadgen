@@ -92,6 +92,7 @@ async function discoverLiveProcurement(searchDefinition = {}, opts = {}) {
   const selected = templates.slice(0, maxQueries);
   const byId = new Map();
   const seenUrls = new Set();
+  const documentCache = { results: new Map(), count: 0 }; // one bounded retrieval budget per discovery call
   const note = (reason) => { coverage.verification.rejectedByReason[reason] = (coverage.verification.rejectedByReason[reason] || 0) + 1; };
   for (const template of selected) {
     let response;
@@ -128,6 +129,36 @@ async function discoverLiveProcurement(searchDefinition = {}, opts = {}) {
       seenUrls.add(hit.link);
       const authority = authorityFor(hit.link, allowlist);
       if (!authority.ok) { done(funnelOutcome('preliminary_screening', authority.reason)); continue; }
+      if (authority.entry.reader === 'manchester_bid_table') {
+        // Listing-table + PDF reader (SPEC-SCOUT-P0-PROCUREMENT-MANCHESTER-001). One Serp hit may
+        // verify several rows; a hit with none verified gets one accountable rejection.
+        const { verifyManchesterSolicitations } = require('./anchorManchesterProcurement');
+        const { verdicts, rowsSeen } = await verifyManchesterSolicitations(hit.link, {
+          allowlist, fetchBytesOnce: opts.fetchBytesOnce, now: opts.now, limits: opts.documentLimits, cache: documentCache,
+        });
+        coverage.manchester = { listingRows: rowsSeen, ...(coverage.manchester || {}) };
+        const verified = verdicts.filter((v) => v.verified);
+        for (const v of verdicts.filter((x) => !x.verified)) note(v.reason);
+        if (!verified.length) {
+          const v = verdicts[0];
+          outcomes.push({ hit, outcome: v.stage === 'evidence_extraction'
+            ? funnelOutcome('evidence_extraction', 'procurement_page_unverified', v.reason, { sourceInvestigation: { httpStatus: null } })
+            : funnelOutcome(v.stage, v.reason, v.stage === 'source_retrieval' ? v.detail : null, { sourceInvestigation: { httpStatus: null } }) });
+          continue;
+        }
+        let emitted = false;
+        for (const v of verified) {
+          const proc = procurementRecord(v.record);
+          if (byId.has(proc.solicitationId)) { coverage.deduped += 1; continue; }
+          emitted = true;
+          const candidate = toCandidate(v.record, searchDefinition);
+          byId.set(proc.solicitationId, candidate);
+          coverage.verification.verified += 1;
+          done({ rejected: false, candidate, sourceInvestigation: { httpStatus: v.httpStatus } });
+        }
+        if (!emitted) done(funnelOutcome('evidence_extraction', 'duplicate_solicitation', null, { sourceInvestigation: { httpStatus: null } }));
+        continue;
+      }
       const verdict = await verifyProcurementPage(hit.link, { allowlist, fetchOnce: opts.fetchOnce, now: opts.now });
       if (!verdict.verified) {
         // Funnel convention: extraction failures bucket by `detail` (the specific

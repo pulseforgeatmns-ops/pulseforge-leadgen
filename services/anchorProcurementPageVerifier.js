@@ -313,6 +313,12 @@ async function verifyProcurementPage(officialUrl, opts = {}) {
 
 module.exports = {
   CLEANING_SCOPE,
+  ET,
+  MAX_REDIRECT_HOPS,
+  REDIRECT_STATUSES,
+  dayInZone,
+  easternInstant,
+  comparableUrl,
   authorityFor,
   fetchOfficialPage,
   extractProcurementFields,
