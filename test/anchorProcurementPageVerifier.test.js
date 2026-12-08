@@ -130,9 +130,13 @@ test('network guard: private, loopback, link-local, metadata and mapped addresse
     assert.equal(guard.isPrivateAddress(ip), true, ip);
   }
   for (const ip of ['8.8.8.8', '23.45.67.89', '172.32.0.1', '2606:4700::1111']) assert.equal(guard.isPrivateAddress(ip), false, ip);
-  // Connect-time lookup: a name that resolves to loopback is refused (localhost resolves offline).
-  const err = await new Promise((resolve) => guard.safeLookup('localhost', {}, (e) => resolve(e)));
-  assert.equal(err?.code, 'private_address_forbidden');
+  // Connect-time lookup (stub resolver; no real DNS): any private answer, even mixed with a public one, is refused.
+  const lookupWith = (addresses) => new Promise((resolve) => guard.createSafeLookup((h, o, cb) => cb(null, addresses))('x.example', { all: true }, (e, a) => resolve({ e, a })));
+  assert.equal((await lookupWith([{ address: '127.0.0.1', family: 4 }])).e?.code, 'private_address_forbidden');
+  assert.equal((await lookupWith([{ address: '93.184.216.34', family: 4 }, { address: '10.0.0.8', family: 4 }])).e?.code, 'private_address_forbidden', 'rebinding / mixed answers');
+  assert.equal((await lookupWith([{ address: '169.254.169.254', family: 4 }])).e?.code, 'private_address_forbidden');
+  assert.equal((await lookupWith([])).e?.code, 'private_address_forbidden');
+  assert.equal((await lookupWith([{ address: '93.184.216.34', family: 4 }])).a[0].address, '93.184.216.34');
   // A transport failure from the lookup surfaces as an inaccessible page, not a retrieval.
   const refused = await verifyProcurementPage(URL_OK, { allowlist: ALLOWLIST, fetchOnce: async () => { throw Object.assign(new Error('x'), { code: 'private_address_forbidden' }); } });
   assert.deepEqual([refused.stage, refused.reason, refused.detail], ['source_retrieval', 'source_page_inaccessible', 'private_address_forbidden']);

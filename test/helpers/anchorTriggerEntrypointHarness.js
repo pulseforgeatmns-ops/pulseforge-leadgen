@@ -80,6 +80,15 @@ async function startHarness(t) {
       if (previous[key] === undefined) delete process.env[key];
       else process.env[key] = previous[key];
     }
+    // The app's shared pool (db.js) connects to this disposable server once any service loads it; close
+    // it BEFORE the server stops, or its idle clients receive "terminating connection" after the test
+    // ended and surface as an uncaught exception. Only touched if it was actually loaded.
+    const shared = require.cache[require.resolve('../../db')];
+    if (shared?.exports?.end) {
+      shared.exports.on('error', () => {});
+      await shared.exports.end().catch(() => {});
+    }
+    pool.on('error', () => {});
     await pool.end().catch(() => {});
     await pg.stop().catch(() => {});
   });

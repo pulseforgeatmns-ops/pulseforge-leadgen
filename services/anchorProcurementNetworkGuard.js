@@ -74,21 +74,24 @@ function forbiddenUrlReason(url) {
   return forbiddenHostReason(parsed.hostname);
 }
 
-/** dns.lookup replacement that refuses private destinations at connect time. */
-function safeLookup(hostname, options, callback) {
-  const opts = typeof options === 'function' ? {} : (options || {});
-  const cb = typeof options === 'function' ? options : callback;
-  dns.lookup(hostname, { ...opts, all: true }, (err, addresses) => {
-    if (err) return cb(err);
-    if (!addresses.length || addresses.some((a) => isPrivateAddress(a.address))) {
-      return cb(Object.assign(new Error('private_address_forbidden'), { code: 'private_address_forbidden' }));
-    }
-    return opts.all ? cb(null, addresses) : cb(null, addresses[0].address, addresses[0].family);
-  });
+/** dns.lookup replacement that refuses private destinations at connect time. `resolver` is injectable for tests. */
+function createSafeLookup(resolver = dns.lookup) {
+  return function safeLookup(hostname, options, callback) {
+    const opts = typeof options === 'function' ? {} : (options || {});
+    const cb = typeof options === 'function' ? options : callback;
+    resolver(hostname, { ...opts, all: true }, (err, addresses) => {
+      if (err) return cb(err);
+      if (!addresses || !addresses.length || addresses.some((a) => isPrivateAddress(a.address))) {
+        return cb(Object.assign(new Error('private_address_forbidden'), { code: 'private_address_forbidden' }));
+      }
+      return opts.all ? cb(null, addresses) : cb(null, addresses[0].address, addresses[0].family);
+    });
+  };
 }
+const safeLookup = createSafeLookup();
 
 function guardedHttpsAgent() {
   return new https.Agent({ lookup: safeLookup, keepAlive: false });
 }
 
-module.exports = { isPrivateAddress, forbiddenHostReason, forbiddenUrlReason, safeLookup, guardedHttpsAgent };
+module.exports = { isPrivateAddress, forbiddenHostReason, forbiddenUrlReason, createSafeLookup, safeLookup, guardedHttpsAgent };
