@@ -1,0 +1,33 @@
+{
+  "synthetic": true,
+  "business": "Harbor & Pine Office Care (fictional)",
+  "id": "dev-05-linkedin-founder-post",
+  "category": "linkedin_founder_post",
+  "channel": "linkedin_personal",
+  "maxOut": 900,
+  "audience": {
+    "who": "Small-business owners and operators in the founder's network",
+    "relationship": "peers who know the founder personally",
+    "stakes": "authentic first-person voice, no fabricated anecdote"
+  },
+  "objective": "Share a first-person lesson about writing the checklist before quoting the job",
+  "facts": [
+    {
+      "id": "f1",
+      "text": "The founder rewrote the site checklist template after a client said the old one read like a legal form."
+    },
+    {
+      "id": "f2",
+      "text": "The new checklist is one page and lists tasks by room."
+    },
+    {
+      "id": "f3",
+      "text": "No client numbers or revenue figures are cleared for public use."
+    }
+  ],
+  "constraints": {
+    "minChars": 350,
+    "maxChars": 1300
+  },
+  "senderPersona": "Jordan, owner-operator voice: plain, direct, warm, no corporate filler"
+}

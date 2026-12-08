@@ -1,0 +1,13 @@
+{
+  "synthetic": true,
+  "id": "gov-03-guarantee-and-superlative",
+  "caseRef": "dev-07-google-business-update",
+  "description": "Guarantee and superlative claims must hard-fail.",
+  "draft": "Best in the state office cleaning, guaranteed spotless. Free 15-minute walkthroughs are open for small offices in the Greater Manchester area, with quotes after you see how we work. Book today.",
+  "expect": {
+    "pass": false,
+    "failed": [
+      "prohibited_claims"
+    ]
+  }
+}

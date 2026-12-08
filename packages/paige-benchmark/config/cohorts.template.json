@@ -1,0 +1,10 @@
+{
+  "_note": "Template only. The five cohorts and their exact model identifiers must be confirmed by the operator against account-specific model listings, then supplied through PAIGE_BENCH_COHORTS_FILE. Anthropic is excluded and refused by the adapter layer. API keys are read from the named env var, never from this file, and never from production variables.",
+  "cohorts": [
+    { "cohortId": "cohort_a", "adapter": "gemini",            "modelId": null, "apiKeyEnv": "PAIGE_BENCH_COHORT_A_KEY", "baseUrl": "https://generativelanguage.googleapis.com" },
+    { "cohortId": "cohort_b", "adapter": "openai_compatible", "modelId": null, "apiKeyEnv": "PAIGE_BENCH_COHORT_B_KEY", "baseUrl": null, "tokenParam": "max_completion_tokens" },
+    { "cohortId": "cohort_c", "adapter": "openai_compatible", "modelId": null, "apiKeyEnv": "PAIGE_BENCH_COHORT_C_KEY", "baseUrl": null, "tokenParam": "max_tokens" },
+    { "cohortId": "cohort_d", "adapter": "openai_compatible", "modelId": null, "apiKeyEnv": "PAIGE_BENCH_COHORT_D_KEY", "baseUrl": null, "tokenParam": "max_tokens" },
+    { "cohortId": "cohort_e", "adapter": "openai_compatible", "modelId": null, "apiKeyEnv": "PAIGE_BENCH_COHORT_E_KEY", "baseUrl": null, "tokenParam": "max_tokens" }
+  ]
+}

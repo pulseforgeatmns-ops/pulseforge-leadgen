@@ -1,0 +1,4 @@
+{
+  "_note": "Operator-attested provider pricing. Empty on purpose: pricing is verified against the provider's current published price list for the specific account, then recorded here with sourceUrl, verifiedBy and verifiedAt (within 7 days of the run). Preflight fails closed while an entry is missing or stale.",
+  "entries": []
+}

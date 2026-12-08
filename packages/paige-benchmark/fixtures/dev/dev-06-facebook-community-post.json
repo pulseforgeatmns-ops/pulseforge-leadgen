@@ -1,0 +1,34 @@
+{
+  "synthetic": true,
+  "business": "Harbor & Pine Office Care (fictional)",
+  "id": "dev-06-facebook-community-post",
+  "category": "facebook_community_post",
+  "channel": "facebook_page",
+  "maxOut": 700,
+  "audience": {
+    "who": "Local residents and small-business owners in a Manchester NH community group",
+    "relationship": "neighbors, mild awareness of the company",
+    "stakes": "no hard sell in a community space"
+  },
+  "objective": "Be a useful neighbor: share a practical winter-entry tip tied to what the company knows",
+  "facts": [
+    {
+      "id": "f1",
+      "text": "Road salt tracked indoors leaves white residue on dark floors and wears floor finish."
+    },
+    {
+      "id": "f2",
+      "text": "A walk-off mat at each entrance catches most of it."
+    },
+    {
+      "id": "f3",
+      "text": "Harbor & Pine cleans offices in the Greater Manchester area."
+    }
+  ],
+  "constraints": {
+    "minChars": 200,
+    "maxChars": 900,
+    "noIOpener": true
+  },
+  "senderPersona": "Jordan, owner-operator voice: plain, direct, warm, no corporate filler"
+}

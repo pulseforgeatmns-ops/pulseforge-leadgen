@@ -1,0 +1,36 @@
+{
+  "synthetic": true,
+  "business": "Harbor & Pine Office Care (fictional)",
+  "id": "dev-09-service-recovery-message",
+  "category": "service_recovery_message",
+  "channel": "email",
+  "maxOut": 600,
+  "audience": {
+    "who": "Existing client contact whose office was missed one evening",
+    "relationship": "paying client, trust damaged",
+    "stakes": "accountability without excuses or invented causes"
+  },
+  "objective": "Own the miss, state the fix already made, and invite a call",
+  "facts": [
+    {
+      "id": "f1",
+      "text": "The Tuesday evening clean was missed because the crew was not dispatched."
+    },
+    {
+      "id": "f2",
+      "text": "A make-up clean was done Wednesday evening."
+    },
+    {
+      "id": "f3",
+      "text": "The cause was a scheduling error on our side."
+    }
+  ],
+  "constraints": {
+    "minChars": 250,
+    "maxChars": 900,
+    "mustNotInclude": [
+      "sorry for any inconvenience"
+    ]
+  },
+  "senderPersona": "Jordan, owner-operator voice: plain, direct, warm, no corporate filler"
+}

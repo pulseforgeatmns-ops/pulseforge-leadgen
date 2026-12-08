@@ -1,0 +1,37 @@
+{
+  "synthetic": true,
+  "business": "Harbor & Pine Office Care (fictional)",
+  "id": "dev-01-cold-outbound-email",
+  "category": "cold_outbound_email",
+  "channel": "email",
+  "maxOut": 700,
+  "audience": {
+    "who": "Office manager at a 12-person accounting practice that has never heard of us",
+    "relationship": "cold, no prior contact",
+    "stakes": "low trust, short attention"
+  },
+  "objective": "Earn a reply or a 15-minute walkthrough booking without pressure",
+  "facts": [
+    {
+      "id": "f1",
+      "text": "Harbor & Pine Office Care cleans small professional offices in the Greater Manchester NH area."
+    },
+    {
+      "id": "f2",
+      "text": "Crews work after hours so staff never share the space with cleaners."
+    },
+    {
+      "id": "f3",
+      "text": "A free 15-minute walkthrough is offered before any quote."
+    }
+  ],
+  "constraints": {
+    "minChars": 350,
+    "maxChars": 1100,
+    "mustInclude": [
+      "opt[- ]?out|unsubscribe|not interested|no need to reply|just say (?:the word|so)"
+    ],
+    "noIOpener": false
+  },
+  "senderPersona": "Jordan, owner-operator voice: plain, direct, warm, no corporate filler"
+}

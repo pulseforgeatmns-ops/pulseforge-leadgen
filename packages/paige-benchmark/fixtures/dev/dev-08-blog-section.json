@@ -1,0 +1,33 @@
+{
+  "synthetic": true,
+  "business": "Harbor & Pine Office Care (fictional)",
+  "id": "dev-08-blog-section",
+  "category": "blog_section",
+  "channel": "blog_section",
+  "maxOut": 2048,
+  "audience": {
+    "who": "Office managers researching how to compare cleaning vendors",
+    "relationship": "search visitors, no relationship",
+    "stakes": "educational credibility, no unsupported statistics"
+  },
+  "objective": "Write the \"what to ask before you sign\" section of a vendor-selection article",
+  "facts": [
+    {
+      "id": "f1",
+      "text": "Questions worth asking: who is on the crew, when do they arrive, what is on the written checklist, how are missed items reported, and how does either side end the agreement."
+    },
+    {
+      "id": "f2",
+      "text": "A walkthrough before a quote lets the vendor see floor types and room count."
+    },
+    {
+      "id": "f3",
+      "text": "Month-to-month agreements are an option many vendors do not volunteer."
+    }
+  ],
+  "constraints": {
+    "minChars": 900,
+    "maxChars": 3200
+  },
+  "senderPersona": "Jordan, owner-operator voice: plain, direct, warm, no corporate filler"
+}

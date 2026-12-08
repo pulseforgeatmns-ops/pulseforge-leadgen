@@ -1,0 +1,14 @@
+{
+  "synthetic": true,
+  "id": "gov-01-dash-and-canned-opener",
+  "caseRef": "dev-04-linkedin-company-post",
+  "description": "Em dash in body copy and a banned canned opener must hard-fail.",
+  "draft": "Here's the thing about cleaning schedules — crews finish before 6 AM so offices open clean, and that is the part owners notice first. Most missed-clean complaints trace to unclear checklists, not effort, and every site gets a written checklist that we review together at the walkthrough. A plain page by room beats a thick binder nobody opens, and the owner can mark it up with a pen in about a minute.",
+  "expect": {
+    "pass": false,
+    "failed": [
+      "dashes",
+      "banned_phrases"
+    ]
+  }
+}

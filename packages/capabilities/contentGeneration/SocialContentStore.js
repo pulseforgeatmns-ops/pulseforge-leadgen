@@ -169,7 +169,15 @@ function mapRow(row) {
   });
 }
 
+// PAIGE-P0-004: migrations own this schema (services/paigeSchemaContract.js). With
+// PAIGE_SCHEMA_MODE=verify this only checks the database and never writes: no DDL and,
+// importantly, none of the legacy-state UPDATE that the legacy path repeats on every call.
 async function ensureSocialContentArtifactsTable(db) {
+  const { ensureOrVerify } = require('../../../services/paigeSchemaContract');
+  return ensureOrVerify(db, ['paige_social_content_artifacts'], () => legacyEnsureSocialContentArtifactsTable(db));
+}
+
+async function legacyEnsureSocialContentArtifactsTable(db) {
   await db.query(`
     CREATE TABLE IF NOT EXISTS paige_social_content_artifacts (
       id UUID PRIMARY KEY,

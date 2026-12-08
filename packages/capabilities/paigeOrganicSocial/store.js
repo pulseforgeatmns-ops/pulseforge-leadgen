@@ -75,7 +75,17 @@ function normalizeSignal(row) {
   };
 }
 
+const ORGANIC_SOCIAL_TABLES = Object.freeze(['paige_media_assets', 'paige_content_backlog', 'paige_social_platform_history']);
+
+// PAIGE-P0-004: migrations own this schema (services/paigeSchemaContract.js). With
+// PAIGE_SCHEMA_MODE=verify this only checks the database against them and never writes.
+// The DDL below is the pre-cutover legacy path; test/paigeSchemaOwnership.test.js fails if it drifts.
 async function ensureOrganicSocialSchema(db) {
+  const { ensureOrVerify } = require('../../../services/paigeSchemaContract');
+  return ensureOrVerify(db, ORGANIC_SOCIAL_TABLES, () => legacyEnsureOrganicSocialSchema(db));
+}
+
+async function legacyEnsureOrganicSocialSchema(db) {
   await db.query('CREATE EXTENSION IF NOT EXISTS pgcrypto');
   await db.query(`
     CREATE TABLE IF NOT EXISTS paige_media_assets (
@@ -99,6 +109,10 @@ async function ensureOrganicSocialSchema(db) {
       metadata JSONB NOT NULL DEFAULT '{}'::jsonb,
       UNIQUE (client_id, drive_file_id)
     );
+  `);
+  await db.query(`
+    CREATE INDEX IF NOT EXISTS paige_media_assets_client_discovered_idx
+      ON paige_media_assets (client_id, discovered_at DESC);
   `);
   await db.query(`
     CREATE TABLE IF NOT EXISTS paige_content_backlog (

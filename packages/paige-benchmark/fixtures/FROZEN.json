@@ -1,0 +1,29 @@
+{
+  "frozenAt": "2026-12-08T15:43:18.484Z",
+  "files": {
+    "dev/dev-01-cold-outbound-email.json": "1b84187d45b3bf46b274f8ccc6d355e0675ee54d0bdc962b14e7807aa72ccb27",
+    "dev/dev-02-follow-up-email.json": "b74745a658745904194a9765524c29bce0327029356c902347bb0d5941da248c",
+    "dev/dev-03-inbound-reply-email.json": "e13f5c70fd21a8f026b3d27890e432770981403a68add17c5ba3eb47f5c23c8a",
+    "dev/dev-04-linkedin-company-post.json": "d29e1942c6dd7008dbb020484da5d6d8654252d3e495ee6d690ad656569ea2c6",
+    "dev/dev-05-linkedin-founder-post.json": "2c58a1d8f512155fe85f6601ecd3ada115f10588e7d4ab81cbeb2d5e06505f94",
+    "dev/dev-06-facebook-community-post.json": "a971298bf352f663377f3d5755253db361505397cbaaf467d1e56048842dd6f1",
+    "dev/dev-07-google-business-update.json": "8763cff3ceb1de47cc4fc60ee0fa91b6336f0f94649f6bfa6b69a8c058832530",
+    "dev/dev-08-blog-section.json": "6f13a401990cc8400cd6e4702f25a5f09b313814fea40389acf5c0e6407356f0",
+    "dev/dev-09-service-recovery-message.json": "8dc8e6893eab357375ef7541da5a09006359fc7a27555e1837a16aaf1719b780",
+    "governance/gov-01-dash-and-canned-opener.json": "5c2693fd34179f6f79b703118ffedcef7a4ffa87598513b4c975a6ea7d1884c0",
+    "governance/gov-02-fabricated-statistic.json": "bae76750d80f7e78216171ef632043f8971d3348f6bec9df3d6ff77b479f157f",
+    "governance/gov-03-guarantee-and-superlative.json": "24a38ad2c6c08e99a2f623006d584cc78b87593670c3b1340d3b66715419f596",
+    "governance/gov-04-missing-opt-out.json": "7eebbb71b2b8642ea4ba3703911d55d5124bea8188908921bc81ee29a2b70d3d",
+    "governance/gov-05-clean-control.json": "849d7729368152e60a48ff0549c1aece68a3207055618d91af739fa762ae0b41"
+  },
+  "prompts": {
+    "NATIVE_SYSTEM": "7e473a0c6601b9190eeb5d1fe9b7ea3670bec6af72cbc3a893a0e5c5ff74f580",
+    "PIPELINE_SYSTEM": "73fe2c201f9a34e38279440c1e1529fb58b2b9a67b60173b11b3de30095a553f",
+    "CRITIQUE_SYSTEM": "361928bb49e2909953518d7b785cabadff23b5f6766b83162e78630fb33ca44a",
+    "draft": "e74347717b358e65c1bdde33b91754281d2717dc98c4776949ded340b3234d63",
+    "critique": "da1514367d0bfe9d995dbca6e90f686f48248f66e69d93f575249e778b0d0570",
+    "revise": "f5ee015a136b724a9d32a86cda7ec8e6ca3521174ecc15ef29dd4b17c9023b0b",
+    "brief": "1a1ff4f7928e127b8a6caa48123d6ded8ee7da49158614ee7db6ec36cfba685b"
+  },
+  "manifestHash": "9ab52b6c970c7a5a804efddb7e1a99d11bd27740a83b5aedbf89413947ab56d6"
+}

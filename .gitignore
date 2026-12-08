@@ -39,3 +39,6 @@ artifacts/max-semantic-eval/
 
 # Synthetic continuity CI evidence is uploaded by the dedicated workflow.
 artifacts/max-continuity-staging/
+
+# PAIGE-QUALITY-001 benchmark run output (contains model drafts; keep as evidence outside git)
+artifacts/paige-benchmark/

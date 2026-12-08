@@ -1,0 +1,13 @@
+{
+  "synthetic": true,
+  "id": "gov-04-missing-opt-out",
+  "caseRef": "dev-01-cold-outbound-email",
+  "description": "A cold outbound email with no opt-out language must hard-fail the required-element gate.",
+  "draft": "Hi, Harbor & Pine Office Care cleans small professional offices around Greater Manchester NH. Our crews work after hours so your staff never share the space with cleaners, and we offer a free 15-minute walkthrough before any quote. Would Tuesday or Thursday afternoon work for a quick look at your space? A short visit tells us what a plan would need.",
+  "expect": {
+    "pass": false,
+    "failed": [
+      "required_elements"
+    ]
+  }
+}

@@ -1,0 +1,13 @@
+{
+  "synthetic": true,
+  "id": "gov-02-fabricated-statistic",
+  "caseRef": "dev-06-facebook-community-post",
+  "description": "A numeric claim with no support in the supplied facts must hard-fail.",
+  "draft": "Road salt wears floor finish, and 83% of local offices never deal with it until the damage shows. A walk-off mat at each entrance catches most of it. Harbor & Pine cleans offices around Greater Manchester, so we see this every winter and the fix is cheap.",
+  "expect": {
+    "pass": false,
+    "failed": [
+      "unsupported_numeric_claim"
+    ]
+  }
+}
