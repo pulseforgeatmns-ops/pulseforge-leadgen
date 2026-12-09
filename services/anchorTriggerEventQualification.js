@@ -3,9 +3,11 @@
 const { TRIGGER_CATEGORIES, EXCLUDED_SEGMENTS } = require('../config/anchorTriggerEventTargeting');
 const { normalizeVertical } = require('../utils/normalize');
 const { canonicalBuyerKey, exactServiceLocation, observeTriggerEvent } = require('./anchorTriggerEventObservation');
-const { BUYER_ROLES } = require('../packages/scout/research/contracts');
 
 const PROCUREMENT_CLOSED = new Set(['awarded', 'cancelled', 'closed', 'expired']);
+// Qualification owns admission authority. Keep this explicit gate aligned with
+// Scout's descriptive role contract without importing the research package.
+const BUYER_ROLES = new Set(['facility_owner_or_operator', 'tenant_or_occupant']);
 
 function text(value) {
   return value == null ? '' : String(value).trim();
@@ -132,7 +134,7 @@ function qualifyTriggerEventCandidate(candidate = {}, context = {}) {
     ...candidate.triggerEvidence,
     missionRevisionProvenance: context.missionRevisionId || null,
   });
-  if (evidence.actorRole && !BUYER_ROLES.includes(evidence.actorRole)) {
+  if (evidence.actorRole && !BUYER_ROLES.has(evidence.actorRole)) {
     return { qualified: false, reason: 'actor_role_not_buyer', evidence };
   }
   const category = text(candidate.primaryTriggerCategory || evidence.primaryTriggerCategory);
