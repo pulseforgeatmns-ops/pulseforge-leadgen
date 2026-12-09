@@ -8,8 +8,20 @@ const manifestPath=path.join(__dirname,'fixtures.v1.json');
 const attestationPath=path.join(__dirname,'stage1-pricing-attestation.local.json');
 const runsPath=path.join(__dirname,'runs');
 const EXPECTED_FREEZE_SHA='37e71460ecb17a6ae17608f67d6c8407b5c8b73bc35facc1cca953b9a8532a95';
-const LIMITS=Object.freeze({maxRequests:270,maxInputTokens:1620000,maxOutputTokens:1105920,maxUsd:11,developmentMaxUsd:22});
+const LIMITS=Object.freeze({maxRequests:45,maxInputTokens:1620000,maxOutputTokens:1105920,maxUsd:11,developmentMaxUsd:22});
+const BILLING_RISK_TEXT='Provider billing can exceed application estimates; provider-side controls are not relied on to enforce the $11 Stage 1 and $22 development execution budgets.';
 const sha=x=>crypto.createHash('sha256').update(x).digest('hex');
+function validProviderControl(control){
+  if(!control||typeof control!=='object'||Array.isArray(control)||
+    Object.hasOwn(control,'configured')||
+    typeof control.accountOrProject!=='string'||!control.accountOrProject.trim()||
+    control.accountOrProject.startsWith('REPLACE_'))return false;
+  if(control.state==='enforced')return control.reason==='hard_cap_confirmed'&&
+    Number.isFinite(control.hardCapUsd)&&control.hardCapUsd>0&&control.hardCapUsd<=11;
+  if(control.state==='unenforced')return control.hardCapUsd===null&&
+    ['no_cap_configured','unenforced_limit','delayed_enforcement'].includes(control.reason);
+  return false;
+}
 function inspectLocal({env=process.env,now=new Date(),pricingAttestationPath=attestationPath}={}){
   const blockers=[];
   let freeze=null,attestation=null,budgetPlan=null;
@@ -49,15 +61,21 @@ function inspectLocal({env=process.env,now=new Date(),pricingAttestationPath=att
     try{
       attestation=JSON.parse(fs.readFileSync(pricingAttestationPath,'utf8'));
       const controls=attestation.providerSpendingControls;
+      const app=attestation.applicationExecutionBudget;
+      const acknowledgment=attestation.billingRiskAcknowledgment;
       if(attestation.checkedAt!==day||!attestation.reviewer||String(attestation.reviewer).startsWith('REPLACE_')||
         attestation.googleSource!==PRICE_SOURCE.google||attestation.openaiSource!==PRICE_SOURCE.openai||
-        !attestation.accountLimitsConfirmed||attestation.accountLimitsConfirmed.stage1Usd!==11||
-        attestation.accountLimitsConfirmed.developmentUsd!==22||
+        !app||app.stage1Usd!==LIMITS.maxUsd||app.developmentUsd!==LIMITS.developmentMaxUsd||
+        app.maxRequests!==LIMITS.maxRequests||app.maxInputTokens!==LIMITS.maxInputTokens||
+        app.maxOutputTokens!==LIMITS.maxOutputTokens||
         !Number.isFinite(attestation.priorDevelopmentUsd)||attestation.priorDevelopmentUsd<0||
         attestation.priorDevelopmentUsd>11||
-        ['google','openai'].some(p=>!controls?.[p]?.configured||!controls[p].accountOrProject||
-          String(controls[p].accountOrProject).startsWith('REPLACE_')||
-          !Number.isFinite(controls[p].stage1Usd)||controls[p].stage1Usd<=0||controls[p].stage1Usd>11)||
+        !controls||Object.keys(controls).sort().join(',')!=='google,openai'||
+        ['google','openai'].some(p=>!validProviderControl(controls[p]))||
+        acknowledgment?.accepted!==true||acknowledgment.text!==BILLING_RISK_TEXT||
+        acknowledgment.acknowledgedBy!==attestation.reviewer||
+        !Number.isFinite(Date.parse(acknowledgment.acknowledgedAt))||
+        acknowledgment.acknowledgedAt.slice(0,10)!==day||
         Object.keys(MODELS).some(m=>attestation.models?.[m]?.input!==MODELS[m].input||
           attestation.models?.[m]?.output!==MODELS[m].output))blockers.push('pricing_or_provider_controls_attestation_invalid');
     }catch{blockers.push('pricing_or_provider_controls_attestation_invalid');}
@@ -68,8 +86,8 @@ function inspectLocal({env=process.env,now=new Date(),pricingAttestationPath=att
     blockers.push('existing_run_requires_reconciliation');
   return {freeze,attestation,budgetPlan,blockers};
 }
-async function inspectNativeReadiness({env=process.env,fetchFn=fetch,now=new Date()}={}){
-  const local=inspectLocal({env,now});
+async function inspectNativeReadiness({env=process.env,fetchFn=fetch,now=new Date(),pricingAttestationPath=attestationPath}={}){
+  const local=inspectLocal({env,now,pricingAttestationPath});
   let access={ready:false,google:{credentialPresent:!!env.PAIGE_BENCHMARK_GEMINI_API_KEY,available:[]},
     openai:{credentialPresent:!!env.PAIGE_BENCHMARK_OPENAI_API_KEY,available:[]}};
   if(!local.blockers.some(b=>b.startsWith('production_capability_present:'))){
@@ -79,4 +97,4 @@ async function inspectNativeReadiness({env=process.env,fetchFn=fetch,now=new Dat
   return {ready:local.blockers.length===0,blockers:local.blockers,freeze:local.freeze,
     attestation:local.attestation,budgetPlan:local.budgetPlan,access};
 }
-module.exports={inspectLocal,inspectNativeReadiness,LIMITS,EXPECTED_FREEZE_SHA};
+module.exports={inspectLocal,inspectNativeReadiness,LIMITS,EXPECTED_FREEZE_SHA,BILLING_RISK_TEXT};
