@@ -304,6 +304,13 @@ test('terminal transcript reconstruction pins both identical captures and refuse
       attempts: 1, settled: 1, uncertain: 0, overruns: 0, openReservations: 0, refused: null } };
   const transcript = Buffer.from(`user@render:/app$ cat /tmp/scout-field-labels.json\n${JSON.stringify(original, null, 2)}\nuser@render:/app$ cat again\n${JSON.stringify(original, null, 2)}\n`);
   assert.equal(extractCapturedArtifact(transcript).occurrences, 2);
+  const syntheticTranscriptFile = path.join(dir, 'synthetic-transcript.txt');
+  fs.writeFileSync(syntheticTranscriptFile, transcript);
+  const cliInspection = require('node:child_process').spawnSync(process.execPath,
+    [path.join(__dirname, '../scripts/scoutFieldLabeling.js'), '--inspect-transcript',
+      '--transcript', syntheticTranscriptFile], { encoding: 'utf8' });
+  assert.equal(cliInspection.status, 2);
+  assert.match(cliInspection.stderr, /unrecognized_transcript_provenance/);
   assert.throws(() => requireDurableRoot(dir), /approved_persistent_mount_required/);
   const mountInfo = `1 0 8:1 / ${dir} rw - ext4 /dev/fake rw\n`;
   const saved = reconstructTranscript({ corpus, transcriptBytes: transcript, durableRoot: dir,

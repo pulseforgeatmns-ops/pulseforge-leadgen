@@ -48,6 +48,8 @@ and a report containing both hashes, response hash, usage, charge, evidence
 checks and missing original metadata. The reconstructed artifact gets its own
 SHA-256 after storage; that hash is not the lost Render file hash. Distinct
 artifact captures, altered source/cost fields, or a tampered transcript fail.
+The CLI pins both supplied capture hashes and refuses any changed transcript
+before reconstruction or paid continuation.
 
 ## Durable storage prerequisite
 
