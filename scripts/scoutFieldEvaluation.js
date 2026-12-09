@@ -225,10 +225,14 @@ async function runLive({ corpus, reference, modelId, outFile, client }) {
     if (result.telemetry?.stopReason && !(served === modelId || served?.startsWith(`${modelId}-`))) {
       artifact.abortReason = 'served_model_mismatch'; break;
     }
-    if (result.status === 'degraded' && /^http_4\d\d$/.test(result.reason || '')) break;
-    if (artifact.rows.slice(-3).every(row => row.status === 'degraded') && artifact.rows.length >= 3) break;
+    if (result.status === 'degraded' && /^http_4\d\d$/.test(result.reason || '')) {
+      artifact.abortReason = 'provider_request_rejected'; break;
+    }
+    if (artifact.rows.slice(-3).every(row => row.status === 'degraded') && artifact.rows.length >= 3) {
+      artifact.abortReason = 'three_consecutive_degraded_readings'; break;
+    }
   }
-  artifact.status = artifact.rows.length === MAX_CALLS ? 'complete' : 'aborted';
+  artifact.status = artifact.rows.length === MAX_CALLS && !artifact.abortReason ? 'complete' : 'aborted';
   artifact.acceptance = score(artifact.rows, reference.ref);
   artifact.finishedAt = new Date().toISOString();
   save();

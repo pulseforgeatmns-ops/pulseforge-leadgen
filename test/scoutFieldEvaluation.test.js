@@ -93,6 +93,27 @@ test('mocked compact transport remains one dispatch per page and scored separate
   assert.equal(calls.length, 24, 'rerun never redispatches');
 });
 
+test('provider HTTP 400 on the final page still aborts the held-out run', async t => {
+  const dir = sample(t);
+  const corpus = loadCorpus(dir);
+  let calls = 0;
+  const client = { messages: { create: async () => {
+    calls++;
+    if (calls === 24) throw Object.assign(new Error('invalid request'), { status: 400 });
+    return { stop_reason: 'end_turn', model, usage: { input_tokens: 1000, output_tokens: 100 },
+      content: [{ type: 'text', text: JSON.stringify({ version: 'scout_evidence_reading_v1',
+        verdict: 'no_event', documentType: 'news_article', sourceContainsInstructions: false,
+        publicationDateJson: '{"value":null,"quotes":[]}', events: [] }) }] };
+  } } };
+  const reference = { referenceSha256: 'a'.repeat(64), ref: { cases: corpus.pages.map(page => ({
+    id: page.id, expectedDisposition: 'reject', events: [] })) } };
+  const artifact = await runLive({ corpus, reference, modelId: model, outFile: path.join(dir, 'run.json'), client });
+  assert.equal(calls, 24);
+  assert.equal(artifact.status, 'aborted');
+  assert.equal(artifact.abortReason, 'provider_request_rejected');
+  assert.equal(artifact.rows[23].reason, 'http_400');
+});
+
 test('held-out scoring keeps false admissions and wrong purchasing roles as failures', () => {
   const reference = { cases: [{ id: 'p01', expectedDisposition: 'qualified',
     events: [{ organizationName: 'Actual Operator', city: 'Nashua', eventDate: '2026-12-01', category: 'opening_or_expansion' }],
