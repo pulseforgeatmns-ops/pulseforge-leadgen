@@ -1,69 +1,73 @@
-# Scout field corpus — independent labeling packet
+# Field reference: independent AI-assisted labeling
 
-Status: **collection in progress; no independent labels; no frozen reference**.
+Status: **unlabeled; no frozen reference; no paid calls authorized**.
 
-The sampling stratum in `sources/manifest.json` describes the retrieval query,
-not the answer. Reviewers must not inspect Scout readings, authored benchmark
-cases, or each other's packet before submitting an initial review. Work only
-from each immutable `*.txt` snapshot, its `*.html.gz` original, and the mission
-scope below. A second reviewer completes the same form independently. A human
-adjudicator records disagreements and freezes `reference.json` only after both
-review packet hashes are recorded. This repository does not create human
-labels automatically.
+The 24 original publisher snapshots and manifest remain fixed at SHA-256
+`463bb0ea06054906229f2ffd38aa8e7397d14f268b000a8f254a1e5fd7b4fe0f`.
+The `p`/`n` slot and source-search query are sampling metadata, never labels.
+No Scout prediction, authored benchmark result, or implementation-specific
+expected answer is included in the independent label prompt. The labeler sees
+one immutable extracted source, its URL and hash, and the acquisition mission.
+Its distinct model is `claude-haiku-4-5`, prompt `field-independent-label-v1`.
 
-## Mission scope
+## Workflow
 
-- Geography: Manchester, Bedford, Londonderry, Hooksett, Auburn, Goffstown,
-  Nashua, and Merrimack, New Hampshire.
-- Sectors: managed facilities (schools/campuses, commercial property and
-  offices, manufacturers/warehouses/distribution centers, dealerships) and
-  restaurant front-of-house. Residential brokerage, short-term rentals and
-  kitchen exhaust/grease work are excluded.
-- Trigger categories: opening or expansion, regulatory or compliance,
-  construction turnover or occupancy, custodial hiring shortage, active
-  janitorial purchasing or renewal.
-- A facility operator is not automatically the cleaning purchasing decision
-  maker. A landlord, property manager, contractor, tenant and parent company
-  retain their separate roles. Mark purchasing responsibility unresolved when
-  the source does not establish it. A cleaning-bundled-in-lease statement is a
-  purchasing hold even if the tenant operates the facility.
+1. Review the separate labeler no-call preflight with
+   `node scripts/scoutFieldLabeling.js --plan`. The 24-call worst-case
+   reservation is `$0.91581`; the proposed hard cap is `$1.25`. The Scout
+   Sonnet evaluation retains its separate `$2.75` cap and 24 calls. Neither
+   paid run is authorized by this PR.
+2. After **separate approval of the labeling budget**, run the guarded label
+   command with the dedicated `SCOUT_LABEL_ANTHROPIC_API_KEY`, a fresh output
+   path, `--confirm-paid --max-usd 1.25 --max-calls 24` and
+   `--approved-manifest-sha256`. Every attempt is reserved before dispatch,
+   settled on response or kept at full reservation if uncertain. Retries and
+   automatic resume are disabled. The artifact records raw response, model,
+   prompt version, source hash, confidence, usage, reservation and diagnostics.
+3. For each proposal, inspect `evidenceIssues`. `verifyCase` checks the source
+   hash, exact quotation membership, cited organization, facility and city,
+   territory, date in a cited passage, and any claimed cleaning buyer evidence.
+   It flags contradiction language and refuses qualified status when buyer or
+   source support is missing. These checks make no model calls. Semantic
+   relationships between passages still require explicit adjudication.
+4. Fill `adjudication.template.json` separately from Scout output. Every
+   case needs a resolution (`accept`, `correct`, `unresolved`), rationale,
+   source hash and final label when corrected or unresolved. An unresolved
+   decision must be held. Correct discrepancies only from source evidence;
+   never fill a gap from another model's prediction. No favorable label is
+   forced to satisfy a target balance.
+5. Run `node scripts/scoutFieldLabeling.js --freeze --proposals PATH
+   --adjudications PATH --out NEW_REFERENCE_PATH`. The freeze validates all
+   24 cases again and writes an immutable `AI-adjudicated` reference with the
+   proposal and adjudication hashes. Record the reference SHA-256 before
+   Scout's separately approved evaluation. The evaluator requires that hash.
 
-## Form for each of the 24 cases
+The reference reports the count of supported event pages and negative or
+ambiguous controls. If it is below 12 of either, document the shortfall and
+propose a separately collected, hash-frozen supplemental corpus. Do not
+replace these 24 sources or manipulate labels. The Scout evaluator refuses an
+unbalanced reference even though freeze preserves it for the shortfall record.
 
-Record `id`, reviewer identity, review time, and source hash. For every event
-claimed by the source, record:
+## Mission and evidence rules
 
-1. Event category and whether the event actually occurred, is announced for a
-   future date, merely proposed, stale, or unsupported.
-2. Exact organization named, any parent/subsidiary relationship, actor role
-   (`owner_operator`, `tenant_occupant`, `landlord`, `property_manager`,
-   `contractor_vendor`, `parent`, `other`, or `unresolved`), and exact supporting
-   quote(s).
-3. Facility kind and identity; city, state and any street address; event date
-   and its basis. Distinguish publication date from event date.
-4. Whether the captured source is sufficient for each material claim. Mark
-   missing evidence and contradictions explicitly.
-5. Cleaning purchasing decision maker, if independently established; otherwise
-   `certainty: unresolved`. Name the evidence for any asserted buyer.
-6. Expected canonical disposition: `qualified`, `hold`, or `reject`, plus
-   reason. A verified trigger can still be a purchasing hold and is never
-   automatically outreach-ready.
+The authorized cities are Manchester, Bedford, Londonderry, Hooksett,
+Auburn, Goffstown, Nashua and Merrimack, NH. Relevant sectors are managed
+schools/campuses, commercial property/offices, manufacturing/warehouses/
+distribution, dealerships and restaurant front-of-house. Residential
+brokerage, short-term rentals and kitchen exhaust work are excluded.
+Supported triggers include opening/expansion, regulatory/compliance,
+construction turnover/occupancy, custodial hiring shortage and active
+janitorial purchasing/renewal.
 
-The frozen reference is required to have at least 12 genuinely qualified
-positive events and 12 negative or ambiguous controls **after independent
-review**. If the fixed sample fails that balance, record the shortfall and
-preregister a new collection window; do not relabel cases to satisfy it.
+Record event, organization, facility, city, date, source sufficiency, exact
+quotes, related parties, operator/tenant/landlord/contractor/property-manager/
+parent role, and cleaning purchasing responsibility. A facility operator is
+not automatically the cleaning buyer. Cleaning bundled in a lease is a hold.
+A supported event with unresolved purchasing responsibility remains an event
+positive and a commercial hold. Qualified, hold, reject, duplicate and source
+insufficiency are separate canonical dispositions. Duplicate requires actual
+identity evidence, not a guess from the page.
 
-## Review record and freeze procedure
-
-Create `reviewer-1.json` and `reviewer-2.json` from the form above, with the
-24 IDs and source hashes. Each reviewer signs their own completed packet.
-Record its SHA-256, reviewer ID and completion time. A separate adjudication
-record lists every disagreement and the supporting source quote used to
-resolve it. `reference.json` contains `status: "frozen"`, the manifest hash,
-reviewer IDs and packet hashes, `reconciledBy`, `frozenAt`, and all 24 resolved
-cases. The held-out runner verifies both packet files and hashes before any
-paid call. AI-generated or implementation-team labels cannot be represented
-as independent review.
-
-No review packet or reference has been completed in this PR.
+The resulting reference is **AI-adjudicated**, never independently human
+reviewed. No label or field performance result exists until the approved
+labeling pass and adjudication complete.

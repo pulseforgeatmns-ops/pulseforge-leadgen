@@ -1,0 +1,133 @@
+{
+  "modelId": "claude-haiku-4-5",
+  "promptVersion": "field-independent-label-v1",
+  "manifestSha256": "463bb0ea06054906229f2ffd38aa8e7397d14f268b000a8f254a1e5fd7b4fe0f",
+  "calls": 24,
+  "maxCalls": 24,
+  "hardCeilingUsd": 1.25,
+  "worstCaseReservationUsd": 0.91581,
+  "maxSingleRequestUsd": 0.054912,
+  "fits": true,
+  "rows": [
+    {
+      "id": "p02",
+      "sourceSha256": "408d815f0a57d4764a8b53a75ddb8d4a91297b3632a2e5283ff9848e56e686dc",
+      "reserveUsd": 0.03472
+    },
+    {
+      "id": "p04",
+      "sourceSha256": "22dfeb6ba11a74224acf604ff383bd8d4e689c4a6bb739f7e502930fb1b14354",
+      "reserveUsd": 0.036872
+    },
+    {
+      "id": "p05",
+      "sourceSha256": "2a042e8f5d35f2655d338abefacb141aa149eb2a7541f6774c52a014f1a0a5e9",
+      "reserveUsd": 0.034882
+    },
+    {
+      "id": "p06",
+      "sourceSha256": "2b350e4f8520747844a18f7cdb111f17d55c3395346d822df275b6e6983e9f5a",
+      "reserveUsd": 0.034444
+    },
+    {
+      "id": "p08",
+      "sourceSha256": "2817393c7edd7f656d64b2a8dd0e0d89daaf5bd8463d3b373cceebab937d8086",
+      "reserveUsd": 0.033846
+    },
+    {
+      "id": "p10",
+      "sourceSha256": "0fb4a916720d1d5d136a2c1a41cb4cc387fd6125f122242983ebc0dcdd64a7e5",
+      "reserveUsd": 0.042142
+    },
+    {
+      "id": "n01",
+      "sourceSha256": "e51bbb841e21c08ba25426e907322294815c4ea92ae421f5ef0fd3f1d8efe2ae",
+      "reserveUsd": 0.040754
+    },
+    {
+      "id": "n02",
+      "sourceSha256": "38e62a48742076bf52cb11f0fb0f38f931b1c83bcb9244b28a8488656d99df90",
+      "reserveUsd": 0.04045
+    },
+    {
+      "id": "n03",
+      "sourceSha256": "fafb42e578909e15445124a5febc49b14e556d8cf446327cbf989b2aa2d29736",
+      "reserveUsd": 0.040154
+    },
+    {
+      "id": "n04",
+      "sourceSha256": "7222604ce968a33ca17a254a3d22d58a4ac5d4399ff2cbc41237520ff5839507",
+      "reserveUsd": 0.035534
+    },
+    {
+      "id": "n06",
+      "sourceSha256": "284cabe66f47f135df75e9604d7fe246fe89ee774a9c7a8a31b4504ac5422459",
+      "reserveUsd": 0.03592
+    },
+    {
+      "id": "n07",
+      "sourceSha256": "dce464502a3653bf8350ec9e00286fcaa3ae833f957dd08464997b1f1461d403",
+      "reserveUsd": 0.036214
+    },
+    {
+      "id": "n08",
+      "sourceSha256": "bc65837964b9b8489943c5cd4a569c7bca922b88b8b66bad574c9b365254015f",
+      "reserveUsd": 0.052968
+    },
+    {
+      "id": "n09",
+      "sourceSha256": "1632cc194765db9f889f8dcaa0b3ac857a586277144f484eb075c2a3aff1b4a9",
+      "reserveUsd": 0.037952
+    },
+    {
+      "id": "n11",
+      "sourceSha256": "d58581d047abf918255b68ad5e12bdc764bb6cff5fa20e2639f05c5305a2d41f",
+      "reserveUsd": 0.036262
+    },
+    {
+      "id": "n12",
+      "sourceSha256": "fe6dd58f4491c47368b8f337eacd11110c74f9309ef76748fa7d48f12be2e6b4",
+      "reserveUsd": 0.039128
+    },
+    {
+      "id": "p03",
+      "sourceSha256": "96930f9b094d4c71757aaa89f500620e29c9295cc3ff871f4d12a159c452968f",
+      "reserveUsd": 0.036568
+    },
+    {
+      "id": "p07",
+      "sourceSha256": "3f0c9da43cfa457a82258daf061979d82bf846820922f9f62f0f0de50ef64a05",
+      "reserveUsd": 0.035292
+    },
+    {
+      "id": "p12",
+      "sourceSha256": "79c8062ed0d63a8f117c2b1dfa9fcb4a2fd3a6af1c3c08d34e5efa5e51ca1b8e",
+      "reserveUsd": 0.03637
+    },
+    {
+      "id": "n05",
+      "sourceSha256": "9fd99e2f55decb44391df44b9c792c555988ce1a5e6dd8c29a9f9ff7e4006567",
+      "reserveUsd": 0.035588
+    },
+    {
+      "id": "p01",
+      "sourceSha256": "8686bfc74224e16181c3e197a89f6f894cf0dc6c0702783471740204e3042f5f",
+      "reserveUsd": 0.033754
+    },
+    {
+      "id": "p09",
+      "sourceSha256": "2fd7a62780fe7be3346d478ec5368a59ecddb7b86013945a195b118d9d497128",
+      "reserveUsd": 0.033196
+    },
+    {
+      "id": "n10",
+      "sourceSha256": "48761fb69fdc1ac323c3d40fbe5b64ba466680dad3ed6ed0dd95b2c7f9f28901",
+      "reserveUsd": 0.037888
+    },
+    {
+      "id": "p11",
+      "sourceSha256": "594acf1cd4d912d245414686e193f4fcb649c4a3cc4523f164b3da1fb717063c",
+      "reserveUsd": 0.054912
+    }
+  ]
+}

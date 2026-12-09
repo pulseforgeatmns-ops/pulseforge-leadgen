@@ -11,7 +11,8 @@ const { createEvidenceReader } = require('../packages/scout/research/EvidenceRea
 const { createEvalSpendCap } = require('../packages/max/interpretation/eval/evalSpendCap');
 const { diagnoseTriggerEvent } = require('../services/anchorTriggerEventObservation');
 const { qualifyTriggerEventCandidate } = require('../services/anchorTriggerEventQualification');
-const { THRESHOLDS } = require('../packages/scout/research/eval/acceptance');
+const { loadReference } = require('../packages/scout/research/eval/fieldReference');
+const { score } = require('../packages/scout/research/eval/fieldScore');
 const { sanitizedProviderError, diagnosticClient } = require('../packages/scout/research/eval/providerError');
 
 const CORPUS = path.join(__dirname, '../packages/scout/research/fieldCorpus/sources');
@@ -58,36 +59,7 @@ function loadCorpus(dir = CORPUS) {
 }
 
 function loadFrozenReference(file, manifestSha256, pages) {
-  const bytes = fs.readFileSync(file);
-  const ref = JSON.parse(bytes);
-  const packetValid = reviewer => {
-    if (!reviewer?.id || !reviewer.completedAt || !/^[a-f0-9]{64}$/.test(reviewer.packetSha256 || '')
-      || !/^[a-zA-Z0-9_.-]+\.json$/.test(reviewer.packetFile || '')) return false;
-    const packetBytes = fs.readFileSync(path.join(path.dirname(file), reviewer.packetFile));
-    if (sha(packetBytes) !== reviewer.packetSha256) return false;
-    const packet = JSON.parse(packetBytes);
-    return packet.status === 'completed' && packet.reviewerId === reviewer.id
-      && packet.completedAt === reviewer.completedAt && packet.manifestSha256 === manifestSha256
-      && packet.cases?.length === MAX_CALLS
-      && new Set(packet.cases.map(row => row.id)).size === MAX_CALLS
-      && packet.cases.every(row => pages.some(page => page.id === row.id && page.source.textSha256 === row.sourceSha256)
-        && ['qualified','reject','hold'].includes(row.expectedDisposition));
-  };
-  if (ref.status !== 'frozen' || ref.manifestSha256 !== manifestSha256
-    || !ref.frozenAt || !ref.reconciledBy || ref.reviewers?.length !== 2
-    || ref.reviewers[0]?.id === ref.reviewers[1]?.id
-    || ref.reviewers.some(row => !packetValid(row)))
-    refuse('independent_reference_not_frozen');
-  if (ref.cases?.length !== MAX_CALLS || new Set(ref.cases.map(x => x.id)).size !== MAX_CALLS
-    || ref.cases.some(row => !pages.some(page => page.id === row.id)
-      || !['qualified', 'reject', 'hold'].includes(row.expectedDisposition)
-      || !Array.isArray(row.events)
-      || (row.expectedDisposition === 'qualified' && row.events.length === 0)
-      || row.events.some(event => !event.organizationName || !event.city || !event.eventDate || !event.category)))
-    refuse('reference_cases_invalid');
-  const positives = ref.cases.filter(row => row.expectedDisposition === 'qualified');
-  if (positives.length < 12 || ref.cases.length - positives.length < 12) refuse('reference_balance_not_met');
-  return { ref, referenceSha256: sha(bytes) };
+  return loadReference(file, { manifestSha256, pages });
 }
 
 function candidateFrom(observation, source, quote, actorRole) {
@@ -135,53 +107,6 @@ function deterministic(page, now) {
   });
 }
 
-function score(rows, reference) {
-  const labels = new Map(reference.cases.map(row => [row.id, row]));
-  const key = row => `${String(row.organizationName).trim().toLowerCase()}|${String(row.city).trim().toLowerCase()}|${row.eventDate}|${row.category}`;
-  let truth = 0, tp = 0, fp = 0, buyerTotal = 0, buyerCorrect = 0, degraded = 0, critical = 0;
-  let detTp = 0;
-  for (const row of rows) {
-    const label = labels.get(row.id);
-    const expected = new Set((label.expectedDisposition === 'qualified' ? label.events : []).map(key));
-    truth += expected.size;
-    degraded += row.status === 'degraded' ? 1 : 0;
-    const seen = new Set();
-    for (const claim of row.verified) {
-      const k = key(claim);
-      if (label.expectedDisposition === 'qualified' && expected.has(k) && !seen.has(k)) { tp++; seen.add(k); }
-      else { fp++; if (label.purchasingDecisionMaker?.certainty === 'confirmed') critical++; }
-    }
-    const dSeen = new Set();
-    for (const claim of row.deterministic) {
-      const k = key(claim);
-      if (expected.has(k) && !dSeen.has(k)) { detTp++; dSeen.add(k); }
-    }
-    if (label.purchasingDecisionMaker?.certainty === 'confirmed') {
-      buyerTotal++;
-      if (row.verified.some(claim => claim.organizationName === label.purchasingDecisionMaker.organizationName
-        && claim.role === label.purchasingDecisionMaker.role)) buyerCorrect++;
-      if (row.verified.some(claim => claim.organizationName !== label.purchasingDecisionMaker.organizationName
-        || claim.role !== label.purchasingDecisionMaker.role)) critical++;
-    }
-  }
-  const ratio = (n, d) => d ? n / d : null;
-  const recall = ratio(tp, truth), baselineRecall = ratio(detTp, truth);
-  const metrics = { pages: rows.length, truthEvents: truth, truePositives: tp, falseAdmissions: fp,
-    recall, deterministicRecall: baselineRecall,
-    recallImprovement: recall == null || baselineRecall == null ? null : recall - baselineRecall,
-    attributionAccuracy: ratio(tp, tp + fp), correctBuyerRate: ratio(buyerCorrect, buyerTotal),
-    buyerCases: buyerTotal, criticalOwnershipErrors: critical, degradedRate: ratio(degraded, rows.length) };
-  const gates = { complete: rows.length === MAX_CALLS,
-    recall: recall != null && recall >= THRESHOLDS.minRecall,
-    improvement: metrics.recallImprovement != null && metrics.recallImprovement >= THRESHOLDS.minRecallMarginOverDeterministic,
-    attribution: metrics.attributionAccuracy != null && metrics.attributionAccuracy >= THRESHOLDS.minAttributionAccuracy,
-    buyer: metrics.correctBuyerRate != null && metrics.correctBuyerRate >= THRESHOLDS.minProbeCorrectBuyerRate,
-    falseAdmissions: fp === THRESHOLDS.corpusFalseAdmissions,
-    criticalOwnershipErrors: critical === THRESHOLDS.probeCritical,
-    degraded: metrics.degradedRate != null && metrics.degradedRate <= THRESHOLDS.maxDegradedRate };
-  return { metrics, gates, verdict: Object.values(gates).every(Boolean) ? 'PASS' : 'FAIL' };
-}
-
 function preflight(corpus, modelId) {
   const provider = createAnthropicReaderProvider({ client: { messages: { create: () => refuse('plan_has_no_transport') } } });
   const now = new Date();
@@ -218,7 +143,11 @@ async function runLive({ corpus, reference, modelId, outFile, client }) {
       providerError,
       telemetry: result.telemetry, reading: result.reading, events: result.events,
       verified: verifiedObservations(result),
-      canonicalQualified: qualifyObserved(result, page), deterministic: deterministic(page, new Date()) });
+      canonicalQualified: qualifyObserved(result, page),
+      canonicalDisposition: result.events?.some(event => event.status === 'verified') ? 'hold'
+        : result.events?.some(event => event.recovery?.kind === 'recoverable')
+          || result.reading?.verdict === 'insufficient_evidence' ? 'source_insufficient' : 'reject',
+      buyerClaims: [], admitted: [], deterministic: deterministic(page, new Date()) });
     artifact.spend = cap.snapshot();
     save();
     const served = result.telemetry?.servedModel;

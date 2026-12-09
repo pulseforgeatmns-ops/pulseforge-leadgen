@@ -9,6 +9,9 @@ on:
       - 'test/scoutResearchCyclePostgres.test.js'
       - 'test/scoutResearchOnlyGrantPostgres.test.js'
       - 'test/scoutFieldEvaluation.test.js'
+      - 'test/scoutFieldScoring.test.js'
+      - 'scripts/scoutFieldEvaluation.js'
+      - 'scripts/scoutFieldLabeling.js'
       - 'test/maxP006ResearchObjective.test.js'
       - 'services/maxReliability/maxObjectiveDriver.js'
       - 'services/scoutResearchOnlyCycle.js'
@@ -41,6 +44,7 @@ jobs:
       # Hermetic: no network, no database, no paid call is possible in these tests.
       - run: npm run test:scout:research
       - run: node --test test/scoutFieldEvaluation.test.js
+      - run: node --test test/scoutFieldScoring.test.js
       - run: node --test test/anchorTriggerEventYieldRecovery.test.js test/scoutResearchMemory.test.js test/scoutIntelligenceMemory.test.js test/scoutMarketMemory.test.js
       # Real PostgreSQL verification of durable research memory. A skip is a failure here: the point is that it ran.
       - shell: bash

@@ -1,3 +1,5 @@
+# Historical #1295 baseline. The two-human-review requirement was withdrawn in SPEC-SCOUT-P0-FIELD-SCORING-002; see scout-field-scoring-002-readiness.md for current gates.
+
 # SPEC-SCOUT-P0-FIELD-VALIDATION-001 readiness
 
 Baseline: #1293 merge `25b84660e7eb0013c088f2baeeb8ef1efe3d3609`.
