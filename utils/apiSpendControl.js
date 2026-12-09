@@ -109,7 +109,7 @@ async function reserveApiCall(metadata, { db = defaultDb(), existingSchemaOnly =
   // ledger. Running DDL through the pool here can wait on that same transaction
   // while its owner waits for this reservation. Require the schema to exist;
   // callers that own a transaction must provision it before BEGIN.
-  await (existingSchemaOnly || client ? assertApiUsageSchema(db) : ensureApiUsageSchema(db));
+  await (existingSchemaOnly || client ? assertApiUsageSchema(client || db) : ensureApiUsageSchema(db));
   const reserveOnClient = async (c) => {
     await lockProvider(c, provider);
     const policy = (await c.query('SELECT * FROM api_spend_policies WHERE provider = $1', [provider])).rows[0];
