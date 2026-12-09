@@ -7,13 +7,12 @@
  *     complete(params, { timeoutMs, signal }) -> { finish, rawStopReason, text, servedModel, usage } }
  *
  * The Anthropic adapter takes an injected `messages.create` client. In
- * production that client must be metered (utils/meteredAnthropic) AND every
- * call must first pass the reader's budget port (the hard aggregate research
- * budget). This module never constructs a client and never reads credentials.
+ * the reader's canonical budget port is the single metering point. This
+ * module never constructs a client and never reads credentials.
  */
 
 const { estimateClaudeReservation, modelRates } = require('../../../utils/apiPricing');
-const { READING_OUTPUT_SCHEMA } = require('./contracts');
+const { COMPACT_OUTPUT_SCHEMA, normalizeCompactReading } = require('./compactWire');
 const { SYSTEM_PROMPT, MAX_TOKENS, buildUserContent } = require('./prompt');
 
 // The API adds a structured-output system prompt of unstated size and counts the schema, neither of
@@ -54,7 +53,7 @@ function createAnthropicReaderProvider({ client } = {}) {
         max_tokens: MAX_TOKENS,
         system: [{ type: 'text', text: SYSTEM_PROMPT, cache_control: { type: 'ephemeral' } }],
         messages: [{ role: 'user', content: buildUserContent({ pageText, category, pageUrl, now }) }],
-        output_config: { effort: 'low', format: { type: 'json_schema', schema: READING_OUTPUT_SCHEMA } },
+        output_config: { effort: 'low', format: { type: 'json_schema', schema: COMPACT_OUTPUT_SCHEMA } },
       };
     },
     // Null means unpriced: the reader refuses an unpriced call (fail closed).
@@ -63,10 +62,17 @@ function createAnthropicReaderProvider({ client } = {}) {
       const response = await client.messages.create(params, { signal, timeout: timeoutMs, maxRetries: 0 });
       const rawStopReason = response && response.stop_reason ? response.stop_reason : null;
       const block = ((response && response.content) || []).find((b) => b && b.type === 'text');
+      let text = block ? block.text : null;
+      if (finishFor(rawStopReason) === 'complete' && typeof text === 'string') {
+        try {
+          const raw = JSON.parse(text);
+          if (raw && raw.publicationDateJson !== undefined) text = JSON.stringify(normalizeCompactReading(raw));
+        } catch { /* Strict canonical validation in EvidenceReader degrades closed. */ }
+      }
       return {
         finish: finishFor(rawStopReason),
         rawStopReason,
-        text: block ? block.text : null,
+        text,
         servedModel: response && typeof response.model === 'string' ? response.model : null,
         usage: response && response.usage ? {
           input_tokens: response.usage.input_tokens ?? null,

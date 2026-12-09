@@ -1,6 +1,6 @@
 'use strict';
 
-const { randomUUID } = require('node:crypto');
+const { randomUUID, createHash } = require('node:crypto');
 
 const { createResearchBudgetAdmission, withResearchBudgetScope,
   getResearchBudgetScope, isBudgetExhaustionError, resolveTriggerEventResearchBudgetAuthorization,
@@ -12,6 +12,9 @@ const { createDurableExecutionOwnership } = require('./durableExecutionOwnership
 const { BudgetRefusal } = require('../../packages/scout/research/planning/OperationContracts');
 const { runResearchCycle } = require('../../packages/scout/research/planning/ResearchLoop');
 const { buildResearchCycleRequest, toMaxReport } = require('../../packages/scout/research/planning/MaxResearchRequest');
+const { validateReading } = require('../../packages/scout/research/contracts');
+const { verifyReading } = require('../../packages/scout/research/EvidenceVerifier');
+const { processTriggerEventResearchCycle } = require('../anchorTriggerEventAllocationStore');
 
 const VERSION = 1;
 const RECOVERY = 'scout_research_interrupted';
@@ -195,7 +198,7 @@ async function openOwnedScoutResearchCycle({ pool, owner, cer, source, mission, 
     },
     recoverPending: (key) => stageReservations(pool, task, key),
   });
-  return { ok: true, ownership, task, request, journal, budget };
+  return { ok: true, pool, ownership, task, request, journal, budget };
 }
 
 async function executeOwnedScoutResearchCycle(args) {
@@ -205,7 +208,7 @@ async function executeOwnedScoutResearchCycle(args) {
 }
 
 async function runOwnedScoutResearchCycle(opened, { owner, mission, models, modelId, ports = {} }) {
-  const { task, request, journal, budget, ownership } = opened;
+  const { pool, binding, task, request, journal, budget, ownership } = opened;
   async function previousReport() {
     const previousId = task.immutableInput?.previousTaskId;
     if (!previousId || previousId === task.id) return null;
@@ -233,12 +236,89 @@ async function runOwnedScoutResearchCycle(opened, { owner, mission, models, mode
       unresolved: [{ stage: pending.stage, ...pending.detail, reason: RECOVERY, reservations }],
     };
   } else {
+    const cyclePorts = { ...ports, previousReport, runStage: journal.runStage };
+    delete cyclePorts.admitVerified;
+    if (ports.admissionSource) cyclePorts.admitVerified = (hits) => admitClaimedScoutEvidence({
+      pool, binding, owner, task, source: ports.admissionSource, mission, hits,
+    });
     report = await runResearchCycle({ request, mission, models,
-      ports: { ...ports, previousReport, runStage: journal.runStage }, budget, modelId });
+      ports: cyclePorts, budget, modelId });
   }
   if (task.immutableInput?.rootTaskId && report.state !== 'completed') report.replenishmentStatus = 'blocked';
   const maxReport = { ...toMaxReport(report), taskId: task.id, objective: { ...objectiveFor(task), rootTaskId: task.immutableInput?.rootTaskId } };
   return publish(await journal.finish(report, maxReport));
+}
+
+// Admission is a stage of the existing owned cycle. The reader's claims are
+// revalidated against the retrieved bytes; the canonical qualification and
+// allocation ledger then makes the only candidate decision. Research-only
+// rows are held outside delivered inventory until an explicit later approval.
+async function admitClaimedScoutEvidence({ pool, binding, owner, task, source, mission, hits }) {
+  await createDurableExecutionOwnership(pool).requireOwner(owner);
+  const live = binding && (await pool.query(`SELECT 1 FROM scout_research_only_cycles c
+    JOIN scout_research_only_grants g USING (grant_id)
+    WHERE c.tenant_id=$1 AND c.cycle_id=$2 AND c.grant_id=$3 AND c.state='claimed'
+      AND c.lease_expires_at>clock_timestamp() AND g.revoked_at IS NULL AND g.expires_at>clock_timestamp()`,
+  [binding.tenantId, binding.cycleId, binding.grantId])).rowCount === 1;
+  if (!live || binding.tenantId !== task.tenantId || binding.missionId !== task.missionId
+    || binding.cycleId !== task.immutableInput?.cycleId
+    || binding.targetingRevision !== task.immutableInput?.targetingRevision
+    || binding.grantId !== task.immutableInput?.grantId
+    || binding.rootTaskId !== task.immutableInput?.rootTaskId
+    || source?.id !== binding.missionId || source?.payload?.researchOnly !== true
+    || source?.payload?.outboundEligible !== false
+    || mission?.missionId !== binding.missionId || mission?.targetingHash !== binding.targetingRevision
+    || ![...mission.cities].every((city) => binding.cities.includes(city))
+    || require('../scoutBoundedAcquisitionBudget').hash(source.payload) !== binding.targetingRevision) throw interrupted();
+  const candidates = [];
+  const refused = [];
+  for (const hit of hits || []) {
+    const receipt = hit.sourceReceipt;
+    if (hit.outcome !== 'verified' || receipt?.status !== 'retrieved' || receipt?.httpStatus !== 200
+      || receipt?.finalUrl !== hit.sourceId || !/^https?:\/\//.test(hit.sourceId || '')
+      || typeof hit.pageText !== 'string' || hit.pageText.length > 12000) {
+      refused.push({ url: hit.sourceId || null, stage: 'source', disposition: 'rejected', reason: 'source_receipt_invalid' });
+      continue;
+    }
+    let verification;
+    try { verification = verifyReading(validateReading(hit.reading), hit.pageText, { now: new Date() }); }
+    catch { refused.push({ url: hit.sourceId, stage: 'verification', disposition: 'rejected', reason: 'reading_contract_invalid' }); continue; }
+    for (const event of verification.events) {
+      if (event.status !== 'verified' || !event.observation) {
+        refused.push({ url: hit.sourceId, stage: 'verification', disposition: 'rejected', reason: event.reasons[0]?.code || 'evidence_unverified' });
+        continue;
+      }
+      const readingEvent = hit.reading.events.find((row) => row.id === event.id);
+      const observation = event.observation;
+      if (!mission.categories.has(observation.primaryTriggerCategory)
+        || !mission.cities.has(readingEvent.place.city)) {
+        refused.push({ url: hit.sourceId, stage: 'mission', disposition: 'rejected', reason: 'outside_claimed_research_scope' });
+        continue;
+      }
+      candidates.push({
+        name: observation.organizationName,
+        primaryTriggerCategory: observation.primaryTriggerCategory,
+        triggerEvidence: {
+          organizationName: observation.organizationName, facilityLocation: observation.facilityLocation,
+          eventDate: observation.eventDate, primaryTriggerCategory: observation.primaryTriggerCategory,
+          discoveryChannel: 'trigger_event_public_web', evidenceUrl: receipt.finalUrl,
+          evidenceSummary: observation.excerpt, observedAt: receipt.observedAt || null,
+          observedFacts: readingEvent.eventStatement.quotes,
+          sourceInvestigation: { status: 'retrieved', httpStatus: receipt.httpStatus, finalUrl: receipt.finalUrl,
+            evidenceAuthority: 'source_page_excerpt', freshness: 'fresh',
+            sourceSha256: createHash('sha256').update(hit.pageText).digest('hex') },
+        },
+      });
+    }
+  }
+  const result = await processTriggerEventResearchCycle(pool, {
+    source, cycleId: binding.cycleId, candidates, researchOnly: true,
+  });
+  if (result.admitted !== 0 || result.newDelivered !== 0 || result.promoted !== 0) throw interrupted();
+  result.reverificationRejected = refused.length;
+  result.qualification.dispositions.push(...refused);
+  result.rejected += refused.length;
+  return result;
 }
 
 async function openClaimedScoutIntelligenceTask(pool, journalOptions = {}, previousTaskId = null) {
@@ -261,7 +341,7 @@ async function openClaimedScoutIntelligenceTask(pool, journalOptions = {}, previ
   const journal = await openJournal({
     ...journalOptions, ownership, owner, task: claimed, identity: requestFingerprint(binding),
   });
-  return { binding, task: claimed, journal, owner, ownership, requestId };
+  return { binding, task: claimed, journal, owner, ownership, requestId, pool };
 }
 
 /** The production grant remains Places-only, including when the bridge is selected. */
@@ -373,4 +453,4 @@ async function readScoutResearchDisposition({ pool, tenantId, taskId }) {
   };
 }
 
-module.exports = { openClaimedScoutIntelligenceTask, runOwnedScoutResearchCycle, reportClaimedScoutIntelligenceBlock, readClaimedScoutIntelligenceReport, openOwnedScoutResearchCycle, executeOwnedScoutResearchCycle, readScoutResearchDisposition };
+module.exports = { openClaimedScoutIntelligenceTask, runOwnedScoutResearchCycle, admitClaimedScoutEvidence, reportClaimedScoutIntelligenceBlock, readClaimedScoutIntelligenceReport, openOwnedScoutResearchCycle, executeOwnedScoutResearchCycle, readScoutResearchDisposition };

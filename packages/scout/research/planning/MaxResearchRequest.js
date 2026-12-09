@@ -50,10 +50,14 @@ function toMaxReport(report) {
       intents: report.plan ? report.plan.intents.length : 0,
       hits: report.hits.length,
       verified: report.hits.filter((h) => h.outcome === 'verified').length,
+      researchQualified: Number(report.admission?.researchQualified || 0),
+      qualificationRejected: Number(report.admission?.rejected || 0),
+      duplicates: Number(report.admission?.duplicates || 0),
       investigationsFollowed: report.investigations.filter((i) => i.outcome === 'followed').length,
       ambiguities: report.comprehension ? report.comprehension.ambiguities.map((x) => ({ kind: x.kind, question: x.question })) : [],
     },
     spendUsd: report.budget ? report.budget.committedUsd : 0,
+    researchDispositions: report.admission?.qualification?.dispositions || [],
     unresolved: report.unresolved || [],
     nextAction: report.state === 'recovery_required'
       ? 'Reconcile the listed reservations and evidence before requesting a new authorized cycle.'

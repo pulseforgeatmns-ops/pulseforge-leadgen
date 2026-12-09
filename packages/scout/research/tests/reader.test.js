@@ -5,7 +5,7 @@ const assert = require('node:assert/strict');
 const { createEvidenceReader, createResearchBudgetPort } = require('../EvidenceReader');
 const { createAnthropicReaderProvider } = require('../providers');
 const { SYSTEM_PROMPT, buildUserContent, neutralize } = require('../prompt');
-const { READING_OUTPUT_SCHEMA } = require('../contracts');
+const { COMPACT_OUTPUT_SCHEMA } = require('../compactWire');
 const { runFailureHandling, fakeClient, memoryBudget, MODEL } = require('../eval/runEvaluation');
 const { CASES, NOW } = require('../eval/corpusIndex');
 
@@ -69,7 +69,7 @@ test('the request grants the model nothing: no tools, constrained JSON output, b
   const params = provider.buildRequest({ model: MODEL, pageText: c.pageText, category: c.category, now: NOW });
   assert.equal(params.tools, undefined);
   assert.equal(params.stream, undefined);
-  assert.deepEqual(params.output_config.format.schema, READING_OUTPUT_SCHEMA);
+  assert.deepEqual(params.output_config.format.schema, COMPACT_OUTPUT_SCHEMA);
   assert.ok(params.max_tokens <= 4000);
   assert.ok(provider.estimateUsd(params) > 0);
   assert.equal(provider.estimateUsd({ ...params, model: 'unpriced-model' }), null);

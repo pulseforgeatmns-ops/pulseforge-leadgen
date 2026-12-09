@@ -1,7 +1,7 @@
 'use strict';
 
 const { hash } = require('../packages/acquisition-mission/DailyOutboundPolicy');
-const { resolveTriggerEventTargeting, targetingStrategyHash } = require('../packages/acquisition-mission/AnchorTriggerEventTargeting');
+const { resolveTriggerEventTargeting, normalizeTargetingStrategy, targetingStrategyHash } = require('../packages/acquisition-mission/AnchorTriggerEventTargeting');
 const { qualifyTriggerEventCandidate } = require('./anchorTriggerEventQualification');
 const { planCycleAdmissions, rebuildDeliveredBatch, promoteInventoryPending } = require('./anchorTriggerEventAllocationLedger');
 
@@ -26,7 +26,9 @@ async function assertSchema(db) {
 function missionIdentity(source) {
   const payload = source?.payload || source || {};
   const missionId = source?.id || payload.id;
-  const targeting = resolveTriggerEventTargeting(source);
+  const researchOnly = payload.researchOnly === true && payload.outboundEligible === false;
+  const targeting = resolveTriggerEventTargeting(source) || (researchOnly
+    ? normalizeTargetingStrategy({ enabled: true, geography: { cities: payload.structuredMission?.geography?.cities } }) : null);
   if (!missionId || !targeting) fail('anchor_trigger_targeting_unavailable');
   return {
     tenantId: String(payload.tenantId || source?.tenant_id || '10'),
@@ -71,7 +73,7 @@ async function loadMissionAllocationState(db, source) {
   const parts = partitionRecords(rows);
   const { snapshot, accepted } = rebuildDeliveredBatch(parts.delivered, identity.targeting);
   const promotablePending = promoteInventoryPending(parts.delivered, parts.inventoryPending, identity.targeting,
-    row => qualifyTriggerEventCandidate({ triggerEvidence: row.evidence, vertical: row.evidence?.vertical,
+    row => row.provenance?.researchOnly !== true && qualifyTriggerEventCandidate({ triggerEvidence: row.evidence, vertical: row.evidence?.vertical,
       primaryTriggerCategory: row.primary_trigger_category }, { targeting: identity.targeting }).qualified).promoted.length;
   const fulfillment = {
     deliveredQualified: snapshot.qualifiedTotal,
@@ -157,8 +159,9 @@ function summarizeQualification({ candidates, rejectedRows, plan, promoted }) {
   };
 }
 
-async function processTriggerEventResearchCycle(db, { source, cycleId, candidates = [] }) {
+async function processTriggerEventResearchCycle(db, { source, cycleId, candidates = [], researchOnly = false }) {
   const identity = missionIdentity(source);
+  if (source?.payload?.researchOnly === true && !researchOnly) fail('research_only_delivery_forbidden');
   const client = await db.connect();
   try {
     await client.query('BEGIN');
@@ -185,7 +188,7 @@ async function processTriggerEventResearchCycle(db, { source, cycleId, candidate
       deliveredRows: parts.delivered,
       inventoryRows: parts.inventoryPending,
       canPromote: (row) => {
-        const result = qualifyTriggerEventCandidate({
+        const result = row.provenance?.researchOnly === true ? { qualified: false } : qualifyTriggerEventCandidate({
           triggerEvidence: row.evidence,
           vertical: row.evidence?.vertical,
           primaryTriggerCategory: row.primary_trigger_category,
@@ -195,6 +198,10 @@ async function processTriggerEventResearchCycle(db, { source, cycleId, candidate
       newQualifiedRows: qualifiedRows,
       targeting: identity.targeting,
     });
+    if (researchOnly) {
+      for (const row of plan.admitted) row.recordKind = 'inventory_pending';
+      plan.promoted.length = 0;
+    }
     for (const dup of plan.duplicates) {
       await insertRecord(client, {
         id: recordId(['duplicate', identity.missionId, dup.row.organizationKey, cycleId]),
@@ -255,8 +262,9 @@ async function processTriggerEventResearchCycle(db, { source, cycleId, candidate
         solicitationId: sol,
         primaryTriggerCategory: row.primaryTriggerCategory,
         evidence: row.evidence || {},
-        provenance: { cycleId, missionRevisionId: identity.missionId },
+        provenance: { cycleId, missionRevisionId: identity.missionId, ...(researchOnly ? { researchOnly: true } : {}) },
         cycleId,
+        reason: researchOnly ? 'research_only_hold' : null,
       });
       if (inserted && row.recordKind === 'delivered') newDelivered += 1;
       if (inserted && row.recordKind === 'inventory_pending') pendingAllocation += 1;
@@ -273,6 +281,8 @@ async function processTriggerEventResearchCycle(db, { source, cycleId, candidate
     return {
       cycleId,
       qualification,
+      researchOnly,
+      researchQualified: researchOnly ? pendingAllocation : 0,
       admitted: newDelivered + promoted,
       newDelivered,
       promoted,
