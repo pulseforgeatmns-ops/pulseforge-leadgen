@@ -242,6 +242,12 @@ function verifyEvent(event, ctx) {
   // The actor must be the grammatical subject of the event verb when both are
   // in one quote ("X opened ..."), not a party mentioned after it ("... replacing X").
   const withName = statementTexts.filter((t) => containsName(t, name));
+  // A nearby landlord or co-tenant is not the opener named in the cited
+  // sentence. Adjacency alone must not transfer the event to that party.
+  if (event.category === 'opening_or_expansion' && statementTexts.some((t) => {
+    const namedOpener = t.match(/\b([A-Z][A-Za-z&'.-]*(?:\s+[A-Z][A-Za-z&'.-]*){0,4})\s+(?:opened|opens|launched|expanded)\b/);
+    return namedOpener && !GENERIC_ACTOR.test(namedOpener[1]) && nameKey(namedOpener[1]) !== nameKey(name);
+  })) add(SOFT, 'actor_not_subject_of_event');
   if (withName.length) {
     const subjectFirst = withName.some((t) => {
       const p = ` ${plain(t)} `;
@@ -252,7 +258,17 @@ function verifyEvent(event, ctx) {
     const explicitHandover = event.category === 'construction_turnover_or_occupancy'
       && withName.some((t) => /\b(?:turned|handed)\s+(?:the\s+\w+\s+)?(?:over|to)\b/i.test(t))
       && textOf('actor').some((t) => containsName(t, name) && /\b(?:operat\w*|mov\w*\s+in|occup\w*)\b/i.test(t));
-    if (!subjectFirst && !explicitHandover) add(SOFT, 'actor_not_subject_of_event');
+    const citedOperator = event.category === 'regulatory_or_compliance'
+      && withName.some((t) => new RegExp(`\\b(?:cited|ordered)\\b[^.]{0,180}\\b${name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}\\b`, 'i').test(t))
+      && textOf('actor').some((t) => containsName(t, name) && /\b(?:plant|facility|operator|company)\b/i.test(t));
+    if (!subjectFirst && !explicitHandover && !citedOperator) add(SOFT, 'actor_not_subject_of_event');
+  }
+  if (event.actor.role === 'facility_owner_or_operator'
+    && event.category === 'opening_or_expansion'
+    && statementTexts.some((t) => /\b(?:office|suite|practice)\s+in\s+(?:the|a)\s+[^.]{1,80}\bbuilding\b/i.test(t))
+    && source.paragraphs.some((p) => /\b(?:same building|another tenant|other tenant)\b[^.]{0,120}\blease\b/i.test(p.text))
+    && !textOf('actor').some((t) => /\b(?:owns?|owned|operates?|operated)\s+(?:the|this)\s+[^.]{0,80}\bbuilding\b/i.test(t))) {
+    add(SOFT, 'actor_role_unproven_in_shared_building');
   }
   if (event.category === 'opening_or_expansion' && !statementTexts.some((t) => containsName(t, name))) {
     const context = contextOf('eventStatement').join(' ');
@@ -413,7 +429,7 @@ function verifyEvent(event, ctx) {
     // Source provenance is established by the retriever, not the model. A
     // facility name is optional for a district-wide custodial shortage.
     if (m === 'source_attribution'
-      || (m === 'facility' && event.category === 'hiring_shortage' && event.facility.kind === 'school')) continue;
+      || (m === 'facility' && textOf('facility').some((t) => anchor.test(t)))) continue;
     if (m !== 'other') add(SOFT, `missing_evidence:${m}`);
   }
   if (event.contradictions.length) add(SOFT, 'contradiction_reported');
