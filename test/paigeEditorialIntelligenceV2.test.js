@@ -17,6 +17,10 @@ test('editorial layer preserves purpose, evidence, recipient value, relationship
     assert.ok(EDITORIAL_INTELLIGENCE_V2.includes(point), point);
   }
   assert.ok(!/mandatory opening|fixed paragraph|three-part rhetorical/i.test(EDITORIAL_INTELLIGENCE_V2));
+  assert.match(EDITORIAL_INTELLIGENCE_V2, /paired can\/cannot claims.*manufacture emphasis/);
+  assert.match(EDITORIAL_INTELLIGENCE_V2, /concrete context and varied sentences/);
+  assert.match(EDITORIAL_INTELLIGENCE_V2, /keep contrasts that genuinely clarify/);
+  assert.match(EDITORIAL_INTELLIGENCE_V2, /Do not replace one fixed structure with another/);
 });
 
 test('Paige Sol activation fails before any provider construction when disabled', async () => {
