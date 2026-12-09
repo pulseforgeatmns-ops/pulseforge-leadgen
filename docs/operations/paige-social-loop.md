@@ -63,7 +63,7 @@ PAIGE_WRITER_MODEL=claude-opus-5-5
 PAIGE_EVALUATOR_MODEL=claude-sonnet-4-6
 ```
 
-The writer model controls public-facing draft generation and regeneration. The evaluator model controls quality scoring only. Separate variables allow quality/cost tuning independently without changing Paige safeguards, approval flow, or publication behavior.
+The writer model controls public-facing draft generation and regeneration. The evaluator model controls quality scoring only. Separate variables allow quality/cost tuning independently without changing Paige safeguards, approval flow, or publication behavior. The gated Sol writer path and rollback procedure are documented in [Paige Sol writer and Editorial Intelligence V2](paige-editorial-intelligence-v2.md).
 
 Configuration example (references only, no secrets):
 

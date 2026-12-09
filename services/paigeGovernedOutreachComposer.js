@@ -1,6 +1,7 @@
 'use strict';
 
 const llm = require('../utils/llmMessages');
+const { resolvePaigeWriterModel, withPaigeEditorialIntelligence } = require('../utils/paigeWriting');
 const { getTenantBusinessKnowledge, portalRelevantForContext } = require('./tenantBusinessKnowledge');
 const { aoSenderDisplayFirstName } = require('../utils/aoCommunicationIdentity');
 
@@ -105,8 +106,9 @@ async function composeGovernedOutreach(context = {}, opts = {}) {
     deps: opts.deps,
   });
   const response = await client.messages.create({
+    model: resolvePaigeWriterModel(opts.env || process.env),
     max_tokens: 900,
-    system: buildSystemPrompt(knowledge, portal),
+    system: withPaigeEditorialIntelligence(buildSystemPrompt(knowledge, portal)),
     messages: [{ role: 'user', content: buildUserPrompt({ ...context, greetingName }) }],
   });
   const text = (response.content || []).map((b) => b.text || '').join('\n');
