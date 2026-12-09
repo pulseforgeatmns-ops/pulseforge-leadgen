@@ -8,6 +8,7 @@ const { createResearchObjectiveRunner } = require('./researchObjectiveRunner');
 const { researchExecutors } = require('./researchObjectiveExecutors');
 const { validateOpenGrantBindings } = require('../scoutResearchOnlyGrant');
 const { authorizeObjectiveAdmission } = require('./objectiveAdmissionAuthorization');
+const { resolveResearchObjectiveContext } = require('./researchObjectiveContext');
 
 const fail = (reason) => ({ status: 'blocked', reason });
 const cycleIdFor = (root, n) => `obj:${root}:${n}`;
@@ -30,6 +31,10 @@ async function executeResearchNow({ pool, verificationReaderPool, tenantId, root
   if (!initialAuth.authorized) return fail('operator_unauthorized');
   const binding = await validateOpenGrantBindings(pool, { env });
   if (!binding.ok) return fail(binding.reason);
+  let approvedContext;
+  try { approvedContext = await resolveResearchObjectiveContext(pool, { env }); }
+  catch (err) { return fail(err.code || 'research_context_invalid'); }
+  if (approvedContext.grantId !== binding.grantId) return fail('research_grant_changed');
   const runner = createResearchObjectiveRunner({ pool, runCycle, env });
   const driver = createMaxObjectiveDriver({ pool, verificationReaderPool, env, executors: researchExecutors(),
     advance: { run: runner.advance, nextAt: runner.nextAt }, options: { tenantIds: ['10'], concurrency: 1, perTenantMax: 1, maxTasksPerTick: 2 } });
@@ -42,10 +47,12 @@ async function executeResearchNow({ pool, verificationReaderPool, tenantId, root
       await client.query("SET LOCAL lock_timeout='5000ms'");
       const auth = await authorizeObjectiveAdmission(client, { id: operatorId, authorizedTenantId: '10' }, '10');
       if (!auth.authorized) { await client.query('ROLLBACK'); return fail('operator_unauthorized'); }
-      const task = (await client.query(`SELECT t.state,t.fence_epoch,o.status AS objective_status FROM max_durable_execution_tasks t
+      const task = (await client.query(`SELECT t.state,t.fence_epoch,o.status AS objective_status,o.context AS objective_context FROM max_durable_execution_tasks t
         JOIN operator_objectives o ON o.tenant_id=t.tenant_id AND o.id::text=t.objective_id
         WHERE t.tenant_id='10' AND t.id=$1::uuid AND t.objective_id=$2 FOR UPDATE OF t,o`, [rootTaskId, objectiveId])).rows[0];
       if (!task || task.objective_status !== 'active' || ['completed','failed','cancelled','escalated'].includes(task.state)) { await client.query('ROLLBACK'); return fail('objective_not_active'); }
+      const canonical = x => JSON.stringify({ geography: [...(x?.geography || [])].sort(), segments: [...(x?.segments || [])].sort() });
+      if (canonical(task.objective_context) !== canonical(approvedContext.context)) { await client.query('ROLLBACK'); return fail('research_objective_mission_changed'); }
       const halt = (await client.query(`SELECT event FROM max_durable_execution_task_events WHERE tenant_id='10' AND task_id=$1::uuid
         AND event IN ('objective_halted','objective_resumed') ORDER BY id DESC LIMIT 1`, [rootTaskId])).rows[0];
       if (halt?.event === 'objective_halted') { await client.query('ROLLBACK'); return fail('objective_halted'); }
