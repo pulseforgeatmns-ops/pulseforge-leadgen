@@ -3,6 +3,7 @@
 const { TRIGGER_CATEGORIES, EXCLUDED_SEGMENTS } = require('../config/anchorTriggerEventTargeting');
 const { normalizeVertical } = require('../utils/normalize');
 const { canonicalBuyerKey, exactServiceLocation, observeTriggerEvent } = require('./anchorTriggerEventObservation');
+const { BUYER_ROLES } = require('../packages/scout/research/contracts');
 
 const PROCUREMENT_CLOSED = new Set(['awarded', 'cancelled', 'closed', 'expired']);
 
@@ -36,6 +37,8 @@ function evidenceRecord(input = {}) {
     sourceInvestigation: input.sourceInvestigation || null,
     // Descriptive only (where facilityLocation came from); no decision reads it.
     locationProvenance: input.locationProvenance || null,
+    actorRole: text(input.actorRole),
+    purchasingResponsibility: input.purchasingResponsibility || null,
   };
 }
 
@@ -129,6 +132,9 @@ function qualifyTriggerEventCandidate(candidate = {}, context = {}) {
     ...candidate.triggerEvidence,
     missionRevisionProvenance: context.missionRevisionId || null,
   });
+  if (evidence.actorRole && !BUYER_ROLES.includes(evidence.actorRole)) {
+    return { qualified: false, reason: 'actor_role_not_buyer', evidence };
+  }
   const category = text(candidate.primaryTriggerCategory || evidence.primaryTriggerCategory);
   if (!category || !Object.values(TRIGGER_CATEGORIES).includes(category)) {
     return { qualified: false, reason: 'missing_primary_trigger_category', evidence };

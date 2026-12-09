@@ -1,0 +1,107 @@
+{
+  "modelId": "claude-sonnet-5-5",
+  "manifestSha256": "463bb0ea06054906229f2ffd38aa8e7397d14f268b000a8f254a1e5fd7b4fe0f",
+  "pages": 24,
+  "maxCalls": 24,
+  "ceilingUsd": 2.75,
+  "worstCaseReservationUsd": 1.832212,
+  "fits": true,
+  "rows": [
+    {
+      "id": "p02",
+      "reserveUsd": 0.06938
+    },
+    {
+      "id": "p04",
+      "reserveUsd": 0.073504
+    },
+    {
+      "id": "p05",
+      "reserveUsd": 0.069492
+    },
+    {
+      "id": "p06",
+      "reserveUsd": 0.068972
+    },
+    {
+      "id": "p08",
+      "reserveUsd": 0.06764
+    },
+    {
+      "id": "p10",
+      "reserveUsd": 0.084528
+    },
+    {
+      "id": "n01",
+      "reserveUsd": 0.0817
+    },
+    {
+      "id": "n02",
+      "reserveUsd": 0.080708
+    },
+    {
+      "id": "n03",
+      "reserveUsd": 0.0805
+    },
+    {
+      "id": "n04",
+      "reserveUsd": 0.07094
+    },
+    {
+      "id": "n06",
+      "reserveUsd": 0.071684
+    },
+    {
+      "id": "n07",
+      "reserveUsd": 0.072136
+    },
+    {
+      "id": "n08",
+      "reserveUsd": 0.106912
+    },
+    {
+      "id": "n09",
+      "reserveUsd": 0.07564
+    },
+    {
+      "id": "n11",
+      "reserveUsd": 0.07242
+    },
+    {
+      "id": "n12",
+      "reserveUsd": 0.078708
+    },
+    {
+      "id": "p03",
+      "reserveUsd": 0.0728
+    },
+    {
+      "id": "p07",
+      "reserveUsd": 0.07068
+    },
+    {
+      "id": "p12",
+      "reserveUsd": 0.072392
+    },
+    {
+      "id": "n05",
+      "reserveUsd": 0.070916
+    },
+    {
+      "id": "p01",
+      "reserveUsd": 0.067352
+    },
+    {
+      "id": "p09",
+      "reserveUsd": 0.066008
+    },
+    {
+      "id": "n10",
+      "reserveUsd": 0.075712
+    },
+    {
+      "id": "p11",
+      "reserveUsd": 0.111488
+    }
+  ]
+}
