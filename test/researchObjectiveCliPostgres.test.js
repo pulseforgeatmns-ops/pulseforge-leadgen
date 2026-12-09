@@ -59,6 +59,55 @@ async function world(t) {
 }
 const ZERO = { objectives: 0, tasks: 0, events: 0, deps: 0, delegations: 0, results: 0, claims: 0, audit: 0, usage: 0, cycles: 0, candidates: 0, googleSpend: 0 };
 
+test('Execute Now uses the admitted Max root, one released cycle and durable replay without a second claim', { timeout: 300000 }, async t => {
+  const w = await world(t);
+  const admitted = await w.create(); assert.equal(admitted.code, 0, admitted.out + admitted.err);
+  const { objectiveId, rootTaskId } = admitted.json;
+  const { Pool } = require('pg');
+  const reader = new Pool({ connectionString: w.h.postgres.connectionString, max: 2 });
+  t.after(() => reader.end());
+  const { executeResearchNow } = require('../services/maxReliability/researchExecuteNow');
+  const grantModule = require('../services/scoutResearchOnlyGrant');
+  const manifest = (await w.pool.query('SELECT manifest FROM scout_research_only_grants WHERE revoked_at IS NULL')).rows[0].manifest;
+  let dispatches = 0;
+  const runCycle = async cycleId => {
+    dispatches++;
+    const claim = await grantModule.claimResearchCycle(w.pool, { cycleId,
+      program: { id: manifest.programId, tenant_id: '10' }, source: { id: manifest.missionId }, env: w.env });
+    assert.ok(claim);
+    await grantModule.finishResearchCycle(w.pool, claim, { completed: true, result: { status: 'completed', retainedCandidates: 0 } });
+    return { researchOnly: { cycleNumber: claim.cycleNumber, retainedCandidates: 0 } };
+  };
+  const keys = ['MAX_AUTONOMOUS_OBJECTIVES', 'MAX_DURABLE_TASKS', 'MAX_OBJECTIVE_VERIFIERS', 'MAX_OBJECTIVE_DRIVER', 'MAX_OBJECTIVE_AUTHORITY_USER_IDS'];
+  const old = Object.fromEntries(keys.map(k => [k, process.env[k]]));
+  for (const k of keys) process.env[k] = w.env[k];
+  t.after(() => { for (const k of keys) old[k] === undefined ? delete process.env[k] : process.env[k] = old[k]; });
+  const request = (cycle, key = `execute-cycle-${cycle}`, extra = {}) => executeResearchNow({ pool: w.pool, verificationReaderPool: reader,
+    tenantId: '10', rootTaskId, objectiveId, operatorId: OPERATOR, expectedCycleNumber: cycle, controlKey: key,
+    confirmation: `Execute one released research cycle for objective ${objectiveId}; Google Places charges may apply within the existing grant limits.`,
+    env: w.env, runCycle, ...extra });
+  assert.equal((await request(1, 'wrong-tenant', { tenantId: '11' })).reason, 'objective_identity_invalid');
+  assert.equal((await request(1, 'bad-operator', { operatorId: '999' })).reason, 'operator_unauthorized');
+  const control = require('../services/maxReliability/durableExecutionOwnership').createDurableExecutionOwnership(w.pool);
+  await control.controlObjective({ tenantId: '10', rootTaskId, action: 'halt', controlKey: 'execute-now-halt', actor: { id: OPERATOR, authorizedTenantId: '10' } });
+  assert.equal((await request(1)).reason, 'objective_halted');
+  await control.controlObjective({ tenantId: '10', rootTaskId, action: 'resume', controlKey: 'execute-now-resume', actor: { id: OPERATOR, authorizedTenantId: '10' } });
+  const pair = await Promise.all([request(1), request(1)]);
+  const first = pair.find(x => x.status === 'completed'); assert.ok(first, JSON.stringify(pair));
+  assert.ok(pair.some(x => ['already_running','completed'].includes(x.status)), JSON.stringify(pair));
+  assert.equal(dispatches, 1);
+  const replay = await request(1); assert.equal(replay.status, 'completed');
+  assert.equal(dispatches, 1, 'an identical request does not dispatch again');
+  assert.equal((await request(2)).reason, 'awaiting_cycle_release');
+  const audit = (await w.pool.query(`SELECT event,detail FROM max_durable_execution_task_events WHERE task_id=$1
+    AND (event='objective_execute_now_requested' OR detail->>'decision'='execute_now_outcome') ORDER BY id`, [rootTaskId])).rows;
+  assert.equal(audit.length, 2); assert.equal(audit[0].detail.operatorId, OPERATOR);
+  assert.equal(audit[0].detail.cycleNumber, 1);
+  assert.ok(audit.some(e => e.detail.status === 'completed'));
+  await w.pool.query("UPDATE scout_research_only_grants SET revoked_at=clock_timestamp(),revoke_approval_ref='fixture-revoked',revoked_by='3' WHERE revoked_at IS NULL");
+  assert.equal((await request(2)).reason, 'research_only_no_open_grant');
+});
+
 test('corrected CLI: preflight, successful admission, exact persisted graph, zero execution/spend, idempotent duplicate', { timeout: 300000 }, async t => {
   const w = await world(t);
   assert.deepEqual(await w.state(), ZERO);

@@ -239,6 +239,19 @@ test('P6-10 release and gap waits are derived from the ledger (no memory, no tig
   assert.equal((await fresh().advance({ contract: RC, tenantId: T, rootTaskId: o.rootId })).ran, true, 'a release wakes it with no code change');
   const next = await fresh({ gapMs: 6 * 3_600_000 }).nextAt([o.rootId]);
   assert.ok(next > Date.now(), 'the next cycle is the durable gap after the last finished cycle');
+  await fx.q(`INSERT INTO max_durable_execution_task_events(task_id,tenant_id,fence_epoch,event,detail)
+    SELECT id,'10',fence_epoch,'objective_execute_now_requested',$2::jsonb FROM max_durable_execution_tasks WHERE id=$1`,
+  [o.rootId, JSON.stringify({ cycleId: `obj:${o.rootId}:2`, grantId: 'gR', controlKey: 'cycle-2' })]);
+  const immediate = fresh({ gapMs: 6 * 3_600_000 });
+  assert.equal((await immediate.advance({ contract: RC, tenantId: T, rootTaskId: o.rootId })).reason, 'between_cycles');
+  assert.equal((await immediate.advance({ contract: RC, tenantId: T, rootTaskId: o.rootId,
+    executeNow: { cycleId: `obj:${o.rootId}:9`, grantId: 'gR', controlKey: 'cycle-2' } })).reason, 'execute_now_cycle_changed');
+  assert.equal((await immediate.advance({ contract: RC, tenantId: T, rootTaskId: o.rootId,
+    executeNow: { cycleId: `obj:${o.rootId}:2`, grantId: 'unrelated', controlKey: 'cycle-2' } })).reason, 'execute_now_not_authorized');
+  assert.equal((await immediate.advance({ contract: RC, tenantId: T, rootTaskId: o.rootId,
+    executeNow: { cycleId: `obj:${o.rootId}:2`, grantId: 'gR', controlKey: 'cycle-2' } })).ran, true, 'only the bound released cycle bypasses the six-hour gap');
+  assert.equal((await immediate.advance({ contract: RC, tenantId: T, rootTaskId: o.rootId,
+    executeNow: { cycleId: `obj:${o.rootId}:2`, grantId: 'gR', controlKey: 'cycle-2' } })).reason, 'execute_now_cycle_changed', 'replay cannot advance another cycle');
   // Halt for owned work is not gated by admission or the objective flags.
   const before = calls.length; const priorAdmission = process.env.MAX_AUTONOMOUS_OBJECTIVES; process.env.MAX_AUTONOMOUS_OBJECTIVES = 'false'; process.env.MAX_OBJECTIVE_DRIVER = 'false';
   try { assert.equal((await fresh().advance({ contract: RC, tenantId: T, rootTaskId: o.rootId, halted: true })).reason, 'objective_halted'); }
