@@ -285,7 +285,10 @@ async function admitClaimedScoutEvidence({ pool, binding, owner, task, source, m
     catch { refused.push({ url: hit.sourceId, stage: 'verification', disposition: 'rejected', reason: 'reading_contract_invalid' }); continue; }
     for (const event of verification.events) {
       if (event.status !== 'verified' || !event.observation) {
-        refused.push({ url: hit.sourceId, stage: 'verification', disposition: 'rejected', reason: event.reasons[0]?.code || 'evidence_unverified' });
+        refused.push({ url: hit.sourceId, stage: 'verification', disposition: 'rejected',
+          reason: event.reasons[0]?.code || 'evidence_unverified',
+          claim: { organizationName: event.claim?.organizationName || null,
+            actorRole: event.claim?.role || null, facilityKind: event.claim?.facilityKind || null } });
         continue;
       }
       const readingEvent = hit.reading.events.find((row) => row.id === event.id);
@@ -300,6 +303,8 @@ async function admitClaimedScoutEvidence({ pool, binding, owner, task, source, m
         primaryTriggerCategory: observation.primaryTriggerCategory,
         triggerEvidence: {
           organizationName: observation.organizationName, facilityLocation: observation.facilityLocation,
+          actorRole: event.claim.role, facilityKind: event.claim.facilityKind,
+          purchasingResponsibility: 'unconfirmed',
           eventDate: observation.eventDate, primaryTriggerCategory: observation.primaryTriggerCategory,
           discoveryChannel: 'trigger_event_public_web', evidenceUrl: receipt.finalUrl,
           evidenceSummary: observation.excerpt, observedAt: receipt.observedAt || null,
@@ -311,9 +316,15 @@ async function admitClaimedScoutEvidence({ pool, binding, owner, task, source, m
       });
     }
   }
-  const result = await processTriggerEventResearchCycle(pool, {
-    source, cycleId: binding.cycleId, candidates, researchOnly: true,
-  });
+  let result;
+  try {
+    result = await processTriggerEventResearchCycle(pool, {
+      source, cycleId: binding.cycleId, candidates, researchOnly: true,
+    });
+  } catch (err) {
+    if (err.message === 'cross_channel_identity_scan_limit') throw new BudgetRefusal('cross_channel_identity_scan_limit');
+    throw err;
+  }
   if (result.admitted !== 0 || result.newDelivered !== 0 || result.promoted !== 0) throw interrupted();
   result.reverificationRejected = refused.length;
   result.qualification.dispositions.push(...refused);

@@ -4,6 +4,7 @@ const { hash } = require('../packages/acquisition-mission/DailyOutboundPolicy');
 const { resolveTriggerEventTargeting, normalizeTargetingStrategy, targetingStrategyHash } = require('../packages/acquisition-mission/AnchorTriggerEventTargeting');
 const { qualifyTriggerEventCandidate } = require('./anchorTriggerEventQualification');
 const { planCycleAdmissions, rebuildDeliveredBatch, promoteInventoryPending } = require('./anchorTriggerEventAllocationLedger');
+const { inspectCrossChannelIdentity } = require('./scoutCrossChannelIdentity');
 
 const LOCK_NS = 'anchor_trigger_event_allocation';
 
@@ -137,7 +138,8 @@ function summarizeQualification({ candidates, rejectedRows, plan, promoted }) {
   const urlOf = (row) => row?.evidence?.evidenceUrl || row?.candidate?.triggerEvidence?.evidenceUrl || null;
   const dispositions = [
     ...rejectedRows.map(row => ({ url: urlOf(row) || row.candidate?.triggerEvidence?.evidenceUrl || null,
-      stage: 'qualification', disposition: 'rejected', reason: row.reason })),
+      stage: 'qualification', disposition: 'rejected', reason: row.reason,
+      ...(row.crossChannel ? { crossChannel: row.crossChannel } : {}) })),
     ...plan.rejected.map(row => ({ url: urlOf(row.row), stage: 'allocation', disposition: 'rejected', reason: row.reason })),
     ...plan.duplicates.map(row => ({ url: urlOf(row.row), stage: 'allocation', disposition: 'duplicate', reason: row.reason })),
     ...plan.admitted.map(row => ({ url: urlOf(row), stage: 'allocation',
@@ -181,6 +183,24 @@ async function processTriggerEventResearchCycle(db, { source, cycleId, candidate
       if (!result.qualified) {
         rejectedRows.push({ candidate, reason: result.reason, evidence: result.evidence || null });
         continue;
+      }
+      if (researchOnly) {
+        result.evidence.purchasingResponsibility = 'unconfirmed';
+        const crossChannel = await inspectCrossChannelIdentity(client, {
+          tenantId: identity.tenantId, missionId: identity.missionId,
+          organizationName: result.evidence.organizationName,
+        });
+        if (crossChannel.state !== 'unseen') {
+          rejectedRows.push({ candidate, reason: crossChannel.reason, evidence: result.evidence,
+            crossChannel });
+          continue;
+        }
+        // The legacy trigger ledger allocates by buyer. A research observation
+        // is a facility opportunity, so distinct cities for one buyer must not
+        // collapse. Same-city facilities remain one unresolved identity until
+        // an independently verified street/location key exists.
+        result.canonicalOrganizationKey = result.organizationKey;
+        result.organizationKey = `${result.organizationKey}|facility:${result.evidence.facilityLocation.toLowerCase()}`;
       }
       qualifiedRows.push(result);
     }
@@ -242,7 +262,8 @@ async function processTriggerEventResearchCycle(db, { source, cycleId, candidate
         recordKind: 'rejected',
         organizationKey: key,
         evidence: prior.evidence || {},
-        provenance: { cycleId, reason: prior.reason },
+        provenance: { cycleId, reason: prior.reason,
+          ...(prior.crossChannel ? { crossChannel: prior.crossChannel } : {}) },
         cycleId,
         reason: prior.reason,
       });
@@ -262,7 +283,10 @@ async function processTriggerEventResearchCycle(db, { source, cycleId, candidate
         solicitationId: sol,
         primaryTriggerCategory: row.primaryTriggerCategory,
         evidence: row.evidence || {},
-        provenance: { cycleId, missionRevisionId: identity.missionId, ...(researchOnly ? { researchOnly: true } : {}) },
+        provenance: { cycleId, missionRevisionId: identity.missionId, ...(researchOnly ? {
+          researchOnly: true, canonicalOrganizationKey: row.canonicalOrganizationKey,
+          purchasingResponsibility: 'unconfirmed', facilityIdentityBasis: 'verified_city_only',
+        } : {}) },
         cycleId,
         reason: researchOnly ? 'research_only_hold' : null,
       });

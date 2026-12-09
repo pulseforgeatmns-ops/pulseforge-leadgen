@@ -19,6 +19,7 @@ test('research mission isolation, ownership, non-admission and reconciliation', 
 test('objective-bound research cycles: halt, ownership and hard cumulative caps at the reservation boundary (P0-006 review B1/B2)', { timeout: 600000 }, t => run(t, 'objective_caps'));
 test('Scout admission integration: two Max-owned PostgreSQL cycles', { timeout: 600000 }, t => run(t, 'admission'));
 test('Scout admission recovery: uncertain reader and report publication', { timeout: 600000 }, t => run(t, 'admission_recovery'));
+test('Scout cross-channel identity and facility safety on PostgreSQL', { timeout: 600000 }, t => run(t, 'field_identity'));
 
 async function run(t, part) {
   const h = await startResearchOnlyHarness(); t.after(() => h.close());
@@ -1145,6 +1146,77 @@ async function run(t, part) {
       assert.equal(places.calls.length, placesBeforeAdmission);
     } finally { transport.mock.restore(); }
   });
+  }
+  if (part === 'field_identity') {
+    await stageResearch();
+    await pool.query(fs.readFileSync(path.join(__dirname, '../migrations/2026-12-07-anchor-trigger-event-allocation.sql'), 'utf8'));
+    const { processTriggerEventResearchCycle, loadMissionAllocationState } = require('../services/anchorTriggerEventAllocationStore');
+    const source = require('../services/scoutResearchMission').researchSource((await pool.query(
+      'SELECT * FROM scout_research_missions WHERE id=$1', [research.missionId])).rows[0]);
+    const category = 'opening_or_expansion';
+    const candidate = (name, city, actorRole = 'facility_owner_or_operator') => {
+      const fact = `${name} opened a new warehouse in ${city}, NH on December 1, 2026.`;
+      const url = `https://fixture.example/${name.toLowerCase().replaceAll(' ', '-')}/${city.toLowerCase()}`;
+      return { name, primaryTriggerCategory: category, triggerEvidence: {
+        organizationName: name, facilityLocation: `${city}, NH`, actorRole,
+        purchasingResponsibility: 'unconfirmed', eventDate: '2026-12-01',
+        primaryTriggerCategory: category, discoveryChannel: 'trigger_event_public_web',
+        evidenceUrl: url, evidenceSummary: fact, observedFacts: [fact],
+        sourceInvestigation: { status: 'retrieved', evidenceAuthority: 'source_page_excerpt',
+          finalUrl: url, freshness: 'fresh' },
+      } };
+    };
+    await pool.query(`INSERT INTO companies(id,client_id,name,domain,website) VALUES
+      ('field-crm',10,'Existing School','existing.example','https://existing.example'),
+      ('field-foreign',11,'Foreign Operator','foreign.example','https://foreign.example')`);
+    await pool.query(`ALTER TABLE prospects ADD COLUMN company text;
+      UPDATE prospects SET company='Prospect Only Operator' WHERE id='owned-prospect'`);
+    await pool.query(`INSERT INTO scout_unenriched(client_id,company,domain,website_url) VALUES
+      (10,'Queued Warehouse','queued.example','https://queued.example')`);
+    const grant = await install();
+    await claimDirect('field-identity-claim');
+    await pool.query(`INSERT INTO scout_research_candidates
+      (tenant_id,research_mission_id,grant_id,cycle_number,company,name_key,domain)
+      VALUES ('10',$1,$2,1,'Retained Operator','retained operator','retained.example')`,
+    [research.missionId, grant.grantId]);
+    await pool.query(`INSERT INTO anchor_trigger_event_records
+      (id,tenant_id,mission_id,targeting_hash,record_kind,organization_key,evidence)
+      VALUES('field-other-allocation','10','another-mission','other-hash','delivered','name:already allocated',
+        '{"organizationName":"Already Allocated"}')`);
+    const first = await processTriggerEventResearchCycle(pool, { source, cycleId: 'field-first', researchOnly: true,
+      candidates: [candidate('Contractor Applicant', 'Manchester', 'contractor_or_vendor'),
+        candidate('Parent Applicant', 'Manchester', 'other'),
+        candidate('Existing School', 'Manchester'), candidate('Prospect Only Operator', 'Manchester'),
+        candidate('Queued Warehouse', 'Manchester'),
+        candidate('Retained Operator', 'Manchester'), candidate('Already Allocated', 'Manchester'),
+        candidate('Foreign Operator', 'Manchester'), candidate('Granite Logistics', 'Manchester', 'tenant_or_occupant'),
+        candidate('Granite Logistics', 'Nashua', 'tenant_or_occupant')] });
+    assert.equal(first.rejected, 7);
+    assert.equal(first.researchQualified, 3, 'a foreign tenant identity and two distinct facilities remain separate held records');
+    assert.equal(first.admitted, 0);
+    const held = (await pool.query(`SELECT organization_key,evidence,provenance FROM anchor_trigger_event_records
+      WHERE mission_id=$1 AND record_kind='inventory_pending' ORDER BY organization_key`, [research.missionId])).rows;
+    assert.equal(held.length, 3);
+    assert.equal(new Set(held.filter(row => row.evidence.organizationName === 'Granite Logistics').map(row => row.organization_key)).size, 2);
+    assert.ok(held.every(row => row.provenance.researchOnly && row.provenance.purchasingResponsibility === 'unconfirmed'));
+    assert.ok(held.filter(row => row.evidence.organizationName === 'Granite Logistics')
+      .every(row => row.evidence.actorRole === 'tenant_or_occupant'));
+    const blocked = (await pool.query(`SELECT reason,provenance FROM anchor_trigger_event_records
+      WHERE mission_id=$1 AND record_kind='rejected'`, [research.missionId])).rows;
+    assert.equal(blocked.length, 7);
+    assert.equal(blocked.filter(row => row.reason === 'actor_role_not_buyer').length, 2);
+    assert.equal(blocked.filter(row => row.reason === 'existing_cross_channel_identity').length, 5);
+    assert.deepEqual(new Set(blocked.flatMap(row => row.provenance.crossChannel?.matches.map(match => match.channel) || [])),
+      new Set(['crm', 'crm_prospect', 'enrichment_queue', 'research_candidates', 'allocation']));
+    const second = await processTriggerEventResearchCycle(pool, { source, cycleId: 'field-second', researchOnly: true,
+      candidates: [candidate('Granite Logistics', 'Manchester'), candidate('Granite Logistics', 'Nashua')] });
+    assert.equal(second.duplicates, 2);
+    assert.equal(second.researchQualified, 0);
+    assert.equal((await loadMissionAllocationState(pool, source)).fulfillment.promotablePending, 0);
+    assert.equal(await count("SELECT count(*)::int n FROM anchor_trigger_event_records WHERE record_kind='delivered' AND mission_id=$1", [research.missionId]), 0);
+    assert.equal(await count('SELECT count(*)::int n FROM scout_unenriched'), 1);
+    assert.equal(await count('SELECT count(*)::int n FROM prospects'), 1);
+    assert.equal(deny.attempts(), 0);
   }
   if (part === 'admission_recovery') {
   await pool.query(fs.readFileSync(path.join(__dirname, '../migrations/2026-12-07-anchor-trigger-event-allocation.sql'), 'utf8'));

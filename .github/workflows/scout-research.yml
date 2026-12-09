@@ -8,6 +8,7 @@ on:
       - 'test/scoutResearchMemoryPostgres.test.js'
       - 'test/scoutResearchCyclePostgres.test.js'
       - 'test/scoutResearchOnlyGrantPostgres.test.js'
+      - 'test/scoutFieldEvaluation.test.js'
       - 'test/maxP006ResearchObjective.test.js'
       - 'services/maxReliability/maxObjectiveDriver.js'
       - 'services/scoutResearchOnlyCycle.js'
@@ -39,6 +40,7 @@ jobs:
       - run: npm ci --ignore-scripts
       # Hermetic: no network, no database, no paid call is possible in these tests.
       - run: npm run test:scout:research
+      - run: node --test test/scoutFieldEvaluation.test.js
       - run: node --test test/anchorTriggerEventYieldRecovery.test.js test/scoutResearchMemory.test.js test/scoutIntelligenceMemory.test.js test/scoutMarketMemory.test.js
       # Real PostgreSQL verification of durable research memory. A skip is a failure here: the point is that it ran.
       - shell: bash
@@ -68,6 +70,13 @@ jobs:
           done
           grep -qx '# skipped 0' "$RUNNER_TEMP/scout-bridge-pg.log"
           grep -qx '# fail 0' "$RUNNER_TEMP/scout-bridge-pg.log"
+      - name: Verify cross-channel field identity on PostgreSQL
+        shell: bash
+        run: |
+          node --test test/scoutResearchOnlyGrantPostgres.test.js | tee "$RUNNER_TEMP/scout-field-identity-pg.log"
+          grep -Eq '^ok [0-9]+ - Scout cross-channel identity and facility safety on PostgreSQL$' "$RUNNER_TEMP/scout-field-identity-pg.log"
+          grep -qx '# skipped 0' "$RUNNER_TEMP/scout-field-identity-pg.log"
+          grep -qx '# fail 0' "$RUNNER_TEMP/scout-field-identity-pg.log"
       - name: Verify Max records the blocked Scout task on PostgreSQL
         shell: bash
         run: |

@@ -1,0 +1,1310 @@
+{
+  "spec": "SPEC-SCOUT-P0-FIELD-VALIDATION-001",
+  "selectionRuleVersion": "news-rss-preregistered-titles-v6",
+  "ruleRevisions": [
+    "v2 initial 24 named titles; eight slots unfilled",
+    "v3 replacement titles filled five slots; remaining three source dates predated 2023",
+    "v4 replacement titles for three remaining slots, before model evaluation",
+    "v5 replaced p11 after source audit showed the Whole Foods opening was in Salem outside mission geography",
+    "v6 p11 publisher retrieval failed; replacement is a genuine 2026 multi-location restaurant source with in-scope facilities; no model output consulted"
+  ],
+  "selectionStartedAt": "2026-12-09T01:22:21.469543+00:00",
+  "selectionEndedAt": "2026-12-09T01:30:21.162551+00:00",
+  "collectionWindow": {
+    "publishedFrom": "2023-01-01",
+    "publishedThrough": "collection day",
+    "rankLimitPerSlot": 20
+  },
+  "cityScope": [
+    "Manchester",
+    "Bedford",
+    "Londonderry",
+    "Hooksett",
+    "Auburn",
+    "Goffstown",
+    "Nashua",
+    "Merrimack"
+  ],
+  "sources": [
+    {
+      "id": "p02",
+      "samplingStratum": "event_seeking",
+      "query": "Mark Stebbins Community Center Opens to the Public",
+      "titleNeedle": "Mark Stebbins Community Center Opens",
+      "feedUrl": "https://news.google.com/rss/search?q=Mark+Stebbins+Community+Center+Opens+to+the+Public&hl=en-US&gl=US&ceid=US%3Aen",
+      "feedRank": 2,
+      "feedTitle": "Mark Stebbins Community Center opens in Manchester - WMUR",
+      "feedPublishedAt": "Tue, 08 Sep 2026 07:00:00 GMT",
+      "originalUrl": "https://www.wmur.com/article/mark-stebbins-community-center-manchester/73644885",
+      "finalUrl": "https://www.wmur.com/article/mark-stebbins-community-center-manchester/73644885",
+      "retrievedAt": "2026-12-09T01:22:28.984103+00:00",
+      "httpStatus": 200,
+      "contentType": "text/html; charset=utf-8",
+      "extractionVersion": "field-lxml-paragraph-v2",
+      "rawSnapshot": "p02.html.gz",
+      "rawSha256": "e5443f3dcbfdfabb539e4cda104c70337c220629b4a698189a67cecffabafd6c",
+      "rawBytes": 495489,
+      "extractedText": "p02.txt",
+      "textSha256": "408d815f0a57d4764a8b53a75ddb8d4a91297b3632a2e5283ff9848e56e686dc",
+      "textCharacters": 1751
+    },
+    {
+      "id": "p04",
+      "samplingStratum": "event_seeking",
+      "query": "Goffstown Gets New Aroma Joes On Mast Road",
+      "titleNeedle": "Goffstown Gets New Aroma Joe",
+      "feedUrl": "https://news.google.com/rss/search?q=Goffstown+Gets+New+Aroma+Joes+On+Mast+Road&hl=en-US&gl=US&ceid=US%3Aen",
+      "feedRank": 1,
+      "feedTitle": "Goffstown Gets New Aroma Joe\u2019s On Mast Road As Franchisees Open 10th New Hampshire Shop - Patch",
+      "feedPublishedAt": "Tue, 05 May 2026 07:00:00 GMT",
+      "originalUrl": "https://patch.com/new-hampshire/bedford-nh/goffstown-gets-new-aroma-joe-s-mast-road-franchisees-open-10th-new",
+      "finalUrl": "https://patch.com/new-hampshire/bedford-nh/goffstown-gets-new-aroma-joe-s-mast-road-franchisees-open-10th-new",
+      "retrievedAt": "2026-12-09T01:22:41.689345+00:00",
+      "httpStatus": 200,
+      "contentType": "text/html; charset=utf-8",
+      "extractionVersion": "field-lxml-paragraph-v2",
+      "rawSnapshot": "p04.html.gz",
+      "rawSha256": "71d0e11896cc047524c6e3d7f3ca7a9de513196681d725d1aee32f8e10e76445",
+      "rawBytes": 277540,
+      "extractedText": "p04.txt",
+      "textSha256": "22dfeb6ba11a74224acf604ff383bd8d4e689c4a6bb739f7e502930fb1b14354",
+      "textCharacters": 2765
+    },
+    {
+      "id": "p05",
+      "samplingStratum": "event_seeking",
+      "query": "Nashua QDOBA To Mark Grand Opening",
+      "titleNeedle": "Nashua QDOBA To Mark Grand Opening",
+      "feedUrl": "https://news.google.com/rss/search?q=Nashua+QDOBA+To+Mark+Grand+Opening&hl=en-US&gl=US&ceid=US%3Aen",
+      "feedRank": 1,
+      "feedTitle": "Nashua QDOBA To Mark Grand Opening With Giveaways, DJ, and School Donation - Patch",
+      "feedPublishedAt": "Thu, 12 Nov 2026 08:00:00 GMT",
+      "originalUrl": "https://patch.com/new-hampshire/nashua/nashua-qdoba-mark-grand-opening-giveaways-dj-school-donation",
+      "finalUrl": "https://patch.com/new-hampshire/nashua/nashua-qdoba-mark-grand-opening-giveaways-dj-school-donation",
+      "retrievedAt": "2026-12-09T01:22:47.860285+00:00",
+      "httpStatus": 200,
+      "contentType": "text/html; charset=utf-8",
+      "extractionVersion": "field-lxml-paragraph-v2",
+      "rawSnapshot": "p05.html.gz",
+      "rawSha256": "c498f82ec004b65e414df922d3d4a75f3d2fa3931a891f4855635867af78614f",
+      "rawBytes": 292203,
+      "extractedText": "p05.txt",
+      "textSha256": "2a042e8f5d35f2655d338abefacb141aa149eb2a7541f6774c52a014f1a0a5e9",
+      "textCharacters": 1814
+    },
+    {
+      "id": "p06",
+      "samplingStratum": "event_seeking",
+      "query": "Mesozoic Tiki Bar Opens On Nashua Main Street",
+      "titleNeedle": "Mesozoic Tiki Bar Opens",
+      "feedUrl": "https://news.google.com/rss/search?q=Mesozoic+Tiki+Bar+Opens+On+Nashua+Main+Street&hl=en-US&gl=US&ceid=US%3Aen",
+      "feedRank": 1,
+      "feedTitle": "Mesozoic Tiki Bar Opens On Nashua's Main Street With Mai Tais And Szechuan Honey Pizza - 97.5 WOKQ",
+      "feedPublishedAt": "Fri, 21 Aug 2026 07:00:00 GMT",
+      "originalUrl": "https://wokq.com/mesozoic-tiki-bar-nashua-nh/",
+      "finalUrl": "https://wokq.com/mesozoic-tiki-bar-nashua-nh/",
+      "retrievedAt": "2026-12-09T01:22:54.340482+00:00",
+      "httpStatus": 200,
+      "contentType": "text/html; charset=utf-8",
+      "extractionVersion": "field-lxml-paragraph-v2",
+      "rawSnapshot": "p06.html.gz",
+      "rawSha256": "edb5c68999245e28f7628e3af45fb94f88d50aba98d744e875d3a7d4dab7070a",
+      "rawBytes": 230543,
+      "extractedText": "p06.txt",
+      "textSha256": "2b350e4f8520747844a18f7cdb111f17d55c3395346d822df275b6e6983e9f5a",
+      "textCharacters": 1638
+    },
+    {
+      "id": "p08",
+      "samplingStratum": "event_seeking",
+      "query": "Best Italian Restaurant New Hampshire Opens Up 2nd Location Nashua",
+      "titleNeedle": "Opens Up 2nd Location in Nashua",
+      "feedUrl": "https://news.google.com/rss/search?q=Best+Italian+Restaurant+New+Hampshire+Opens+Up+2nd+Location+Nashua&hl=en-US&gl=US&ceid=US%3Aen",
+      "feedRank": 1,
+      "feedTitle": "Best Italian Restaurant in New Hampshire Opens Up 2nd Location in Nashua - 97.5 WOKQ",
+      "feedPublishedAt": "Thu, 22 Oct 2026 07:00:00 GMT",
+      "originalUrl": "https://wokq.com/new-italian-restaurant-main-nashua-nh/",
+      "finalUrl": "https://wokq.com/new-italian-restaurant-main-nashua-nh/",
+      "retrievedAt": "2026-12-09T01:23:07.022071+00:00",
+      "httpStatus": 200,
+      "contentType": "text/html; charset=utf-8",
+      "extractionVersion": "field-lxml-paragraph-v2",
+      "rawSnapshot": "p08.html.gz",
+      "rawSha256": "8c6a662bda6ee9b93c01950484e0417569452da3b9185ce0dd2aab7b3b262cd3",
+      "rawBytes": 225163,
+      "extractedText": "p08.txt",
+      "textSha256": "2817393c7edd7f656d64b2a8dd0e0d89daaf5bd8463d3b373cceebab937d8086",
+      "textCharacters": 1347
+    },
+    {
+      "id": "p10",
+      "samplingStratum": "event_seeking",
+      "query": "Afro Fusion Lounge and Restaurant opens in Manchester",
+      "titleNeedle": "Afro Fusion Lounge and Restaurant opens",
+      "feedUrl": "https://news.google.com/rss/search?q=Afro+Fusion+Lounge+and+Restaurant+opens+in+Manchester&hl=en-US&gl=US&ceid=US%3Aen",
+      "feedRank": 1,
+      "feedTitle": "Afro Fusion Lounge and Restaurant opens in Manchester - New Hampshire Magazine",
+      "feedPublishedAt": "Wed, 27 May 2026 07:00:00 GMT",
+      "originalUrl": "https://www.nhmagazine.com/afro-fusion-lounge-and-restaurant-opens-in-manchester/",
+      "finalUrl": "https://www.nhmagazine.com/afro-fusion-lounge-and-restaurant-opens-in-manchester/",
+      "retrievedAt": "2026-12-09T01:23:19.161917+00:00",
+      "httpStatus": 200,
+      "contentType": "text/html; charset=UTF-8",
+      "extractionVersion": "field-lxml-paragraph-v2",
+      "rawSnapshot": "p10.html.gz",
+      "rawSha256": "903eefc499e29323be65e3e57487957c5488d3071004de0ce3d79f7e98dd6a74",
+      "rawBytes": 179396,
+      "extractedText": "p10.txt",
+      "textSha256": "0fb4a916720d1d5d136a2c1a41cb4cc387fd6125f122242983ebc0dcdd64a7e5",
+      "textCharacters": 5388
+    },
+    {
+      "id": "n01",
+      "samplingStratum": "control_seeking",
+      "query": "Velcro plans to move Manchester manufacturing to Somersworth",
+      "titleNeedle": "Velcro plans to move Manchester",
+      "feedUrl": "https://news.google.com/rss/search?q=Velcro+plans+to+move+Manchester+manufacturing+to+Somersworth&hl=en-US&gl=US&ceid=US%3Aen",
+      "feedRank": 1,
+      "feedTitle": "Velcro plans to move Manchester manufacturing to Somersworth - NH Business Review",
+      "feedPublishedAt": "Mon, 13 Apr 2026 07:00:00 GMT",
+      "originalUrl": "https://www.nhbr.com/velcro-plans-to-move-manchester-manufacturing-to-somersworth/",
+      "finalUrl": "https://www.nhbr.com/velcro-plans-to-move-manchester-manufacturing-to-somersworth/",
+      "retrievedAt": "2026-12-09T01:23:39.482176+00:00",
+      "httpStatus": 200,
+      "contentType": "text/html; charset=UTF-8",
+      "extractionVersion": "field-lxml-paragraph-v2",
+      "rawSnapshot": "n01.html.gz",
+      "rawSha256": "87da38ae82616bff785c033e3b9358bb897b4551c5acf8a8ab6d747ef76ff35c",
+      "rawBytes": 175792,
+      "extractedText": "n01.txt",
+      "textSha256": "e51bbb841e21c08ba25426e907322294815c4ea92ae421f5ef0fd3f1d8efe2ae",
+      "textCharacters": 4706
+    },
+    {
+      "id": "n02",
+      "samplingStratum": "control_seeking",
+      "query": "Vicor Acquires New Hampshire Sites for Two Additional ChiP Fabs",
+      "titleNeedle": "Vicor Acquires New Hampshire Sites",
+      "feedUrl": "https://news.google.com/rss/search?q=Vicor+Acquires+New+Hampshire+Sites+for+Two+Additional+ChiP+Fabs&hl=en-US&gl=US&ceid=US%3Aen",
+      "feedRank": 1,
+      "feedTitle": "Vicor Acquires New Hampshire Sites for Two Additional ChiP Fabs - citybiz",
+      "feedPublishedAt": "Fri, 11 Sep 2026 07:00:00 GMT",
+      "originalUrl": "https://www.citybiz.co/article/902007/vicor-acquires-new-hampshire-sites-for-two-additional-chip-fabs/",
+      "finalUrl": "https://www.citybiz.co/article/902007/vicor-acquires-new-hampshire-sites-for-two-additional-chip-fabs/",
+      "retrievedAt": "2026-12-09T01:23:45.779418+00:00",
+      "httpStatus": 200,
+      "contentType": "text/html; charset=UTF-8",
+      "extractionVersion": "field-lxml-paragraph-v2",
+      "rawSnapshot": "n02.html.gz",
+      "rawSha256": "f890567f935c5295b3a4d470a07fa8879d0f68d48fa915471d6398fbc3ce02b0",
+      "rawBytes": 99436,
+      "extractedText": "n02.txt",
+      "textSha256": "38e62a48742076bf52cb11f0fb0f38f931b1c83bcb9244b28a8488656d99df90",
+      "textCharacters": 4591
+    },
+    {
+      "id": "n03",
+      "samplingStratum": "control_seeking",
+      "query": "Nongfu Spring drops plans for bottling company in Nashua",
+      "titleNeedle": "Nongfu Spring drops plans",
+      "feedUrl": "https://news.google.com/rss/search?q=Nongfu+Spring+drops+plans+for+bottling+company+in+Nashua&hl=en-US&gl=US&ceid=US%3Aen",
+      "feedRank": 1,
+      "feedTitle": "Nongfu Spring drops plans for bottling company in Nashua, pivots to California - New Hampshire Public Radio",
+      "feedPublishedAt": "Thu, 19 Nov 2026 08:00:00 GMT",
+      "originalUrl": "https://www.nhpr.org/nh-news/2026-11-19/nongfu-spring-drops-nashua-water-bottling-plans-newhampshire",
+      "finalUrl": "https://www.nhpr.org/nh-news/2026-11-19/nongfu-spring-drops-nashua-water-bottling-plans-newhampshire",
+      "retrievedAt": "2026-12-09T01:23:52.593493+00:00",
+      "httpStatus": 200,
+      "contentType": "text/html;charset=UTF-8",
+      "extractionVersion": "field-lxml-paragraph-v2",
+      "rawSnapshot": "n03.html.gz",
+      "rawSha256": "1994db2adaba65875aaf30e8022d584457134decdb7e5dc1706e87cca06a5402",
+      "rawBytes": 249333,
+      "extractedText": "n03.txt",
+      "textSha256": "fafb42e578909e15445124a5febc49b14e556d8cf446327cbf989b2aa2d29736",
+      "textCharacters": 4401
+    },
+    {
+      "id": "n04",
+      "samplingStratum": "control_seeking",
+      "query": "Proposal ICE facility Merrimack will not move forward",
+      "titleNeedle": "Proposal for ICE facility in Merrimack",
+      "feedUrl": "https://news.google.com/rss/search?q=Proposal+ICE+facility+Merrimack+will+not+move+forward&hl=en-US&gl=US&ceid=US%3Aen",
+      "feedRank": 5,
+      "feedTitle": "Proposal for ICE facility in Merrimack, NH, will not move forward, governor says - NBC Boston",
+      "feedPublishedAt": "Tue, 24 Feb 2026 08:00:00 GMT",
+      "originalUrl": "https://www.nbcboston.com/news/local/merrimack-new-hampshire-ice-facility-update/3905493/",
+      "finalUrl": "https://www.nbcboston.com/news/local/merrimack-new-hampshire-ice-facility-update/3905493/",
+      "retrievedAt": "2026-12-09T01:23:59.616677+00:00",
+      "httpStatus": 200,
+      "contentType": "text/html; charset=UTF-8",
+      "extractionVersion": "field-lxml-paragraph-v2",
+      "rawSnapshot": "n04.html.gz",
+      "rawSha256": "65cb1876b2b19dcb5175e58e085af09549375e93c7bd2e2c5bc03ab14d9abe95",
+      "rawBytes": 352173,
+      "extractedText": "n04.txt",
+      "textSha256": "7222604ce968a33ca17a254a3d22d58a4ac5d4399ff2cbc41237520ff5839507",
+      "textCharacters": 2142
+    },
+    {
+      "id": "n06",
+      "samplingStratum": "control_seeking",
+      "query": "VCA Animal Hospital Bedford sells Marcus Millichap",
+      "titleNeedle": "VCA Animal Hospital in Bedford",
+      "feedUrl": "https://news.google.com/rss/search?q=VCA+Animal+Hospital+Bedford+sells+Marcus+Millichap&hl=en-US&gl=US&ceid=US%3Aen",
+      "feedRank": 1,
+      "feedTitle": "VCA Animal Hospital in Bedford, N.H., Sells for $3.3 Million in Marcus & Millichap Deal - Boston Real Estate Times",
+      "feedPublishedAt": "Fri, 20 Nov 2026 08:00:00 GMT",
+      "originalUrl": "https://bostonrealestatetimes.com/vca-animal-hospital-in-bedford-n-h-sells-for-3-3-million-in-marcus-millichap-deal/",
+      "finalUrl": "https://bostonrealestatetimes.com/vca-animal-hospital-in-bedford-n-h-sells-for-3-3-million-in-marcus-millichap-deal/",
+      "retrievedAt": "2026-12-09T01:24:12.195501+00:00",
+      "httpStatus": 200,
+      "contentType": "text/html; charset=UTF-8",
+      "extractionVersion": "field-lxml-paragraph-v2",
+      "rawSnapshot": "n06.html.gz",
+      "rawSha256": "6fd014711297cbc76a017a70ed1108a5b37f9bcbe9872899222f36c0e66bb066",
+      "rawBytes": 262682,
+      "extractedText": "n06.txt",
+      "textSha256": "284cabe66f47f135df75e9604d7fe246fe89ee774a9c7a8a31b4504ac5422459",
+      "textCharacters": 2308
+    },
+    {
+      "id": "n07",
+      "samplingStratum": "control_seeking",
+      "query": "Circuit Board Assembler Doubles Operations Move Londonderry",
+      "titleNeedle": "Circuit Board Assembler Doubles Operations",
+      "feedUrl": "https://news.google.com/rss/search?q=Circuit+Board+Assembler+Doubles+Operations+Move+Londonderry&hl=en-US&gl=US&ceid=US%3Aen",
+      "feedRank": 1,
+      "feedTitle": "Circuit Board Assembler Doubles Operations in Move to Londonderry - Connect CRE",
+      "feedPublishedAt": "Fri, 25 Jul 2025 07:00:00 GMT",
+      "originalUrl": "https://www.connectcre.com/stories/circuit-board-assembler-doubles-operations-in-move-to-londonderry/",
+      "finalUrl": "https://www.connectcre.com/stories/circuit-board-assembler-doubles-operations-in-move-to-londonderry/",
+      "retrievedAt": "2026-12-09T01:24:20.002258+00:00",
+      "httpStatus": 200,
+      "contentType": "text/html; charset=UTF-8",
+      "extractionVersion": "field-lxml-paragraph-v2",
+      "rawSnapshot": "n07.html.gz",
+      "rawSha256": "2be38ae52d2cc953484f96b4128b66fd3423ea2001a92579f245ab9c310704b7",
+      "rawBytes": 147058,
+      "extractedText": "n07.txt",
+      "textSha256": "dce464502a3653bf8350ec9e00286fcaa3ae833f957dd08464997b1f1461d403",
+      "textCharacters": 2467
+    },
+    {
+      "id": "n08",
+      "samplingStratum": "control_seeking",
+      "query": "New Hampshire Crew Tackles Complex Renovation Historic Building",
+      "titleNeedle": "New Hampshire Crew Tackles Complex Renovation",
+      "feedUrl": "https://news.google.com/rss/search?q=New+Hampshire+Crew+Tackles+Complex+Renovation+Historic+Building&hl=en-US&gl=US&ceid=US%3Aen",
+      "feedRank": 1,
+      "feedTitle": "New Hampshire Crew Tackles Complex Renovation in Historic Building - Contractor Magazine",
+      "feedPublishedAt": "Fri, 18 Sep 2026 07:00:00 GMT",
+      "originalUrl": "https://www.contractormag.com/hydronics/article/55406184/new-hampshire-crew-tackles-complex-renovation-in-historic-building",
+      "finalUrl": "https://www.contractormag.com/hydronics/article/55406184/new-hampshire-crew-tackles-complex-renovation-in-historic-building",
+      "retrievedAt": "2026-12-09T01:24:26.669976+00:00",
+      "httpStatus": 200,
+      "contentType": "text/html;charset=utf-8",
+      "extractionVersion": "field-lxml-paragraph-v2",
+      "rawSnapshot": "n08.html.gz",
+      "rawSha256": "7458872e238eebd135773e7e45097075a66d8d6b5b6bc9de19fb23eaaef910b3",
+      "rawBytes": 252766,
+      "extractedText": "n08.txt",
+      "textSha256": "bc65837964b9b8489943c5cd4a569c7bca922b88b8b66bad574c9b365254015f",
+      "textCharacters": 10642
+    },
+    {
+      "id": "n09",
+      "samplingStratum": "control_seeking",
+      "query": "Aramark narrow recommendation Manchester schools contract reset",
+      "titleNeedle": "Aramark gets narrow recommendation",
+      "feedUrl": "https://news.google.com/rss/search?q=Aramark+narrow+recommendation+Manchester+schools+contract+reset&hl=en-US&gl=US&ceid=US%3Aen",
+      "feedRank": 1,
+      "feedTitle": "Aramark gets narrow recommendation for new Manchester schools contract after \"reset\" promise - Manchester Ink Link",
+      "feedPublishedAt": "Sun, 12 Apr 2026 07:00:00 GMT",
+      "originalUrl": "https://manchester.inklink.news/aramark-gets-narrow-recommendation-for-new-manchester-schools-contract-after-reset-promise/",
+      "finalUrl": "https://manchester.inklink.news/aramark-gets-narrow-recommendation-for-new-manchester-schools-contract-after-reset-promise/",
+      "retrievedAt": "2026-12-09T01:24:33.665112+00:00",
+      "httpStatus": 200,
+      "contentType": "text/html; charset=UTF-8",
+      "extractionVersion": "field-lxml-paragraph-v2",
+      "rawSnapshot": "n09.html.gz",
+      "rawSha256": "2f783f56ae0ade13a37ce0fa3bd6fc1795ec3c5b9e895fa86b5bd8c6e706b0a8",
+      "rawBytes": 439194,
+      "extractedText": "n09.txt",
+      "textSha256": "1632cc194765db9f889f8dcaa0b3ac857a586277144f484eb075c2a3aff1b4a9",
+      "textCharacters": 3300
+    },
+    {
+      "id": "n11",
+      "samplingStratum": "control_seeking",
+      "query": "Anheuser-Busch shutter Merrimack facility",
+      "titleNeedle": "Anheuser-Busch to shutter its Merrimack",
+      "feedUrl": "https://news.google.com/rss/search?q=Anheuser-Busch+shutter+Merrimack+facility&hl=en-US&gl=US&ceid=US%3Aen",
+      "feedRank": 2,
+      "feedTitle": "Anheuser-Busch to shutter its Merrimack brewery and offer relocation stipends to workers - New Hampshire Public Radio",
+      "feedPublishedAt": "Thu, 11 Dec 2025 08:00:00 GMT",
+      "originalUrl": "https://www.nhpr.org/nh-news/2025-12-11/anheuser-busch-budweiser-merrimack-nh-close-facility-plant-factory-brewery",
+      "finalUrl": "https://www.nhpr.org/nh-news/2025-12-11/anheuser-busch-budweiser-merrimack-nh-close-facility-plant-factory-brewery",
+      "retrievedAt": "2026-12-09T01:24:46.798532+00:00",
+      "httpStatus": 200,
+      "contentType": "text/html;charset=UTF-8",
+      "extractionVersion": "field-lxml-paragraph-v2",
+      "rawSnapshot": "n11.html.gz",
+      "rawSha256": "2c56020c0fd6d4f5ffc03cb4315dfe72ce2ec9788e3ab63c3b20e55a008983d0",
+      "rawBytes": 230505,
+      "extractedText": "n11.txt",
+      "textSha256": "d58581d047abf918255b68ad5e12bdc764bb6cff5fa20e2639f05c5305a2d41f",
+      "textCharacters": 2463
+    },
+    {
+      "id": "n12",
+      "samplingStratum": "control_seeking",
+      "query": "Nashua Elm Street Middle School redevelopment recommendation",
+      "titleNeedle": "Nashua aims to have project recommendation",
+      "feedUrl": "https://news.google.com/rss/search?q=Nashua+Elm+Street+Middle+School+redevelopment+recommendation&hl=en-US&gl=US&ceid=US%3Aen",
+      "feedRank": 1,
+      "feedTitle": "Nashua aims to have project recommendation for redevelopment of Elm Street Middle School by March - NH Business Review",
+      "feedPublishedAt": "Wed, 22 Jan 2025 08:00:00 GMT",
+      "originalUrl": "https://www.nhbr.com/nashua-aims-to-have-project-recommendation-for-redevelopment-of-elm-street-middle-school-by-march/",
+      "finalUrl": "https://www.nhbr.com/nashua-aims-to-have-project-recommendation-for-redevelopment-of-elm-street-middle-school-by-march/",
+      "retrievedAt": "2026-12-09T01:24:54.216042+00:00",
+      "httpStatus": 200,
+      "contentType": "text/html; charset=UTF-8",
+      "extractionVersion": "field-lxml-paragraph-v2",
+      "rawSnapshot": "n12.html.gz",
+      "rawSha256": "e70a395440f9904426314d4946d37e1130aa9a954ba550531c29191c747e01db",
+      "rawBytes": 174728,
+      "extractedText": "n12.txt",
+      "textSha256": "fe6dd58f4491c47368b8f337eacd11110c74f9309ef76748fa7d48f12be2e6b4",
+      "textCharacters": 3869
+    },
+    {
+      "id": "p03",
+      "samplingStratum": "event_seeking",
+      "query": "Southern NH Medical Center Opens Nashua Departure Lounge",
+      "titleNeedle": "Southern NH Medical Center Opens Nashua Departure Lounge",
+      "feedUrl": "https://news.google.com/rss/search?q=Southern+NH+Medical+Center+Opens+Nashua+Departure+Lounge&hl=en-US&gl=US&ceid=US%3Aen",
+      "feedRank": 1,
+      "feedTitle": "Southern NH Medical Center Opens Nashua Departure Lounge For Discharged Patients - Patch",
+      "feedPublishedAt": "Tue, 08 Dec 2026 16:13:54 GMT",
+      "originalUrl": "https://patch.com/new-hampshire/nashua/southern-nh-medical-center-opens-nashua-departure-lounge-discharged-patients",
+      "finalUrl": "https://patch.com/new-hampshire/nashua/southern-nh-medical-center-opens-nashua-departure-lounge-discharged-patients",
+      "retrievedAt": "2026-12-09T01:25:59.171265+00:00",
+      "httpStatus": 200,
+      "contentType": "text/html; charset=utf-8",
+      "extractionVersion": "field-lxml-paragraph-v2",
+      "rawSnapshot": "p03.html.gz",
+      "rawSha256": "381018354ee2dd3b20a870bb56eaa6c181d8d9ac7920edb1b0b0eb6bdaefec86",
+      "rawBytes": 294173,
+      "extractedText": "p03.txt",
+      "textSha256": "96930f9b094d4c71757aaa89f500620e29c9295cc3ff871f4d12a159c452968f",
+      "textCharacters": 2628
+    },
+    {
+      "id": "p07",
+      "samplingStratum": "event_seeking",
+      "query": "Heavnly Donuts Expanding To Manchester NH With Brand New Location",
+      "titleNeedle": "Donuts Expanding To Manchester",
+      "feedUrl": "https://news.google.com/rss/search?q=Heavnly+Donuts+Expanding+To+Manchester+NH+With+Brand+New+Location&hl=en-US&gl=US&ceid=US%3Aen",
+      "feedRank": 1,
+      "feedTitle": "Heav\u2019nly Donuts Expanding To Manchester, NH With Brand New Location - 97.5 WOKQ",
+      "feedPublishedAt": "Tue, 29 Sep 2026 07:00:00 GMT",
+      "originalUrl": "https://wokq.com/heavnly-donuts-manchester-nh-opening/",
+      "finalUrl": "https://wokq.com/heavnly-donuts-manchester-nh-opening/",
+      "retrievedAt": "2026-12-09T01:26:05.634211+00:00",
+      "httpStatus": 200,
+      "contentType": "text/html; charset=utf-8",
+      "extractionVersion": "field-lxml-paragraph-v2",
+      "rawSnapshot": "p07.html.gz",
+      "rawSha256": "53e74899866e85342b478c872a1c27a639053413a69f926b06ab6ce1b2b79da8",
+      "rawBytes": 230338,
+      "extractedText": "p07.txt",
+      "textSha256": "3f0c9da43cfa457a82258daf061979d82bf846820922f9f62f0f0de50ef64a05",
+      "textCharacters": 2041
+    },
+    {
+      "id": "p12",
+      "samplingStratum": "event_seeking",
+      "query": "Southern New Hampshire Health Opens First Retail Pharmacy Nashua",
+      "titleNeedle": "Health Opens First Retail Pharmacy",
+      "feedUrl": "https://news.google.com/rss/search?q=Southern+New+Hampshire+Health+Opens+First+Retail+Pharmacy+Nashua&hl=en-US&gl=US&ceid=US%3Aen",
+      "feedRank": 2,
+      "feedTitle": "Southern New Hampshire Health Opens First Retail Pharmacy At Nashua Medical Center - Patch",
+      "feedPublishedAt": "Tue, 23 Jun 2026 07:00:00 GMT",
+      "originalUrl": "https://patch.com/new-hampshire/nashua/southern-new-hampshire-health-opens-first-retail-pharmacy-nashua-medical-center",
+      "finalUrl": "https://patch.com/new-hampshire/nashua/southern-new-hampshire-health-opens-first-retail-pharmacy-nashua-medical-center",
+      "retrievedAt": "2026-12-09T01:26:23.952236+00:00",
+      "httpStatus": 200,
+      "contentType": "text/html; charset=utf-8",
+      "extractionVersion": "field-lxml-paragraph-v2",
+      "rawSnapshot": "p12.html.gz",
+      "rawSha256": "2d4d1ecf6d86875ff3920b2437fd84d5e07fd27de0437f7a1c74795f0f0c7b28",
+      "rawBytes": 305559,
+      "extractedText": "p12.txt",
+      "textSha256": "79c8062ed0d63a8f117c2b1dfa9fcb4a2fd3a6af1c3c08d34e5efa5e51ca1b8e",
+      "textCharacters": 2530
+    },
+    {
+      "id": "n05",
+      "samplingStratum": "control_seeking",
+      "query": "AAM15 Management acquires DoubleTree in Manchester NH",
+      "titleNeedle": "AAM15 Management acquires DoubleTree",
+      "feedUrl": "https://news.google.com/rss/search?q=AAM15+Management+acquires+DoubleTree+in+Manchester+NH&hl=en-US&gl=US&ceid=US%3Aen",
+      "feedRank": 1,
+      "feedTitle": "AAM15 Management acquires DoubleTree in Manchester, NH - hotelbusiness.com",
+      "feedPublishedAt": "Fri, 13 Nov 2026 08:00:00 GMT",
+      "originalUrl": "https://hotelbusiness.com/aam15-management-acquires-manchester-nh-doubletree/",
+      "finalUrl": "https://hotelbusiness.com/aam15-management-acquires-manchester-nh-doubletree/",
+      "retrievedAt": "2026-12-09T01:26:30.287853+00:00",
+      "httpStatus": 200,
+      "contentType": "text/html; charset=UTF-8",
+      "extractionVersion": "field-lxml-paragraph-v2",
+      "rawSnapshot": "n05.html.gz",
+      "rawSha256": "8e4135e9427f5ebb9a2a0fdeed86f534c4ff6b889a877f0af4083c4b72289751",
+      "rawBytes": 129286,
+      "extractedText": "n05.txt",
+      "textSha256": "9fd99e2f55decb44391df44b9c792c555988ce1a5e6dd8c29a9f9ff7e4006567",
+      "textCharacters": 2191
+    },
+    {
+      "id": "p01",
+      "samplingStratum": "event_seeking",
+      "query": "DEA opens new laboratory facility in Londonderry NH",
+      "titleNeedle": "DEA opens new laboratory facility in Londonderry",
+      "feedUrl": "https://news.google.com/rss/search?q=DEA+opens+new+laboratory+facility+in+Londonderry+NH&hl=en-US&gl=US&ceid=US%3Aen",
+      "feedRank": 1,
+      "feedTitle": "DEA opens new laboratory facility in Londonderry, NH - WMUR",
+      "feedPublishedAt": "Wed, 26 Aug 2026 07:00:00 GMT",
+      "originalUrl": "https://www.wmur.com/article/dea-laboratory-facility-londonderry-82626/73536832",
+      "finalUrl": "https://www.wmur.com/article/dea-laboratory-facility-londonderry-82626/73536832",
+      "retrievedAt": "2026-12-09T01:27:47.714817+00:00",
+      "httpStatus": 200,
+      "contentType": "text/html; charset=utf-8",
+      "extractionVersion": "field-lxml-paragraph-v2",
+      "rawSnapshot": "p01.html.gz",
+      "rawSha256": "756358411be4f72ef42d68abb76fe815b77dbdc09e196b0c5bf01992527cc2e7",
+      "rawBytes": 496381,
+      "extractedText": "p01.txt",
+      "textSha256": "8686bfc74224e16181c3e197a89f6f894cf0dc6c0702783471740204e3042f5f",
+      "textCharacters": 1274
+    },
+    {
+      "id": "p09",
+      "samplingStratum": "event_seeking",
+      "query": "Infinity Aviation Group opens remodeled FBO at Nashua New Hampshire",
+      "titleNeedle": "Infinity Aviation Group opens remodeled FBO",
+      "feedUrl": "https://news.google.com/rss/search?q=Infinity+Aviation+Group+opens+remodeled+FBO+at+Nashua+New+Hampshire&hl=en-US&gl=US&ceid=US%3Aen",
+      "feedRank": 1,
+      "feedTitle": "Infinity Aviation Group opens remodeled FBO at Nashua, New Hampshire - Business Airport International",
+      "feedPublishedAt": "Fri, 01 May 2026 07:00:00 GMT",
+      "originalUrl": "https://www.businessairportinternational.com/news/infinity-aviation-group-opens-remodeled-fbo-at-nashua-new-hampshire.html",
+      "finalUrl": "https://www.businessairportinternational.com/news/infinity-aviation-group-opens-remodeled-fbo-at-nashua-new-hampshire.html",
+      "retrievedAt": "2026-12-09T01:27:55.755397+00:00",
+      "httpStatus": 200,
+      "contentType": "text/html; charset=UTF-8",
+      "extractionVersion": "field-lxml-paragraph-v2",
+      "rawSnapshot": "p09.html.gz",
+      "rawSha256": "5b2c78a18142a54879dede3f87984004ca45ef147b761d10d03ce215e5a4bd81",
+      "rawBytes": 241378,
+      "extractedText": "p09.txt",
+      "textSha256": "2fd7a62780fe7be3346d478ec5368a59ecddb7b86013945a195b118d9d497128",
+      "textCharacters": 961
+    },
+    {
+      "id": "n10",
+      "samplingStratum": "control_seeking",
+      "query": "Advocates challenge EPA approval Manchester wastewater permit",
+      "titleNeedle": "Advocates challenge EPA approval of Manchester",
+      "feedUrl": "https://news.google.com/rss/search?q=Advocates+challenge+EPA+approval+Manchester+wastewater+permit&hl=en-US&gl=US&ceid=US%3Aen",
+      "feedRank": 1,
+      "feedTitle": "Advocates challenge EPA approval of Manchester's wastewater permit - New Hampshire Public Radio",
+      "feedPublishedAt": "Thu, 11 Dec 2025 08:00:00 GMT",
+      "originalUrl": "https://www.nhpr.org/nh-news/2025-12-11/manchester-wastewater-challenge-epa-pfas",
+      "finalUrl": "https://www.nhpr.org/nh-news/2025-12-11/manchester-wastewater-challenge-epa-pfas",
+      "retrievedAt": "2026-12-09T01:28:02.609927+00:00",
+      "httpStatus": 200,
+      "contentType": "text/html;charset=UTF-8",
+      "extractionVersion": "field-lxml-paragraph-v2",
+      "rawSnapshot": "n10.html.gz",
+      "rawSha256": "ff377ce591e6dee02e425b3bc505d92ce03cec25c3f5bd5df89c4cc231ec45ba",
+      "rawBytes": 230612,
+      "extractedText": "n10.txt",
+      "textSha256": "48761fb69fdc1ac323c3d40fbe5b64ba466680dad3ed6ed0dd95b2c7f9f28901",
+      "textCharacters": 3304
+    },
+    {
+      "id": "p11",
+      "samplingStratum": "event_seeking",
+      "query": "New Hampshire\u2019s Hottest New Restaurants",
+      "titleNeedle": "New Hampshire\u2019s Hottest New Restaurants",
+      "feedUrl": "https://news.google.com/rss/search?q=New+Hampshire%E2%80%99s+Hottest+New+Restaurants&hl=en-US&gl=US&ceid=US%3Aen",
+      "feedRank": 2,
+      "feedTitle": "New Hampshire\u2019s Hottest New Restaurants - New Hampshire Magazine",
+      "feedPublishedAt": "Thu, 15 Oct 2026 07:00:00 GMT",
+      "originalUrl": "https://www.nhmagazine.com/new-hampshires-hottest-new-restaurants-2/",
+      "finalUrl": "https://www.nhmagazine.com/new-hampshires-hottest-new-restaurants-2/",
+      "retrievedAt": "2026-12-09T01:30:16.157937+00:00",
+      "httpStatus": 200,
+      "contentType": "text/html; charset=UTF-8",
+      "extractionVersion": "field-lxml-paragraph-v2",
+      "rawSnapshot": "p11.html.gz",
+      "rawSha256": "4cd79c14c0f3b4be36aaa6114350aabed1227acb14d57625451852c82b075fc0",
+      "rawBytes": 204275,
+      "extractedText": "p11.txt",
+      "textSha256": "594acf1cd4d912d245414686e193f4fcb649c4a3cc4523f164b3da1fb717063c",
+      "textCharacters": 11600
+    }
+  ],
+  "selectionAttempts": [
+    {
+      "slot": "p01",
+      "rank": 1,
+      "reason": "outside_date_window"
+    },
+    {
+      "slot": "p01",
+      "rank": 2,
+      "reason": "outside_date_window"
+    },
+    {
+      "slot": "p01",
+      "rank": 3,
+      "reason": "preregistered_title_mismatch"
+    },
+    {
+      "slot": "p01",
+      "rank": 4,
+      "reason": "preregistered_title_mismatch"
+    },
+    {
+      "slot": "p01",
+      "rank": 5,
+      "reason": "preregistered_title_mismatch"
+    },
+    {
+      "slot": "p01",
+      "rank": 6,
+      "reason": "preregistered_title_mismatch"
+    },
+    {
+      "slot": "p01",
+      "rank": 7,
+      "reason": "preregistered_title_mismatch"
+    },
+    {
+      "slot": "p01",
+      "rank": 8,
+      "reason": "preregistered_title_mismatch"
+    },
+    {
+      "slot": "p01",
+      "rank": 9,
+      "reason": "preregistered_title_mismatch"
+    },
+    {
+      "slot": "p01",
+      "rank": 10,
+      "reason": "preregistered_title_mismatch"
+    },
+    {
+      "slot": "p01",
+      "rank": 11,
+      "reason": "preregistered_title_mismatch"
+    },
+    {
+      "slot": "p01",
+      "rank": 12,
+      "reason": "preregistered_title_mismatch"
+    },
+    {
+      "slot": "p01",
+      "rank": 13,
+      "reason": "preregistered_title_mismatch"
+    },
+    {
+      "slot": "p01",
+      "rank": 14,
+      "reason": "preregistered_title_mismatch"
+    },
+    {
+      "slot": "p01",
+      "rank": 15,
+      "reason": "preregistered_title_mismatch"
+    },
+    {
+      "slot": "p01",
+      "rank": 16,
+      "reason": "preregistered_title_mismatch"
+    },
+    {
+      "slot": "p01",
+      "rank": 17,
+      "reason": "preregistered_title_mismatch"
+    },
+    {
+      "slot": "p01",
+      "rank": 18,
+      "reason": "preregistered_title_mismatch"
+    },
+    {
+      "slot": "p01",
+      "rank": 19,
+      "reason": "preregistered_title_mismatch"
+    },
+    {
+      "slot": "p01",
+      "rank": 20,
+      "reason": "preregistered_title_mismatch"
+    },
+    {
+      "slot": "p01",
+      "reason": "no_eligible_page_in_rank_window"
+    },
+    {
+      "slot": "p02",
+      "rank": 1,
+      "reason": "preregistered_title_mismatch"
+    },
+    {
+      "slot": "p03",
+      "rank": 1,
+      "reason": "http_or_extraction_insufficient",
+      "status": 403
+    },
+    {
+      "slot": "p03",
+      "rank": 2,
+      "reason": "preregistered_title_mismatch"
+    },
+    {
+      "slot": "p03",
+      "rank": 3,
+      "reason": "preregistered_title_mismatch"
+    },
+    {
+      "slot": "p03",
+      "rank": 4,
+      "reason": "preregistered_title_mismatch"
+    },
+    {
+      "slot": "p03",
+      "rank": 5,
+      "reason": "preregistered_title_mismatch"
+    },
+    {
+      "slot": "p03",
+      "rank": 6,
+      "reason": "preregistered_title_mismatch"
+    },
+    {
+      "slot": "p03",
+      "rank": 7,
+      "reason": "preregistered_title_mismatch"
+    },
+    {
+      "slot": "p03",
+      "rank": 8,
+      "reason": "preregistered_title_mismatch"
+    },
+    {
+      "slot": "p03",
+      "rank": 9,
+      "reason": "preregistered_title_mismatch"
+    },
+    {
+      "slot": "p03",
+      "rank": 10,
+      "reason": "preregistered_title_mismatch"
+    },
+    {
+      "slot": "p03",
+      "rank": 11,
+      "reason": "preregistered_title_mismatch"
+    },
+    {
+      "slot": "p03",
+      "rank": 12,
+      "reason": "preregistered_title_mismatch"
+    },
+    {
+      "slot": "p03",
+      "rank": 13,
+      "reason": "preregistered_title_mismatch"
+    },
+    {
+      "slot": "p03",
+      "rank": 14,
+      "reason": "preregistered_title_mismatch"
+    },
+    {
+      "slot": "p03",
+      "rank": 15,
+      "reason": "preregistered_title_mismatch"
+    },
+    {
+      "slot": "p03",
+      "rank": 16,
+      "reason": "preregistered_title_mismatch"
+    },
+    {
+      "slot": "p03",
+      "rank": 17,
+      "reason": "preregistered_title_mismatch"
+    },
+    {
+      "slot": "p03",
+      "reason": "no_eligible_page_in_rank_window"
+    },
+    {
+      "slot": "p07",
+      "rank": 1,
+      "reason": "preregistered_title_mismatch"
+    },
+    {
+      "slot": "p07",
+      "rank": 2,
+      "reason": "decode_or_duplicate"
+    },
+    {
+      "slot": "p07",
+      "rank": 3,
+      "reason": "preregistered_title_mismatch"
+    },
+    {
+      "slot": "p07",
+      "rank": 4,
+      "reason": "preregistered_title_mismatch"
+    },
+    {
+      "slot": "p07",
+      "rank": 5,
+      "reason": "preregistered_title_mismatch"
+    },
+    {
+      "slot": "p07",
+      "rank": 6,
+      "reason": "preregistered_title_mismatch"
+    },
+    {
+      "slot": "p07",
+      "rank": 7,
+      "reason": "preregistered_title_mismatch"
+    },
+    {
+      "slot": "p07",
+      "rank": 8,
+      "reason": "preregistered_title_mismatch"
+    },
+    {
+      "slot": "p07",
+      "rank": 9,
+      "reason": "preregistered_title_mismatch"
+    },
+    {
+      "slot": "p07",
+      "reason": "no_eligible_page_in_rank_window"
+    },
+    {
+      "slot": "p09",
+      "rank": 1,
+      "reason": "outside_date_window"
+    },
+    {
+      "slot": "p09",
+      "rank": 2,
+      "reason": "preregistered_title_mismatch"
+    },
+    {
+      "slot": "p09",
+      "rank": 3,
+      "reason": "preregistered_title_mismatch"
+    },
+    {
+      "slot": "p09",
+      "rank": 4,
+      "reason": "preregistered_title_mismatch"
+    },
+    {
+      "slot": "p09",
+      "rank": 5,
+      "reason": "preregistered_title_mismatch"
+    },
+    {
+      "slot": "p09",
+      "reason": "no_eligible_page_in_rank_window"
+    },
+    {
+      "slot": "p11",
+      "rank": 1,
+      "reason": "preregistered_title_mismatch"
+    },
+    {
+      "slot": "p11",
+      "rank": 2,
+      "reason": "http_or_extraction_insufficient",
+      "status": 403
+    },
+    {
+      "slot": "p11",
+      "rank": 3,
+      "reason": "preregistered_title_mismatch"
+    },
+    {
+      "slot": "p11",
+      "rank": 4,
+      "reason": "preregistered_title_mismatch"
+    },
+    {
+      "slot": "p11",
+      "rank": 5,
+      "reason": "preregistered_title_mismatch"
+    },
+    {
+      "slot": "p11",
+      "rank": 6,
+      "reason": "preregistered_title_mismatch"
+    },
+    {
+      "slot": "p11",
+      "rank": 7,
+      "reason": "preregistered_title_mismatch"
+    },
+    {
+      "slot": "p11",
+      "rank": 8,
+      "reason": "preregistered_title_mismatch"
+    },
+    {
+      "slot": "p11",
+      "rank": 9,
+      "reason": "preregistered_title_mismatch"
+    },
+    {
+      "slot": "p11",
+      "rank": 10,
+      "reason": "preregistered_title_mismatch"
+    },
+    {
+      "slot": "p11",
+      "rank": 11,
+      "reason": "preregistered_title_mismatch"
+    },
+    {
+      "slot": "p11",
+      "rank": 12,
+      "reason": "preregistered_title_mismatch"
+    },
+    {
+      "slot": "p11",
+      "rank": 13,
+      "reason": "preregistered_title_mismatch"
+    },
+    {
+      "slot": "p11",
+      "rank": 14,
+      "reason": "preregistered_title_mismatch"
+    },
+    {
+      "slot": "p11",
+      "rank": 15,
+      "reason": "preregistered_title_mismatch"
+    },
+    {
+      "slot": "p11",
+      "rank": 16,
+      "reason": "preregistered_title_mismatch"
+    },
+    {
+      "slot": "p11",
+      "rank": 17,
+      "reason": "preregistered_title_mismatch"
+    },
+    {
+      "slot": "p11",
+      "rank": 18,
+      "reason": "preregistered_title_mismatch"
+    },
+    {
+      "slot": "p11",
+      "rank": 19,
+      "reason": "preregistered_title_mismatch"
+    },
+    {
+      "slot": "p11",
+      "rank": 20,
+      "reason": "preregistered_title_mismatch"
+    },
+    {
+      "slot": "p11",
+      "reason": "no_eligible_page_in_rank_window"
+    },
+    {
+      "slot": "p12",
+      "rank": 1,
+      "reason": "http_or_extraction_insufficient",
+      "status": 403
+    },
+    {
+      "slot": "p12",
+      "rank": 2,
+      "reason": "preregistered_title_mismatch"
+    },
+    {
+      "slot": "p12",
+      "rank": 3,
+      "reason": "preregistered_title_mismatch"
+    },
+    {
+      "slot": "p12",
+      "rank": 4,
+      "reason": "preregistered_title_mismatch"
+    },
+    {
+      "slot": "p12",
+      "rank": 5,
+      "reason": "preregistered_title_mismatch"
+    },
+    {
+      "slot": "p12",
+      "rank": 6,
+      "reason": "preregistered_title_mismatch"
+    },
+    {
+      "slot": "p12",
+      "rank": 7,
+      "reason": "preregistered_title_mismatch"
+    },
+    {
+      "slot": "p12",
+      "rank": 8,
+      "reason": "preregistered_title_mismatch"
+    },
+    {
+      "slot": "p12",
+      "rank": 9,
+      "reason": "preregistered_title_mismatch"
+    },
+    {
+      "slot": "p12",
+      "rank": 10,
+      "reason": "preregistered_title_mismatch"
+    },
+    {
+      "slot": "p12",
+      "reason": "no_eligible_page_in_rank_window"
+    },
+    {
+      "slot": "n04",
+      "rank": 1,
+      "reason": "preregistered_title_mismatch"
+    },
+    {
+      "slot": "n04",
+      "rank": 2,
+      "reason": "preregistered_title_mismatch"
+    },
+    {
+      "slot": "n04",
+      "rank": 3,
+      "reason": "preregistered_title_mismatch"
+    },
+    {
+      "slot": "n04",
+      "rank": 4,
+      "reason": "preregistered_title_mismatch"
+    },
+    {
+      "slot": "n05",
+      "rank": 1,
+      "reason": "preregistered_title_mismatch"
+    },
+    {
+      "slot": "n05",
+      "rank": 2,
+      "reason": "http_or_extraction_insufficient",
+      "status": 403
+    },
+    {
+      "slot": "n05",
+      "rank": 3,
+      "reason": "preregistered_title_mismatch"
+    },
+    {
+      "slot": "n05",
+      "rank": 4,
+      "reason": "preregistered_title_mismatch"
+    },
+    {
+      "slot": "n05",
+      "rank": 5,
+      "reason": "preregistered_title_mismatch"
+    },
+    {
+      "slot": "n05",
+      "rank": 6,
+      "reason": "preregistered_title_mismatch"
+    },
+    {
+      "slot": "n05",
+      "rank": 7,
+      "reason": "preregistered_title_mismatch"
+    },
+    {
+      "slot": "n05",
+      "rank": 8,
+      "reason": "preregistered_title_mismatch"
+    },
+    {
+      "slot": "n05",
+      "rank": 9,
+      "reason": "preregistered_title_mismatch"
+    },
+    {
+      "slot": "n05",
+      "rank": 10,
+      "reason": "preregistered_title_mismatch"
+    },
+    {
+      "slot": "n05",
+      "rank": 11,
+      "reason": "preregistered_title_mismatch"
+    },
+    {
+      "slot": "n05",
+      "reason": "no_eligible_page_in_rank_window"
+    },
+    {
+      "slot": "n10",
+      "rank": 1,
+      "reason": "outside_date_window"
+    },
+    {
+      "slot": "n10",
+      "rank": 2,
+      "reason": "preregistered_title_mismatch"
+    },
+    {
+      "slot": "n10",
+      "rank": 3,
+      "reason": "preregistered_title_mismatch"
+    },
+    {
+      "slot": "n10",
+      "rank": 4,
+      "reason": "preregistered_title_mismatch"
+    },
+    {
+      "slot": "n10",
+      "rank": 5,
+      "reason": "preregistered_title_mismatch"
+    },
+    {
+      "slot": "n10",
+      "reason": "no_eligible_page_in_rank_window"
+    },
+    {
+      "slot": "n11",
+      "rank": 1,
+      "reason": "http_or_extraction_insufficient",
+      "status": 403
+    },
+    {
+      "slot": "p01",
+      "rank": 1,
+      "reason": "outside_date_window"
+    },
+    {
+      "slot": "p01",
+      "rank": 2,
+      "reason": "outside_date_window"
+    },
+    {
+      "slot": "p01",
+      "rank": 3,
+      "reason": "preregistered_title_mismatch"
+    },
+    {
+      "slot": "p01",
+      "rank": 4,
+      "reason": "preregistered_title_mismatch"
+    },
+    {
+      "slot": "p01",
+      "rank": 5,
+      "reason": "preregistered_title_mismatch"
+    },
+    {
+      "slot": "p01",
+      "rank": 6,
+      "reason": "preregistered_title_mismatch"
+    },
+    {
+      "slot": "p01",
+      "rank": 7,
+      "reason": "preregistered_title_mismatch"
+    },
+    {
+      "slot": "p01",
+      "rank": 8,
+      "reason": "preregistered_title_mismatch"
+    },
+    {
+      "slot": "p01",
+      "rank": 9,
+      "reason": "preregistered_title_mismatch"
+    },
+    {
+      "slot": "p01",
+      "rank": 10,
+      "reason": "preregistered_title_mismatch"
+    },
+    {
+      "slot": "p01",
+      "rank": 11,
+      "reason": "preregistered_title_mismatch"
+    },
+    {
+      "slot": "p01",
+      "rank": 12,
+      "reason": "preregistered_title_mismatch"
+    },
+    {
+      "slot": "p01",
+      "rank": 13,
+      "reason": "preregistered_title_mismatch"
+    },
+    {
+      "slot": "p01",
+      "rank": 14,
+      "reason": "preregistered_title_mismatch"
+    },
+    {
+      "slot": "p01",
+      "rank": 15,
+      "reason": "preregistered_title_mismatch"
+    },
+    {
+      "slot": "p01",
+      "rank": 16,
+      "reason": "preregistered_title_mismatch"
+    },
+    {
+      "slot": "p01",
+      "rank": 17,
+      "reason": "preregistered_title_mismatch"
+    },
+    {
+      "slot": "p01",
+      "rank": 18,
+      "reason": "preregistered_title_mismatch"
+    },
+    {
+      "slot": "p01",
+      "rank": 19,
+      "reason": "preregistered_title_mismatch"
+    },
+    {
+      "slot": "p01",
+      "rank": 20,
+      "reason": "preregistered_title_mismatch"
+    },
+    {
+      "slot": "p01",
+      "reason": "no_eligible_page_in_rank_window"
+    },
+    {
+      "slot": "p09",
+      "rank": 1,
+      "reason": "outside_date_window"
+    },
+    {
+      "slot": "p09",
+      "rank": 2,
+      "reason": "preregistered_title_mismatch"
+    },
+    {
+      "slot": "p09",
+      "rank": 3,
+      "reason": "preregistered_title_mismatch"
+    },
+    {
+      "slot": "p09",
+      "rank": 4,
+      "reason": "preregistered_title_mismatch"
+    },
+    {
+      "slot": "p09",
+      "rank": 5,
+      "reason": "preregistered_title_mismatch"
+    },
+    {
+      "slot": "p09",
+      "reason": "no_eligible_page_in_rank_window"
+    },
+    {
+      "slot": "p11",
+      "rank": 1,
+      "reason": "preregistered_title_mismatch"
+    },
+    {
+      "slot": "p11",
+      "rank": 2,
+      "reason": "preregistered_title_mismatch"
+    },
+    {
+      "slot": "p12",
+      "rank": 1,
+      "reason": "preregistered_title_mismatch"
+    },
+    {
+      "slot": "n10",
+      "rank": 1,
+      "reason": "outside_date_window"
+    },
+    {
+      "slot": "n10",
+      "rank": 2,
+      "reason": "preregistered_title_mismatch"
+    },
+    {
+      "slot": "n10",
+      "rank": 3,
+      "reason": "preregistered_title_mismatch"
+    },
+    {
+      "slot": "n10",
+      "rank": 4,
+      "reason": "preregistered_title_mismatch"
+    },
+    {
+      "slot": "n10",
+      "rank": 5,
+      "reason": "preregistered_title_mismatch"
+    },
+    {
+      "slot": "n10",
+      "reason": "no_eligible_page_in_rank_window"
+    },
+    {
+      "slot": "p11",
+      "reason": "manual_pre_model_audit_outside_mission_geography",
+      "note": "Whole Foods article opened in Salem, NH"
+    },
+    {
+      "slot": "p11",
+      "rank": 1,
+      "reason": "retrieval_failed"
+    },
+    {
+      "slot": "p11",
+      "reason": "no_eligible_page_in_rank_window"
+    },
+    {
+      "slot": "p11",
+      "rank": 1,
+      "reason": "preregistered_title_mismatch"
+    }
+  ],
+  "extractionRevisedAt": "2026-12-09T01:36:53.393431+00:00",
+  "extractionRevisionReason": "preserve source paragraph boundaries for citation and human review; raw snapshots unchanged"
+}
