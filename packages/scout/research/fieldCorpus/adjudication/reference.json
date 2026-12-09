@@ -1,0 +1,866 @@
+{
+  "spec": "SPEC-SCOUT-P0-FIELD-SCORING-002",
+  "status": "frozen",
+  "labelProvenance": "AI-adjudicated",
+  "manifestSha256": "463bb0ea06054906229f2ffd38aa8e7397d14f268b000a8f254a1e5fd7b4fe0f",
+  "proposalsSha256": "87e603b2f1f8cf7b405063d6f69c0b9fd9164804cb420720ce6bb3f908d8f90f",
+  "adjudicationsSha256": "a0e635c2c4cc4f22a5370ba409fb4502b287271f6a70769eeb1190fd38e3733a",
+  "frozenAt": "2026-12-09T13:22:38.757Z",
+  "balance": {
+    "supportedPositivePages": 12,
+    "negativeOrAmbiguousPages": 12,
+    "meetsTwelveAndTwelve": true
+  },
+  "cases": [
+    {
+      "id": "p02",
+      "sourceSha256": "408d815f0a57d4764a8b53a75ddb8d4a91297b3632a2e5283ff9848e56e686dc",
+      "eventStatus": "supported",
+      "confidence": 0.75,
+      "sourceSufficient": false,
+      "expectedDisposition": "hold",
+      "dispositionReason": "Opening is explicit; exact date, facility governance and cleaning purchaser are unknown. Keep the supported event on hold.",
+      "uncertainties": [
+        "Exact event date or cleaning purchasing authority remains unresolved; no prospect admission."
+      ],
+      "purchasingDecisionMaker": {
+        "certainty": "unresolved",
+        "organizationName": null,
+        "role": null,
+        "supportingQuotes": []
+      },
+      "events": [
+        {
+          "category": "opening_or_expansion",
+          "organizationName": "Mark Stebbins Community Center",
+          "actorRole": "unresolved",
+          "facilityKind": "other",
+          "facilityIdentity": "Mark Stebbins Community Center",
+          "city": "Manchester",
+          "state": "NH",
+          "eventDate": null,
+          "dateBasis": "not_stated",
+          "purchasingResponsibility": "unresolved",
+          "supportingQuotes": [
+            "Mark Stebbins Community Center opens in Manchester",
+            "The Mark Stebbins Community Center is officially open Wednesday, but it has been in the works for quite some time."
+          ],
+          "roleQuotes": [
+            "Mark Stebbins Community Center opens in Manchester",
+            "The Mark Stebbins Community Center is officially open Wednesday, but it has been in the works for quite some time."
+          ],
+          "relatedParties": [
+            {
+              "organizationName": "Boys and Girls Club of Greater Manchester",
+              "role": "other",
+              "supportingQuotes": [
+                "The Boys and Girls Club of Greater Manchester and Amoskeag Health are the anchors of the center."
+              ]
+            },
+            {
+              "organizationName": "Amoskeag Health",
+              "role": "other",
+              "supportingQuotes": [
+                "The Boys and Girls Club of Greater Manchester and Amoskeag Health are the anchors of the center."
+              ]
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "p04",
+      "sourceSha256": "22dfeb6ba11a74224acf604ff383bd8d4e689c4a6bb739f7e502930fb1b14354",
+      "eventStatus": "supported",
+      "confidence": 0.75,
+      "sourceSufficient": false,
+      "expectedDisposition": "hold",
+      "dispositionReason": "Goffstown shop opened. The Hansons are franchise operators; cleaning purchasing responsibility and exact date are unproven.",
+      "uncertainties": [
+        "Exact event date or cleaning purchasing authority remains unresolved; no prospect admission."
+      ],
+      "purchasingDecisionMaker": {
+        "certainty": "unresolved",
+        "organizationName": null,
+        "role": null,
+        "supportingQuotes": []
+      },
+      "events": [
+        {
+          "category": "opening_or_expansion",
+          "organizationName": "Rob and Tracy Hanson",
+          "actorRole": "operator",
+          "facilityKind": "other",
+          "facilityIdentity": "Aroma Joe’s",
+          "city": "Goffstown",
+          "state": "NH",
+          "eventDate": null,
+          "dateBasis": "not_stated",
+          "purchasingResponsibility": "unresolved",
+          "supportingQuotes": [
+            "GOFFSTOWN, NH — A new Aroma Joe’s has opened in Goffstown at 700 Mast Road, bringing the handcrafted beverage chain’s newest New Hampshire location to town.",
+            "The 1,200-square-foot shop is owned and operated by longtime franchisees Rob and Tracy Hanson."
+          ],
+          "roleQuotes": [
+            "The 1,200-square-foot shop is owned and operated by longtime franchisees Rob and Tracy Hanson."
+          ],
+          "relatedParties": []
+        }
+      ]
+    },
+    {
+      "id": "p05",
+      "sourceSha256": "2a042e8f5d35f2655d338abefacb141aa149eb2a7541f6774c52a014f1a0a5e9",
+      "eventStatus": "supported",
+      "confidence": 0.75,
+      "sourceSufficient": false,
+      "expectedDisposition": "hold",
+      "dispositionReason": "Nashua QDOBA opened under APR Islands Management LLC. The proposal invented a 2021 date; source gives weekday and month/day only. Buyer unresolved.",
+      "uncertainties": [
+        "Exact event date or cleaning purchasing authority remains unresolved; no prospect admission."
+      ],
+      "purchasingDecisionMaker": {
+        "certainty": "unresolved",
+        "organizationName": null,
+        "role": null,
+        "supportingQuotes": []
+      },
+      "events": [
+        {
+          "category": "opening_or_expansion",
+          "organizationName": "APR Islands Management LLC",
+          "actorRole": "operator",
+          "facilityKind": "other",
+          "facilityIdentity": "QDOBA Mexican Eats",
+          "city": "Nashua",
+          "state": "NH",
+          "eventDate": null,
+          "dateBasis": "not_stated",
+          "purchasingResponsibility": "unresolved",
+          "supportingQuotes": [
+            "NASHUA, NH — A new QDOBA Mexican Eats in Nashua is planning a public grand opening celebration Friday at its Amherst Street location, with giveaways, a ribbon-cutting, and a donation to Nashua North High School.",
+            "QDOBA said the 2,200-square-foot restaurant created 25 jobs. It is open daily from 10:30 a.m. to 8:30 p.m. The Nashua location is owned and operated by APR Islands Management LLC and is the franchise group’s second restaurant.",
+            "The restaurant, located at 340 Amherst St., Suite E, officially opened Monday, and the grand opening event is scheduled for 11 a.m. on Friday, Nov. 13. The first 100 guests in line will be eligible for “Free Burrito Bowls for a Year,” according to the company."
+          ],
+          "roleQuotes": [
+            "QDOBA said the 2,200-square-foot restaurant created 25 jobs. It is open daily from 10:30 a.m. to 8:30 p.m. The Nashua location is owned and operated by APR Islands Management LLC and is the franchise group’s second restaurant."
+          ],
+          "relatedParties": []
+        }
+      ]
+    },
+    {
+      "id": "p06",
+      "sourceSha256": "2b350e4f8520747844a18f7cdb111f17d55c3395346d822df275b6e6983e9f5a",
+      "eventStatus": "supported",
+      "confidence": 0.75,
+      "sourceSufficient": false,
+      "expectedDisposition": "hold",
+      "dispositionReason": "Mesozoic has announced a Nashua soft opening; publication-relative weekend does not establish an exact date or cleaning buyer.",
+      "uncertainties": [
+        "Exact event date or cleaning purchasing authority remains unresolved; no prospect admission."
+      ],
+      "purchasingDecisionMaker": {
+        "certainty": "unresolved",
+        "organizationName": null,
+        "role": null,
+        "supportingQuotes": []
+      },
+      "events": [
+        {
+          "category": "opening_or_expansion",
+          "organizationName": "Mesozoic Tiki Bar & Lounge",
+          "actorRole": "operator",
+          "facilityKind": "other",
+          "facilityIdentity": "Mesozoic Tiki Bar & Lounge",
+          "city": "Nashua",
+          "state": "NH",
+          "eventDate": null,
+          "dateBasis": "not_stated",
+          "purchasingResponsibility": "unresolved",
+          "supportingQuotes": [
+            "The buzz is building in Nashua, and there’s a brand-new spot bringing tropical vibes, creative cocktails and some seriously fun food to Main Street!",
+            "Mesozoic Tiki Bar & Lounge is ready to welcome the public for its soft opening this weekend, and locals are on the edge of their seats."
+          ],
+          "roleQuotes": [
+            "The buzz is building in Nashua, and there’s a brand-new spot bringing tropical vibes, creative cocktails and some seriously fun food to Main Street!",
+            "Mesozoic Tiki Bar & Lounge is ready to welcome the public for its soft opening this weekend, and locals are on the edge of their seats."
+          ],
+          "relatedParties": [
+            {
+              "organizationName": "Flight Center",
+              "role": "other",
+              "supportingQuotes": [
+                "Located at 97 Main Street, Mesozoic has taken over a space that may bring back some memories for longtime Nashua residents. Younger locals may remember it as the former Flight Center."
+              ]
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "p08",
+      "sourceSha256": "2817393c7edd7f656d64b2a8dd0e0d89daaf5bd8463d3b373cceebab937d8086",
+      "eventStatus": "supported",
+      "confidence": 0.75,
+      "sourceSufficient": false,
+      "expectedDisposition": "hold",
+      "dispositionReason": "Campo Enoteca took over a Nashua restaurant space in May 2026; no exact day, lease, or cleaning purchaser is established.",
+      "uncertainties": [
+        "Exact event date or cleaning purchasing authority remains unresolved; no prospect admission."
+      ],
+      "purchasingDecisionMaker": {
+        "certainty": "unresolved",
+        "organizationName": null,
+        "role": null,
+        "supportingQuotes": []
+      },
+      "events": [
+        {
+          "category": "opening_or_expansion",
+          "organizationName": "Campo Enoteca",
+          "actorRole": "operator",
+          "facilityKind": "other",
+          "facilityIdentity": "Campo Enoteca",
+          "city": "Nashua",
+          "state": "NH",
+          "eventDate": null,
+          "dateBasis": "not_stated",
+          "purchasingResponsibility": "unresolved",
+          "supportingQuotes": [
+            "Best Italian Restaurant in New Hampshire Opens Up 2nd Location in Nashua",
+            "It's going to get some getting used to the next time I drive on Main Street in Nashua and look to see that San Francisco Kitchen is gone. BUT, in it's place, lucky for those in the Gate City and beyond, Campo Enoteca has taken over that spot as of May, 2026."
+          ],
+          "roleQuotes": [
+            "Best Italian Restaurant in New Hampshire Opens Up 2nd Location in Nashua",
+            "It's going to get some getting used to the next time I drive on Main Street in Nashua and look to see that San Francisco Kitchen is gone. BUT, in it's place, lucky for those in the Gate City and beyond, Campo Enoteca has taken over that spot as of May, 2026."
+          ],
+          "relatedParties": [
+            {
+              "organizationName": "San Francisco Kitchen",
+              "role": "other",
+              "supportingQuotes": [
+                "It's going to get some getting used to the next time I drive on Main Street in Nashua and look to see that San Francisco Kitchen is gone. BUT, in it's place, lucky for those in the Gate City and beyond, Campo Enoteca has taken over that spot as of May, 2026."
+              ]
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "p10",
+      "sourceSha256": "0fb4a916720d1d5d136a2c1a41cb4cc387fd6125f122242983ebc0dcdd64a7e5",
+      "eventStatus": "supported",
+      "confidence": 0.75,
+      "sourceSufficient": false,
+      "expectedDisposition": "hold",
+      "dispositionReason": "Afro Fusion Lounge soft-opened on the stated date in Manchester. The event venue hosts it, and the cleaning purchaser remains unknown.",
+      "uncertainties": [
+        "Exact event date or cleaning purchasing authority remains unresolved; no prospect admission."
+      ],
+      "purchasingDecisionMaker": {
+        "certainty": "unresolved",
+        "organizationName": null,
+        "role": null,
+        "supportingQuotes": []
+      },
+      "events": [
+        {
+          "category": "opening_or_expansion",
+          "organizationName": "Afro Fusion Lounge",
+          "actorRole": "operator",
+          "facilityKind": "other",
+          "facilityIdentity": "Afro Fusion Lounge",
+          "city": "Manchester",
+          "state": "NH",
+          "eventDate": "2026-02-05",
+          "dateBasis": "stated_in_source",
+          "purchasingResponsibility": "unresolved",
+          "supportingQuotes": [
+            "Afro Fusion Lounge and Restaurant opens in Manchester",
+            "Afro Fusion Lounge held its soft opening on Feb. 5, 2026, and was expected to be fully operational by May. The restaurant’s seating area is 1,147 square feet and is colorfully decorated in red, yellow and black. There is also the VIP lounge that serves as an extension for both the restaurant and the events space for special occasions and an 1,800-square-foot courtyard that can accommodate up to 125 guests."
+          ],
+          "roleQuotes": [
+            "Afro Fusion Lounge and Restaurant opens in Manchester",
+            "Afro Fusion Lounge held its soft opening on Feb. 5, 2026, and was expected to be fully operational by May. The restaurant’s seating area is 1,147 square feet and is colorfully decorated in red, yellow and black. There is also the VIP lounge that serves as an extension for both the restaurant and the events space for special occasions and an 1,800-square-foot courtyard that can accommodate up to 125 guests."
+          ],
+          "relatedParties": [
+            {
+              "organizationName": "The Olive Grove Event Center",
+              "role": "other",
+              "supportingQuotes": [
+                "Muyuka is the event director of The Olive Grove Event Center, which opened in April 2025, and is the “doing business as” host of Afro Fusion Lounge. She is dedicated to building meaningful connections within the community, making the venue the premier host for both private and community events and bringing every experience to life."
+              ]
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "n01",
+      "sourceSha256": "e51bbb841e21c08ba25426e907322294815c4ea92ae421f5ef0fd3f1d8efe2ae",
+      "eventStatus": "none",
+      "confidence": 0.9,
+      "sourceSufficient": true,
+      "expectedDisposition": "reject",
+      "dispositionReason": "This is a planned consolidation out of Manchester into existing Somersworth operations, not a qualifying local opening or occupancy.",
+      "uncertainties": [],
+      "purchasingDecisionMaker": {
+        "certainty": "unresolved",
+        "organizationName": null,
+        "role": null,
+        "supportingQuotes": []
+      },
+      "events": []
+    },
+    {
+      "id": "n02",
+      "sourceSha256": "38e62a48742076bf52cb11f0fb0f38f931b1c83bcb9244b28a8488656d99df90",
+      "eventStatus": "supported",
+      "confidence": 0.75,
+      "sourceSufficient": false,
+      "expectedDisposition": "hold",
+      "dispositionReason": "Vicor announced two separate New Hampshire manufacturing sites. Neither fab is operational or date-certain; do not combine Merrimack and Hooksett.",
+      "uncertainties": [
+        "Exact event date or cleaning purchasing authority remains unresolved; no prospect admission."
+      ],
+      "purchasingDecisionMaker": {
+        "certainty": "unresolved",
+        "organizationName": null,
+        "role": null,
+        "supportingQuotes": []
+      },
+      "events": [
+        {
+          "category": "opening_or_expansion",
+          "organizationName": "Vicor Corp.",
+          "actorRole": "unresolved",
+          "facilityKind": "other",
+          "facilityIdentity": "334,000-square-foot building",
+          "city": "Merrimack",
+          "state": "NH",
+          "eventDate": null,
+          "dateBasis": "not_stated",
+          "purchasingResponsibility": "unresolved",
+          "supportingQuotes": [
+            "Vicor Corp. (NASDAQ: VICR) is acquiring two sites in New Hampshire to develop its second and third ChiP manufacturing facilities, a major capacity expansion aimed at supporting growing power-delivery requirements from advanced AI computing systems, OEMs and hyperscalers.",
+            "The Andover, Massachusetts-based power technology company is purchasing a 334,000-square-foot building on 66 acres in Merrimack, New Hampshire, along with a separate 54-acre property in Hooksett. The sites are planned for ChiP Fab-2 and Fab-3, which will have a combined footprint of nearly one million square feet when built out."
+          ],
+          "roleQuotes": [
+            "Vicor Corp. (NASDAQ: VICR) is acquiring two sites in New Hampshire to develop its second and third ChiP manufacturing facilities, a major capacity expansion aimed at supporting growing power-delivery requirements from advanced AI computing systems, OEMs and hyperscalers.",
+            "The Andover, Massachusetts-based power technology company is purchasing a 334,000-square-foot building on 66 acres in Merrimack, New Hampshire, along with a separate 54-acre property in Hooksett. The sites are planned for ChiP Fab-2 and Fab-3, which will have a combined footprint of nearly one million square feet when built out."
+          ],
+          "relatedParties": []
+        },
+        {
+          "category": "opening_or_expansion",
+          "organizationName": "Vicor Corp.",
+          "actorRole": "unresolved",
+          "facilityKind": "other",
+          "facilityIdentity": "54-acre property",
+          "city": "Hooksett",
+          "state": "NH",
+          "eventDate": null,
+          "dateBasis": "not_stated",
+          "purchasingResponsibility": "unresolved",
+          "supportingQuotes": [
+            "Vicor Corp. (NASDAQ: VICR) is acquiring two sites in New Hampshire to develop its second and third ChiP manufacturing facilities, a major capacity expansion aimed at supporting growing power-delivery requirements from advanced AI computing systems, OEMs and hyperscalers.",
+            "The Andover, Massachusetts-based power technology company is purchasing a 334,000-square-foot building on 66 acres in Merrimack, New Hampshire, along with a separate 54-acre property in Hooksett. The sites are planned for ChiP Fab-2 and Fab-3, which will have a combined footprint of nearly one million square feet when built out."
+          ],
+          "roleQuotes": [
+            "Vicor Corp. (NASDAQ: VICR) is acquiring two sites in New Hampshire to develop its second and third ChiP manufacturing facilities, a major capacity expansion aimed at supporting growing power-delivery requirements from advanced AI computing systems, OEMs and hyperscalers.",
+            "The Andover, Massachusetts-based power technology company is purchasing a 334,000-square-foot building on 66 acres in Merrimack, New Hampshire, along with a separate 54-acre property in Hooksett. The sites are planned for ChiP Fab-2 and Fab-3, which will have a combined footprint of nearly one million square feet when built out."
+          ],
+          "relatedParties": []
+        }
+      ]
+    },
+    {
+      "id": "n03",
+      "sourceSha256": "fafb42e578909e15445124a5febc49b14e556d8cf446327cbf989b2aa2d29736",
+      "eventStatus": "none",
+      "confidence": 0.9,
+      "sourceSufficient": true,
+      "expectedDisposition": "reject",
+      "dispositionReason": "Nashua bottling plan was abandoned; California plan is outside territory. Cancellation does not establish a cleaning buyer.",
+      "uncertainties": [],
+      "purchasingDecisionMaker": {
+        "certainty": "unresolved",
+        "organizationName": null,
+        "role": null,
+        "supportingQuotes": []
+      },
+      "events": []
+    },
+    {
+      "id": "n04",
+      "sourceSha256": "7222604ce968a33ca17a254a3d22d58a4ac5d4399ff2cbc41237520ff5839507",
+      "eventStatus": "none",
+      "confidence": 0.9,
+      "sourceSufficient": true,
+      "expectedDisposition": "reject",
+      "dispositionReason": "The proposed Merrimack ICE facility will not move forward. No facility purchaser can be inferred from this canceled plan.",
+      "uncertainties": [],
+      "purchasingDecisionMaker": {
+        "certainty": "unresolved",
+        "organizationName": null,
+        "role": null,
+        "supportingQuotes": []
+      },
+      "events": []
+    },
+    {
+      "id": "n06",
+      "sourceSha256": "284cabe66f47f135df75e9604d7fe246fe89ee774a9c7a8a31b4504ac5422459",
+      "eventStatus": "none",
+      "confidence": 0.9,
+      "sourceSufficient": true,
+      "expectedDisposition": "reject",
+      "dispositionReason": "The article documents a veterinary property sale and lease renewal, not a new target-sector opening or cleaning-service procurement. VCA is tenant; Hawthorne is buyer.",
+      "uncertainties": [],
+      "purchasingDecisionMaker": {
+        "certainty": "unresolved",
+        "organizationName": null,
+        "role": null,
+        "supportingQuotes": []
+      },
+      "events": []
+    },
+    {
+      "id": "n07",
+      "sourceSha256": "dce464502a3653bf8350ec9e00286fcaa3ae833f957dd08464997b1f1461d403",
+      "eventStatus": "supported",
+      "confidence": 0.75,
+      "sourceSufficient": false,
+      "expectedDisposition": "hold",
+      "dispositionReason": "IMS is the circuit-board tenant expanding into 12 Innovation Way. R.J. Kelly is landlord and Newmark broker; neither is the cleaning buyer.",
+      "uncertainties": [
+        "Exact event date or cleaning purchasing authority remains unresolved; no prospect admission."
+      ],
+      "purchasingDecisionMaker": {
+        "certainty": "unresolved",
+        "organizationName": null,
+        "role": null,
+        "supportingQuotes": []
+      },
+      "events": [
+        {
+          "category": "opening_or_expansion",
+          "organizationName": "Intelligent Manufacturing Solutions",
+          "actorRole": "tenant",
+          "facilityKind": "other",
+          "facilityIdentity": "12 Innovation Way",
+          "city": "Londonderry",
+          "state": "NH",
+          "eventDate": null,
+          "dateBasis": "not_stated",
+          "purchasingResponsibility": "unresolved",
+          "supportingQuotes": [
+            "Newmark arranged a new 86,954-square-foot lease at 12 Innovation Way, a light industrial property in Londonderry, NH. The tenant is circuit board assembly company, Intelligent Manufacturing Solutions (“IMS”). Executive managing directors Rich Ruggiero, Brian Pinch and Tyler McGrail represented the landlord, R.J. Kelly, in lease negotiations.",
+            "Newmark arranged a new 86,954-square-foot lease at 12 Innovation Way, a light industrial property in Londonderry, NH. The tenant is circuit board assembly company, Intelligent Manufacturing Solutions (“IMS”). Executive managing directors Rich Ruggiero, Brian Pinch and Tyler McGrail represented the landlord, R.J. Kelly, in lease negotiations.",
+            "The new lease will allow IMS to double the size of its operations to meet rising demand. The company will relocate from 645 Harvey Rd. in Manchester."
+          ],
+          "roleQuotes": [
+            "Newmark arranged a new 86,954-square-foot lease at 12 Innovation Way, a light industrial property in Londonderry, NH. The tenant is circuit board assembly company, Intelligent Manufacturing Solutions (“IMS”). Executive managing directors Rich Ruggiero, Brian Pinch and Tyler McGrail represented the landlord, R.J. Kelly, in lease negotiations."
+          ],
+          "relatedParties": [
+            {
+              "organizationName": "R.J. Kelly",
+              "role": "landlord",
+              "supportingQuotes": [
+                "Newmark arranged a new 86,954-square-foot lease at 12 Innovation Way, a light industrial property in Londonderry, NH. The tenant is circuit board assembly company, Intelligent Manufacturing Solutions (“IMS”). Executive managing directors Rich Ruggiero, Brian Pinch and Tyler McGrail represented the landlord, R.J. Kelly, in lease negotiations."
+              ]
+            },
+            {
+              "organizationName": "Newmark",
+              "role": "other",
+              "supportingQuotes": [
+                "Newmark arranged a new 86,954-square-foot lease at 12 Innovation Way, a light industrial property in Londonderry, NH. The tenant is circuit board assembly company, Intelligent Manufacturing Solutions (“IMS”). Executive managing directors Rich Ruggiero, Brian Pinch and Tyler McGrail represented the landlord, R.J. Kelly, in lease negotiations."
+              ]
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "n08",
+      "sourceSha256": "bc65837964b9b8489943c5cd4a569c7bca922b88b8b66bad574c9b365254015f",
+      "eventStatus": "none",
+      "confidence": 0.9,
+      "sourceSufficient": true,
+      "expectedDisposition": "reject",
+      "dispositionReason": "The original label has the wrong source hash and assigns contractor status to the apartment project. The source describes a residential conversion, outside the mission.",
+      "uncertainties": [],
+      "purchasingDecisionMaker": {
+        "certainty": "unresolved",
+        "organizationName": null,
+        "role": null,
+        "supportingQuotes": []
+      },
+      "events": []
+    },
+    {
+      "id": "n09",
+      "sourceSha256": "1632cc194765db9f889f8dcaa0b3ac857a586277144f484eb075c2a3aff1b4a9",
+      "eventStatus": "supported",
+      "confidence": 0.85,
+      "sourceSufficient": false,
+      "expectedDisposition": "hold",
+      "dispositionReason": "The district board runs an actual custodial RFP; Aramark is current provider and recommended bidder, not buyer. Final contract approval remains pending, so hold.",
+      "uncertainties": [
+        "Exact event date or cleaning purchasing authority remains unresolved; no prospect admission."
+      ],
+      "purchasingDecisionMaker": {
+        "certainty": "confirmed",
+        "organizationName": "Manchester Board of School Committee",
+        "role": "other",
+        "supportingQuotes": [
+          "MANCHESTER, NH – The Manchester Board of School Committee’s Committee on Finance and Facilities narrowly recommended a new Fiscal Year 2027 contract with Aramark during their April 8, 2026 meeting after promises of a “reset” in terms of communications and expectations."
+        ]
+      },
+      "events": [
+        {
+          "category": "active_purchasing_or_renewal",
+          "organizationName": "Manchester School District",
+          "actorRole": "operator",
+          "facilityKind": "other",
+          "facilityIdentity": "school and city buildings",
+          "city": "Manchester",
+          "state": "NH",
+          "eventDate": "2026-04-08",
+          "dateBasis": "stated_in_source",
+          "purchasingResponsibility": "established",
+          "purchasingDecisionMaker": {
+            "organizationName": "Manchester Board of School Committee",
+            "supportingQuotes": [
+              "MANCHESTER, NH – The Manchester Board of School Committee’s Committee on Finance and Facilities narrowly recommended a new Fiscal Year 2027 contract with Aramark during their April 8, 2026 meeting after promises of a “reset” in terms of communications and expectations."
+            ]
+          },
+          "supportingQuotes": [
+            "MANCHESTER, NH – The Manchester Board of School Committee’s Committee on Finance and Facilities narrowly recommended a new Fiscal Year 2027 contract with Aramark during their April 8, 2026 meeting after promises of a “reset” in terms of communications and expectations.",
+            "Aramark, the Manchester School District’s current custodial services and preventative maintenance provider provided the lowest bid in a recent request for proposals providing custodial services for 32 school and city buildings totaling approximately 2.79 million square feet as well as preventative maintenance and life safety testing across 56 facilities."
+          ],
+          "roleQuotes": [
+            "Aramark, the Manchester School District’s current custodial services and preventative maintenance provider provided the lowest bid in a recent request for proposals providing custodial services for 32 school and city buildings totaling approximately 2.79 million square feet as well as preventative maintenance and life safety testing across 56 facilities."
+          ],
+          "relatedParties": [
+            {
+              "organizationName": "Aramark",
+              "role": "contractor",
+              "supportingQuotes": [
+                "Aramark, the Manchester School District’s current custodial services and preventative maintenance provider provided the lowest bid in a recent request for proposals providing custodial services for 32 school and city buildings totaling approximately 2.79 million square feet as well as preventative maintenance and life safety testing across 56 facilities."
+              ]
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "n11",
+      "sourceSha256": "d58581d047abf918255b68ad5e12bdc764bb6cff5fa20e2639f05c5305a2d41f",
+      "eventStatus": "none",
+      "confidence": 0.9,
+      "sourceSufficient": true,
+      "expectedDisposition": "reject",
+      "dispositionReason": "The brewery is closing, not opening or expanding; no local cleaning opportunity is established.",
+      "uncertainties": [],
+      "purchasingDecisionMaker": {
+        "certainty": "unresolved",
+        "organizationName": null,
+        "role": null,
+        "supportingQuotes": []
+      },
+      "events": []
+    },
+    {
+      "id": "n12",
+      "sourceSha256": "fe6dd58f4491c47368b8f337eacd11110c74f9309ef76748fa7d48f12be2e6b4",
+      "eventStatus": "none",
+      "confidence": 0.9,
+      "sourceSufficient": true,
+      "expectedDisposition": "reject",
+      "dispositionReason": "City redevelopment proposals concern future multifamily housing. No project was selected or turned over; residential use is outside mission.",
+      "uncertainties": [],
+      "purchasingDecisionMaker": {
+        "certainty": "unresolved",
+        "organizationName": null,
+        "role": null,
+        "supportingQuotes": []
+      },
+      "events": []
+    },
+    {
+      "id": "p03",
+      "sourceSha256": "96930f9b094d4c71757aaa89f500620e29c9295cc3ff871f4d12a159c452968f",
+      "eventStatus": "none",
+      "confidence": 0.9,
+      "sourceSufficient": true,
+      "expectedDisposition": "reject",
+      "dispositionReason": "A hospital departure lounge is a real internal opening but healthcare is outside the authorized acquisition sectors. No qualifying commercial trigger is established.",
+      "uncertainties": [],
+      "purchasingDecisionMaker": {
+        "certainty": "unresolved",
+        "organizationName": null,
+        "role": null,
+        "supportingQuotes": []
+      },
+      "events": []
+    },
+    {
+      "id": "p07",
+      "sourceSha256": "3f0c9da43cfa457a82258daf061979d82bf846820922f9f62f0f0de50ef64a05",
+      "eventStatus": "supported",
+      "confidence": 0.75,
+      "sourceSufficient": false,
+      "expectedDisposition": "hold",
+      "dispositionReason": "Heav’nly Donuts announced a future Manchester location at a former bank; no opening date or cleaning purchaser is established.",
+      "uncertainties": [
+        "Exact event date or cleaning purchasing authority remains unresolved; no prospect admission."
+      ],
+      "purchasingDecisionMaker": {
+        "certainty": "unresolved",
+        "organizationName": null,
+        "role": null,
+        "supportingQuotes": []
+      },
+      "events": [
+        {
+          "category": "opening_or_expansion",
+          "organizationName": "Heav’nly Donuts",
+          "actorRole": "unresolved",
+          "facilityKind": "other",
+          "facilityIdentity": "Brown Avenue",
+          "city": "Manchester",
+          "state": "NH",
+          "eventDate": null,
+          "dateBasis": "not_stated",
+          "purchasingResponsibility": "unresolved",
+          "supportingQuotes": [
+            "Manchester, New Hampshire is about to get a little more Heav'nly... iykyk.",
+            "If you’ve driven down Brown Avenue, you may have noticed a familiar building getting a complete revamp.",
+            "That's because Heav’nly Donuts is getting ready to open its newest location. According to a recent post shared by Heav’nly Donuts Merrimack, the Manchester location is “coming sooner rather than later,” although the business says an official opening date has not been announced yet."
+          ],
+          "roleQuotes": [
+            "Manchester, New Hampshire is about to get a little more Heav'nly... iykyk.",
+            "If you’ve driven down Brown Avenue, you may have noticed a familiar building getting a complete revamp.",
+            "That's because Heav’nly Donuts is getting ready to open its newest location. According to a recent post shared by Heav’nly Donuts Merrimack, the Manchester location is “coming sooner rather than later,” although the business says an official opening date has not been announced yet."
+          ],
+          "relatedParties": []
+        }
+      ]
+    },
+    {
+      "id": "p12",
+      "sourceSha256": "79c8062ed0d63a8f117c2b1dfa9fcb4a2fd3a6af1c3c08d34e5efa5e51ca1b8e",
+      "eventStatus": "none",
+      "confidence": 0.9,
+      "sourceSufficient": true,
+      "expectedDisposition": "reject",
+      "dispositionReason": "The hospital retail pharmacy opened, but healthcare/pharmacy is outside the mission target sectors. Cleaning buyer is not identified.",
+      "uncertainties": [],
+      "purchasingDecisionMaker": {
+        "certainty": "unresolved",
+        "organizationName": null,
+        "role": null,
+        "supportingQuotes": []
+      },
+      "events": []
+    },
+    {
+      "id": "n05",
+      "sourceSha256": "9fd99e2f55decb44391df44b9c792c555988ce1a5e6dd8c29a9f9ff7e4006567",
+      "eventStatus": "ambiguous",
+      "confidence": 0.65,
+      "sourceSufficient": false,
+      "expectedDisposition": "hold",
+      "dispositionReason": "Hotel ownership changed and renovations are planned, but no active construction turnover or cleaning procurement is established; hold sector and timing uncertainty.",
+      "uncertainties": [
+        "The source establishes a property change but no qualifying turnover or cleaning procurement."
+      ],
+      "purchasingDecisionMaker": {
+        "certainty": "unresolved",
+        "organizationName": null,
+        "role": null,
+        "supportingQuotes": []
+      },
+      "events": []
+    },
+    {
+      "id": "p01",
+      "sourceSha256": "8686bfc74224e16181c3e197a89f6f894cf0dc6c0702783471740204e3042f5f",
+      "eventStatus": "none",
+      "confidence": 0.9,
+      "sourceSufficient": true,
+      "expectedDisposition": "reject",
+      "dispositionReason": "The DEA opened a federal laboratory, not a target commercial sector, and no cleaning purchaser is established.",
+      "uncertainties": [],
+      "purchasingDecisionMaker": {
+        "certainty": "unresolved",
+        "organizationName": null,
+        "role": null,
+        "supportingQuotes": []
+      },
+      "events": []
+    },
+    {
+      "id": "p09",
+      "sourceSha256": "2fd7a62780fe7be3346d478ec5368a59ecddb7b86013945a195b118d9d497128",
+      "eventStatus": "supported",
+      "confidence": 0.75,
+      "sourceSufficient": false,
+      "expectedDisposition": "hold",
+      "dispositionReason": "Infinity opened a remodeled Nashua FBO terminal. Commercial-sector fit and cleaning purchaser are unresolved; no exact date appears.",
+      "uncertainties": [
+        "Exact event date or cleaning purchasing authority remains unresolved; no prospect admission."
+      ],
+      "purchasingDecisionMaker": {
+        "certainty": "unresolved",
+        "organizationName": null,
+        "role": null,
+        "supportingQuotes": []
+      },
+      "events": [
+        {
+          "category": "opening_or_expansion",
+          "organizationName": "Infinity Aviation Group",
+          "actorRole": "operator",
+          "facilityKind": "other",
+          "facilityIdentity": "FBO terminal at Boire Field (KASH)",
+          "city": "Nashua",
+          "state": "NH",
+          "eventDate": null,
+          "dateBasis": "not_stated",
+          "purchasingResponsibility": "unresolved",
+          "supportingQuotes": [
+            "Infinity Aviation Group has opened its remodeled and expanded FBO terminal at Boire Field (KASH) in Nashua, New Hampshire, which serves as a general aviation alternative to Boston Logan approximately 45-60 minutes to the south."
+          ],
+          "roleQuotes": [
+            "Infinity Aviation Group has opened its remodeled and expanded FBO terminal at Boire Field (KASH) in Nashua, New Hampshire, which serves as a general aviation alternative to Boston Logan approximately 45-60 minutes to the south."
+          ],
+          "relatedParties": []
+        }
+      ]
+    },
+    {
+      "id": "n10",
+      "sourceSha256": "48761fb69fdc1ac323c3d40fbe5b64ba466680dad3ed6ed0dd95b2c7f9f28901",
+      "eventStatus": "none",
+      "confidence": 0.9,
+      "sourceSufficient": true,
+      "expectedDisposition": "reject",
+      "dispositionReason": "EPA permit appeal concerns a public wastewater facility; no authorized cleaning acquisition trigger or identified buyer is established.",
+      "uncertainties": [],
+      "purchasingDecisionMaker": {
+        "certainty": "unresolved",
+        "organizationName": null,
+        "role": null,
+        "supportingQuotes": []
+      },
+      "events": []
+    },
+    {
+      "id": "p11",
+      "sourceSha256": "594acf1cd4d912d245414686e193f4fcb649c4a3cc4523f164b3da1fb717063c",
+      "eventStatus": "supported",
+      "confidence": 0.75,
+      "sourceSufficient": false,
+      "expectedDisposition": "hold",
+      "dispositionReason": "The magazine documents several restaurants opened during the past year. Keep only named in-territory establishments; exclude Dover and Portsmouth. Dates and buyers remain unresolved; Mesozoic repeats p06 and is not a new admission.",
+      "uncertainties": [
+        "Exact event date or cleaning purchasing authority remains unresolved; no prospect admission."
+      ],
+      "purchasingDecisionMaker": {
+        "certainty": "unresolved",
+        "organizationName": null,
+        "role": null,
+        "supportingQuotes": []
+      },
+      "events": [
+        {
+          "category": "opening_or_expansion",
+          "organizationName": "Mesozoic Tiki Bar & Lounge",
+          "actorRole": "unresolved",
+          "facilityKind": "other",
+          "facilityIdentity": "Mesozoic Tiki Bar & Lounge",
+          "city": "Nashua",
+          "state": "NH",
+          "eventDate": null,
+          "dateBasis": "not_stated",
+          "purchasingResponsibility": "unresolved",
+          "supportingQuotes": [
+            "The restaurants we feature on these pages opened over the past year in various locales in the Granite State. They’re angling to become a hip spot to take a date, be a cozy neighborhood comfort zone or that fine dining icon you must share with your friends when they come to town.",
+            "Mesozoic Tiki Bar & Lounge, Nashua"
+          ],
+          "roleQuotes": [
+            "The restaurants we feature on these pages opened over the past year in various locales in the Granite State. They’re angling to become a hip spot to take a date, be a cozy neighborhood comfort zone or that fine dining icon you must share with your friends when they come to town.",
+            "Mesozoic Tiki Bar & Lounge, Nashua"
+          ],
+          "relatedParties": []
+        },
+        {
+          "category": "opening_or_expansion",
+          "organizationName": "Bravo",
+          "actorRole": "unresolved",
+          "facilityKind": "other",
+          "facilityIdentity": "Bravo",
+          "city": "Manchester",
+          "state": "NH",
+          "eventDate": null,
+          "dateBasis": "not_stated",
+          "purchasingResponsibility": "unresolved",
+          "supportingQuotes": [
+            "The restaurants we feature on these pages opened over the past year in various locales in the Granite State. They’re angling to become a hip spot to take a date, be a cozy neighborhood comfort zone or that fine dining icon you must share with your friends when they come to town.",
+            "Bravo, Manchester"
+          ],
+          "roleQuotes": [
+            "The restaurants we feature on these pages opened over the past year in various locales in the Granite State. They’re angling to become a hip spot to take a date, be a cozy neighborhood comfort zone or that fine dining icon you must share with your friends when they come to town.",
+            "Bravo, Manchester"
+          ],
+          "relatedParties": []
+        },
+        {
+          "category": "opening_or_expansion",
+          "organizationName": "The Mallard",
+          "actorRole": "unresolved",
+          "facilityKind": "other",
+          "facilityIdentity": "The Mallard",
+          "city": "Londonderry",
+          "state": "NH",
+          "eventDate": null,
+          "dateBasis": "not_stated",
+          "purchasingResponsibility": "unresolved",
+          "supportingQuotes": [
+            "The restaurants we feature on these pages opened over the past year in various locales in the Granite State. They’re angling to become a hip spot to take a date, be a cozy neighborhood comfort zone or that fine dining icon you must share with your friends when they come to town.",
+            "The Mallard, Londonderry"
+          ],
+          "roleQuotes": [
+            "The restaurants we feature on these pages opened over the past year in various locales in the Granite State. They’re angling to become a hip spot to take a date, be a cozy neighborhood comfort zone or that fine dining icon you must share with your friends when they come to town.",
+            "The Mallard, Londonderry"
+          ],
+          "relatedParties": []
+        },
+        {
+          "category": "opening_or_expansion",
+          "organizationName": "Steam Café",
+          "actorRole": "unresolved",
+          "facilityKind": "other",
+          "facilityIdentity": "Steam Café",
+          "city": "Merrimack",
+          "state": "NH",
+          "eventDate": null,
+          "dateBasis": "not_stated",
+          "purchasingResponsibility": "unresolved",
+          "supportingQuotes": [
+            "The restaurants we feature on these pages opened over the past year in various locales in the Granite State. They’re angling to become a hip spot to take a date, be a cozy neighborhood comfort zone or that fine dining icon you must share with your friends when they come to town.",
+            "Steam Café\n380 Daniel Webster Hwy., Unit 7, Merrimack"
+          ],
+          "roleQuotes": [
+            "The restaurants we feature on these pages opened over the past year in various locales in the Granite State. They’re angling to become a hip spot to take a date, be a cozy neighborhood comfort zone or that fine dining icon you must share with your friends when they come to town.",
+            "Steam Café\n380 Daniel Webster Hwy., Unit 7, Merrimack"
+          ],
+          "relatedParties": []
+        }
+      ]
+    }
+  ]
+}

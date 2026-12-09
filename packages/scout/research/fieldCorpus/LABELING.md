@@ -1,6 +1,9 @@
 # Field reference: independent AI-assisted labeling
 
-Status: **unlabeled; no frozen reference; no paid calls authorized**.
+Status: **24 Haiku responses captured; AI-adjudicated reference frozen** at
+SHA-256 `8a1f333648b58422e0d964a5246976e0f830ffd072bc7fac2a1f8011acdeb01f`.
+See `docs/scout-field-adjudication-004.md` for the case ledger and unresolved
+field-acceptance gates. Scout's separate held-out evaluation has not run.
 
 The 24 original publisher snapshots and manifest remain fixed at SHA-256
 `463bb0ea06054906229f2ffd38aa8e7397d14f268b000a8f254a1e5fd7b4fe0f`.
@@ -69,8 +72,8 @@ insufficiency are separate canonical dispositions. Duplicate requires actual
 identity evidence, not a guess from the page.
 
 The resulting reference is **AI-adjudicated**, never independently human
-reviewed. No label or field performance result exists until the approved
-labeling pass and adjudication complete.
+reviewed. Labeling and adjudication are complete; no held-out Scout field
+performance result exists yet.
 
 ## First-call transcript recovery
 

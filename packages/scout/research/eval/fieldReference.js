@@ -36,7 +36,7 @@ function dateAppears(text, iso) {
   return new RegExp(`\\b(?:${name}|${name.slice(0, 3)})\\.?\\s+0?${d}(?:st|nd|rd|th)?,?\\s+${year}\\b`).test(lower);
 }
 
-function verifyCase(label, page) {
+function verifyCase(label, page, { requireExactDate = false } = {}) {
   const issues = [];
   const fail = code => issues.push(code);
   if (!label || label.id !== page.id || label.sourceSha256 !== page.source.textSha256) return ['source_identity_mismatch'];
@@ -80,7 +80,11 @@ function verifyCase(label, page) {
     if (!event.facilityIdentity || !cited.includes(phrase(event.facilityIdentity))) at('facility_not_cited');
     if (!event.city || !cited.includes(phrase(event.city))) at('geography_not_cited');
     if (event.state !== 'NH' || !TERRITORY.has(String(event.city || '').toLowerCase())) at('out_of_territory');
-    if (!quotes.some(quote => dateAppears(quote, event.eventDate))) at('event_date_not_cited');
+    if (event.eventDate === null) {
+      if (requireExactDate) at('event_date_not_cited');
+      if (label.expectedDisposition !== 'hold' || label.sourceSufficient !== false
+        || event.dateBasis !== 'not_stated') at('unknown_date_not_held');
+    } else if (!quotes.some(quote => dateAppears(quote, event.eventDate))) at('event_date_not_cited');
     if (event.purchasingResponsibility === 'established') {
       if (!event.purchasingDecisionMaker?.organizationName || !Array.isArray(event.purchasingDecisionMaker.supportingQuotes)
         || !event.purchasingDecisionMaker.supportingQuotes.length) at('buyer_evidence_missing');
@@ -125,6 +129,13 @@ function freezeReference({ corpus, proposals, adjudications, outFile }) {
     if (proposal.status !== 'received' || proposal.modelId !== proposals.modelId
       || proposal.promptVersion !== proposals.promptVersion || typeof proposal.response !== 'string')
       throw new Error(`proposal_provenance_invalid:${page.id}`);
+    if (adjudications.spec === 'SPEC-SCOUT-P0-FIELD-ADJUDICATION-004'
+      && (decision.originalResponseSha256 !== sha(Buffer.from(proposal.response))
+        || JSON.stringify(decision.originalProposal) !== JSON.stringify(proposal.label)
+        || JSON.stringify(decision.originalEvidenceIssues) !== JSON.stringify(proposal.evidenceIssues)
+        || !Array.isArray(decision.exactSourceCitations) || !decision.exactSourceCitations.length
+        || decision.exactSourceCitations.some(quote => typeof quote !== 'string' || !page.text.includes(quote))))
+      throw new Error(`adjudication_provenance_invalid:${page.id}`);
     let parsed;
     try { parsed = parseLabelResponse(proposal.response); } catch { parsed = null; }
     if (JSON.stringify(parsed) !== JSON.stringify(proposal.label))
@@ -138,9 +149,11 @@ function freezeReference({ corpus, proposals, adjudications, outFile }) {
   });
   const positivePages = cases.filter(row => row.eventStatus === 'supported').length;
   const controlPages = cases.length - positivePages;
+  const frozenAt = adjudications.frozenAt || new Date().toISOString();
+  if (new Date(frozenAt).toISOString() !== frozenAt) throw new Error('reference_freeze_time_invalid');
   const reference = { spec: 'SPEC-SCOUT-P0-FIELD-SCORING-002', status: 'frozen', labelProvenance: 'AI-adjudicated',
     manifestSha256: corpus.manifestSha256, proposalsSha256: sha(Buffer.from(JSON.stringify(proposals))),
-    adjudicationsSha256: sha(Buffer.from(JSON.stringify(adjudications))), frozenAt: new Date().toISOString(),
+    adjudicationsSha256: sha(Buffer.from(JSON.stringify(adjudications))), frozenAt,
     balance: { supportedPositivePages: positivePages, negativeOrAmbiguousPages: controlPages,
       meetsTwelveAndTwelve: positivePages >= 12 && controlPages >= 12 }, cases };
   const bytes = Buffer.from(`${JSON.stringify(reference, null, 2)}\n`);
