@@ -124,7 +124,7 @@ function createResearchObjectiveRunner({ pool, runCycle, gapMs = DEFAULT_GAP_MS,
   }
 
   /** Run at most one cycle for this root if it is due. Never throws for an ordinary refusal. */
-  async function advance({ tenantId, rootTaskId, halted = false, contract, escalate }) {
+  async function advance({ tenantId, rootTaskId, halted = false, contract, escalate, executeNow = null }) {
     if (String(tenantId) !== TENANT) return { ran: false, reason: 'tenant_not_permitted' };
     if (!binding.isRootId(rootTaskId)) return { ran: false, reason: 'root_invalid' };
     if (halted) return { ran: false, reason: 'objective_halted' };
@@ -132,7 +132,16 @@ function createResearchObjectiveRunner({ pool, runCycle, gapMs = DEFAULT_GAP_MS,
     const have = await qualifiedCount(rootTaskId).catch(() => null);
     if (have !== null && have >= TARGET) return { ran: false, reason: 'target_met', qualified: have };
     const led = await ledger(rootTaskId);
-    if (led.readyAt > t) return { ran: false, reason: led.inProgress ? 'cycle_in_progress' : 'between_cycles', nextAt: new Date(led.readyAt).toISOString() };
+    const nextCycleId = cycleIdFor(rootTaskId, led.cycles + 1);
+    if (executeNow && (executeNow.cycleId !== nextCycleId || !executeNow.grantId || !executeNow.controlKey)) return { ran: false, reason: 'execute_now_cycle_changed' };
+    if (executeNow) {
+      const authorized = (await pool.query(`SELECT 1 FROM max_durable_execution_task_events WHERE tenant_id=$1 AND task_id=$2::uuid
+        AND event='objective_execute_now_requested' AND detail->>'cycleId'=$3 AND detail->>'grantId'=$4
+        AND detail->>'controlKey'=$5 LIMIT 1`, [TENANT, rootTaskId, nextCycleId, executeNow.grantId, executeNow.controlKey])).rows[0];
+      if (!authorized) return { ran: false, reason: 'execute_now_not_authorized' };
+    }
+    if (led.inProgress) return { ran: false, reason: 'cycle_in_progress', nextAt: new Date(led.readyAt).toISOString() };
+    if (led.readyAt > t && !executeNow) return { ran: false, reason: 'between_cycles', nextAt: new Date(led.readyAt).toISOString() };
 
     // Explicit provider authority + cumulative accounting, enforced at execution (before any cycle can claim or spend).
     const acct = await accounting(rootTaskId);
@@ -154,11 +163,15 @@ function createResearchObjectiveRunner({ pool, runCycle, gapMs = DEFAULT_GAP_MS,
       raise('research_objective_awaiting_cycle_release', rootTaskId, { cyclesUsed: led.cycles });
       return { ran: false, reason: 'awaiting_cycle_release', accounting: acct };
     }
+    if (executeNow) {
+      const open = (await pool.query('SELECT grant_id FROM scout_research_only_grants WHERE tenant_id=$1 AND revoked_at IS NULL', [TENANT])).rows[0];
+      if (!open || open.grant_id !== executeNow.grantId) return { ran: false, reason: 'execute_now_grant_changed' };
+    }
 
     // The `halted` argument is the driver's per-tick snapshot. Re-read the DURABLE halt immediately before any research activity begins
     // (the claim and every provider reservation re-check it again under the root lock), so a halt recorded mid-tick is honoured.
     if (await binding.readHalt(pool, rootTaskId)) return { ran: false, reason: 'objective_halted' };
-    const out = await run(cycleIdFor(rootTaskId, led.cycles + 1));
+    const out = await run(nextCycleId);
     if (!out) { raise('research_objective_no_grant', rootTaskId, {}); return { ran: false, reason: 'no_open_grant' }; }
     if (out.intelligenceDisposition) {
       const disposition = out.intelligenceDisposition;

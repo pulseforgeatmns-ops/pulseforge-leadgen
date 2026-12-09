@@ -273,9 +273,9 @@ function createMaxObjectiveDriver(deps = {}) {
     }
   }
 
-  async function runAdvance(root, summary) {
+  async function runAdvance(root, summary, executeNow = null) {
     try {
-      const res = await advancer.run({ tenantId: root.tenantId, rootTaskId: root.id, halted: false, contract: await contractOf(root),
+      const res = await advancer.run({ tenantId: root.tenantId, rootTaskId: root.id, halted: false, contract: await contractOf(root), executeNow,
         escalate: async (reason, detail) => {
           for (const taskId of await children(root, ['awaiting_verification'])) {
             await tasks.escalateObjectiveTask({ tenantId: root.tenantId, taskId, reason, detail: detail || {} });
@@ -294,7 +294,9 @@ function createMaxObjectiveDriver(deps = {}) {
         }, `research-${status}:${disposition.cycleId}`);
       }
       if (res && (res.ran || res.terminal)) await decide(root, root.id, 'research_advanced', { ran: res.ran === true, terminal: res.terminal === true, reason: String(res.reason || '').slice(0, 60), ...(res.accounting ? { accounting: res.accounting } : {}) });
+      return res;
     } catch (err) {
+      if (executeNow) throw err;
       if (HALT_CODES.has(err && err.code) || (err && err.code) === 'durable_task_fenced') throw err;
       try { onAlert({ type: 'objective_advance_failed', tenantId: root.tenantId, rootTaskId: root.id, code: String((err && err.code) || 'error').slice(0, 60) }); } catch { /* sink must not break the driver */ }
     }
@@ -383,6 +385,35 @@ function createMaxObjectiveDriver(deps = {}) {
     } finally { running = false; }
   }
 
+  /** One operator-targeted run under the SAME single-flight lock as tick; never scans or advances another objective. */
+  async function executeNow({ tenantId, rootTaskId, authorize }) {
+    if (!enabled(env)) return { status: 'blocked', reason: 'driver_disabled' };
+    if (!advancer || typeof authorize !== 'function' || !scope?.includes(String(tenantId))) return { status: 'blocked', reason: 'execute_now_scope_invalid' };
+    if (running) return { status: 'already_running' };
+    running = true;
+    try {
+      const result = await withWorkerAdvisoryLock(pool, LOCK_KEY, async () => {
+        const row = (await pool.query(`SELECT tenant_id,id::text AS id,objective_id FROM max_durable_execution_tasks
+          WHERE tenant_id=$1 AND id=$2::uuid AND parent_task_id IS NULL AND state <> ALL($3::text[])
+            AND execution_scope->>'kind'='objective_orchestration' AND execution_scope->>'role'='root'
+            AND EXISTS (SELECT 1 FROM max_durable_execution_task_events e WHERE e.tenant_id=max_durable_execution_tasks.tenant_id
+              AND e.task_id=max_durable_execution_tasks.id AND e.event='objective_plan_admitted')`, [String(tenantId), rootTaskId, TERMINAL])).rows[0];
+        if (!row) return { status: 'blocked', reason: 'objective_not_active' };
+        const root = { tenantId: String(row.tenant_id), id: row.id, objectiveId: row.objective_id };
+        if (await isHalted(root)) return { status: 'blocked', reason: 'objective_halted' };
+        const authorization = await authorize(root);
+        if (authorization.status) return authorization;
+        let outcome;
+        try { outcome = await runAdvance(root, { escalated: [] }, authorization.executeNow); }
+        catch (err) { return { status: 'blocked', reason: String(err?.code || 'execute_now_failed').slice(0, 80),
+          cycleId: authorization.executeNow.cycleId, cycleNumber: authorization.executeNow.cycleNumber }; }
+        return { status: outcome?.ran ? 'executed' : 'blocked', reason: outcome?.reason || null, outcome,
+          cycleId: authorization.executeNow.cycleId, cycleNumber: authorization.executeNow.cycleNumber };
+      }, { label: 'max-objective-driver' });
+      return result?.skipped ? { status: 'already_running' } : result;
+    } finally { running = false; }
+  }
+
   /**
    * Earliest persisted moment ACTIONABLE work becomes due, or null when nothing is. Respects the tenant scope, executor availability,
    * dependency readiness, persisted verification due times (`nextCheckAt`), reader backoff, lease expirations and deadlines. Work that is
@@ -431,7 +462,7 @@ function createMaxObjectiveDriver(deps = {}) {
   }
   const stop = () => { stopped = true; };
 
-  return Object.freeze({ tick, start, stop, nextWakeAt, tasks, stats: () => ({ ...stats }), enabled: () => enabled(env) });
+  return Object.freeze({ tick, executeNow, start, stop, nextWakeAt, tasks, stats: () => ({ ...stats }), enabled: () => enabled(env) });
 }
 
 module.exports = { createMaxObjectiveDriver, enabled, LOCK_KEY, COMPOSITE_SOURCE_ID, VERIFIER_SPECIALIST };

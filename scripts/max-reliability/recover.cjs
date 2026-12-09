@@ -14,6 +14,7 @@
  *   node scripts/max-reliability/recover.cjs --tenant 10 --tasks --apply --confirm-tenant 10 --operator <id>
  *   node scripts/max-reliability/recover.cjs --tenant 10 --objective <rootId>                         # objective status + plan (read-only; exit 3 = operator needed)
  *   node scripts/max-reliability/recover.cjs --tenant 10 --objective <rootId> --apply|--reverify <taskId> [--key <stable-key>]|--resolve-intervention <halt|resume|escalate> --control-key <k> --confirm-tenant 10 --operator <id>
+ *   node scripts/max-reliability/recover.cjs --tenant 10 --objective <rootId> --execute-now --objective-id <id> --cycle <n> --control-key <stable-key> --operator <id> --confirm-tenant 10 --confirm-execute-now <id> --confirm-google-charges
  *   node scripts/max-reliability/recover.cjs --tenant 10 --revalidate-task <taskId> --dependency-refs '<json array>' --confirm-tenant 10 --operator <id>
  *   node scripts/max-reliability/recover.cjs --tenant 10 --cancel-task <taskId> [--reason <text>] --confirm-tenant 10 --operator <id>
  *
@@ -42,6 +43,23 @@ async function main() {
   try {
     const objectiveRoot = arg('--objective');
     if (objectiveRoot) {
+      if (process.argv.includes('--execute-now')) {
+        const id = arg('--objective-id');
+        if (arg('--confirm-tenant') !== tenantId || arg('--confirm-execute-now') !== id || !process.argv.includes('--confirm-google-charges')) {
+          console.error('Execute Now requires tenant confirmation, the objective ID, and explicit Google Places charge confirmation.'); process.exitCode = 2; return;
+        }
+        const { Pool } = require('pg');
+        const { executeResearchNow } = require('../../services/maxReliability/researchExecuteNow');
+        const readerPool = new Pool({ connectionString: process.env.DATABASE_URL, max: 2 });
+        try {
+          const result = await executeResearchNow({ pool, verificationReaderPool: readerPool, tenantId, rootTaskId: objectiveRoot,
+            objectiveId: id, operatorId: arg('--operator'), expectedCycleNumber: Number(arg('--cycle')), controlKey: arg('--control-key'),
+            confirmation: `Execute one released research cycle for objective ${id}; Google Places charges may apply within the existing grant limits.` });
+          console.log(JSON.stringify(result));
+          if (result.status === 'blocked') process.exitCode = 3;
+        } finally { await readerPool.end(); }
+        return;
+      }
       // MAX-P0-005 Package G: plan by default; --apply / --reverify <taskId> / --resolve-intervention <halt|resume|escalate> mutate and need --confirm-tenant + --operator.
       const { runObjectiveRecovery } = require('../../services/maxReliability/objectiveRecovery');
       const reverify = arg('--reverify'); const resolve = arg('--resolve-intervention');
