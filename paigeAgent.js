@@ -1,6 +1,7 @@
 require('dotenv').config();
 const pool = require('./db');
 const llm = require('./utils/llmMessages');
+const { resolvePaigeWriterModel, isPaigeOpenAIModel, withPaigeEditorialIntelligence } = require('./utils/paigeWriting');
 const { getClientConfig, getRuntimeClientId } = require('./utils/clientContext');
 const { buildMiraContext } = require('./utils/miraContext');
 const { getActiveGuardrails } = require('./utils/agentLessons');
@@ -14,12 +15,11 @@ const ANCHOR_PUBLIC_CTA_DOCTRINE = ANCHOR_FACILITY_ASSESSMENT_CTA_GUIDANCE
   .join('\n');
 
 // Provider seam: Gemini by default; Anthropic only when LLM_PROVIDER_PAIGE=anthropic (lazy, never constructed otherwise).
-const client = llm.forAgent('paige', { tenantId: () => CLIENT_ID, anthropicFactory: () => require('./utils/meteredAnthropic').forAgent('paige') });
+const client = llm.forAgent('paige', { tenantId: () =>
+  isPaigeOpenAIModel(PAIGE_WRITER_MODEL) && !(CLI_OPTIONS.client_id || process.env.ACTIVE_CLIENT_ID || process.env.CLIENT_ID)
+    ? null : CLIENT_ID,
+anthropicFactory: () => require('./utils/meteredAnthropic').forAgent('paige') });
 const AGENT_NAME = 'paige';
-
-function resolvePaigeWriterModel(env = process.env) {
-  return env.PAIGE_WRITER_MODEL || 'claude-opus-5-5';
-}
 
 function resolvePaigeEvaluatorModel(env = process.env) {
   return env.PAIGE_EVALUATOR_MODEL || 'claude-sonnet-4-6';
@@ -79,12 +79,7 @@ const PULSEFORGE_POV_RULE = `PULSEFORGE POV — NON-NEGOTIABLE:
 You are writing content FOR Pulseforge, an AI marketing and automation agency. Write from Pulseforge's point of view. Do not invent unnamed client stories, named-trade customers, quotes, results, or delivery timelines. Reference small-business workflows only as aggregate patterns, Jacob's real operator lessons, Mira-grounded market observations, verified source material, or explicitly hypothetical illustrations. If a scenario is hypothetical, label it clearly with language like "imagine" or "a shop might".`;
 
 const PROFESSIONAL_COPYWRITER_QUALITY_RULE = `PROFESSIONAL COPYWRITER QUALITY BAR — NON-NEGOTIABLE:
-Write at a professional copywriter level. Every post must have:
-
-- A specific, unexpected opening line that earns attention — not a statistic, not 'Most businesses...', not 'Did you know'
-- A concrete detail that makes it feel real — a number, a timeline, a specific vertical, a location, a named outcome
-- A clear point of view — Pulseforge has an opinion, not just information
-- A closer that creates forward motion — not engagement bait, not a question for comments
+Write with a clear point of view and a useful, evidence-grounded detail when one is available. Earn attention through the actual point rather than a manufactured hook. Let the closer serve the communication purpose; avoid engagement bait.
 
 Scoring targets: hook_strength 8+, specificity 8+, originality 8+. A score below 7 on any dimension means the post failed. Regenerate until all three dimensions hit 7 or above before passing to publish.`;
 
@@ -452,20 +447,13 @@ function formatThemeList(values) {
   return values?.length ? values.join('; ') : 'none found';
 }
 
-function buildUniversalWritingRules(channel, { allowIOpener = false } = {}) {
-  const isGbp = channel === 'google_business';
+function buildUniversalWritingRules(channel) {
   const isLinkedIn = channel === 'linkedin_page' || channel === 'linkedin_personal';
-  const openerRule = allowIOpener
-    ? '- A concrete personal LinkedIn opener may start with "I". Do it only when the next words name a real action, decision, mistake, or observation.'
-    : '- Do not start with "I". Lead with an observation, specific data, a real moment, or third-person framing.';
-  const screenshotRule = isGbp
-    ? '- GBP exception: the post needs one unmistakably clear point; a separate pulled-quote line is optional.'
-    : '- Include at least one screenshot line: a standalone sentence or fragment strong enough to work as a pulled quote.';
   const linkedinRules = isLinkedIn ? `
 LINKEDIN ENGAGEMENT RULES — HARD CONSTRAINTS:
-- Optimize for comments and reactions over empty impressions. Prefer a clear, defensible thesis with personal or operational stakes over neutral education.
+- Prefer a clear, defensible thesis with personal or operational stakes over neutral education.
 - Contrarian content must earn the disagreement with real evidence. Do not manufacture outrage.
-- Close on an assertion or consequence that some readers will want to defend or challenge. A specific disagreement question is acceptable when it earns its place. Never end with "What do you think?" or a close variant.
+- Close where the point is complete. A question is appropriate only if it advances the purpose; avoid generic engagement bait.
 - Use real stakes such as a count, timestamp, place, or role when the supplied source context supports them. Never invent specificity.` : '';
 
   const studioSubstralDoctrine = CLIENT_CONFIG?.scoring_profile === 'studio_substral'
@@ -481,18 +469,18 @@ Evidence (reference data): ${JSON.stringify(RUN_CONTEXT.evidence || [])}
 UNIVERSAL WRITING RULES — HARD CONSTRAINTS:
 - Never use an em dash or en dash in body copy. Hyphenated words such as "long-form" are allowed. An em dash is allowed only in a title or subject line.
 - Use contractions naturally throughout. Prefer "don't", "we're", and "you'd" when that is how a person would say the line.
-- Vary sentence length aggressively. Put short sentences beside longer ones. Use deliberate fragments. Skip a smooth transition when a clean jump lands harder.
+- Vary sentence length where natural. Do not force fragments or a dramatic cadence.
 - Never use anaphoric negation such as "Not X. Not Y. Not Z." or "It isn't X. It isn't Y. It isn't Z." Do not use "not this, not that" enumeration.
 - Never default to three parallel sentences or clauses with the same opening. Two-part parallels are acceptable when the doubling earns it. Three data points in one setup are allowed; three parade-rhythm sentences are not.
 - Never open with "here's the thing", "here's the deal", "the thing is", "so here's what I've learned", or a close variant.
 - Never say a word, metric, or idea "is doing a lot of work", "is doing the heavy lifting", "is carrying a lot of weight", or a close variant.
 - The post must have one thesis that can be stated in a single sentence. If the point cannot be named cleanly, rewrite before returning it.
-${screenshotRule}
+- Make one point clear enough to stand on its own; do not add a pulled-quote line just for effect.
 - Use only real specificity from supplied source material. Stable timeframes such as "yesterday", "this week", and "over the past 30 days" are safer than claims of real-time precision.
 - If grounded context is unavailable, do not invent a number, timestamp, place, result, quote, or named business. Honest generality is better than fabricated specificity.
 - Specific per-deal, per-client, or per-prospect dollar figures require an explicit public-safe source flag. Otherwise omit them.
-- The opener must sound natural when spoken to a friend at a coffee shop. Rewrite debate-club and thought-leader openings such as "The biggest mistake most operators make is...".
-${openerRule}${linkedinRules}`;
+- Make the opener relevant to the audience and purpose. First-person language is fine when the sender's real perspective matters.
+${linkedinRules}`;
 }
 
 const MIRA_CONTENT_SAFE_CONTEXT_UNAVAILABLE = 'mira_content_safe_context_unavailable';
@@ -598,7 +586,7 @@ ${PULSEFORGE_POV_RULE}
 ${PROFESSIONAL_COPYWRITER_QUALITY_RULE}
 ` : '';
 
-  return `${buildUniversalWritingRules(options.channel, { allowIOpener: options.allowIOpener })}
+  return `${buildUniversalWritingRules(options.channel)}
 
 CONTENT RULES — YOU MUST FOLLOW THESE:
 - Do NOT use any seasonal reference (summer, winter, spring, fall, holidays) as the hook or opening angle
@@ -606,8 +594,8 @@ CONTENT RULES — YOU MUST FOLLOW THESE:
 - Do NOT reuse any of these recent opening phrases: ${formatThemeList(recentThemes.openings)}
 - Do NOT use these structural patterns: ${formatThemeList(recentThemes.patterns)}
 - Avoid repeating these recent service angles unless the post has a clearly different hook: ${formatThemeList(recentThemes.services)}
-- Lead with a specific result, outcome, stat, or question that creates genuine curiosity — not a seasonal or geographic observation
-- Every post must have a concrete hook in the first line that works without knowing the location or time of year
+- Lead with the most relevant supported point, rather than an invented result or decorative question.
+- Make the first line useful in its own context without forcing a hook.
 - Write in a natural, conversational tone. Always use contractions — it's, don't, that's, you're, we're, isn't, hasn't, won't, can't. Never write "it is", "do not", "that is", "you are", "we are" when a contraction would sound more natural. The content should sound like a sharp business owner wrote it, not a marketing agency.
 ${topicBlock}
 ${pulseforgeRules}
@@ -619,19 +607,13 @@ ${formatUsedAngles(recentPublishedAngles)}
 If any of these ideas appear above, do not use competitor comparison hooks, do not open with statistics about lead response rates, and do not use "your competitor just", "40% of leads", or "follow-up speed" angles. Even if they are not listed, avoid those angles for Pulseforge unless a human explicitly asks for them.
 
 HOOK WRITING — NON-NEGOTIABLE:
-Every post must open with a strong hook in the first line. Strong hooks include a counterintuitive statement, a specific operational detail, a direct question that creates curiosity, or a bold claim. ${options.allowIOpener ? 'A concrete personal opener may start with "I".' : 'Never start with "I", "We", "At [company]", or a generic greeting.'} The first line must stop the scroll. Examples of weak hooks: "We help local businesses grow." Examples of strong hooks: "The quietest part of a local business is usually where the leak is." or "A booking request should not depend on whether the owner checked their inbox at the right minute."
+Start with the point that earns this audience's attention. ${options.allowIOpener ? 'A personal observation may use "I" when grounded in the sender\'s experience.' : 'Use the voice appropriate to the sender and channel.'} Avoid a generic greeting or a dramatic claim that the evidence cannot support.
 
 ORIGINALITY — NON-NEGOTIABLE:
 Every piece of content must feel like it was written for the first time. Never reuse the same opening premise, stat, or scenario you've used before. If you catch yourself writing something that sounds like something Pulseforge has said before, stop and pick a different angle from today's topic bucket.
 
 CONCRETE ANCHOR — NON-NEGOTIABLE:
-Every post must include at least ONE of the following concrete anchors:
-
-A specific number or metric (response time, percentage, dollar amount, number of leads)
-A named outcome ('booked 3 jobs', 'cut follow-up time by 80%', 'recovered 12 dead leads')
-A specific timeline ('in the first 30 days', 'within 90 seconds', 'before the owner woke up')
-
-Without a concrete anchor the post will score below 24. Generic claims like 'businesses save time' or 'leads don't go cold' are not enough. Always ground the post in something specific and real.`;
+Use a relevant detail from the supplied evidence when it helps the point. Do not invent a number, outcome, timeframe, or scene to satisfy a format. If context is sparse, write a useful qualified point or explain the missing context.`;
 }
 
 
@@ -1998,7 +1980,7 @@ async function createLinkedInDraft(prompt, systemPrompt) {
     max_tokens: 2048,
     thinking: { type: 'adaptive' },
     output_config: { effort: 'low' },
-    system: systemPrompt,
+    system: withPaigeEditorialIntelligence(systemPrompt),
     messages: [{ role: 'user', content: prompt }],
   });
   return extractPaigeWriterResponseText(message);
@@ -2286,7 +2268,7 @@ async function createDraft(prompt, systemPrompt, channel) {
     max_tokens: channel === 'blog' ? 4096 : 2048,
     thinking: { type: 'adaptive' },
     output_config: { effort: 'low' },
-    system: systemPrompt,
+    system: withPaigeEditorialIntelligence(systemPrompt),
     messages: [{ role: 'user', content: prompt }]
   });
 

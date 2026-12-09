@@ -12,6 +12,7 @@ const PROVIDERS = Object.freeze(['gemini', 'anthropic']);
 // Only models with a priced entry in utils/apiPricing.GEMINI_RATES can be
 // reserved; an unpriced model fails closed at reservation.
 const DEFAULT_GEMINI_MODEL = 'gemini-3.1-flash-lite';
+const { isPaigeOpenAIModel, assertPaigeOpenAIEnabled } = require('./paigeWriting');
 
 function fail(code, message) { return Object.assign(new Error(message || code), { code }); }
 
@@ -58,10 +59,19 @@ function anthropicShaped(model, body) {
  * @param {object} [options.deps] test seams: { createGeminiClient }
  */
 function forAgent(agent, { tenantId = null, anthropicFactory, env = process.env, deps = {} } = {}) {
-  let gemini = null; let anthropic = null;
+  let gemini = null; let anthropic = null; let paigeOpenAI = null;
   return {
     messages: {
       async create(params, options = {}) {
+        if (agent === 'paige' && isPaigeOpenAIModel(params.model)) {
+          assertPaigeOpenAIEnabled(params.model, env);
+          if (!paigeOpenAI) {
+            const create = deps.createPaigeOpenAIClient || require('./paigeOpenAIWriter').createPaigeOpenAIClient;
+            paigeOpenAI = create({ apiKey: env.OPENAI_API_KEY, tenantId, env });
+          }
+          if (!paigeOpenAI) throw fail('llm_provider_unavailable', 'OpenAI credentials are not configured for Paige');
+          return paigeOpenAI.messages.create(params, options);
+        }
         const provider = resolveProvider(agent, env);
         if (provider === 'anthropic') {
           if (!anthropic) {

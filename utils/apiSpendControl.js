@@ -5,7 +5,7 @@ const { readFileSync } = require('fs');
 const path = require('path');
 const { PLACES_UPPER_BOUND } = require('./apiPricing');
 const ready = new WeakMap();
-const PROVIDERS = new Set(['google_places', 'anthropic', 'google_gemini', 'hunter', 'bouncer', 'serpapi']);
+const PROVIDERS = new Set(['google_places', 'anthropic', 'google_gemini', 'hunter', 'bouncer', 'serpapi', 'openai']);
 const LIMITS = ['daily_request_limit', 'monthly_request_limit', 'daily_usd_limit', 'monthly_usd_limit'];
 const COST_SQL = `CASE endpoint ${Object.entries(PLACES_UPPER_BOUND).map(([k, v]) => `WHEN '${k}' THEN ${v}`).join(' ')} ELSE NULL END`;
 const defaultDb = () => require('../db');
@@ -41,6 +41,7 @@ async function ensureApiUsageSchema(db = defaultDb()) {
     const promise = (async () => {
       await db.query(readFileSync(path.join(__dirname, '../migrations/2026-10-14-api-usage-control.sql'), 'utf8'));
       await db.query(readFileSync(path.join(__dirname, '../migrations/2026-12-03-bouncer-api-spend.sql'), 'utf8'));
+      await db.query(readFileSync(path.join(__dirname, '../migrations/2026-12-09-paige-openai-api-spend.sql'), 'utf8'));
     })().catch((err) => {
       ready.delete(db);
       throw err;
@@ -104,7 +105,11 @@ async function assertApiUsageSchema(db = defaultDb()) {
 async function reserveApiCall(metadata, { db = defaultDb(), existingSchemaOnly = false, client = null } = {}) {
   if (isHermeticOfflineDatabaseUrl()) throw offlineApiSpendError();
   const provider = validProvider(metadata.provider);
-  await (existingSchemaOnly ? assertApiUsageSchema(db) : ensureApiUsageSchema(db));
+  // A caller-supplied client may already hold a transaction lock on this
+  // ledger. Running DDL through the pool here can wait on that same transaction
+  // while its owner waits for this reservation. Require the schema to exist;
+  // callers that own a transaction must provision it before BEGIN.
+  await (existingSchemaOnly || client ? assertApiUsageSchema(client || db) : ensureApiUsageSchema(db));
   const reserveOnClient = async (c) => {
     await lockProvider(c, provider);
     const policy = (await c.query('SELECT * FROM api_spend_policies WHERE provider = $1', [provider])).rows[0];
@@ -114,7 +119,7 @@ async function reserveApiCall(metadata, { db = defaultDb(), existingSchemaOnly =
     // Any configured limit (including zero) retains the full shared calculation.
     let totals = {};
     if (!existingSchemaOnly || LIMITS.some(key => policy?.[key] != null)) {
-      const tenantId = provider === 'bouncer' ? positiveTenant(metadata.tenantId) : null;
+      const tenantId = ['bouncer', 'openai'].includes(provider) ? positiveTenant(metadata.tenantId) : null;
       const tenantClause = tenantId == null ? '' : ' AND tenant_id = $2';
       const params = tenantId == null ? [provider] : [provider, tenantId];
       const { rows } = await c.query(`
@@ -136,6 +141,16 @@ async function reserveApiCall(metadata, { db = defaultDb(), existingSchemaOnly =
     }
     const estimate = metadata.estimatedUsd == null ? null : Number(metadata.estimatedUsd);
     if (estimate != null && (!Number.isFinite(estimate) || estimate < 0)) throw new ApiSpendError('invalid_api_estimate');
+    if (provider === 'openai') {
+      const tenantId = positiveTenant(metadata.tenantId);
+      if (!tenantId) throw new ApiSpendError('openai_tenant_required');
+      if (!(await c.query('SELECT id FROM clients WHERE id=$1 AND active IS TRUE', [tenantId])).rows.length) {
+        throw new ApiSpendError('openai_tenant_unknown');
+      }
+      if (!policy || policy.daily_usd_limit == null || policy.monthly_usd_limit == null ||
+          !['operator', 'max'].includes(policy.updated_by)) throw new ApiSpendError('openai_spend_policy_required');
+      if (estimate == null || estimate <= 0) throw new ApiSpendError('api_cost_unknown');
+    }
     // Fail closed for providers whose cost cannot be priced per call: a durable
     // policy with BOTH request limits must exist, checked under the provider lock.
     if (metadata.requireRequestLimits && (!policy || policy.daily_request_limit == null || policy.monthly_request_limit == null)) {
@@ -160,12 +175,13 @@ async function settleApiCall(id, outcome = {}, { db = defaultDb() } = {}) {
   const status = ['ok', 'error', 'uncertain'].includes(outcome.status) ? outcome.status : 'uncertain';
   const estimate = outcome.estimatedUsd == null ? null : Number(outcome.estimatedUsd);
   if (estimate != null && (!Number.isFinite(estimate) || estimate < 0)) throw new ApiSpendError('invalid_api_estimate');
-  await db.query(`UPDATE api_usage_events SET status = $2, estimated_usd = $3,
+  const result = await db.query(`UPDATE api_usage_events SET status = $2, estimated_usd = $3,
     usage = $4::jsonb || jsonb_strip_nulls(jsonb_build_object('budgetScope', usage->'budgetScope',
       'cycleId', usage->'cycleId', 'targetingHash', usage->'targetingHash')), http_status = $5, model = COALESCE($6, model), finished_at = NOW()
     WHERE id = $1 AND status = 'reserved'`,
   [id, status, estimate, JSON.stringify(outcome.usage || {}), Number.isInteger(outcome.httpStatus) ? outcome.httpStatus : null,
     outcome.model == null ? null : label(outcome.model)]);
+  return result.rowCount === 1;
 }
 function validatePolicyPatch(patch) {
   if (!patch || typeof patch !== 'object' || Array.isArray(patch)) throw new ApiSpendError('invalid_api_policy');
@@ -196,6 +212,7 @@ async function updateApiPolicy(provider, patch, { actor = 'operator', db = defau
   return transaction(db, async c => {
     await lockProvider(c, provider);
     const before = (await c.query('SELECT * FROM api_spend_policies WHERE provider = $1', [provider])).rows[0] || null;
+    if (provider === 'openai' && actor === 'max' && !before) throw new ApiSpendError('openai_operator_policy_required');
     if (expectedUpdatedAt !== undefined) {
       const current = before ? new Date(before.updated_at).toISOString() : 'none';
       if (expectedUpdatedAt !== current) throw new ApiSpendError('api_policy_changed');

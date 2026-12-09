@@ -231,6 +231,8 @@ describe('Paige writer/evaluator model selection', () => {
             inferenceControls.push({
               thinking: request.thinking?.type || null,
               effort: request.output_config?.effort || null,
+              model: request.model,
+              system: request.system || '',
             });
             const prompt = request.messages?.[0]?.content || '';
             if (/Score this social media post/i.test(prompt)) {
@@ -272,6 +274,10 @@ describe('Paige writer/evaluator model selection', () => {
     assert.ok(inferenceControls.every(control => (
       control.thinking === 'adaptive' && control.effort === 'low'
     )));
+    assert.ok(inferenceControls.some(control => control.model === 'claude-opus-5-5'
+      && control.system.includes('EDITORIAL INTELLIGENCE V2')));
+    assert.ok(inferenceControls.filter(control => control.model === 'claude-sonnet-4-6')
+      .every(control => !control.system.includes('EDITORIAL INTELLIGENCE V2')));
   });
 
   test('PAIGE_WRITER_MODEL overrides writer only', () => {

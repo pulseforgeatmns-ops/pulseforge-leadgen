@@ -16,12 +16,12 @@ test('Anchor LinkedIn rules contain Anchor facts and no Pulseforge facts', () =>
   assert.doesNotMatch(rules, /Pulseforge|Scout|Emmett|Riley|MSHI|Brad Hudson|Dustin Allison/i);
 });
 
-test('universal Paige rules enforce the new writing constraints', () => {
+test('universal Paige rules keep evidence constraints without forced style devices', () => {
   const rules = _test.buildUniversalWritingRules('linkedin_page');
   assert.match(rules, /anaphoric negation/i);
-  assert.match(rules, /screenshot line/i);
-  assert.match(rules, /coffee shop/i);
-  assert.match(rules, /What do you think/i);
+  assert.doesNotMatch(rules, /screenshot line|coffee shop/i);
+  assert.match(rules, /relevant to the audience and purpose/i);
+  assert.match(rules, /generic engagement bait/i);
 
   assert.deepEqual(_test.validateUniversalDraft('# A title — allowed\n\nBody with a hyphenated word.', 'blog'), []);
   assert.ok(_test.validateUniversalDraft('Body — with a dash.', 'facebook_page').length);

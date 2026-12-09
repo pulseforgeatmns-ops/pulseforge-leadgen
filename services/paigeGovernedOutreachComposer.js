@@ -1,6 +1,7 @@
 'use strict';
 
 const llm = require('../utils/llmMessages');
+const { resolvePaigeWriterModel, isPaigeOpenAIModel, withPaigeEditorialIntelligence } = require('../utils/paigeWriting');
 const { getTenantBusinessKnowledge, portalRelevantForContext } = require('./tenantBusinessKnowledge');
 const { aoSenderDisplayFirstName } = require('../utils/aoCommunicationIdentity');
 
@@ -91,6 +92,9 @@ function deterministicChecks(message, context = {}) {
 }
 
 async function composeGovernedOutreach(context = {}, opts = {}) {
+  if (isPaigeOpenAIModel(resolvePaigeWriterModel(opts.env || process.env)) && !context.tenantId) {
+    throw Object.assign(new Error('paige_openai_tenant_unverified'), { code: 'paige_openai_tenant_unverified' });
+  }
   const tenantId = String(context.tenantId || '10');
   const knowledge = getTenantBusinessKnowledge(tenantId, opts.knowledgeOverrides);
   if (!knowledge.available) {
@@ -105,8 +109,9 @@ async function composeGovernedOutreach(context = {}, opts = {}) {
     deps: opts.deps,
   });
   const response = await client.messages.create({
+    model: resolvePaigeWriterModel(opts.env || process.env),
     max_tokens: 900,
-    system: buildSystemPrompt(knowledge, portal),
+    system: withPaigeEditorialIntelligence(buildSystemPrompt(knowledge, portal)),
     messages: [{ role: 'user', content: buildUserPrompt({ ...context, greetingName }) }],
   });
   const text = (response.content || []).map((b) => b.text || '').join('\n');

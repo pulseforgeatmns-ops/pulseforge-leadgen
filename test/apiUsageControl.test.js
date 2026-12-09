@@ -2,11 +2,32 @@
 const { test } = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('fs');
-const { enforcePolicy, mergePolicy, validatePolicyPatch } = require('../utils/apiSpendControl');
+const { enforcePolicy, mergePolicy, validatePolicyPatch, reserveApiCall } = require('../utils/apiSpendControl');
+
 const { estimateClaudeUsage, estimateClaudeReservation, sanitizedUsage } = require('../utils/apiPricing');
 const { meterClient } = require('../utils/meteredAnthropic');
 const { buildReport, getApiUsageReport, isApiUsageQuestion, parseApiSpendCommand } = require('../services/apiUsageService');
 const { parseArgs } = require('../scripts/apiUsageAudit');
+
+test('reservation inside an existing transaction verifies schema without running DDL on the pool', async () => {
+  const poolSql = [];
+  const db = { query: async sql => { poolSql.push(sql); return { rows: [] }; } };
+  const clientSql = [];
+  const client = { query: async sql => {
+    clientSql.push(sql);
+    if (sql.startsWith('SELECT * FROM api_spend_policies')) return { rows: [] };
+    if (sql.includes('AS daily_calls')) return { rows: [{ daily_calls: 0, monthly_calls: 0,
+      daily_usd: 0, monthly_usd: 0, daily_unknown: 0, monthly_unknown: 0 }] };
+    return { rows: [], rowCount: 1 };
+  } };
+  const id = await reserveApiCall({ provider: 'serpapi', agentName: 'scout', tenantId: 10,
+    operation: 'trigger_event_serp_query', model: 'test-model', estimatedUsd: 0.05,
+    pricingBasis: 'synthetic' }, { db, client });
+  assert.match(id, /^[0-9a-f-]{36}$/);
+  assert.equal(poolSql.length, 0);
+  assert.ok(clientSql.some(sql => sql.startsWith('SELECT id,provider')));
+  assert.ok(clientSql.some(sql => sql.startsWith('SELECT provider,paused')));
+});
 
 const empty = { daily_calls: 0, monthly_calls: 0, daily_usd: 0, monthly_usd: 0, daily_unknown: 0, monthly_unknown: 0 };
 test('zero, daily and monthly budgets stop attempts; unknown pricing cannot pass a dollar cap', () => {

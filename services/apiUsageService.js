@@ -34,7 +34,7 @@ function buildReport({ rows, policies = [], availability, earliest, requestedSin
     requested: { since: requestedSince, until, ...aggregate(windowRows) },
   };
   const alerts = [];
-  const providerSummary = ['google_places', 'anthropic', 'google_gemini'].map(provider => {
+  const providerSummary = ['google_places', 'anthropic', 'google_gemini', 'openai'].map(provider => {
     const source = provider === 'google_places' ? availability.places || availability.events : availability.events;
     const providerRows = rows.filter(r => r.provider === provider);
     const policy = policies.find(p => p.provider === provider) || null;
