@@ -60,8 +60,8 @@ async function executeResearchNow({ pool, verificationReaderPool, tenantId, root
         await client.query('ROLLBACK');
         if (!prior) return fail('execute_now_cycle_changed');
         const live = prior.state === 'claimed' && new Date(prior.lease_expires_at) > new Date(prior.db_now);
-        return { status: prior.state === 'claimed' ? (live ? 'already_running' : 'blocked') : 'completed',
-          reason: prior.state === 'claimed' && !live ? 'cycle_outcome_uncertain' : null,
+        return { status: prior.state === 'claimed' ? (live ? 'already_running' : 'blocked') : prior.state === 'completed' ? 'completed' : 'blocked',
+          reason: prior.state === 'claimed' && !live ? 'cycle_outcome_uncertain' : prior.state !== 'claimed' && prior.state !== 'completed' ? `cycle_${prior.state}` : null,
           cycleId, cycleNumber: expectedCycleNumber, researchOutcome: prior.state === 'claimed' ? null : researchOutcome(prior) };
       }
       const allowance = (await client.query('SELECT COALESCE(max(released_cycles),0)::int AS n FROM scout_research_cycle_releases WHERE grant_id=$1', [grantId])).rows[0].n;
@@ -86,7 +86,8 @@ async function executeResearchNow({ pool, verificationReaderPool, tenantId, root
     let result = value;
     if (result?.cycleId === cycleId && result.status === 'executed') {
       const row = (await pool.query('SELECT state,result FROM scout_research_only_cycles WHERE tenant_id=$1 AND cycle_id=$2', ['10', cycleId])).rows[0];
-      if (row && row.state !== 'claimed') result = { ...result, status: 'completed', researchOutcome: researchOutcome(row) };
+      if (row && row.state !== 'claimed') result = { ...result, status: row.state === 'completed' ? 'completed' : 'blocked',
+        reason: row.state === 'completed' ? result.reason : `cycle_${row.state}`, researchOutcome: researchOutcome(row) };
     }
     if (result?.cycleId === cycleId) {
       await driver.tasks.recordDriverEvent({ tenantId: '10', taskId: rootTaskId, event: 'objective_driver_decision',
