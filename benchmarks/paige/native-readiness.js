@@ -10,7 +10,7 @@ const runsPath=path.join(__dirname,'runs');
 const EXPECTED_FREEZE_SHA='37e71460ecb17a6ae17608f67d6c8407b5c8b73bc35facc1cca953b9a8532a95';
 const LIMITS=Object.freeze({maxRequests:270,maxInputTokens:1620000,maxOutputTokens:1105920,maxUsd:11,developmentMaxUsd:22});
 const sha=x=>crypto.createHash('sha256').update(x).digest('hex');
-function inspectLocal({env=process.env,now=new Date()}={}){
+function inspectLocal({env=process.env,now=new Date(),pricingAttestationPath=attestationPath}={}){
   const blockers=[];
   let freeze=null,attestation=null,budgetPlan=null;
   const day=now.toISOString().slice(0,10);
@@ -42,14 +42,15 @@ function inspectLocal({env=process.env,now=new Date()}={}){
   }catch{blockers.push('frozen_inputs_unreadable');}
   for(const name of ['DATABASE_URL','BREVO_API_KEY','PAIGE_SOCIAL_ACCOUNTS','BUFFER_ACCESS_TOKEN','FACEBOOK_PAGE_ACCESS_TOKEN'])
     if(env[name])blockers.push('production_capability_present:'+name);
-  if(PRICE_SOURCE.checkedAt!==day)blockers.push('pricing_source_review_expired');
-  if(!fs.existsSync(attestationPath))blockers.push('pricing_attestation_missing');
+  // The committed price review is a reference, not a daily deploy requirement.
+  // A fresh operator attestation must confirm these exact sources and rates.
+  if(!fs.existsSync(pricingAttestationPath))blockers.push('pricing_attestation_missing');
   else{
     try{
-      attestation=JSON.parse(fs.readFileSync(attestationPath,'utf8'));
+      attestation=JSON.parse(fs.readFileSync(pricingAttestationPath,'utf8'));
       const controls=attestation.providerSpendingControls;
       if(attestation.checkedAt!==day||!attestation.reviewer||String(attestation.reviewer).startsWith('REPLACE_')||
-        !attestation.googleSource||!attestation.openaiSource||
+        attestation.googleSource!==PRICE_SOURCE.google||attestation.openaiSource!==PRICE_SOURCE.openai||
         !attestation.accountLimitsConfirmed||attestation.accountLimitsConfirmed.stage1Usd!==11||
         attestation.accountLimitsConfirmed.developmentUsd!==22||
         !Number.isFinite(attestation.priorDevelopmentUsd)||attestation.priorDevelopmentUsd<0||

@@ -10,7 +10,7 @@ const MODELS=Object.freeze({
 const fs=require('fs');
 const crypto=require('crypto');
 const PRICE_SOURCE=Object.freeze({
-  checkedAt:'2026-12-08',
+  checkedAt:'2026-12-09',
   google:'https://aistudio.google.com/docs/pricing',
   openai:'https://developers.openai.com/api/docs/pricing',
   note:'Standard text rates; Gemini 3.8 promotional rate ends 2026-12-31. Reverify before a paid run.',
