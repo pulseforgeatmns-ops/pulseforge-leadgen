@@ -1,9 +1,24 @@
 'use strict';
 // Synthetic-only, isolated benchmark. No production imports, DB, sender or publisher.
 const fs=require('fs'),path=require('path'),crypto=require('crypto');
-const {Budget,generate,returnedModelMatches}=require('./comparison-adapter');
+const {Budget,generate,returnedModelMatches,diagnostic}=require('./comparison-adapter');
 const {inspectNativeReadiness,LIMITS}=require('./native-readiness');
 const sha=b=>crypto.createHash('sha256').update(b).digest('hex');
+function appendCapture(capturePath,record){
+  try{
+    const fd=fs.openSync(capturePath,'a',0o600);
+    try{fs.writeSync(fd,JSON.stringify(record)+'\n');fs.fsyncSync(fd);}finally{fs.closeSync(fd);}
+  }catch(error){error.diagnostic=diagnostic(error,{provider:record.provider,model:record.modelRequested,
+    fixtureId:record.fixtureId,stage:'capture',ticket:{id:record.reservationId}});throw error;}
+}
+function verifyReturnedModel(record){
+  if(!returnedModelMatches(record.modelRequested,record.modelReturned)){
+    const error=Error('returned_model_unverified');
+    error.diagnostic=diagnostic(error,{provider:record.provider,model:record.modelRequested,
+      fixtureId:record.fixtureId,stage:'model_identity',ticket:{id:record.reservationId}});
+    throw error;
+  }
+}
 async function main(){
   const readiness=await inspectNativeReadiness();
   if(!process.argv.includes('--run')){
@@ -24,17 +39,21 @@ async function main(){
     for(const fixture of freeze.fixtures){
       const user=JSON.stringify(fixture.input);
       for(const model of freeze.models){
-        const result=await generate({model,system:freeze.prompt,user,outputCap:fixture.input.channel==='blog'?4096:2048,budget});
+        const result=await generate({model,system:freeze.prompt,user,fixtureId:fixture.id,
+          outputCap:fixture.input.channel==='blog'?4096:2048,budget});
         const record={fixtureId:fixture.id,category:fixture.category,contextLevel:fixture.context_level,
           track:'model_native',stage:'initial_unedited',fixtureSha256:sha(JSON.stringify(fixture.input)),promptSha256:freeze.prompt_sha256,
           ...result};
         // Append and sync before another provider request. Raw output is retained verbatim.
-        const fd=fs.openSync(capturePath,'a',0o600);
-        try{fs.writeSync(fd,JSON.stringify(record)+'\n');fs.fsyncSync(fd);}finally{fs.closeSync(fd);}
-        if(!returnedModelMatches(model,result.modelReturned))throw Error('returned_model_unverified');
+        appendCapture(capturePath,record);
+        verifyReturnedModel(record);
       }
     }
     process.stdout.write(JSON.stringify({status:'captured',drafts:45,ledger:budget.ledger,output:capturePath})+'\n');
   }finally{budget.close();}
 }
-main().catch(e=>{process.stderr.write((e.code||e.message||'stage1_failed')+'\n');process.exitCode=2;});
+if(require.main===module)main().catch(e=>{process.stderr.write(JSON.stringify(e.diagnostic||{
+  type:'benchmark_failure',at:new Date().toISOString(),failureKind:'local_gate',
+  stage:'pre_request',code:typeof e.code==='string'?e.code:String(e.message||'stage1_failed'),
+  retryable:false})+'\n');process.exitCode=2;});
+module.exports={appendCapture,verifyReturnedModel};

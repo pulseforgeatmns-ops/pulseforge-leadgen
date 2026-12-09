@@ -16,6 +16,26 @@ const PRICE_SOURCE=Object.freeze({
   note:'Standard text rates; Gemini 3.8 promotional rate ends 2026-12-31. Reverify before a paid run.',
 });
 function fail(code){throw Object.assign(new Error(code),{code});}
+function diagnostic(error,{provider,model,fixtureId,stage='transport',response,ticket}={}){
+  const timedOut=error?.name==='TimeoutError'||error?.code===23;
+  const httpStatus=Number.isSafeInteger(response?.status)?response.status:null;
+  const providerCode=typeof error?.providerCode==='string'?error.providerCode:null;
+  const requestId=['x-request-id','x-goog-request-id','x-google-request-id']
+    .map(name=>response?.headers?.get?.(name)).find(x=>typeof x==='string'&&/^[\w.-]{1,160}$/.test(x))||null;
+  return {type:'benchmark_failure',at:new Date().toISOString(),provider,requestedModel:model,
+    fixtureId:fixtureId||null,reservationId:ticket?.id||null,stage,
+    failureKind:stage==='provider_http'?'provider_http':timedOut?'timeout':
+      stage==='usage_accounting'?'usage_accounting':stage==='model_identity'?'returned_model_mismatch':
+      stage==='capture'?'capture':stage==='provider_response'?'provider_response':'transport',
+    httpStatus,providerErrorCode:providerCode,providerRequestId:requestId,
+    retryable:false,outcome:stage==='pre_request'?'not_submitted':
+      stage==='capture'?'response_received_capture_failed':
+      stage==='model_identity'?'response_received_model_mismatch':'unknown'};
+}
+function attachDiagnostic(error,context){
+  if(!error.diagnostic)error.diagnostic=diagnostic(error,context);
+  return error;
+}
 function returnedModelMatches(requested,returned){
   if(typeof returned!=='string'||!MODELS[requested])return false;
   if(MODELS[requested].provider==='openai')return returned===requested;
@@ -93,7 +113,7 @@ async function verifyAccountAccess(env=process.env,fetchFn=fetch){
   report.ready=Object.keys(MODELS).every(m=>report[MODELS[m].provider].available.includes(m));
   return report;
 }
-async function generate({model,system,user,outputCap=4096,budget,env=process.env,fetchFn=fetch}){
+async function generate({model,system,user,outputCap=4096,budget,env=process.env,fetchFn=fetch,fixtureId=null}){
   if(!budget||!MODELS[model])fail('budget_or_model_missing');
   if(fetchFn===fetch&&!budget.ledgerPath)fail('durable_ledger_required');
   if(!system||!user)fail('prompt_missing');
@@ -101,27 +121,47 @@ async function generate({model,system,user,outputCap=4096,budget,env=process.env
   if(!key)fail('credential_missing');
   const inputText=JSON.stringify({system,user});
   const ticket=budget.reserve(model,inputText,outputCap);
-  const started=Date.now();let response,raw;
+  const started=Date.now();let response,raw,stage='transport';
+  try{
   if(p.provider==='google'){
     response=await fetchFn('https://generativelanguage.googleapis.com/v1beta/models/'+model+':generateContent',{
       method:'POST',headers:{'Content-Type':'application/json','x-goog-api-key':key},signal:AbortSignal.timeout(60000),
       body:JSON.stringify({systemInstruction:{parts:[{text:system}]},contents:[{role:'user',parts:[{text:user}]}],generationConfig:{maxOutputTokens:outputCap}}),
     });
-    if(!response.ok)fail('provider_http_'+response.status);
-    raw=await response.json();
+    if(!response.ok){stage='provider_http';
+      try{const body=await response.json();
+        const code=body?.error?.status;
+        if(typeof code==='string'&&/^[A-Z_]{1,80}$/.test(code)){
+          const error=Object.assign(new Error('provider_http_rejection'),{providerCode:code});
+          throw error;
+        }
+      }catch(error){if(error.providerCode)throw error;}
+      fail('provider_http_rejection');
+    }
+    stage='provider_response';raw=await response.json();
     const u=raw.usageMetadata||{};
     const input=u.promptTokenCount,output=u.totalTokenCount-input;
-    const usd=budget.settle(ticket,{inputTokens:input,outputTokens:output});
-    return {modelRequested:model,modelReturned:raw.modelVersion||null,provider:'google',text:(raw.candidates?.[0]?.content?.parts||[]).filter(x=>!x.thought).map(x=>x.text||'').join(''),usage:{inputTokens:input,outputTokens:output},usd,latencyMs:Date.now()-started,raw};
+    stage='usage_accounting';const usd=budget.settle(ticket,{inputTokens:input,outputTokens:output});
+    return {reservationId:ticket.id,modelRequested:model,modelReturned:raw.modelVersion||null,provider:'google',text:(raw.candidates?.[0]?.content?.parts||[]).filter(x=>!x.thought).map(x=>x.text||'').join(''),usage:{inputTokens:input,outputTokens:output},usd,latencyMs:Date.now()-started,raw};
   }
   response=await fetchFn('https://api.openai.com/v1/responses',{
     method:'POST',headers:{'Content-Type':'application/json',Authorization:'Bearer '+key},signal:AbortSignal.timeout(60000),
     body:JSON.stringify({model,instructions:system,input:user,max_output_tokens:outputCap,store:false,tools:[]}),
   });
-  if(!response.ok)fail('provider_http_'+response.status);
-  raw=await response.json();
+  if(!response.ok){stage='provider_http';
+    try{const body=await response.json();
+      const code=body?.error?.code;
+      if(typeof code==='string'&&/^[\w.-]{1,80}$/.test(code)){
+        const error=Object.assign(new Error('provider_http_rejection'),{providerCode:code});
+        throw error;
+      }
+    }catch(error){if(error.providerCode)throw error;}
+    fail('provider_http_rejection');
+  }
+  stage='provider_response';raw=await response.json();
   const input=raw.usage?.input_tokens,output=raw.usage?.output_tokens;
-  const usd=budget.settle(ticket,{inputTokens:input,outputTokens:output});
-  return {modelRequested:model,modelReturned:raw.model||null,provider:'openai',text:(raw.output||[]).flatMap(x=>x.content||[]).map(x=>x.text||'').join(''),usage:{inputTokens:input,outputTokens:output},usd,latencyMs:Date.now()-started,raw};
+  stage='usage_accounting';const usd=budget.settle(ticket,{inputTokens:input,outputTokens:output});
+  return {reservationId:ticket.id,modelRequested:model,modelReturned:raw.model||null,provider:'openai',text:(raw.output||[]).flatMap(x=>x.content||[]).map(x=>x.text||'').join(''),usage:{inputTokens:input,outputTokens:output},usd,latencyMs:Date.now()-started,raw};
+  }catch(error){throw attachDiagnostic(error,{provider:p.provider,model,fixtureId,stage,response,ticket});}
 }
-module.exports={MODELS,PRICE_SOURCE,Budget,verifyAccountAccess,generate,returnedModelMatches};
+module.exports={MODELS,PRICE_SOURCE,Budget,verifyAccountAccess,generate,returnedModelMatches,diagnostic,attachDiagnostic};
