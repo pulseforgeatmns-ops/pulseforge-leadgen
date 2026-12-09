@@ -53,13 +53,16 @@ async function executeResearchNow({ pool, verificationReaderPool, tenantId, root
       const currentGrant = (await client.query(`SELECT grant_id FROM scout_research_only_grants WHERE tenant_id='10' AND grant_id=$1
         AND revoked_at IS NULL AND clock_timestamp()>=not_before AND clock_timestamp()<expires_at`, [grantId])).rows[0];
       if (!currentGrant) { await client.query('ROLLBACK'); return fail('research_grant_changed'); }
-      const rows = (await client.query(`SELECT cycle_id,state,result FROM scout_research_only_cycles
+      const rows = (await client.query(`SELECT cycle_id,state,result,lease_expires_at,clock_timestamp() AS db_now FROM scout_research_only_cycles
         WHERE tenant_id='10' AND cycle_id LIKE $1 ORDER BY cycle_number`, [`obj:${rootTaskId}:%`])).rows;
       if (rows.length + 1 !== expectedCycleNumber) {
         const prior = rows.find(r => r.cycle_id === cycleId);
         await client.query('ROLLBACK');
-        return prior ? { status: prior.state === 'claimed' ? 'already_running' : 'completed', cycleId, cycleNumber: expectedCycleNumber,
-          researchOutcome: prior.state === 'claimed' ? null : researchOutcome(prior) } : fail('execute_now_cycle_changed');
+        if (!prior) return fail('execute_now_cycle_changed');
+        const live = prior.state === 'claimed' && new Date(prior.lease_expires_at) > new Date(prior.db_now);
+        return { status: prior.state === 'claimed' ? (live ? 'already_running' : 'blocked') : 'completed',
+          reason: prior.state === 'claimed' && !live ? 'cycle_outcome_uncertain' : null,
+          cycleId, cycleNumber: expectedCycleNumber, researchOutcome: prior.state === 'claimed' ? null : researchOutcome(prior) };
       }
       const allowance = (await client.query('SELECT COALESCE(max(released_cycles),0)::int AS n FROM scout_research_cycle_releases WHERE grant_id=$1', [grantId])).rows[0].n;
       const used = (await client.query('SELECT count(*)::int AS n FROM scout_research_only_cycles WHERE grant_id=$1', [grantId])).rows[0].n;
@@ -77,21 +80,23 @@ async function executeResearchNow({ pool, verificationReaderPool, tenantId, root
     } catch (err) { await client.query('ROLLBACK').catch(() => {}); throw err; }
     finally { client.release(); }
   };
-  let result;
-  try { result = await driver.executeNow({ tenantId: '10', rootTaskId, authorize }); }
-  catch (err) { result = fail(err.code || 'execute_now_failed'); }
-  if (result?.cycleId === cycleId && result.status === 'executed') {
-    const row = (await pool.query('SELECT state,result FROM scout_research_only_cycles WHERE tenant_id=$1 AND cycle_id=$2', ['10', cycleId])).rows[0];
-    if (row && row.state !== 'claimed') result = { ...result, status: 'completed', researchOutcome: researchOutcome(row) };
-  }
-  // The request is durable before dispatch. If publication is interrupted, the
-  // next identical request reads the cycle ledger and reports its actual result.
-  if (result?.cycleId === cycleId) {
-    await driver.tasks.recordDriverEvent({ tenantId: '10', taskId: rootTaskId, event: 'objective_driver_decision',
-      dedupeKey: `execute-now-outcome:${cycleId}:${result.status}:${result.reason || 'none'}`, detail: { decision: 'execute_now_outcome', operatorId: String(operatorId), objectiveId,
-        cycleId, cycleNumber: expectedCycleNumber, status: result.status, reason: result.reason || null } });
-  }
-  return result;
+  // Finalize while still holding the Max driver lock. A crash after a provider
+  // outcome but before this event is repaired by a replay from the cycle row.
+  const finalize = async (value) => {
+    let result = value;
+    if (result?.cycleId === cycleId && result.status === 'executed') {
+      const row = (await pool.query('SELECT state,result FROM scout_research_only_cycles WHERE tenant_id=$1 AND cycle_id=$2', ['10', cycleId])).rows[0];
+      if (row && row.state !== 'claimed') result = { ...result, status: 'completed', researchOutcome: researchOutcome(row) };
+    }
+    if (result?.cycleId === cycleId) {
+      await driver.tasks.recordDriverEvent({ tenantId: '10', taskId: rootTaskId, event: 'objective_driver_decision',
+        dedupeKey: `execute-now-outcome:${cycleId}:${result.status}:${result.reason || 'none'}`, detail: { decision: 'execute_now_outcome', operatorId: String(operatorId), objectiveId,
+          cycleId, cycleNumber: expectedCycleNumber, status: result.status, reason: result.reason || null } });
+    }
+    return result;
+  };
+  try { return await driver.executeNow({ tenantId: '10', rootTaskId, authorize, finalize }); }
+  catch (err) { return fail(err.code || 'execute_now_failed'); }
 }
 
 module.exports = { executeResearchNow };

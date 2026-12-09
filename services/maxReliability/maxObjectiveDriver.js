@@ -386,13 +386,14 @@ function createMaxObjectiveDriver(deps = {}) {
   }
 
   /** One operator-targeted run under the SAME single-flight lock as tick; never scans or advances another objective. */
-  async function executeNow({ tenantId, rootTaskId, authorize }) {
+  async function executeNow({ tenantId, rootTaskId, authorize, finalize }) {
     if (!enabled(env)) return { status: 'blocked', reason: 'driver_disabled' };
     if (!advancer || typeof authorize !== 'function' || !scope?.includes(String(tenantId))) return { status: 'blocked', reason: 'execute_now_scope_invalid' };
     if (running) return { status: 'already_running' };
     running = true;
     try {
       const result = await withWorkerAdvisoryLock(pool, LOCK_KEY, async () => {
+        const finish = async (value) => typeof finalize === 'function' ? finalize(value) : value;
         const row = (await pool.query(`SELECT tenant_id,id::text AS id,objective_id FROM max_durable_execution_tasks
           WHERE tenant_id=$1 AND id=$2::uuid AND parent_task_id IS NULL AND state <> ALL($3::text[])
             AND execution_scope->>'kind'='objective_orchestration' AND execution_scope->>'role'='root'
@@ -402,13 +403,13 @@ function createMaxObjectiveDriver(deps = {}) {
         const root = { tenantId: String(row.tenant_id), id: row.id, objectiveId: row.objective_id };
         if (await isHalted(root)) return { status: 'blocked', reason: 'objective_halted' };
         const authorization = await authorize(root);
-        if (authorization.status) return authorization;
+        if (authorization.status) return finish(authorization);
         let outcome;
         try { outcome = await runAdvance(root, { escalated: [] }, authorization.executeNow); }
-        catch (err) { return { status: 'blocked', reason: String(err?.code || 'execute_now_failed').slice(0, 80),
-          cycleId: authorization.executeNow.cycleId, cycleNumber: authorization.executeNow.cycleNumber }; }
-        return { status: outcome?.ran ? 'executed' : 'blocked', reason: outcome?.reason || null, outcome,
-          cycleId: authorization.executeNow.cycleId, cycleNumber: authorization.executeNow.cycleNumber };
+        catch (err) { return finish({ status: 'blocked', reason: String(err?.code || 'execute_now_failed').slice(0, 80),
+          cycleId: authorization.executeNow.cycleId, cycleNumber: authorization.executeNow.cycleNumber }); }
+        return finish({ status: outcome?.ran ? 'executed' : 'blocked', reason: outcome?.reason || null, outcome,
+          cycleId: authorization.executeNow.cycleId, cycleNumber: authorization.executeNow.cycleNumber });
       }, { label: 'max-objective-driver' });
       return result?.skipped ? { status: 'already_running' } : result;
     } finally { running = false; }
