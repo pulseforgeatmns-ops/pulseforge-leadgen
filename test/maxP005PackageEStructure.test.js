@@ -16,8 +16,16 @@ test('E-S1 the driver is not wired into any entry point, route, cron or schedule
     const rel = path.join(d, e.name);
     if (e.isDirectory()) walk(rel); else if (/\.(c|m)?js$/.test(e.name) && rel !== path.join('services/maxReliability/maxObjectiveDriver.js') && /maxObjectiveDriver/.test(read(rel))) importers.push(rel);
   } }('.'));
-  // MAX-P0-006: the ONLY importer is the operator-run research-objective script (never scheduled, never required by server, routes or cron).
-  assert.deepEqual(importers.sort(), ['scripts/max-reliability/researchObjective.cjs', 'services/maxReliability/researchObjectiveWorker.js'], 'only the research-objective script and its env-gated worker import the driver');
+  // Execute Now is reached only through the existing operator recovery CLI; it is never scheduled or mounted as a route.
+  assert.deepEqual(importers.sort(), ['scripts/max-reliability/researchObjective.cjs', 'services/maxReliability/researchExecuteNow.js',
+    'services/maxReliability/researchObjectiveWorker.js'], 'only operator-run controls and the env-gated worker import the driver');
+  const executeNowImporters = [];
+  (function walk(d) { for (const e of fs.readdirSync(path.join(root, d), { withFileTypes: true })) {
+    if (['node_modules', '.git', 'test', 'docs'].includes(e.name)) continue;
+    const rel = path.join(d, e.name);
+    if (e.isDirectory()) walk(rel); else if (/\.(c|m)?js$/.test(e.name) && rel !== path.join('services/maxReliability/researchExecuteNow.js') && /researchExecuteNow/.test(read(rel))) executeNowImporters.push(rel);
+  } }('.'));
+  assert.deepEqual(executeNowImporters, ['scripts/max-reliability/recover.cjs']);
   // The worker is started ONLY from server.js's listen block (default-off) and nowhere else.
   const workerRefs = []; (function walk(d) { for (const e of fs.readdirSync(path.join(root, d), { withFileTypes: true })) { if (['node_modules', '.git', 'test', 'docs'].includes(e.name)) continue; const rel = path.join(d, e.name); if (e.isDirectory()) walk(rel); else if (/\.(c|m)?js$/.test(e.name) && /startResearchObjectiveWorker/.test(read(rel))) workerRefs.push(rel); } }('.'));
   assert.deepEqual(workerRefs.sort(), ['server.js', 'services/maxReliability/researchObjectiveWorker.js'], 'only server.js starts the research-objective worker');
