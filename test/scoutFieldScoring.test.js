@@ -1,0 +1,178 @@
+'use strict';
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const os = require('node:os');
+const path = require('node:path');
+const crypto = require('node:crypto');
+const { loadCorpus } = require('../scripts/scoutFieldEvaluation');
+const { preflight, runLabeling, MODEL, PROMPT_VERSION, requestFor } = require('../scripts/scoutFieldLabeling');
+const { verifyCase, freezeReference, loadReference } = require('../packages/scout/research/eval/fieldReference');
+const { score } = require('../packages/scout/research/eval/fieldScore');
+
+const noEvent = page => ({ id: page.id, sourceSha256: page.source.textSha256,
+  eventStatus: 'none', confidence: 0.8, sourceSufficient: true,
+  expectedDisposition: 'reject', dispositionReason: 'no supported event',
+  uncertainties: [],
+  purchasingDecisionMaker: { certainty: 'unresolved', organizationName: null, role: null, supportingQuotes: [] }, events: [] });
+function temp(t) {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'field-scoring-'));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  return dir;
+}
+
+test('independent Haiku preflight is bounded and prompt contains no Scout predictions', () => {
+  const corpus = loadCorpus();
+  const plan = preflight(corpus);
+  assert.equal(plan.modelId, MODEL);
+  assert.equal(plan.calls, 24);
+  assert.equal(plan.worstCaseReservationUsd, 0.91581);
+  assert.equal(plan.hardCeilingUsd, 1.25);
+  assert.equal(plan.fits, true);
+  const prompt = requestFor(corpus.pages[0]);
+  assert.equal(prompt.max_tokens, 3500);
+  assert.doesNotMatch(prompt.system, /Scout prediction|benchmark result|expected answer/i);
+  assert.ok(prompt.messages[0].content.includes(corpus.pages[0].text));
+});
+
+test('source evidence checks reject fabricated quotes, missing actor/facility, wrong geography and unsupported buyer', () => {
+  const quote = 'Acme Manufacturing opened a warehouse in Nashua, NH on December 1, 2026.';
+  const page = { id: 'p01', source: { textSha256: 'a'.repeat(64) }, text: quote };
+  const event = { category: 'opening_or_expansion', organizationName: 'Acme Manufacturing', actorRole: 'operator',
+    facilityKind: 'warehouse', facilityIdentity: 'warehouse', city: 'Nashua', state: 'NH', eventDate: '2026-12-01',
+    dateBasis: 'stated_in_source', roleQuotes: [quote], relatedParties: [],
+    purchasingResponsibility: 'unresolved', supportingQuotes: [quote] };
+  const label = { id: 'p01', sourceSha256: page.source.textSha256, eventStatus: 'supported', confidence: 0.7,
+    sourceSufficient: true, expectedDisposition: 'hold', dispositionReason: 'buyer unresolved',
+    uncertainties: ['cleaning buyer'], purchasingDecisionMaker: { certainty: 'unresolved' }, events: [event] };
+  assert.deepEqual(verifyCase(label, page), []);
+  assert.ok(verifyCase({ ...label, events: [{ ...event, supportingQuotes: ['Fabricated quote about Acme'] }] }, page).includes('events[0].quote_not_in_source'));
+  assert.ok(verifyCase({ ...label, events: [{ ...event, organizationName: 'Other Firm' }] }, page).includes('events[0].organization_not_cited'));
+  assert.ok(verifyCase({ ...label, events: [{ ...event, facilityIdentity: 'hospital' }] }, page).includes('events[0].facility_not_cited'));
+  assert.ok(verifyCase({ ...label, events: [{ ...event, city: 'Boston' }] }, page).includes('events[0].out_of_territory'));
+  assert.ok(verifyCase({ ...label, events: [{ ...event, eventDate: '2026-12-02' }] }, page).includes('events[0].event_date_not_cited'));
+  assert.ok(verifyCase({ ...label, events: [{ ...event, eventDate: '2026-01-01' }] }, page).includes('events[0].event_date_not_cited'));
+  assert.ok(verifyCase({ ...label, expectedDisposition: 'qualified' }, page).includes('events[0].unconfirmed_buyer_qualified'));
+  const claimed = { ...event, purchasingResponsibility: 'established', purchasingDecisionMaker: {
+    organizationName: 'Acme Manufacturing', supportingQuotes: ['Acme buys cleaning services'] } };
+  assert.ok(verifyCase({ ...label, events: [claimed] }, page).includes('events[0].buyer_not_cited'));
+});
+
+test('AI-adjudicated freeze pins source and decisions without forcing 12 positives', t => {
+  const corpus = loadCorpus();
+  const dir = temp(t);
+  const proposals = { status: 'complete', modelId: MODEL, promptVersion: PROMPT_VERSION,
+    manifestSha256: corpus.manifestSha256, rows: corpus.pages.map(page => ({ id: page.id,
+      sourceSha256: page.source.textSha256, modelId: MODEL, promptVersion: PROMPT_VERSION,
+      status: 'received', response: JSON.stringify(noEvent(page)), label: noEvent(page) })) };
+  const adjudications = { manifestSha256: corpus.manifestSha256, cases: corpus.pages.map(page => ({ id: page.id,
+    sourceSha256: page.source.textSha256, resolution: 'accept', rationale: 'The immutable page does not establish a supported event.' })) };
+  const file = path.join(dir, 'reference.json');
+  const frozen = freezeReference({ corpus, proposals, adjudications, outFile: file });
+  assert.equal(frozen.reference.labelProvenance, 'AI-adjudicated');
+  assert.equal(frozen.reference.balance.meetsTwelveAndTwelve, false);
+  assert.equal(frozen.reference.balance.supportedPositivePages, 0);
+  assert.match(frozen.referenceSha256, /^[a-f0-9]{64}$/);
+  assert.throws(() => loadReference(file, corpus), /reference_balance_shortfall/);
+  assert.throws(() => freezeReference({ corpus, proposals, adjudications, outFile: file }), { code: 'EEXIST' });
+  adjudications.cases[0].sourceSha256 = 'b'.repeat(64);
+  assert.throws(() => freezeReference({ corpus, proposals, adjudications, outFile: path.join(dir, 'bad.json') }), /adjudication_missing/);
+  adjudications.cases[0].sourceSha256 = corpus.pages[0].source.textSha256;
+  proposals.rows[0].label = { ...proposals.rows[0].label, expectedDisposition: 'qualified' };
+  assert.throws(() => freezeReference({ corpus, proposals, adjudications, outFile: path.join(dir, 'tampered.json') }), /proposal_response_mismatch/);
+});
+
+test('balanced AI-adjudicated reference loads only with source-backed held positives', t => {
+  const quote = 'Acme Manufacturing opened a warehouse in Nashua, NH on December 1, 2026.';
+  const corpus = { manifestSha256: 'f'.repeat(64), pages: Array.from({ length: 24 }, (_, i) => {
+    const id = `${i < 12 ? 'p' : 'n'}${String(i % 12 + 1).padStart(2, '0')}`;
+    const text = i < 12 ? quote : 'There is no confirmed commercial opening in this source.';
+    return { id, text, source: { textSha256: crypto.createHash('sha256').update(text).digest('hex') } };
+  }) };
+  const positive = page => ({ ...noEvent(page), eventStatus: 'supported', expectedDisposition: 'hold',
+    dispositionReason: 'Event supported, cleaning buyer unresolved', events: [{
+      category: 'opening_or_expansion', organizationName: 'Acme Manufacturing', actorRole: 'operator',
+      roleQuotes: [quote], facilityKind: 'warehouse', facilityIdentity: 'warehouse', city: 'Nashua', state: 'NH',
+      eventDate: '2026-12-01', dateBasis: 'stated_in_source', purchasingResponsibility: 'unresolved',
+      supportingQuotes: [quote], relatedParties: [] }] });
+  const proposals = { status: 'complete', modelId: MODEL, promptVersion: PROMPT_VERSION,
+    manifestSha256: corpus.manifestSha256, rows: corpus.pages.map((page, i) => {
+      const label = i < 12 ? positive(page) : noEvent(page);
+      return { id: page.id, sourceSha256: page.source.textSha256, modelId: MODEL,
+        promptVersion: PROMPT_VERSION, status: 'received', response: JSON.stringify(label), label };
+    }) };
+  const adjudications = { manifestSha256: corpus.manifestSha256, cases: corpus.pages.map(page => ({
+    id: page.id, sourceSha256: page.source.textSha256, resolution: 'accept',
+    rationale: 'Exact source quotation supports the documented disposition.' })) };
+  const file = path.join(temp(t), 'balanced.json');
+  const frozen = freezeReference({ corpus, proposals, adjudications, outFile: file });
+  assert.equal(frozen.reference.balance.meetsTwelveAndTwelve, true);
+  assert.equal(loadReference(file, corpus).referenceSha256, frozen.referenceSha256);
+});
+
+test('held event counts toward event recall while purchasing remains unresolved and no prospect is admitted', () => {
+  const expected = { category: 'opening_or_expansion', organizationName: 'Acme', city: 'Nashua',
+    eventDate: '2026-12-01', actorRole: 'operator', purchasingResponsibility: 'unresolved' };
+  const ref = { cases: [{ id: 'p01', eventStatus: 'supported', events: [expected], expectedDisposition: 'hold',
+    purchasingDecisionMaker: { certainty: 'unresolved' } }] };
+  const result = score([{ id: 'p01', status: 'read', verified: [{ ...expected, role: 'facility_owner_or_operator' }],
+    canonicalQualified: [], canonicalDisposition: 'hold', admitted: [], deterministic: [] }], ref);
+  assert.equal(result.metrics.eventIntelligence.recall, 1);
+  assert.equal(result.metrics.eventIntelligence.precision, 1);
+  assert.equal(result.metrics.commercialResponsibility.roleAccuracy, 1);
+  assert.equal(result.metrics.canonicalQualification.held, 1);
+  assert.equal(result.metrics.canonicalQualification.falseAdmissions, 0);
+  assert.equal(result.productionAcceptance, false);
+});
+
+test('misattributed date, geography and buyer are distinct from event detection; real allocation would be a false admission', () => {
+  const expected = { category: 'opening_or_expansion', organizationName: 'Actual Tenant', city: 'Nashua',
+    eventDate: '2026-12-01', actorRole: 'tenant', purchasingResponsibility: 'unresolved' };
+  const ref = { cases: [{ id: 'p01', events: [expected], expectedDisposition: 'hold',
+    purchasingDecisionMaker: { certainty: 'unresolved' } }] };
+  const claim = { ...expected, organizationName: 'Landlord', city: 'Manchester', eventDate: '2026-12-02',
+    role: 'facility_owner_or_operator' };
+  const result = score([{ id: 'p01', status: 'read', verified: [claim], admitted: [claim],
+    buyerClaims: [{ organizationName: 'Landlord' }], canonicalDisposition: 'qualified', deterministic: [] }], ref);
+  assert.equal(result.metrics.eventIntelligence.detected, 1);
+  assert.equal(result.metrics.eventIntelligence.attributionAccuracy, 0);
+  assert.equal(result.metrics.eventIntelligence.dateAccuracy, 0);
+  assert.equal(result.metrics.eventIntelligence.geographyAccuracy, 0);
+  assert.equal(result.metrics.commercialResponsibility.roleAccuracy, 0);
+  assert.equal(result.metrics.commercialResponsibility.unsupportedBuyerClaims, 1);
+  assert.equal(result.metrics.canonicalQualification.falseAdmissions, 1);
+  assert.equal(result.metrics.commercialResponsibility.criticalOwnershipErrors, 1);
+});
+
+test('provider-mocked labeling reserves every attempt, records responses, and never redispatches after interruption', async t => {
+  const corpus = loadCorpus();
+  const dir = temp(t);
+  const file = path.join(dir, 'labels.json');
+  let calls = 0;
+  const client = { messages: { create: async (_params, opts) => {
+    assert.equal(opts.maxRetries, 0);
+    const page = corpus.pages[calls++];
+    return { model: MODEL, stop_reason: 'end_turn', usage: { input_tokens: 1000, output_tokens: 100 },
+      content: [{ type: 'text', text: JSON.stringify(noEvent(page)) }] };
+  } } };
+  const result = await runLabeling({ corpus, outFile: file, client });
+  assert.equal(calls, 24);
+  assert.equal(result.status, 'complete');
+  assert.equal(result.spend.attempts, 24);
+  assert.equal(result.spend.uncertain, 0);
+  assert.ok(result.spend.committedUsd <= 1.25);
+  assert.ok(result.rows.every(row => row.sourceSha256 && row.response && row.modelId === MODEL));
+  await assert.rejects(runLabeling({ corpus, outFile: file, client }), { code: 'EEXIST' });
+  assert.equal(calls, 24);
+  const uncertain = await runLabeling({ corpus, outFile: path.join(dir, 'uncertain.json'),
+    client: { messages: { create: async () => { throw Object.assign(new Error('lost'), { status: 503 }); } } } });
+  assert.equal(uncertain.status, 'aborted');
+  assert.equal(uncertain.spend.uncertain, 1);
+  assert.equal(uncertain.spend.committedUsd, uncertain.rows[0].reserveUsd);
+  const unpriced = await runLabeling({ corpus, outFile: path.join(dir, 'unpriced.json'),
+    client: { messages: { create: async () => ({ model: MODEL, stop_reason: 'end_turn',
+      usage: {}, content: [{ type: 'text', text: JSON.stringify(noEvent(corpus.pages[0])) }] }) } } });
+  assert.equal(unpriced.status, 'aborted');
+  assert.equal(unpriced.spend.uncertain, 1);
+  assert.equal(unpriced.rows.length, 1);
+});
