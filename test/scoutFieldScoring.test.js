@@ -9,7 +9,7 @@ const { loadCorpus } = require('../scripts/scoutFieldEvaluation');
 const { preflight, runLabeling, inspectRecovery, parseArgs, servedModelMatches,
   MODEL, PROMPT_VERSION, RECORDED_SPEND_USD, REMAINING_USD, requestFor } = require('../scripts/scoutFieldLabeling');
 const { parseLabelResponse, verifyCase, freezeReference, loadReference } = require('../packages/scout/research/eval/fieldReference');
-const { extractCapturedArtifact, requireDurableRoot, reconstructTranscript, verifyReconstructedArtifact,
+const { extractCapturedArtifact, requireLocalStorageRoot, reconstructTranscript, verifyReconstructedArtifact,
   claimContinuation, ARTIFACT_NAME, TRANSCRIPT_NAME } = require('../packages/scout/research/eval/fieldTranscriptRecovery');
 const { score } = require('../packages/scout/research/eval/fieldScore');
 
@@ -23,6 +23,27 @@ function temp(t) {
   t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
   return dir;
 }
+function localStorage(t) {
+  const home = fs.mkdtempSync(path.join(__dirname, '.field-local-'));
+  const dir = path.join(home, 'scout-field');
+  fs.mkdirSync(dir, { mode: 0o700 });
+  t.after(() => fs.rmSync(home, { recursive: true, force: true }));
+  return { home, dir, options: { homeDir: home } };
+}
+
+test('local evaluation storage requires an explicit private non-temporary home directory', t => {
+  const { home, dir, options } = localStorage(t);
+  assert.deepEqual(requireLocalStorageRoot(dir, { ...options, mode: 'local' }), { root: dir, mode: 'local' });
+  assert.throws(() => requireLocalStorageRoot(dir, options), /local_storage_mode_required/);
+  assert.throws(() => requireLocalStorageRoot('scout-field', { ...options, mode: 'local' }), /storage_dir_absolute_required/);
+  assert.throws(() => requireLocalStorageRoot(home, { ...options, mode: 'local' }), /storage_must_be_in_private_home/);
+  assert.throws(() => requireLocalStorageRoot(temp(t), { ...options, mode: 'local' }), /ephemeral_storage_refused/);
+  const link = path.join(home, 'outside');
+  fs.symlinkSync(os.tmpdir(), link);
+  assert.throws(() => requireLocalStorageRoot(link, { ...options, mode: 'local' }), /ephemeral_storage_refused/);
+  fs.chmodSync(dir, 0o755);
+  assert.throws(() => requireLocalStorageRoot(dir, { ...options, mode: 'local' }), /storage_dir_not_private/);
+});
 
 test('independent Haiku preflight is bounded and prompt contains no Scout predictions', () => {
   const corpus = loadCorpus();
@@ -280,9 +301,10 @@ test('CLI accepts numeric flag names and recovers first settled response without
   assert.throws(() => inspectRecovery(corpus, path.join(dir, 'wrong-cost.json')), /first_call_cost_not_reconciled/);
 });
 
-test('terminal transcript reconstruction pins both identical captures and refuses ephemeral storage', async t => {
+test('terminal transcript reconstruction uses private local storage and refuses replay', async t => {
   const corpus = loadCorpus();
   const dir = temp(t);
+  const local = localStorage(t);
   const first = corpus.pages[0], plan = preflight(corpus);
   const quote = 'The Mark Stebbins Community Center is officially open Wednesday, but it has been in the works for quite some time.';
   const label = { ...noEvent(first), eventStatus: 'supported', expectedDisposition: 'hold',
@@ -311,16 +333,19 @@ test('terminal transcript reconstruction pins both identical captures and refuse
       '--transcript', syntheticTranscriptFile], { encoding: 'utf8' });
   assert.equal(cliInspection.status, 2);
   assert.match(cliInspection.stderr, /unrecognized_transcript_provenance/);
-  assert.throws(() => requireDurableRoot(dir), /approved_persistent_mount_required/);
-  const mountInfo = `1 0 8:1 / ${dir} rw - ext4 /dev/fake rw\n`;
-  const saved = reconstructTranscript({ corpus, transcriptBytes: transcript, durableRoot: dir,
-    runId: 'recovery-001', inspectOriginal: inspectRecovery, mountInfo });
+  assert.throws(() => reconstructTranscript({ corpus, transcriptBytes: transcript, storageDir: dir,
+    storageMode: 'local', runId: 'recovery-001', inspectOriginal: inspectRecovery,
+    storageOptions: { homeDir: dir } }), /ephemeral_storage_refused/);
+  const saved = reconstructTranscript({ corpus, transcriptBytes: transcript, storageDir: local.dir,
+    storageMode: 'local', runId: 'recovery-001', inspectOriginal: inspectRecovery, storageOptions: local.options });
   assert.equal(saved.report.classification, 'reconstructed_from_captured_terminal_transcript');
   assert.ok(saved.report.unverifiableOriginalMetadata.includes('original_render_file_sha256'));
   assert.equal(JSON.parse(fs.readFileSync(path.join(saved.runDir, ARTIFACT_NAME))).reconstruction.originalRenderFileSha256, null);
   assert.equal(saved.report.validationStatus, 'needs_adjudication');
   assert.ok(saved.report.evidenceIssues.includes('events[0].event_date_not_cited'));
   const reconstructed = path.join(saved.runDir, ARTIFACT_NAME);
+  assert.equal(fs.statSync(reconstructed).mode & 0o777, 0o400);
+  assert.equal(fs.statSync(path.join(saved.runDir, TRANSCRIPT_NAME)).mode & 0o777, 0o400);
   assert.equal(verifyReconstructedArtifact(reconstructed).artifactSha256, saved.report.reconstructedArtifactSha256);
   const recovery = inspectRecovery(corpus, reconstructed);
   assert.equal(recovery.row.label.events[0].eventDate, null);
@@ -343,9 +368,10 @@ test('terminal transcript reconstruction pins both identical captures and refuse
   assert.throws(() => claimContinuation(reconstructed, path.join(saved.runDir, 'second-run.json'), recovery.artifactSha256),
     { code: 'EEXIST' });
   assert.equal(dispatched, 1, 'interrupted provider call is never replayed');
-  assert.throws(() => reconstructTranscript({ corpus, transcriptBytes: transcript, durableRoot: dir,
-    runId: 'recovery-001', inspectOriginal: inspectRecovery, mountInfo }), { code: 'EEXIST' });
+  assert.throws(() => reconstructTranscript({ corpus, transcriptBytes: transcript, storageDir: local.dir,
+    storageMode: 'local', runId: 'recovery-001', inspectOriginal: inspectRecovery, storageOptions: local.options }), { code: 'EEXIST' });
   const tampered = Buffer.from(`${transcript.toString()}\nchanged`);
+  fs.chmodSync(path.join(saved.runDir, TRANSCRIPT_NAME), 0o600);
   fs.writeFileSync(path.join(saved.runDir, TRANSCRIPT_NAME), tampered);
   assert.throws(() => verifyReconstructedArtifact(reconstructed), /reconstruction_integrity_mismatch/);
   assert.throws(() => extractCapturedArtifact(Buffer.from(`${transcript}\n${JSON.stringify({ ...original, abortReason: 'different' })}`)),

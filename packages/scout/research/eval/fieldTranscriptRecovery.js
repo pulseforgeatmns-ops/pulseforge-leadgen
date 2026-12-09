@@ -5,6 +5,7 @@
 const fs = require('node:fs');
 const path = require('node:path');
 const crypto = require('node:crypto');
+const os = require('node:os');
 
 const CLASSIFICATION = 'reconstructed_from_captured_terminal_transcript';
 const sha = bytes => crypto.createHash('sha256').update(bytes).digest('hex');
@@ -44,26 +45,32 @@ function extractCapturedArtifact(transcriptBytes) {
     occurrences: candidates.length, capturedJsonSha256: sha(Buffer.from(candidates[0].raw)) };
 }
 
-function mountFor(dir, mountInfo) {
-  const decoded = value => value.replace(/\\([0-7]{3})/g, (_, octal) => String.fromCharCode(parseInt(octal, 8)));
-  return String(mountInfo).split('\n').flatMap(line => {
-    const [left, right] = line.split(' - ');
-    if (!right) return [];
-    const fields = left.split(' '), tail = right.split(' ');
-    return [{ point: decoded(fields[4]), type: tail[0] }];
-  }).filter(mount => dir === mount.point || dir.startsWith(`${mount.point.replace(/\/$/, '')}/`))
-    .sort((a, b) => b.point.length - a.point.length)[0];
+function within(dir, parent) {
+  const relative = path.relative(parent, dir);
+  return relative === '' || (relative !== '..' && !relative.startsWith(`..${path.sep}`) && !path.isAbsolute(relative));
 }
 
-function requireDurableRoot(root, { mountInfo = fs.readFileSync('/proc/self/mountinfo', 'utf8') } = {}) {
-  if (!root || !path.isAbsolute(root)) throw new Error('durable_dir_absolute_required');
+// This evaluator runs only in explicit local mode. Termux's app-private home
+// persists across process restarts without root or a separately mounted disk.
+function requireLocalStorageRoot(root, { mode, homeDir = os.homedir(), tmpDir = os.tmpdir() } = {}) {
+  if (mode !== 'local') throw new Error('local_storage_mode_required');
+  if (!root || !path.isAbsolute(root)) throw new Error('storage_dir_absolute_required');
   const real = fs.realpathSync(root);
-  if (!fs.statSync(real).isDirectory()) throw new Error('durable_dir_not_directory');
-  const mount = mountFor(real, mountInfo);
-  if (!mount || mount.point === '/' || !['ext4', 'xfs'].includes(mount.type))
-    throw new Error('approved_persistent_mount_required');
+  const home = fs.realpathSync(homeDir);
+  const ephemeral = ['/tmp', '/var/tmp', '/run', '/dev/shm', '/data/local/tmp', tmpDir,
+    process.env.TMPDIR, process.env.PREFIX && path.join(process.env.PREFIX, 'tmp')]
+    .filter(Boolean).map(item => path.resolve(item));
+  if (ephemeral.some(item => within(real, item) || within(home, item))
+    || real.split(path.sep).some(part => ['cache', '.cache', 'tmp', 'temp'].includes(part.toLowerCase())))
+    throw new Error('ephemeral_storage_refused');
+  if (real === home || !within(real, home)) throw new Error('storage_must_be_in_private_home');
+  const stat = fs.statSync(real);
+  if (!stat.isDirectory()) throw new Error('storage_dir_not_directory');
+  if (typeof process.getuid === 'function' && stat.uid !== process.getuid())
+    throw new Error('storage_dir_not_owned');
+  if (stat.mode & 0o077) throw new Error('storage_dir_not_private');
   fs.accessSync(real, fs.constants.W_OK);
-  return { root: real, mountPoint: mount.point, fsType: mount.type };
+  return { root: real, mode: 'local' };
 }
 
 function writeExclusiveAtomic(file, bytes) {
@@ -72,8 +79,9 @@ function writeExclusiveAtomic(file, bytes) {
   const fd = fs.openSync(temp, 'wx', 0o600);
   try { fs.writeFileSync(fd, bytes); fs.fsyncSync(fd); } finally { fs.closeSync(fd); }
   try {
-    if (fs.existsSync(file)) throw Object.assign(new Error('artifact_already_exists'), { code: 'EEXIST' });
-    fs.renameSync(temp, file);
+    fs.linkSync(temp, file); // atomic no-replace publication
+    fs.rmSync(temp);
+    fs.chmodSync(file, 0o400);
     const dirFd = fs.openSync(path.dirname(file), 'r');
     try { fs.fsyncSync(dirFd); } finally { fs.closeSync(dirFd); }
   } catch (error) { fs.rmSync(temp, { force: true }); throw error; }
@@ -127,8 +135,8 @@ function claimContinuation(artifactFile, outFile, artifactSha256) {
   return claim;
 }
 
-function reconstructTranscript({ corpus, transcriptBytes, durableRoot, runId, inspectOriginal, mountInfo }) {
-  const storage = requireDurableRoot(durableRoot, { mountInfo });
+function reconstructTranscript({ corpus, transcriptBytes, storageDir, storageMode, runId, inspectOriginal, storageOptions }) {
+  const storage = requireLocalStorageRoot(storageDir, { ...storageOptions, mode: storageMode });
   if (!/^[a-z0-9][a-z0-9-]{7,63}$/.test(runId || '')) throw new Error('recovery_run_id_invalid');
   const captured = extractCapturedArtifact(transcriptBytes);
   const originalBytes = Buffer.from(captured.capturedJson);
@@ -180,5 +188,5 @@ function reconstructTranscript({ corpus, transcriptBytes, durableRoot, runId, in
 }
 
 module.exports = { CLASSIFICATION, TRANSCRIPT_NAME, ARTIFACT_NAME, REPORT_NAME, CLAIM_NAME,
-  extractCapturedArtifact, requireDurableRoot, writeExclusiveAtomic, writeCheckpointAtomic,
+  extractCapturedArtifact, requireLocalStorageRoot, writeExclusiveAtomic, writeCheckpointAtomic,
   verifyReconstructedArtifact, claimContinuation, reconstructTranscript };
