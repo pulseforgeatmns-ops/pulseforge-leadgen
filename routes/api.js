@@ -2912,6 +2912,10 @@ router.post('/api/actions/:id/execute', requireOperator, async (req, res) => {
 // Trigger agents
 router.post('/api/run/:agent', requireOperator, async (req, res) => {
   const { agent } = req.params;
+  // Sketch work must enter through Max's canonical objective execution path.
+  if (agent === 'sketch') {
+    return res.status(403).json({ error: 'sketch_direct_invocation_forbidden' });
+  }
   const clientId = getRequestClientId(req);
   const localOnly = ['ivy'];
   if (localOnly.includes(agent)) {
@@ -2919,7 +2923,7 @@ router.post('/api/run/:agent', requireOperator, async (req, res) => {
   }
   const agentModules = {
     scout: '../leadgen', emmett: '../emmettSchedulerCron',
-    max: '../maxAgent', rex: '../rexAgent', sketch: '../sketchAgent',
+    max: '../maxAgent', rex: '../rexAgent',
     paige: '../paigeAgent', faye: '../facebookAgent', link: '../linkedinAgent',
     sam: '../samAgent', vera: '../veraAgent', cal: '../calAgent', ivy: '../ivyAgent',
     penny: '../pennyAgent', analytics: '../analyticsAgent', riley: '../rileyAgent',

@@ -481,6 +481,20 @@ async function routeExecutionRequest(request, context = {}) {
       runtimeOwner: 'clarity_review', specialist: 'operator', action: 'clarity_recommendation_reviewed' };
   }
 
+  // Sketch site objectives are Max-owned, not acquisition missions. This is
+  // the sole canonical ingress for the Phase 1 admission contract. It is
+  // deliberately non-dispatching until objective policy, durable admission,
+  // artifact storage and an adapter receive separate reviewed authorization.
+  if (request.intent === EXECUTION_INTENTS.SKETCH_ADMISSION) {
+    const executionResult = require('../max/sketch/Admission').reviewSketchAdmission(request, context);
+    const audit = recordRouterAudit({ requestId: request.id, source: request.source,
+      intent: request.intent, operatorId: request.operatorId, runtimeOwner: 'max_objective',
+      specialist: 'sketch', action: 'sketch_admission_reviewed', outcome: executionResult.reason,
+      executionState: 'blocked', request });
+    return { spec: 'SPEC-171', request, executionResult, audit, routed: true,
+      runtimeOwner: 'max_objective', specialist: 'sketch', action: 'sketch_admission_reviewed' };
+  }
+
   const mission = resolveMission(request, context);
   assertTenantPilotPolicy(request, mission, context);
   const runtimeOwner = assertRuntimeOwnership(request, mission);

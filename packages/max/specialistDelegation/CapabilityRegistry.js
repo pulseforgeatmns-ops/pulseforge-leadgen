@@ -58,6 +58,13 @@ const DEFAULT_CAPABILITIES = Object.freeze([
     description:
       'SPEC-256 canonical Paige social content generation — tenant-scoped drafts only.',
   },
+  // SKETCH-IMPLEMENT-001: declarations only. The objective policy remains
+  // closed and no callable adapter, provider, artifact store or publisher exists.
+  { specialist: 'sketch', capability: 'site_design', authoritySupported: Object.freeze(['draft']), callable: false, adapter: null, description: 'Create a tenant-scoped, immutable site draft.' },
+  { specialist: 'sketch', capability: 'site_revision', authoritySupported: Object.freeze(['draft']), callable: false, adapter: null, description: 'Revise one exact parent site revision.' },
+  { specialist: 'sketch', capability: 'visual_evaluation', authoritySupported: Object.freeze(['observe']), callable: false, adapter: null, description: 'Evaluate actual rendered visual evidence without changing source.' },
+  { specialist: 'sketch', capability: 'publication_preparation', authoritySupported: Object.freeze(['draft']), callable: false, adapter: null, description: 'Prepare an immutable publication candidate without publishing.' },
+  { specialist: 'sketch', capability: 'approved_publication', authoritySupported: Object.freeze(['execute_after_approval']), callable: false, adapter: null, description: 'Reserved for separately approved publish or rollback; unavailable in Phase 1.' },
 ]);
 
 function capabilityKey(specialist, capability) {
