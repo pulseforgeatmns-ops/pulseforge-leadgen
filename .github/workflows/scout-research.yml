@@ -70,6 +70,13 @@ jobs:
           done
           grep -qx '# skipped 0' "$RUNNER_TEMP/scout-bridge-pg.log"
           grep -qx '# fail 0' "$RUNNER_TEMP/scout-bridge-pg.log"
+      - name: Verify cross-channel field identity on PostgreSQL
+        shell: bash
+        run: |
+          node --test test/scoutResearchOnlyGrantPostgres.test.js | tee "$RUNNER_TEMP/scout-field-identity-pg.log"
+          grep -Eq '^ok [0-9]+ - Scout cross-channel identity and facility safety on PostgreSQL$' "$RUNNER_TEMP/scout-field-identity-pg.log"
+          grep -qx '# skipped 0' "$RUNNER_TEMP/scout-field-identity-pg.log"
+          grep -qx '# fail 0' "$RUNNER_TEMP/scout-field-identity-pg.log"
       - name: Verify Max records the blocked Scout task on PostgreSQL
         shell: bash
         run: |
