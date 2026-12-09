@@ -72,48 +72,15 @@ The resulting reference is **AI-adjudicated**, never independently human
 reviewed. No label or field performance result exists until the approved
 labeling pass and adjudication complete.
 
-## First-call served-model recovery
+## First-call transcript recovery
 
-The first live labeling attempt spent `$0.005124` and was saved in
-`/tmp/scout-field-labels.json` before the alias check aborted. Preserve that
-file unchanged. A dated served model such as
-`claude-haiku-4-5-20251001` is now accepted only when its date is valid and
-the requested family is exactly `claude-haiku-4-5`.
+The original `/tmp/scout-field-labels.json` was lost on Render redeployment.
+Do not use the old container-local continuation command. The complete terminal
+transcript contains two identical copies of the first artifact. The current
+reconstruction and durable-storage procedure is documented in
+`docs/scout-label-recovery-003.md`.
 
-Inspect the original artifact without a credential or provider call:
-
-```sh
-cd /app && node scripts/scoutFieldLabeling.js --inspect-recovery \
-  --artifact /tmp/scout-field-labels.json
-```
-
-Inspection verifies the corpus/first-page hashes, request plan, one settled
-attempt, zero uncertain attempts, the `$0.005124` charge against recorded
-usage, model family, parseable response and source identity. It reports
-evidence issues without treating the model label as truth. The saved p02
-response is one fenced JSON object; its opening claim has `eventDate: null`.
-The importer preserves that null and marks the row `needs_adjudication`.
-It cannot be accepted into the frozen reference until source evidence
-resolves the date or the case is held as unresolved. If inspection
-fails, stop: the first response has not been proven reusable and this
-continuation must not dispatch. Preserve the original artifact for loss
-adjudication and plan a separately guarded run within the same remaining
-authorization.
-
-After the corrected code is available **and the inspect command reports
-`recoverable: true`**, the bounded continuation is:
-
-```sh
-cd /app && test -n "${SCOUT_LABEL_ANTHROPIC_API_KEY:-}" && \
-node scripts/scoutFieldLabeling.js --continue \
-  --artifact /tmp/scout-field-labels.json \
-  --approved-manifest-sha256 463bb0ea06054906229f2ffd38aa8e7397d14f268b000a8f254a1e5fd7b4fe0f \
-  --max-usd 1.244876 --max-calls 23 --confirm-paid \
-  --out /tmp/scout-field-labels-continued.json
-```
-
-This command is for review; it is not run by this PR. It creates a new file,
-copies the validated first response, skips the first source, reserves and
-dispatches at most 23 further calls with no retries or automatic resume.
-The combined maximum remains `$1.25`. Repeating the command fails because
-the new output path already exists. No command overwrites the original file.
+The response remains an unvalidated p02 proposal with `eventDate: null`,
+unresolved cleaning purchaser and a canonical hold. The original `$0.005124`
+charge leaves `$1.244876` and 23 calls under the same `$1.25` authorization.
+The CLI refuses a fresh 24-call paid run on this corpus.

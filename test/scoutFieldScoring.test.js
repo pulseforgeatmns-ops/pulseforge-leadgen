@@ -9,6 +9,8 @@ const { loadCorpus } = require('../scripts/scoutFieldEvaluation');
 const { preflight, runLabeling, inspectRecovery, parseArgs, servedModelMatches,
   MODEL, PROMPT_VERSION, RECORDED_SPEND_USD, REMAINING_USD, requestFor } = require('../scripts/scoutFieldLabeling');
 const { parseLabelResponse, verifyCase, freezeReference, loadReference } = require('../packages/scout/research/eval/fieldReference');
+const { extractCapturedArtifact, requireDurableRoot, reconstructTranscript, verifyReconstructedArtifact,
+  claimContinuation, ARTIFACT_NAME, TRANSCRIPT_NAME } = require('../packages/scout/research/eval/fieldTranscriptRecovery');
 const { score } = require('../packages/scout/research/eval/fieldScore');
 
 const noEvent = page => ({ id: page.id, sourceSha256: page.source.textSha256,
@@ -228,7 +230,7 @@ test('CLI accepts numeric flag names and recovers first settled response without
       eventDate: null, dateBasis: 'not_stated', purchasingResponsibility: 'unresolved',
       supportingQuotes: ['Mark Stebbins Community Center opens in Manchester'], relatedParties: [] }] };
   const fenced = `\u0060\u0060\u0060json\n${JSON.stringify(opening)}\n\u0060\u0060\u0060`;
-  const original = { status: 'aborted', abortReason: 'provider_response_unusable',
+  const original = { spec: 'SPEC-SCOUT-P0-FIELD-SCORING-002', status: 'aborted', abortReason: 'provider_response_unusable',
     modelId: MODEL, promptVersion: PROMPT_VERSION, manifestSha256: corpus.manifestSha256, plan,
     rows: [{ id: first.id, sourceSha256: first.source.textSha256, modelId: MODEL,
       promptVersion: PROMPT_VERSION, reservationId: 'first-reservation', reserveUsd: plan.rows[0].reserveUsd,
@@ -276,4 +278,69 @@ test('CLI accepts numeric flag names and recovers first settled response without
   original.spend.settledUsd = 0.006;
   fs.writeFileSync(path.join(dir, 'wrong-cost.json'), JSON.stringify(original));
   assert.throws(() => inspectRecovery(corpus, path.join(dir, 'wrong-cost.json')), /first_call_cost_not_reconciled/);
+});
+
+test('terminal transcript reconstruction pins both identical captures and refuses ephemeral storage', async t => {
+  const corpus = loadCorpus();
+  const dir = temp(t);
+  const first = corpus.pages[0], plan = preflight(corpus);
+  const quote = 'The Mark Stebbins Community Center is officially open Wednesday, but it has been in the works for quite some time.';
+  const label = { ...noEvent(first), eventStatus: 'supported', expectedDisposition: 'hold',
+    sourceSufficient: false, dispositionReason: 'Opening cited; exact event date and buyer unresolved.',
+    events: [{ category: 'opening_or_expansion', organizationName: 'Mark Stebbins Community Center',
+      actorRole: 'unresolved', roleQuotes: [quote], facilityKind: 'other',
+      facilityIdentity: 'Mark Stebbins Community Center', city: 'Manchester', state: 'NH',
+      eventDate: null, dateBasis: 'not_stated', purchasingResponsibility: 'unresolved',
+      supportingQuotes: [quote, 'Mark Stebbins Community Center opens in Manchester'], relatedParties: [] }] };
+  const response = `\u0060\u0060\u0060json\n${JSON.stringify(label)}\n\u0060\u0060\u0060`;
+  const original = { spec: 'SPEC-SCOUT-P0-FIELD-SCORING-002', status: 'aborted',
+    abortReason: 'provider_response_unusable', modelId: MODEL, promptVersion: PROMPT_VERSION,
+    manifestSha256: corpus.manifestSha256, plan, rows: [{ id: first.id,
+      sourceSha256: first.source.textSha256, modelId: MODEL, promptVersion: PROMPT_VERSION,
+      reservationId: 'original-id', reserveUsd: plan.rows[0].reserveUsd,
+      status: 'unusable', servedModel: 'claude-haiku-4-5-20251001', response,
+      usage: { input_tokens: 1059, output_tokens: 813 }, settledUsd: RECORDED_SPEND_USD }],
+    spend: { maxUsd: 1.25, committedUsd: RECORDED_SPEND_USD, settledUsd: RECORDED_SPEND_USD,
+      attempts: 1, settled: 1, uncertain: 0, overruns: 0, openReservations: 0, refused: null } };
+  const transcript = Buffer.from(`user@render:/app$ cat /tmp/scout-field-labels.json\n${JSON.stringify(original, null, 2)}\nuser@render:/app$ cat again\n${JSON.stringify(original, null, 2)}\n`);
+  assert.equal(extractCapturedArtifact(transcript).occurrences, 2);
+  assert.throws(() => requireDurableRoot(dir), /approved_persistent_mount_required/);
+  const mountInfo = `1 0 8:1 / ${dir} rw - ext4 /dev/fake rw\n`;
+  const saved = reconstructTranscript({ corpus, transcriptBytes: transcript, durableRoot: dir,
+    runId: 'recovery-001', inspectOriginal: inspectRecovery, mountInfo });
+  assert.equal(saved.report.classification, 'reconstructed_from_captured_terminal_transcript');
+  assert.ok(saved.report.unverifiableOriginalMetadata.includes('original_render_file_sha256'));
+  assert.equal(JSON.parse(fs.readFileSync(path.join(saved.runDir, ARTIFACT_NAME))).reconstruction.originalRenderFileSha256, null);
+  assert.equal(saved.report.validationStatus, 'needs_adjudication');
+  assert.ok(saved.report.evidenceIssues.includes('events[0].event_date_not_cited'));
+  const reconstructed = path.join(saved.runDir, ARTIFACT_NAME);
+  assert.equal(verifyReconstructedArtifact(reconstructed).artifactSha256, saved.report.reconstructedArtifactSha256);
+  const recovery = inspectRecovery(corpus, reconstructed);
+  assert.equal(recovery.row.label.events[0].eventDate, null);
+  let dispatched = 0;
+  const checkpointFile = path.join(saved.runDir, 'continued-interrupted.json');
+  claimContinuation(reconstructed, checkpointFile, recovery.artifactSha256);
+  const interrupted = await runLabeling({ corpus, outFile: checkpointFile, recovery,
+    client: { messages: { create: async () => { dispatched++; throw Object.assign(new Error('lost'), { status: 503 }); } } } });
+  assert.equal(interrupted.status, 'aborted');
+  assert.equal(dispatched, 1);
+  const checkpoint = JSON.parse(fs.readFileSync(checkpointFile));
+  assert.equal(checkpoint.rows.length, 2);
+  assert.equal(checkpoint.rows[0].id, 'p02');
+  assert.equal(checkpoint.recovery.classification, 'reconstructed_from_captured_terminal_transcript');
+  assert.equal(checkpoint.recovery.originalRenderFileSha256, null);
+  assert.equal(checkpoint.rows[1].status, 'uncertain');
+  assert.ok(checkpoint.spend.totalCommittedUsd <= 1.25);
+  await assert.rejects(runLabeling({ corpus, outFile: checkpointFile, recovery,
+    client: { messages: { create: async () => { dispatched++; } } } }), { code: 'EEXIST' });
+  assert.throws(() => claimContinuation(reconstructed, path.join(saved.runDir, 'second-run.json'), recovery.artifactSha256),
+    { code: 'EEXIST' });
+  assert.equal(dispatched, 1, 'interrupted provider call is never replayed');
+  assert.throws(() => reconstructTranscript({ corpus, transcriptBytes: transcript, durableRoot: dir,
+    runId: 'recovery-001', inspectOriginal: inspectRecovery, mountInfo }), { code: 'EEXIST' });
+  const tampered = Buffer.from(`${transcript.toString()}\nchanged`);
+  fs.writeFileSync(path.join(saved.runDir, TRANSCRIPT_NAME), tampered);
+  assert.throws(() => verifyReconstructedArtifact(reconstructed), /reconstruction_integrity_mismatch/);
+  assert.throws(() => extractCapturedArtifact(Buffer.from(`${transcript}\n${JSON.stringify({ ...original, abortReason: 'different' })}`)),
+    /conflicting_artifact_captures/);
 });
