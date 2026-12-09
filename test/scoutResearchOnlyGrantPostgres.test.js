@@ -17,6 +17,8 @@ const iso = ms => new Date(Math.floor((Date.now() + ms) / 1000) * 1000).toISOStr
 test('governed research-only activation (Tenant 10)', { timeout: 600000 }, t => run(t, 'governance'));
 test('research mission isolation, ownership, non-admission and reconciliation', { timeout: 600000 }, t => run(t, 'research_mission'));
 test('objective-bound research cycles: halt, ownership and hard cumulative caps at the reservation boundary (P0-006 review B1/B2)', { timeout: 600000 }, t => run(t, 'objective_caps'));
+test('Scout admission integration: two Max-owned PostgreSQL cycles', { timeout: 600000 }, t => run(t, 'admission'));
+test('Scout admission recovery: uncertain reader and report publication', { timeout: 600000 }, t => run(t, 'admission_recovery'));
 
 async function run(t, part) {
   const h = await startResearchOnlyHarness(); t.after(() => h.close());
@@ -602,7 +604,7 @@ async function run(t, part) {
   });
   }
 
-  if (part === 'objective_caps') {
+  if (part === 'objective_caps' || part === 'admission' || part === 'admission_recovery') {
   // The durable objective store lives in the same database in production: apply its migrations here, then create REAL roots (no mocks of the
   // binding). Reservations are driven through the real googleMeter inside real claimed cycles.
   const fs = require('node:fs'), path = require('node:path');
@@ -642,6 +644,7 @@ async function run(t, part) {
   const halt = (root, key) => tasks.controlObjective({ tenantId: '10', rootTaskId: root, action: 'halt', controlKey: key, reason: 'emergency', actor: { id: 'operator-10', authorizedTenantId: '10' } });
   const uuid = () => require('node:crypto').randomUUID();
   await stageResearch();
+  if (part === 'objective_caps') {
 
   await scenario('a cycle id is only a label: it must resolve to a real, live Tenant 10 objective root, or no cycle is consumed and nothing is reserved', async () => {
     await install();
@@ -1077,5 +1080,146 @@ async function run(t, part) {
     });
   }
   }
+  if (part === 'admission') {
+  await scenario('admission integration: two Max-owned cycles verify compact readings, hold research and deduplicate', async () => {
+    const { mock } = require('node:test');
+    const { APPROVAL, QUERIES, createScoutIntelligenceFixture } = require('./helpers/scoutIntelligenceBridgeFixture');
+    const scout = require('../services/maxReliability/scoutResearchCycle');
+    const { createResearchObjectiveRunner, defaultRunCycle, cycleIdFor } = require('../services/maxReliability/researchObjectiveRunner');
+    await pool.query(fs.readFileSync(path.join(__dirname, '../migrations/2026-12-07-anchor-trigger-event-allocation.sql'), 'utf8'));
+    const grant = await install({ statement: APPROVAL });
+    const caps = { usd: 2, calls: 16 };
+    const contract = contractWith(caps);
+    const root = await newRoot(caps, { contract });
+    const env = { ...process.env, SCOUT_RESEARCH_LOOP: 'true', SCOUT_GOVERNED_INTELLIGENCE_BRIDGE: 'true' };
+    const searches = [];
+    const placesBeforeAdmission = places.calls.length;
+    const transport = mock.method(scout, 'reportClaimedScoutIntelligenceBlock',
+      createScoutIntelligenceFixture({ pool, searches, admission: true }));
+    try {
+      const params = { tenantId: '10', rootTaskId: root, contract };
+      const runner = () => createResearchObjectiveRunner({ pool, env, gapMs: 1, now: () => Date.now() + 2000 });
+      const first = await runner().advance(params);
+      assert.equal(first.reason, 'replenished', JSON.stringify(first));
+      assert.equal(first.disposition.summary.researchQualified, 1);
+      assert.equal(first.disposition.summary.qualificationRejected, 1);
+      assert.equal(first.disposition.admissionEligible, false);
+      const firstCycle = cycleIdFor(root, 1);
+      const records = () => pool.query('SELECT record_kind,tenant_id,mission_id,cycle_id,evidence,provenance FROM anchor_trigger_event_records WHERE mission_id=$1 ORDER BY created_at,id', [research.missionId]);
+      let rows = (await records()).rows;
+      assert.equal(rows.filter((row) => row.record_kind === 'inventory_pending').length, 1);
+      assert.equal(rows.filter((row) => row.record_kind === 'rejected').length, 1);
+      assert.equal(rows.filter((row) => row.record_kind === 'delivered').length, 0);
+      assert.equal(rows.find((row) => row.record_kind === 'inventory_pending').evidence.sourceInvestigation.finalUrl,
+        'https://fixture.example/civic-center');
+      assert.match(rows.find((row) => row.record_kind === 'inventory_pending').evidence.sourceInvestigation.sourceSha256, /^[a-f0-9]{64}$/);
+      assert.ok(rows.every((row) => row.tenant_id === '10' && row.cycle_id === firstCycle));
+      const researchSource = require('../services/scoutResearchMission').researchSource((await pool.query(
+        'SELECT * FROM scout_research_missions WHERE id=$1 AND tenant_id=$2', [research.missionId, '10'])).rows[0]);
+      const allocationStore = require('../services/anchorTriggerEventAllocationStore');
+      assert.equal((await allocationStore.loadMissionAllocationState(pool, researchSource)).fulfillment.promotablePending, 0);
+      await assert.rejects(allocationStore.processTriggerEventResearchCycle(pool, {
+        source: researchSource, cycleId: 'forbidden-delivery', candidates: [],
+      }), { code: 'research_only_delivery_forbidden' });
+      await releaseNextResearchCycle(pool, h.actor, grant.grantId, 'fixture-second-admission-cycle');
+      const second = await runner().advance(params);
+      assert.equal(second.reason, 'zero_yield', JSON.stringify(second));
+      assert.equal(second.disposition.summary.researchQualified, 0);
+      assert.equal(second.disposition.summary.duplicates, 1);
+      assert.equal(searches.find((s) => s.cycleId === cycleIdFor(root, 2)).query, QUERIES[1]);
+      rows = (await records()).rows;
+      assert.equal(rows.filter((row) => row.record_kind === 'inventory_pending').length, 1);
+      assert.equal(rows.filter((row) => row.record_kind === 'delivered').length, 0);
+      assert.ok(rows.some((row) => row.record_kind === 'duplicate'));
+      assert.ok(rows.every((row) => row.tenant_id === '10'));
+      const usage = (await pool.query(`SELECT e.provider,e.operation,e.status,e.tenant_id,e.mission_id
+        FROM api_usage_events e JOIN scout_research_google_spend d ON d.api_usage_id=e.id WHERE d.grant_id=$1`, [grant.grantId])).rows;
+      assert.equal(usage.length, caps.calls);
+      assert.equal(usage.filter((row) => row.operation === 'scout_evidence_reader').length, 2);
+      assert.ok(usage.every((row) => row.tenant_id === 10 && row.mission_id === research.missionId && row.status === 'ok'));
+      assert.ok(second.accounting.spentUsd <= caps.usd);
+      assert.equal((await defaultRunCycle(pool, env)(cycleIdFor(root, 2))).halted, 'research_only_cycle_already_claimed');
+      assert.equal((await records()).rows.length, rows.length);
+      assert.equal(await scout.readScoutResearchDisposition({ pool, tenantId: '11', taskId: second.disposition.taskId }), null);
+      assert.equal(await count('SELECT count(*)::int n FROM scout_unenriched'), 0);
+      assert.equal(places.calls.length, placesBeforeAdmission);
+    } finally { transport.mock.restore(); }
+  });
+  }
+  if (part === 'admission_recovery') {
+  await pool.query(fs.readFileSync(path.join(__dirname, '../migrations/2026-12-07-anchor-trigger-event-allocation.sql'), 'utf8'));
+  await scenario('lost Evidence Reader response is fully charged, blocked, and never redispatched', async () => {
+    const { mock } = require('node:test');
+    const { APPROVAL, createScoutIntelligenceFixture } = require('./helpers/scoutIntelligenceBridgeFixture');
+    const scout = require('../services/maxReliability/scoutResearchCycle');
+    const { createResearchObjectiveRunner, defaultRunCycle, cycleIdFor } = require('../services/maxReliability/researchObjectiveRunner');
+    const grant = await install({ statement: APPROVAL });
+    const caps = { usd: 1, calls: 10 };
+    const contract = contractWith(caps);
+    const root = await newRoot(caps, { contract });
+    const env = { ...process.env, SCOUT_RESEARCH_LOOP: 'true', SCOUT_GOVERNED_INTELLIGENCE_BRIDGE: 'true' };
+    const readerDispatches = [];
+    const transport = mock.method(scout, 'reportClaimedScoutIntelligenceBlock',
+      createScoutIntelligenceFixture({ pool, searches: [], admission: true, readerOutcome: 'uncertain', readerDispatches }));
+    try {
+      const result = await createResearchObjectiveRunner({ pool, env }).advance({ tenantId: '10', rootTaskId: root, contract });
+      assert.equal(result.disposition.replenishment.status, 'blocked');
+      assert.ok(result.disposition.unresolved.some((row) => row.reason === 'evidence_reader_uncertain'));
+      assert.equal(readerDispatches.length, 1);
+      const rows = (await pool.query(`SELECT e.status,d.reserved_usd_micros FROM api_usage_events e
+        JOIN scout_research_google_spend d ON d.api_usage_id=e.id WHERE d.grant_id=$1 AND e.operation='scout_evidence_reader'`, [grant.grantId])).rows;
+      assert.equal(rows.length, 1);
+      assert.equal(rows[0].status, 'uncertain');
+      assert.ok(Number(rows[0].reserved_usd_micros) > 0);
+      assert.equal((await defaultRunCycle(pool, env)(cycleIdFor(root, 1))).halted, 'research_only_cycle_already_claimed');
+      assert.equal(readerDispatches.length, 1);
+      assert.equal((await ledger(root)).calls, result.accounting.calls);
+      assert.equal((await pool.query('SELECT count(*)::int n FROM anchor_trigger_event_records')).rows[0].n, 0);
+    } finally { transport.mock.restore(); }
+  });
+  await scenario('owned report publication recovery reuses persisted admission without another provider call', async () => {
+    const { mock } = require('node:test');
+    const { APPROVAL, createScoutIntelligenceFixture } = require('./helpers/scoutIntelligenceBridgeFixture');
+    const scout = require('../services/maxReliability/scoutResearchCycle');
+    const { createResearchObjectiveRunner, defaultRunCycle, cycleIdFor } = require('../services/maxReliability/researchObjectiveRunner');
+    await pool.query(fs.readFileSync(path.join(__dirname, '../migrations/2026-12-07-anchor-trigger-event-allocation.sql'), 'utf8'));
+    const grant = await install({ statement: APPROVAL });
+    const caps = { usd: 1, calls: 8 };
+    const contract = contractWith(caps);
+    const root = await newRoot(caps, { contract });
+    const env = { ...process.env, SCOUT_RESEARCH_LOOP: 'true', SCOUT_GOVERNED_INTELLIGENCE_BRIDGE: 'true' };
+    const readerDispatches = [];
+    const transport = mock.method(scout, 'reportClaimedScoutIntelligenceBlock',
+      createScoutIntelligenceFixture({ pool, searches: [], admission: true, readerDispatches }));
+    const cycleId = cycleIdFor(root, 1);
+    try {
+      await pool.query(`CREATE FUNCTION fixture_prevent_admission_report() RETURNS trigger LANGUAGE plpgsql AS $$
+        BEGIN RAISE EXCEPTION 'synthetic admission report publication failure'; END $$;
+        CREATE TRIGGER fixture_prevent_admission_report BEFORE UPDATE ON max_durable_execution_tasks
+          FOR EACH ROW WHEN (NEW.state='awaiting_verification' AND NEW.execution_scope->>'kind'='scout_research_cycle')
+          EXECUTE FUNCTION fixture_prevent_admission_report();`);
+      try {
+        await assert.rejects(createResearchObjectiveRunner({ pool, env }).advance({ tenantId: '10', rootTaskId: root, contract }),
+          /synthetic admission report publication failure/);
+      } finally {
+        await pool.query(`DROP TRIGGER fixture_prevent_admission_report ON max_durable_execution_tasks;
+          DROP FUNCTION fixture_prevent_admission_report();`);
+      }
+      assert.equal(readerDispatches.length, 1);
+      const task = await tasks.getByLogicalKey({ tenantId: '10', logicalKey: `scout-intelligence:${cycleId}` });
+      await pool.query(`UPDATE max_durable_execution_tasks SET lease_expires_at=clock_timestamp()-interval '1 second'
+        WHERE id=$1 AND tenant_id='10'`, [task.id]);
+      const replay = await defaultRunCycle(pool, env)(cycleId);
+      assert.equal(replay.intelligenceDisposition.replenishment.status, 'replenished');
+      assert.equal(readerDispatches.length, 1);
+      assert.equal((await ledger(root)).calls, caps.calls);
+      const records = (await pool.query('SELECT record_kind FROM anchor_trigger_event_records WHERE mission_id=$1', [research.missionId])).rows;
+      assert.equal(records.filter((row) => row.record_kind === 'inventory_pending').length, 1);
+      assert.equal(records.filter((row) => row.record_kind === 'delivered').length, 0);
+    } finally { transport.mock.restore(); }
+  });
+  }
+
+}
 
 }

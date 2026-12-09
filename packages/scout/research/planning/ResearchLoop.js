@@ -91,6 +91,7 @@ async function runResearchCycle({ request, mission, models, ports = {}, budget, 
     ...scope, state: 'planned', replenishmentStatus: null,
     comprehension: null, plan: null, attempts: [], hits: [], investigations: [], reflection: null, notes: [], stoppedBy: null,
     admissionEligible: false, budget: null, unresolved: [],
+    admission: null,
   };
   await budget.startCycle();
   const runStage = ports.runStage || ((_stage, _detail, work) => work());
@@ -277,7 +278,19 @@ async function runResearchCycle({ request, mission, models, ports = {}, budget, 
       report.stoppedBy ||= err.code;
     }
   }
-  return finish(report.unresolved.length ? 'partial' : 'completed', verified > 0 ? 'replenished' : 'zero_yield');
+  if (ports.admitVerified) {
+    try {
+      report.admission = await runStage('admission', { sourceIds: hits.filter((h) => h.outcome === 'verified').map((h) => h.sourceId) },
+        () => ports.admitVerified(hits.filter((h) => h.outcome === 'verified')));
+    } catch (err) {
+      if (err.code === 'scout_research_interrupted') throw err;
+      if (!(err instanceof BudgetRefusal)) throw err;
+      report.unresolved.push({ stage: 'admission', reason: err.code });
+      return finish('blocked', 'blocked', err.code);
+    }
+  }
+  const replenished = ports.admitVerified ? Number(report.admission?.researchQualified || 0) > 0 : verified > 0;
+  return finish(report.unresolved.length ? 'partial' : 'completed', replenished ? 'replenished' : 'zero_yield');
 }
 
 module.exports = { DEFAULTS, priceFor, runResearchCycle };

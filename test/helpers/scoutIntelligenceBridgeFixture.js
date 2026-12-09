@@ -14,6 +14,10 @@ const { qualifyTriggerEventCandidate } = require('../../services/anchorTriggerEv
 const { createAllocator } = require('../../services/anchorTriggerEventAllocation');
 const { fixtureFetchPage } = require('./triggerEventFixturePages');
 const P = require('../../packages/scout/research/planning');
+const { CASES, NOW } = require('../../packages/scout/research/eval/corpusIndex');
+const { ev } = require('../../packages/scout/research/eval/readingBuilder');
+const { createEvidenceReader } = require('../../packages/scout/research/EvidenceReader');
+const { createAnthropicReaderProvider } = require('../../packages/scout/research/providers');
 
 const APPROVAL = 'Disposable test only. Approve mocked Anthropic and SerpAPI Scout operations, with no external transport.';
 const CATEGORY = 'opening_or_expansion';
@@ -23,9 +27,25 @@ const SUMMARY = 'The new clinic will open in Manchester';
 const QUERIES = ['new clinic opening Manchester NH', 'medical facility ribbon cutting Manchester NH'];
 const MODEL = 'claude-sonnet-5-5';
 const SEARCH_USD = 0.05;
-const MODEL_OPERATIONS = new Set(['scout_research_planner', 'scout_research_investigator', 'scout_research_reflector']);
+const MODEL_OPERATIONS = new Set(['scout_research_planner', 'scout_research_investigator', 'scout_research_reflector', 'scout_evidence_reader']);
 
-function createScoutIntelligenceFixture({ pool, searches, fault = () => null }) {
+function compact(reading) {
+  return { version: reading.version, verdict: reading.verdict, documentType: reading.documentType,
+    sourceContainsInstructions: reading.sourceContainsInstructions,
+    publicationDateJson: JSON.stringify(reading.publicationDate),
+    events: reading.events.map((event) => ({ id: event.id, category: event.category, actorName: event.actor.name,
+      actorRole: event.actor.role, eventStatement: event.eventStatement.text, facilityKind: event.facility.kind,
+      facilityDescription: event.facility.description, city: event.place.city, state: event.place.state,
+      eventDate: event.eventDate.value || '', confidence: event.confidence,
+      evidenceJson: JSON.stringify({ actorQuotes: event.actor.quotes, eventStatementQuotes: event.eventStatement.quotes,
+        facilityQuotes: event.facility.quotes, placeQuotes: event.place.quotes, eventDateBasis: event.eventDate.basis,
+        eventDateQuotes: event.eventDate.quotes, observedFacts: event.observedFacts,
+        derivedConclusions: event.derivedConclusions, uncertainties: event.uncertainties,
+        missingEvidence: event.missingEvidence, contradictions: event.contradictions, followUp: event.followUp }) })) };
+}
+
+function createScoutIntelligenceFixture({ pool, searches, fault = () => null, admission = false,
+  readerOutcome = 'ok', readerDispatches = [] }) {
   return async function runFixture(candidatePool) {
     assert.equal(candidatePool, pool, 'fixture cannot run against another pool');
     const binding = await loadClaimedIntelligenceBinding();
@@ -57,6 +77,20 @@ function createScoutIntelligenceFixture({ pool, searches, fault = () => null }) 
     };
     const allocation = createAllocator({ triggerCategoryAllocation: { [CATEGORY]: 1 }, hiringShortageMaxShare: 0.2, batchSize: 1 });
     const obj = { missionId, targetingHash: targetingRevision };
+    const researchRow = admission ? (await pool.query('SELECT * FROM scout_research_missions WHERE id=$1 AND tenant_id=$2',
+      [missionId, tenantId])).rows[0] : null;
+    const admissionSource = researchRow && require('../../services/scoutResearchMission').researchSource(researchRow);
+    const positive = CASES.find((c) => c.id === 'g12_grammar_friendly_expansion');
+    const rejectedSentence = `Northgate Plastics opened a new plant in ${CITY}, NH on December 1, 2026.`;
+    const pageText = positive.pageText.replaceAll('Merrimack', CITY) + (admission ? `\n${rejectedSentence}` : '');
+    const reading = JSON.parse(JSON.stringify(positive.honest).replaceAll('Merrimack', CITY));
+    if (admission) reading.events.push(ev({ id: 'e2', category: CATEGORY,
+      actor: ['Northgate Plastics', 'facility_owner_or_operator', rejectedSentence],
+      statement: [rejectedSentence, rejectedSentence],
+      facility: ['manufacturing_plant', 'new plant', rejectedSentence],
+      place: [CITY, 'NH', rejectedSentence],
+      date: ['2026-12-01', 'stated_in_source', rejectedSentence],
+    }));
 
     async function reserve({ operation, provider, estimatedUsd }) {
       assert.ok(stageKey);
@@ -136,6 +170,29 @@ function createScoutIntelligenceFixture({ pool, searches, fault = () => null }) 
         hits: [{ sourceId: 'summary', pageText: SUMMARY, linkedUrls: new Set([LINK]), outcome: 'needs_investigation', missing: 'named operator' }],
         facts: [],
       };
+      if (admission) {
+        const reader = createEvidenceReader({
+          provider: createAnthropicReaderProvider({ client: { messages: { create: async () => {
+            readerDispatches.push(cycleId);
+            if (readerOutcome === 'uncertain') throw new Error('fixture lost reader response');
+            return {
+            stop_reason: 'end_turn', model: MODEL, content: [{ type: 'text', text: JSON.stringify(compact(reading)) }],
+            usage: { input_tokens: 500, output_tokens: 600, cache_read_input_tokens: 0, cache_creation_input_tokens: 0 },
+            };
+          } } } }), model: MODEL, budget,
+        });
+        const out = await reader.read({ pageText, category: CATEGORY, pageUrl: LINK, now: NOW });
+        if (readerOutcome === 'uncertain') {
+          assert.equal(out.status, 'degraded');
+          throw new P.BudgetRefusal('evidence_reader_uncertain');
+        }
+        assert.equal(out.status, 'read', out.reason);
+        assert.deepEqual(out.events.map((event) => event.status), ['verified', 'verified']);
+        return { hits: [{ sourceId: LINK, outcome: 'verified', pageText, reading: out.reading,
+          verification: out.verification, sourceReceipt: { status: 'retrieved', httpStatus: 200, finalUrl: LINK,
+            observedAt: NOW.toISOString() } }], facts: [{ id: 'qualified-b',
+              sourceId: LINK, actor: out.events[0].claim.organizationName }] };
+      }
       const finding = await investigateSerpHit({
         title: 'Acme Health new location expansion',
         link: LINK,
@@ -191,7 +248,8 @@ function createScoutIntelligenceFixture({ pool, searches, fault = () => null }) 
       return respond();
     }]));
     const result = await runOwnedScoutResearchCycle({ ...opened, request, budget }, {
-      owner, mission, models: fencedModels, modelId: MODEL, ports: { executeIntent: search },
+      owner, mission, models: fencedModels, modelId: MODEL,
+      ports: { executeIntent: search, ...(admission ? { admissionSource } : {}) },
     });
     return result.maxReport;
   };
