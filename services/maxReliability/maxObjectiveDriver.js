@@ -275,7 +275,7 @@ function createMaxObjectiveDriver(deps = {}) {
 
   async function runAdvance(root, summary, executeNow = null) {
     try {
-      const res = await advancer.run({ tenantId: root.tenantId, rootTaskId: root.id, halted: false, contract: await contractOf(root), executeNow,
+      const res = await advancer.run({ tenantId: root.tenantId, rootTaskId: root.id, halted: false, contract: await contractOf(root), ...(executeNow ? { executeNow } : {}),
         escalate: async (reason, detail) => {
           for (const taskId of await children(root, ['awaiting_verification'])) {
             await tasks.escalateObjectiveTask({ tenantId: root.tenantId, taskId, reason, detail: detail || {} });
