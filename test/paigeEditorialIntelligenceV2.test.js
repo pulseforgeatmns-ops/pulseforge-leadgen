@@ -45,7 +45,10 @@ test('only Paige routes approved GPT writer models to OpenAI', async () => {
 
 test('OpenAI adapter sends a bounded, stored-off response request and rejects unverified output', async () => {
   const requests = [];
-  const client = createPaigeOpenAIClient({ apiKey: 'synthetic', fetchImpl: async (url, init) => {
+  const client = createPaigeOpenAIClient({ apiKey: 'synthetic', tenantId: 10,
+    env: { PAIGE_OPENAI_PRICING_APPROVED_MODELS: 'gpt-6.2-sol' },
+    reserve: async () => 'reservation-1', settle: async () => true,
+    fetchImpl: async (url, init) => {
     requests.push({ url, init });
     return { ok: true, json: async () => ({ id: 'res-1', model: 'gpt-6.2-sol', status: 'completed',
       output: [{ type: 'message', content: [{ type: 'output_text', text: 'A useful draft' }] }],
@@ -61,7 +64,10 @@ test('OpenAI adapter sends a bounded, stored-off response request and rejects un
     input: [{ role: 'user', content: 'Write the email.' }], max_output_tokens: 900, store: false, tools: [] });
   assert.equal(result.content[0].text, 'A useful draft');
   assert.deepEqual(result.usage, { input_tokens: 21, output_tokens: 8 });
-  const mismatch = createPaigeOpenAIClient({ apiKey: 'synthetic', fetchImpl: async () => ({ ok: true,
+  const mismatch = createPaigeOpenAIClient({ apiKey: 'synthetic', tenantId: 10,
+    env: { PAIGE_OPENAI_PRICING_APPROVED_MODELS: 'gpt-6.2-sol' },
+    reserve: async () => 'reservation-2', settle: async () => true,
+    fetchImpl: async () => ({ ok: true,
     json: async () => ({ model: 'gpt-6.1-terra', status: 'completed', output: [] }) }) });
   await assert.rejects(mismatch.messages.create({ model: 'gpt-6.2-sol', max_tokens: 10, messages: [] }),
     { code: 'paige_openai_response_unverified' });

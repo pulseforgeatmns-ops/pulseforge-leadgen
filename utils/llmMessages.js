@@ -67,7 +67,7 @@ function forAgent(agent, { tenantId = null, anthropicFactory, env = process.env,
           assertPaigeOpenAIEnabled(params.model, env);
           if (!paigeOpenAI) {
             const create = deps.createPaigeOpenAIClient || require('./paigeOpenAIWriter').createPaigeOpenAIClient;
-            paigeOpenAI = create({ apiKey: env.OPENAI_API_KEY });
+            paigeOpenAI = create({ apiKey: env.OPENAI_API_KEY, tenantId, env });
           }
           if (!paigeOpenAI) throw fail('llm_provider_unavailable', 'OpenAI credentials are not configured for Paige');
           return paigeOpenAI.messages.create(params, options);

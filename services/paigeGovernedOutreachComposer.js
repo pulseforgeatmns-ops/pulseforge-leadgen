@@ -1,7 +1,7 @@
 'use strict';
 
 const llm = require('../utils/llmMessages');
-const { resolvePaigeWriterModel, withPaigeEditorialIntelligence } = require('../utils/paigeWriting');
+const { resolvePaigeWriterModel, isPaigeOpenAIModel, withPaigeEditorialIntelligence } = require('../utils/paigeWriting');
 const { getTenantBusinessKnowledge, portalRelevantForContext } = require('./tenantBusinessKnowledge');
 const { aoSenderDisplayFirstName } = require('../utils/aoCommunicationIdentity');
 
@@ -92,6 +92,9 @@ function deterministicChecks(message, context = {}) {
 }
 
 async function composeGovernedOutreach(context = {}, opts = {}) {
+  if (isPaigeOpenAIModel(resolvePaigeWriterModel(opts.env || process.env)) && !context.tenantId) {
+    throw Object.assign(new Error('paige_openai_tenant_unverified'), { code: 'paige_openai_tenant_unverified' });
+  }
   const tenantId = String(context.tenantId || '10');
   const knowledge = getTenantBusinessKnowledge(tenantId, opts.knowledgeOverrides);
   if (!knowledge.available) {

@@ -1,7 +1,7 @@
 require('dotenv').config();
 const pool = require('./db');
 const llm = require('./utils/llmMessages');
-const { resolvePaigeWriterModel, withPaigeEditorialIntelligence } = require('./utils/paigeWriting');
+const { resolvePaigeWriterModel, isPaigeOpenAIModel, withPaigeEditorialIntelligence } = require('./utils/paigeWriting');
 const { getClientConfig, getRuntimeClientId } = require('./utils/clientContext');
 const { buildMiraContext } = require('./utils/miraContext');
 const { getActiveGuardrails } = require('./utils/agentLessons');
@@ -15,7 +15,10 @@ const ANCHOR_PUBLIC_CTA_DOCTRINE = ANCHOR_FACILITY_ASSESSMENT_CTA_GUIDANCE
   .join('\n');
 
 // Provider seam: Gemini by default; Anthropic only when LLM_PROVIDER_PAIGE=anthropic (lazy, never constructed otherwise).
-const client = llm.forAgent('paige', { tenantId: () => CLIENT_ID, anthropicFactory: () => require('./utils/meteredAnthropic').forAgent('paige') });
+const client = llm.forAgent('paige', { tenantId: () =>
+  isPaigeOpenAIModel(PAIGE_WRITER_MODEL) && !(CLI_OPTIONS.client_id || process.env.ACTIVE_CLIENT_ID || process.env.CLIENT_ID)
+    ? null : CLIENT_ID,
+anthropicFactory: () => require('./utils/meteredAnthropic').forAgent('paige') });
 const AGENT_NAME = 'paige';
 
 function resolvePaigeEvaluatorModel(env = process.env) {
