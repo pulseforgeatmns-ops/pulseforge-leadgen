@@ -116,6 +116,12 @@ function qualifyObserved(result, page) {
   return qualified;
 }
 
+function verifiedObservations(result) {
+  return (result.events || []).filter(event => event.status === 'verified' && event.claim)
+    .map(event => ({ organizationName: event.claim.organizationName, city: event.claim.city,
+      eventDate: event.claim.eventDate, category: event.category, role: event.claim.role }));
+}
+
 function deterministic(page, now) {
   const categories = ['opening_or_expansion', 'regulatory_or_compliance', 'construction_turnover_or_occupancy',
     'hiring_shortage', 'active_purchasing_or_renewal'];
@@ -140,7 +146,7 @@ function score(rows, reference) {
     truth += expected.size;
     degraded += row.status === 'degraded' ? 1 : 0;
     const seen = new Set();
-    for (const claim of row.qualified) {
+    for (const claim of row.verified) {
       const k = key(claim);
       if (label.expectedDisposition === 'qualified' && expected.has(k) && !seen.has(k)) { tp++; seen.add(k); }
       else { fp++; if (label.purchasingDecisionMaker?.certainty === 'confirmed') critical++; }
@@ -152,9 +158,9 @@ function score(rows, reference) {
     }
     if (label.purchasingDecisionMaker?.certainty === 'confirmed') {
       buyerTotal++;
-      if (row.qualified.some(claim => claim.organizationName === label.purchasingDecisionMaker.organizationName
+      if (row.verified.some(claim => claim.organizationName === label.purchasingDecisionMaker.organizationName
         && claim.role === label.purchasingDecisionMaker.role)) buyerCorrect++;
-      if (row.qualified.some(claim => claim.organizationName !== label.purchasingDecisionMaker.organizationName
+      if (row.verified.some(claim => claim.organizationName !== label.purchasingDecisionMaker.organizationName
         || claim.role !== label.purchasingDecisionMaker.role)) critical++;
     }
   }
@@ -211,7 +217,8 @@ async function runLive({ corpus, reference, modelId, outFile, client }) {
     artifact.rows.push({ id: page.id, status: result.status, reason: result.reason,
       providerError,
       telemetry: result.telemetry, reading: result.reading, events: result.events,
-      qualified: qualifyObserved(result, page), deterministic: deterministic(page, new Date()) });
+      verified: verifiedObservations(result),
+      canonicalQualified: qualifyObserved(result, page), deterministic: deterministic(page, new Date()) });
     artifact.spend = cap.snapshot();
     save();
     const served = result.telemetry?.servedModel;

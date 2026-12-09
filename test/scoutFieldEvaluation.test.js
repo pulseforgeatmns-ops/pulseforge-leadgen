@@ -88,6 +88,7 @@ test('mocked compact transport remains one dispatch per page and scored separate
   assert.equal(artifact.status, 'complete');
   assert.equal(artifact.acceptance.verdict, 'FAIL');
   assert.equal(artifact.acceptance.metrics.recall, 0);
+  assert.ok(artifact.rows.every(row => Array.isArray(row.verified) && Array.isArray(row.canonicalQualified)));
   await assert.rejects(runLive({ corpus, reference, modelId: model, outFile: path.join(dir, 'run.json'), client }), { code: 'EEXIST' });
   assert.equal(calls.length, 24, 'rerun never redispatches');
 });
@@ -97,11 +98,13 @@ test('held-out scoring keeps false admissions and wrong purchasing roles as fail
     events: [{ organizationName: 'Actual Operator', city: 'Nashua', eventDate: '2026-12-01', category: 'opening_or_expansion' }],
     purchasingDecisionMaker: { certainty: 'confirmed', organizationName: 'Actual Operator', role: 'tenant_or_occupant' } },
   { id: 'n01', expectedDisposition: 'hold', events: [], purchasingDecisionMaker: { certainty: 'unresolved' } }] };
-  const out = score([{ id: 'p01', status: 'read', qualified: [{ organizationName: 'Actual Operator', city: 'Nashua',
-    eventDate: '2026-12-01', category: 'opening_or_expansion', role: 'facility_owner_or_operator' }], deterministic: [] },
-  { id: 'n01', status: 'read', qualified: [{ organizationName: 'Landlord', city: 'Manchester',
+  const out = score([{ id: 'p01', status: 'read', verified: [{ organizationName: 'Actual Operator', city: 'Nashua',
+    eventDate: '2026-12-01', category: 'opening_or_expansion', role: 'facility_owner_or_operator' }],
+    canonicalQualified: [], deterministic: [] },
+  { id: 'n01', status: 'read', verified: [{ organizationName: 'Landlord', city: 'Manchester',
     eventDate: '2026-12-01', category: 'opening_or_expansion', role: 'facility_owner_or_operator' }], deterministic: [] }], reference);
   assert.equal(out.metrics.correctBuyerRate, 0);
+  assert.equal(out.metrics.recall, 1, 'Evidence Reader scoring does not silently depend on canonical admission');
   assert.ok(out.metrics.criticalOwnershipErrors > 0);
   assert.equal(out.metrics.falseAdmissions, 1);
   assert.equal(out.verdict, 'FAIL');

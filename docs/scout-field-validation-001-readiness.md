@@ -36,6 +36,10 @@ interruption. It has no production grant, scheduler, database or outbound
 path. Its score retains recall 80%, improvement 10 points, attribution 95%,
 correct buyer 80%, zero false admissions, zero critical ownership errors,
 and degraded rate at most 10%.
+The field score counts strictly evidence-verified observations, matching the
+authored Evidence Reader benchmark. The artifact separately records those
+that pass canonical qualification as `canonicalQualified`; a verified
+observation alone is not a prospect admission or delivery authorization.
 
 The exact no-network price preflight for `claude-sonnet-5-5` on these 24
 extracted snapshots reserves **$1.832212 worst case** (largest single page
