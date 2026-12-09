@@ -36,9 +36,43 @@ test('unknown provider outcome leaves a durable reservation and blocks restart',
   const ledgerPath=path.join(dir,'ledger.json');
   try{
     const b=new Budget({ledgerPath,maxRequests:1,maxInputTokens:2000,maxOutputTokens:20,maxUsd:1});
-    await assert.rejects(generate({model:'gemini-3.1-flash-lite',system:'S',user:'U',outputCap:10,budget:b,env:{PAIGE_BENCHMARK_GEMINI_API_KEY:'synthetic'},fetchFn:async()=>({ok:false,status:503})}),{code:'provider_http_503'});
+    await assert.rejects(generate({model:'gemini-3.1-flash-lite',system:'S',user:'U',fixtureId:'SYNTHETIC',outputCap:10,budget:b,env:{PAIGE_BENCHMARK_GEMINI_API_KEY:'synthetic'},fetchFn:async()=>({ok:false,status:503})}),
+      error=>error.diagnostic.failureKind==='provider_http'&&error.diagnostic.httpStatus===503&&
+        error.diagnostic.fixtureId==='SYNTHETIC'&&error.diagnostic.retryable===false);
     assert.equal(JSON.parse(fs.readFileSync(ledgerPath)).pending.length,1);
     b.close();
     assert.throws(()=>new Budget({ledgerPath}),{code:'unsettled_request_requires_reconciliation'});
   }finally{fs.rmSync(dir,{recursive:true,force:true});}
+});
+test('HTTP rejection retains only allowlisted provider diagnostics',async()=>{
+  const b=new Budget();
+  const response={ok:false,status:429,headers:{get:name=>name==='x-goog-request-id'?'synthetic-request-1':null},
+    json:async()=>({error:{status:'RESOURCE_EXHAUSTED',message:'sensitive prompt and key'}})};
+  await assert.rejects(generate({model:'gemini-3.8-flash',system:'S',user:'U',fixtureId:'F1',budget:b,
+    env:{PAIGE_BENCHMARK_GEMINI_API_KEY:'synthetic-secret'},fetchFn:async()=>response}),error=>{
+    const d=error.diagnostic;
+    assert.equal(d.failureKind,'provider_http');assert.equal(d.httpStatus,429);
+    assert.equal(d.providerErrorCode,'RESOURCE_EXHAUSTED');
+    assert.equal(d.providerRequestId,'synthetic-request-1');
+    assert.equal(d.retryable,false);assert.equal(d.outcome,'unknown');
+    assert.ok(!JSON.stringify(d).includes('sensitive'));
+    assert.ok(!JSON.stringify(d).includes('synthetic-secret'));return true;
+  });
+});
+test('timeout after submission is distinct from HTTP and keeps reservation',async()=>{
+  const b=new Budget();
+  const error=new DOMException('aborted after submission','TimeoutError');
+  await assert.rejects(generate({model:'gemini-3.8-flash',system:'S',user:'U',budget:b,
+    env:{PAIGE_BENCHMARK_GEMINI_API_KEY:'synthetic'},fetchFn:async()=>{throw error;}}),e=>
+      e.diagnostic.failureKind==='timeout'&&e.diagnostic.httpStatus===null&&
+      e.diagnostic.outcome==='unknown');
+  assert.equal(b.pending.length,1);assert.equal(b.ledger.requests,1);
+});
+test('missing usage leaves a reservation and reports accounting stage',async()=>{
+  const b=new Budget();
+  await assert.rejects(generate({model:'gemini-3.8-flash',system:'S',user:'U',budget:b,
+    env:{PAIGE_BENCHMARK_GEMINI_API_KEY:'synthetic'},fetchFn:async()=>({ok:true,
+      json:async()=>({modelVersion:'gemini-3.8-flash',candidates:[{content:{parts:[{text:'Draft'}]}}]})})}),
+    e=>e.diagnostic.failureKind==='usage_accounting');
+  assert.equal(b.pending.length,1);
 });
