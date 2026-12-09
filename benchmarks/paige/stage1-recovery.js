@@ -39,7 +39,35 @@ function inspectRun({dir=path.join(__dirname,'runs'),freezePath=path.join(__dirn
       reservationId:row.reservationId||null});
   }
   if(budget.version!==1||!budget.ledger||!Array.isArray(budget.pending))issues.push('ledger_schema_invalid');
-  if(budget.ledger?.requests!==captures.length+(budget.pending?.length||0))issues.push('request_count_mismatch');
+  const pendingCount=Array.isArray(budget.pending)?budget.pending.length:0;
+  const accountedRequests=captures.length+pendingCount;
+  const settledCaptureGap=budget.ledger?.requests-accountedRequests;
+  let settledWithoutCapture=null;
+  if(issues.length===0&&settledCaptureGap===1&&pendingCount===0&&expected[captures.length]){
+    // The runner settles usage before append/fsync. Reconcile the single missing
+    // slot against its frozen model rate; never manufacture a draft from totals.
+    const slot=expected[captures.length];
+    const fixture=freeze.fixtures.find(f=>f.id===slot.fixtureId);
+    const inputText=JSON.stringify({system:freeze.prompt,user:JSON.stringify(fixture.input)});
+    const inputUpper=2*Buffer.byteLength(inputText,'utf8')+1024;
+    const outputCap=fixture.input.channel==='blog'?4096:2048;
+    const capturedInput=captures.reduce((n,x)=>n+x.usage.inputTokens,0);
+    const capturedOutput=captures.reduce((n,x)=>n+x.usage.outputTokens,0);
+    const capturedUsd=captures.reduce((n,x)=>n+x.usd,0);
+    const inputTokens=budget.ledger.inputTokens-capturedInput;
+    const outputTokens=budget.ledger.outputTokens-capturedOutput;
+    const usd=budget.ledger.usd-capturedUsd;
+    const price=MODELS[slot.model];
+    if(Number.isSafeInteger(inputTokens)&&inputTokens>=0&&inputTokens<=inputUpper&&
+      Number.isSafeInteger(outputTokens)&&outputTokens>=0&&outputTokens<=outputCap&&
+      Number.isFinite(usd)&&usd>=0&&
+      Math.abs(usd-(inputTokens*price.input+outputTokens*price.output)/1e6)<=1e-9){
+      settledWithoutCapture={slot:captures.length+1,...slot,
+        state:'ledger_indicates_settled_response_without_durable_capture',
+        usage:{inputTokens,outputTokens},recordedUsd:usd,draftRecovered:false};
+      issues.push('settled_response_without_durable_capture');
+    }else issues.push('unexplained_request_and_ledger_gap');
+  }else if(settledCaptureGap!==0)issues.push('request_count_mismatch');
   if(budget.ledger?.requests>LIMITS.maxRequests)issues.push('request_ceiling_exceeded');
   if(budget.ledger?.usd>LIMITS.maxUsd||budget.ledger?.inputTokens>LIMITS.maxInputTokens||
     budget.ledger?.outputTokens>LIMITS.maxOutputTokens)issues.push('budget_ceiling_exceeded');
@@ -61,9 +89,11 @@ function inspectRun({dir=path.join(__dirname,'runs'),freezePath=path.join(__dirn
       issues.push('ledger_reservation_totals_mismatch');
     slot.reservation={inputUpper,outputCap,reservedUsd};
   }
-  return {status:issues.length?'incomplete':'consistent_local_artifacts',issues,
+  return {status:settledWithoutCapture&&issues.length===1?'settled_capture_missing':
+      issues.length?'incomplete':'consistent_local_artifacts',issues,
     freezeSha256:sha(freezeBytes),ledgerSha256:sha(ledgerBytes),captureSha256:sha(captureBytes),
-    capturedCount:captures.length,captures,pending,ledger:budget.ledger,
+    capturedCount:captures.length,captures,pending,settledWithoutCapture,ledger:budget.ledger,
+    providerOutcome:pending.length?'unknown':settledWithoutCapture?'response_accounted_no_capture':'no_pending_request',
     unobservedProviderBilling:'unknown',expectedSlotCount:expected.length};
 }
 function planContinuation(report,reconciliation){

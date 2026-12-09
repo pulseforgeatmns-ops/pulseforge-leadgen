@@ -57,6 +57,8 @@ NODE
 
 Treat the printed capture and ledger hashes as immutable baseline identifiers. Request an account-specific Google usage/billing review for the narrow time window and model, plus any available sanitized provider request ID and platform network timing. Do not interpret the absence of a billing line as proof that the request was not executed.
 
+The patched inspector distinguishes a pending reservation (`providerOutcome: unknown`) from a response that the ledger indicates was settled but whose slot has no durable capture (`status: settled_capture_missing`, `providerOutcome: response_accounted_no_capture`). It derives the latter only when the single missing slot's token and cost deltas match the frozen model rate and caps. It reports no draft for that slot, returns a nonzero exit code, and still marks independent provider billing as unknown. Inconsistent ledger deltas remain `incomplete`.
+
 ## Continuation decision
 
 The patch supplies a pure planner, not an execution switch. It refuses ambiguous artifacts and requires an explicit reconciliation outcome, evidence reference and approver. `unknown` keeps slot 2 unresolved and its full reservation charged. At most 43 further requests could be authorized under the original 45-request ceiling, yielding at most 44 captured drafts. No replay is allowed. A complete 45-draft set is impossible under that outcome without a separate request-limit authorization or recovery of the original provider output.
