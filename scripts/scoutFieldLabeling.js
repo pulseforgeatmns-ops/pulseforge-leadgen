@@ -89,7 +89,7 @@ function inspectRecovery(corpus, artifactFile) {
   const remainder = plan.rows.slice(1).reduce((sum, item) => sum + item.reserveUsd, 0);
   if (remainder > REMAINING_USD) invalid('remaining_reservation_exceeds_authority');
   const recovered = { ...row, status: 'received', label, confidence: label.confidence,
-    evidenceIssues: verifyCase(label, first), recoveredFromArtifact: true };
+    evidenceIssues: verifyCase(label, first, { requireExactDate: true }), recoveredFromArtifact: true };
   recovered.validationStatus = recovered.evidenceIssues.length ? 'needs_adjudication' : 'source_checked';
   return { row: recovered, artifactSha256: crypto.createHash('sha256').update(bytes).digest('hex'),
     recoveryClassification: original.reconstruction?.classification || 'original_provider_artifact',
@@ -205,8 +205,12 @@ async function main() {
     return;
   }
   if (a.freeze && !a.live && a.proposals && a.adjudications && a.out) {
-    const proposals = JSON.parse(fs.readFileSync(a.proposals));
+    const proposalBytes = fs.readFileSync(a.proposals);
+    const proposals = JSON.parse(proposalBytes);
     const adjudications = JSON.parse(fs.readFileSync(a.adjudications));
+    if (adjudications.proposalsSha256
+      && sha(proposalBytes) !== adjudications.proposalsSha256)
+      throw new Error('adjudication_proposals_hash_mismatch');
     console.log(JSON.stringify(freezeReference({ corpus, proposals, adjudications, outFile: a.out }).referenceSha256));
     return;
   }

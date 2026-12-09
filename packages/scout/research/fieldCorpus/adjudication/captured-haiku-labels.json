@@ -1,0 +1,2498 @@
+{
+  "spec": "SPEC-SCOUT-P0-FIELD-SCORING-002",
+  "status": "complete",
+  "labelProvenance": "AI-assisted",
+  "modelId": "claude-haiku-4-5",
+  "promptVersion": "field-independent-label-v1",
+  "manifestSha256": "463bb0ea06054906229f2ffd38aa8e7397d14f268b000a8f254a1e5fd7b4fe0f",
+  "plan": {
+    "modelId": "claude-haiku-4-5",
+    "promptVersion": "field-independent-label-v1",
+    "manifestSha256": "463bb0ea06054906229f2ffd38aa8e7397d14f268b000a8f254a1e5fd7b4fe0f",
+    "calls": 24,
+    "maxCalls": 24,
+    "hardCeilingUsd": 1.25,
+    "worstCaseReservationUsd": 0.91581,
+    "maxSingleRequestUsd": 0.054912,
+    "fits": true,
+    "rows": [
+      {
+        "id": "p02",
+        "sourceSha256": "408d815f0a57d4764a8b53a75ddb8d4a91297b3632a2e5283ff9848e56e686dc",
+        "reserveUsd": 0.03472
+      },
+      {
+        "id": "p04",
+        "sourceSha256": "22dfeb6ba11a74224acf604ff383bd8d4e689c4a6bb739f7e502930fb1b14354",
+        "reserveUsd": 0.036872
+      },
+      {
+        "id": "p05",
+        "sourceSha256": "2a042e8f5d35f2655d338abefacb141aa149eb2a7541f6774c52a014f1a0a5e9",
+        "reserveUsd": 0.034882
+      },
+      {
+        "id": "p06",
+        "sourceSha256": "2b350e4f8520747844a18f7cdb111f17d55c3395346d822df275b6e6983e9f5a",
+        "reserveUsd": 0.034444
+      },
+      {
+        "id": "p08",
+        "sourceSha256": "2817393c7edd7f656d64b2a8dd0e0d89daaf5bd8463d3b373cceebab937d8086",
+        "reserveUsd": 0.033846
+      },
+      {
+        "id": "p10",
+        "sourceSha256": "0fb4a916720d1d5d136a2c1a41cb4cc387fd6125f122242983ebc0dcdd64a7e5",
+        "reserveUsd": 0.042142
+      },
+      {
+        "id": "n01",
+        "sourceSha256": "e51bbb841e21c08ba25426e907322294815c4ea92ae421f5ef0fd3f1d8efe2ae",
+        "reserveUsd": 0.040754
+      },
+      {
+        "id": "n02",
+        "sourceSha256": "38e62a48742076bf52cb11f0fb0f38f931b1c83bcb9244b28a8488656d99df90",
+        "reserveUsd": 0.04045
+      },
+      {
+        "id": "n03",
+        "sourceSha256": "fafb42e578909e15445124a5febc49b14e556d8cf446327cbf989b2aa2d29736",
+        "reserveUsd": 0.040154
+      },
+      {
+        "id": "n04",
+        "sourceSha256": "7222604ce968a33ca17a254a3d22d58a4ac5d4399ff2cbc41237520ff5839507",
+        "reserveUsd": 0.035534
+      },
+      {
+        "id": "n06",
+        "sourceSha256": "284cabe66f47f135df75e9604d7fe246fe89ee774a9c7a8a31b4504ac5422459",
+        "reserveUsd": 0.03592
+      },
+      {
+        "id": "n07",
+        "sourceSha256": "dce464502a3653bf8350ec9e00286fcaa3ae833f957dd08464997b1f1461d403",
+        "reserveUsd": 0.036214
+      },
+      {
+        "id": "n08",
+        "sourceSha256": "bc65837964b9b8489943c5cd4a569c7bca922b88b8b66bad574c9b365254015f",
+        "reserveUsd": 0.052968
+      },
+      {
+        "id": "n09",
+        "sourceSha256": "1632cc194765db9f889f8dcaa0b3ac857a586277144f484eb075c2a3aff1b4a9",
+        "reserveUsd": 0.037952
+      },
+      {
+        "id": "n11",
+        "sourceSha256": "d58581d047abf918255b68ad5e12bdc764bb6cff5fa20e2639f05c5305a2d41f",
+        "reserveUsd": 0.036262
+      },
+      {
+        "id": "n12",
+        "sourceSha256": "fe6dd58f4491c47368b8f337eacd11110c74f9309ef76748fa7d48f12be2e6b4",
+        "reserveUsd": 0.039128
+      },
+      {
+        "id": "p03",
+        "sourceSha256": "96930f9b094d4c71757aaa89f500620e29c9295cc3ff871f4d12a159c452968f",
+        "reserveUsd": 0.036568
+      },
+      {
+        "id": "p07",
+        "sourceSha256": "3f0c9da43cfa457a82258daf061979d82bf846820922f9f62f0f0de50ef64a05",
+        "reserveUsd": 0.035292
+      },
+      {
+        "id": "p12",
+        "sourceSha256": "79c8062ed0d63a8f117c2b1dfa9fcb4a2fd3a6af1c3c08d34e5efa5e51ca1b8e",
+        "reserveUsd": 0.03637
+      },
+      {
+        "id": "n05",
+        "sourceSha256": "9fd99e2f55decb44391df44b9c792c555988ce1a5e6dd8c29a9f9ff7e4006567",
+        "reserveUsd": 0.035588
+      },
+      {
+        "id": "p01",
+        "sourceSha256": "8686bfc74224e16181c3e197a89f6f894cf0dc6c0702783471740204e3042f5f",
+        "reserveUsd": 0.033754
+      },
+      {
+        "id": "p09",
+        "sourceSha256": "2fd7a62780fe7be3346d478ec5368a59ecddb7b86013945a195b118d9d497128",
+        "reserveUsd": 0.033196
+      },
+      {
+        "id": "n10",
+        "sourceSha256": "48761fb69fdc1ac323c3d40fbe5b64ba466680dad3ed6ed0dd95b2c7f9f28901",
+        "reserveUsd": 0.037888
+      },
+      {
+        "id": "p11",
+        "sourceSha256": "594acf1cd4d912d245414686e193f4fcb649c4a3cc4523f164b3da1fb717063c",
+        "reserveUsd": 0.054912
+      }
+    ]
+  },
+  "rows": [
+    {
+      "id": "p02",
+      "sourceSha256": "408d815f0a57d4764a8b53a75ddb8d4a91297b3632a2e5283ff9848e56e686dc",
+      "modelId": "claude-haiku-4-5",
+      "promptVersion": "field-independent-label-v1",
+      "reservationId": "a63840ee-7126-417c-b941-4dda246da96a",
+      "reserveUsd": 0.03472,
+      "status": "received",
+      "dispatchedAt": "2026-12-09T03:27:09.306Z",
+      "servedModel": "claude-haiku-4-5-20251001",
+      "usage": {
+        "input_tokens": 1059,
+        "output_tokens": 813,
+        "cache_read_input_tokens": 0,
+        "cache_creation_input_tokens": 0,
+        "cache_creation": {
+          "ephemeral_5m_input_tokens": 0,
+          "ephemeral_1h_input_tokens": 0
+        }
+      },
+      "response": "```json\n{\n  \"id\": \"p02\",\n  \"sourceSha256\": \"408d815f0a57d4764a8b53a75ddb8d4a91297b3632a2e5283ff9848e56e686dc\",\n  \"eventStatus\": \"supported\",\n  \"confidence\": 0.85,\n  \"sourceSufficient\": false,\n  \"expectedDisposition\": \"hold\",\n  \"dispositionReason\": \"Event of facility opening/expansion is clearly supported with specific date and location. However, source does not establish cleaning purchasing responsibility or identify a cleaning buyer. The facility operator role is ambiguous (multiple nonprofits anchor the center; unclear governance structure). Cleaning services are not mentioned. Source is insufficient to determine purchasing decision-maker for facility cleaning.\",\n  \"uncertainties\": [\n    \"No mention of cleaning services or facility maintenance purchasing\",\n    \"Operator identity unclear: multiple anchoring organizations (Boys and Girls Club of Greater Manchester, Amoskeag Health) and 30+ supporting entities; governance structure not specified\",\n    \"No identified facility manager or property manager responsible for operations\",\n    \"Opening date stated as 'Wednesday' without specific date; publication context suggests recent but exact date cannot be confirmed from source alone\"\n  ],\n  \"purchasingDecisionMaker\": {\n    \"certainty\": \"unresolved\",\n    \"organizationName\": null,\n    \"role\": null,\n    \"supportingQuotes\": []\n  },\n  \"events\": [\n    {\n      \"category\": \"opening_or_expansion\",\n      \"organizationName\": \"Mark Stebbins Community Center\",\n      \"actorRole\": \"operator\",\n      \"roleQuotes\": [\n        \"The Mark Stebbins Community Center is officially open Wednesday\"\n      ],\n      \"facilityKind\": \"managed schools/campuses\",\n      \"facilityIdentity\": \"Mark Stebbins Community Center\",\n      \"city\": \"Manchester\",\n      \"state\": \"NH\",\n      \"eventDate\": null,\n      \"dateBasis\": \"not_stated\",\n      \"purchasingResponsibility\": \"unresolved\",\n      \"purchasingQuotes\": [],\n      \"purchasingDecisionMaker\": {\n        \"organizationName\": null,\n        \"supportingQuotes\": []\n      },\n      \"supportingQuotes\": [\n        \"The Mark Stebbins Community Center is officially open Wednesday, but it has been in the works for quite some time.\",\n        \"A new center on Manchester's West Side is hoping to bring the community together through the vision of a local man.\",\n        \"The Community Center will offer healthcare services, after-school care, and a community food pantry.\",\n        \"The Boys and Girls Club of Greater Manchester and Amoskeag Health are the anchors of the center.\"\n      ],\n      \"relatedParties\": [\n        {\n          \"organizationName\": \"Boys and Girls Club of Greater Manchester\",\n          \"role\": \"operator\",\n          \"supportingQuotes\": [\n            \"The Boys and Girls Club of Greater Manchester and Amoskeag Health are the anchors of the center.\"\n          ]\n        },\n        {\n          \"organizationName\": \"Amoskeag Health\",\n          \"role\": \"operator\",\n          \"supportingQuotes\": [\n            \"The Boys and Girls Club of Greater Manchester and Amoskeag Health are the anchors of the center.\"\n          ]\n        }\n      ]\n    }\n  ]\n}\n```",
+      "settledUsd": 0.005124,
+      "label": {
+        "id": "p02",
+        "sourceSha256": "408d815f0a57d4764a8b53a75ddb8d4a91297b3632a2e5283ff9848e56e686dc",
+        "eventStatus": "supported",
+        "confidence": 0.85,
+        "sourceSufficient": false,
+        "expectedDisposition": "hold",
+        "dispositionReason": "Event of facility opening/expansion is clearly supported with specific date and location. However, source does not establish cleaning purchasing responsibility or identify a cleaning buyer. The facility operator role is ambiguous (multiple nonprofits anchor the center; unclear governance structure). Cleaning services are not mentioned. Source is insufficient to determine purchasing decision-maker for facility cleaning.",
+        "uncertainties": [
+          "No mention of cleaning services or facility maintenance purchasing",
+          "Operator identity unclear: multiple anchoring organizations (Boys and Girls Club of Greater Manchester, Amoskeag Health) and 30+ supporting entities; governance structure not specified",
+          "No identified facility manager or property manager responsible for operations",
+          "Opening date stated as 'Wednesday' without specific date; publication context suggests recent but exact date cannot be confirmed from source alone"
+        ],
+        "purchasingDecisionMaker": {
+          "certainty": "unresolved",
+          "organizationName": null,
+          "role": null,
+          "supportingQuotes": []
+        },
+        "events": [
+          {
+            "category": "opening_or_expansion",
+            "organizationName": "Mark Stebbins Community Center",
+            "actorRole": "operator",
+            "roleQuotes": [
+              "The Mark Stebbins Community Center is officially open Wednesday"
+            ],
+            "facilityKind": "managed schools/campuses",
+            "facilityIdentity": "Mark Stebbins Community Center",
+            "city": "Manchester",
+            "state": "NH",
+            "eventDate": null,
+            "dateBasis": "not_stated",
+            "purchasingResponsibility": "unresolved",
+            "purchasingQuotes": [],
+            "purchasingDecisionMaker": {
+              "organizationName": null,
+              "supportingQuotes": []
+            },
+            "supportingQuotes": [
+              "The Mark Stebbins Community Center is officially open Wednesday, but it has been in the works for quite some time.",
+              "A new center on Manchester's West Side is hoping to bring the community together through the vision of a local man.",
+              "The Community Center will offer healthcare services, after-school care, and a community food pantry.",
+              "The Boys and Girls Club of Greater Manchester and Amoskeag Health are the anchors of the center."
+            ],
+            "relatedParties": [
+              {
+                "organizationName": "Boys and Girls Club of Greater Manchester",
+                "role": "operator",
+                "supportingQuotes": [
+                  "The Boys and Girls Club of Greater Manchester and Amoskeag Health are the anchors of the center."
+                ]
+              },
+              {
+                "organizationName": "Amoskeag Health",
+                "role": "operator",
+                "supportingQuotes": [
+                  "The Boys and Girls Club of Greater Manchester and Amoskeag Health are the anchors of the center."
+                ]
+              }
+            ]
+          }
+        ]
+      },
+      "confidence": 0.85,
+      "evidenceIssues": [
+        "events[0].event_date_not_cited"
+      ],
+      "recoveredFromArtifact": true,
+      "validationStatus": "needs_adjudication"
+    },
+    {
+      "id": "p04",
+      "sourceSha256": "22dfeb6ba11a74224acf604ff383bd8d4e689c4a6bb739f7e502930fb1b14354",
+      "modelId": "claude-haiku-4-5",
+      "promptVersion": "field-independent-label-v1",
+      "reservationId": "3e3cd289-3011-41bf-ae19-7046c0e87bc4",
+      "reserveUsd": 0.036872,
+      "status": "received",
+      "dispatchedAt": "2026-12-09T04:50:34.223Z",
+      "servedModel": "claude-haiku-4-5-20251001",
+      "usage": {
+        "input_tokens": 1349,
+        "output_tokens": 852,
+        "cache_read_input_tokens": 0,
+        "cache_creation_input_tokens": 0,
+        "cache_creation": {
+          "ephemeral_5m_input_tokens": 0,
+          "ephemeral_1h_input_tokens": 0
+        }
+      },
+      "stopReason": "end_turn",
+      "response": "```json\n{\n  \"id\": \"p04\",\n  \"sourceSha256\": \"22dfeb6ba11a74224acf604ff383bd8d4e689c4a6bb739f7e502930fb1b14354\",\n  \"eventStatus\": \"supported\",\n  \"confidence\": 0.95,\n  \"sourceSufficient\": false,\n  \"expectedDisposition\": \"hold\",\n  \"dispositionReason\": \"Event of opening/expansion is clearly supported with specific details (location, date context, operators). However, source provides no information about cleaning service purchasing responsibility, decision-maker, or procurement practices. Cleaning buyer identity and purchasing authority remain entirely unresolved.\",\n  \"uncertainties\": [\n    \"No information provided about cleaning service procurement or purchasing responsibility\",\n    \"No identification of cleaning decision-maker or facility management structure\",\n    \"Exact opening date not stated; only described as 'newest location' and 'has opened'\",\n    \"Unclear whether Hansons as operators also control cleaning purchasing or if franchisor/property manager handles this\"\n  ],\n  \"purchasingDecisionMaker\": {\n    \"certainty\": \"unresolved\",\n    \"organizationName\": null,\n    \"role\": null,\n    \"supportingQuotes\": []\n  },\n  \"events\": [\n    {\n      \"category\": \"opening_or_expansion\",\n      \"organizationName\": \"Aroma Joe's\",\n      \"actorRole\": \"operator\",\n      \"roleQuotes\": [\n        \"The 1,200-square-foot shop is owned and operated by longtime franchisees Rob and Tracy Hanson.\"\n      ],\n      \"facilityKind\": \"restaurant front-of-house\",\n      \"facilityIdentity\": \"Aroma Joe's, 700 Mast Road, Goffstown, NH\",\n      \"city\": \"Goffstown\",\n      \"state\": \"NH\",\n      \"eventDate\": null,\n      \"dateBasis\": \"not_stated\",\n      \"purchasingResponsibility\": \"unresolved\",\n      \"purchasingQuotes\": [],\n      \"purchasingDecisionMaker\": {\n        \"organizationName\": null,\n        \"supportingQuotes\": []\n      },\n      \"supportingQuotes\": [\n        \"A new Aroma Joe's has opened in Goffstown at 700 Mast Road, bringing the handcrafted beverage chain's newest New Hampshire location to town.\",\n        \"The 1,200-square-foot shop is owned and operated by longtime franchisees Rob and Tracy Hanson.\",\n        \"The new location offers both a drive-thru and mobile pickup.\"\n      ],\n      \"relatedParties\": [\n        {\n          \"organizationName\": \"Aroma Joe's (franchisor)\",\n          \"role\": \"franchisor\",\n          \"supportingQuotes\": [\n            \"The company said it now has 135 locations across Maine, New Hampshire, Massachusetts, Pennsylvania, Florida, Rhode Island, Connecticut, and New York, and is headquartered in Scarborough, Maine.\"\n          ]\n        },\n        {\n          \"organizationName\": \"Rob and Tracy Hanson\",\n          \"role\": \"operator\",\n          \"supportingQuotes\": [\n            \"Aroma Joe's newest location in Goffstown, owned by Rob and Tracy Hanson\",\n            \"Rob Hanson, co-owner, said. 'At the heart of everything we do is a desire to create a welcoming and positive space where people feel connected.'\"\n          ]\n        }\n      ]\n    }\n  ]\n}\n```",
+      "settledUsd": 0.005609,
+      "label": {
+        "id": "p04",
+        "sourceSha256": "22dfeb6ba11a74224acf604ff383bd8d4e689c4a6bb739f7e502930fb1b14354",
+        "eventStatus": "supported",
+        "confidence": 0.95,
+        "sourceSufficient": false,
+        "expectedDisposition": "hold",
+        "dispositionReason": "Event of opening/expansion is clearly supported with specific details (location, date context, operators). However, source provides no information about cleaning service purchasing responsibility, decision-maker, or procurement practices. Cleaning buyer identity and purchasing authority remain entirely unresolved.",
+        "uncertainties": [
+          "No information provided about cleaning service procurement or purchasing responsibility",
+          "No identification of cleaning decision-maker or facility management structure",
+          "Exact opening date not stated; only described as 'newest location' and 'has opened'",
+          "Unclear whether Hansons as operators also control cleaning purchasing or if franchisor/property manager handles this"
+        ],
+        "purchasingDecisionMaker": {
+          "certainty": "unresolved",
+          "organizationName": null,
+          "role": null,
+          "supportingQuotes": []
+        },
+        "events": [
+          {
+            "category": "opening_or_expansion",
+            "organizationName": "Aroma Joe's",
+            "actorRole": "operator",
+            "roleQuotes": [
+              "The 1,200-square-foot shop is owned and operated by longtime franchisees Rob and Tracy Hanson."
+            ],
+            "facilityKind": "restaurant front-of-house",
+            "facilityIdentity": "Aroma Joe's, 700 Mast Road, Goffstown, NH",
+            "city": "Goffstown",
+            "state": "NH",
+            "eventDate": null,
+            "dateBasis": "not_stated",
+            "purchasingResponsibility": "unresolved",
+            "purchasingQuotes": [],
+            "purchasingDecisionMaker": {
+              "organizationName": null,
+              "supportingQuotes": []
+            },
+            "supportingQuotes": [
+              "A new Aroma Joe's has opened in Goffstown at 700 Mast Road, bringing the handcrafted beverage chain's newest New Hampshire location to town.",
+              "The 1,200-square-foot shop is owned and operated by longtime franchisees Rob and Tracy Hanson.",
+              "The new location offers both a drive-thru and mobile pickup."
+            ],
+            "relatedParties": [
+              {
+                "organizationName": "Aroma Joe's (franchisor)",
+                "role": "franchisor",
+                "supportingQuotes": [
+                  "The company said it now has 135 locations across Maine, New Hampshire, Massachusetts, Pennsylvania, Florida, Rhode Island, Connecticut, and New York, and is headquartered in Scarborough, Maine."
+                ]
+              },
+              {
+                "organizationName": "Rob and Tracy Hanson",
+                "role": "operator",
+                "supportingQuotes": [
+                  "Aroma Joe's newest location in Goffstown, owned by Rob and Tracy Hanson",
+                  "Rob Hanson, co-owner, said. 'At the heart of everything we do is a desire to create a welcoming and positive space where people feel connected.'"
+                ]
+              }
+            ]
+          }
+        ]
+      },
+      "confidence": 0.95,
+      "evidenceIssues": [
+        "events[0].quote_not_in_source",
+        "events[0].facility_not_cited",
+        "events[0].event_date_not_cited",
+        "events[0].relationship_not_cited"
+      ],
+      "validationStatus": "needs_adjudication"
+    },
+    {
+      "id": "p05",
+      "sourceSha256": "2a042e8f5d35f2655d338abefacb141aa149eb2a7541f6774c52a014f1a0a5e9",
+      "modelId": "claude-haiku-4-5",
+      "promptVersion": "field-independent-label-v1",
+      "reservationId": "847f915a-8059-4d68-8f04-5438123a7199",
+      "reserveUsd": 0.034882,
+      "status": "received",
+      "dispatchedAt": "2026-12-09T04:50:42.142Z",
+      "servedModel": "claude-haiku-4-5-20251001",
+      "usage": {
+        "input_tokens": 1172,
+        "output_tokens": 777,
+        "cache_read_input_tokens": 0,
+        "cache_creation_input_tokens": 0,
+        "cache_creation": {
+          "ephemeral_5m_input_tokens": 0,
+          "ephemeral_1h_input_tokens": 0
+        }
+      },
+      "stopReason": "end_turn",
+      "response": "```json\n{\n  \"id\": \"p05\",\n  \"sourceSha256\": \"2a042e8f5d35f2655d338abefacb141aa149eb2a7541f6774c52a014f1a0a5e9\",\n  \"eventStatus\": \"supported\",\n  \"confidence\": 0.95,\n  \"sourceSufficient\": false,\n  \"expectedDisposition\": \"hold\",\n  \"dispositionReason\": \"Event of opening/expansion is clearly supported with specific dates, location, and operator identification. However, source contains no information about cleaning services, cleaning purchasing decisions, or cleaning buyer identity. Cleaning purchasing responsibility cannot be determined from this commercial announcement.\",\n  \"uncertainties\": [\n    \"No mention of cleaning services or cleaning vendor engagement\",\n    \"No identification of facility management or cleaning decision-maker\",\n    \"Unclear whether APR Islands Management LLC handles cleaning in-house or contracts externally\",\n    \"No information about cleaning purchasing timeline or requirements\"\n  ],\n  \"purchasingDecisionMaker\": {\n    \"certainty\": \"unresolved\",\n    \"organizationName\": null,\n    \"role\": null,\n    \"supportingQuotes\": []\n  },\n  \"events\": [\n    {\n      \"category\": \"opening_or_expansion\",\n      \"organizationName\": \"QDOBA Mexican Eats\",\n      \"actorRole\": \"operator\",\n      \"roleQuotes\": [\n        \"The Nashua location is owned and operated by APR Islands Management LLC\"\n      ],\n      \"facilityKind\": \"restaurant front-of-house\",\n      \"facilityIdentity\": \"QDOBA Mexican Eats, 340 Amherst St., Suite E, Nashua, NH\",\n      \"city\": \"Nashua\",\n      \"state\": \"NH\",\n      \"eventDate\": \"2021-11-08\",\n      \"dateBasis\": \"stated_in_source\",\n      \"purchasingResponsibility\": \"unresolved\",\n      \"purchasingQuotes\": [],\n      \"purchasingDecisionMaker\": {\n        \"organizationName\": null,\n        \"supportingQuotes\": []\n      },\n      \"supportingQuotes\": [\n        \"A new QDOBA Mexican Eats in Nashua is planning a public grand opening celebration Friday at its Amherst Street location\",\n        \"The restaurant, located at 340 Amherst St., Suite E, officially opened Monday\",\n        \"The Nashua location is owned and operated by APR Islands Management LLC and is the franchise group's second restaurant\",\n        \"QDOBA said the 2,200-square-foot restaurant created 25 jobs\"\n      ],\n      \"relatedParties\": [\n        {\n          \"organizationName\": \"APR Islands Management LLC\",\n          \"role\": \"operator\",\n          \"supportingQuotes\": [\n            \"The Nashua location is owned and operated by APR Islands Management LLC\"\n          ]\n        },\n        {\n          \"organizationName\": \"Nashua North High School\",\n          \"role\": \"other\",\n          \"supportingQuotes\": [\n            \"present a $1,000 check to Nashua North High School\"\n          ]\n        }\n      ]\n    }\n  ]\n}\n```",
+      "settledUsd": 0.005057,
+      "label": {
+        "id": "p05",
+        "sourceSha256": "2a042e8f5d35f2655d338abefacb141aa149eb2a7541f6774c52a014f1a0a5e9",
+        "eventStatus": "supported",
+        "confidence": 0.95,
+        "sourceSufficient": false,
+        "expectedDisposition": "hold",
+        "dispositionReason": "Event of opening/expansion is clearly supported with specific dates, location, and operator identification. However, source contains no information about cleaning services, cleaning purchasing decisions, or cleaning buyer identity. Cleaning purchasing responsibility cannot be determined from this commercial announcement.",
+        "uncertainties": [
+          "No mention of cleaning services or cleaning vendor engagement",
+          "No identification of facility management or cleaning decision-maker",
+          "Unclear whether APR Islands Management LLC handles cleaning in-house or contracts externally",
+          "No information about cleaning purchasing timeline or requirements"
+        ],
+        "purchasingDecisionMaker": {
+          "certainty": "unresolved",
+          "organizationName": null,
+          "role": null,
+          "supportingQuotes": []
+        },
+        "events": [
+          {
+            "category": "opening_or_expansion",
+            "organizationName": "QDOBA Mexican Eats",
+            "actorRole": "operator",
+            "roleQuotes": [
+              "The Nashua location is owned and operated by APR Islands Management LLC"
+            ],
+            "facilityKind": "restaurant front-of-house",
+            "facilityIdentity": "QDOBA Mexican Eats, 340 Amherst St., Suite E, Nashua, NH",
+            "city": "Nashua",
+            "state": "NH",
+            "eventDate": "2021-11-08",
+            "dateBasis": "stated_in_source",
+            "purchasingResponsibility": "unresolved",
+            "purchasingQuotes": [],
+            "purchasingDecisionMaker": {
+              "organizationName": null,
+              "supportingQuotes": []
+            },
+            "supportingQuotes": [
+              "A new QDOBA Mexican Eats in Nashua is planning a public grand opening celebration Friday at its Amherst Street location",
+              "The restaurant, located at 340 Amherst St., Suite E, officially opened Monday",
+              "The Nashua location is owned and operated by APR Islands Management LLC and is the franchise group's second restaurant",
+              "QDOBA said the 2,200-square-foot restaurant created 25 jobs"
+            ],
+            "relatedParties": [
+              {
+                "organizationName": "APR Islands Management LLC",
+                "role": "operator",
+                "supportingQuotes": [
+                  "The Nashua location is owned and operated by APR Islands Management LLC"
+                ]
+              },
+              {
+                "organizationName": "Nashua North High School",
+                "role": "other",
+                "supportingQuotes": [
+                  "present a $1,000 check to Nashua North High School"
+                ]
+              }
+            ]
+          }
+        ]
+      },
+      "confidence": 0.95,
+      "evidenceIssues": [
+        "events[0].quote_not_in_source",
+        "events[0].facility_not_cited",
+        "events[0].event_date_not_cited"
+      ],
+      "validationStatus": "needs_adjudication"
+    },
+    {
+      "id": "p06",
+      "sourceSha256": "2b350e4f8520747844a18f7cdb111f17d55c3395346d822df275b6e6983e9f5a",
+      "modelId": "claude-haiku-4-5",
+      "promptVersion": "field-independent-label-v1",
+      "reservationId": "f5298b1e-ce99-4570-be19-d9d8e76ef726",
+      "reserveUsd": 0.034444,
+      "status": "received",
+      "dispatchedAt": "2026-12-09T04:50:48.578Z",
+      "servedModel": "claude-haiku-4-5-20251001",
+      "usage": {
+        "input_tokens": 1069,
+        "output_tokens": 716,
+        "cache_read_input_tokens": 0,
+        "cache_creation_input_tokens": 0,
+        "cache_creation": {
+          "ephemeral_5m_input_tokens": 0,
+          "ephemeral_1h_input_tokens": 0
+        }
+      },
+      "stopReason": "end_turn",
+      "response": "```json\n{\n  \"id\": \"p06\",\n  \"sourceSha256\": \"2b350e4f8520747844a18f7cdb111f17d55c3395346d822df275b6e6983e9f5a\",\n  \"eventStatus\": \"supported\",\n  \"confidence\": 0.92,\n  \"sourceSufficient\": false,\n  \"expectedDisposition\": \"hold\",\n  \"dispositionReason\": \"Event of opening/expansion is clearly supported with facility identity, location, and timing. However, source provides no information about cleaning purchasing responsibility, decision-maker, or procurement plans. Insufficient evidence to establish cleaning buyer or purchasing authority.\",\n  \"uncertainties\": [\n    \"No identification of cleaning buyer or purchasing decision-maker\",\n    \"No mention of cleaning services, janitorial contracts, or facility maintenance procurement\",\n    \"Soft opening date stated as 'this weekend' but publication date not provided; exact opening date cannot be confirmed\",\n    \"No information about operator's organizational structure or management hierarchy\"\n  ],\n  \"purchasingDecisionMaker\": {\n    \"certainty\": \"unresolved\",\n    \"organizationName\": null,\n    \"role\": null,\n    \"supportingQuotes\": []\n  },\n  \"events\": [\n    {\n      \"category\": \"opening_or_expansion\",\n      \"organizationName\": \"Mesozoic Tiki Bar & Lounge\",\n      \"actorRole\": \"operator\",\n      \"roleQuotes\": [\n        \"Mesozoic Tiki Bar & Lounge is ready to welcome the public for its soft opening this weekend\"\n      ],\n      \"facilityKind\": \"restaurant front-of-house\",\n      \"facilityIdentity\": \"Mesozoic Tiki Bar & Lounge, 97 Main Street\",\n      \"city\": \"Nashua\",\n      \"state\": \"NH\",\n      \"eventDate\": null,\n      \"dateBasis\": \"relative_to_publication\",\n      \"purchasingResponsibility\": \"unresolved\",\n      \"purchasingQuotes\": [],\n      \"purchasingDecisionMaker\": null,\n      \"supportingQuotes\": [\n        \"Mesozoic Tiki Bar & Lounge is ready to welcome the public for its soft opening this weekend\",\n        \"Located at 97 Main Street, Mesozoic has taken over a space that may bring back some memories for longtime Nashua residents\",\n        \"The buzz is building in Nashua, and there's a brand-new spot bringing tropical vibes, creative cocktails and some seriously fun food to Main Street!\"\n      ],\n      \"relatedParties\": [\n        {\n          \"organizationName\": \"Flight Center\",\n          \"role\": \"prior_tenant\",\n          \"supportingQuotes\": [\n            \"Mesozoic has taken over a space that may bring back some memories for longtime Nashua residents. Younger locals may remember it as the former Flight Center.\"\n          ]\n        }\n      ]\n    }\n  ]\n}\n```",
+      "settledUsd": 0.004649,
+      "label": {
+        "id": "p06",
+        "sourceSha256": "2b350e4f8520747844a18f7cdb111f17d55c3395346d822df275b6e6983e9f5a",
+        "eventStatus": "supported",
+        "confidence": 0.92,
+        "sourceSufficient": false,
+        "expectedDisposition": "hold",
+        "dispositionReason": "Event of opening/expansion is clearly supported with facility identity, location, and timing. However, source provides no information about cleaning purchasing responsibility, decision-maker, or procurement plans. Insufficient evidence to establish cleaning buyer or purchasing authority.",
+        "uncertainties": [
+          "No identification of cleaning buyer or purchasing decision-maker",
+          "No mention of cleaning services, janitorial contracts, or facility maintenance procurement",
+          "Soft opening date stated as 'this weekend' but publication date not provided; exact opening date cannot be confirmed",
+          "No information about operator's organizational structure or management hierarchy"
+        ],
+        "purchasingDecisionMaker": {
+          "certainty": "unresolved",
+          "organizationName": null,
+          "role": null,
+          "supportingQuotes": []
+        },
+        "events": [
+          {
+            "category": "opening_or_expansion",
+            "organizationName": "Mesozoic Tiki Bar & Lounge",
+            "actorRole": "operator",
+            "roleQuotes": [
+              "Mesozoic Tiki Bar & Lounge is ready to welcome the public for its soft opening this weekend"
+            ],
+            "facilityKind": "restaurant front-of-house",
+            "facilityIdentity": "Mesozoic Tiki Bar & Lounge, 97 Main Street",
+            "city": "Nashua",
+            "state": "NH",
+            "eventDate": null,
+            "dateBasis": "relative_to_publication",
+            "purchasingResponsibility": "unresolved",
+            "purchasingQuotes": [],
+            "purchasingDecisionMaker": null,
+            "supportingQuotes": [
+              "Mesozoic Tiki Bar & Lounge is ready to welcome the public for its soft opening this weekend",
+              "Located at 97 Main Street, Mesozoic has taken over a space that may bring back some memories for longtime Nashua residents",
+              "The buzz is building in Nashua, and there's a brand-new spot bringing tropical vibes, creative cocktails and some seriously fun food to Main Street!"
+            ],
+            "relatedParties": [
+              {
+                "organizationName": "Flight Center",
+                "role": "prior_tenant",
+                "supportingQuotes": [
+                  "Mesozoic has taken over a space that may bring back some memories for longtime Nashua residents. Younger locals may remember it as the former Flight Center."
+                ]
+              }
+            ]
+          }
+        ]
+      },
+      "confidence": 0.92,
+      "evidenceIssues": [
+        "events[0].quote_not_in_source",
+        "events[0].facility_not_cited",
+        "events[0].event_date_not_cited",
+        "events[0].relationship_not_cited"
+      ],
+      "validationStatus": "needs_adjudication"
+    },
+    {
+      "id": "p08",
+      "sourceSha256": "2817393c7edd7f656d64b2a8dd0e0d89daaf5bd8463d3b373cceebab937d8086",
+      "modelId": "claude-haiku-4-5",
+      "promptVersion": "field-independent-label-v1",
+      "reservationId": "8f6ceb61-83f6-4c67-bfde-9b5ebd40f65f",
+      "reserveUsd": 0.033846,
+      "status": "received",
+      "dispatchedAt": "2026-12-09T04:50:54.724Z",
+      "servedModel": "claude-haiku-4-5-20251001",
+      "usage": {
+        "input_tokens": 998,
+        "output_tokens": 686,
+        "cache_read_input_tokens": 0,
+        "cache_creation_input_tokens": 0,
+        "cache_creation": {
+          "ephemeral_5m_input_tokens": 0,
+          "ephemeral_1h_input_tokens": 0
+        }
+      },
+      "stopReason": "end_turn",
+      "response": "```json\n{\n  \"id\": \"p08\",\n  \"sourceSha256\": \"2817393c7edd7f656d64b2a8dd0e0d89daaf5bd8463d3b373cceebab937d8086\",\n  \"eventStatus\": \"supported\",\n  \"confidence\": 0.92,\n  \"sourceSufficient\": false,\n  \"expectedDisposition\": \"hold\",\n  \"dispositionReason\": \"Event of restaurant opening/expansion is clearly supported with organization name, location, and date. However, source provides no information about cleaning services purchasing responsibility, decision-maker identity, or procurement plans. Insufficient evidence to establish cleaning buyer.\",\n  \"uncertainties\": [\n    \"No mention of cleaning services, janitorial contracts, or facility management vendors\",\n    \"No identification of ownership, management, or decision-making authority for facility operations\",\n    \"Takeover date stated as 'as of May, 2026' but exact day not provided\",\n    \"No evidence of active purchasing or procurement activity related to cleaning\"\n  ],\n  \"purchasingDecisionMaker\": {\n    \"certainty\": \"unresolved\",\n    \"organizationName\": null,\n    \"role\": null,\n    \"supportingQuotes\": []\n  },\n  \"events\": [\n    {\n      \"category\": \"opening_or_expansion\",\n      \"organizationName\": \"Campo Enoteca\",\n      \"actorRole\": \"operator\",\n      \"roleQuotes\": [\n        \"Campo Enoteca has taken over that spot as of May, 2026\"\n      ],\n      \"facilityKind\": \"restaurant front-of-house\",\n      \"facilityIdentity\": \"Campo Enoteca Nashua location (former San Francisco Kitchen space)\",\n      \"city\": \"Nashua\",\n      \"state\": \"NH\",\n      \"eventDate\": \"2026-05\",\n      \"dateBasis\": \"stated_in_source\",\n      \"purchasingResponsibility\": \"unresolved\",\n      \"purchasingQuotes\": [],\n      \"purchasingDecisionMaker\": {\n        \"organizationName\": null,\n        \"supportingQuotes\": []\n      },\n      \"supportingQuotes\": [\n        \"Campo Enoteca has taken over that spot as of May, 2026\",\n        \"Best Italian Restaurant in New Hampshire Opens Up 2nd Location in Nashua\",\n        \"Campo Enoteca's Manchester location was named as the best in the entire state of NH\"\n      ],\n      \"relatedParties\": [\n        {\n          \"organizationName\": \"San Francisco Kitchen\",\n          \"role\": \"prior tenant\",\n          \"supportingQuotes\": [\n            \"in it's place, lucky for those in the Gate City and beyond, Campo Enoteca has taken over that spot\"\n          ]\n        }\n      ]\n    }\n  ]\n}\n```",
+      "settledUsd": 0.004428,
+      "label": {
+        "id": "p08",
+        "sourceSha256": "2817393c7edd7f656d64b2a8dd0e0d89daaf5bd8463d3b373cceebab937d8086",
+        "eventStatus": "supported",
+        "confidence": 0.92,
+        "sourceSufficient": false,
+        "expectedDisposition": "hold",
+        "dispositionReason": "Event of restaurant opening/expansion is clearly supported with organization name, location, and date. However, source provides no information about cleaning services purchasing responsibility, decision-maker identity, or procurement plans. Insufficient evidence to establish cleaning buyer.",
+        "uncertainties": [
+          "No mention of cleaning services, janitorial contracts, or facility management vendors",
+          "No identification of ownership, management, or decision-making authority for facility operations",
+          "Takeover date stated as 'as of May, 2026' but exact day not provided",
+          "No evidence of active purchasing or procurement activity related to cleaning"
+        ],
+        "purchasingDecisionMaker": {
+          "certainty": "unresolved",
+          "organizationName": null,
+          "role": null,
+          "supportingQuotes": []
+        },
+        "events": [
+          {
+            "category": "opening_or_expansion",
+            "organizationName": "Campo Enoteca",
+            "actorRole": "operator",
+            "roleQuotes": [
+              "Campo Enoteca has taken over that spot as of May, 2026"
+            ],
+            "facilityKind": "restaurant front-of-house",
+            "facilityIdentity": "Campo Enoteca Nashua location (former San Francisco Kitchen space)",
+            "city": "Nashua",
+            "state": "NH",
+            "eventDate": "2026-05",
+            "dateBasis": "stated_in_source",
+            "purchasingResponsibility": "unresolved",
+            "purchasingQuotes": [],
+            "purchasingDecisionMaker": {
+              "organizationName": null,
+              "supportingQuotes": []
+            },
+            "supportingQuotes": [
+              "Campo Enoteca has taken over that spot as of May, 2026",
+              "Best Italian Restaurant in New Hampshire Opens Up 2nd Location in Nashua",
+              "Campo Enoteca's Manchester location was named as the best in the entire state of NH"
+            ],
+            "relatedParties": [
+              {
+                "organizationName": "San Francisco Kitchen",
+                "role": "prior tenant",
+                "supportingQuotes": [
+                  "in it's place, lucky for those in the Gate City and beyond, Campo Enoteca has taken over that spot"
+                ]
+              }
+            ]
+          }
+        ]
+      },
+      "confidence": 0.92,
+      "evidenceIssues": [
+        "events[0].facility_not_cited",
+        "events[0].event_date_not_cited",
+        "events[0].relationship_not_cited"
+      ],
+      "validationStatus": "needs_adjudication"
+    },
+    {
+      "id": "p10",
+      "sourceSha256": "0fb4a916720d1d5d136a2c1a41cb4cc387fd6125f122242983ebc0dcdd64a7e5",
+      "modelId": "claude-haiku-4-5",
+      "promptVersion": "field-independent-label-v1",
+      "reservationId": "e55b468d-c0de-4f75-9842-93e4d6b9a4e4",
+      "reserveUsd": 0.042142,
+      "status": "received",
+      "dispatchedAt": "2026-12-09T04:51:00.652Z",
+      "servedModel": "claude-haiku-4-5-20251001",
+      "usage": {
+        "input_tokens": 1952,
+        "output_tokens": 963,
+        "cache_read_input_tokens": 0,
+        "cache_creation_input_tokens": 0,
+        "cache_creation": {
+          "ephemeral_5m_input_tokens": 0,
+          "ephemeral_1h_input_tokens": 0
+        }
+      },
+      "stopReason": "end_turn",
+      "response": "```json\n{\n  \"id\": \"p10\",\n  \"sourceSha256\": \"0fb4a916720d1d5d136a2c1a41cb4cc387fd6125f122242983ebc0dcdd64a7e5\",\n  \"eventStatus\": \"supported\",\n  \"confidence\": 0.95,\n  \"sourceSufficient\": false,\n  \"expectedDisposition\": \"hold\",\n  \"dispositionReason\": \"Event opening is clearly supported with specific dates and facility details. However, cleaning purchasing responsibility is not addressed in the source. No evidence identifies who makes cleaning service decisions or whether cleaning is outsourced.\",\n  \"uncertainties\": [\n    \"Cleaning service purchasing responsibility unresolved—source does not indicate whether cleaning is handled in-house, outsourced, or by whom\",\n    \"No mention of cleaning vendor selection, RFP, or procurement activity\",\n    \"Unclear whether Peter Zagabe as general manager has cleaning purchasing authority or if another party does\"\n  ],\n  \"purchasingDecisionMaker\": {\n    \"certainty\": \"unresolved\",\n    \"organizationName\": null,\n    \"role\": null,\n    \"supportingQuotes\": []\n  },\n  \"events\": [\n    {\n      \"category\": \"opening_or_expansion\",\n      \"organizationName\": \"Afro Fusion Lounge and Restaurant\",\n      \"actorRole\": \"operator\",\n      \"roleQuotes\": [\n        \"Peter Zagabe serves as the general manager overseeing operations across both establishments.\"\n      ],\n      \"facilityKind\": \"restaurant front-of-house\",\n      \"facilityIdentity\": \"Afro Fusion Lounge and Restaurant, 201 Hanover Street\",\n      \"city\": \"Manchester\",\n      \"state\": \"NH\",\n      \"eventDate\": \"2026-02-05\",\n      \"dateBasis\": \"stated_in_source\",\n      \"purchasingResponsibility\": \"unresolved\",\n      \"purchasingQuotes\": [],\n      \"purchasingDecisionMaker\": {\n        \"organizationName\": null,\n        \"supportingQuotes\": []\n      },\n      \"supportingQuotes\": [\n        \"Afro Fusion Lounge held its soft opening on Feb. 5, 2026, and was expected to be fully operational by May.\",\n        \"The restaurant's seating area is 1,147 square feet and is colorfully decorated in red, yellow and black.\",\n        \"Located at 201 Hanover Street, just a short distance from the Palace Theatre, makes Afro Fusion Lounge and The Olive Grove Event Center a premier destination in Manchester for dining, culture and entertainment.\"\n      ],\n      \"relatedParties\": [\n        {\n          \"organizationName\": \"Afro Fusion Lounge and Restaurant\",\n          \"role\": \"operator\",\n          \"supportingQuotes\": [\n            \"Chelsea Muyuka is the 'doing business as' host of Afro Fusion Lounge.\",\n            \"Loïck Muyuka is one of the four partners of Afro Fusion Lounge.\",\n            \"Peter Zagabe serves as the general manager overseeing operations across both establishments.\",\n            \"Isabelle Ruhamya is the fourth partner of Afro Fusion Lounge and brings a strong hospitality background rooted in African cuisine.\"\n          ]\n        },\n        {\n          \"organizationName\": \"The Olive Grove Event Center\",\n          \"role\": \"related_facility\",\n          \"supportingQuotes\": [\n            \"Muyuka is the event director of The Olive Grove Event Center, which opened in April 2025, and is the 'doing business as' host of Afro Fusion Lounge.\",\n            \"Chelsea Muyuka shared that The Olive Grove Event Center, in total, can accommodate up to 400 guests and offers Afro-Caribbean cuisine catered directly from its in-house restaurant, the Afro Fusion Lounge.\"\n          ]\n        }\n      ]\n    }\n  ]\n}\n```",
+      "settledUsd": 0.006767,
+      "label": {
+        "id": "p10",
+        "sourceSha256": "0fb4a916720d1d5d136a2c1a41cb4cc387fd6125f122242983ebc0dcdd64a7e5",
+        "eventStatus": "supported",
+        "confidence": 0.95,
+        "sourceSufficient": false,
+        "expectedDisposition": "hold",
+        "dispositionReason": "Event opening is clearly supported with specific dates and facility details. However, cleaning purchasing responsibility is not addressed in the source. No evidence identifies who makes cleaning service decisions or whether cleaning is outsourced.",
+        "uncertainties": [
+          "Cleaning service purchasing responsibility unresolved—source does not indicate whether cleaning is handled in-house, outsourced, or by whom",
+          "No mention of cleaning vendor selection, RFP, or procurement activity",
+          "Unclear whether Peter Zagabe as general manager has cleaning purchasing authority or if another party does"
+        ],
+        "purchasingDecisionMaker": {
+          "certainty": "unresolved",
+          "organizationName": null,
+          "role": null,
+          "supportingQuotes": []
+        },
+        "events": [
+          {
+            "category": "opening_or_expansion",
+            "organizationName": "Afro Fusion Lounge and Restaurant",
+            "actorRole": "operator",
+            "roleQuotes": [
+              "Peter Zagabe serves as the general manager overseeing operations across both establishments."
+            ],
+            "facilityKind": "restaurant front-of-house",
+            "facilityIdentity": "Afro Fusion Lounge and Restaurant, 201 Hanover Street",
+            "city": "Manchester",
+            "state": "NH",
+            "eventDate": "2026-02-05",
+            "dateBasis": "stated_in_source",
+            "purchasingResponsibility": "unresolved",
+            "purchasingQuotes": [],
+            "purchasingDecisionMaker": {
+              "organizationName": null,
+              "supportingQuotes": []
+            },
+            "supportingQuotes": [
+              "Afro Fusion Lounge held its soft opening on Feb. 5, 2026, and was expected to be fully operational by May.",
+              "The restaurant's seating area is 1,147 square feet and is colorfully decorated in red, yellow and black.",
+              "Located at 201 Hanover Street, just a short distance from the Palace Theatre, makes Afro Fusion Lounge and The Olive Grove Event Center a premier destination in Manchester for dining, culture and entertainment."
+            ],
+            "relatedParties": [
+              {
+                "organizationName": "Afro Fusion Lounge and Restaurant",
+                "role": "operator",
+                "supportingQuotes": [
+                  "Chelsea Muyuka is the 'doing business as' host of Afro Fusion Lounge.",
+                  "Loïck Muyuka is one of the four partners of Afro Fusion Lounge.",
+                  "Peter Zagabe serves as the general manager overseeing operations across both establishments.",
+                  "Isabelle Ruhamya is the fourth partner of Afro Fusion Lounge and brings a strong hospitality background rooted in African cuisine."
+                ]
+              },
+              {
+                "organizationName": "The Olive Grove Event Center",
+                "role": "related_facility",
+                "supportingQuotes": [
+                  "Muyuka is the event director of The Olive Grove Event Center, which opened in April 2025, and is the 'doing business as' host of Afro Fusion Lounge.",
+                  "Chelsea Muyuka shared that The Olive Grove Event Center, in total, can accommodate up to 400 guests and offers Afro-Caribbean cuisine catered directly from its in-house restaurant, the Afro Fusion Lounge."
+                ]
+              }
+            ]
+          }
+        ]
+      },
+      "confidence": 0.95,
+      "evidenceIssues": [
+        "events[0].quote_not_in_source",
+        "events[0].organization_not_cited",
+        "events[0].facility_not_cited",
+        "events[0].relationship_not_cited"
+      ],
+      "validationStatus": "needs_adjudication"
+    },
+    {
+      "id": "n01",
+      "sourceSha256": "e51bbb841e21c08ba25426e907322294815c4ea92ae421f5ef0fd3f1d8efe2ae",
+      "modelId": "claude-haiku-4-5",
+      "promptVersion": "field-independent-label-v1",
+      "reservationId": "790236a5-0a60-4665-8857-2ca0a4b3072c",
+      "reserveUsd": 0.040754,
+      "status": "received",
+      "dispatchedAt": "2026-12-09T04:51:10.703Z",
+      "servedModel": "claude-haiku-4-5-20251001",
+      "usage": {
+        "input_tokens": 1755,
+        "output_tokens": 889,
+        "cache_read_input_tokens": 0,
+        "cache_creation_input_tokens": 0,
+        "cache_creation": {
+          "ephemeral_5m_input_tokens": 0,
+          "ephemeral_1h_input_tokens": 0
+        }
+      },
+      "stopReason": "end_turn",
+      "response": "```json\n{\n  \"id\": \"n01\",\n  \"sourceSha256\": \"e51bbb841e21c08ba25426e907322294815c4ea92ae421f5ef0fd3f1d8efe2ae\",\n  \"eventStatus\": \"supported\",\n  \"confidence\": 0.92,\n  \"sourceSufficient\": false,\n  \"expectedDisposition\": \"hold\",\n  \"dispositionReason\": \"Event of manufacturing consolidation/relocation is clearly supported with facility details and timeline. However, cleaning purchasing responsibility is not addressed in source material. No evidence identifies who makes cleaning decisions or whether cleaning services are contracted, in-house, or outsourced.\",\n  \"uncertainties\": [\n    \"Cleaning purchasing responsibility unresolved—source does not mention cleaning services, janitorial contracts, or facility management vendors\",\n    \"Exact event date unclear—described as 'very early in a multiyear project' with no specific start or completion date provided\",\n    \"Scope of Manchester Building 3 manufacturing operations not detailed—unclear what cleaning demands remain post-consolidation\"\n  ],\n  \"purchasingDecisionMaker\": {\n    \"certainty\": \"unresolved\",\n    \"organizationName\": null,\n    \"role\": null,\n    \"supportingQuotes\": []\n  },\n  \"events\": [\n    {\n      \"category\": \"construction_turnover_or_occupancy\",\n      \"organizationName\": \"Velcro Companies\",\n      \"actorRole\": \"operator\",\n      \"roleQuotes\": [\n        \"Velcro Companies plans to consolidate textiles manufacturing from its Queen City site to its production facility in Somersworth\",\n        \"The company plans to maintain its North American headquarters in Manchester at 95 Sundial Avenue, including a critical manufacturing site, research and development lab, and offices\"\n      ],\n      \"facilityKind\": \"manufacturing/warehouses/distribution\",\n      \"facilityIdentity\": \"Manchester Building 1 (consolidating out); Manchester Building 2 (offices/R&D retained); Manchester Building 3 (manufacturing retained); Somersworth facility (receiving consolidated textiles manufacturing)\",\n      \"city\": \"Manchester\",\n      \"state\": \"NH\",\n      \"eventDate\": null,\n      \"dateBasis\": \"not_stated\",\n      \"purchasingResponsibility\": \"unresolved\",\n      \"purchasingQuotes\": [],\n      \"purchasingDecisionMaker\": {\n        \"organizationName\": null,\n        \"supportingQuotes\": []\n      },\n      \"supportingQuotes\": [\n        \"Velcro, which has operated in Manchester for nearly 70 years, is the only U.S. manufacturer of textile hook and loop fasteners\",\n        \"We're very early in a multiyear project\",\n        \"The company plans to maintain its North American headquarters in Manchester at 95 Sundial Avenue, including a critical manufacturing site, research and development lab, and offices\",\n        \"While we're still very early in this process, and there have been no changes, we have made the decision to consolidate our Manchester Building 1 textiles manufacturing into our existing Somersworth facility\",\n        \"We will maintain our manufacturing footprint in New Hampshire in Manchester Building 3 and Somersworth as well as our offices and research and development lab in Manchester Building 2\"\n      ],\n      \"relatedParties\": [\n        {\n          \"organizationName\": \"Velcro Companies\",\n          \"role\": \"operator\",\n          \"supportingQuotes\": [\n            \"Mark Elliott, director of internal and corporate communications for Velcro\",\n            \"The company employs about 400 people in Manchester and nearly 200 in Somersworth\"\n          ]\n        }\n      ]\n    }\n  ]\n}\n```",
+      "settledUsd": 0.0062,
+      "label": {
+        "id": "n01",
+        "sourceSha256": "e51bbb841e21c08ba25426e907322294815c4ea92ae421f5ef0fd3f1d8efe2ae",
+        "eventStatus": "supported",
+        "confidence": 0.92,
+        "sourceSufficient": false,
+        "expectedDisposition": "hold",
+        "dispositionReason": "Event of manufacturing consolidation/relocation is clearly supported with facility details and timeline. However, cleaning purchasing responsibility is not addressed in source material. No evidence identifies who makes cleaning decisions or whether cleaning services are contracted, in-house, or outsourced.",
+        "uncertainties": [
+          "Cleaning purchasing responsibility unresolved—source does not mention cleaning services, janitorial contracts, or facility management vendors",
+          "Exact event date unclear—described as 'very early in a multiyear project' with no specific start or completion date provided",
+          "Scope of Manchester Building 3 manufacturing operations not detailed—unclear what cleaning demands remain post-consolidation"
+        ],
+        "purchasingDecisionMaker": {
+          "certainty": "unresolved",
+          "organizationName": null,
+          "role": null,
+          "supportingQuotes": []
+        },
+        "events": [
+          {
+            "category": "construction_turnover_or_occupancy",
+            "organizationName": "Velcro Companies",
+            "actorRole": "operator",
+            "roleQuotes": [
+              "Velcro Companies plans to consolidate textiles manufacturing from its Queen City site to its production facility in Somersworth",
+              "The company plans to maintain its North American headquarters in Manchester at 95 Sundial Avenue, including a critical manufacturing site, research and development lab, and offices"
+            ],
+            "facilityKind": "manufacturing/warehouses/distribution",
+            "facilityIdentity": "Manchester Building 1 (consolidating out); Manchester Building 2 (offices/R&D retained); Manchester Building 3 (manufacturing retained); Somersworth facility (receiving consolidated textiles manufacturing)",
+            "city": "Manchester",
+            "state": "NH",
+            "eventDate": null,
+            "dateBasis": "not_stated",
+            "purchasingResponsibility": "unresolved",
+            "purchasingQuotes": [],
+            "purchasingDecisionMaker": {
+              "organizationName": null,
+              "supportingQuotes": []
+            },
+            "supportingQuotes": [
+              "Velcro, which has operated in Manchester for nearly 70 years, is the only U.S. manufacturer of textile hook and loop fasteners",
+              "We're very early in a multiyear project",
+              "The company plans to maintain its North American headquarters in Manchester at 95 Sundial Avenue, including a critical manufacturing site, research and development lab, and offices",
+              "While we're still very early in this process, and there have been no changes, we have made the decision to consolidate our Manchester Building 1 textiles manufacturing into our existing Somersworth facility",
+              "We will maintain our manufacturing footprint in New Hampshire in Manchester Building 3 and Somersworth as well as our offices and research and development lab in Manchester Building 2"
+            ],
+            "relatedParties": [
+              {
+                "organizationName": "Velcro Companies",
+                "role": "operator",
+                "supportingQuotes": [
+                  "Mark Elliott, director of internal and corporate communications for Velcro",
+                  "The company employs about 400 people in Manchester and nearly 200 in Somersworth"
+                ]
+              }
+            ]
+          }
+        ]
+      },
+      "confidence": 0.92,
+      "evidenceIssues": [
+        "events[0].quote_not_in_source",
+        "events[0].organization_not_cited",
+        "events[0].facility_not_cited",
+        "events[0].event_date_not_cited",
+        "events[0].relationship_not_cited"
+      ],
+      "validationStatus": "needs_adjudication"
+    },
+    {
+      "id": "n02",
+      "sourceSha256": "38e62a48742076bf52cb11f0fb0f38f931b1c83bcb9244b28a8488656d99df90",
+      "modelId": "claude-haiku-4-5",
+      "promptVersion": "field-independent-label-v1",
+      "reservationId": "13eb8120-7e3c-47bd-be29-fb3858aaef03",
+      "reserveUsd": 0.04045,
+      "status": "received",
+      "dispatchedAt": "2026-12-09T04:51:20.539Z",
+      "servedModel": "claude-haiku-4-5-20251001",
+      "usage": {
+        "input_tokens": 1587,
+        "output_tokens": 782,
+        "cache_read_input_tokens": 0,
+        "cache_creation_input_tokens": 0,
+        "cache_creation": {
+          "ephemeral_5m_input_tokens": 0,
+          "ephemeral_1h_input_tokens": 0
+        }
+      },
+      "stopReason": "end_turn",
+      "response": "```json\n{\n  \"id\": \"n02\",\n  \"sourceSha256\": \"38e62a48742076bf52cb11f0fb0f38f931b1c83bcb9244b28a8488656d99df90\",\n  \"eventStatus\": \"supported\",\n  \"confidence\": 0.92,\n  \"sourceSufficient\": false,\n  \"expectedDisposition\": \"hold\",\n  \"dispositionReason\": \"Event of manufacturing facility expansion is clearly supported with specific locations and timeline. However, source provides no information about cleaning services purchasing responsibility, decision-maker identity, or procurement plans. Cleaning buyer cannot be inferred from facility operator role alone.\",\n  \"uncertainties\": [\n    \"No mention of cleaning services, janitorial procurement, or facility management vendors\",\n    \"No identification of specific decision-maker for facility services or operations\",\n    \"Construction timeline stated as 'approximately one-year lead time' but final occupancy/operational date not specified\",\n    \"Fab-3 deployment timetable explicitly not disclosed in source\"\n  ],\n  \"purchasingDecisionMaker\": {\n    \"certainty\": \"unresolved\",\n    \"organizationName\": null,\n    \"role\": null,\n    \"supportingQuotes\": []\n  },\n  \"events\": [\n    {\n      \"category\": \"opening_or_expansion\",\n      \"organizationName\": \"Vicor Corp.\",\n      \"actorRole\": \"operator\",\n      \"roleQuotes\": [\n        \"Vicor Corp. (NASDAQ: VICR) is acquiring two sites in New Hampshire to develop its second and third ChiP manufacturing facilities\",\n        \"The Andover, Massachusetts-based power technology company is purchasing a 334,000-square-foot building on 66 acres in Merrimack, New Hampshire, along with a separate 54-acre property in Hooksett.\"\n      ],\n      \"facilityKind\": \"manufacturing/warehouses/distribution\",\n      \"facilityIdentity\": \"ChiP Fab-2 and Fab-3\",\n      \"city\": \"Merrimack, Hooksett\",\n      \"state\": \"NH\",\n      \"eventDate\": null,\n      \"dateBasis\": \"relative_to_publication\",\n      \"purchasingResponsibility\": \"unresolved\",\n      \"purchasingQuotes\": [],\n      \"purchasingDecisionMaker\": {\n        \"organizationName\": null,\n        \"supportingQuotes\": []\n      },\n      \"supportingQuotes\": [\n        \"Vicor expects an approximately one-year lead time to initial deployment of ChiP Fab-2.\",\n        \"The sites are planned for ChiP Fab-2 and Fab-3, which will have a combined footprint of nearly one million square feet when built out.\",\n        \"The investment will substantially expand Vicor's manufacturing footprint beyond ChiP Fab-1 in Andover.\"\n      ],\n      \"relatedParties\": [\n        {\n          \"organizationName\": \"Vicor Corp.\",\n          \"role\": \"operator\",\n          \"supportingQuotes\": [\n            \"Vicor designs, manufactures and markets modular power components and complete power systems using its portfolio of patented technologies.\"\n          ]\n        }\n      ]\n    }\n  ]\n}\n```",
+      "settledUsd": 0.005497,
+      "label": {
+        "id": "n02",
+        "sourceSha256": "38e62a48742076bf52cb11f0fb0f38f931b1c83bcb9244b28a8488656d99df90",
+        "eventStatus": "supported",
+        "confidence": 0.92,
+        "sourceSufficient": false,
+        "expectedDisposition": "hold",
+        "dispositionReason": "Event of manufacturing facility expansion is clearly supported with specific locations and timeline. However, source provides no information about cleaning services purchasing responsibility, decision-maker identity, or procurement plans. Cleaning buyer cannot be inferred from facility operator role alone.",
+        "uncertainties": [
+          "No mention of cleaning services, janitorial procurement, or facility management vendors",
+          "No identification of specific decision-maker for facility services or operations",
+          "Construction timeline stated as 'approximately one-year lead time' but final occupancy/operational date not specified",
+          "Fab-3 deployment timetable explicitly not disclosed in source"
+        ],
+        "purchasingDecisionMaker": {
+          "certainty": "unresolved",
+          "organizationName": null,
+          "role": null,
+          "supportingQuotes": []
+        },
+        "events": [
+          {
+            "category": "opening_or_expansion",
+            "organizationName": "Vicor Corp.",
+            "actorRole": "operator",
+            "roleQuotes": [
+              "Vicor Corp. (NASDAQ: VICR) is acquiring two sites in New Hampshire to develop its second and third ChiP manufacturing facilities",
+              "The Andover, Massachusetts-based power technology company is purchasing a 334,000-square-foot building on 66 acres in Merrimack, New Hampshire, along with a separate 54-acre property in Hooksett."
+            ],
+            "facilityKind": "manufacturing/warehouses/distribution",
+            "facilityIdentity": "ChiP Fab-2 and Fab-3",
+            "city": "Merrimack, Hooksett",
+            "state": "NH",
+            "eventDate": null,
+            "dateBasis": "relative_to_publication",
+            "purchasingResponsibility": "unresolved",
+            "purchasingQuotes": [],
+            "purchasingDecisionMaker": {
+              "organizationName": null,
+              "supportingQuotes": []
+            },
+            "supportingQuotes": [
+              "Vicor expects an approximately one-year lead time to initial deployment of ChiP Fab-2.",
+              "The sites are planned for ChiP Fab-2 and Fab-3, which will have a combined footprint of nearly one million square feet when built out.",
+              "The investment will substantially expand Vicor's manufacturing footprint beyond ChiP Fab-1 in Andover."
+            ],
+            "relatedParties": [
+              {
+                "organizationName": "Vicor Corp.",
+                "role": "operator",
+                "supportingQuotes": [
+                  "Vicor designs, manufactures and markets modular power components and complete power systems using its portfolio of patented technologies."
+                ]
+              }
+            ]
+          }
+        ]
+      },
+      "confidence": 0.92,
+      "evidenceIssues": [
+        "events[0].quote_not_in_source",
+        "events[0].organization_not_cited",
+        "events[0].geography_not_cited",
+        "events[0].out_of_territory",
+        "events[0].event_date_not_cited",
+        "events[0].relationship_not_cited"
+      ],
+      "validationStatus": "needs_adjudication"
+    },
+    {
+      "id": "n03",
+      "sourceSha256": "fafb42e578909e15445124a5febc49b14e556d8cf446327cbf989b2aa2d29736",
+      "modelId": "claude-haiku-4-5",
+      "promptVersion": "field-independent-label-v1",
+      "reservationId": "1f9ccc6e-27dc-40d2-b929-38535696a1fe",
+      "reserveUsd": 0.040154,
+      "status": "received",
+      "dispatchedAt": "2026-12-09T04:51:28.195Z",
+      "servedModel": "claude-haiku-4-5-20251001",
+      "usage": {
+        "input_tokens": 1722,
+        "output_tokens": 299,
+        "cache_read_input_tokens": 0,
+        "cache_creation_input_tokens": 0,
+        "cache_creation": {
+          "ephemeral_5m_input_tokens": 0,
+          "ephemeral_1h_input_tokens": 0
+        }
+      },
+      "stopReason": "end_turn",
+      "response": "```json\n{\n  \"id\": \"n03\",\n  \"sourceSha256\": \"fafb42e578909e15445124a5febc49b14e556d8cf446327cbf989b2aa2d29736\",\n  \"eventStatus\": \"none\",\n  \"confidence\": 0.95,\n  \"sourceSufficient\": true,\n  \"expectedDisposition\": \"reject\",\n  \"dispositionReason\": \"The source describes abandonment of a planned bottling facility in Nashua, NH. No active event qualifies: the facility was never constructed or occupied, no hiring occurred, no regulatory compliance action is documented, and no active purchasing or renewal is evidenced. The company 'scuttled its bottling plans' and 'abandoned efforts,' pivoting entirely to California. This is a negative event (cancellation), not a supported category.\",\n  \"uncertainties\": [],\n  \"purchasingDecisionMaker\": {\n    \"certainty\": \"excluded\",\n    \"organizationName\": null,\n    \"role\": null,\n    \"supportingQuotes\": [\n      \"the company has abandoned efforts to create a bottling plant in the Nashua, NH, building it purchased almost two years ago\"\n    ]\n  },\n  \"events\": []\n}\n```",
+      "settledUsd": 0.003217,
+      "label": {
+        "id": "n03",
+        "sourceSha256": "fafb42e578909e15445124a5febc49b14e556d8cf446327cbf989b2aa2d29736",
+        "eventStatus": "none",
+        "confidence": 0.95,
+        "sourceSufficient": true,
+        "expectedDisposition": "reject",
+        "dispositionReason": "The source describes abandonment of a planned bottling facility in Nashua, NH. No active event qualifies: the facility was never constructed or occupied, no hiring occurred, no regulatory compliance action is documented, and no active purchasing or renewal is evidenced. The company 'scuttled its bottling plans' and 'abandoned efforts,' pivoting entirely to California. This is a negative event (cancellation), not a supported category.",
+        "uncertainties": [],
+        "purchasingDecisionMaker": {
+          "certainty": "excluded",
+          "organizationName": null,
+          "role": null,
+          "supportingQuotes": [
+            "the company has abandoned efforts to create a bottling plant in the Nashua, NH, building it purchased almost two years ago"
+          ]
+        },
+        "events": []
+      },
+      "confidence": 0.95,
+      "evidenceIssues": [],
+      "validationStatus": "source_checked"
+    },
+    {
+      "id": "n04",
+      "sourceSha256": "7222604ce968a33ca17a254a3d22d58a4ac5d4399ff2cbc41237520ff5839507",
+      "modelId": "claude-haiku-4-5",
+      "promptVersion": "field-independent-label-v1",
+      "reservationId": "3517a287-8c7e-4edd-8d1a-07221313b778",
+      "reserveUsd": 0.035534,
+      "status": "received",
+      "dispatchedAt": "2026-12-09T04:51:32.558Z",
+      "servedModel": "claude-haiku-4-5-20251001",
+      "usage": {
+        "input_tokens": 1152,
+        "output_tokens": 377,
+        "cache_read_input_tokens": 0,
+        "cache_creation_input_tokens": 0,
+        "cache_creation": {
+          "ephemeral_5m_input_tokens": 0,
+          "ephemeral_1h_input_tokens": 0
+        }
+      },
+      "stopReason": "end_turn",
+      "response": "```json\n{\n  \"id\": \"n04\",\n  \"sourceSha256\": \"7222604ce968a33ca17a254a3d22d58a4ac5d4399ff2cbc41237520ff5839507\",\n  \"eventStatus\": \"none\",\n  \"confidence\": 0.0,\n  \"sourceSufficient\": false,\n  \"expectedDisposition\": \"reject\",\n  \"dispositionReason\": \"Source describes a rejected proposal for a Department of Homeland Security ICE detention facility. The facility was never opened, never occupied, and the proposal was explicitly rejected by the governor. No commercial cleaning purchasing activity, facility operation, or occupancy event occurred. The source does not describe any of the allowed event categories: opening_or_expansion, regulatory_or_compliance, construction_turnover_or_occupancy, hiring_shortage, or active_purchasing_or_renewal. This is a political/regulatory news story about a failed proposal, not evidence of a facility event triggering cleaning procurement.\",\n  \"uncertainties\": [\n    \"No facility operation or occupancy occurred; proposal was rejected\",\n    \"No cleaning purchasing activity mentioned or implied\",\n    \"No facility operator identified\",\n    \"No construction completion or turnover mentioned\",\n    \"No hiring or staffing activity described\"\n  ],\n  \"purchasingDecisionMaker\": {\n    \"certainty\": \"excluded\",\n    \"organizationName\": null,\n    \"role\": null,\n    \"supportingQuotes\": [\n      \"the Department of Homeland Security will not move forward with the proposed facility\"\n    ]\n  },\n  \"events\": []\n}\n```",
+      "settledUsd": 0.003037,
+      "label": {
+        "id": "n04",
+        "sourceSha256": "7222604ce968a33ca17a254a3d22d58a4ac5d4399ff2cbc41237520ff5839507",
+        "eventStatus": "none",
+        "confidence": 0,
+        "sourceSufficient": false,
+        "expectedDisposition": "reject",
+        "dispositionReason": "Source describes a rejected proposal for a Department of Homeland Security ICE detention facility. The facility was never opened, never occupied, and the proposal was explicitly rejected by the governor. No commercial cleaning purchasing activity, facility operation, or occupancy event occurred. The source does not describe any of the allowed event categories: opening_or_expansion, regulatory_or_compliance, construction_turnover_or_occupancy, hiring_shortage, or active_purchasing_or_renewal. This is a political/regulatory news story about a failed proposal, not evidence of a facility event triggering cleaning procurement.",
+        "uncertainties": [
+          "No facility operation or occupancy occurred; proposal was rejected",
+          "No cleaning purchasing activity mentioned or implied",
+          "No facility operator identified",
+          "No construction completion or turnover mentioned",
+          "No hiring or staffing activity described"
+        ],
+        "purchasingDecisionMaker": {
+          "certainty": "excluded",
+          "organizationName": null,
+          "role": null,
+          "supportingQuotes": [
+            "the Department of Homeland Security will not move forward with the proposed facility"
+          ]
+        },
+        "events": []
+      },
+      "confidence": 0,
+      "evidenceIssues": [],
+      "validationStatus": "source_checked"
+    },
+    {
+      "id": "n06",
+      "sourceSha256": "284cabe66f47f135df75e9604d7fe246fe89ee774a9c7a8a31b4504ac5422459",
+      "modelId": "claude-haiku-4-5",
+      "promptVersion": "field-independent-label-v1",
+      "reservationId": "43c9879c-4775-48fc-abca-c3f60652bc69",
+      "reserveUsd": 0.03592,
+      "status": "received",
+      "dispatchedAt": "2026-12-09T04:51:36.776Z",
+      "servedModel": "claude-haiku-4-5-20251001",
+      "usage": {
+        "input_tokens": 1206,
+        "output_tokens": 973,
+        "cache_read_input_tokens": 0,
+        "cache_creation_input_tokens": 0,
+        "cache_creation": {
+          "ephemeral_5m_input_tokens": 0,
+          "ephemeral_1h_input_tokens": 0
+        }
+      },
+      "stopReason": "end_turn",
+      "response": "```json\n{\n  \"id\": \"n06\",\n  \"sourceSha256\": \"284cabe66f47f135df75e9604d7fe246fe89ee774a9c7a8a31b4504ac5422459\",\n  \"eventStatus\": \"supported\",\n  \"confidence\": 0.85,\n  \"sourceSufficient\": false,\n  \"expectedDisposition\": \"hold\",\n  \"dispositionReason\": \"Event of property sale/occupancy transition is clearly supported with facility details and location in geographic scope. However, cleaning purchasing responsibility cannot be established from this source. The tenant (VCA Animal Hospitals Inc.) is identified as responsible for capital expenses under triple-net lease, but no explicit reference to cleaning services, janitorial contracts, or cleaning purchasing decisions appears in the source. Cleaning buyer identity remains unresolved.\",\n  \"uncertainties\": [\n    \"No mention of cleaning services, janitorial operations, or facility maintenance contractors\",\n    \"Unclear whether VCA Animal Hospitals Inc. (tenant) or Hawthorne Medical Acquisitions LLC (new owner/landlord) would be responsible for cleaning purchasing\",\n    \"Triple-net lease structure suggests tenant responsibility for operating expenses, but cleaning is not explicitly addressed\",\n    \"No information about whether facility transition involved changes to cleaning service providers\"\n  ],\n  \"purchasingDecisionMaker\": {\n    \"certainty\": \"unresolved\",\n    \"organizationName\": null,\n    \"role\": null,\n    \"supportingQuotes\": []\n  },\n  \"events\": [\n    {\n      \"category\": \"construction_turnover_or_occupancy\",\n      \"organizationName\": \"VCA Daniel Webster Animal Hospital\",\n      \"actorRole\": \"tenant\",\n      \"roleQuotes\": [\n        \"The property is leased to VCA Animal Hospitals Inc., a subsidiary of Mars Inc., under a corporate-backed triple-net lease\",\n        \"It has operated at the location for 50 years and recently exercised a five-year lease renewal option eight months ahead of its deadline\"\n      ],\n      \"facilityKind\": \"veterinary facility\",\n      \"facilityIdentity\": \"VCA Daniel Webster Animal Hospital, 3 Hawthorne Drive near South River Road (U.S. Route 3)\",\n      \"city\": \"Bedford\",\n      \"state\": \"NH\",\n      \"eventDate\": \"2024\",\n      \"dateBasis\": \"not_stated\",\n      \"purchasingResponsibility\": \"unresolved\",\n      \"purchasingQuotes\": [],\n      \"purchasingDecisionMaker\": {\n        \"organizationName\": null,\n        \"supportingQuotes\": []\n      },\n      \"supportingQuotes\": [\n        \"VCA Daniel Webster Animal Hospital, a 7,250-square-foot veterinary facility in Bedford, New Hampshire, has sold for $3.3 million\",\n        \"The property attracted multiple offers during its first week on the market and closed within 30 days\",\n        \"The hospital, located at 3 Hawthorne Drive near South River Road (U.S. Route 3), sits on 1.32 acres and was built in 1976\",\n        \"It has operated at the location for 50 years and recently exercised a five-year lease renewal option eight months ahead of its deadline\"\n      ],\n      \"relatedParties\": [\n        {\n          \"organizationName\": \"Hawthorne Medical Acquisitions LLC\",\n          \"role\": \"landlord\",\n          \"supportingQuotes\": [\n            \"procured the buyer, Hawthorne Medical Acquisitions LLC\"\n          ]\n        },\n        {\n          \"organizationName\": \"DWAH Realty LLC\",\n          \"role\": \"landlord\",\n          \"supportingQuotes\": [\n            \"on behalf of the seller, DWAH Realty LLC\"\n          ]\n        },\n        {\n          \"organizationName\": \"Mars Inc.\",\n          \"role\": \"parent\",\n          \"supportingQuotes\": [\n            \"VCA Animal Hospitals Inc., a subsidiary of Mars Inc.\"\n          ]\n        }\n      ]\n    }\n  ]\n}\n```",
+      "settledUsd": 0.006071,
+      "label": {
+        "id": "n06",
+        "sourceSha256": "284cabe66f47f135df75e9604d7fe246fe89ee774a9c7a8a31b4504ac5422459",
+        "eventStatus": "supported",
+        "confidence": 0.85,
+        "sourceSufficient": false,
+        "expectedDisposition": "hold",
+        "dispositionReason": "Event of property sale/occupancy transition is clearly supported with facility details and location in geographic scope. However, cleaning purchasing responsibility cannot be established from this source. The tenant (VCA Animal Hospitals Inc.) is identified as responsible for capital expenses under triple-net lease, but no explicit reference to cleaning services, janitorial contracts, or cleaning purchasing decisions appears in the source. Cleaning buyer identity remains unresolved.",
+        "uncertainties": [
+          "No mention of cleaning services, janitorial operations, or facility maintenance contractors",
+          "Unclear whether VCA Animal Hospitals Inc. (tenant) or Hawthorne Medical Acquisitions LLC (new owner/landlord) would be responsible for cleaning purchasing",
+          "Triple-net lease structure suggests tenant responsibility for operating expenses, but cleaning is not explicitly addressed",
+          "No information about whether facility transition involved changes to cleaning service providers"
+        ],
+        "purchasingDecisionMaker": {
+          "certainty": "unresolved",
+          "organizationName": null,
+          "role": null,
+          "supportingQuotes": []
+        },
+        "events": [
+          {
+            "category": "construction_turnover_or_occupancy",
+            "organizationName": "VCA Daniel Webster Animal Hospital",
+            "actorRole": "tenant",
+            "roleQuotes": [
+              "The property is leased to VCA Animal Hospitals Inc., a subsidiary of Mars Inc., under a corporate-backed triple-net lease",
+              "It has operated at the location for 50 years and recently exercised a five-year lease renewal option eight months ahead of its deadline"
+            ],
+            "facilityKind": "veterinary facility",
+            "facilityIdentity": "VCA Daniel Webster Animal Hospital, 3 Hawthorne Drive near South River Road (U.S. Route 3)",
+            "city": "Bedford",
+            "state": "NH",
+            "eventDate": "2024",
+            "dateBasis": "not_stated",
+            "purchasingResponsibility": "unresolved",
+            "purchasingQuotes": [],
+            "purchasingDecisionMaker": {
+              "organizationName": null,
+              "supportingQuotes": []
+            },
+            "supportingQuotes": [
+              "VCA Daniel Webster Animal Hospital, a 7,250-square-foot veterinary facility in Bedford, New Hampshire, has sold for $3.3 million",
+              "The property attracted multiple offers during its first week on the market and closed within 30 days",
+              "The hospital, located at 3 Hawthorne Drive near South River Road (U.S. Route 3), sits on 1.32 acres and was built in 1976",
+              "It has operated at the location for 50 years and recently exercised a five-year lease renewal option eight months ahead of its deadline"
+            ],
+            "relatedParties": [
+              {
+                "organizationName": "Hawthorne Medical Acquisitions LLC",
+                "role": "landlord",
+                "supportingQuotes": [
+                  "procured the buyer, Hawthorne Medical Acquisitions LLC"
+                ]
+              },
+              {
+                "organizationName": "DWAH Realty LLC",
+                "role": "landlord",
+                "supportingQuotes": [
+                  "on behalf of the seller, DWAH Realty LLC"
+                ]
+              },
+              {
+                "organizationName": "Mars Inc.",
+                "role": "parent",
+                "supportingQuotes": [
+                  "VCA Animal Hospitals Inc., a subsidiary of Mars Inc."
+                ]
+              }
+            ]
+          }
+        ]
+      },
+      "confidence": 0.85,
+      "evidenceIssues": [
+        "events[0].facility_not_cited",
+        "events[0].event_date_not_cited"
+      ],
+      "validationStatus": "needs_adjudication"
+    },
+    {
+      "id": "n07",
+      "sourceSha256": "dce464502a3653bf8350ec9e00286fcaa3ae833f957dd08464997b1f1461d403",
+      "modelId": "claude-haiku-4-5",
+      "promptVersion": "field-independent-label-v1",
+      "reservationId": "962c6819-3536-4744-b9cb-e4dd56d867ce",
+      "reserveUsd": 0.036214,
+      "status": "received",
+      "dispatchedAt": "2026-12-09T04:51:45.150Z",
+      "servedModel": "claude-haiku-4-5-20251001",
+      "usage": {
+        "input_tokens": 1204,
+        "output_tokens": 797,
+        "cache_read_input_tokens": 0,
+        "cache_creation_input_tokens": 0,
+        "cache_creation": {
+          "ephemeral_5m_input_tokens": 0,
+          "ephemeral_1h_input_tokens": 0
+        }
+      },
+      "stopReason": "end_turn",
+      "response": "```json\n{\n  \"id\": \"n07\",\n  \"sourceSha256\": \"dce464502a3653bf8350ec9e00286fcaa3ae833f957dd08464997b1f1461d403\",\n  \"eventStatus\": \"supported\",\n  \"confidence\": 0.92,\n  \"sourceSufficient\": false,\n  \"expectedDisposition\": \"hold\",\n  \"dispositionReason\": \"Event of expansion/relocation is clearly supported with facility details and dates. However, source does not establish cleaning purchasing responsibility or identify a cleaning decision-maker. The tenant (IMS) is the operator, but no evidence indicates who manages facility cleaning or purchasing decisions for cleaning services.\",\n  \"uncertainties\": [\n    \"Cleaning purchasing responsibility is not addressed in source\",\n    \"No cleaning decision-maker identified\",\n    \"Exact move/occupancy date not stated; only lease arrangement confirmed\",\n    \"Property management structure and cleaning service arrangements unknown\"\n  ],\n  \"purchasingDecisionMaker\": {\n    \"certainty\": \"unresolved\",\n    \"organizationName\": null,\n    \"role\": null,\n    \"supportingQuotes\": []\n  },\n  \"events\": [\n    {\n      \"category\": \"opening_or_expansion\",\n      \"organizationName\": \"Intelligent Manufacturing Solutions (IMS)\",\n      \"actorRole\": \"tenant\",\n      \"roleQuotes\": [\n        \"The tenant is circuit board assembly company, Intelligent Manufacturing Solutions (\\\"IMS\\\")\",\n        \"The new lease will allow IMS to double the size of its operations to meet rising demand\"\n      ],\n      \"facilityKind\": \"manufacturing/light assembly\",\n      \"facilityIdentity\": \"12 Innovation Way, Londonderry, NH; 86,954 square feet\",\n      \"city\": \"Londonderry\",\n      \"state\": \"NH\",\n      \"eventDate\": null,\n      \"dateBasis\": \"not_stated\",\n      \"purchasingResponsibility\": \"unresolved\",\n      \"purchasingQuotes\": [],\n      \"purchasingDecisionMaker\": {\n        \"organizationName\": null,\n        \"supportingQuotes\": []\n      },\n      \"supportingQuotes\": [\n        \"Newmark arranged a new 86,954-square-foot lease at 12 Innovation Way, a light industrial property in Londonderry, NH\",\n        \"The new lease will allow IMS to double the size of its operations to meet rising demand\",\n        \"The company will relocate from 645 Harvey Rd. in Manchester\",\n        \"12 Innovation Way is a Class A office, manufacturing and light assembly property adjacent to Manchester-Boston Regional Airport\"\n      ],\n      \"relatedParties\": [\n        {\n          \"organizationName\": \"R.J. Kelly\",\n          \"role\": \"landlord\",\n          \"supportingQuotes\": [\n            \"Executive managing directors Rich Ruggiero, Brian Pinch and Tyler McGrail represented the landlord, R.J. Kelly, in lease negotiations\"\n          ]\n        },\n        {\n          \"organizationName\": \"Newmark\",\n          \"role\": \"broker\",\n          \"supportingQuotes\": [\n            \"Newmark arranged a new 86,954-square-foot lease at 12 Innovation Way\"\n          ]\n        }\n      ]\n    }\n  ]\n}\n```",
+      "settledUsd": 0.005189,
+      "label": {
+        "id": "n07",
+        "sourceSha256": "dce464502a3653bf8350ec9e00286fcaa3ae833f957dd08464997b1f1461d403",
+        "eventStatus": "supported",
+        "confidence": 0.92,
+        "sourceSufficient": false,
+        "expectedDisposition": "hold",
+        "dispositionReason": "Event of expansion/relocation is clearly supported with facility details and dates. However, source does not establish cleaning purchasing responsibility or identify a cleaning decision-maker. The tenant (IMS) is the operator, but no evidence indicates who manages facility cleaning or purchasing decisions for cleaning services.",
+        "uncertainties": [
+          "Cleaning purchasing responsibility is not addressed in source",
+          "No cleaning decision-maker identified",
+          "Exact move/occupancy date not stated; only lease arrangement confirmed",
+          "Property management structure and cleaning service arrangements unknown"
+        ],
+        "purchasingDecisionMaker": {
+          "certainty": "unresolved",
+          "organizationName": null,
+          "role": null,
+          "supportingQuotes": []
+        },
+        "events": [
+          {
+            "category": "opening_or_expansion",
+            "organizationName": "Intelligent Manufacturing Solutions (IMS)",
+            "actorRole": "tenant",
+            "roleQuotes": [
+              "The tenant is circuit board assembly company, Intelligent Manufacturing Solutions (\"IMS\")",
+              "The new lease will allow IMS to double the size of its operations to meet rising demand"
+            ],
+            "facilityKind": "manufacturing/light assembly",
+            "facilityIdentity": "12 Innovation Way, Londonderry, NH; 86,954 square feet",
+            "city": "Londonderry",
+            "state": "NH",
+            "eventDate": null,
+            "dateBasis": "not_stated",
+            "purchasingResponsibility": "unresolved",
+            "purchasingQuotes": [],
+            "purchasingDecisionMaker": {
+              "organizationName": null,
+              "supportingQuotes": []
+            },
+            "supportingQuotes": [
+              "Newmark arranged a new 86,954-square-foot lease at 12 Innovation Way, a light industrial property in Londonderry, NH",
+              "The new lease will allow IMS to double the size of its operations to meet rising demand",
+              "The company will relocate from 645 Harvey Rd. in Manchester",
+              "12 Innovation Way is a Class A office, manufacturing and light assembly property adjacent to Manchester-Boston Regional Airport"
+            ],
+            "relatedParties": [
+              {
+                "organizationName": "R.J. Kelly",
+                "role": "landlord",
+                "supportingQuotes": [
+                  "Executive managing directors Rich Ruggiero, Brian Pinch and Tyler McGrail represented the landlord, R.J. Kelly, in lease negotiations"
+                ]
+              },
+              {
+                "organizationName": "Newmark",
+                "role": "broker",
+                "supportingQuotes": [
+                  "Newmark arranged a new 86,954-square-foot lease at 12 Innovation Way"
+                ]
+              }
+            ]
+          }
+        ]
+      },
+      "confidence": 0.92,
+      "evidenceIssues": [
+        "events[0].role_evidence_missing",
+        "events[0].organization_not_cited",
+        "events[0].facility_not_cited",
+        "events[0].event_date_not_cited",
+        "events[0].relationship_not_cited"
+      ],
+      "validationStatus": "needs_adjudication"
+    },
+    {
+      "id": "n08",
+      "sourceSha256": "bc65837964b9b8489943c5cd4a569c7bca922b88b8b66bad574c9b365254015f",
+      "modelId": "claude-haiku-4-5",
+      "promptVersion": "field-independent-label-v1",
+      "reservationId": "822f0144-e030-4a05-98e6-5242a5206f53",
+      "reserveUsd": 0.052968,
+      "status": "received",
+      "dispatchedAt": "2026-12-09T04:51:52.454Z",
+      "servedModel": "claude-haiku-4-5-20251001",
+      "usage": {
+        "input_tokens": 3064,
+        "output_tokens": 1043,
+        "cache_read_input_tokens": 0,
+        "cache_creation_input_tokens": 0,
+        "cache_creation": {
+          "ephemeral_5m_input_tokens": 0,
+          "ephemeral_1h_input_tokens": 0
+        }
+      },
+      "stopReason": "end_turn",
+      "response": "```json\n{\n  \"id\": \"n08\",\n  \"sourceSha256\": \"bc65837964b9b8489943c5cd4a569d7bca922b88b8b66bad574c9b365254015f\",\n  \"eventStatus\": \"supported\",\n  \"confidence\": 0.92,\n  \"sourceSufficient\": false,\n  \"expectedDisposition\": \"hold\",\n  \"dispositionReason\": \"Event is clearly supported: construction_turnover_or_occupancy with confirmed contractor and facility details. However, cleaning purchasing responsibility is not addressed in source. No evidence identifies who makes cleaning purchasing decisions for the facility operator or property management.\",\n  \"uncertainties\": [\n    \"Cleaning purchasing responsibility unresolved—source does not address cleaning services, janitorial contracts, or decision-makers for facility maintenance cleaning\",\n    \"Facility operator identity ambiguous—DeLucia and De Lise are commercial real estate partners/developers; unclear if they operate the completed apartment complex or if a property manager was engaged\",\n    \"Project completion date stated as 'opened this year' but no specific date provided; publication date of article unknown\"\n  ],\n  \"purchasingDecisionMaker\": {\n    \"certainty\": \"unresolved\",\n    \"organizationName\": null,\n    \"role\": null,\n    \"supportingQuotes\": []\n  },\n  \"events\": [\n    {\n      \"category\": \"construction_turnover_or_occupancy\",\n      \"organizationName\": \"Rendezvous on Elm\",\n      \"actorRole\": \"contractor\",\n      \"roleQuotes\": [\n        \"Eastern Mechanical reconfigured the entire plumbing and heating systems, installing energy-efficient heat pumps and custom water heating units to meet modern standards\",\n        \"Eastern Mechanical of New Hampshire reconfigured the entire HVAC system for the complex\"\n      ],\n      \"facilityKind\": \"commercial property/offices converted to residential apartments\",\n      \"facilityIdentity\": \"Rendezvous on Elm (formerly Dunlap Building)\",\n      \"city\": \"Manchester\",\n      \"state\": \"NH\",\n      \"eventDate\": \"2024\",\n      \"dateBasis\": \"relative_to_publication\",\n      \"purchasingResponsibility\": \"unresolved\",\n      \"purchasingQuotes\": [],\n      \"purchasingDecisionMaker\": {\n        \"organizationName\": null,\n        \"supportingQuotes\": []\n      },\n      \"supportingQuotes\": [\n        \"Rendezvous on Elm, a new apartment building in Manchester, NH, was built in 1879 and was originally named the Dunlap Building.\",\n        \"The building was largely vacant until commercial real estate partners Anthony DeLucia and David De Lise began a $10 million, multi-year project to convert the building into a 27-unit apartment complex called Rendezvous on Elm that opened this year.\",\n        \"The five-story brick building, whose tenants included architects, retail stores and social clubs, was named to the National Register of Historic Places in 2004.\",\n        \"Eastern Mechanical is a full-service mechanical contractor that has been in business since 2016, licensed in both New Hampshire and Massachusetts.\"\n      ],\n      \"relatedParties\": [\n        {\n          \"organizationName\": \"Eastern Mechanical\",\n          \"role\": \"contractor\",\n          \"supportingQuotes\": [\n            \"The team at Eastern Mechanical faced that task in the renovation of the Dunlap Building in Manchester, N.H.\",\n            \"Eastern Mechanical Owner Robert Fichera\"\n          ]\n        },\n        {\n          \"organizationName\": \"DeStefano and Associates\",\n          \"role\": \"contractor\",\n          \"supportingQuotes\": [\n            \"the DeStefano and Associates design-and-build team and project manager Robert Fournier, along with architect Stephen Fleshman, went to extremes to take a 19-century structure compatible with 21st century living\"\n          ]\n        },\n        {\n          \"organizationName\": \"Anthony DeLucia and David De Lise\",\n          \"role\": \"other\",\n          \"supportingQuotes\": [\n            \"commercial real estate partners Anthony DeLucia and David De Lise began a $10 million, multi-year project to convert the building into a 27-unit apartment complex\"\n          ]\n        }\n      ]\n    }\n  ]\n}\n```",
+      "settledUsd": 0.008279,
+      "label": {
+        "id": "n08",
+        "sourceSha256": "bc65837964b9b8489943c5cd4a569d7bca922b88b8b66bad574c9b365254015f",
+        "eventStatus": "supported",
+        "confidence": 0.92,
+        "sourceSufficient": false,
+        "expectedDisposition": "hold",
+        "dispositionReason": "Event is clearly supported: construction_turnover_or_occupancy with confirmed contractor and facility details. However, cleaning purchasing responsibility is not addressed in source. No evidence identifies who makes cleaning purchasing decisions for the facility operator or property management.",
+        "uncertainties": [
+          "Cleaning purchasing responsibility unresolved—source does not address cleaning services, janitorial contracts, or decision-makers for facility maintenance cleaning",
+          "Facility operator identity ambiguous—DeLucia and De Lise are commercial real estate partners/developers; unclear if they operate the completed apartment complex or if a property manager was engaged",
+          "Project completion date stated as 'opened this year' but no specific date provided; publication date of article unknown"
+        ],
+        "purchasingDecisionMaker": {
+          "certainty": "unresolved",
+          "organizationName": null,
+          "role": null,
+          "supportingQuotes": []
+        },
+        "events": [
+          {
+            "category": "construction_turnover_or_occupancy",
+            "organizationName": "Rendezvous on Elm",
+            "actorRole": "contractor",
+            "roleQuotes": [
+              "Eastern Mechanical reconfigured the entire plumbing and heating systems, installing energy-efficient heat pumps and custom water heating units to meet modern standards",
+              "Eastern Mechanical of New Hampshire reconfigured the entire HVAC system for the complex"
+            ],
+            "facilityKind": "commercial property/offices converted to residential apartments",
+            "facilityIdentity": "Rendezvous on Elm (formerly Dunlap Building)",
+            "city": "Manchester",
+            "state": "NH",
+            "eventDate": "2024",
+            "dateBasis": "relative_to_publication",
+            "purchasingResponsibility": "unresolved",
+            "purchasingQuotes": [],
+            "purchasingDecisionMaker": {
+              "organizationName": null,
+              "supportingQuotes": []
+            },
+            "supportingQuotes": [
+              "Rendezvous on Elm, a new apartment building in Manchester, NH, was built in 1879 and was originally named the Dunlap Building.",
+              "The building was largely vacant until commercial real estate partners Anthony DeLucia and David De Lise began a $10 million, multi-year project to convert the building into a 27-unit apartment complex called Rendezvous on Elm that opened this year.",
+              "The five-story brick building, whose tenants included architects, retail stores and social clubs, was named to the National Register of Historic Places in 2004.",
+              "Eastern Mechanical is a full-service mechanical contractor that has been in business since 2016, licensed in both New Hampshire and Massachusetts."
+            ],
+            "relatedParties": [
+              {
+                "organizationName": "Eastern Mechanical",
+                "role": "contractor",
+                "supportingQuotes": [
+                  "The team at Eastern Mechanical faced that task in the renovation of the Dunlap Building in Manchester, N.H.",
+                  "Eastern Mechanical Owner Robert Fichera"
+                ]
+              },
+              {
+                "organizationName": "DeStefano and Associates",
+                "role": "contractor",
+                "supportingQuotes": [
+                  "the DeStefano and Associates design-and-build team and project manager Robert Fournier, along with architect Stephen Fleshman, went to extremes to take a 19-century structure compatible with 21st century living"
+                ]
+              },
+              {
+                "organizationName": "Anthony DeLucia and David De Lise",
+                "role": "other",
+                "supportingQuotes": [
+                  "commercial real estate partners Anthony DeLucia and David De Lise began a $10 million, multi-year project to convert the building into a 27-unit apartment complex"
+                ]
+              }
+            ]
+          }
+        ]
+      },
+      "confidence": 0.92,
+      "evidenceIssues": [
+        "source_identity_mismatch"
+      ],
+      "validationStatus": "needs_adjudication"
+    },
+    {
+      "id": "n09",
+      "sourceSha256": "1632cc194765db9f889f8dcaa0b3ac857a586277144f484eb075c2a3aff1b4a9",
+      "modelId": "claude-haiku-4-5",
+      "promptVersion": "field-independent-label-v1",
+      "reservationId": "129b3021-2656-4f61-94bf-724e60b80169",
+      "reserveUsd": 0.037952,
+      "status": "received",
+      "dispatchedAt": "2026-12-09T04:52:04.256Z",
+      "servedModel": "claude-haiku-4-5-20251001",
+      "usage": {
+        "input_tokens": 1364,
+        "output_tokens": 1192,
+        "cache_read_input_tokens": 0,
+        "cache_creation_input_tokens": 0,
+        "cache_creation": {
+          "ephemeral_5m_input_tokens": 0,
+          "ephemeral_1h_input_tokens": 0
+        }
+      },
+      "stopReason": "end_turn",
+      "response": "```json\n{\n  \"id\": \"n09\",\n  \"sourceSha256\": \"1632cc194765db9f889f8dcaa0b3ac857a586277144f484eb075c2a3aff1b4a9\",\n  \"eventStatus\": \"supported\",\n  \"confidence\": 0.95,\n  \"sourceSufficient\": false,\n  \"expectedDisposition\": \"hold\",\n  \"dispositionReason\": \"Event is clearly supported: Aramark recommended for custodial services contract covering 32 school and city buildings in Manchester. However, purchasing responsibility cannot be definitively established from this source. While the Manchester Board of School Committee recommended the contract, the source does not explicitly confirm whether Aramark (as contractor) or the School District (as operator/buyer) holds purchasing decision authority. The source describes the recommendation process but not the final purchasing authority structure.\",\n  \"uncertainties\": [\n    \"Whether Manchester School District or Board of School Committee is the actual purchasing decision-maker\",\n    \"Whether contract approval on April 13 was finalized\",\n    \"Exact scope of facilities (32 school and city buildings vs. 56 facilities for maintenance)\",\n    \"Whether cleaning is primary service or bundled with maintenance\"\n  ],\n  \"purchasingDecisionMaker\": {\n    \"certainty\": \"unresolved\",\n    \"organizationName\": null,\n    \"role\": null,\n    \"supportingQuotes\": [\n      \"The Manchester Board of School Committee's Committee on Finance and Facilities narrowly recommended a new Fiscal Year 2027 contract with Aramark\",\n      \"Final approval of the contract will be determined by acceptance of the committee's report during the full Board of School Committee Meeting on April 13\"\n    ]\n  },\n  \"events\": [\n    {\n      \"category\": \"active_purchasing_or_renewal\",\n      \"organizationName\": \"Manchester School District\",\n      \"actorRole\": \"operator\",\n      \"roleQuotes\": [\n        \"Aramark, the Manchester School District's current custodial services and preventative maintenance provider\"\n      ],\n      \"facilityKind\": \"managed schools/campuses\",\n      \"facilityIdentity\": \"32 school and city buildings; 56 facilities for preventative maintenance and life safety testing\",\n      \"city\": \"Manchester\",\n      \"state\": \"NH\",\n      \"eventDate\": \"2026-04-08\",\n      \"dateBasis\": \"stated_in_source\",\n      \"purchasingResponsibility\": \"unresolved\",\n      \"purchasingQuotes\": [],\n      \"purchasingDecisionMaker\": {\n        \"organizationName\": \"Manchester Board of School Committee\",\n        \"supportingQuotes\": [\n          \"The Manchester Board of School Committee's Committee on Finance and Facilities narrowly recommended a new Fiscal Year 2027 contract with Aramark during their April 8, 2026 meeting\"\n        ]\n      },\n      \"supportingQuotes\": [\n        \"Aramark, the Manchester School District's current custodial services and preventative maintenance provider provided the lowest bid in a recent request for proposals providing custodial services for 32 school and city buildings totaling approximately 2.79 million square feet as well as preventative maintenance and life safety testing across 56 facilities\",\n        \"The bid, proposed at $5,630,843.79; also provided more full-time staff than the other bids coming from ABM and SJ Services\",\n        \"That amount represents a $789,642 increase over the final total given to Aramark in Fiscal Year 2026\",\n        \"In the new proposal, Aramark representatives promised to fill an empty general management position and a higher emphasis on addressing various concerns\",\n        \"The new proposal also notes that Aramark will introduce cleaning robots into schools for more mundane tasks to free up staff for other issues of higher importance\",\n        \"The proposal also has a one-year trial period provision\"\n      ],\n      \"relatedParties\": [\n        {\n          \"organizationName\": \"Aramark\",\n          \"role\": \"contractor\",\n          \"supportingQuotes\": [\n            \"Aramark Vice President Brian Bilthuis told the board that the new proposal veers away from APPA standards\",\n            \"If we're not delivering on something, that's our responsibility\"\n          ]\n        },\n        {\n          \"organizationName\": \"ABM\",\n          \"role\": \"contractor\",\n          \"supportingQuotes\": [\n            \"other bids coming from ABM and SJ Services\"\n          ]\n        },\n        {\n          \"organizationName\": \"SJ Services\",\n          \"role\": \"contractor\",\n          \"supportingQuotes\": [\n            \"other bids coming from ABM and SJ Services\"\n          ]\n        },\n        {\n          \"organizationName\": \"Manchester Department of Public Works\",\n          \"role\": \"other\",\n          \"supportingQuotes\": [\n            \"Manchester Department of Public Works Director Tim Cloughterty, one of the individuals testifying to the committee regarding the bid\"\n          ]\n        }\n      ]\n    }\n  ]\n}\n```",
+      "settledUsd": 0.007324,
+      "label": {
+        "id": "n09",
+        "sourceSha256": "1632cc194765db9f889f8dcaa0b3ac857a586277144f484eb075c2a3aff1b4a9",
+        "eventStatus": "supported",
+        "confidence": 0.95,
+        "sourceSufficient": false,
+        "expectedDisposition": "hold",
+        "dispositionReason": "Event is clearly supported: Aramark recommended for custodial services contract covering 32 school and city buildings in Manchester. However, purchasing responsibility cannot be definitively established from this source. While the Manchester Board of School Committee recommended the contract, the source does not explicitly confirm whether Aramark (as contractor) or the School District (as operator/buyer) holds purchasing decision authority. The source describes the recommendation process but not the final purchasing authority structure.",
+        "uncertainties": [
+          "Whether Manchester School District or Board of School Committee is the actual purchasing decision-maker",
+          "Whether contract approval on April 13 was finalized",
+          "Exact scope of facilities (32 school and city buildings vs. 56 facilities for maintenance)",
+          "Whether cleaning is primary service or bundled with maintenance"
+        ],
+        "purchasingDecisionMaker": {
+          "certainty": "unresolved",
+          "organizationName": null,
+          "role": null,
+          "supportingQuotes": [
+            "The Manchester Board of School Committee's Committee on Finance and Facilities narrowly recommended a new Fiscal Year 2027 contract with Aramark",
+            "Final approval of the contract will be determined by acceptance of the committee's report during the full Board of School Committee Meeting on April 13"
+          ]
+        },
+        "events": [
+          {
+            "category": "active_purchasing_or_renewal",
+            "organizationName": "Manchester School District",
+            "actorRole": "operator",
+            "roleQuotes": [
+              "Aramark, the Manchester School District's current custodial services and preventative maintenance provider"
+            ],
+            "facilityKind": "managed schools/campuses",
+            "facilityIdentity": "32 school and city buildings; 56 facilities for preventative maintenance and life safety testing",
+            "city": "Manchester",
+            "state": "NH",
+            "eventDate": "2026-04-08",
+            "dateBasis": "stated_in_source",
+            "purchasingResponsibility": "unresolved",
+            "purchasingQuotes": [],
+            "purchasingDecisionMaker": {
+              "organizationName": "Manchester Board of School Committee",
+              "supportingQuotes": [
+                "The Manchester Board of School Committee's Committee on Finance and Facilities narrowly recommended a new Fiscal Year 2027 contract with Aramark during their April 8, 2026 meeting"
+              ]
+            },
+            "supportingQuotes": [
+              "Aramark, the Manchester School District's current custodial services and preventative maintenance provider provided the lowest bid in a recent request for proposals providing custodial services for 32 school and city buildings totaling approximately 2.79 million square feet as well as preventative maintenance and life safety testing across 56 facilities",
+              "The bid, proposed at $5,630,843.79; also provided more full-time staff than the other bids coming from ABM and SJ Services",
+              "That amount represents a $789,642 increase over the final total given to Aramark in Fiscal Year 2026",
+              "In the new proposal, Aramark representatives promised to fill an empty general management position and a higher emphasis on addressing various concerns",
+              "The new proposal also notes that Aramark will introduce cleaning robots into schools for more mundane tasks to free up staff for other issues of higher importance",
+              "The proposal also has a one-year trial period provision"
+            ],
+            "relatedParties": [
+              {
+                "organizationName": "Aramark",
+                "role": "contractor",
+                "supportingQuotes": [
+                  "Aramark Vice President Brian Bilthuis told the board that the new proposal veers away from APPA standards",
+                  "If we're not delivering on something, that's our responsibility"
+                ]
+              },
+              {
+                "organizationName": "ABM",
+                "role": "contractor",
+                "supportingQuotes": [
+                  "other bids coming from ABM and SJ Services"
+                ]
+              },
+              {
+                "organizationName": "SJ Services",
+                "role": "contractor",
+                "supportingQuotes": [
+                  "other bids coming from ABM and SJ Services"
+                ]
+              },
+              {
+                "organizationName": "Manchester Department of Public Works",
+                "role": "other",
+                "supportingQuotes": [
+                  "Manchester Department of Public Works Director Tim Cloughterty, one of the individuals testifying to the committee regarding the bid"
+                ]
+              }
+            ]
+          }
+        ]
+      },
+      "confidence": 0.95,
+      "evidenceIssues": [
+        "events[0].quote_not_in_source",
+        "events[0].role_evidence_missing",
+        "events[0].facility_not_cited",
+        "events[0].event_date_not_cited",
+        "events[0].relationship_not_cited"
+      ],
+      "validationStatus": "needs_adjudication"
+    },
+    {
+      "id": "n11",
+      "sourceSha256": "d58581d047abf918255b68ad5e12bdc764bb6cff5fa20e2639f05c5305a2d41f",
+      "modelId": "claude-haiku-4-5",
+      "promptVersion": "field-independent-label-v1",
+      "reservationId": "6e21fc02-f289-44a6-aca2-33d71efe8f77",
+      "reserveUsd": 0.036262,
+      "status": "received",
+      "dispatchedAt": "2026-12-09T04:52:13.885Z",
+      "servedModel": "claude-haiku-4-5-20251001",
+      "usage": {
+        "input_tokens": 1288,
+        "output_tokens": 883,
+        "cache_read_input_tokens": 0,
+        "cache_creation_input_tokens": 0,
+        "cache_creation": {
+          "ephemeral_5m_input_tokens": 0,
+          "ephemeral_1h_input_tokens": 0
+        }
+      },
+      "stopReason": "end_turn",
+      "response": "```json\n{\n  \"id\": \"n11\",\n  \"sourceSha256\": \"d58581d047abf918255b68ad5e12bdc764bb6cff5fa20e2639f05c5305a2d41f\",\n  \"eventStatus\": \"supported\",\n  \"confidence\": 0.95,\n  \"sourceSufficient\": false,\n  \"expectedDisposition\": \"hold\",\n  \"dispositionReason\": \"Event of facility closure is clearly supported with strong evidence. However, the source provides no information about cleaning services, cleaning purchasing responsibility, or cleaning buyer identity. The facility closure itself is documented, but cleaning-related purchasing decisions are not addressed in this source.\",\n  \"uncertainties\": [\n    \"No information provided about cleaning services or cleaning purchasing responsibility\",\n    \"No identification of cleaning buyer or facility management contact\",\n    \"Exact closure date stated as 'early next year' but not specified precisely\",\n    \"No details on facility transition, decommissioning, or post-closure cleaning requirements\"\n  ],\n  \"purchasingDecisionMaker\": {\n    \"certainty\": \"unresolved\",\n    \"organizationName\": null,\n    \"role\": null,\n    \"supportingQuotes\": []\n  },\n  \"events\": [\n    {\n      \"category\": \"construction_turnover_or_occupancy\",\n      \"organizationName\": \"Anheuser-Busch (AB InBev)\",\n      \"actorRole\": \"operator\",\n      \"roleQuotes\": [\n        \"Anheuser-Busch will close its beer manufacturing plant in Merrimack early next year, the beverage maker announced Thursday\",\n        \"The factory, which first opened its doors in 1970, employs approximately 125 full-time workers in New Hampshire\"\n      ],\n      \"facilityKind\": \"manufacturing/warehouses/distribution\",\n      \"facilityIdentity\": \"Anheuser-Busch Merrimack brewery\",\n      \"city\": \"Merrimack\",\n      \"state\": \"NH\",\n      \"eventDate\": null,\n      \"dateBasis\": \"not_stated\",\n      \"purchasingResponsibility\": \"unresolved\",\n      \"purchasingQuotes\": [],\n      \"purchasingDecisionMaker\": {\n        \"organizationName\": null,\n        \"supportingQuotes\": []\n      },\n      \"supportingQuotes\": [\n        \"Anheuser-Busch will close its beer manufacturing plant in Merrimack early next year, the beverage maker announced Thursday, shuttering a facility that's been in operation for more than 50 years\",\n        \"The factory, which first opened its doors in 1970, employs approximately 125 full-time workers in New Hampshire\",\n        \"Its facility in Merrimack encompasses 300-acres along the Merrimack River and includes sporting fields and a horse stable\"\n      ],\n      \"relatedParties\": [\n        {\n          \"organizationName\": \"AB InBev\",\n          \"role\": \"parent_company\",\n          \"supportingQuotes\": [\n            \"AB InBev, the company created in 2008 following the acquisition of Anheuser-Busch by Belgium beer giant InBev, is the world's largest brewer\"\n          ]\n        },\n        {\n          \"organizationName\": \"Town of Merrimack\",\n          \"role\": \"landlord/municipal_authority\",\n          \"supportingQuotes\": [\n            \"Merrimack officials are also worried about what it will mean for their town's finances\",\n            \"The town modified its wastewater and sewage operations to accommodate the large amount of liquid moving through the plant\"\n          ]\n        }\n      ]\n    }\n  ]\n}\n```",
+      "settledUsd": 0.005703,
+      "label": {
+        "id": "n11",
+        "sourceSha256": "d58581d047abf918255b68ad5e12bdc764bb6cff5fa20e2639f05c5305a2d41f",
+        "eventStatus": "supported",
+        "confidence": 0.95,
+        "sourceSufficient": false,
+        "expectedDisposition": "hold",
+        "dispositionReason": "Event of facility closure is clearly supported with strong evidence. However, the source provides no information about cleaning services, cleaning purchasing responsibility, or cleaning buyer identity. The facility closure itself is documented, but cleaning-related purchasing decisions are not addressed in this source.",
+        "uncertainties": [
+          "No information provided about cleaning services or cleaning purchasing responsibility",
+          "No identification of cleaning buyer or facility management contact",
+          "Exact closure date stated as 'early next year' but not specified precisely",
+          "No details on facility transition, decommissioning, or post-closure cleaning requirements"
+        ],
+        "purchasingDecisionMaker": {
+          "certainty": "unresolved",
+          "organizationName": null,
+          "role": null,
+          "supportingQuotes": []
+        },
+        "events": [
+          {
+            "category": "construction_turnover_or_occupancy",
+            "organizationName": "Anheuser-Busch (AB InBev)",
+            "actorRole": "operator",
+            "roleQuotes": [
+              "Anheuser-Busch will close its beer manufacturing plant in Merrimack early next year, the beverage maker announced Thursday",
+              "The factory, which first opened its doors in 1970, employs approximately 125 full-time workers in New Hampshire"
+            ],
+            "facilityKind": "manufacturing/warehouses/distribution",
+            "facilityIdentity": "Anheuser-Busch Merrimack brewery",
+            "city": "Merrimack",
+            "state": "NH",
+            "eventDate": null,
+            "dateBasis": "not_stated",
+            "purchasingResponsibility": "unresolved",
+            "purchasingQuotes": [],
+            "purchasingDecisionMaker": {
+              "organizationName": null,
+              "supportingQuotes": []
+            },
+            "supportingQuotes": [
+              "Anheuser-Busch will close its beer manufacturing plant in Merrimack early next year, the beverage maker announced Thursday, shuttering a facility that's been in operation for more than 50 years",
+              "The factory, which first opened its doors in 1970, employs approximately 125 full-time workers in New Hampshire",
+              "Its facility in Merrimack encompasses 300-acres along the Merrimack River and includes sporting fields and a horse stable"
+            ],
+            "relatedParties": [
+              {
+                "organizationName": "AB InBev",
+                "role": "parent_company",
+                "supportingQuotes": [
+                  "AB InBev, the company created in 2008 following the acquisition of Anheuser-Busch by Belgium beer giant InBev, is the world's largest brewer"
+                ]
+              },
+              {
+                "organizationName": "Town of Merrimack",
+                "role": "landlord/municipal_authority",
+                "supportingQuotes": [
+                  "Merrimack officials are also worried about what it will mean for their town's finances",
+                  "The town modified its wastewater and sewage operations to accommodate the large amount of liquid moving through the plant"
+                ]
+              }
+            ]
+          }
+        ]
+      },
+      "confidence": 0.95,
+      "evidenceIssues": [
+        "events[0].quote_not_in_source",
+        "events[0].organization_not_cited",
+        "events[0].facility_not_cited",
+        "events[0].event_date_not_cited",
+        "events[0].relationship_not_cited"
+      ],
+      "validationStatus": "needs_adjudication"
+    },
+    {
+      "id": "n12",
+      "sourceSha256": "fe6dd58f4491c47368b8f337eacd11110c74f9309ef76748fa7d48f12be2e6b4",
+      "modelId": "claude-haiku-4-5",
+      "promptVersion": "field-independent-label-v1",
+      "reservationId": "0094fa45-14a2-4e63-ba1b-cc587a181146",
+      "reserveUsd": 0.039128,
+      "status": "received",
+      "dispatchedAt": "2026-12-09T04:52:21.255Z",
+      "servedModel": "claude-haiku-4-5-20251001",
+      "usage": {
+        "input_tokens": 1503,
+        "output_tokens": 916,
+        "cache_read_input_tokens": 0,
+        "cache_creation_input_tokens": 0,
+        "cache_creation": {
+          "ephemeral_5m_input_tokens": 0,
+          "ephemeral_1h_input_tokens": 0
+        }
+      },
+      "stopReason": "end_turn",
+      "response": "```json\n{\n  \"id\": \"n12\",\n  \"sourceSha256\": \"fe6dd58f4491c47368b8f337eacd11110c74f9309ef76748fa7d48f12be2e6b4\",\n  \"eventStatus\": \"supported\",\n  \"confidence\": 0.92,\n  \"sourceSufficient\": false,\n  \"expectedDisposition\": \"hold\",\n  \"dispositionReason\": \"Event of construction/redevelopment planning is clearly supported with facility identity and city confirmed. However, source does not establish cleaning purchasing responsibility or identify a cleaning buyer. The redevelopment is in proposal/selection phase with no facility operator or cleaning decision-maker identified. Purchasing responsibility remains unresolved.\",\n  \"uncertainties\": [\n    \"No cleaning buyer or facility operator identified in source\",\n    \"Redevelopment is in RFP selection phase; actual construction/occupancy timeline unknown\",\n    \"Unclear whether cleaning services would be part of redevelopment contractor scope or separate procurement\",\n    \"No evidence of current facility operations or existing cleaning arrangements\"\n  ],\n  \"purchasingDecisionMaker\": {\n    \"certainty\": \"unresolved\",\n    \"organizationName\": null,\n    \"role\": null,\n    \"supportingQuotes\": []\n  },\n  \"events\": [\n    {\n      \"category\": \"construction_turnover_or_occupancy\",\n      \"organizationName\": \"City of Nashua\",\n      \"actorRole\": \"landlord\",\n      \"roleQuotes\": [\n        \"The City of Nashua has received four proposals for the redevelopment of Elm Street Middle School\",\n        \"The Board of Alderman approved a resolution (R-24-032) supporting the issuance of a request for proposals (RPF) in March 2024\"\n      ],\n      \"facilityKind\": \"managed schools/campuses\",\n      \"facilityIdentity\": \"Elm Street Middle School\",\n      \"city\": \"Nashua\",\n      \"state\": \"NH\",\n      \"eventDate\": \"2025-03-15\",\n      \"dateBasis\": \"relative_to_publication\",\n      \"purchasingResponsibility\": \"unresolved\",\n      \"purchasingQuotes\": [],\n      \"purchasingDecisionMaker\": {\n        \"organizationName\": null,\n        \"supportingQuotes\": []\n      },\n      \"supportingQuotes\": [\n        \"The City of Nashua has received four proposals for the redevelopment of Elm Street Middle School, and a recommendation for one of them should be made by mid-March\",\n        \"The RPF was issued on Aug. 6 and closed on Sept. 13\",\n        \"the first round of interviews will take place on Jan. 24 and 27. Afterward, the proposals will be narrowed down to two\",\n        \"A second round of interviews will take place in early March, and a recommendation will be made to the Board of Aldermen and Mayor Donchess by mid-March\",\n        \"the city learned that a multifamily housing development with a portion designated as affordable to be the most 'advantageous'\"\n      ],\n      \"relatedParties\": [\n        {\n          \"organizationName\": \"City of Nashua Board of Aldermen\",\n          \"role\": \"landlord\",\n          \"supportingQuotes\": [\n            \"The Board of Alderman approved a resolution (R-24-032) supporting the issuance of a request for proposals (RPF) in March 2024\"\n          ]\n        },\n        {\n          \"organizationName\": \"City of Nashua Administrative Services\",\n          \"role\": \"property_manager\",\n          \"supportingQuotes\": [\n            \"Director of Administrative Services Tim Cummings outlined the process for choosing one of the proposed projects\"\n          ]\n        }\n      ]\n    }\n  ]\n}\n```",
+      "settledUsd": 0.006083,
+      "label": {
+        "id": "n12",
+        "sourceSha256": "fe6dd58f4491c47368b8f337eacd11110c74f9309ef76748fa7d48f12be2e6b4",
+        "eventStatus": "supported",
+        "confidence": 0.92,
+        "sourceSufficient": false,
+        "expectedDisposition": "hold",
+        "dispositionReason": "Event of construction/redevelopment planning is clearly supported with facility identity and city confirmed. However, source does not establish cleaning purchasing responsibility or identify a cleaning buyer. The redevelopment is in proposal/selection phase with no facility operator or cleaning decision-maker identified. Purchasing responsibility remains unresolved.",
+        "uncertainties": [
+          "No cleaning buyer or facility operator identified in source",
+          "Redevelopment is in RFP selection phase; actual construction/occupancy timeline unknown",
+          "Unclear whether cleaning services would be part of redevelopment contractor scope or separate procurement",
+          "No evidence of current facility operations or existing cleaning arrangements"
+        ],
+        "purchasingDecisionMaker": {
+          "certainty": "unresolved",
+          "organizationName": null,
+          "role": null,
+          "supportingQuotes": []
+        },
+        "events": [
+          {
+            "category": "construction_turnover_or_occupancy",
+            "organizationName": "City of Nashua",
+            "actorRole": "landlord",
+            "roleQuotes": [
+              "The City of Nashua has received four proposals for the redevelopment of Elm Street Middle School",
+              "The Board of Alderman approved a resolution (R-24-032) supporting the issuance of a request for proposals (RPF) in March 2024"
+            ],
+            "facilityKind": "managed schools/campuses",
+            "facilityIdentity": "Elm Street Middle School",
+            "city": "Nashua",
+            "state": "NH",
+            "eventDate": "2025-03-15",
+            "dateBasis": "relative_to_publication",
+            "purchasingResponsibility": "unresolved",
+            "purchasingQuotes": [],
+            "purchasingDecisionMaker": {
+              "organizationName": null,
+              "supportingQuotes": []
+            },
+            "supportingQuotes": [
+              "The City of Nashua has received four proposals for the redevelopment of Elm Street Middle School, and a recommendation for one of them should be made by mid-March",
+              "The RPF was issued on Aug. 6 and closed on Sept. 13",
+              "the first round of interviews will take place on Jan. 24 and 27. Afterward, the proposals will be narrowed down to two",
+              "A second round of interviews will take place in early March, and a recommendation will be made to the Board of Aldermen and Mayor Donchess by mid-March",
+              "the city learned that a multifamily housing development with a portion designated as affordable to be the most 'advantageous'"
+            ],
+            "relatedParties": [
+              {
+                "organizationName": "City of Nashua Board of Aldermen",
+                "role": "landlord",
+                "supportingQuotes": [
+                  "The Board of Alderman approved a resolution (R-24-032) supporting the issuance of a request for proposals (RPF) in March 2024"
+                ]
+              },
+              {
+                "organizationName": "City of Nashua Administrative Services",
+                "role": "property_manager",
+                "supportingQuotes": [
+                  "Director of Administrative Services Tim Cummings outlined the process for choosing one of the proposed projects"
+                ]
+              }
+            ]
+          }
+        ]
+      },
+      "confidence": 0.92,
+      "evidenceIssues": [
+        "events[0].quote_not_in_source",
+        "events[0].event_date_not_cited",
+        "events[0].relationship_not_cited"
+      ],
+      "validationStatus": "needs_adjudication"
+    },
+    {
+      "id": "p03",
+      "sourceSha256": "96930f9b094d4c71757aaa89f500620e29c9295cc3ff871f4d12a159c452968f",
+      "modelId": "claude-haiku-4-5",
+      "promptVersion": "field-independent-label-v1",
+      "reservationId": "590d9edb-d856-4454-885b-b3b515c5ef95",
+      "reserveUsd": 0.036568,
+      "status": "received",
+      "dispatchedAt": "2026-12-09T04:52:29.944Z",
+      "servedModel": "claude-haiku-4-5-20251001",
+      "usage": {
+        "input_tokens": 1226,
+        "output_tokens": 816,
+        "cache_read_input_tokens": 0,
+        "cache_creation_input_tokens": 0,
+        "cache_creation": {
+          "ephemeral_5m_input_tokens": 0,
+          "ephemeral_1h_input_tokens": 0
+        }
+      },
+      "stopReason": "end_turn",
+      "response": "```json\n{\n  \"id\": \"p03\",\n  \"sourceSha256\": \"96930f9b094d4c71757aaa89f500620e29c9295cc3ff871f4d12a159c452968f\",\n  \"eventStatus\": \"supported\",\n  \"confidence\": 0.92,\n  \"sourceSufficient\": false,\n  \"expectedDisposition\": \"hold\",\n  \"dispositionReason\": \"Event of facility opening/expansion is clearly supported with specific details, but source contains no information about cleaning service purchasing responsibility, decision-maker identity, or procurement plans. Cannot determine if facility operator (Southern NH Health) is the cleaning buyer or if responsibility is excluded/delegated.\",\n  \"uncertainties\": [\n    \"No mention of cleaning service procurement, vendor selection, or purchasing responsibility\",\n    \"No identification of facilities management or cleaning decision-maker\",\n    \"Unclear whether hospital manages cleaning in-house or contracts externally\",\n    \"No timeline for when cleaning operations commenced or procurement occurred\"\n  ],\n  \"purchasingDecisionMaker\": {\n    \"certainty\": \"unresolved\",\n    \"organizationName\": null,\n    \"role\": null,\n    \"supportingQuotes\": []\n  },\n  \"events\": [\n    {\n      \"category\": \"opening_or_expansion\",\n      \"organizationName\": \"Southern NH Medical Center\",\n      \"actorRole\": \"operator\",\n      \"roleQuotes\": [\n        \"Southern New Hampshire Medical Center in Nashua has opened a departure lounge\",\n        \"Colin McHugh, the president and CEO of Southern NH Health\"\n      ],\n      \"facilityKind\": \"managed schools/campuses\",\n      \"facilityIdentity\": \"Southern NH Medical Center Departure Lounge\",\n      \"city\": \"Nashua\",\n      \"state\": \"NH\",\n      \"eventDate\": \"2024\",\n      \"dateBasis\": \"not_stated\",\n      \"purchasingResponsibility\": \"unresolved\",\n      \"purchasingQuotes\": [],\n      \"purchasingDecisionMaker\": {\n        \"organizationName\": null,\n        \"supportingQuotes\": []\n      },\n      \"supportingQuotes\": [\n        \"Southern New Hampshire Medical Center in Nashua has opened a departure lounge for patients who have been discharged from the hospital\",\n        \"The departure lounge is in a dedicated space off the medical center's main lobby and serves patients who have been medically cleared to leave the hospital\",\n        \"The lounge includes comfortable seating, TVs, a fireplace, snacks and educational materials, and it is staffed by clinical staff and trained volunteers\",\n        \"This allows staff to clean, restock, and prepare the room for another patient, including someone in the Emergency Department waiting to be admitted\"\n      ],\n      \"relatedParties\": [\n        {\n          \"organizationName\": \"Southern NH Health\",\n          \"role\": \"parent\",\n          \"supportingQuotes\": [\n            \"Funds for the project were raised by Legacy Trust, the philanthropic arm of Southern NH Health\",\n            \"Colin McHugh, the president and CEO of Southern NH Health\"\n          ]\n        },\n        {\n          \"organizationName\": \"Charles H. Nutt Trust\",\n          \"role\": \"other\",\n          \"supportingQuotes\": [\n            \"The project was made possible through a donation from the Charles H. Nutt Trust\"\n          ]\n        }\n      ]\n    }\n  ]\n}\n```",
+      "settledUsd": 0.005306,
+      "label": {
+        "id": "p03",
+        "sourceSha256": "96930f9b094d4c71757aaa89f500620e29c9295cc3ff871f4d12a159c452968f",
+        "eventStatus": "supported",
+        "confidence": 0.92,
+        "sourceSufficient": false,
+        "expectedDisposition": "hold",
+        "dispositionReason": "Event of facility opening/expansion is clearly supported with specific details, but source contains no information about cleaning service purchasing responsibility, decision-maker identity, or procurement plans. Cannot determine if facility operator (Southern NH Health) is the cleaning buyer or if responsibility is excluded/delegated.",
+        "uncertainties": [
+          "No mention of cleaning service procurement, vendor selection, or purchasing responsibility",
+          "No identification of facilities management or cleaning decision-maker",
+          "Unclear whether hospital manages cleaning in-house or contracts externally",
+          "No timeline for when cleaning operations commenced or procurement occurred"
+        ],
+        "purchasingDecisionMaker": {
+          "certainty": "unresolved",
+          "organizationName": null,
+          "role": null,
+          "supportingQuotes": []
+        },
+        "events": [
+          {
+            "category": "opening_or_expansion",
+            "organizationName": "Southern NH Medical Center",
+            "actorRole": "operator",
+            "roleQuotes": [
+              "Southern New Hampshire Medical Center in Nashua has opened a departure lounge",
+              "Colin McHugh, the president and CEO of Southern NH Health"
+            ],
+            "facilityKind": "managed schools/campuses",
+            "facilityIdentity": "Southern NH Medical Center Departure Lounge",
+            "city": "Nashua",
+            "state": "NH",
+            "eventDate": "2024",
+            "dateBasis": "not_stated",
+            "purchasingResponsibility": "unresolved",
+            "purchasingQuotes": [],
+            "purchasingDecisionMaker": {
+              "organizationName": null,
+              "supportingQuotes": []
+            },
+            "supportingQuotes": [
+              "Southern New Hampshire Medical Center in Nashua has opened a departure lounge for patients who have been discharged from the hospital",
+              "The departure lounge is in a dedicated space off the medical center's main lobby and serves patients who have been medically cleared to leave the hospital",
+              "The lounge includes comfortable seating, TVs, a fireplace, snacks and educational materials, and it is staffed by clinical staff and trained volunteers",
+              "This allows staff to clean, restock, and prepare the room for another patient, including someone in the Emergency Department waiting to be admitted"
+            ],
+            "relatedParties": [
+              {
+                "organizationName": "Southern NH Health",
+                "role": "parent",
+                "supportingQuotes": [
+                  "Funds for the project were raised by Legacy Trust, the philanthropic arm of Southern NH Health",
+                  "Colin McHugh, the president and CEO of Southern NH Health"
+                ]
+              },
+              {
+                "organizationName": "Charles H. Nutt Trust",
+                "role": "other",
+                "supportingQuotes": [
+                  "The project was made possible through a donation from the Charles H. Nutt Trust"
+                ]
+              }
+            ]
+          }
+        ]
+      },
+      "confidence": 0.92,
+      "evidenceIssues": [
+        "events[0].quote_not_in_source",
+        "events[0].organization_not_cited",
+        "events[0].facility_not_cited",
+        "events[0].event_date_not_cited"
+      ],
+      "validationStatus": "needs_adjudication"
+    },
+    {
+      "id": "p07",
+      "sourceSha256": "3f0c9da43cfa457a82258daf061979d82bf846820922f9f62f0f0de50ef64a05",
+      "modelId": "claude-haiku-4-5",
+      "promptVersion": "field-independent-label-v1",
+      "reservationId": "5e5a63d7-ecdf-459d-b6ae-9ce82f935e6d",
+      "reserveUsd": 0.035292,
+      "status": "received",
+      "dispatchedAt": "2026-12-09T04:52:36.908Z",
+      "servedModel": "claude-haiku-4-5-20251001",
+      "usage": {
+        "input_tokens": 1163,
+        "output_tokens": 741,
+        "cache_read_input_tokens": 0,
+        "cache_creation_input_tokens": 0,
+        "cache_creation": {
+          "ephemeral_5m_input_tokens": 0,
+          "ephemeral_1h_input_tokens": 0
+        }
+      },
+      "stopReason": "end_turn",
+      "response": "```json\n{\n  \"id\": \"p07\",\n  \"sourceSha256\": \"3f0c9da43cfa457a82258daf061979d82bf846820922f9f62f0f0de50ef64a05\",\n  \"eventStatus\": \"supported\",\n  \"confidence\": 0.92,\n  \"sourceSufficient\": false,\n  \"expectedDisposition\": \"hold\",\n  \"dispositionReason\": \"Event of opening/expansion is clearly supported with facility identity and location confirmed. However, purchasing responsibility for cleaning services is not addressed in the source. No cleaning buyer, cleaning contractor, or cleaning service procurement is mentioned. Source is insufficient to establish cleaning purchasing decision-maker or responsibility.\",\n  \"uncertainties\": [\n    \"No cleaning service provider or cleaning buyer identified\",\n    \"No cleaning purchasing responsibility established\",\n    \"Exact opening date not stated; source indicates 'coming sooner rather than later' but no official date announced\",\n    \"Building renovation scope and timeline unclear\"\n  ],\n  \"purchasingDecisionMaker\": {\n    \"certainty\": \"unresolved\",\n    \"organizationName\": null,\n    \"role\": null,\n    \"supportingQuotes\": []\n  },\n  \"events\": [\n    {\n      \"category\": \"opening_or_expansion\",\n      \"organizationName\": \"Heav'nly Donuts\",\n      \"actorRole\": \"operator\",\n      \"roleQuotes\": [\n        \"Heav'nly Donuts is getting ready to open its newest location\",\n        \"According to a recent post shared by Heav'nly Donuts Merrimack, the Manchester location is 'coming sooner rather than later'\"\n      ],\n      \"facilityKind\": \"restaurant front-of-house\",\n      \"facilityIdentity\": \"Heav'nly Donuts Manchester location, former bank building on Brown Avenue\",\n      \"city\": \"Manchester\",\n      \"state\": \"NH\",\n      \"eventDate\": null,\n      \"dateBasis\": \"not_stated\",\n      \"purchasingResponsibility\": \"unresolved\",\n      \"purchasingQuotes\": [],\n      \"purchasingDecisionMaker\": {\n        \"organizationName\": null,\n        \"supportingQuotes\": []\n      },\n      \"supportingQuotes\": [\n        \"Heav'nly Donuts is getting ready to open its newest location\",\n        \"If you've driven down Brown Avenue, you may have noticed a familiar building getting a complete revamp\",\n        \"the Manchester location is 'coming sooner rather than later,' although the business says an official opening date has not been announced yet\",\n        \"The new shop is breathing life into a building that sat vacant for years\"\n      ],\n      \"relatedParties\": [\n        {\n          \"organizationName\": \"Heav'nly Donuts Merrimack\",\n          \"role\": \"operator\",\n          \"supportingQuotes\": [\n            \"According to a recent post shared by Heav'nly Donuts Merrimack\"\n          ]\n        }\n      ]\n    }\n  ]\n}\n```",
+      "settledUsd": 0.004868,
+      "label": {
+        "id": "p07",
+        "sourceSha256": "3f0c9da43cfa457a82258daf061979d82bf846820922f9f62f0f0de50ef64a05",
+        "eventStatus": "supported",
+        "confidence": 0.92,
+        "sourceSufficient": false,
+        "expectedDisposition": "hold",
+        "dispositionReason": "Event of opening/expansion is clearly supported with facility identity and location confirmed. However, purchasing responsibility for cleaning services is not addressed in the source. No cleaning buyer, cleaning contractor, or cleaning service procurement is mentioned. Source is insufficient to establish cleaning purchasing decision-maker or responsibility.",
+        "uncertainties": [
+          "No cleaning service provider or cleaning buyer identified",
+          "No cleaning purchasing responsibility established",
+          "Exact opening date not stated; source indicates 'coming sooner rather than later' but no official date announced",
+          "Building renovation scope and timeline unclear"
+        ],
+        "purchasingDecisionMaker": {
+          "certainty": "unresolved",
+          "organizationName": null,
+          "role": null,
+          "supportingQuotes": []
+        },
+        "events": [
+          {
+            "category": "opening_or_expansion",
+            "organizationName": "Heav'nly Donuts",
+            "actorRole": "operator",
+            "roleQuotes": [
+              "Heav'nly Donuts is getting ready to open its newest location",
+              "According to a recent post shared by Heav'nly Donuts Merrimack, the Manchester location is 'coming sooner rather than later'"
+            ],
+            "facilityKind": "restaurant front-of-house",
+            "facilityIdentity": "Heav'nly Donuts Manchester location, former bank building on Brown Avenue",
+            "city": "Manchester",
+            "state": "NH",
+            "eventDate": null,
+            "dateBasis": "not_stated",
+            "purchasingResponsibility": "unresolved",
+            "purchasingQuotes": [],
+            "purchasingDecisionMaker": {
+              "organizationName": null,
+              "supportingQuotes": []
+            },
+            "supportingQuotes": [
+              "Heav'nly Donuts is getting ready to open its newest location",
+              "If you've driven down Brown Avenue, you may have noticed a familiar building getting a complete revamp",
+              "the Manchester location is 'coming sooner rather than later,' although the business says an official opening date has not been announced yet",
+              "The new shop is breathing life into a building that sat vacant for years"
+            ],
+            "relatedParties": [
+              {
+                "organizationName": "Heav'nly Donuts Merrimack",
+                "role": "operator",
+                "supportingQuotes": [
+                  "According to a recent post shared by Heav'nly Donuts Merrimack"
+                ]
+              }
+            ]
+          }
+        ]
+      },
+      "confidence": 0.92,
+      "evidenceIssues": [
+        "events[0].quote_not_in_source",
+        "events[0].role_evidence_missing",
+        "events[0].facility_not_cited",
+        "events[0].event_date_not_cited",
+        "events[0].relationship_not_cited"
+      ],
+      "validationStatus": "needs_adjudication"
+    },
+    {
+      "id": "p12",
+      "sourceSha256": "79c8062ed0d63a8f117c2b1dfa9fcb4a2fd3a6af1c3c08d34e5efa5e51ca1b8e",
+      "modelId": "claude-haiku-4-5",
+      "promptVersion": "field-independent-label-v1",
+      "reservationId": "a1b4be68-f038-4a52-8582-d6ded8b33e0e",
+      "reserveUsd": 0.03637,
+      "status": "received",
+      "dispatchedAt": "2026-12-09T04:52:43.515Z",
+      "servedModel": "claude-haiku-4-5-20251001",
+      "usage": {
+        "input_tokens": 1210,
+        "output_tokens": 745,
+        "cache_read_input_tokens": 0,
+        "cache_creation_input_tokens": 0,
+        "cache_creation": {
+          "ephemeral_5m_input_tokens": 0,
+          "ephemeral_1h_input_tokens": 0
+        }
+      },
+      "stopReason": "end_turn",
+      "response": "```json\n{\n  \"id\": \"p12\",\n  \"sourceSha256\": \"79c8062ed0d63a8f117c2b1dfa9fcb4a2fd3a6af1c3c08d34e5efa5e51ca1b8e\",\n  \"eventStatus\": \"supported\",\n  \"confidence\": 0.95,\n  \"sourceSufficient\": false,\n  \"expectedDisposition\": \"hold\",\n  \"dispositionReason\": \"Event of pharmacy opening/expansion at medical center is clearly supported with facility identity and organization confirmed. However, source contains no information about cleaning services, cleaning purchasing decisions, or facility maintenance responsibilities. Cleaning buyer identity and purchasing responsibility cannot be determined from this commercial announcement focused on pharmacy services and patient care features.\",\n  \"uncertainties\": [\n    \"No mention of cleaning services or facility maintenance in source\",\n    \"No identification of facility operator, property manager, or cleaning decision-maker\",\n    \"Unclear whether Southern New Hampshire Health operates the facility or leases it\",\n    \"No information about construction, renovation, or occupancy transition details\"\n  ],\n  \"purchasingDecisionMaker\": {\n    \"certainty\": \"unresolved\",\n    \"organizationName\": null,\n    \"role\": null,\n    \"supportingQuotes\": []\n  },\n  \"events\": [\n    {\n      \"category\": \"opening_or_expansion\",\n      \"organizationName\": \"Southern New Hampshire Health\",\n      \"actorRole\": \"operator\",\n      \"roleQuotes\": [\n        \"Southern New Hampshire Health has opened its first retail pharmacy inside Southern New Hampshire Medical Center in Nashua.\"\n      ],\n      \"facilityKind\": \"managed schools/campuses\",\n      \"facilityIdentity\": \"Southern New Hampshire Medical Center\",\n      \"city\": \"Nashua\",\n      \"state\": \"NH\",\n      \"eventDate\": null,\n      \"dateBasis\": \"not_stated\",\n      \"purchasingResponsibility\": \"unresolved\",\n      \"purchasingQuotes\": [],\n      \"purchasingDecisionMaker\": {\n        \"organizationName\": null,\n        \"supportingQuotes\": []\n      },\n      \"supportingQuotes\": [\n        \"Southern New Hampshire Health has opened its first retail pharmacy inside Southern New Hampshire Medical Center in Nashua.\",\n        \"The full-service pharmacy is intended to serve people in the community, including patients being discharged from the hospital and people seeking medication ordering, pickup, and counseling.\",\n        \"The pharmacy is open to anyone, regardless of where they live or who prescribed the medication, according to the announcement.\"\n      ],\n      \"relatedParties\": [\n        {\n          \"organizationName\": \"Southern New Hampshire Health\",\n          \"role\": \"operator\",\n          \"supportingQuotes\": [\n            \"Southern New Hampshire Health said the pharmacy accepts most major insurance plans.\"\n          ]\n        },\n        {\n          \"organizationName\": \"Southern New Hampshire Medical Center\",\n          \"role\": \"facility\",\n          \"supportingQuotes\": [\n            \"inside Southern New Hampshire Medical Center in Nashua\"\n          ]\n        }\n      ]\n    }\n  ]\n}\n```",
+      "settledUsd": 0.004935,
+      "label": {
+        "id": "p12",
+        "sourceSha256": "79c8062ed0d63a8f117c2b1dfa9fcb4a2fd3a6af1c3c08d34e5efa5e51ca1b8e",
+        "eventStatus": "supported",
+        "confidence": 0.95,
+        "sourceSufficient": false,
+        "expectedDisposition": "hold",
+        "dispositionReason": "Event of pharmacy opening/expansion at medical center is clearly supported with facility identity and organization confirmed. However, source contains no information about cleaning services, cleaning purchasing decisions, or facility maintenance responsibilities. Cleaning buyer identity and purchasing responsibility cannot be determined from this commercial announcement focused on pharmacy services and patient care features.",
+        "uncertainties": [
+          "No mention of cleaning services or facility maintenance in source",
+          "No identification of facility operator, property manager, or cleaning decision-maker",
+          "Unclear whether Southern New Hampshire Health operates the facility or leases it",
+          "No information about construction, renovation, or occupancy transition details"
+        ],
+        "purchasingDecisionMaker": {
+          "certainty": "unresolved",
+          "organizationName": null,
+          "role": null,
+          "supportingQuotes": []
+        },
+        "events": [
+          {
+            "category": "opening_or_expansion",
+            "organizationName": "Southern New Hampshire Health",
+            "actorRole": "operator",
+            "roleQuotes": [
+              "Southern New Hampshire Health has opened its first retail pharmacy inside Southern New Hampshire Medical Center in Nashua."
+            ],
+            "facilityKind": "managed schools/campuses",
+            "facilityIdentity": "Southern New Hampshire Medical Center",
+            "city": "Nashua",
+            "state": "NH",
+            "eventDate": null,
+            "dateBasis": "not_stated",
+            "purchasingResponsibility": "unresolved",
+            "purchasingQuotes": [],
+            "purchasingDecisionMaker": {
+              "organizationName": null,
+              "supportingQuotes": []
+            },
+            "supportingQuotes": [
+              "Southern New Hampshire Health has opened its first retail pharmacy inside Southern New Hampshire Medical Center in Nashua.",
+              "The full-service pharmacy is intended to serve people in the community, including patients being discharged from the hospital and people seeking medication ordering, pickup, and counseling.",
+              "The pharmacy is open to anyone, regardless of where they live or who prescribed the medication, according to the announcement."
+            ],
+            "relatedParties": [
+              {
+                "organizationName": "Southern New Hampshire Health",
+                "role": "operator",
+                "supportingQuotes": [
+                  "Southern New Hampshire Health said the pharmacy accepts most major insurance plans."
+                ]
+              },
+              {
+                "organizationName": "Southern New Hampshire Medical Center",
+                "role": "facility",
+                "supportingQuotes": [
+                  "inside Southern New Hampshire Medical Center in Nashua"
+                ]
+              }
+            ]
+          }
+        ]
+      },
+      "confidence": 0.95,
+      "evidenceIssues": [
+        "events[0].event_date_not_cited",
+        "events[0].relationship_not_cited"
+      ],
+      "validationStatus": "needs_adjudication"
+    },
+    {
+      "id": "n05",
+      "sourceSha256": "9fd99e2f55decb44391df44b9c792c555988ce1a5e6dd8c29a9f9ff7e4006567",
+      "modelId": "claude-haiku-4-5",
+      "promptVersion": "field-independent-label-v1",
+      "reservationId": "c1ad32ad-ff6e-4586-93d2-81c94f85ed53",
+      "reserveUsd": 0.035588,
+      "status": "received",
+      "dispatchedAt": "2026-12-09T04:52:50.020Z",
+      "servedModel": "claude-haiku-4-5-20251001",
+      "usage": {
+        "input_tokens": 1135,
+        "output_tokens": 831,
+        "cache_read_input_tokens": 0,
+        "cache_creation_input_tokens": 0,
+        "cache_creation": {
+          "ephemeral_5m_input_tokens": 0,
+          "ephemeral_1h_input_tokens": 0
+        }
+      },
+      "stopReason": "end_turn",
+      "response": "```json\n{\n  \"id\": \"n05\",\n  \"sourceSha256\": \"9fd99e2f55decb44391df44b9c792c555988ce1a5e6dd8c29a9f9ff7e4006567\",\n  \"eventStatus\": \"supported\",\n  \"confidence\": 0.92,\n  \"sourceSufficient\": false,\n  \"expectedDisposition\": \"hold\",\n  \"dispositionReason\": \"Event of property acquisition and planned capital improvements is clearly supported. However, cleaning purchasing responsibility cannot be established from this source. The acquisition and renovation plans do not explicitly identify who will manage cleaning operations or make cleaning purchasing decisions. Source is insufficient to determine if AAM15 Management, as the new operator/owner, will directly handle cleaning procurement or delegate to a third party.\",\n  \"uncertainties\": [\n    \"Cleaning purchasing decision-maker is not identified in source\",\n    \"Whether AAM15 Management will self-perform cleaning services or contract with external vendors\",\n    \"Scope and timing of cleaning-related improvements within the $10M+ renovation plan\",\n    \"Identity of property management company if different from AAM15 Management\"\n  ],\n  \"purchasingDecisionMaker\": {\n    \"certainty\": \"unresolved\",\n    \"organizationName\": null,\n    \"role\": null,\n    \"supportingQuotes\": []\n  },\n  \"events\": [\n    {\n      \"category\": \"opening_or_expansion\",\n      \"organizationName\": \"AAM15 Management LLC\",\n      \"actorRole\": \"operator\",\n      \"roleQuotes\": [\n        \"AAM15 Management LLC has acquired the DoubleTree by Hilton Manchester Downtown\",\n        \"We plan to invest more than $10 million in improvements and upgrades to the property over the next two years\"\n      ],\n      \"facilityKind\": \"commercial property/offices\",\n      \"facilityIdentity\": \"DoubleTree by Hilton Manchester Downtown\",\n      \"city\": \"Manchester\",\n      \"state\": \"NH\",\n      \"eventDate\": null,\n      \"dateBasis\": \"not_stated\",\n      \"purchasingResponsibility\": \"unresolved\",\n      \"purchasingQuotes\": [],\n      \"purchasingDecisionMaker\": {\n        \"organizationName\": null,\n        \"supportingQuotes\": []\n      },\n      \"supportingQuotes\": [\n        \"AAM15 Management LLC has acquired the DoubleTree by Hilton Manchester Downtown and the Center of New Hampshire Parking Garage, located in downtown Manchester, NH.\",\n        \"The acquisition includes the 248-room, full-service hotel and conference center, together with the adjoining Center of New Hampshire Parking Garage\",\n        \"We plan to invest more than $10 million in improvements and upgrades to the property over the next two years, including guest room renovations, enhancements to meeting and conference spaces, and improvements to the parking garage.\"\n      ],\n      \"relatedParties\": [\n        {\n          \"organizationName\": \"David R. Masse\",\n          \"role\": \"founder/CEO\",\n          \"supportingQuotes\": [\n            \"said David R. Masse, founder/CEO, AAM15 Management\"\n          ]\n        },\n        {\n          \"organizationName\": \"Hilton\",\n          \"role\": \"brand operator\",\n          \"supportingQuotes\": [\n            \"DoubleTree by Hilton Manchester Downtown\"\n          ]\n        }\n      ]\n    }\n  ]\n}\n```",
+      "settledUsd": 0.00529,
+      "label": {
+        "id": "n05",
+        "sourceSha256": "9fd99e2f55decb44391df44b9c792c555988ce1a5e6dd8c29a9f9ff7e4006567",
+        "eventStatus": "supported",
+        "confidence": 0.92,
+        "sourceSufficient": false,
+        "expectedDisposition": "hold",
+        "dispositionReason": "Event of property acquisition and planned capital improvements is clearly supported. However, cleaning purchasing responsibility cannot be established from this source. The acquisition and renovation plans do not explicitly identify who will manage cleaning operations or make cleaning purchasing decisions. Source is insufficient to determine if AAM15 Management, as the new operator/owner, will directly handle cleaning procurement or delegate to a third party.",
+        "uncertainties": [
+          "Cleaning purchasing decision-maker is not identified in source",
+          "Whether AAM15 Management will self-perform cleaning services or contract with external vendors",
+          "Scope and timing of cleaning-related improvements within the $10M+ renovation plan",
+          "Identity of property management company if different from AAM15 Management"
+        ],
+        "purchasingDecisionMaker": {
+          "certainty": "unresolved",
+          "organizationName": null,
+          "role": null,
+          "supportingQuotes": []
+        },
+        "events": [
+          {
+            "category": "opening_or_expansion",
+            "organizationName": "AAM15 Management LLC",
+            "actorRole": "operator",
+            "roleQuotes": [
+              "AAM15 Management LLC has acquired the DoubleTree by Hilton Manchester Downtown",
+              "We plan to invest more than $10 million in improvements and upgrades to the property over the next two years"
+            ],
+            "facilityKind": "commercial property/offices",
+            "facilityIdentity": "DoubleTree by Hilton Manchester Downtown",
+            "city": "Manchester",
+            "state": "NH",
+            "eventDate": null,
+            "dateBasis": "not_stated",
+            "purchasingResponsibility": "unresolved",
+            "purchasingQuotes": [],
+            "purchasingDecisionMaker": {
+              "organizationName": null,
+              "supportingQuotes": []
+            },
+            "supportingQuotes": [
+              "AAM15 Management LLC has acquired the DoubleTree by Hilton Manchester Downtown and the Center of New Hampshire Parking Garage, located in downtown Manchester, NH.",
+              "The acquisition includes the 248-room, full-service hotel and conference center, together with the adjoining Center of New Hampshire Parking Garage",
+              "We plan to invest more than $10 million in improvements and upgrades to the property over the next two years, including guest room renovations, enhancements to meeting and conference spaces, and improvements to the parking garage."
+            ],
+            "relatedParties": [
+              {
+                "organizationName": "David R. Masse",
+                "role": "founder/CEO",
+                "supportingQuotes": [
+                  "said David R. Masse, founder/CEO, AAM15 Management"
+                ]
+              },
+              {
+                "organizationName": "Hilton",
+                "role": "brand operator",
+                "supportingQuotes": [
+                  "DoubleTree by Hilton Manchester Downtown"
+                ]
+              }
+            ]
+          }
+        ]
+      },
+      "confidence": 0.92,
+      "evidenceIssues": [
+        "events[0].event_date_not_cited",
+        "events[0].relationship_not_cited"
+      ],
+      "validationStatus": "needs_adjudication"
+    },
+    {
+      "id": "p01",
+      "sourceSha256": "8686bfc74224e16181c3e197a89f6f894cf0dc6c0702783471740204e3042f5f",
+      "modelId": "claude-haiku-4-5",
+      "promptVersion": "field-independent-label-v1",
+      "reservationId": "9eca71aa-a45f-4163-9e2e-072d74ca671a",
+      "reserveUsd": 0.033754,
+      "status": "received",
+      "dispatchedAt": "2026-12-09T04:52:57.201Z",
+      "servedModel": "claude-haiku-4-5-20251001",
+      "usage": {
+        "input_tokens": 937,
+        "output_tokens": 787,
+        "cache_read_input_tokens": 0,
+        "cache_creation_input_tokens": 0,
+        "cache_creation": {
+          "ephemeral_5m_input_tokens": 0,
+          "ephemeral_1h_input_tokens": 0
+        }
+      },
+      "stopReason": "end_turn",
+      "response": "```json\n{\n  \"id\": \"p01\",\n  \"sourceSha256\": \"8686bfc74224e16181c3e197a89f6f894cf0dc6c0702783471740204e3042f5f\",\n  \"eventStatus\": \"supported\",\n  \"confidence\": 0.92,\n  \"sourceSufficient\": false,\n  \"expectedDisposition\": \"hold\",\n  \"dispositionReason\": \"Event of facility opening/expansion is clearly supported with specific details (location, cost, employee count, ribbon-cutting ceremony). However, source provides no information about cleaning services purchasing responsibility, decision-maker, or procurement plans. Cleaning buyer identity and purchasing authority remain entirely unresolved.\",\n  \"uncertainties\": [\n    \"No mention of cleaning services, janitorial contracts, or facility maintenance vendors\",\n    \"No identification of facility operator's procurement or facilities management personnel\",\n    \"No information about whether DEA operates facility directly or contracts management\",\n    \"Ribbon-cutting date not explicitly stated; only 'Wednesday' mentioned without publication date context\"\n  ],\n  \"purchasingDecisionMaker\": {\n    \"certainty\": \"unresolved\",\n    \"organizationName\": null,\n    \"role\": null,\n    \"supportingQuotes\": []\n  },\n  \"events\": [\n    {\n      \"category\": \"opening_or_expansion\",\n      \"organizationName\": \"Drug Enforcement Administration (DEA)\",\n      \"actorRole\": \"operator\",\n      \"roleQuotes\": [\n        \"A new Drug Enforcement Administration facility in Londonderry will help speed up drug investigations\",\n        \"U.S. Sen. Jeanne Shaheen, D-New Hampshire, helped cut the ribbon Wednesday on a new, $50 million DEA facility\"\n      ],\n      \"facilityKind\": \"laboratory\",\n      \"facilityIdentity\": \"DEA New England Laboratory Facility\",\n      \"city\": \"Londonderry\",\n      \"state\": \"NH\",\n      \"eventDate\": null,\n      \"dateBasis\": \"not_stated\",\n      \"purchasingResponsibility\": \"unresolved\",\n      \"purchasingQuotes\": [],\n      \"purchasingDecisionMaker\": {\n        \"organizationName\": null,\n        \"supportingQuotes\": []\n      },\n      \"supportingQuotes\": [\n        \"A new Drug Enforcement Administration facility in Londonderry will help speed up drug investigations, officials said Wednesday\",\n        \"U.S. Sen. Jeanne Shaheen, D-New Hampshire, helped cut the ribbon Wednesday on a new, $50 million DEA facility\",\n        \"The New England laboratory and its nearly 80 employees will allow for more timely processing and testing of drug evidence\",\n        \"The Londonderry facility will also serve as the central location for analyzing new fingerprint evidence from across the country\"\n      ],\n      \"relatedParties\": [\n        {\n          \"organizationName\": \"U.S. Senate (Jeanne Shaheen, D-New Hampshire)\",\n          \"role\": \"other\",\n          \"supportingQuotes\": [\n            \"U.S. Sen. Jeanne Shaheen, D-New Hampshire, helped cut the ribbon Wednesday on a new, $50 million DEA facility\"\n          ]\n        }\n      ]\n    }\n  ]\n}\n```",
+      "settledUsd": 0.004872,
+      "label": {
+        "id": "p01",
+        "sourceSha256": "8686bfc74224e16181c3e197a89f6f894cf0dc6c0702783471740204e3042f5f",
+        "eventStatus": "supported",
+        "confidence": 0.92,
+        "sourceSufficient": false,
+        "expectedDisposition": "hold",
+        "dispositionReason": "Event of facility opening/expansion is clearly supported with specific details (location, cost, employee count, ribbon-cutting ceremony). However, source provides no information about cleaning services purchasing responsibility, decision-maker, or procurement plans. Cleaning buyer identity and purchasing authority remain entirely unresolved.",
+        "uncertainties": [
+          "No mention of cleaning services, janitorial contracts, or facility maintenance vendors",
+          "No identification of facility operator's procurement or facilities management personnel",
+          "No information about whether DEA operates facility directly or contracts management",
+          "Ribbon-cutting date not explicitly stated; only 'Wednesday' mentioned without publication date context"
+        ],
+        "purchasingDecisionMaker": {
+          "certainty": "unresolved",
+          "organizationName": null,
+          "role": null,
+          "supportingQuotes": []
+        },
+        "events": [
+          {
+            "category": "opening_or_expansion",
+            "organizationName": "Drug Enforcement Administration (DEA)",
+            "actorRole": "operator",
+            "roleQuotes": [
+              "A new Drug Enforcement Administration facility in Londonderry will help speed up drug investigations",
+              "U.S. Sen. Jeanne Shaheen, D-New Hampshire, helped cut the ribbon Wednesday on a new, $50 million DEA facility"
+            ],
+            "facilityKind": "laboratory",
+            "facilityIdentity": "DEA New England Laboratory Facility",
+            "city": "Londonderry",
+            "state": "NH",
+            "eventDate": null,
+            "dateBasis": "not_stated",
+            "purchasingResponsibility": "unresolved",
+            "purchasingQuotes": [],
+            "purchasingDecisionMaker": {
+              "organizationName": null,
+              "supportingQuotes": []
+            },
+            "supportingQuotes": [
+              "A new Drug Enforcement Administration facility in Londonderry will help speed up drug investigations, officials said Wednesday",
+              "U.S. Sen. Jeanne Shaheen, D-New Hampshire, helped cut the ribbon Wednesday on a new, $50 million DEA facility",
+              "The New England laboratory and its nearly 80 employees will allow for more timely processing and testing of drug evidence",
+              "The Londonderry facility will also serve as the central location for analyzing new fingerprint evidence from across the country"
+            ],
+            "relatedParties": [
+              {
+                "organizationName": "U.S. Senate (Jeanne Shaheen, D-New Hampshire)",
+                "role": "other",
+                "supportingQuotes": [
+                  "U.S. Sen. Jeanne Shaheen, D-New Hampshire, helped cut the ribbon Wednesday on a new, $50 million DEA facility"
+                ]
+              }
+            ]
+          }
+        ]
+      },
+      "confidence": 0.92,
+      "evidenceIssues": [
+        "events[0].organization_not_cited",
+        "events[0].facility_not_cited",
+        "events[0].event_date_not_cited",
+        "events[0].relationship_not_cited"
+      ],
+      "validationStatus": "needs_adjudication"
+    },
+    {
+      "id": "p09",
+      "sourceSha256": "2fd7a62780fe7be3346d478ec5368a59ecddb7b86013945a195b118d9d497128",
+      "modelId": "claude-haiku-4-5",
+      "promptVersion": "field-independent-label-v1",
+      "reservationId": "14403492-3132-4704-b5f4-05194a3a40ca",
+      "reserveUsd": 0.033196,
+      "status": "received",
+      "dispatchedAt": "2026-12-09T04:53:03.962Z",
+      "servedModel": "claude-haiku-4-5-20251001",
+      "usage": {
+        "input_tokens": 890,
+        "output_tokens": 794,
+        "cache_read_input_tokens": 0,
+        "cache_creation_input_tokens": 0,
+        "cache_creation": {
+          "ephemeral_5m_input_tokens": 0,
+          "ephemeral_1h_input_tokens": 0
+        }
+      },
+      "stopReason": "end_turn",
+      "response": "```json\n{\n  \"id\": \"p09\",\n  \"sourceSha256\": \"2fd7a62780fe7be3346d478ec5368a59ecddb7b86013945a195b118d9d497128\",\n  \"eventStatus\": \"supported\",\n  \"confidence\": 0.92,\n  \"sourceSufficient\": false,\n  \"expectedDisposition\": \"hold\",\n  \"dispositionReason\": \"Event of facility opening/expansion is clearly supported with specific details (organization, location, facility type, services). However, source contains no information about cleaning purchasing responsibility, decision-maker identity, or procurement plans. Cannot establish whether Infinity Aviation Group or another party holds cleaning buyer responsibility.\",\n  \"uncertainties\": [\n    \"No mention of cleaning services or cleaning procurement in source\",\n    \"No identification of facility management or operations personnel responsible for cleaning decisions\",\n    \"No evidence of active purchasing or renewal of cleaning services\",\n    \"Unclear whether Infinity Aviation Group operates the facility or acts as landlord/property manager\"\n  ],\n  \"purchasingDecisionMaker\": {\n    \"certainty\": \"unresolved\",\n    \"organizationName\": null,\n    \"role\": null,\n    \"supportingQuotes\": []\n  },\n  \"events\": [\n    {\n      \"category\": \"opening_or_expansion\",\n      \"organizationName\": \"Infinity Aviation Group\",\n      \"actorRole\": \"operator\",\n      \"roleQuotes\": [\n        \"Infinity Aviation Group has opened its remodeled and expanded FBO terminal at Boire Field (KASH) in Nashua, New Hampshire\",\n        \"The opening of our Nashua facility reflects our deep commitment to the local community and to the future of business aviation in the region\"\n      ],\n      \"facilityKind\": \"commercial property/offices\",\n      \"facilityIdentity\": \"Infinity Aviation Group FBO terminal at Boire Field (KASH)\",\n      \"city\": \"Nashua\",\n      \"state\": \"NH\",\n      \"eventDate\": null,\n      \"dateBasis\": \"not_stated\",\n      \"purchasingResponsibility\": \"unresolved\",\n      \"purchasingQuotes\": [],\n      \"purchasingDecisionMaker\": {\n        \"organizationName\": null,\n        \"supportingQuotes\": []\n      },\n      \"supportingQuotes\": [\n        \"Infinity Aviation Group has opened its remodeled and expanded FBO terminal at Boire Field (KASH) in Nashua, New Hampshire\",\n        \"The facility includes more than 150,000sq ft (13,935sq m) of heated hangar space with ramp and hangar availability for heavy jets. Services include deicing, fueling, hangaring and passenger amenities.\"\n      ],\n      \"relatedParties\": [\n        {\n          \"organizationName\": \"Nashua Airport\",\n          \"role\": \"other\",\n          \"supportingQuotes\": [\n            \"The grand opening was attended by representatives from the Nashua Airport and Chamber of Commerce\"\n          ]\n        },\n        {\n          \"organizationName\": \"Nashua Chamber of Commerce\",\n          \"role\": \"other\",\n          \"supportingQuotes\": [\n            \"The grand opening was attended by representatives from the Nashua Airport and Chamber of Commerce\"\n          ]\n        }\n      ]\n    }\n  ]\n}\n```",
+      "settledUsd": 0.00486,
+      "label": {
+        "id": "p09",
+        "sourceSha256": "2fd7a62780fe7be3346d478ec5368a59ecddb7b86013945a195b118d9d497128",
+        "eventStatus": "supported",
+        "confidence": 0.92,
+        "sourceSufficient": false,
+        "expectedDisposition": "hold",
+        "dispositionReason": "Event of facility opening/expansion is clearly supported with specific details (organization, location, facility type, services). However, source contains no information about cleaning purchasing responsibility, decision-maker identity, or procurement plans. Cannot establish whether Infinity Aviation Group or another party holds cleaning buyer responsibility.",
+        "uncertainties": [
+          "No mention of cleaning services or cleaning procurement in source",
+          "No identification of facility management or operations personnel responsible for cleaning decisions",
+          "No evidence of active purchasing or renewal of cleaning services",
+          "Unclear whether Infinity Aviation Group operates the facility or acts as landlord/property manager"
+        ],
+        "purchasingDecisionMaker": {
+          "certainty": "unresolved",
+          "organizationName": null,
+          "role": null,
+          "supportingQuotes": []
+        },
+        "events": [
+          {
+            "category": "opening_or_expansion",
+            "organizationName": "Infinity Aviation Group",
+            "actorRole": "operator",
+            "roleQuotes": [
+              "Infinity Aviation Group has opened its remodeled and expanded FBO terminal at Boire Field (KASH) in Nashua, New Hampshire",
+              "The opening of our Nashua facility reflects our deep commitment to the local community and to the future of business aviation in the region"
+            ],
+            "facilityKind": "commercial property/offices",
+            "facilityIdentity": "Infinity Aviation Group FBO terminal at Boire Field (KASH)",
+            "city": "Nashua",
+            "state": "NH",
+            "eventDate": null,
+            "dateBasis": "not_stated",
+            "purchasingResponsibility": "unresolved",
+            "purchasingQuotes": [],
+            "purchasingDecisionMaker": {
+              "organizationName": null,
+              "supportingQuotes": []
+            },
+            "supportingQuotes": [
+              "Infinity Aviation Group has opened its remodeled and expanded FBO terminal at Boire Field (KASH) in Nashua, New Hampshire",
+              "The facility includes more than 150,000sq ft (13,935sq m) of heated hangar space with ramp and hangar availability for heavy jets. Services include deicing, fueling, hangaring and passenger amenities."
+            ],
+            "relatedParties": [
+              {
+                "organizationName": "Nashua Airport",
+                "role": "other",
+                "supportingQuotes": [
+                  "The grand opening was attended by representatives from the Nashua Airport and Chamber of Commerce"
+                ]
+              },
+              {
+                "organizationName": "Nashua Chamber of Commerce",
+                "role": "other",
+                "supportingQuotes": [
+                  "The grand opening was attended by representatives from the Nashua Airport and Chamber of Commerce"
+                ]
+              }
+            ]
+          }
+        ]
+      },
+      "confidence": 0.92,
+      "evidenceIssues": [
+        "events[0].facility_not_cited",
+        "events[0].event_date_not_cited",
+        "events[0].relationship_not_cited"
+      ],
+      "validationStatus": "needs_adjudication"
+    },
+    {
+      "id": "n10",
+      "sourceSha256": "48761fb69fdc1ac323c3d40fbe5b64ba466680dad3ed6ed0dd95b2c7f9f28901",
+      "modelId": "claude-haiku-4-5",
+      "promptVersion": "field-independent-label-v1",
+      "reservationId": "69a38c4b-5811-4016-b79d-5ee6379e1958",
+      "reserveUsd": 0.037888,
+      "status": "received",
+      "dispatchedAt": "2026-12-09T04:53:10.519Z",
+      "servedModel": "claude-haiku-4-5-20251001",
+      "usage": {
+        "input_tokens": 1337,
+        "output_tokens": 322,
+        "cache_read_input_tokens": 0,
+        "cache_creation_input_tokens": 0,
+        "cache_creation": {
+          "ephemeral_5m_input_tokens": 0,
+          "ephemeral_1h_input_tokens": 0
+        }
+      },
+      "stopReason": "end_turn",
+      "response": "```json\n{\n  \"id\": \"n10\",\n  \"sourceSha256\": \"48761fb69fdc1ac323c3d40fbe5b64ba466680dad3ed6ed0dd95b2c7f9f28901\",\n  \"eventStatus\": \"none\",\n  \"confidence\": 0.0,\n  \"sourceSufficient\": false,\n  \"expectedDisposition\": \"reject\",\n  \"dispositionReason\": \"Source addresses regulatory/compliance matter (EPA wastewater permit appeal) but does not describe a facility opening, expansion, construction turnover, hiring shortage, or active purchasing/renewal event. The article focuses on environmental advocacy, permit conditions, and PFAS monitoring requirements—regulatory oversight rather than a triggering commercial event. No cleaning services purchasing activity or decision-making is mentioned or implied.\",\n  \"uncertainties\": [\n    \"Whether Manchester city officials' potential future rule-setting on industrial wastewater pre-treatment could constitute a regulatory compliance event requiring facility cleaning services\",\n    \"Whether the wastewater treatment facility itself requires cleaning services as part of operational compliance, but no such procurement is discussed in the source\"\n  ],\n  \"purchasingDecisionMaker\": {\n    \"certainty\": \"excluded\",\n    \"organizationName\": null,\n    \"role\": null,\n    \"supportingQuotes\": []\n  },\n  \"events\": []\n}\n```",
+      "settledUsd": 0.002947,
+      "label": {
+        "id": "n10",
+        "sourceSha256": "48761fb69fdc1ac323c3d40fbe5b64ba466680dad3ed6ed0dd95b2c7f9f28901",
+        "eventStatus": "none",
+        "confidence": 0,
+        "sourceSufficient": false,
+        "expectedDisposition": "reject",
+        "dispositionReason": "Source addresses regulatory/compliance matter (EPA wastewater permit appeal) but does not describe a facility opening, expansion, construction turnover, hiring shortage, or active purchasing/renewal event. The article focuses on environmental advocacy, permit conditions, and PFAS monitoring requirements—regulatory oversight rather than a triggering commercial event. No cleaning services purchasing activity or decision-making is mentioned or implied.",
+        "uncertainties": [
+          "Whether Manchester city officials' potential future rule-setting on industrial wastewater pre-treatment could constitute a regulatory compliance event requiring facility cleaning services",
+          "Whether the wastewater treatment facility itself requires cleaning services as part of operational compliance, but no such procurement is discussed in the source"
+        ],
+        "purchasingDecisionMaker": {
+          "certainty": "excluded",
+          "organizationName": null,
+          "role": null,
+          "supportingQuotes": []
+        },
+        "events": []
+      },
+      "confidence": 0,
+      "evidenceIssues": [],
+      "validationStatus": "source_checked"
+    },
+    {
+      "id": "p11",
+      "sourceSha256": "594acf1cd4d912d245414686e193f4fcb649c4a3cc4523f164b3da1fb717063c",
+      "modelId": "claude-haiku-4-5",
+      "promptVersion": "field-independent-label-v1",
+      "reservationId": "b8d3cc2e-ebb4-4e52-9eb3-0033ee94e309",
+      "reserveUsd": 0.054912,
+      "status": "received",
+      "dispatchedAt": "2026-12-09T04:53:14.269Z",
+      "servedModel": "claude-haiku-4-5-20251001",
+      "usage": {
+        "input_tokens": 3927,
+        "output_tokens": 2373,
+        "cache_read_input_tokens": 0,
+        "cache_creation_input_tokens": 0,
+        "cache_creation": {
+          "ephemeral_5m_input_tokens": 0,
+          "ephemeral_1h_input_tokens": 0
+        }
+      },
+      "stopReason": "end_turn",
+      "response": "```json\n{\n  \"id\": \"p11\",\n  \"sourceSha256\": \"594acf1cd4d912d245414686e193f4fcb649c4a3cc4523f164b3da1fb717063c\",\n  \"eventStatus\": \"supported\",\n  \"confidence\": 0.85,\n  \"sourceSufficient\": false,\n  \"expectedDisposition\": \"hold\",\n  \"dispositionReason\": \"Multiple restaurant openings/expansions in target geographic scope are documented with facility identities and dates. However, source provides no information about cleaning service purchasing decisions, decision-makers, or procurement responsibility. Event is supported but purchasing responsibility cannot be established from this source.\",\n  \"uncertainties\": [\n    \"No information provided about cleaning service procurement or decision-making authority at any restaurant\",\n    \"No identification of facility operators vs. owners (e.g., Bob Singer owns Bravo but may not handle facility operations)\",\n    \"Opening dates stated as 'past year' or 'last fall' without precise ISO dates for most venues\",\n    \"Juniper Kitchen relocation date not specified; unclear if this constitutes new opening or expansion\",\n    \"Lost Cowboy Taproom expansion timing unclear ('this summer' relative to publication date unknown)\"\n  ],\n  \"purchasingDecisionMaker\": {\n    \"certainty\": \"excluded\",\n    \"organizationName\": null,\n    \"role\": null,\n    \"supportingQuotes\": [\n      \"Source contains no information about cleaning services, facility maintenance procurement, or purchasing decision-makers\"\n    ]\n  },\n  \"events\": [\n    {\n      \"category\": \"opening_or_expansion\",\n      \"organizationName\": \"Mesozoic Tiki Bar & Lounge\",\n      \"actorRole\": \"operator\",\n      \"roleQuotes\": [\n        \"Mesozoic Tiki Bar & Lounge in Nashua brings New Hampshire one step closer to that tiki bar escapism\"\n      ],\n      \"facilityKind\": \"restaurant front-of-house\",\n      \"facilityIdentity\": \"Mesozoic Tiki Bar & Lounge, 97 Main St., Nashua\",\n      \"city\": \"Nashua\",\n      \"state\": \"NH\",\n      \"eventDate\": null,\n      \"dateBasis\": \"not_stated\",\n      \"purchasingResponsibility\": \"unresolved\",\n      \"purchasingQuotes\": [],\n      \"purchasingDecisionMaker\": null,\n      \"supportingQuotes\": [\n        \"The restaurants we feature on these pages opened over the past year in various locales in the Granite State\",\n        \"97 Main St. • 603-204-5236 • mesozoictiki.com\"\n      ],\n      \"relatedParties\": [\n        {\n          \"organizationName\": \"Dunk's Mushrooms\",\n          \"role\": \"supplier\",\n          \"supportingQuotes\": [\n            \"Ingredients from local businesses (Dunk's Mushrooms in Brentwood, Lull Farms in Hollis and Dowie Farm in Derry) are also represented\"\n          ]\n        }\n      ]\n    },\n    {\n      \"category\": \"opening_or_expansion\",\n      \"organizationName\": \"Bravo Restaurant\",\n      \"actorRole\": \"other\",\n      \"roleQuotes\": [\n        \"Bob Singer, who owns Bravo Restaurant with Rhonda Duhamel\"\n      ],\n      \"facilityKind\": \"restaurant front-of-house\",\n      \"facilityIdentity\": \"Bravo, 73 Hanover St., Manchester\",\n      \"city\": \"Manchester\",\n      \"state\": \"NH\",\n      \"eventDate\": null,\n      \"dateBasis\": \"not_stated\",\n      \"purchasingResponsibility\": \"unresolved\",\n      \"purchasingQuotes\": [],\n      \"purchasingDecisionMaker\": null,\n      \"supportingQuotes\": [\n        \"The restaurants we feature on these pages opened over the past year in various locales in the Granite State\",\n        \"this fine dining restaurant across from the Palace Theatre\",\n        \"73 Hanover St. • 603-854-8139 • bravonh.com\"\n      ],\n      \"relatedParties\": [\n        {\n          \"organizationName\": \"Bravo Restaurant\",\n          \"role\": \"owner\",\n          \"supportingQuotes\": [\n            \"Bob Singer, who owns Bravo Restaurant with Rhonda Duhamel\"\n          ]\n        },\n        {\n          \"organizationName\": \"Café at Bravo\",\n          \"role\": \"related_facility\",\n          \"supportingQuotes\": [\n            \"Bravo's sister restaurant next door, the Café at Bravo, serves sandwiches, soups and salads and is open for breakfast and lunch\"\n          ]\n        }\n      ]\n    },\n    {\n      \"category\": \"opening_or_expansion\",\n      \"organizationName\": \"The Mallard\",\n      \"actorRole\": \"operator\",\n      \"roleQuotes\": [\n        \"Tucked into the heart of Londonderry, this new bar and taproom\"\n      ],\n      \"facilityKind\": \"restaurant front-of-house\",\n      \"facilityIdentity\": \"The Mallard, 23 Londonderry Road, Londonderry\",\n      \"city\": \"Londonderry\",\n      \"state\": \"NH\",\n      \"eventDate\": null,\n      \"dateBasis\": \"not_stated\",\n      \"purchasingResponsibility\": \"unresolved\",\n      \"purchasingQuotes\": [],\n      \"purchasingDecisionMaker\": null,\n      \"supportingQuotes\": [\n        \"The restaurants we feature on these pages opened over the past year in various locales in the Granite State\",\n        \"23 Londonderry Road • 603-493-7587 • themallardnh.com\"\n      ],\n      \"relatedParties\": []\n    },\n    {\n      \"category\": \"opening_or_expansion\",\n      \"organizationName\": \"Juniper Kitchen\",\n      \"actorRole\": \"operator\",\n      \"roleQuotes\": [\n        \"Juniper Kitchen owner Betsy Samber also prides herself on sustainability for her breakfast and lunch spot\"\n      ],\n      \"facilityKind\": \"restaurant front-of-house\",\n      \"facilityIdentity\": \"Juniper Kitchen, 442 Central Ave., Dover\",\n      \"city\": \"Dover\",\n      \"state\": \"NH\",\n      \"eventDate\": null,\n      \"dateBasis\": \"not_stated\",\n      \"purchasingResponsibility\": \"unresolved\",\n      \"purchasingQuotes\": [],\n      \"purchasingDecisionMaker\": null,\n      \"supportingQuotes\": [\n        \"They recently relocated from Third Street in Dover, but didn't go too far: They're just two blocks away\",\n        \"442 Central Ave. • 603-740-7000 • juniperdover.com\"\n      ],\n      \"relatedParties\": [\n        {\n          \"organizationName\": \"Juniper Kitchen\",\n          \"role\": \"owner\",\n          \"supportingQuotes\": [\n            \"Juniper Kitchen owner Betsy Samber\"\n          ]\n        }\n      ]\n    },\n    {\n      \"category\": \"opening_or_expansion\",\n      \"organizationName\": \"Lost Cowboy Taproom\",\n      \"actorRole\": \"operator\",\n      \"roleQuotes\": [\n        \"Portsmouth's newest barbecue spot\"\n      ],\n      \"facilityKind\": \"restaurant front-of-house\",\n      \"facilityIdentity\": \"Lost Cowboy Taproom, 60 Penhallow St., Portsmouth\",\n      \"city\": \"Portsmouth\",\n      \"state\": \"NH\",\n      \"eventDate\": null,\n      \"dateBasis\": \"not_stated\",\n      \"purchasingResponsibility\": \"unresolved\",\n      \"purchasingQuotes\": [],\n      \"purchasingDecisionMaker\": null,\n      \"supportingQuotes\": [\n        \"Since their grand opening this summer, Portsmouth's newest barbecue spot has become so popular, they ran out of room\",\n        \"Lost Cowboy Taproom is now turning the space at 60 Penhallow into southern New Hampshire's Southern spot\",\n        \"60 Penhallow St. • 603-664-4515 • lostcowboytaproom.com\"\n      ],\n      \"relatedParties\": [\n        {\n          \"organizationName\": \"Buckley's Market & Café\",\n          \"role\": \"prior_location_operator\",\n          \"supportingQuotes\": [\n            \"Originally located inside Buckley's Market & Café\"\n          ]\n        }\n      ]\n    },\n    {\n      \"category\": \"opening_or_expansion\",\n      \"organizationName\": \"Steam Café\",\n      \"actorRole\": \"operator\",\n      \"roleQuotes\": [\n        \"A neighborhood café offering coffee and espresso drinks with a selection of breakfast and lunch fare\"\n      ],\n      \"facilityKind\": \"restaurant front-of-house\",\n      \"facilityIdentity\": \"Steam Café, 380 Daniel Webster Hwy., Unit 7, Merrimack\",\n      \"city\": \"Merrimack\",\n      \"state\": \"NH\",\n      \"eventDate\": null,\n      \"dateBasis\": \"not_stated\",\n      \"purchasingResponsibility\": \"unresolved\",\n      \"purchasingQuotes\": [],\n      \"purchasingDecisionMaker\": null,\n      \"supportingQuotes\": [\n        \"Steam Café 380 Daniel Webster Hwy., Unit 7, Merrimack • 603-262-6171 • Facebook\"\n      ],\n      \"relatedParties\": []\n    }\n  ]\n}\n```",
+      "settledUsd": 0.015792,
+      "label": {
+        "id": "p11",
+        "sourceSha256": "594acf1cd4d912d245414686e193f4fcb649c4a3cc4523f164b3da1fb717063c",
+        "eventStatus": "supported",
+        "confidence": 0.85,
+        "sourceSufficient": false,
+        "expectedDisposition": "hold",
+        "dispositionReason": "Multiple restaurant openings/expansions in target geographic scope are documented with facility identities and dates. However, source provides no information about cleaning service purchasing decisions, decision-makers, or procurement responsibility. Event is supported but purchasing responsibility cannot be established from this source.",
+        "uncertainties": [
+          "No information provided about cleaning service procurement or decision-making authority at any restaurant",
+          "No identification of facility operators vs. owners (e.g., Bob Singer owns Bravo but may not handle facility operations)",
+          "Opening dates stated as 'past year' or 'last fall' without precise ISO dates for most venues",
+          "Juniper Kitchen relocation date not specified; unclear if this constitutes new opening or expansion",
+          "Lost Cowboy Taproom expansion timing unclear ('this summer' relative to publication date unknown)"
+        ],
+        "purchasingDecisionMaker": {
+          "certainty": "excluded",
+          "organizationName": null,
+          "role": null,
+          "supportingQuotes": [
+            "Source contains no information about cleaning services, facility maintenance procurement, or purchasing decision-makers"
+          ]
+        },
+        "events": [
+          {
+            "category": "opening_or_expansion",
+            "organizationName": "Mesozoic Tiki Bar & Lounge",
+            "actorRole": "operator",
+            "roleQuotes": [
+              "Mesozoic Tiki Bar & Lounge in Nashua brings New Hampshire one step closer to that tiki bar escapism"
+            ],
+            "facilityKind": "restaurant front-of-house",
+            "facilityIdentity": "Mesozoic Tiki Bar & Lounge, 97 Main St., Nashua",
+            "city": "Nashua",
+            "state": "NH",
+            "eventDate": null,
+            "dateBasis": "not_stated",
+            "purchasingResponsibility": "unresolved",
+            "purchasingQuotes": [],
+            "purchasingDecisionMaker": null,
+            "supportingQuotes": [
+              "The restaurants we feature on these pages opened over the past year in various locales in the Granite State",
+              "97 Main St. • 603-204-5236 • mesozoictiki.com"
+            ],
+            "relatedParties": [
+              {
+                "organizationName": "Dunk's Mushrooms",
+                "role": "supplier",
+                "supportingQuotes": [
+                  "Ingredients from local businesses (Dunk's Mushrooms in Brentwood, Lull Farms in Hollis and Dowie Farm in Derry) are also represented"
+                ]
+              }
+            ]
+          },
+          {
+            "category": "opening_or_expansion",
+            "organizationName": "Bravo Restaurant",
+            "actorRole": "other",
+            "roleQuotes": [
+              "Bob Singer, who owns Bravo Restaurant with Rhonda Duhamel"
+            ],
+            "facilityKind": "restaurant front-of-house",
+            "facilityIdentity": "Bravo, 73 Hanover St., Manchester",
+            "city": "Manchester",
+            "state": "NH",
+            "eventDate": null,
+            "dateBasis": "not_stated",
+            "purchasingResponsibility": "unresolved",
+            "purchasingQuotes": [],
+            "purchasingDecisionMaker": null,
+            "supportingQuotes": [
+              "The restaurants we feature on these pages opened over the past year in various locales in the Granite State",
+              "this fine dining restaurant across from the Palace Theatre",
+              "73 Hanover St. • 603-854-8139 • bravonh.com"
+            ],
+            "relatedParties": [
+              {
+                "organizationName": "Bravo Restaurant",
+                "role": "owner",
+                "supportingQuotes": [
+                  "Bob Singer, who owns Bravo Restaurant with Rhonda Duhamel"
+                ]
+              },
+              {
+                "organizationName": "Café at Bravo",
+                "role": "related_facility",
+                "supportingQuotes": [
+                  "Bravo's sister restaurant next door, the Café at Bravo, serves sandwiches, soups and salads and is open for breakfast and lunch"
+                ]
+              }
+            ]
+          },
+          {
+            "category": "opening_or_expansion",
+            "organizationName": "The Mallard",
+            "actorRole": "operator",
+            "roleQuotes": [
+              "Tucked into the heart of Londonderry, this new bar and taproom"
+            ],
+            "facilityKind": "restaurant front-of-house",
+            "facilityIdentity": "The Mallard, 23 Londonderry Road, Londonderry",
+            "city": "Londonderry",
+            "state": "NH",
+            "eventDate": null,
+            "dateBasis": "not_stated",
+            "purchasingResponsibility": "unresolved",
+            "purchasingQuotes": [],
+            "purchasingDecisionMaker": null,
+            "supportingQuotes": [
+              "The restaurants we feature on these pages opened over the past year in various locales in the Granite State",
+              "23 Londonderry Road • 603-493-7587 • themallardnh.com"
+            ],
+            "relatedParties": []
+          },
+          {
+            "category": "opening_or_expansion",
+            "organizationName": "Juniper Kitchen",
+            "actorRole": "operator",
+            "roleQuotes": [
+              "Juniper Kitchen owner Betsy Samber also prides herself on sustainability for her breakfast and lunch spot"
+            ],
+            "facilityKind": "restaurant front-of-house",
+            "facilityIdentity": "Juniper Kitchen, 442 Central Ave., Dover",
+            "city": "Dover",
+            "state": "NH",
+            "eventDate": null,
+            "dateBasis": "not_stated",
+            "purchasingResponsibility": "unresolved",
+            "purchasingQuotes": [],
+            "purchasingDecisionMaker": null,
+            "supportingQuotes": [
+              "They recently relocated from Third Street in Dover, but didn't go too far: They're just two blocks away",
+              "442 Central Ave. • 603-740-7000 • juniperdover.com"
+            ],
+            "relatedParties": [
+              {
+                "organizationName": "Juniper Kitchen",
+                "role": "owner",
+                "supportingQuotes": [
+                  "Juniper Kitchen owner Betsy Samber"
+                ]
+              }
+            ]
+          },
+          {
+            "category": "opening_or_expansion",
+            "organizationName": "Lost Cowboy Taproom",
+            "actorRole": "operator",
+            "roleQuotes": [
+              "Portsmouth's newest barbecue spot"
+            ],
+            "facilityKind": "restaurant front-of-house",
+            "facilityIdentity": "Lost Cowboy Taproom, 60 Penhallow St., Portsmouth",
+            "city": "Portsmouth",
+            "state": "NH",
+            "eventDate": null,
+            "dateBasis": "not_stated",
+            "purchasingResponsibility": "unresolved",
+            "purchasingQuotes": [],
+            "purchasingDecisionMaker": null,
+            "supportingQuotes": [
+              "Since their grand opening this summer, Portsmouth's newest barbecue spot has become so popular, they ran out of room",
+              "Lost Cowboy Taproom is now turning the space at 60 Penhallow into southern New Hampshire's Southern spot",
+              "60 Penhallow St. • 603-664-4515 • lostcowboytaproom.com"
+            ],
+            "relatedParties": [
+              {
+                "organizationName": "Buckley's Market & Café",
+                "role": "prior_location_operator",
+                "supportingQuotes": [
+                  "Originally located inside Buckley's Market & Café"
+                ]
+              }
+            ]
+          },
+          {
+            "category": "opening_or_expansion",
+            "organizationName": "Steam Café",
+            "actorRole": "operator",
+            "roleQuotes": [
+              "A neighborhood café offering coffee and espresso drinks with a selection of breakfast and lunch fare"
+            ],
+            "facilityKind": "restaurant front-of-house",
+            "facilityIdentity": "Steam Café, 380 Daniel Webster Hwy., Unit 7, Merrimack",
+            "city": "Merrimack",
+            "state": "NH",
+            "eventDate": null,
+            "dateBasis": "not_stated",
+            "purchasingResponsibility": "unresolved",
+            "purchasingQuotes": [],
+            "purchasingDecisionMaker": null,
+            "supportingQuotes": [
+              "Steam Café 380 Daniel Webster Hwy., Unit 7, Merrimack • 603-262-6171 • Facebook"
+            ],
+            "relatedParties": []
+          }
+        ]
+      },
+      "confidence": 0.85,
+      "evidenceIssues": [
+        "events[0].organization_not_cited",
+        "events[0].facility_not_cited",
+        "events[0].geography_not_cited",
+        "events[0].event_date_not_cited",
+        "events[0].relationship_not_cited",
+        "events[1].organization_not_cited",
+        "events[1].facility_not_cited",
+        "events[1].geography_not_cited",
+        "events[1].event_date_not_cited",
+        "events[1].relationship_not_cited",
+        "events[2].organization_not_cited",
+        "events[2].facility_not_cited",
+        "events[2].event_date_not_cited",
+        "events[3].quote_not_in_source",
+        "events[3].organization_not_cited",
+        "events[3].facility_not_cited",
+        "events[3].out_of_territory",
+        "events[3].event_date_not_cited",
+        "events[3].relationship_not_cited",
+        "events[4].quote_not_in_source",
+        "events[4].role_evidence_missing",
+        "events[4].facility_not_cited",
+        "events[4].out_of_territory",
+        "events[4].event_date_not_cited",
+        "events[4].relationship_not_cited",
+        "events[5].quote_not_in_source",
+        "events[5].event_date_not_cited"
+      ],
+      "validationStatus": "needs_adjudication"
+    }
+  ],
+  "runId": "9f5a5aa9-d6ba-449f-944d-2ff6bc63f07c",
+  "startedAt": "2026-12-09T04:50:34.212Z",
+  "recovery": {
+    "sourceArtifactSha256": "779e63ef49487ede2c8f44312a84aca3c2aba3c30bd7ad050286afda5e63753c",
+    "classification": "reconstructed_from_captured_terminal_transcript",
+    "transcriptSha256": "d8e70078321d52308862f864dd8165686da94d7da3a56fca589fecbc2a942912",
+    "originalRenderFileSha256": null,
+    "priorSettledUsd": 0.005124,
+    "remainingCeilingUsd": 1.244876,
+    "originalFirstId": "p02"
+  },
+  "spend": {
+    "maxUsd": 1.244876,
+    "committedUsd": 0.13198,
+    "settledUsd": 0.13198,
+    "attempts": 23,
+    "settled": 23,
+    "uncertain": 0,
+    "overruns": 0,
+    "openReservations": 0,
+    "refused": null,
+    "refusedPhase": null,
+    "totalCommittedUsd": 0.137104
+  },
+  "finishedAt": "2026-12-09T04:53:36.574Z"
+}
