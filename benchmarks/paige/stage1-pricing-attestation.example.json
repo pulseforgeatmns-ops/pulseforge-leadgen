@@ -3,14 +3,23 @@
   "reviewer": "REPLACE_WITH_REVIEWER",
   "googleSource": "https://aistudio.google.com/docs/pricing",
   "openaiSource": "https://developers.openai.com/api/docs/pricing",
-  "accountLimitsConfirmed": {
+  "applicationExecutionBudget": {
     "stage1Usd": 11,
-    "developmentUsd": 22
+    "developmentUsd": 22,
+    "maxRequests": 45,
+    "maxInputTokens": 1620000,
+    "maxOutputTokens": 1105920
   },
   "priorDevelopmentUsd": 0,
   "providerSpendingControls": {
-    "google": { "configured": false, "accountOrProject": "REPLACE_WITH_BENCHMARK_PROJECT_LABEL", "stage1Usd": 11 },
-    "openai": { "configured": false, "accountOrProject": "REPLACE_WITH_BENCHMARK_PROJECT_LABEL", "stage1Usd": 11 }
+    "google": { "state": "unenforced", "accountOrProject": "pulseforge-leadgen", "hardCapUsd": null, "reason": "no_cap_configured", "note": "Shared production project; experimental monthly cap not configured and enforcement can lag about 10 minutes." },
+    "openai": { "state": "unenforced", "accountOrProject": "Default", "hardCapUsd": null, "reason": "unenforced_limit", "note": "$100/month organization limit is explicitly unenforced; no project-specific limit." }
+  },
+  "billingRiskAcknowledgment": {
+    "accepted": false,
+    "text": "Provider billing can exceed application estimates; provider-side controls are not relied on to enforce the $11 Stage 1 and $22 development execution budgets.",
+    "acknowledgedBy": "REPLACE_WITH_REVIEWER",
+    "acknowledgedAt": "YYYY-MM-DDTHH:MM:SSZ"
   },
   "models": {
     "gemini-3.1-flash-lite": { "input": 0.25, "output": 1.50 },

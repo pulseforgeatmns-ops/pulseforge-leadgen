@@ -21,7 +21,10 @@ async function main(){
       inputSha256:sha(JSON.stringify(f.input))})),
     models:native.freeze?.models,budgetPlan:native.budgetPlan,accountAccess:native.access,
     pricingAttestation:native.attestation?{checkedAt:native.attestation.checkedAt,
-      reviewer:native.attestation.reviewer,providerSpendingControls:native.attestation.providerSpendingControls}:null,
+      reviewer:native.attestation.reviewer,
+      applicationExecutionBudget:native.attestation.applicationExecutionBudget,
+      providerSpendingControls:native.attestation.providerSpendingControls,
+      billingRiskAcknowledged:native.attestation.billingRiskAcknowledgment?.accepted===true}:null,
     governance,pipelineSourceHashes:Object.fromEntries(promptSources.map(f=>[f,sha(fs.readFileSync(path.join(root,f)))])),
     paigePipelineReady:false,paigePipelineBlockers:[
       ...(!governance.results?.every(x=>x.pass)?['governance_development_probes_failed']:[]),

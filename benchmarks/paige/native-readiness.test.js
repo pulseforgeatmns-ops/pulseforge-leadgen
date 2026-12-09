@@ -2,7 +2,8 @@
 const {test}=require('node:test');
 const assert=require('node:assert/strict');
 const fs=require('fs'),os=require('os'),path=require('path'),crypto=require('crypto');
-const {inspectLocal,inspectNativeReadiness}=require('./native-readiness');
+const {inspectLocal,inspectNativeReadiness,LIMITS,BILLING_RISK_TEXT}=require('./native-readiness');
+const {Budget}=require('./comparison-adapter');
 const {buildReviewPackage}=require('./build-blinded-review');
 const sha=x=>crypto.createHash('sha256').update(x).digest('hex');
 test('shared native gate validates the exact 45-request plan without credentials',async()=>{
@@ -31,13 +32,24 @@ test('fresh exact pricing attestation works after the committed review day',()=>
     const template=JSON.parse(fs.readFileSync(path.join(__dirname,'stage1-pricing-attestation.example.json')));
     template.checkedAt='2026-12-09';
     template.reviewer='Synthetic test reviewer';
-    for(const provider of ['google','openai']){
-      template.providerSpendingControls[provider].configured=true;
-      template.providerSpendingControls[provider].accountOrProject='synthetic-benchmark-project';
-    }
+    template.billingRiskAcknowledgment={accepted:true,text:BILLING_RISK_TEXT,
+      acknowledgedBy:template.reviewer,acknowledgedAt:'2026-12-09T12:00:00Z'};
     fs.writeFileSync(pricingAttestationPath,JSON.stringify(template));
     const options={env:{},now:new Date('2026-12-09T12:00:00Z'),pricingAttestationPath};
     assert.deepEqual(inspectLocal(options).blockers,[]);
+    for(const provider of ['google','openai'])template.providerSpendingControls[provider]={
+      state:'enforced',accountOrProject:'synthetic-benchmark-project',hardCapUsd:11,
+      reason:'hard_cap_confirmed'};
+    fs.writeFileSync(pricingAttestationPath,JSON.stringify(template));
+    assert.deepEqual(inspectLocal(options).blockers,[]);
+    template.providerSpendingControls.google.hardCapUsd=12;
+    fs.writeFileSync(pricingAttestationPath,JSON.stringify(template));
+    assert.ok(inspectLocal(options).blockers.includes('pricing_or_provider_controls_attestation_invalid'));
+    template.providerSpendingControls.google.hardCapUsd=11;
+    template.providerSpendingControls.google.configured=true;
+    fs.writeFileSync(pricingAttestationPath,JSON.stringify(template));
+    assert.ok(inspectLocal(options).blockers.includes('pricing_or_provider_controls_attestation_invalid'));
+    delete template.providerSpendingControls.google.configured;
     template.googleSource='https://unapproved.example/prices';
     fs.writeFileSync(pricingAttestationPath,JSON.stringify(template));
     assert.ok(inspectLocal(options).blockers.includes('pricing_or_provider_controls_attestation_invalid'));
@@ -46,6 +58,48 @@ test('fresh exact pricing attestation works after the committed review day',()=>
     fs.writeFileSync(pricingAttestationPath,JSON.stringify(template));
     assert.ok(inspectLocal(options).blockers.includes('pricing_or_provider_controls_attestation_invalid'));
   }finally{fs.rmSync(dir,{recursive:true,force:true});}
+});
+test('unenforced controls require an explicit billing-risk acknowledgment',async()=>{
+  const dir=fs.mkdtempSync(path.join(os.tmpdir(),'paige-attestation-'));
+  const pricingAttestationPath=path.join(dir,'pricing.json');
+  try{
+    const row=JSON.parse(fs.readFileSync(path.join(__dirname,'stage1-pricing-attestation.example.json')));
+    row.checkedAt='2026-12-09';row.reviewer='Synthetic reviewer';
+    row.billingRiskAcknowledgment={accepted:true,text:BILLING_RISK_TEXT,
+      acknowledgedBy:row.reviewer,acknowledgedAt:'2026-12-09T12:00:00Z'};
+    const inspect=()=>{fs.writeFileSync(pricingAttestationPath,JSON.stringify(row));
+      return inspectLocal({env:{},now:new Date('2026-12-09T12:00:00Z'),pricingAttestationPath}).blockers;};
+    assert.deepEqual(inspect(),[]);
+    const access=await inspectNativeReadiness({
+      env:{PAIGE_BENCHMARK_GEMINI_API_KEY:'synthetic-google',PAIGE_BENCHMARK_OPENAI_API_KEY:'synthetic-openai'},
+      now:new Date('2026-12-09T12:00:00Z'),pricingAttestationPath,
+      fetchFn:async url=>({ok:true,json:async()=>url.includes('openai')
+        ?{data:[{id:'gpt-6.1-terra'},{id:'gpt-6.2-sol'}]}
+        :{models:[{name:'models/gemini-3.1-flash-lite'},
+          {name:'models/gemini-3.8-flash'},{name:'models/gemini-3.1-pro-preview'}]}}),
+    });
+    assert.equal(access.ready,true);
+    assert.equal(access.budgetPlan.requests,45);
+    row.billingRiskAcknowledgment.accepted=false;
+    assert.ok(inspect().includes('pricing_or_provider_controls_attestation_invalid'));
+    row.billingRiskAcknowledgment.accepted=true;
+    delete row.providerSpendingControls.google.state;
+    assert.ok(inspect().includes('pricing_or_provider_controls_attestation_invalid'));
+    row.providerSpendingControls.google.state='unenforced';
+    row.providerSpendingControls.google.hardCapUsd=11;
+    assert.ok(inspect().includes('pricing_or_provider_controls_attestation_invalid'));
+    row.providerSpendingControls.google.hardCapUsd=null;
+    row.billingRiskAcknowledgment.text='Billing is guaranteed to stay within estimate.';
+    assert.ok(inspect().includes('pricing_or_provider_controls_attestation_invalid'));
+    row.billingRiskAcknowledgment.text=BILLING_RISK_TEXT;
+    delete row.applicationExecutionBudget;
+    assert.ok(inspect().includes('pricing_or_provider_controls_attestation_invalid'));
+  }finally{fs.rmSync(dir,{recursive:true,force:true});}
+});
+test('first-pass budget refuses a 46th request',()=>{
+  const budget=new Budget(LIMITS);
+  for(let i=0;i<45;i++)budget.reserve('gemini-3.1-flash-lite','synthetic',1);
+  assert.throws(()=>budget.reserve('gemini-3.1-flash-lite','synthetic',1),{code:'budget_exhausted'});
 });
 test('45 initial synthetic drafts alone produce nine blinded human-review pages',()=>{
   const dir=fs.mkdtempSync(path.join(os.tmpdir(),'paige-review-'));
