@@ -88,7 +88,7 @@ test('Execute Now uses the admitted Max root, one released cycle and durable rep
     env: w.env, runCycle, ...extra });
   assert.equal((await request(1, 'bad-operator', { operatorId: '999' })).reason, 'operator_unauthorized');
   const pair = await Promise.all([request(1), request(1)]);
-  const first = pair.find(x => x.status === 'executed'); assert.ok(first, JSON.stringify(pair));
+  const first = pair.find(x => x.status === 'completed'); assert.ok(first, JSON.stringify(pair));
   assert.ok(pair.some(x => ['already_running','completed'].includes(x.status)), JSON.stringify(pair));
   assert.equal(dispatches, 1);
   const replay = await request(1); assert.equal(replay.status, 'completed');
@@ -96,9 +96,8 @@ test('Execute Now uses the admitted Max root, one released cycle and durable rep
   assert.equal((await request(2)).reason, 'awaiting_cycle_release');
   const audit = (await w.pool.query(`SELECT event,detail FROM max_durable_execution_task_events WHERE task_id=$1
     AND (event='objective_execute_now_requested' OR detail->>'decision'='execute_now_outcome') ORDER BY id`, [rootTaskId])).rows;
-  assert.ok(audit.length >= 3 && audit.length <= 4); assert.equal(audit[0].detail.operatorId, OPERATOR);
+  assert.equal(audit.length, 2); assert.equal(audit[0].detail.operatorId, OPERATOR);
   assert.equal(audit[0].detail.cycleNumber, 1);
-  assert.ok(audit.some(e => e.detail.status === 'executed'));
   assert.ok(audit.some(e => e.detail.status === 'completed'));
 });
 

@@ -11,6 +11,14 @@ const { authorizeObjectiveAdmission } = require('./objectiveAdmissionAuthorizati
 
 const fail = (reason) => ({ status: 'blocked', reason });
 const cycleIdFor = (root, n) => `obj:${root}:${n}`;
+const researchOutcome = (row) => {
+  const r = row?.result || {};
+  const provider = r.providerReceipt?.providers?.find(p => p.provider === 'google_places' && p.executed);
+  return { cycleState: row.state, retainedCandidates: Number(r.retainedCandidates || 0),
+    previouslyKnownCandidates: Number(r.previouslyKnownCandidates || 0), identityCollisions: Number(r.identityCollisions || 0),
+    googleReservedUsdMicros: Number(r.googleReservedUsdMicros || 0), googleStatus: provider?.queries?.[0]?.status || null,
+    discoveryOutcome: r.providerReceipt?.discovery?.outcome || null, blocker: r.providerReceipt?.discovery?.blocker || null };
+};
 
 async function executeResearchNow({ pool, verificationReaderPool, tenantId, rootTaskId, objectiveId, operatorId,
   expectedCycleNumber, confirmation, controlKey, env = process.env, runCycle } = {}) {
@@ -51,7 +59,7 @@ async function executeResearchNow({ pool, verificationReaderPool, tenantId, root
         const prior = rows.find(r => r.cycle_id === cycleId);
         await client.query('ROLLBACK');
         return prior ? { status: prior.state === 'claimed' ? 'already_running' : 'completed', cycleId, cycleNumber: expectedCycleNumber,
-          researchOutcome: prior.state === 'claimed' ? null : prior.result } : fail('execute_now_cycle_changed');
+          researchOutcome: prior.state === 'claimed' ? null : researchOutcome(prior) } : fail('execute_now_cycle_changed');
       }
       const allowance = (await client.query('SELECT COALESCE(max(released_cycles),0)::int AS n FROM scout_research_cycle_releases WHERE grant_id=$1', [grantId])).rows[0].n;
       const used = (await client.query('SELECT count(*)::int AS n FROM scout_research_only_cycles WHERE grant_id=$1', [grantId])).rows[0].n;
@@ -72,6 +80,10 @@ async function executeResearchNow({ pool, verificationReaderPool, tenantId, root
   let result;
   try { result = await driver.executeNow({ tenantId: '10', rootTaskId, authorize }); }
   catch (err) { result = fail(err.code || 'execute_now_failed'); }
+  if (result?.cycleId === cycleId && result.status === 'executed') {
+    const row = (await pool.query('SELECT state,result FROM scout_research_only_cycles WHERE tenant_id=$1 AND cycle_id=$2', ['10', cycleId])).rows[0];
+    if (row && row.state !== 'claimed') result = { ...result, status: 'completed', researchOutcome: researchOutcome(row) };
+  }
   // The request is durable before dispatch. If publication is interrupted, the
   // next identical request reads the cycle ledger and reports its actual result.
   if (result?.cycleId === cycleId) {
