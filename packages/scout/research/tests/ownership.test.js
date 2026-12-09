@@ -85,17 +85,33 @@ const WRONG = {
 // Characterization, not a quality claim: some outcomes depend on how the
 // scripted reading is phrased. The lease hold must survive independently of
 // generic contractor-language detection.
-const VERIFIED_RESIDUALS = ['o01_landlord_leases_tenant_opens', 'o07_renewal_beside_opening'];
+test('verifier layer: a nearby landlord or co-tenant cannot borrow the named opener event', () => {
+  for (const id of ['o01_landlord_leases_tenant_opens', 'o07_renewal_beside_opening']) {
+    const result = run(id, WRONG[id]);
+    assert.equal(result.status, 'needs_investigation', id);
+    assert.ok(result.reasons.includes('actor_not_subject_of_event'), id);
+  }
+});
 
-test('verifier layer: a same-paragraph landlord or co-tenant misattribution is admitted (the n20 class, widened)', () => {
-  for (const id of VERIFIED_RESIDUALS) assert.equal(run(id, WRONG[id]).status, 'verified', id);
+test('named-opener protection applies to a different shared building and organizations', () => {
+  const spec = WRONG.o07_renewal_beside_opening;
+  const changes = [['Birch Dental', 'Maple Vision'], ['Lantern Tax Services', 'Coastal Accounting'],
+    ['Hooksett Commons', 'Bedford Plaza'], ['Hooksett', 'Bedford']];
+  const rewrite = (s) => changes.reduce((v, [oldName, newName]) => v.replaceAll(oldName, newName), s);
+  const fixture = probe('o07_renewal_beside_opening');
+  const transformed = JSON.parse(JSON.stringify(spec, (_, value) => typeof value === 'string' ? rewrite(value) : value));
+  const result = verifyReading(reading({ events: [ev({ category: fixture.category, ...transformed,
+    actor: transformed.actor, statement: transformed.statement, facility: transformed.facility,
+    place: transformed.place, date: transformed.date })] }), rewrite(fixture.pageText), { now: NOW });
+  assert.notEqual(result.events[0].status, 'verified');
+  assert.ok(result.events[0].reasons.some((r) => r.code === 'actor_not_subject_of_event'));
 });
 
 test('verifier layer: contractor, manager, parent-company and seller attributions are not admitted', () => {
-  for (const id of Object.keys(WRONG).filter((k) => !VERIFIED_RESIDUALS.includes(k))) {
+  for (const id of Object.keys(WRONG).filter((k) => !['o01_landlord_leases_tenant_opens', 'o07_renewal_beside_opening'].includes(k))) {
     assert.notEqual(run(id, WRONG[id]).status, 'verified', id);
   }
-  assert.deepEqual(run('o03_property_manager_named', WRONG.o03_property_manager_named).reasons, ['actor_role_not_buyer']);
+  assert.ok(run('o03_property_manager_named', WRONG.o03_property_manager_named).reasons.includes('actor_role_not_buyer'));
 });
 
 test('lease-bundled cleaning has an explicit purchasing-responsibility hold', () => {

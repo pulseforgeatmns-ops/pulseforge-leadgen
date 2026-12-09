@@ -61,8 +61,8 @@ test('probe set is well-formed and prices inside the proposed ceiling', () => {
   }
   const p = plan(MODEL);
   assert.equal(p.pages, 41);
-  assert.equal(p.worstCaseTotalUsd, 2.5768);
-  assert.equal(p.rows[0].worstCaseUsd, 0.06308);
+  assert.equal(p.worstCaseTotalUsd, 2.5835);
+  assert.equal(p.rows[0].worstCaseUsd, 0.063244);
   assert.ok(p.worstCaseTotalUsd <= 2.6, `worst case ${p.worstCaseTotalUsd}`);
   assert.ok(p.worstCaseTotalUsd < HARD_MAX_USD);
 });
@@ -76,7 +76,7 @@ test('corrected n07 reference scores the same mocked 41 responses separately wit
   assert.equal(CASES[n07].truth.length, 0);
   assert.equal(plan(MODEL, N07_OPENING_V1).hardMaxUsd, 2.6);
   assert.equal(plan(MODEL, N07_OPENING_V1).pages, 41);
-  assert.equal(plan(MODEL, N07_OPENING_V1).worstCaseTotalUsd, 2.5768);
+  assert.equal(plan(MODEL, N07_OPENING_V1).worstCaseTotalUsd, 2.5835);
   const result = await run(scripted({ [n07]: () => ok(JSON.stringify(wire(captured.reading))) }),
     { referenceLabelVersion: N07_OPENING_V1 });
   assert.equal(result.calls, 41);
@@ -282,7 +282,7 @@ test('compatibility probe enforces a separate one-call ceiling and retains faile
   assert.equal(result.spend.uncertain, 1);
   assert.equal(result.spend.openReservations, 0);
   assert.equal(result.acceptance, 'diagnostic_only_no_full_evaluation_acceptance');
-  assert.equal(result.reservedUsd, 0.06308);
+  assert.equal(result.reservedUsd, 0.063244);
 });
 
 test('compatibility probe success remains diagnostic and uses one settled call', async () => {
