@@ -10,6 +10,18 @@ const ROLES = new Set(['operator', 'tenant', 'landlord', 'contractor', 'property
 const DISPOSITIONS = new Set(['qualified', 'hold', 'reject', 'duplicate', 'source_insufficient']);
 const TERRITORY = new Set(['manchester', 'bedford', 'londonderry', 'hooksett', 'auburn', 'goffstown', 'nashua', 'merrimack']);
 const phrase = value => String(value || '').normalize('NFKC').toLowerCase().replace(/[^\p{L}\p{N}]+/gu, ' ').trim();
+
+function parseLabelResponse(response) {
+  if (typeof response !== 'string') throw new Error('label_response_missing');
+  const trimmed = response.trim();
+  const fence = /^```json[ \t]*\r?\n([\s\S]*?)\r?\n```$/i.exec(trimmed);
+  if (trimmed.startsWith('```') && !fence) throw new Error('label_response_fence_invalid');
+  const body = fence ? fence[1].trim() : trimmed;
+  if (body.includes('```')) throw new Error('label_response_multiple_fences');
+  const parsed = JSON.parse(body);
+  if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) throw new Error('label_response_not_object');
+  return parsed;
+}
 const MONTHS = ['january', 'february', 'march', 'april', 'may', 'june', 'july', 'august',
   'september', 'october', 'november', 'december'];
 function dateAppears(text, iso) {
@@ -114,7 +126,7 @@ function freezeReference({ corpus, proposals, adjudications, outFile }) {
       || proposal.promptVersion !== proposals.promptVersion || typeof proposal.response !== 'string')
       throw new Error(`proposal_provenance_invalid:${page.id}`);
     let parsed;
-    try { parsed = JSON.parse(proposal.response); } catch { parsed = null; }
+    try { parsed = parseLabelResponse(proposal.response); } catch { parsed = null; }
     if (JSON.stringify(parsed) !== JSON.stringify(proposal.label))
       throw new Error(`proposal_response_mismatch:${page.id}`);
     const label = decision.resolution === 'accept' ? proposal.label : decision.label;
@@ -152,4 +164,4 @@ function loadReference(file, corpus) {
   return { ref, referenceSha256: sha(bytes) };
 }
 
-module.exports = { verifyCase, freezeReference, loadReference };
+module.exports = { parseLabelResponse, verifyCase, freezeReference, loadReference };

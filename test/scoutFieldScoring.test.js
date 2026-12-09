@@ -6,8 +6,9 @@ const os = require('node:os');
 const path = require('node:path');
 const crypto = require('node:crypto');
 const { loadCorpus } = require('../scripts/scoutFieldEvaluation');
-const { preflight, runLabeling, MODEL, PROMPT_VERSION, requestFor } = require('../scripts/scoutFieldLabeling');
-const { verifyCase, freezeReference, loadReference } = require('../packages/scout/research/eval/fieldReference');
+const { preflight, runLabeling, inspectRecovery, parseArgs, servedModelMatches,
+  MODEL, PROMPT_VERSION, RECORDED_SPEND_USD, REMAINING_USD, requestFor } = require('../scripts/scoutFieldLabeling');
+const { parseLabelResponse, verifyCase, freezeReference, loadReference } = require('../packages/scout/research/eval/fieldReference');
 const { score } = require('../packages/scout/research/eval/fieldScore');
 
 const noEvent = page => ({ id: page.id, sourceSha256: page.source.textSha256,
@@ -175,4 +176,104 @@ test('provider-mocked labeling reserves every attempt, records responses, and ne
   assert.equal(unpriced.status, 'aborted');
   assert.equal(unpriced.spend.uncertain, 1);
   assert.equal(unpriced.rows.length, 1);
+});
+
+test('dated served model is accepted; unrelated and invalid variants fail closed', async t => {
+  assert.equal(servedModelMatches(MODEL, MODEL), true);
+  assert.equal(servedModelMatches(MODEL, 'claude-haiku-4-5-20251001'), true);
+  for (const served of ['claude-sonnet-4-5-20251001', 'claude-haiku-4-5-20251001-extra',
+    'claude-haiku-4-5-20251301', 'claude-haiku-4-5-20250230'])
+    assert.equal(servedModelMatches(MODEL, served), false);
+  const corpus = loadCorpus();
+  const dir = temp(t);
+  let calls = 0;
+  const dated = await runLabeling({ corpus, outFile: path.join(dir, 'dated.json'), client: { messages: {
+    create: async () => ({ model: 'claude-haiku-4-5-20251001', stop_reason: 'end_turn',
+      usage: { input_tokens: 1000, output_tokens: 100 },
+      content: [{ type: 'text', text: JSON.stringify(noEvent(corpus.pages[calls++])) }] }) } } });
+  assert.equal(dated.status, 'complete');
+  assert.equal(calls, 24);
+  assert.ok(dated.rows.every(row => row.status === 'received' && row.evidenceIssues.length === 0));
+  calls = 0;
+  const wrong = await runLabeling({ corpus, outFile: path.join(dir, 'wrong.json'), client: { messages: {
+    create: async () => ({ model: 'claude-sonnet-4-5-20251001', stop_reason: 'end_turn',
+      usage: { input_tokens: 1000, output_tokens: 100 },
+      content: [{ type: 'text', text: JSON.stringify(noEvent(corpus.pages[calls++])) }] }) } } });
+  assert.equal(wrong.status, 'aborted');
+  assert.equal(wrong.abortReason, 'provider_response_unusable');
+  assert.equal(wrong.rows.length, 1);
+  assert.equal(calls, 1);
+});
+
+test('one complete fenced JSON object parses without relaxing missing-date evidence checks', () => {
+  const label = { id: 'p02', eventDate: null };
+  assert.deepEqual(parseLabelResponse(`\u0060\u0060\u0060json\n${JSON.stringify(label)}\n\u0060\u0060\u0060`), label);
+  assert.throws(() => parseLabelResponse(`intro\n\u0060\u0060\u0060json\n${JSON.stringify(label)}\n\u0060\u0060\u0060`));
+  assert.throws(() => parseLabelResponse(`\u0060\u0060\u0060json\n${JSON.stringify(label)}\n\u0060\u0060\u0060\nextra`));
+  assert.throws(() => parseLabelResponse(`\u0060\u0060\u0060json\n${JSON.stringify(label)}\n\u0060\u0060\u0060\n\u0060\u0060\u0060json\n{}\n\u0060\u0060\u0060`));
+});
+
+test('CLI accepts numeric flag names and recovers first settled response without repeat dispatch', async t => {
+  assert.deepEqual(parseArgs(['--max-usd', '1.244876', '--max-calls', '23', '--confirm-paid']),
+    { 'max-usd': '1.244876', 'max-calls': '23', 'confirm-paid': true });
+  const corpus = loadCorpus();
+  const dir = temp(t);
+  const first = corpus.pages[0];
+  const plan = preflight(corpus);
+  const opening = { ...noEvent(first), eventStatus: 'supported', expectedDisposition: 'hold',
+    dispositionReason: 'Opening mentioned but event date unresolved', events: [{
+      category: 'opening_or_expansion', organizationName: 'Mark Stebbins Community Center',
+      actorRole: 'unresolved', roleQuotes: ['Mark Stebbins Community Center opens in Manchester'],
+      facilityKind: 'other', facilityIdentity: 'Community Center', city: 'Manchester', state: 'NH',
+      eventDate: null, dateBasis: 'not_stated', purchasingResponsibility: 'unresolved',
+      supportingQuotes: ['Mark Stebbins Community Center opens in Manchester'], relatedParties: [] }] };
+  const fenced = `\u0060\u0060\u0060json\n${JSON.stringify(opening)}\n\u0060\u0060\u0060`;
+  const original = { status: 'aborted', abortReason: 'provider_response_unusable',
+    modelId: MODEL, promptVersion: PROMPT_VERSION, manifestSha256: corpus.manifestSha256, plan,
+    rows: [{ id: first.id, sourceSha256: first.source.textSha256, modelId: MODEL,
+      promptVersion: PROMPT_VERSION, reservationId: 'first-reservation', reserveUsd: plan.rows[0].reserveUsd,
+      status: 'unusable', servedModel: 'claude-haiku-4-5-20251001',
+      response: fenced, usage: { input_tokens: 4624, output_tokens: 100 },
+      settledUsd: RECORDED_SPEND_USD }],
+    spend: { maxUsd: 1.25, attempts: 1, settled: 1, uncertain: 0, overruns: 0,
+      openReservations: 0, settledUsd: RECORDED_SPEND_USD,
+      committedUsd: RECORDED_SPEND_USD, refused: null } };
+  const artifactFile = path.join(dir, 'original.json');
+  const originalBytes = Buffer.from(JSON.stringify(original));
+  fs.writeFileSync(artifactFile, originalBytes);
+  const recovery = inspectRecovery(corpus, artifactFile);
+  assert.equal(recovery.remainingCeilingUsd, REMAINING_USD);
+  assert.equal(recovery.remainingCalls, 23);
+  assert.equal(recovery.row.status, 'received');
+  assert.equal(recovery.row.label.events[0].eventDate, null);
+  assert.ok(recovery.row.evidenceIssues.includes('events[0].event_date_not_cited'));
+  assert.equal(recovery.row.validationStatus, 'needs_adjudication');
+  let dispatched = 0;
+  const outFile = path.join(dir, 'continued.json');
+  const continued = await runLabeling({ corpus, outFile, recovery,
+    client: { messages: { create: async () => ({ model: 'claude-haiku-4-5-20251001', stop_reason: 'end_turn',
+      usage: { input_tokens: 1000, output_tokens: 100 },
+      content: [{ type: 'text', text: JSON.stringify(noEvent(corpus.pages[++dispatched])) }] }) } } });
+  assert.equal(dispatched, 23);
+  assert.equal(continued.rows.length, 24);
+  assert.equal(continued.status, 'complete');
+  assert.equal(continued.rows[0].response, fenced);
+  assert.equal(continued.rows[0].reservationId, 'first-reservation');
+  assert.deepEqual(continued.rows[0].usage, { input_tokens: 4624, output_tokens: 100 });
+  assert.equal(continued.rows[0].sourceSha256, first.source.textSha256);
+  assert.equal(continued.spend.attempts, 23);
+  assert.ok(continued.spend.totalCommittedUsd <= 1.25);
+  assert.deepEqual(fs.readFileSync(artifactFile), originalBytes, 'original artifact remains immutable');
+  await assert.rejects(runLabeling({ corpus, outFile, recovery, client: { messages: { create: () => {} } } }), { code: 'EEXIST' });
+  original.rows[0].servedModel = 'claude-sonnet-4-5-20251001';
+  fs.writeFileSync(path.join(dir, 'wrong-model.json'), JSON.stringify(original));
+  assert.throws(() => inspectRecovery(corpus, path.join(dir, 'wrong-model.json')), /first_call_not_recoverable/);
+  original.rows[0].servedModel = 'claude-haiku-4-5-20251001';
+  original.rows[0].sourceSha256 = '0'.repeat(64);
+  fs.writeFileSync(path.join(dir, 'wrong-source.json'), JSON.stringify(original));
+  assert.throws(() => inspectRecovery(corpus, path.join(dir, 'wrong-source.json')), /first_call_not_recoverable/);
+  original.rows[0].sourceSha256 = first.source.textSha256;
+  original.spend.settledUsd = 0.006;
+  fs.writeFileSync(path.join(dir, 'wrong-cost.json'), JSON.stringify(original));
+  assert.throws(() => inspectRecovery(corpus, path.join(dir, 'wrong-cost.json')), /first_call_cost_not_reconciled/);
 });
