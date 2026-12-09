@@ -1,9 +1,9 @@
 # SPEC-SCOUT-P0-LABEL-RECOVERY-003
 
-Baseline: #1297 squash merge `d55923b982ebe84d8df336f0b63c7d00fbdc4a01`.
-This change reconstructs the first label from a terminal capture and refuses
-paid continuation until a verified durable mount is available. It makes no
-provider calls and changes no production grants or outbound controls.
+Baseline: #1298 squash merge `273e3000260a5365be287957a4bc00b0f7dc8ceb`.
+This isolated evaluation reconstructs the first label from a terminal capture
+and runs locally in Termux. It makes no provider calls during reconstruction
+and changes no production grants or outbound controls.
 
 ## Verified offline recovery evidence
 
@@ -51,96 +51,100 @@ artifact captures, altered source/cost fields, or a tampered transcript fail.
 The CLI pins both supplied capture hashes and refuses any changed transcript
 before reconstruction or paid continuation.
 
-## Durable storage prerequisite
+## Local Termux procedure
 
-Render's `pulseforge-api-migration` service currently has no attached disk in
-its service configuration. Render documents that ordinary container files are
-lost on redeploy. The repository's migration backup bucket is dedicated to
-migration backups and has no approval for evaluation artifacts. The CLI now
-requires `SCOUT_LABEL_DURABLE_DIR` on an actual non-root ext4/xfs mount and
-refuses paid dispatch without it. It also refuses the old fresh 24-call mode
-on this already charged corpus. No disk was attached or deployment requested
-by this PR.
+Use Termux's **app-private home**, which persists across process restarts and
+does not require root or a separate Render disk. The evaluator requires
+`SCOUT_LABEL_STORAGE_MODE=local` and an explicitly selected absolute directory
+inside that home, owned by the current user with mode 0700. It refuses `/tmp`,
+Termux's prefix `tmp`, cache directories, symlink escapes and other temporary
+locations. Termux home is not a backup against device loss or app removal.
+The old fresh 24-call CLI mode remains disabled for this already charged corpus.
 
-The smallest storage prerequisite is an approved persistent disk mounted on
-the Docker service at `/app/storage`, with an operator-created
-`/app/storage/scout-field` directory (mode 0700). Attaching a disk changes
-service configuration, triggers a deployment and incurs disk charges; obtain
-separate approval. Confirm the configured path and mount after deployment.
-An existing separately approved durable store could be used instead only if
-it provides an equivalent mounted path; this PR adds no new storage service.
-
-Once the disk is approved, attached, mounted and the corrected code deployed:
-
-1. Transfer the **unchanged** supplied transcript to
-   `/app/storage/scout-field/captured-terminal-transcript-input.txt`. Render's
-   documented SCP format is:
+1. In Termux, install the local runtime and permit access to the phone's
+   Downloads folder. Download the **unchanged** supplied transcript attachment
+   as `Pasted text(20261209-033209).txt` into Downloads. The storage permission
+   prompt is an Android action, not an evaluation or provider call.
 
    ```sh
-   scp -s ./captured-terminal-transcript.txt \
-     srv-dbtgtp3bc2fs73f5ukr0@ssh.ohio.render.com:/app/storage/scout-field/captured-terminal-transcript-input.txt
+   pkg install nodejs git
+   termux-setup-storage
+   git clone --branch scout-label-recovery-local \
+     https://github.com/pulseforgeatmns-ops/pulseforge-leadgen.git "$HOME/pulseforge-leadgen"
+   cd "$HOME/pulseforge-leadgen" && npm ci --ignore-scripts
+   umask 077
+   export SCOUT_LABEL_STORAGE_MODE=local
+   export SCOUT_LABEL_STORAGE_DIR="$HOME/scout-field"
+   mkdir -m 700 "$SCOUT_LABEL_STORAGE_DIR"
+   test ! -e "$SCOUT_LABEL_STORAGE_DIR/captured-terminal-transcript-input.txt" && \
+     cp "$HOME/storage/downloads/Pasted text(20261209-033209).txt" \
+       "$SCOUT_LABEL_STORAGE_DIR/captured-terminal-transcript-input.txt"
+   chmod 400 "$SCOUT_LABEL_STORAGE_DIR/captured-terminal-transcript-input.txt"
+   printf '%s  %s\n' \
+     d8e70078321d52308862f864dd8165686da94d7da3a56fca589fecbc2a942912 \
+     "$SCOUT_LABEL_STORAGE_DIR/captured-terminal-transcript-input.txt" | sha256sum -c -
    ```
 
-2. On the service shell, set `SCOUT_LABEL_DURABLE_DIR=/app/storage/scout-field`,
-   then inspect and reconstruct without a provider call:
+   If the repository is already present, fetch and check out the PR branch
+   instead of cloning over it. Keep the downloaded transcript unchanged.
+
+2. Inspect, reconstruct, and inspect again. These commands require **no API
+   key** and make **no paid call**:
 
    ```sh
-   cd /app && export SCOUT_LABEL_DURABLE_DIR=/app/storage/scout-field
+   cd "$HOME/pulseforge-leadgen"
    node scripts/scoutFieldLabeling.js --inspect-transcript \
-     --transcript "$SCOUT_LABEL_DURABLE_DIR/captured-terminal-transcript-input.txt"
+     --transcript "$SCOUT_LABEL_STORAGE_DIR/captured-terminal-transcript-input.txt"
    node scripts/scoutFieldLabeling.js --reconstruct-transcript \
-     --transcript "$SCOUT_LABEL_DURABLE_DIR/captured-terminal-transcript-input.txt" \
+     --transcript "$SCOUT_LABEL_STORAGE_DIR/captured-terminal-transcript-input.txt" \
      --run-id scout-label-recovery-003-20261209-a
    node scripts/scoutFieldLabeling.js --inspect-recovery \
-     --artifact "$SCOUT_LABEL_DURABLE_DIR/scout-label-recovery-003-20261209-a/reconstructed-artifact.json"
+     --artifact "$SCOUT_LABEL_STORAGE_DIR/scout-label-recovery-003-20261209-a/reconstructed-artifact.json"
    ```
 
-   The run ID must be unique. Existing files are never overwritten. The
-   reconstruction report prints the new artifact hash. Verify its decision is
-   `importable_unvalidated` and the p02 date issue remains. The transcript,
-   artifact and report persist under that run directory across redeploys.
+   The run ID must be new; existing files are never overwritten. Record the
+   printed reconstructed artifact hash and confirm `importable_unvalidated`,
+   `eventDate: null`, unresolved purchasing responsibility and the date
+   evidence issue. The original captured transcript and reconstructed artifact
+   are written once with read-only permissions and checked by hash before use.
 
-3. After reviewing the report and storage check, the **paid** continuation
-   command is bounded to the remaining 23 pages and authorization:
+3. After PR review and recovery inspection, the **paid** continuation is
+   bounded to 23 remaining pages and `$1.244876` additional authorization.
+   Enter only the dedicated evaluation credential, without placing it in shell
+   history:
 
    ```sh
-   cd /app && export SCOUT_LABEL_DURABLE_DIR=/app/storage/scout-field
-   test -n "${SCOUT_LABEL_ANTHROPIC_API_KEY:-}" && \
+   cd "$HOME/pulseforge-leadgen"
+   read -r -s -p 'Evaluation API key: ' SCOUT_LABEL_ANTHROPIC_API_KEY; printf '\n'
+   export SCOUT_LABEL_ANTHROPIC_API_KEY
    node scripts/scoutFieldLabeling.js --continue \
-     --artifact "$SCOUT_LABEL_DURABLE_DIR/scout-label-recovery-003-20261209-a/reconstructed-artifact.json" \
+     --artifact "$SCOUT_LABEL_STORAGE_DIR/scout-label-recovery-003-20261209-a/reconstructed-artifact.json" \
      --approved-manifest-sha256 463bb0ea06054906229f2ffd38aa8e7397d14f268b000a8f254a1e5fd7b4fe0f \
      --max-usd 1.244876 --max-calls 23 --confirm-paid \
-     --out "$SCOUT_LABEL_DURABLE_DIR/scout-label-recovery-003-20261209-a/continued-labels.json"
+     --out "$SCOUT_LABEL_STORAGE_DIR/scout-label-recovery-003-20261209-a/continued-labels.json"
+   unset SCOUT_LABEL_ANTHROPIC_API_KEY
    ```
 
-   No such call is made in this PR. The continuation verifies transcript and
-   artifact hashes again, imports p02 with its original response, usage and
-   reservation ID, skips p02 dispatch, and reserves each of the 23 remaining
-   calls under `$1.244876`. The remaining worst-case reservation is
-   `$0.881090`. No retry or automatic replay occurs. A crash or uncertain
-   provider attempt leaves a durable checkpoint and stops; a second command
-   using the same output path refuses to overwrite it. An exclusive
-   `continuation-claim.json` also blocks a second output path from replaying
-   the same reconstructed first artifact. An interrupted dispatch requires
-   operator review; it is not automatically retried.
+   No such call is made by this PR. The continuation rechecks provenance,
+   imports p02 with its original response, usage and reservation ID, skips p02
+   dispatch, and reserves each remaining call. Remaining worst-case reservation
+   is `$0.881090`. It has no retry or automatic replay. An interrupted or
+   uncertain attempt leaves a checkpoint and requires operator review; an
+   exclusive continuation claim refuses a second output path.
 
-4. Retrieve durable evidence after a deployment with the service's SSH access:
+4. Retrieve the run bundle from Android Downloads, then compare the report's
+   transcript and artifact hashes with the extracted files. The private copy
+   remains in Termux home:
 
    ```sh
-   scp -s srv-dbtgtp3bc2fs73f5ukr0@ssh.ohio.render.com:/app/storage/scout-field/scout-label-recovery-003-20261209-a/recovery-report.json ./recovery-report.json
-   scp -s srv-dbtgtp3bc2fs73f5ukr0@ssh.ohio.render.com:/app/storage/scout-field/scout-label-recovery-003-20261209-a/continued-labels.json ./continued-labels.json
+   tar -czf "$HOME/storage/downloads/scout-label-recovery-003-20261209-a.tar.gz" \
+     -C "$SCOUT_LABEL_STORAGE_DIR" scout-label-recovery-003-20261209-a
+   sha256sum "$HOME/storage/downloads/scout-label-recovery-003-20261209-a.tar.gz"
    ```
 
-   Also retrieve `captured-terminal-transcript.txt` and
-   `reconstructed-artifact.json` from the same directory when auditing the
-   source response. Compare downloaded hashes to the report. Render's disk
-   snapshot is disaster recovery, not the per-run artifact retrieval method.
+   Transfer the archive from the phone's Downloads folder to the review
+   workstation and retain the printed checksum. The archive contains source
+   responses; keep it private and remove the Downloads copy after retrieval.
 
-## Remaining blocker
-
-The service has no approved persistent evaluation disk or equivalent mounted
-artifact store. Because this PR cannot change production storage or deploy,
-actual durable reconstruction and the 23 paid calls remain blocked. The
-transcript has been verified offline, but the reconstructed artifact SHA-256
-will be available only after writing it to the approved mount. The exact
-missing original file metadata remains unverified by design.
+The original Render file hash and modification time remain unverified. The
+reconstructed artifact hash is known only after local reconstruction.

@@ -11,7 +11,7 @@ const { parseLabelResponse, verifyCase, freezeReference } = require('../packages
 const { createEvalSpendCap } = require('../packages/max/interpretation/eval/evalSpendCap');
 const { estimateClaudeReservation, estimateClaudeUsage, sanitizedUsage } = require('../utils/apiPricing');
 const { sanitizedProviderError } = require('../packages/scout/research/eval/providerError');
-const { CLASSIFICATION, reconstructTranscript, requireDurableRoot, verifyReconstructedArtifact,
+const { CLASSIFICATION, reconstructTranscript, requireLocalStorageRoot, verifyReconstructedArtifact,
   extractCapturedArtifact, claimContinuation, writeCheckpointAtomic } = require('../packages/scout/research/eval/fieldTranscriptRecovery');
 
 const MODEL = 'claude-haiku-4-5';
@@ -189,7 +189,8 @@ async function main() {
     const transcriptBytes = fs.readFileSync(a.transcript);
     requireKnownCapture(transcriptBytes, extractCapturedArtifact(transcriptBytes));
     const result = reconstructTranscript({ corpus, transcriptBytes,
-      durableRoot: process.env.SCOUT_LABEL_DURABLE_DIR, runId: a['run-id'], inspectOriginal: inspectRecovery });
+      storageDir: process.env.SCOUT_LABEL_STORAGE_DIR, storageMode: process.env.SCOUT_LABEL_STORAGE_MODE,
+      runId: a['run-id'], inspectOriginal: inspectRecovery });
     console.log(JSON.stringify({ runDir: result.runDir, report: result.report }, null, 2));
     return;
   }
@@ -218,7 +219,8 @@ async function main() {
     || a['approved-manifest-sha256'] !== corpus.manifestSha256
     || !process.env.SCOUT_LABEL_ANTHROPIC_API_KEY) throw new Error('paid_labeling_not_approved');
   if (!preflight(corpus).fits) throw new Error('labeling_preflight_exceeds_ceiling');
-  const storage = requireDurableRoot(process.env.SCOUT_LABEL_DURABLE_DIR);
+  const storage = requireLocalStorageRoot(process.env.SCOUT_LABEL_STORAGE_DIR,
+    { mode: process.env.SCOUT_LABEL_STORAGE_MODE });
   const parent = fs.realpathSync(path.dirname(a.out));
   if (!parent.startsWith(`${storage.root}/`) && parent !== storage.root)
     throw new Error('durable_output_path_required');
