@@ -86,7 +86,12 @@ test('Execute Now uses the admitted Max root, one released cycle and durable rep
     tenantId: '10', rootTaskId, objectiveId, operatorId: OPERATOR, expectedCycleNumber: cycle, controlKey: key,
     confirmation: `Execute one released research cycle for objective ${objectiveId}; Google Places charges may apply within the existing grant limits.`,
     env: w.env, runCycle, ...extra });
+  assert.equal((await request(1, 'wrong-tenant', { tenantId: '11' })).reason, 'objective_identity_invalid');
   assert.equal((await request(1, 'bad-operator', { operatorId: '999' })).reason, 'operator_unauthorized');
+  const control = require('../services/maxReliability/durableExecutionOwnership').createDurableExecutionOwnership(w.pool);
+  await control.controlObjective({ tenantId: '10', rootTaskId, action: 'halt', controlKey: 'execute-now-halt', actor: { id: OPERATOR, authorizedTenantId: '10' } });
+  assert.equal((await request(1)).reason, 'objective_halted');
+  await control.controlObjective({ tenantId: '10', rootTaskId, action: 'resume', controlKey: 'execute-now-resume', actor: { id: OPERATOR, authorizedTenantId: '10' } });
   const pair = await Promise.all([request(1), request(1)]);
   const first = pair.find(x => x.status === 'completed'); assert.ok(first, JSON.stringify(pair));
   assert.ok(pair.some(x => ['already_running','completed'].includes(x.status)), JSON.stringify(pair));
@@ -99,6 +104,8 @@ test('Execute Now uses the admitted Max root, one released cycle and durable rep
   assert.equal(audit.length, 2); assert.equal(audit[0].detail.operatorId, OPERATOR);
   assert.equal(audit[0].detail.cycleNumber, 1);
   assert.ok(audit.some(e => e.detail.status === 'completed'));
+  await w.pool.query("UPDATE scout_research_only_grants SET revoked_at=clock_timestamp(),revoke_approval_ref='fixture-revoked',revoked_by='3' WHERE revoked_at IS NULL");
+  assert.equal((await request(2)).reason, 'research_only_no_open_grant');
 });
 
 test('corrected CLI: preflight, successful admission, exact persisted graph, zero execution/spend, idempotent duplicate', { timeout: 300000 }, async t => {
