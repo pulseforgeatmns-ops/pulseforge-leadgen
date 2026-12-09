@@ -169,4 +169,10 @@ test('provider-mocked labeling reserves every attempt, records responses, and ne
   assert.equal(uncertain.status, 'aborted');
   assert.equal(uncertain.spend.uncertain, 1);
   assert.equal(uncertain.spend.committedUsd, uncertain.rows[0].reserveUsd);
+  const unpriced = await runLabeling({ corpus, outFile: path.join(dir, 'unpriced.json'),
+    client: { messages: { create: async () => ({ model: MODEL, stop_reason: 'end_turn',
+      usage: {}, content: [{ type: 'text', text: JSON.stringify(noEvent(corpus.pages[0])) }] }) } } });
+  assert.equal(unpriced.status, 'aborted');
+  assert.equal(unpriced.spend.uncertain, 1);
+  assert.equal(unpriced.rows.length, 1);
 });

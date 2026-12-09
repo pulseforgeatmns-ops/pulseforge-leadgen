@@ -16,7 +16,8 @@ function dateAppears(text, iso) {
   if (!/^20\d\d-\d\d-\d\d$/.test(iso || '')) return false;
   const [year, month, day] = iso.split('-');
   const m = Number(month), d = Number(day);
-  if (!Number.isFinite(Date.parse(`${iso}T00:00:00Z`))) return false;
+  const parsed = new Date(`${iso}T00:00:00Z`);
+  if (!Number.isFinite(parsed.getTime()) || parsed.toISOString().slice(0, 10) !== iso) return false;
   const lower = String(text).toLowerCase();
   if (new RegExp(`\\b${year}[-/]0?${m}[-/]0?${d}\\b|\\b0?${m}/0?${d}/${year}\\b`).test(lower)) return true;
   const name = MONTHS[m - 1];

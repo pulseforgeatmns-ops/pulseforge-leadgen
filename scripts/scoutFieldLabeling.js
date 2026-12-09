@@ -60,7 +60,8 @@ async function runLabeling({ corpus, outFile, client }) {
       const actual = estimateClaudeUsage(response.model, response.usage, params);
       await cap.settle(reservationId, { status: actual == null ? 'uncertain' : 'ok', estimatedUsd: actual });
       row.settledUsd = actual;
-      row.status = response.stop_reason === 'end_turn' && response.model === MODEL && !cap.exhausted ? 'received' : 'unusable';
+      row.status = response.stop_reason === 'end_turn' && response.model === MODEL
+        && actual != null && !cap.exhausted ? 'received' : 'unusable';
       if (row.status === 'received') {
         try { row.label = JSON.parse(row.response); row.confidence = row.label.confidence;
           row.evidenceIssues = verifyCase(row.label, page); }
