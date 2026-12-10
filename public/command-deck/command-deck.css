@@ -3406,6 +3406,18 @@ body.theme-dark .cd-spatial-node.cd-priority-urgent {
   color: var(--pf-text-muted);
 }
 
+.cd-domain-item-action {
+  margin: .45rem 0 .8rem;
+  border: 1px solid var(--pf-border-strong);
+  border-radius: 999px;
+  background: transparent;
+  color: var(--pf-text);
+  padding: .45rem .8rem;
+  font: 600 .68rem var(--pf-font-body);
+  cursor: pointer;
+}
+.cd-domain-item-action:focus-visible { outline: 2px solid var(--pf-gold); outline-offset: 2px; }
+
 .cd-domain-explain-link {
   display: block;
   width: 100%;

@@ -153,12 +153,25 @@
     <div class="sk-body">
       <div id="skCanvas" class="sk-canvas" role="region" aria-label="Creative canvas">
         <div class="sk-canvas-topline"><span>CANVAS / <span id="skCanvasState">READY</span></span><span id="skViewport">DESKTOP VIEW</span></div>
-        <div class="sk-stage"><div class="sk-stage-halo" aria-hidden="true"></div><div class="sk-stage-card"><span class="sk-stage-monogram" aria-hidden="true">S</span><div class="sk-stage-copy"><span id="skStageEyebrow">YOUR CREATIVE SPACE</span><h3 id="skStageTitle">A clearer view of what’s next.</h3><p id="skStageDescription">Your design canvas is ready for a verified preview.</p></div><span class="sk-stage-rule" aria-hidden="true"></span></div></div>
+        <div id="skCanvasControls" class="sk-canvas-controls" hidden>
+          <label>Version <select id="skRevisionSelect" aria-label="Displayed revision"></select></label>
+          <label>Compare <select id="skCompareSelect" aria-label="Compared revision"><option value="">Off</option></select></label>
+          <label>Page <select id="skPageSelect" aria-label="Preview page"></select></label>
+          <div class="sk-segment" role="group" aria-label="Preview viewport"><button type="button" data-sk-viewport="desktop">Desktop</button><button type="button" data-sk-viewport="tablet">Tablet</button><button type="button" data-sk-viewport="mobile">Mobile</button></div>
+          <button id="skScaleToggle" type="button" aria-label="Toggle fit and actual size">Fit</button>
+          <button id="skPreviewMode" type="button" aria-label="Interactive preview availability" disabled>Interactive unavailable</button>
+        </div>
+        <p id="skSwipeHint" class="sk-swipe-hint" hidden>Swipe across the canvas to compare revisions.</p>
+        <div id="skPreviewArea" class="sk-preview-area" hidden>
+          <div class="sk-preview-panel"><div class="sk-preview-label"><span id="skPrimaryLabel">Revision</span><span id="skPrimaryHash"></span></div><div class="sk-preview-scroll"><img id="skPrimaryImage" alt="Verified browser screenshot of selected revision" hidden><div id="skPrimaryMissing" class="sk-preview-missing">No verified screenshot for this view.</div></div></div>
+          <div id="skComparePanel" class="sk-preview-panel" hidden><div class="sk-preview-label"><span id="skCompareLabel">Compared revision</span><span id="skCompareHash"></span></div><div class="sk-preview-scroll"><img id="skCompareImage" alt="Verified browser screenshot of compared revision" hidden><div id="skCompareMissing" class="sk-preview-missing">No verified screenshot for this view.</div></div></div>
+        </div>
+        <div id="skEmptyStage" class="sk-stage"><div class="sk-stage-halo" aria-hidden="true"></div><div class="sk-stage-card"><span class="sk-stage-monogram" aria-hidden="true">S</span><div class="sk-stage-copy"><span id="skStageEyebrow">YOUR CREATIVE SPACE</span><h3 id="skStageTitle">A clearer view of what’s next.</h3><p id="skStageDescription">Your design canvas is ready for a verified preview.</p></div><span class="sk-stage-rule" aria-hidden="true"></span></div></div>
         <div class="sk-canvas-footer"><span id="skCanvasNote">Only verified design work appears here.</span><span>SKETCH STUDIO · PULSEFORGE</span></div>
       </div>
-      <aside id="skInspector" class="sk-inspector" aria-label="Design details" hidden><div class="sk-inspector-heading"><span>THE DETAILS</span><button id="skInspectorClose" type="button" aria-label="Close design details">×</button></div><h3>Objective context</h3><dl><dt>Objective</dt><dd id="skDetailObjective">—</dd><dt>Site</dt><dd id="skDetailSite">—</dd><dt>Selected revision</dt><dd id="skDetailRevision">—</dd><dt>Task</dt><dd id="skDetailTask">—</dd></dl><p>Revision history, comparisons and critique will appear when available.</p></aside>
+      <aside id="skInspector" class="sk-inspector" aria-label="Design details" hidden><div class="sk-inspector-heading"><span>THE DETAILS</span><button id="skInspectorClose" type="button" aria-label="Close design details">×</button></div><h3>Objective context</h3><dl><dt>Objective</dt><dd id="skDetailObjective">—</dd><dt>Site</dt><dd id="skDetailSite">—</dd><dt>Selected revision</dt><dd id="skDetailRevision">—</dd><dt>Task</dt><dd id="skDetailTask">—</dd></dl><div id="skInspectorSections"></div></aside>
     </div>
-    <footer class="sk-dock"><div class="sk-dock-intro"><span class="sk-dock-spark" aria-hidden="true">✦</span><div><strong>Make it yours with Max</strong><span>Continue the conversation from your workspace.</span></div></div><button id="skReturnMax" type="button">Return to Max <span aria-hidden="true">↗</span></button></footer>
+    <footer class="sk-dock"><div class="sk-dock-intro"><span class="sk-dock-spark" aria-hidden="true">✦</span><div><strong>Make it yours with Max</strong><span id="skTurnStatus">Describe a change in plain language.</span></div></div><div id="skTurnThread" class="sk-turn-thread" aria-live="polite"></div><form id="skTurnForm" class="sk-turn-form"><label class="pf-sr-only" for="skTurnInput">Ask Max about this design</label><textarea id="skTurnInput" rows="1" maxlength="20000" placeholder="Tell Max what you’d like to change…"></textarea><button id="skTurnSend" type="submit">Send to Max</button></form><button id="skReturnMax" type="button">Return to Max <span aria-hidden="true">↗</span></button></footer>
   </section>
 
   <!-- Max Intelligence Workspace (SPEC-009 / SPEC-045) -->
@@ -291,6 +304,7 @@
   <script src="/shared/operator-outcome.js"></script>
   <script src="/command-deck/living-command.js"></script>
   <script src="/command-deck/sketch-studio.js"></script>
+  <script src="/command-deck/sketch-studio-canvas.js"></script>
   <script src="/command-deck/command-deck.js"></script>
 </body>
 </html>

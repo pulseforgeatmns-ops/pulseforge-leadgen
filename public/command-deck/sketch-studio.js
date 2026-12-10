@@ -105,6 +105,7 @@
       setStage('YOUR CREATIVE SPACE','A clearer view of what’s next.','No design revision is available for this objective yet.','Empty');
     $('skInspectorToggle').textContent = rev && state === 'completed' ? 'Review details' : 'Details';
     setPhase('ready');
+    document.dispatchEvent(new CustomEvent('pulseforge:sketch-shell-ready', { detail:{ intent:{...intent}, shell:data } }));
   }
   async function load(open, token) {
     setPhase('loading_snapshot');
@@ -112,7 +113,6 @@
     if (open.revisionId) query.set('revisionId',open.revisionId);
     if (open.artifactId) query.set('artifactId',open.artifactId);
     // Admin/manager active-client context is selected by the shared tenant coordinator.
-    query.set('client_id',open.tenantId);
     activeController = new AbortController();
     const response = await fetch(`/api/v1/sketch/studio/shell?${query}`, { credentials:'same-origin',cache:'no-store',signal:activeController.signal });
     if (token !== generation) return;
@@ -127,7 +127,15 @@
   async function open(value) {
     const requested = validIntent(value);
     if (activeTenant() !== requested.tenantId) throw new Error('Studio tenant mismatch');
-    if (phase !== 'closed') { if (intent?.siteId === requested.siteId && intent?.objectiveId === requested.objectiveId) return; close(); }
+    if (phase !== 'closed') {
+      if (intent?.siteId === requested.siteId && intent?.objectiveId === requested.objectiveId) {
+        intent = requested;
+        const token=++generation;activeController?.abort();
+        await load(intent,token);
+        return;
+      }
+      close();
+    }
     // Do not stack another dialog or its focus trap beneath Studio.
     const activeDialog = [...document.querySelectorAll('[role="dialog"][aria-modal="true"]')]
       .find(node => node !== root && node !== max && !node.hidden && getComputedStyle(node).display !== 'none');
@@ -145,6 +153,7 @@
   }
   function close(options = {}) {
     if (phase === 'closed') return;
+    document.dispatchEvent(new CustomEvent('pulseforge:sketch-shell-closed', { detail:{ intent:{...intent} } }));
     ++generation; activeController?.abort(); activeController = null;
     root.hidden = true; setPhase('closed'); setInspector(false); release();
     writeLocation(null);
@@ -174,14 +183,15 @@
     if (!wasMax) document.dispatchEvent(new CustomEvent('pulseforge:sketch-return-max',{ detail:{ objectiveId } })); });
   document.addEventListener('pulseforge:sketch-studio-open', event => { open(event.detail).catch(() => {}); });
   document.addEventListener('pulseforge:tenant-changed',() => { if (phase !== 'closed') close({ lostTenant:true }); });
-  window.addEventListener('focus',() => { if (phase !== 'closed' && intent) {
+  function refresh() { if (phase !== 'closed' && intent) {
     if (activeTenant() !== intent.tenantId) { close({ lostTenant:true }); return; }
     const token=++generation; activeController?.abort(); load(intent,token).catch(() => {
       if (token === generation) { setPhase('error');setStage('UNAVAILABLE','We couldn’t verify this space.','Return to your workspace and reopen Studio.','Unavailable'); }
     });
-  } });
+  } }
+  window.addEventListener('focus',refresh);
   document.addEventListener('focusin',event => { if (phase !== 'closed' && !root.contains(event.target)) $('skClose').focus(); });
-  window.PulseforgeSketchStudio = Object.freeze({ open, close, isOpen:() => phase !== 'closed', state:() => phase });
+  window.PulseforgeSketchStudio = Object.freeze({ open, close, refresh, isOpen:() => phase !== 'closed', state:() => phase });
   const deepLink = () => { if (!new URLSearchParams(location.search).has('sketchSite')) return;
     if (!activeTenant()) { document.addEventListener('pulseforge:shell-ready',deepLink,{ once:true }); return; }
     const value=locationIntent(); if (value) open(value).catch(() => {}); };

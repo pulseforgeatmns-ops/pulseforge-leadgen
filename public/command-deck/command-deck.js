@@ -5527,6 +5527,7 @@
   document.addEventListener('pulseforge:review-will-render', () => closeWorkspace(true));
   document.addEventListener('pulseforge:tenant-changed', applyClientCommandDeckPresentation);
   document.addEventListener('pulseforge:tenant-changed', onTenantChanged);
+  window.PulseforgeMaxWorkspaceSession = Object.freeze({ currentId: () => workspaceSessionId });
   if (window.PulseforgeShell) applyClientCommandDeckPresentation();
 
   if (window.SpatialDeck) {
@@ -5542,6 +5543,10 @@
           prompt: null,
         }),
       onOpenMission: (missionId) => openMissionWorkspace(missionId),
+      onOpenSketchStudio: ({ objectiveId, siteId }) => window.PulseforgeSketchStudio?.open({
+        schemaVersion:'sketch.studio.open.v1', tenantId:String(window.PulseforgeTenantCoordinator?.getActiveClientId() || ''),
+        objectiveId, siteId, entry:'sketch_objective', revisionId:null, artifactId:null,
+      }),
       onReviewRecommendation: () => window.PulseforgeContentReview?.open(),
       onAskMax: (payload) => openWorkspaceFromAction(payload || {}),
     });
