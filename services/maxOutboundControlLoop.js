@@ -1321,7 +1321,8 @@ async function persistDiscoveredCompanies(pool, store, {
       }
       // Research-only discoveries are retained outside the enrichment queue.
       if (scoutContext.researchCandidateSink) {
-        require('./scoutResearchOnlyGrant').assertResearchOnlyScope(tenant.tenantId);
+        if (scoutContext.researchCandidateSink.recoveryItemId == null)
+          require('./scoutResearchOnlyGrant').assertResearchOnlyScope(tenant.tenantId);
         const research = require('./scoutResearchMission');
         const retain = excludeQueueIds => research.retainCandidate(db, scoutContext.researchCandidateSink, {
           company: name, domain, websiteUrl: website || `https://${domain}`, vertical: admission.vertical,
@@ -2774,6 +2775,7 @@ module.exports = {
   defaultScoutRamp,
   resolveReplenishmentTenantContext,
   resolveScoutRampAllowedCities,
+  persistDiscoveredCompanies,
   scoutSearchFingerprint,
   loadScoutDiscoveryBackoff,
   anchorDurableDiscoveryEnabled,

@@ -178,18 +178,21 @@ async function loadResearchMission(db, { id, missionHash, program, lock = true }
 async function retainCandidate(db, sink, candidate) {
   const nameKey = String(candidate.company || '').trim().toLowerCase();
   const { canonicalDomainSql } = require('../packages/scout/identity/BusinessIdentity');
+  if (sink.recoveryItemId != null) {
+    await require('./scoutHistoricalFacilityRecovery').assertRecoveryWrite(db, sink);
+  }
   // Queue rows the caller proved to be a different same-name business
   // (SPEC-SCOUT-P0-007) do not block retention; every other match does.
-  return db.query(`INSERT INTO scout_research_candidates(tenant_id,research_mission_id,grant_id,cycle_number,company,name_key,domain,
-      website_url,vertical,location,notes)
-    SELECT '10',$1,$2,$3,$4,$5,$6,$7,$8,$9,$10
+  return db.query(`INSERT INTO scout_research_candidates(tenant_id,research_mission_id,grant_id,cycle_number,recovery_item_id,
+      company,name_key,domain,website_url,vertical,location,notes)
+    SELECT '10',$1,$2,$3,$12,$4,$5,$6,$7,$8,$9,$10
     WHERE NOT EXISTS (SELECT 1 FROM scout_unenriched u WHERE u.client_id=10
       AND (${canonicalDomainSql('u.domain')}=lower($6) OR lower(trim(u.company))=$5)
       AND NOT (u.id::text = ANY($11::text[])))
     ON CONFLICT DO NOTHING RETURNING id`,
   [sink.researchMissionId, sink.grantId, sink.cycleNumber, String(candidate.company).trim(), nameKey, candidate.domain,
     candidate.websiteUrl, candidate.vertical, candidate.location, candidate.notes,
-    (candidate.excludeQueueIds || []).map(String)]);
+    (candidate.excludeQueueIds || []).map(String), sink.recoveryItemId || null]);
 }
 
 // Read-only: research-ledger rows sharing this candidate's domain or name key

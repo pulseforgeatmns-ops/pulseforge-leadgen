@@ -267,7 +267,10 @@ for (const [resource, operation, service, method] of [
   ['research-only-grant', 'inspect', 'scoutResearchOnlyGrant', 'inspectResearchOnlyGrant'],
   ['research-only-grant', 'export', 'scoutResearchRetrospective', 'exportForAdmin'],
   ['research-cycle-release', 'preview', 'scoutResearchOnlyGrant', 'previewResearchCycleRelease'],
-  ['research-cycle-release', 'release', 'scoutResearchOnlyGrant', 'releaseResearchCycle']]) {
+  ['research-cycle-release', 'release', 'scoutResearchOnlyGrant', 'releaseResearchCycle'],
+  ['historical-facility-recovery', 'preview', 'scoutHistoricalFacilityRecovery', 'preview'],
+  ['historical-facility-recovery', 'execute', 'scoutHistoricalFacilityRecovery', 'execute'],
+  ['historical-facility-recovery', 'inspect', 'scoutHistoricalFacilityRecovery', 'inspect']]) {
   router.post(`/api/v1/tenant-outreach/anchor-program/${resource}/${operation}`,
     (req, res, next) => {
       noStore(res);
@@ -300,8 +303,10 @@ for (const [resource, operation, service, method] of [
       const handler = require(`../services/${service}`);
       // Release consumes its distinct password purpose inside the same durable
       // transaction as the allowance audit. Do not save a stale session copy.
-      if (operation === 'release') req.session = null;
+      if (operation === 'release' || operation === 'execute') req.session = null;
       try {
+        if (resource === 'historical-facility-recovery' && operation === 'inspect')
+          return res.json(await handler.inspect(pool, req.body?.recoveryId));
         if (operation === 'inspect') return res.json(await handler.inspectResearchOnlyGrant(pool, req.body?.grantId));
         if (operation === 'export') {
           const cohort = await handler.exportForAdmin(pool, req.body);
@@ -313,7 +318,7 @@ for (const [resource, operation, service, method] of [
       } catch (error) {
         if (error.code === 'fresh_confirmation_required') return res.status(403).json({ error: error.code, code: error.code,
           status: 'rejected', writesMayHaveOccurred: false, retryAllowed: true });
-        return res.status(409).json({ error: 'research_only_grant_rejected', code: /^research_(only|mission)_[a-z_]+$/.test(error.code || '') ? error.code : null,
+        return res.status(409).json({ error: 'research_only_grant_rejected', code: /^(research_(only|mission)|facility_recovery)_[a-z_]+$/.test(error.code || '') ? error.code : null,
           status: ['preview', 'inspect', 'export'].includes(operation) ? 'rejected' : 'outcome_requires_readback',
           writesMayHaveOccurred: !['preview', 'inspect', 'export'].includes(operation), retryAllowed: false });
       }
