@@ -509,7 +509,10 @@ jobs:
           export PATH="${{ steps.postgres.outputs.bindir }}:$PATH"
           pg_dir="$(mktemp -d)"
           initdb -D "$pg_dir" -A trust --no-instructions >/dev/null
-          pg_ctl -D "$pg_dir" -o '-h 127.0.0.1 -p 55439' -l "$RUNNER_TEMP/sketch-postgres.log" start >/dev/null
+          pg_ctl -D "$pg_dir" -o "-h 127.0.0.1 -p 55439 -k $pg_dir" -l "$RUNNER_TEMP/sketch-postgres.log" start >/dev/null || {
+            cat "$RUNNER_TEMP/sketch-postgres.log"
+            exit 1
+          }
           trap 'pg_ctl -D "$pg_dir" stop -m immediate >/dev/null' EXIT
           index=0
           for test_file in test/sketchStageA.test.js test/sketchPhase2Postgres.test.js test/sketchPhase3Postgres.test.js test/sketchPhase4Postgres.test.js test/sketchPhase6Postgres.test.js; do
