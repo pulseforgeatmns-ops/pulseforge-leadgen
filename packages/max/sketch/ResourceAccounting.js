@@ -24,6 +24,7 @@ function immutable(input) {
   const amount=micro(input.amountMicro);
   if (dimension!=='usd'&&amount!==MICRO) fail('sketch_resource_amount_invalid');
   return {tenantId,rootTaskId,childTaskId,fenceEpoch:input.fenceEpoch,dimension,effectKey,provider,
+    ownershipToken:input.ownershipToken||null,
     amountMicro:amount.toString(),fingerprint:fingerprint({tenantId,rootTaskId,childTaskId,
       fenceEpoch:input.fenceEpoch,dimension,effectKey,provider,amountMicro:amount.toString()})};
 }
@@ -52,9 +53,12 @@ function createSketchResourceAccounting(pool,{fixtureReconciler}={}) {
     const turn=(await db.query(`SELECT * FROM sketch_objective_turns WHERE tenant_id=$1 AND root_task_id=$2 AND child_task_id=$3`,
       [r.tenantId,r.rootTaskId,r.childTaskId])).rows[0];
     // Package 4 tests use parked, non-callable turns. No owner or provider is activated.
+    const parked=task?.state==='requested'&&task.ownership_token===null&&r.ownershipToken===null;
+    const active=['claimed','running'].includes(task?.state)&&task?.ownership_token===r.ownershipToken
+      &&r.ownershipToken!==null&&task.lease_expires_at&&new Date(task.lease_expires_at).getTime()>Date.now();
     if (!task||!turn||!turn.synthetic||task.specialist!=='sketch'
-        ||task.parent_task_id!==r.rootTaskId||(!reconcile&&(task.state!=='requested'
-        ||Number(task.fence_epoch)!==r.fenceEpoch||task.ownership_token!==null))) fail('sketch_resource_task_fenced');
+        ||task.parent_task_id!==r.rootTaskId||(!reconcile&&(!parked&&!active
+        ||Number(task.fence_epoch)!==r.fenceEpoch))) fail('sketch_resource_task_fenced');
     const request=turn.finalized_request;
     if (request.taskId!==r.childTaskId||request.limits?.budgetAuthorizationRef==null)
       fail('sketch_resource_turn_invalid');

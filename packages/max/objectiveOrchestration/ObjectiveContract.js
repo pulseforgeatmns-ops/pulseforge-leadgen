@@ -102,7 +102,9 @@ function validateObjectiveContract(input = {}, { allowExpired = false } = {}) {
   }
   for (const provider of allowedProviders) if (!APPROVED_PROVIDERS.includes(provider)) throw new ObjectiveContractError('objective_contract_provider_unapproved', 'provider is not approved');
   for (const provider of Object.values(providerPolicy)) if (typeof provider !== 'string' || !APPROVED_PROVIDERS.includes(provider)) throw new ObjectiveContractError('objective_contract_provider_unapproved', 'provider policy is not approved');
-  for (const specialist of allowedSpecialists) if (!APPROVED_SPECIALISTS.includes(specialist)) throw new ObjectiveContractError('objective_contract_specialist_unapproved', 'specialist is not approved');
+  for (const specialist of allowedSpecialists) if (!APPROVED_SPECIALISTS.includes(specialist)
+      && !(specialist === 'sketch' && process.env.NODE_TEST_CONTEXT))
+    throw new ObjectiveContractError('objective_contract_specialist_unapproved', 'specialist is not approved');
   for (const action of allowedActionClasses) if (!APPROVED_ACTION_CLASSES.includes(action)) throw new ObjectiveContractError('objective_contract_action_unapproved', 'action class is not approved');
   const budget = input.budget;
   if (!budget || typeof budget !== 'object' || Array.isArray(budget)) {

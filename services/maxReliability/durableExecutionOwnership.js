@@ -1986,6 +1986,41 @@ function createDurableExecutionOwnership(pool, options = {}) {
       return {state:'closed',replay:false};
     });
   }
+  /** Isolated Package 5 bridge: authorize a parked turn for the existing driver.
+   * No production caller can satisfy the test context and explicit fixture policy. */
+  async function promoteSketchTurnFixture(input = {}) {
+    if (!process.env.NODE_TEST_CONTEXT || input.fixtureOnly !== true
+        || options.sketchStageBRequireAuthoritativeGrants !== true)
+      throw error('sketch_executor_authority_unavailable','Sketch execution authority is unavailable.');
+    const tenantId=text(input.tenantId,'tenantId'),rootTaskId=text(input.rootTaskId,'rootTaskId');
+    const taskId=text(input.taskId,'taskId');
+    if (!input.actor?.id || String(input.actor.authorizedTenantId)!==tenantId)
+      throw error('sketch_executor_unauthorized','Tenant-bound actor required.');
+    return tx(async db=>{
+      const root=await lockTask(db,tenantId,rootTaskId);
+      const task=await lockTask(db,tenantId,taskId);
+      const turn=(await db.query(`SELECT * FROM sketch_objective_turns WHERE tenant_id=$1
+        AND root_task_id=$2 AND child_task_id=$3`,[tenantId,rootTaskId,taskId])).rows[0];
+      const window=(await db.query('SELECT state FROM sketch_objective_turn_windows WHERE tenant_id=$1 AND root_task_id=$2',
+        [tenantId,rootTaskId])).rows[0];
+      if (!root||!isObjectiveRoot(root)||!task||!turn||!turn.synthetic||task.specialist!=='sketch'
+          ||window?.state!=='open'||TERMINAL.includes(root.state))
+        throw error('sketch_executor_turn_invalid','Admitted turn is unavailable.');
+      const saved=(await db.query(`SELECT snapshot FROM sketch_admission_context_snapshots
+        WHERE tenant_id=$1 AND snapshot_hash=$2`,[tenantId,turn.snapshot_hash])).rows[0];
+      if (!saved) throw error('sketch_executor_context_missing','Stage A snapshot is missing.');
+      await require('../../packages/max/sketch/ContextAuthority').revalidateStageB({db,snapshot:saved.snapshot,actor:input.actor});
+      require('../../packages/max/sketch/StageBTurn').validateSketchObjectiveTurnV1(turn,saved.snapshot);
+      if (task.state==='queued') return {queued:true,replay:true};
+      if (task.state!=='requested'||Number(task.fence_epoch)!==0)
+        throw error('sketch_executor_turn_invalid','Turn is not parked.');
+      const updated=(await db.query(`UPDATE max_durable_execution_tasks SET state='queued',updated_at=clock_timestamp()
+        WHERE tenant_id=$1 AND id=$2 AND state='requested' RETURNING *`,[tenantId,taskId])).rows[0];
+      if (!updated) throw error('sketch_executor_turn_invalid','Turn could not be queued.');
+      await event(db,updated,'sketch_fixture_queued','requested','queued',{rootTaskId,turnId:turn.turn_id});
+      return {queued:true,replay:false};
+    });
+  }
   /* ----------------------------------------------------------------------
    * Package C public operations (autonomous activity: flag-gated).
    * -------------------------------------------------------------------- */
@@ -2497,7 +2532,7 @@ function createDurableExecutionOwnership(pool, options = {}) {
   /** Frozen public surface. `acceptOn` stays internal: it bypasses the public transaction boundary and must not be reachable by callers. */
   const sketchResources = require('../../packages/max/sketch/ResourceAccounting').createSketchResourceAccounting(pool,
     {fixtureReconciler:options.sketchResourceFixtureReconciler});
-  return { accept, claim, claimTask, fail, planRecovery, requireOwner, start, heartbeat, checkpoint, reportCompletion, verify, recoverExpired, revalidateDependencies, cancel, cancelIfQueued, get, getByLogicalKey, latestAttempt, list, listEvents, registerObjectiveWake, recordDriverEvent, reserveObjectiveBudget, settleObjectiveBudget, releaseObjectiveBudget, reconcileObjectiveBudget, getObjectiveBudget, getObjectiveControl, controlObjective, escalateObjectiveTask, getObjectivePlan, recordObjectiveIntervention, admitObjectivePlan, admitSketchObjectiveTurn, closeSketchTurnWindow, sketchResources, progressObjective, applyVerdict, refreshVerifierReport, requestCorrection, getObjectiveProgress };
+  return { accept, claim, claimTask, fail, planRecovery, requireOwner, start, heartbeat, checkpoint, reportCompletion, verify, recoverExpired, revalidateDependencies, cancel, cancelIfQueued, get, getByLogicalKey, latestAttempt, list, listEvents, registerObjectiveWake, recordDriverEvent, reserveObjectiveBudget, settleObjectiveBudget, releaseObjectiveBudget, reconcileObjectiveBudget, getObjectiveBudget, getObjectiveControl, controlObjective, escalateObjectiveTask, getObjectivePlan, recordObjectiveIntervention, admitObjectivePlan, admitSketchObjectiveTurn, closeSketchTurnWindow, promoteSketchTurnFixture, sketchResources, progressObjective, applyVerdict, refreshVerifierReport, requestCorrection, getObjectiveProgress };
 }
 module.exports = {
   STATES, REQUIRED_TABLES, UNRESOLVED_ACTION_STATES, DISPATCHED_ACTION_STATES,

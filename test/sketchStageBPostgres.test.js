@@ -10,12 +10,24 @@ const {createDurableExecutionOwnership} = require('../services/maxReliability/du
 const {createStageAService} = require('../packages/max/sketch/StageAAdmission');
 const {createSketchAdmissionProposalV1,createSketchAdmissionContextSnapshotV1} = require('../packages/max/sketch/StageAContracts');
 const contextAuthority = require('../packages/max/sketch/ContextAuthority');
+const {bindFinalizedTurn}=require('../packages/max/sketch/CreativeExecutor');
+const {createSketchCreativeExecutor}=require('../packages/max/sketch/CreativeExecutor');
+const {createSketchTurnVerifier,inspectTurn,READS:SKETCH_READS,SOURCE_ID}=require('../packages/max/sketch/TurnVerifier');
+const {SketchArtifactStore,createMemoryPrivateBlobs}=require('../packages/max/sketch/ArtifactStore');
+const {createSketchArtifactManifestV1,sha256}=require('../packages/max/sketch/ArtifactManifest');
+const {validateRenderEvidencePayloadV1}=require('../packages/max/sketch/RenderContracts');
+const {createMaxObjectiveDriver}=require('../services/maxReliability/maxObjectiveDriver');
+const {sourceBytes}=require('./fixtures/sketchPackage5Render');
+const {createCreativeContractV1}=require('../packages/max/sketch/CreativeContracts');
+const {recordCreativeCheckpoint}=require('../packages/max/sketch/CreativeLifecycle');
+const {buildGroundedCritique}=require('../packages/max/sketch/CreativeIntelligence');
 const {createExecutionRequest} = require('../packages/acquisition-mission/ExecutionRequest');
 const {routeExecutionRequest} = require('../packages/acquisition-mission/ExecutionRouter');
 const {createDefaultCapabilityRegistry} = require('../packages/max/specialistDelegation/CapabilityRegistry');
 const {execFileSync} = require('node:child_process');
 const {Pool} = require('pg');
 const objectivePolicy = require('../services/maxReliability/objectiveAdmissionAuthorization');
+const progressionAuthority = require('../services/maxReliability/objectiveProgressionAuthority');
 
 const H='a'.repeat(64); const FUTURE='2030-01-01T00:00:00.000Z';
 let fx, store, stageA, fixtureGrant=true;
@@ -52,8 +64,9 @@ before(async () => {
       siteId:snapshot.target.siteId,snapshotHash:snapshot.canonicalHash,remainingChargeMicros:'0',remainingProviderCalls:0} : {synthetic:true,authorized:false}});
 });
 after(async () => { if(fx) await fx.close(); });
-async function root(tenantId,maxTurns=3,budget={caps:{usd:1,calls:10}}) {
-  const c=F.contract({plan:{maxSteps:8,maxChildren:8,maxReplans:2,maxRetries:4},budget});
+async function root(tenantId,maxTurns=3,budget={caps:{usd:1,calls:10}},allowedSpecialists=['scout'],successPredicates) {
+  const c=F.contract({plan:{maxSteps:8,maxChildren:8,maxReplans:2,maxRetries:4},budget,allowedSpecialists,
+    ...(successPredicates?{successPredicates}:{})});
   const objective=await objectives.createOperatorObjective({tenantId,scope:'operator',title:`sketch-${tenantId}`,
     objectiveText:'Create the approved website.',context:{geography:['Manchester NH'],segments:['law_firm']}},{pool:fx.pool});
   const policy={schemaVersion:'sketch.turn-policy.v1',mode:'sketch_turns_v1',maxTurns,maxActiveTurns:maxTurns,synthetic:true};
@@ -431,4 +444,229 @@ test('Package 4 resource identities share Max root budget across parked turns',a
   await assert.rejects(resource.reserve({...a,fixtureOnly:false,effectKey:'forbidden'}),F.code('sketch_resource_authority_unavailable'));
   assert.equal(await fx.n("SELECT count(*)::int AS n FROM max_durable_execution_tasks WHERE tenant_id='sb15' AND specialist='sketch' AND state<>'requested'"),0);
   assert.equal(createDefaultCapabilityRegistry().get('sketch','site_design').callable,false);
+});
+
+test('Package 5 fixture promotion binds a claimed turn to the finalized request',async()=>{
+  const o=await root('sb16',2,{caps:{usd:1,calls:2}},['scout','sketch']);
+  const {p}=await seedAuthority(o,'sb16-turn-1');await record(p);
+  const s=createDurableExecutionOwnership(fx.pool,{sketchStageBRequireAuthoritativeGrants:true,
+    sketchStageBFixtureAuthority:async ({snapshot})=>({synthetic:true,authorized:true,role:snapshot.actor.role,
+      budgetAuthorizationRef:snapshot.limits.budgetAuthorizationRef,siteId:snapshot.target.siteId,
+      snapshotHash:snapshot.canonicalHash,remainingChargeMicros:'0',remainingProviderCalls:0})});
+  const turn=await s.admitSketchObjectiveTurn({tenantId:o.tenantId,rootTaskId:o.root.id,
+    logicalRequestKey:p.logicalRequestKey,actor:F.actor(o.tenantId),fixtureOnly:true});
+  await assert.rejects(s.promoteSketchTurnFixture({tenantId:'wrong',rootTaskId:o.root.id,taskId:turn.taskId,
+    actor:F.actor('wrong'),fixtureOnly:true}),F.code('sketch_executor_turn_invalid'));
+  assert.equal((await s.promoteSketchTurnFixture({tenantId:o.tenantId,rootTaskId:o.root.id,
+    taskId:turn.taskId,actor:F.actor(o.tenantId),fixtureOnly:true})).queued,true);
+  const claim=await s.claimTask({tenantId:o.tenantId,taskId:turn.taskId,ownerToken:'fixture-sketch-owner'});
+  assert.ok(claim);const owner={tenantId:o.tenantId,taskId:turn.taskId,
+    ownershipToken:claim.ownershipToken,fenceEpoch:claim.fenceEpoch};
+  await s.start(owner);
+  const task=await s.get({tenantId:o.tenantId,taskId:turn.taskId});
+  const ctx={tenantId:o.tenantId,objectiveId:String(o.objective.id),rootTaskId:o.root.id,taskId:turn.taskId,
+    owner,input:task.immutableInput};
+  const bound=await bindFinalizedTurn({pool:fx.pool,tasks:s,ctx});
+  assert.equal(bound.request.idempotency.requestFingerprint,turn.executionFingerprint);
+  await assert.rejects(bindFinalizedTurn({pool:fx.pool,tasks:s,ctx:{...ctx,owner:{...owner,fenceEpoch:owner.fenceEpoch+1}}}),
+    F.code('durable_task_fenced'));
+  assert.equal(createDefaultCapabilityRegistry().get('sketch','site_design').callable,false);
+});
+
+test('Package 5 root may carry a test-only turn verification predicate',async()=>{
+  const previous=progressionAuthority.resolvePredicateRequirement;
+  progressionAuthority.resolvePredicateRequirement=p=>p==='sketch_turn_1_verified'
+    ?{kind:'specialist_deliverable',requiredLevel:'observed',subjectStep:'sketch_turn_1'}
+    :previous(p);
+  try{
+    const o=await root('sb17',2,{caps:{usd:1,calls:2}},['scout','sketch'],
+      ['lead_list_ready','evidence_verified','sketch_turn_1_verified']);
+    assert.equal(o.contract.successPredicates.includes('sketch_turn_1_verified'),true);
+  }finally{progressionAuthority.resolvePredicateRequirement=previous;}
+});
+
+test('Package 5 offline rendered turn reports through Max and receives an independent verdict',{
+  skip:!process.env.SKETCH_PACKAGE5_RENDER_FILE&&'requires offline browser evidence fixture',timeout:120000,
+},async()=>{
+  const rendered=JSON.parse(require('node:fs').readFileSync(process.env.SKETCH_PACKAGE5_RENDER_FILE,'utf8'));
+  assert.deepEqual(rendered.shots.map(x=>x.viewport),['desktop','tablet','mobile']);
+  const predicate='sketch_turn_1_verified';
+  const priorReq=progressionAuthority.resolvePredicateRequirement;
+  const priorSource=progressionAuthority.resolveVerdictSource;
+  const readerPool=new Pool({connectionString:fx.pool.options.connectionString,max:4});
+  let activeOwner=null,activeDelegation=null;
+  try{
+    progressionAuthority.resolvePredicateRequirement=p=>p===predicate
+      ?{kind:'specialist_deliverable',requiredLevel:'observed',subjectStep:'sketch_turn_1'}
+      :p==='lead_list_ready'?{kind:'discovery_evidence',requiredLevel:'observed',subjectStep:'observe'}
+      :p==='evidence_verified'?{kind:'discovery_evidence',requiredLevel:'observed',subjectStep:'recommend'}
+      :priorReq(p);
+    const o=await root('sb18',2,{caps:{usd:1,calls:2,revision_iterations:1}},['scout','sketch'],
+      ['lead_list_ready','evidence_verified',predicate]);
+    const {p}=await seedAuthority(o,'sb18-turn-1',{limitsOver:{maximumProviderCalls:1,maximumRevisionIterations:1}});
+    await record(p);
+    const s=createDurableExecutionOwnership(fx.pool,{verificationReaderPool:readerPool,
+      sketchStageBRequireAuthoritativeGrants:true,
+      sketchStageBFixtureAuthority:async ({snapshot})=>({synthetic:true,authorized:true,role:snapshot.actor.role,
+        budgetAuthorizationRef:snapshot.limits.budgetAuthorizationRef,siteId:snapshot.target.siteId,
+        snapshotHash:snapshot.canonicalHash,remainingChargeMicros:'0',remainingProviderCalls:1}),
+      sketchResourceFixtureReconciler:async ({proof,kind,actualMicro})=>({synthetic:true,ref:proof.ref,
+        outcome:kind==='settled'?'charged':'proven_unused',actualMicro})});
+    const turn=await s.admitSketchObjectiveTurn({tenantId:o.tenantId,rootTaskId:o.root.id,
+      logicalRequestKey:p.logicalRequestKey,actor:F.actor(o.tenantId),fixtureOnly:true});
+    await s.promoteSketchTurnFixture({tenantId:o.tenantId,rootTaskId:o.root.id,taskId:turn.taskId,
+      actor:F.actor(o.tenantId),fixtureOnly:true});
+    const artifacts=new SketchArtifactStore({db:fx.pool,privateBlobs:createMemoryPrivateBlobs(),
+      taskFenceReader:async (_db,{tenantId,taskId})=>{
+        const owner=await s.requireOwner(activeOwner);
+        return {tenantId,objectiveId:String(o.objective.id),delegationId:activeDelegation,
+          fenceEpoch:owner.fenceEpoch,active:owner.id===taskId};
+      }});
+    const verifier=createSketchTurnVerifier({artifactStore:artifacts,predicates:[predicate]});
+    const fixturePipeline=async ({ctx,request,accountRevision})=>{
+      activeOwner=ctx.owner;activeDelegation=request.delegationId;
+      const auth={authenticated:true,tenantId:o.tenantId,objectiveId:String(o.objective.id),canWrite:true};
+      const revisionId='sb18-revision-1',createdAt=new Date().toISOString();
+      await artifacts.createRevision(auth,{tenantId:o.tenantId,siteId:request.target.siteId,revisionId,
+        parentRevisionId:null,objectiveId:String(o.objective.id),taskId:ctx.taskId,
+        delegationId:request.delegationId,fenceEpoch:ctx.owner.fenceEpoch,logicalKey:'sb18-revision',
+        inputFingerprint:request.idempotency.requestFingerprint,expectedPointerVersion:0});
+      const put=async(kind,id,bytes,mimeType)=>{
+        const blob=await artifacts.stageBlob(auth,{tenantId:o.tenantId,blobId:`blob:${id}`,bytes,mimeType});
+        const manifest=createSketchArtifactManifestV1({artifactId:id,kind,tenantId:o.tenantId,
+          objectiveId:String(o.objective.id),taskId:ctx.taskId,delegationId:request.delegationId,
+          siteId:request.target.siteId,revisionId,parentArtifactId:null,blob,createdAt});
+        await artifacts.commitArtifact(auth,{manifest,logicalKey:id});return manifest;
+      };
+      const source=await put('source_bundle','sb18-source',sourceBytes,'application/json');
+      const shots=[];
+      for(const x of rendered.shots){
+        const id=`sb18-shot-${x.viewport}`,bytes=Buffer.from(x.bytes,'base64');
+        const m=await put('rendered_preview',id,bytes,'image/png');
+        shots.push({viewport:x.viewport,artifactId:id,sha256:m.blob.sha256,width:x.width,height:x.height});
+      }
+      const evidence=validateRenderEvidencePayloadV1({schemaVersion:'sketch.render.evidence.v1',
+        jobId:'sb18-job',jobFingerprint:H,tenantId:o.tenantId,objectiveId:String(o.objective.id),
+        taskId:ctx.taskId,delegationId:request.delegationId,siteId:request.target.siteId,
+        sourceRevisionId:revisionId,sourceArtifactId:source.artifactId,sourceManifestHash:source.manifestHash,
+        sourceContentHash:source.blob.sha256,profileId:'package5-fixture',rendererVersion:rendered.rendererVersion,
+        browserVersion:rendered.browserVersion,status:'completed',screenshots:shots,findings:rendered.findings,
+        networkBlockedCount:rendered.networkBlockedCount,formsSimulated:rendered.formsSimulated,
+        startedAt:rendered.startedAt,completedAt:rendered.completedAt});
+      const render=await put('evaluation','sb18-render',Buffer.from(JSON.stringify(evidence)),'application/json');
+      const identity={tenantId:o.tenantId,objectiveId:String(o.objective.id),taskId:ctx.taskId,
+        delegationId:request.delegationId,siteId:request.target.siteId,revisionId,parentRevisionId:null};
+      const creativeAuthority={brandRef:request.context.brandSnapshotRef,brandHash:request.context.brandSnapshotHash,
+        brandConstraints:['Use approved navy palette'],
+        paigeMessages:[{ref:'copy-1',hash:request.context.paigeMessageRefs[0].hash}]};
+      const provenance={evidenceRefs:[{ref:'evidence',tenantId:o.tenantId,
+        hash:request.context.evidenceRefs[0].hash,kind:'observed'}],
+        operatorDirectionRef:request.context.operatorDirectionRef};
+      const trustedContext={tenantId:o.tenantId,objectiveId:String(o.objective.id),
+        brand:{ref:creativeAuthority.brandRef,hash:creativeAuthority.brandHash,
+          constraints:creativeAuthority.brandConstraints,conflict:false,materialContextComplete:true},
+        paigeMessages:creativeAuthority.paigeMessages,evidenceRefs:provenance.evidenceRefs,
+        operatorDirectionRef:provenance.operatorDirectionRef};
+      const authorization={approved:true,tenantId:o.tenantId,authorizationRef:request.limits.budgetAuthorizationRef,
+        maximumRevisionIterations:1,maximumProviderCalls:1,maximumChargeMicros:'0',spentMicros:'0',
+        deadlineAt:request.limits.deadlineAt};
+      const providerRegistry=new Map([['fixture',{approved:true,tenantId:o.tenantId,
+        authorizationRef:authorization.authorizationRef,kind:'deterministic_fixture'}]]);
+      const research=await put('evaluation','sb18-research',Buffer.from(JSON.stringify({
+        schemaVersion:'sketch.creative.research.v1',tenantId:o.tenantId,objectiveId:String(o.objective.id),
+        evidenceRefs:[{ref:'evidence',hash:provenance.evidenceRefs[0].hash}]})),'application/json');
+      const brief=await put('creative_brief','sb18-brief',Buffer.from(JSON.stringify(createCreativeContractV1('CreativeBriefV1',{
+        identity,authority:creativeAuthority,provenance,content:{audience:'Local operators',goals:['Explain the offer'],
+          visualDirection:'Calm editorial hierarchy',claims:[{text:'Approved offer',evidenceRef:'evidence',
+            paigeMessageRef:'copy-1'}],messageRefs:['copy-1'],unresolved:[]}}))),'application/json');
+      const system=await put('design_concept','sb18-system',Buffer.from(JSON.stringify(createCreativeContractV1('DesignSystemV1',{
+        identity,authority:creativeAuthority,provenance,content:{tokens:[{name:'navy',value:'#12243A',purpose:'Brand accent'}],
+          componentRules:['Keep navigation visible'],brandConstraintRefs:creativeAuthority.brandConstraints}}))),'application/json');
+      const concept=await put('design_concept','sb18-concept',Buffer.from(JSON.stringify(createCreativeContractV1('DesignConceptV1',{
+        identity,authority:creativeAuthority,provenance,content:{visualThesis:'A calm editorial composition guides the visitor',
+          distinctiveDecisions:[{id:'hero',decision:'Lead with clear heading',why:'Immediate comprehension',evidenceRef:'evidence'}],
+          preservedConstraintRefs:creativeAuthority.brandConstraints,messageRefs:['copy-1'],claimRefs:['evidence'],
+          conceptArtifactRef:'sb18-concept',designSystemArtifactId:system.artifactId,
+          designSystemManifestHash:system.manifestHash}}))),'application/json');
+      const implementation=await put('evaluation','sb18-implementation',Buffer.from(JSON.stringify(
+        createCreativeContractV1('CreativeImplementationV1',{identity,authority:creativeAuthority,provenance,content:{
+          conceptArtifactId:concept.artifactId,conceptManifestHash:concept.manifestHash,
+          sourceBundleArtifactId:source.artifactId,sourceBundleHash:source.blob.sha256,
+          preservedDecisionIds:['hero'],changedDecisionIds:[]}}))),'application/json');
+      const critiqueContract=await buildGroundedCritique({store:artifacts,auth,identity,authority:creativeAuthority,
+        provenance,renderEvidenceArtifactId:render.artifactId,visualEvaluator:{approved:true,
+          kind:'deterministic_fixture',tenantId:o.tenantId,evaluate:async()=>[{screenshotArtifactId:'sb18-shot-desktop',
+            criterion:'visual_hierarchy',verdict:'pass',explanation:'The heading is prominent.',decisionId:'hero'}]}});
+      const critique=await put('evaluation','sb18-critique',Buffer.from(JSON.stringify(critiqueContract)),'application/json');
+      const revise=await put('evaluation','sb18-revise',Buffer.from(JSON.stringify({schemaVersion:'sketch.revision-plan.v1',
+        tenantId:o.tenantId,objectiveId:String(o.objective.id),preservedDecisionIds:['hero'],targetedFindingIds:[]})),'application/json');
+      const checkpoint=async(stage,m)=>recordCreativeCheckpoint({store:artifacts,auth,identity,stage,iteration:0,
+        artifactId:m.artifactId,manifestHash:m.manifestHash,fenceEpoch:ctx.owner.fenceEpoch,
+        authorization,providerRegistry,trustedContext});
+      for(const [stage,m] of [['research',research],['creative_brief',brief],['design_concept',concept],
+        ['implementation',implementation],['render',render],['critique',critique]])await checkpoint(stage,m);
+      await accountRevision('revision:sb18:1');
+      await checkpoint('revise',revise);
+      const finalShot=(await artifacts.getArtifact(auth,{tenantId:o.tenantId,
+        artifactId:'sb18-shot-mobile'})).manifest;
+      await checkpoint('final_preview',finalShot);
+      const ref=(m,kind)=>({id:m.artifactId,tenantId:o.tenantId,siteId:request.target.siteId,revisionId,
+        parentRevisionId:null,kind,storageRef:m.blob.blobId,sha256:m.blob.sha256,
+        mimeType:m.blob.mimeType,createdAt,immutable:true});
+      return {schemaVersion:'sketch.result.v1',requestId:request.requestId,delegationId:request.delegationId,
+        taskId:ctx.taskId,tenantId:o.tenantId,capability:request.capability,status:'partial',
+        summary:'Fixture draft and browser evidence await independent verification.',
+        contributions:[{kind:'design',artifactRefs:[source.artifactId,render.artifactId],
+          evidenceRefs:[render.artifactId],findings:[],uncertainties:[]}],
+        artifactRefs:[ref(source,'source'),ref(render,'render')],
+        evaluation:{sourceRevisionId:revisionId,renderEvidenceRefs:[render.artifactId],
+          viewportResults:shots.map(x=>({viewportId:x.viewport,renderArtifactId:x.artifactId,
+            checks:[{criterionId:'accessibility_semantics',verdict:'pass',evidenceRef:x.artifactId}]})),
+          overallVerdict:'pass',evaluatorVersion:'deterministic-fixture-v1'},
+        metering:[],verification:{state:'pending',verifierRef:null,evidenceRefs:[]},errors:[],
+        startedAt:createdAt,completedAt:new Date().toISOString()};
+    };
+    const executor=createSketchCreativeExecutor({pool:fx.pool,tasks:s,artifactStore:artifacts,
+      fixturePipeline,fixtureReconciliationRef:'sb18-meter'});
+    const driver=createMaxObjectiveDriver({pool:fx.pool,verificationReaderPool:readerPool,tasks:s,
+      executors:{sketch:executor},env:{...process.env,MAX_OBJECTIVE_DRIVER:'true'},
+      options:{tenantIds:[o.tenantId],maxTasksPerTick:2}});
+    const tick=await driver.tick();
+    const task=await s.get({tenantId:o.tenantId,taskId:turn.taskId});
+    assert.equal(task.state,'awaiting_verification',
+      JSON.stringify({tick,task,events:await s.listEvents({tenantId:o.tenantId,taskId:turn.taskId})}));
+    const verifyCtx={tenantId:o.tenantId,objectiveId:String(o.objective.id),rootTaskId:o.root.id,
+      taskId:turn.taskId,task:{resultRef:task.result_ref},read:async(name,params)=>{
+        const def=SKETCH_READS[name];
+        const args=[o.tenantId,o.root.id,...def.params.map(x=>params[x])];
+        return (await readerPool.query(def.sql,args)).rows;
+      }};
+    const initialObservation=await inspectTurn({ctx:verifyCtx,store:artifacts});
+    assert.equal(initialObservation.outcome,'verified',JSON.stringify(initialObservation));
+    assert.equal((await inspectTurn({ctx:{...verifyCtx,task:{resultRef:{...task.result_ref,
+      executionFingerprint:H}}},store:artifacts})).outcome,'unverifiable');
+    const renderBytes=(await artifacts.getArtifact({authenticated:true,tenantId:o.tenantId,
+      objectiveId:String(o.objective.id)},{tenantId:o.tenantId,artifactId:'sb18-render'})).bytes;
+    artifacts.blobs.corruptForTest(o.tenantId,'blob:sb18-render',Buffer.from('corrupt'));
+    assert.equal((await inspectTurn({ctx:verifyCtx,store:artifacts})).outcome,'unverifiable');
+    artifacts.blobs.corruptForTest(o.tenantId,'blob:sb18-render',renderBytes);
+    const critiqueBytes=(await artifacts.getArtifact({authenticated:true,tenantId:o.tenantId,
+      objectiveId:String(o.objective.id)},{tenantId:o.tenantId,artifactId:'sb18-critique'})).bytes;
+    artifacts.blobs.corruptForTest(o.tenantId,'blob:sb18-critique',Buffer.from('corrupt'));
+    assert.equal((await inspectTurn({ctx:verifyCtx,store:artifacts})).outcome,'unverifiable');
+    artifacts.blobs.corruptForTest(o.tenantId,'blob:sb18-critique',critiqueBytes);
+    assert.equal((await inspectTurn({ctx:verifyCtx,store:artifacts})).outcome,'verified');
+    progressionAuthority.resolveVerdictSource=id=>id===SOURCE_ID?verifier:priorSource(id);
+    const verdict=await s.applyVerdict({tenantId:o.tenantId,rootTaskId:o.root.id,taskId:turn.taskId,
+      sourceId:SOURCE_ID,attemptKey:'sb18-verdict'});
+    assert.equal(verdict.outcome,'verified',JSON.stringify({verdict,
+      events:await s.listEvents({tenantId:o.tenantId,taskId:turn.taskId})}));
+    assert.equal((await s.get({tenantId:o.tenantId,taskId:turn.taskId})).state,'completed');
+    assert.equal((await s.getObjectiveProgress({tenantId:o.tenantId,rootTaskId:o.root.id})).rootState,'queued');
+    assert.equal((await s.getObjectiveBudget({tenantId:o.tenantId,rootTaskId:o.root.id})).calls.settledMicro,'1000000');
+  }finally{
+    progressionAuthority.resolvePredicateRequirement=priorReq;
+    progressionAuthority.resolveVerdictSource=priorSource;
+    await readerPool.end();
+  }
 });
