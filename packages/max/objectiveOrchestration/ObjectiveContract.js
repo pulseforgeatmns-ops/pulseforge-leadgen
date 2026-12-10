@@ -185,7 +185,9 @@ function rootLogicalKey(objectiveId) {
 }
 
 /** Root tasks have no mission ID by design; children own mission slots in Package C. */
-function rootTaskInput({ tenantId, objective, contract, actor }) {
+function rootTaskInput({ tenantId, objective, contract, actor, sketchObjectiveMode = null }) {
+  const sketchMode = sketchObjectiveMode === null ? null
+    : require('../sketch/StageBTurn').validateSketchTurnPolicyV1(sketchObjectiveMode);
   return {
     tenantId: text(tenantId, 'tenantId'),
     objectiveId: text(objective.id, 'objective.id'),
@@ -197,6 +199,7 @@ function rootTaskInput({ tenantId, objective, contract, actor }) {
       // Objective prose is mutable context, not orchestration authority; do
       // not make an unchanged contract non-replayable after an ordinary edit.
       objectiveId: String(objective.id), objectiveRevision: contract.version, contract: clone(contract),
+      ...(sketchMode ? { sketchObjectiveMode: sketchMode } : {}),
     },
     dependencyRefs: [],
     dependencyTaskIds: [],

@@ -53,7 +53,7 @@ const isTerminal = (state) => TERMINAL_SET.has(state);
  *   supersessions [{ supersededTaskId, replacementTaskId, stepId, ordinal }]
  *   decisions     [{ taskId, decision }]                       persisted ineligible decisions
  */
-function buildFamily({ root, children = [], edges = [], requirements = [], supersessions = [], decisions = [] } = {}) {
+function buildFamily({ root, children = [], edges = [], requirements = [], supersessions = [], decisions = [], turnWindow = null } = {}) {
   if (!root || !root.id) throw bad('objective_family_invalid', 'A family requires a root.');
   const byId = new Map();
   for (const c of children) {
@@ -81,7 +81,7 @@ function buildFamily({ root, children = [], edges = [], requirements = [], super
     next.set(a, b); replaced.add(b);
   }
   const decided = new Map(decisions.map((d) => [String(d.taskId), d.decision]));
-  const family = { root, byId, deps, requirement, next, replaced, decided, children: [...byId.values()] };
+  const family = { root, byId, deps, requirement, next, replaced, decided, children: [...byId.values()], turnWindow };
   // Acyclic by construction check: every chain must terminate within MAX_CHAIN.
   for (const id of byId.keys()) effectiveTaskId(family, id);
   return family;
@@ -183,6 +183,7 @@ function computeProgression(family, options = {}) {
     }
     if (mode === 'full') {
       for (const task of steps) {
+        if (task.executionScope && task.executionScope.sketchTurn === true) continue; // Package 2 turns remain non-claimable.
         if (state(task) !== 'blocked_dependency' && state(task) !== 'requested') continue;
         const ev = evaluateDependencies(family, task, state, correctable);
         if (ev.status === 'eligible') {
@@ -197,12 +198,14 @@ function computeProgression(family, options = {}) {
   let outcome = null;
   if (!rootTerminal) {
     const states = steps.map((t) => ({ task: t, s: state(t) }));
-    const failedHard = states.filter(({ task, s }) => (s === 'failed' && !(family.decided.get(String(task.id)) === undefined && correctable(task))) || s === 'escalated' || s === 'cancelled');
+    const failedHard = states.filter(({ task, s }) => !(task.executionScope && task.executionScope.sketchTurn === true)
+      && ((s === 'failed' && !(family.decided.get(String(task.id)) === undefined && correctable(task))) || s === 'escalated' || s === 'cancelled'));
     if (failedHard.length) {
       const escalated = failedHard.some(({ task, s }) => s === 'escalated' || (s === 'failed' && family.decided.get(String(task.id)) === 'ineligible_untrusted'));
       outcome = { to: escalated ? 'escalated' : 'failed', reason: escalated ? 'required_step_escalated' : 'required_step_failed',
         steps: failedHard.map(({ task, s }) => ({ taskId: String(task.id), state: s })) };
-    } else if (mode === 'full' && steps.length > 0 && states.every(({ s }) => s === 'completed')) {
+    } else if (mode === 'full' && (family.turnWindow === null || family.turnWindow === 'closed')
+      && steps.length > 0 && states.every(({ s }) => s === 'completed')) {
       outcome = { to: 'completed', reason: 'all_effective_steps_verified', steps: states.map(({ task }) => ({ taskId: String(task.id), state: 'completed' })) };
     }
   }
