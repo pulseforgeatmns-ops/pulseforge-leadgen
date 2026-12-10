@@ -49,6 +49,82 @@ test('structured categories recognize suitable facilities without website invest
   assert.equal(decision({ name: 'Granite Cafe' }).admitted, true);
 });
 
+test('cycle-4 dental listing shapes receive medical-office research classification only', () => {
+  const observed = [
+    ['Merrimack Smiles', ['dentist', 'health'], '75 Daniel Webster Hwy, Merrimack, NH 03054, USA'],
+    ['Dental Designs of New England', ['dentist', 'doctor', 'health'], '7 Continental Blvd, Merrimack, NH 03054, USA'],
+    ['My Merrimack Dentist - Yelena Popkova DDS', ['dentist', 'health'], '32 Daniel Webster Hwy #13, Merrimack, NH 03054, USA'],
+    ['Brar Family Dentistry', ['dentist', 'doctor', 'health'], '25 Loop Rd, Merrimack, NH 03054, USA'],
+    ['Shewemi Family Dental', ['dentist', 'health'], '704 Milford Rd #7, Merrimack, NH 03054, USA'],
+    ['Something To Smile About', ['dentist', 'health'], '301 Daniel Webster Hwy, Merrimack, NH 03054, USA'],
+    ['Merrimack Dental Associates', ['health'], '170 S River Rd Bldg 2, Bedford, NH 03110, USA'],
+    ['Pleasant Smiles Dental', ['dentist', 'health'], '583 Daniel Webster Hwy, Merrimack, NH 03054, USA'],
+  ];
+  for (const [name, placeTypes, address] of observed) {
+    const row = candidate({ name, placeTypes, address, source: 'google_places',
+      discoveryQuery: 'dental office merrimack NH' });
+    const result = evaluateReplenishmentAdmission(row, { ...context, missionCities: ['Merrimack', 'Bedford'] });
+    assert.equal(result.vertical, 'medical', name);
+    assert.equal(result.facilityDecision.recognition.category, 'medical_office', name);
+    assert.equal(result.facilityDecision.version, 'anchor-facility-research-v3');
+    assert.equal(result.admitted, true, name);
+    assert.equal(result.facilityDecision.procurement.status, 'unverified', name);
+    assert.deepEqual(result.facilityDecision.procurement.missingEvidence, ['purchasing_authority_and_service_scope']);
+    assert.equal(result.facilityDecision.admission.independentSalesOpportunity, false);
+    assert.equal(result.facilityDecision.admission.downstreamAuthorized, false);
+  }
+});
+
+test('specific medical-office evidence is required and its provenance is explicit', () => {
+  assert.deepEqual(decision({ name: 'Granite Smiles', placeTypes: ['dentist', 'health'] }).facilityDecision.recognition.evidence,
+    [{ field: 'google_place_type', value: 'dentist' }]);
+  assert.equal(decision({ name: 'Granite Physician Group', placeTypes: ['doctor', 'health'] }).vertical, 'medical');
+  for (const name of ['Granite Dental Associates', 'Granite Family Dental', 'Granite Dentistry',
+    'Granite Medical Office', 'Granite Physicians Clinic']) {
+    const recognition = decision({ name, placeTypes: ['health'] }).facilityDecision.recognition;
+    assert.equal(recognition.category, 'medical_office', name);
+    assert.equal(recognition.evidence[0].field, 'observed_business_identity', name);
+  }
+  for (const extra of [
+    { name: 'Granite Wellness', placeTypes: ['health'] },
+    { name: 'Granite Services', placeTypes: ['health'], discoveryQuery: 'dental office Manchester NH' },
+    { name: 'Granite Services', description: 'Across the street from a dental office.' },
+    { name: 'Granite Dental Supplies', placeTypes: ['health'] },
+    { name: 'Granite Dental Care Software', placeTypes: ['health'] },
+    { name: 'Granite Dental Supplies', placeTypes: ['dentist', 'health'] },
+    { name: 'Granite Animal Care', placeTypes: ['doctor', 'veterinary_care', 'health'] },
+    { name: 'Granite Hospital', placeTypes: ['doctor', 'hospital', 'health'] },
+  ]) {
+    const result = decision(extra);
+    assert.equal(result.facilityDecision.recognition.status, 'ambiguous', extra.name);
+    assert.equal(result.admitted, false, extra.name);
+  }
+  const conflict = decision({ name: 'Granite Family Dental Cafe', placeTypes: ['dentist', 'cafe'] });
+  assert.equal(conflict.facilityDecision.recognition.reason, 'conflicting_facility_categories');
+  assert.equal(conflict.admitted, false);
+});
+
+test('medical recognition preserves geography, suitability, identity and mission gates', () => {
+  for (const extra of [
+    { name: 'Granite Dental Associates', address: '101 Main St, Nashua, NH 03060, USA' },
+    { name: 'Granite Dental Associates', address: 'Manchester, NH 03101, USA' },
+    { name: 'Granite Dental Associates', businessStatus: 'CLOSED_PERMANENTLY' },
+    { name: 'Granite Dental Associates', description: 'Virtual-only care' },
+    { name: 'Granite Dental Associates', website: '' },
+  ]) assert.equal(decision(extra).admitted, false, JSON.stringify(extra));
+  assert.equal(facility.evaluateFacilityResearch(candidate({ placeTypes: ['dentist'] }),
+    { ...context, missionSegments: ['restaurant_foh'] }).reason, 'segment_mismatch');
+  assert.equal(evaluateReplenishmentAdmission(candidate({ placeTypes: ['dentist'] }),
+    { ...context, facilityResearchRecovery: false }).reason, 'unclassifiable_vertical');
+  const rows = [candidate({ name: 'Granite Dental Associates', placeId: 'office-1', placeTypes: ['dentist'] }),
+    candidate({ name: 'Granite Dental Associates', placeId: 'office-2', placeTypes: ['dentist'],
+      address: '102 Fixture Way, Manchester, NH 03101, USA' })];
+  assert.equal(resolveCandidateUniverse([], rows).companies.length, 1,
+    'the existing business-domain resolution still deduplicates shared-domain observations');
+  assert.equal(mergeIdentities(rows).length, 2,
+    'facility-level place identities remain separate observations');
+});
+
 test('category recognition never overrides suitability exclusions', () => {
   for (const name of ['Granite Driving School', 'Academy of Health and Beauty', 'Granite BJJ and MMA Academy',
     'Synthetic Music School', "Synthetic Gymnastics Academy", 'Karate Academy']) {
