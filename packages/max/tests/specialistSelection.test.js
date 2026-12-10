@@ -620,7 +620,7 @@ test('B2-05 disguised retired names are refused through the plan path too (provi
 /* ======================= B1-02-R1: authoritative-criterion coverage ======================= */
 
 const { registeredAdapterNames } = require('../specialistDelegation');
-const registryKeys = () => createDefaultCapabilityRegistry().list().map(e => `${e.specialist}:${e.capability}`).sort();
+const registryKeys = () => createDefaultCapabilityRegistry().list().filter(e => e.callable === true).map(e => `${e.specialist}:${e.capability}`).sort();
 const regFrom = (mutate) => new SpecialistCapabilityRegistry(defaultEntries().map(mutate));
 const scoutEntry = (e) => e.specialist === 'scout' && e.capability === 'acquisition_intelligence';
 
@@ -636,7 +636,7 @@ test('B2-01 positive: scout is selected at observe and at recommend under a scou
   }
 });
 
-test('B2-01 the explanation lists EVERY considered candidate (all registry entries) with a verdict and a reason code', () => {
+test('B2-01 the explanation lists callable candidates with a verdict and a reason code', () => {
   const r = sel();
   assert.deepEqual(r.explanation.candidates.map(c => `${c.specialist}:${c.capability}`).sort(), registryKeys());
   for (const c of r.explanation.candidates) {
@@ -814,6 +814,21 @@ test('B2-06 a wider supplied policy has no effect: selection and explanation are
   const narrowOnly = sel({ tenantPolicy: { allowedSpecialists: ['scout'] } }, c);
   assert.deepEqual(narrowOnly.selection, base.selection);
   assert.equal(sel({ tenantPolicy: {} }, c).decision, 'selected');
+});
+
+test('B2-06 dormant Sketch registrations do not change an unrelated explanation', () => {
+  const withoutSketch = S.createSpecialistSelector({ registry: new SpecialistCapabilityRegistry(defaultEntries().filter(e => e.specialist !== 'sketch')) });
+  for (const tenantPolicy of [undefined, { allowedSpecialists: ['scout', 'paige', 'test_intelligence'], allowedCapabilities: ['acquisition_intelligence'] }]) {
+    const request = req({ ...(tenantPolicy ? { tenantPolicy } : {}) });
+    const actual = S.selectSpecialist(request);
+    const baseline = withoutSketch(request);
+    assert.deepEqual(actual.selection, baseline.selection);
+    assert.deepEqual(actual.explanation, baseline.explanation);
+    assert.equal(actual.explanation.candidates.some(c => c.specialist === 'sketch'), false);
+  }
+  const explicit = sel({ capability: 'site_design', specialist: 'sketch', authority: 'draft' });
+  assert.equal(explicit.decision, 'refused');
+  assert.ok(explicit.explanation.candidates.some(c => c.specialist === 'sketch' && c.rejected.includes(S.REASON.REGISTRY_NOT_CALLABLE)));
 });
 
 test('B2-06 a tenant policy cannot make an ineligible or internal candidate selectable', () => {
