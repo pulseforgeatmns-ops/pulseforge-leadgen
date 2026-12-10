@@ -251,7 +251,8 @@ function createCandidateTicketStore({ pool, tenantId, fingerprint, planVersion =
   }
   // candidateKeys restricts the claim to an exact pre-approved set; db runs the
   // claim inside a caller-owned transaction so it commits with caller records.
-  async function claimDue({ dependencyKey, limit = MAX_CLAIM, exclusiveQueryKey = null, candidateKeys = null, db = null } = {}) {
+  async function claimDue({ dependencyKey, limit = MAX_CLAIM, exclusiveQueryKey = null, candidateKeys = null,
+    excludeCandidateKeys = [], db = null } = {}) {
     if (exclusiveQueryKey != null && !HEX.test(exclusiveQueryKey)) throw fail('Invalid exclusive query key', 'invalid_input');
     text(dependencyKey, 'dependency key', 1024);
     if (!Number.isInteger(limit) || limit < 1 || limit > MAX_CLAIM) throw fail('Invalid Scout ticket claim limit', 'invalid_input');
@@ -259,10 +260,13 @@ function createCandidateTicketStore({ pool, tenantId, fingerprint, planVersion =
       || new Set(candidateKeys).size !== candidateKeys.length || !candidateKeys.every(key => HEX.test(key)))) {
       throw fail('Invalid Scout ticket candidate key restriction', 'invalid_input');
     }
+    if (!Array.isArray(excludeCandidateKeys) || excludeCandidateKeys.length > MAX_CLAIM
+      || !excludeCandidateKeys.every(key => HEX.test(key))) throw fail('Invalid Scout excluded ticket keys', 'invalid_input');
     if (db != null && (typeof db.query !== 'function')) throw fail('Invalid Scout ticket claim transaction', 'invalid_input');
     const params = [...scope, dependencyKey, limit];
     const exclusiveParam = exclusiveQueryKey == null ? null : `$${params.push(exclusiveQueryKey)}`;
     const keysParam = candidateKeys == null ? null : `$${params.push(candidateKeys)}::text[]`;
+    const excludesParam = excludeCandidateKeys.length ? `$${params.push(excludeCandidateKeys)}::text[]` : null;
     const claim = async db => {
       const due = await db.query(`SELECT candidate_key FROM scout_candidate_work w
         WHERE ${SCOPE_SQL} AND (claim_token IS NULL OR lease_until <= clock_timestamp())
@@ -271,6 +275,7 @@ function createCandidateTicketStore({ pool, tenantId, fingerprint, planVersion =
           ${exclusiveParam == null ? '' : `AND EXISTS (SELECT 1 FROM scout_candidate_memberships m WHERE m.tenant_id=w.tenant_id AND m.search_fingerprint=w.search_fingerprint AND m.plan_version=w.plan_version AND m.ticket_version=w.ticket_version AND m.candidate_key=w.candidate_key AND m.query_key=${exclusiveParam})
           AND NOT EXISTS (SELECT 1 FROM scout_candidate_memberships m WHERE m.tenant_id=w.tenant_id AND m.search_fingerprint=w.search_fingerprint AND m.plan_version=w.plan_version AND m.ticket_version=w.ticket_version AND m.candidate_key=w.candidate_key AND m.query_key<>${exclusiveParam})`}
           ${keysParam == null ? '' : `AND candidate_key=ANY(${keysParam})`}
+          ${excludesParam == null ? '' : `AND NOT (candidate_key=ANY(${excludesParam}))`}
         ORDER BY next_attempt_at NULLS FIRST,created_at,candidate_key
         LIMIT $6 FOR UPDATE SKIP LOCKED`, params);
       if (!due.rows.length) return [];
@@ -379,6 +384,16 @@ function createCandidateTicketStore({ pool, tenantId, fingerprint, planVersion =
       });
     },
     claimDue, loadDue: claimDue,
+    async pageTicketSummary(queryKey) {
+      text(queryKey, 'query key');
+      const rows = (await pool.query(`SELECT w.candidate_key,w.state FROM scout_candidate_work w
+        JOIN scout_candidate_memberships m ON m.tenant_id=w.tenant_id AND m.search_fingerprint=w.search_fingerprint
+          AND m.plan_version=w.plan_version AND m.ticket_version=w.ticket_version AND m.candidate_key=w.candidate_key
+        WHERE w.tenant_id=$1 AND w.search_fingerprint=$2 AND w.plan_version=$3 AND w.ticket_version=$4
+          AND m.query_key=$5 ORDER BY w.candidate_key`, [...scope, queryKey])).rows;
+      const byKey = new Map(rows.map(row => [row.candidate_key, row.state]));
+      return { keys: [...byKey.keys()], pending: [...byKey.values()].filter(state => state === 'pending').length };
+    },
     async renew(refs) {
       const groups = validateRefs(refs);
       return transaction(async db => {

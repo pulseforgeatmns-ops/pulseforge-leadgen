@@ -204,6 +204,7 @@ function createCheckpointSession({ store, ticketStore = null, pageStore = null, 
         status: !observed.size ? 'not_observed' : handled.size !== observed.size || pending.size || unresolved.size
           ? 'pending_query_work' : 'observed_query_set_handled' };
     },
+    selectedPageKeys() { return [...selectedPages.keys()].filter(key => fetched.has(key)); },
   };
 }
 

@@ -25,9 +25,25 @@ test('store validates scope and limits before touching PostgreSQL', async () => 
   assert.equal(LEASE_MS, 15 * 60 * 1000);
   assert.equal(CRASH_RETRY_MS, 60 * 60 * 1000);
   for (const limit of [0, -1, 101, 1.5]) await assert.rejects(store().claimDue({ dependencyKey: 'd', limit }), /claim limit/);
+  await assert.rejects(store().claimDue({ dependencyKey: 'd', excludeCandidateKeys: ['not-a-key'] }), /excluded ticket keys/);
   await assert.rejects(store().claimDue(), /dependency key/);
   await assert.rejects(store().finish([], { state: 'handled', reason: 'queued', dependencyKey: 'd' }), /references/);
   await assert.rejects(store().renew([{ tenantId: 'other' }]), /scope or claim/);
+});
+
+test('selected page summary counts distinct scoped tickets and preserves pending state', async () => {
+  const calls = [];
+  const scoped = createCandidateTicketStore({ tenantId: '10', fingerprint: 'f1', pool: {
+    connect: async () => { throw Error('summary must remain read-only'); },
+    query: async (sql, params) => {
+      calls.push({sql,params});
+      return { rows: [{candidate_key:'a',state:'pending'}, {candidate_key:'a',state:'pending'},
+        {candidate_key:'b',state:'handled'}] };
+    },
+  } });
+  assert.deepEqual(await scoped.pageTicketSummary('q1'), { keys:['a','b'], pending:1 });
+  assert.deepEqual(calls[0].params, ['10','f1','places-market-query-v1','scout-candidate-ticket-v1','q1']);
+  assert.match(calls[0].sql, /w\.tenant_id=\$1 AND w\.search_fingerprint=\$2/);
 });
 
 test('schema failure fails closed; store contains no runtime DDL or external dependencies', async () => {

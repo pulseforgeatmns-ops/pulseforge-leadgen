@@ -226,6 +226,17 @@ function localitiesConflict(a, b) {
   return !left.some(x => right.some(y => x === y || x.includes(y) || y.includes(x)));
 }
 
+// Observation only. A shared canonical domain still deduplicates; a different
+// facility name or locality is surfaced for review without granting admission.
+function sharedDomainFacilityConflict(known = {}, candidate = {}) {
+  const knownDomain = normalizeDomain(known.domain || known.website || known.website_url);
+  const candidateDomain = normalizeDomain(candidate.domain || candidate.website || candidate.website_url);
+  return Boolean(knownDomain && candidateDomain && knownDomain === candidateDomain
+    && (String(known.company || known.name || '').trim().toLowerCase()
+      !== String(candidate.company || candidate.name || '').trim().toLowerCase()
+      || localitiesConflict(known.location, candidate.location)));
+}
+
 /**
  * ADR-092 identity rule for a name match: two records with the same name are
  * distinct businesses only when BOTH canonical domains are known and differ
@@ -242,6 +253,7 @@ function sameNameIsDistinctBusiness(known = {}, candidate = {}) {
 module.exports = {
   canonicalDomainSql,
   localitiesConflict,
+  sharedDomainFacilityConflict,
   sameNameIsDistinctBusiness,
   IDENTITY_SIGNAL_TYPES,
   EXISTENCE_SIGNAL_TYPES,

@@ -11,7 +11,7 @@ const { admissionReceiptDiagnostic, providerReceiptDiagnostic, scoutRampDiagnost
 const { governedContactReason, founderFirst, contactEvidence } = require('../utils/governedContactEligibility');
 
 const { canonicalOutboundEmailIneligibilityReason, normalizeDomain } = require('../utils/canonicalEmailEligibility');
-const { canonicalDomainSql, sameNameIsDistinctBusiness } = require('../packages/scout/identity/BusinessIdentity');
+const { canonicalDomainSql, sharedDomainFacilityConflict, sameNameIsDistinctBusiness } = require('../packages/scout/identity/BusinessIdentity');
 const { normalizeVertical } = require('../utils/normalize');
 const {
   ENRICHABLE_SCOUT_VERTICALS,
@@ -988,7 +988,7 @@ async function persistDiscoveredCompanies(pool, store, {
     // Lazy: enrichment verticals are only resolved when a duplicate is examined.
     const queueParams = () => [tenant.clientId, domain, name, CANONICAL_ENRICHABLE_SCOUT_VERTICALS.map(v => v.toLowerCase()),
       enrichmentVerticals(tenant, scoutContext)];
-    const queueMatchSql = `SELECT u.id, u.client_id, u.domain, u.website_url, u.location,
+    const queueMatchSql = `SELECT u.id, u.client_id, u.company, u.domain, u.website_url, u.location,
           ${require('./scoutQueueAccounting').ELIGIBILITY_SQL} AS eligibility_bucket,
           ${require('./scoutQueueAccounting').RETRY_AFTER_SQL} AS retry_after_ms,
           u.enrichment_attempts,u.last_attempt_at
@@ -1006,9 +1006,15 @@ async function persistDiscoveredCompanies(pool, store, {
     // same-name rows proven to be different businesses (ADR-092).
     const splitQueueMatches = rows => ({ known: (rows || []).filter(sameIdentity),
       distinctIds: (rows || []).filter(row => !sameIdentity(row)).map(row => String(row.id)) });
+    const identityReviewObservations = (rows, idField) => rows.filter(row =>
+      sharedDomainFacilityConflict(row, { company: name, domain, location: identity.location }))
+      .map(row => ({ kind: 'shared_domain_distinct_facility', [idField]: String(row.id),
+        candidateName: name, candidateLocation: identity.location,
+        knownName: row.company, knownLocation: row.location }));
     // A queue match that is already runnable resolves the ticket as a known
     // identity; held queue work keeps the ticket deferred on the queue's clock.
     const knownQueueError = matched => {
+      const review = identityReviewObservations(matched, 'queueRowId');
       if (!matched.some(row => row.eligibility_bucket === 'eligible_now')) {
         const retryable = matched.filter(row => ['retry_cooldown', 'attempt_limit_hold'].includes(row.eligibility_bucket)
           && !(row.eligibility_bucket === 'attempt_limit_hold' && row.last_attempt_at == null));
@@ -1016,11 +1022,14 @@ async function persistDiscoveredCompanies(pool, store, {
         return Object.assign(Error('Existing Scout queue work is held'), { scoutQueueHeld: true,
           scoutQueueOutcome: earliest ? { state: 'deferred',
             reason: earliest.eligibility_bucket === 'attempt_limit_hold' ? 'queue_attempt_cooldown' : 'queue_retry_cooldown',
-            retryAfterMs: Math.max(60*60_000, Math.ceil(Number(earliest.retry_after_ms))) }
+            retryAfterMs: Math.max(60*60_000, Math.ceil(Number(earliest.retry_after_ms))),
+            ...(review.length ? { evidence: { identityReviewObservations: review } } : {}) }
             : { state: 'blocked', reason: matched.every(row => row.eligibility_bucket === 'unsupported_vertical')
-              ? 'queue_unsupported_vertical' : 'queue_attempt_limit' } });
+              ? 'queue_unsupported_vertical' : 'queue_attempt_limit',
+              ...(review.length ? { evidence: { identityReviewObservations: review } } : {}) } });
       }
-      return alreadyKnown('already_queued', { matchedBy: 'enrichment_queue', queueRowIds: matched.map(r => String(r.id)) });
+      return alreadyKnown('already_queued', { matchedBy: 'enrichment_queue', queueRowIds: matched.map(r => String(r.id)),
+        ...(review.length ? { identityReviewObservations: review } : {}) });
     };
     const resolveKnownIdentity = async error => {
       if (error.scoutAlreadyKnown && error.scoutQueueOutcome.reason === 'research_identity_collision') {
@@ -1043,8 +1052,12 @@ async function persistDiscoveredCompanies(pool, store, {
           const prior = (await require('./scoutResearchMission').findRetainedCandidate(pool, { company: name, domain }))
             .filter(row => normalizeDomain(row.domain) === domain
               || !sameNameIsDistinctBusiness({ domain: row.domain, location: row.location }, identity));
-          if (prior.length) return alreadyKnown('already_queued', { matchedBy: 'research_candidate',
-            researchCandidateIds: prior.map(r => String(r.id)) });
+          if (prior.length) {
+            const review = identityReviewObservations(prior, 'researchCandidateId');
+            return alreadyKnown('already_queued', { matchedBy: 'research_candidate',
+              researchCandidateIds: prior.map(r => String(r.id)),
+              ...(review.length ? { identityReviewObservations: review } : {}) });
+          }
         }
       } catch (_) { return null; }
       return null;
@@ -1322,7 +1335,9 @@ async function persistDiscoveredCompanies(pool, store, {
         const prior = await research.findRetainedCandidate(db, { company: name, domain });
         if (prior.some(row => normalizeDomain(row.domain) === domain
           || !sameNameIsDistinctBusiness({ domain: row.domain, location: row.location }, identity))) {
-          throw alreadyKnown('already_queued', { matchedBy: 'research_candidate', researchCandidateIds: prior.map(r => String(r.id)) });
+          const review = identityReviewObservations(prior, 'researchCandidateId');
+          throw alreadyKnown('already_queued', { matchedBy: 'research_candidate', researchCandidateIds: prior.map(r => String(r.id)),
+            ...(review.length ? { identityReviewObservations: review } : {}) });
         }
         if (!prior.length && queue.distinctIds.length) {
           retained = await retain(queue.distinctIds);
@@ -1658,6 +1673,7 @@ async function defaultScoutRampResearchScoped({
   let queryProgression = null;
   let evidenceProgression = evidenceProgressionDiagnostic(null);
   let candidateWork = null;
+  let researchTicketYield = null;
   let facilityResearchCoverage = null;
   let discoveryPathEntered = false;
   let delegationInput = null;
@@ -1679,20 +1695,38 @@ async function defaultScoutRampResearchScoped({
           evidenceCursor, ticketPass, researchCandidateSink, searchFingerprint: fingerprint,
           triggerEventBuffer, triggerEventTargeting: scope.triggerEventTargeting || targeting },
       });
+      let passResult;
       if (input.companies?.length) {
         const createCursor = createBusinessEvidenceCursorStore
           || require('./scoutBusinessEvidenceCursor').createBusinessEvidenceCursorStore;
         try {
           const cursorRun = await createCursor({ pool, tenantId: tenant.tenantId, fingerprint }).withPass(persist);
           evidenceProgression = evidenceProgressionDiagnostic(cursorRun.progression);
-          persisted = cursorRun.result;
+          passResult = cursorRun.result;
         } catch (error) {
           evidenceProgression = evidenceProgressionDiagnostic(error.evidenceProgression || { status: 'failed' });
           throw error;
         }
-      } else persisted = await persist(null);
+      } else passResult = await persist(null);
+      if (researchOnly && admissionMeasured) {
+        const admission = { ...persisted.admission, ...passResult.admission };
+        for (const [key, value] of Object.entries(passResult.admission || {})) {
+          if (typeof value === 'number' && typeof persisted.admission?.[key] === 'number') {
+            admission[key] = persisted.admission[key] + value;
+          }
+        }
+        for (const key of ['rejected', 'alternateContactLossReasons']) {
+          admission[key] = { ...persisted.admission?.[key], ...passResult.admission?.[key] };
+          for (const [reason, count] of Object.entries(passResult.admission?.[key] || {})) {
+            if (typeof count === 'number') admission[key][reason] = Number(persisted.admission?.[key]?.[reason] || 0) + count;
+          }
+        }
+        admission.decisions = [...(persisted.admission?.decisions || []), ...(passResult.admission?.decisions || [])];
+        persisted = { ...passResult, inserted: persisted.inserted + passResult.inserted, admission,
+          checkpointComplete: persisted.checkpointComplete && passResult.checkpointComplete };
+      } else persisted = passResult;
       admissionMeasured = true;
-      return persisted;
+      return passResult;
     };
     const ticketDispatch = require('./scoutCandidateTicketDispatch');
     const durableEnabled = ticketDispatch.ENABLED_TENANTS.has(tenant.tenantId)
@@ -1733,6 +1767,7 @@ async function defaultScoutRampResearchScoped({
       const dependencyKey = ticketDispatch.candidateTicketDependencyKey({ tenantId: tenant.tenantId, program, source });
       dispatcher = ticketDispatch.createCandidateTicketDispatcher({ ticketStore: tickets,
         tenantId: tenant.tenantId, dependencyKey, persist: persistPass,
+        selectedPageReserve: researchOnly ? 20 : 0,
         holdExistingResearchDeferrals: require('../utils/anchorFacilityResearch').enabled(tenant.tenantId, researchOnly) });
       candidateWork = await dispatcher.snapshot();
     }
@@ -1834,6 +1869,15 @@ async function defaultScoutRampResearchScoped({
         }
       }
 
+      if (researchOnly && dispatcher?.attempted) {
+        for (const key of checkpointSession.selectedPageKeys()) {
+          try { await dispatcher.drainSelectedPage(key); }
+          catch (error) {
+            rethrowResearchProviderControl(error);
+            throw error;
+          }
+        }
+      }
       const checkpointSnapshot = checkpointSession.snapshot();
       // Only meaningful with the durable page/memory path, where a handled query
       // is never repurchased; the legacy path has no continuation evidence.
@@ -1872,7 +1916,11 @@ async function defaultScoutRampResearchScoped({
           discovery = { kind: 'blocked', reason: 'candidate_processing_failed' };
         }
       }
+      if (researchOnly && dispatcher.cycleYield.selectedPageTicketsStaged === 0) {
+        await dispatcher.drainUnusedReserve();
+      }
       candidateWork = await dispatcher.snapshot();
+      if (researchOnly) researchTicketYield = dispatcher.cycleYield;
       emitDiagnostic(logger, '[max-outbound-control] Scout candidate work',
         { tenantId: tenant.tenantId, cycleId, ...candidateWork });
       if (typeof store.event === 'function') await store.event('scout_candidate_work_progression', [tenant.tenantId, cycleId || fingerprint],
@@ -1981,6 +2029,7 @@ async function defaultScoutRampResearchScoped({
     queryProgression,
     evidenceProgression,
     candidateWork,
+    researchTicketYield,
     searchFingerprint: searchFingerprint || scoutSearchFingerprint(program, source),
     searchGeneration,
     searchGenerationExhausted: generationExhausted,

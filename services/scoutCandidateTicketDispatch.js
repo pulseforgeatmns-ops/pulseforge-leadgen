@@ -80,11 +80,22 @@ function claimedCompanies(claims, tenantId, observed = [], { holdExistingResearc
   return companies;
 }
 
-function createCandidateTicketDispatcher({ ticketStore, tenantId, dependencyKey, persist, holdExistingResearchDeferrals = false }) {
+function createCandidateTicketDispatcher({ ticketStore, tenantId, dependencyKey, persist, holdExistingResearchDeferrals = false,
+  selectedPageReserve = 0 }) {
   if (!ENABLED_TENANTS.has(String(tenantId))) throw Error('Scout durable candidate dispatch is not enabled for this tenant');
+  if (!Number.isInteger(selectedPageReserve) || selectedPageReserve < 0 || selectedPageReserve > 99) {
+    throw Error('Invalid Scout selected page reserve');
+  }
   let attempted = false;
+  let pageAttempted = false;
   let result = null;
   let failure = null;
+  let claimed = 0;
+  let backlogProcessed = 0;
+  let selectedPageStaged = 0;
+  let selectedPageProcessed = 0;
+  let selectedPagePending = 0;
+  const claimedKeys = new Set();
   const pass = {
     async renew(refs) {
       try { await ticketStore.renew(refs); return true; }
@@ -104,13 +115,52 @@ function createCandidateTicketDispatcher({ ticketStore, tenantId, dependencyKey,
       // work in a fallback path after an ambiguous persistence/commit result.
       attempted = true;
       try {
-        const claims = await ticketStore.claimDue({ dependencyKey, limit: 100 });
+        const claims = await ticketStore.claimDue({ dependencyKey, limit: 100 - selectedPageReserve });
+        claims.forEach(row => claimedKeys.add(row.candidateKey));
+        claimed += claims.length;
         const companies = claimedCompanies(claims, String(tenantId), input.companies || [], { holdExistingResearchDeferrals });
         result = await persist({ ...input, tenantId: String(tenantId), companies }, pass);
+        backlogProcessed = claims.length;
         return result;
       } catch (error) { failure = 'candidate_processing_failed'; throw error; }
     },
+    async drainSelectedPage(queryKey) {
+      if (!attempted || pageAttempted || !selectedPageReserve || !queryKey
+        || typeof ticketStore.pageTicketSummary !== 'function') return;
+      try {
+        // The checkpoint has already transferred this page. Its exact ticket
+        // keys bound the second pass; prior claims cannot be repeated.
+        const page = await ticketStore.pageTicketSummary(queryKey);
+        pageAttempted = page.keys.length > 0;
+        selectedPageStaged = page.keys.length;
+        const keys = page.keys.filter(key => !claimedKeys.has(key)).slice(0, Math.min(selectedPageReserve, 100 - claimed));
+        if (keys.length) {
+          const claims = await ticketStore.claimDue({ dependencyKey, limit: keys.length, candidateKeys: keys });
+          claims.forEach(row => claimedKeys.add(row.candidateKey));
+          claimed += claims.length;
+          const companies = claimedCompanies(claims, String(tenantId), [], { holdExistingResearchDeferrals });
+          await persist({ tenantId: String(tenantId), companies }, pass);
+          selectedPageProcessed = claims.length;
+        }
+        selectedPagePending = (await ticketStore.pageTicketSummary(queryKey)).pending;
+      } catch (error) { failure = 'candidate_processing_failed'; throw error; }
+    },
+    async drainUnusedReserve() {
+      if (!attempted || failure || !selectedPageReserve || pageAttempted || claimed >= 100) return;
+      try {
+        const claims = await ticketStore.claimDue({ dependencyKey, limit: Math.min(selectedPageReserve, 100 - claimed),
+          excludeCandidateKeys: [...claimedKeys] });
+        claims.forEach(row => claimedKeys.add(row.candidateKey));
+        claimed += claims.length;
+        const companies = claimedCompanies(claims, String(tenantId), [], { holdExistingResearchDeferrals });
+        await persist({ tenantId: String(tenantId), companies }, pass);
+        backlogProcessed += claims.length;
+      } catch (error) { failure = 'candidate_processing_failed'; throw error; }
+    },
     get attempted() { return attempted; },
+    get cycleYield() { return { backlogTicketsProcessed: backlogProcessed, selectedPageTicketsStaged: selectedPageStaged,
+      selectedPageTicketsProcessed: selectedPageProcessed, selectedPageTicketsPending: selectedPagePending,
+      totalTicketClaims: claimed }; },
     async snapshot() { return candidateTicketDiagnostic({ ...(await ticketStore.snapshot({ dependencyKey })), failure }); },
   };
 }

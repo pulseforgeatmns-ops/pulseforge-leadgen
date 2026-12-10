@@ -90,3 +90,20 @@ test('database failures are reported with a safe class, not the generic stop', (
   assert.equal(errorLine(new TypeError('x y z')), 'research_only_stopped error=TypeError');
   assert.doesNotMatch(errorLine(Object.assign(new Error('secret-value'), { code: '23505', constraint: 'a b' })), /secret|a b/);
 });
+
+test('published research yield is reconciled to grant and cycle scoped durable rows', async () => {
+  const { readDurableRetainedCount, reconcileDurableYield } = require('../services/scoutResearchOnlyCycle')._test;
+  const claim = { grantId: H, cycleNumber: 2 };
+  const pool = { query: async (sql, params) => {
+    assert.match(sql, /FROM scout_research_candidates/);
+    assert.match(sql, /tenant_id=\$1 AND grant_id=\$2 AND cycle_number=\$3/);
+    assert.deepEqual(params, ['10', H, 2]);
+    return { rows: [{ retained: 0 }] };
+  } };
+  const count = await readDurableRetainedCount(pool, claim);
+  const result = { retainedCandidates: 8, netNewRetained: 8,
+    scorecard: { newlyRetained: 8, netNewQualified: 8, costPerNetNewQualifiedUsdMicros: 48750 } };
+  reconcileDurableYield(result, count, 390000);
+  assert.deepEqual(result, { retainedCandidates: 0, netNewRetained: 0,
+    scorecard: { newlyRetained: 0, netNewQualified: 0, costPerNetNewQualifiedUsdMicros: null } });
+});

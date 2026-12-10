@@ -33,6 +33,49 @@ test('dispatch is allowlisted and performs no duplicate fallback attempt after a
   await assert.rejects(dispatcher.drain(),/uncertain/); await dispatcher.drain();
   assert.equal(claims,1);assert.equal(persisting,1);
 });
+test('research dispatch reserves 20 of 100 claims for the transferred page without replaying backlog',async()=>{
+  const key = n => n.toString(16).padStart(64,'0');
+  const backlog = Array.from({length:120},(_,i)=>key(i+1));
+  const page = Array.from({length:25},(_,i)=>key(i+1001));
+  const states = new Map(page.map(k=>[k,'pending']));
+  const claimed = [];
+  const passes = [];
+  const ticketStore = {
+    async claimDue({limit,candidateKeys}) {
+      const keys = candidateKeys ? candidateKeys.slice(0,limit) : backlog.slice(0,limit);
+      claimed.push(...keys);
+      return keys.map(candidateKey=>({candidateKey,members:[{name:candidateKey,website:`https://${candidateKey}.example`,
+        _scoutTicketRefs:[ref(candidateKey,{candidateKey})]}]}));
+    },
+    async pageTicketSummary() { return {keys:page,pending:[...states.values()].filter(s=>s==='pending').length}; },
+  };
+  const dispatcher=createCandidateTicketDispatcher({tenantId:'13',dependencyKey:'d',ticketStore,selectedPageReserve:20,
+    persist:async({companies})=>{passes.push(companies.length);for(const company of companies) states.set(company.name,'handled');return {inserted:0};}});
+  await dispatcher.drain();
+  await dispatcher.drainSelectedPage(key(9999));
+  await dispatcher.drainSelectedPage(key(9999));
+  assert.deepEqual(passes,[80,20]);
+  assert.equal(claimed.length,100);
+  assert.equal(new Set(claimed).size,100);
+  assert.deepEqual(dispatcher.cycleYield,{backlogTicketsProcessed:80,selectedPageTicketsStaged:25,
+    selectedPageTicketsProcessed:20,selectedPageTicketsPending:5,totalTicketClaims:100});
+});
+test('unused page reserve returns to due backlog when no selected page was staged',async()=>{
+  const keys=Array.from({length:120},(_,i)=>(i+1).toString(16).padStart(64,'0'));
+  const claimed=new Set();
+  const dispatcher=createCandidateTicketDispatcher({tenantId:'13',dependencyKey:'d',selectedPageReserve:20,
+    ticketStore:{claimDue:async({limit,excludeCandidateKeys=[]})=>{
+      const rows=keys.filter(key=>!claimed.has(key)&&!excludeCandidateKeys.includes(key)).slice(0,limit);
+      rows.forEach(key=>claimed.add(key));
+      return rows.map(candidateKey=>({candidateKey,members:[{name:candidateKey,
+        _scoutTicketRefs:[ref(candidateKey,{candidateKey})]}]}));
+    }},persist:async()=>({inserted:0})});
+  await dispatcher.drain();
+  await dispatcher.drainUnusedReserve();
+  assert.equal(claimed.size,100);
+  assert.equal(dispatcher.cycleYield.backlogTicketsProcessed,100);
+  assert.equal(dispatcher.cycleYield.selectedPageTicketsProcessed,0);
+});
 test('durable diagnostics expose only finite known counts and never raw provider data or tokens',()=>{
   const secret='secret-provider-token';
   const output={candidate:candidateTicketDiagnostic({status:'pending_candidate_work',total:1,byReason:{identity_incomplete:1,[secret]:3},raw:secret}),
