@@ -22,7 +22,7 @@ let fx, store, stageA, fixtureGrant=true;
 before(async () => {
   const migrations=[...F.BASE,F.C1,F.C2,F.D1,'2026-12-09-sketch-artifact-foundation.sql',
     '2026-12-10-sketch-stage-a-admission.sql','2026-12-10-sketch-stage-b-turns.sql',
-    '2026-12-10-sketch-context-authority.sql'];
+    '2026-12-10-sketch-context-authority.sql','2026-12-10-sketch-resource-accounting.sql'];
   try { fx=await F.setup('sketch-stage-b-',{migrations}); }
   catch (cause) {
     if (!/initdb and pg_ctl are required/.test(cause.message)) throw cause;
@@ -52,8 +52,8 @@ before(async () => {
       siteId:snapshot.target.siteId,snapshotHash:snapshot.canonicalHash,remainingChargeMicros:'0',remainingProviderCalls:0} : {synthetic:true,authorized:false}});
 });
 after(async () => { if(fx) await fx.close(); });
-async function root(tenantId,maxTurns=3) {
-  const c=F.contract({plan:{maxSteps:8,maxChildren:8,maxReplans:2,maxRetries:4}});
+async function root(tenantId,maxTurns=3,budget={caps:{usd:1,calls:10}}) {
+  const c=F.contract({plan:{maxSteps:8,maxChildren:8,maxReplans:2,maxRetries:4},budget});
   const objective=await objectives.createOperatorObjective({tenantId,scope:'operator',title:`sketch-${tenantId}`,
     objectiveText:'Create the approved website.',context:{geography:['Manchester NH'],segments:['law_firm']}},{pool:fx.pool});
   const policy={schemaVersion:'sketch.turn-policy.v1',mode:'sketch_turns_v1',maxTurns,maxActiveTurns:maxTurns,synthetic:true};
@@ -63,7 +63,7 @@ async function root(tenantId,maxTurns=3) {
   await fx.pool.query('INSERT INTO sketch_sites(tenant_id,site_id,objective_id) VALUES($1,$2,$3)',[tenantId,`site-${tenantId}`,String(objective.id)]);
   return {tenantId,objective,root,contract:c,policy};
 }
-function proposal(o,key,capability='site_design',baseline={siteRevisionId:null,contentHash:null,parentArtifactId:null}) {
+function proposal(o,key,capability='site_design',baseline={siteRevisionId:null,contentHash:null,parentArtifactId:null},limitsOver={}) {
   return createSketchAdmissionProposalV1({tenantId:o.tenantId,
     objective:{id:String(o.objective.id),contractVersion:o.contract.version,instruction:'Create the approved website.',successPredicateRefs:['lead_list_ready'],deadlineAt:o.contract.deadlineAt},
     actor:{id:`operator-${o.tenantId}`,role:'admin',authorizedTenantId:o.tenantId},source:'workspace',capability,
@@ -72,11 +72,11 @@ function proposal(o,key,capability='site_design',baseline={siteRevisionId:null,c
       evidenceRefs:[{id:'evidence',tenantId:o.tenantId,hash:H,sourceKind:'operator_instruction',observedAt:FUTURE}],
       operatorDirectionRef:null,constraintsRef:'constraints-1',pins:{operatorDirectionHash:null,constraintsHash:H,
         parentArtifactHash:baseline.parentArtifactId?H:null,targetHash:H}},
-    limits:{budgetAuthorizationRef:'fixture-budget',currency:'USD',maximumChargeMicros:'0',maximumProviderCalls:0,maximumRevisionIterations:0,deadlineAt:o.contract.deadlineAt},
+    limits:{budgetAuthorizationRef:'fixture-budget',currency:'USD',maximumChargeMicros:'0',maximumProviderCalls:0,maximumRevisionIterations:0,deadlineAt:o.contract.deadlineAt,...limitsOver},
     logicalRequestKey:key});
 }
-async function seedAuthority(o,key,{paigeExpired=false,paigeWebsiteUse=true,evidenceStale=false,omitCapabilityRole=false}={}) {
-  const base=proposal(o,key);
+async function seedAuthority(o,key,{paigeExpired=false,paigeWebsiteUse=true,evidenceStale=false,omitCapabilityRole=false,limitsOver={}}={}) {
+  const base=proposal(o,key,'site_design',{siteRevisionId:null,contentHash:null,parentArtifactId:null},limitsOver);
   const observedAt=new Date(Date.now()-(evidenceStale?7_200_000:60_000)).toISOString();
   const contents={
     site_target:{schemaVersion:'sketch.site-target.v1',siteId:base.target.siteId,objectiveId:base.objective.id,
@@ -90,7 +90,8 @@ async function seedAuthority(o,key,{paigeExpired=false,paigeWebsiteUse=true,evid
       provenance:{source:'operator',record:'evidence-1'},freshnessMs:3_600_000},
     direction:{schemaVersion:'sketch.operator-direction.v1',text:'Make the visual hierarchy clear.',approvedBy:base.actor.id},
     constraints:{schemaVersion:'sketch.constraints.v1',technical:['Static preview only'],accessibility:['WCAG 2.2 AA']},
-    budget:{schemaVersion:'sketch.budget-grant.v1',currency:'USD',maximumChargeMicros:'0',maximumProviderCalls:0,maximumRevisionIterations:0},
+    budget:{schemaVersion:'sketch.budget-grant.v1',currency:'USD',maximumChargeMicros:base.limits.maximumChargeMicros,
+      maximumProviderCalls:base.limits.maximumProviderCalls,maximumRevisionIterations:base.limits.maximumRevisionIterations},
   };
   const refs={site_target:'target-v1',objective:`objective:${base.objective.id}:v${base.objective.contractVersion}`,
     brand:'brand-1',paige_website:'copy-1:1',evidence:'evidence',direction:'direction-1',constraints:'constraints-1',budget:'fixture-budget'};
@@ -349,4 +350,85 @@ test('site routes, direction hashes, evidence freshness, Paige use and role scop
   await assert.rejects(record(roleP,trusted),F.code('sketch_role_unauthorized'));
   for(const tenantId of ['sb11','sb12','sb13','sb14'])
     assert.equal(await fx.n('SELECT count(*)::int AS n FROM sketch_cer_admission_identities WHERE tenant_id=$1',[tenantId]),0);
+});
+
+test('Package 4 resource identities share Max root budget across parked turns',async () => {
+  const o=await root('sb15',3,{caps:{usd:0.000012,calls:2,revision_iterations:1}});
+  const limitsOver={maximumChargeMicros:'10',maximumProviderCalls:2,maximumRevisionIterations:1};
+  const {p:p1}=await seedAuthority(o,'sb15-turn-1',{limitsOver});
+  const {admissionFingerprint:_fp,...fields}=p1;
+  const p2=createSketchAdmissionProposalV1({...fields,logicalRequestKey:'sb15-turn-2'});
+  await record(p1);await record(p2);
+  const s=createDurableExecutionOwnership(fx.pool,{sketchResourceFixtureReconciler:async ({proof,kind,actualMicro})=>({
+    synthetic:true,ref:proof.ref,outcome:kind==='settled'?'charged':'proven_unused',actualMicro}),
+    sketchStageBFixtureAuthority:async ({snapshot})=>({
+    synthetic:true,authorized:true,role:snapshot.actor.role,budgetAuthorizationRef:snapshot.limits.budgetAuthorizationRef,
+    siteId:snapshot.target.siteId,snapshotHash:snapshot.canonicalHash,remainingChargeMicros:'10',remainingProviderCalls:2})});
+  const ad=p=>s.admitSketchObjectiveTurn({tenantId:o.tenantId,rootTaskId:o.root.id,
+    logicalRequestKey:p.logicalRequestKey,actor:F.actor(o.tenantId),fixtureOnly:true});
+  const t1=await ad(p1),t2=await ad(p2);
+  const resource=s.sketchResources;
+  const use=(t,dimension,effectKey,amountMicro)=>({fixtureOnly:true,tenantId:o.tenantId,rootTaskId:o.root.id,
+    childTaskId:t.taskId,fenceEpoch:0,provider:'deterministic_fixture',dimension,effectKey,amountMicro});
+  const a=use(t1,'usd','provider-call-1','5');
+  const b=use(t1,'usd','provider-call-2','4');
+  const c=use(t2,'usd','provider-call-3','5');
+  const first=await resource.reserve(a);
+  assert.equal((await resource.reserve(a)).replay,true);
+  await fx.pool.query(`CREATE FUNCTION sketch_fixture_interrupt() RETURNS trigger LANGUAGE plpgsql AS $$
+    BEGIN IF NEW.effect_key='interrupt-1' THEN RAISE EXCEPTION 'fixture interrupted'; END IF;
+    RETURN NEW; END $$`);
+  await fx.pool.query(`CREATE TRIGGER sketch_fixture_interrupt BEFORE INSERT ON sketch_resource_use_events
+    FOR EACH ROW EXECUTE FUNCTION sketch_fixture_interrupt()`);
+  await assert.rejects(resource.reserve(use(t1,'usd','interrupt-1','1')),/fixture interrupted/);
+  await fx.pool.query('DROP TRIGGER sketch_fixture_interrupt ON sketch_resource_use_events');
+  await fx.pool.query('DROP FUNCTION sketch_fixture_interrupt()');
+  assert.equal(await fx.n("SELECT count(*)::int AS n FROM sketch_resource_uses WHERE tenant_id='sb15' AND effect_key='interrupt-1'"),0);
+  assert.equal(await fx.n("SELECT count(*)::int AS n FROM max_durable_execution_task_events WHERE tenant_id='sb15' AND detail->>'sketchEffectKey'='interrupt-1'"),0);
+  await assert.rejects(resource.reserve({...a,amountMicro:'6'}),F.code('sketch_resource_replay_conflict'));
+  await assert.rejects(resource.reserve({...a,fenceEpoch:1,effectKey:'stale'}),F.code('sketch_resource_task_fenced'));
+  const pair=await Promise.all([resource.reserve(b),resource.reserve(c).catch(e=>e)]);
+  assert.equal(pair[0].state,'reserved');assert.equal(pair[1].code,'sketch_resource_root_cap');
+  assert.equal((await resource.markAttempted({...a,reservationId:first.reservationId})).state,'attempted');
+  assert.equal((await resource.markUncertain({...a,reservationId:first.reservationId})).state,'uncertain');
+  await assert.rejects(resource.release({...a,reservationId:first.reservationId}),F.code('sketch_resource_proof_required'));
+  await assert.rejects(resource.reserve(c),F.code('sketch_resource_root_cap'));
+  const meterProof={ref:'fixture-meter-1',outcome:'charged',authority:'isolated_fixture_reconciler'};
+  await resource.settle({...a,reservationId:first.reservationId,actualMicro:'3',proof:meterProof});
+  assert.equal((await resource.settle({...a,reservationId:first.reservationId,actualMicro:'3',proof:meterProof})).replay,true);
+  await assert.rejects(resource.settle({...a,reservationId:first.reservationId,actualMicro:'4',proof:meterProof}),F.code('sketch_resource_replay_conflict'));
+  const third=await resource.reserve(c);assert.equal(third.state,'reserved');
+  await assert.rejects(createDurableExecutionOwnership(fx.pool).sketchResources.release({...c,
+    reservationId:third.reservationId,proof:{ref:'forged',outcome:'proven_unused'}}),F.code('sketch_resource_proof_required'));
+  await assert.rejects(resource.reserve(use(t1,'usd','turn-cap','7')),F.code('sketch_resource_turn_cap'));
+  const call1=await resource.reserve(use(t1,'calls','call-1','1000000'));
+  await resource.reserve(use(t2,'calls','call-2','1000000'));
+  await assert.rejects(resource.reserve(use(t1,'calls','call-3','1000000')),F.code('sketch_resource_root_cap'));
+  const iteration=await resource.reserve(use(t1,'revision_iterations','revision-1','1000000'));
+  await assert.rejects(resource.reserve(use(t2,'revision_iterations','revision-2','1000000')),F.code('sketch_resource_root_cap'));
+  await resource.release({...use(t1,'calls','call-1','1000000'),reservationId:call1.reservationId,
+    proof:{ref:'fixture-no-effect-1',outcome:'proven_unused',authority:'isolated_fixture_reconciler'}});
+  await resource.markAttempted({...use(t1,'revision_iterations','revision-1','1000000'),reservationId:iteration.reservationId});
+  await resource.release({...use(t1,'revision_iterations','revision-1','1000000'),reservationId:iteration.reservationId,
+    proof:{ref:'fixture-no-effect-2',outcome:'proven_unused',authority:'isolated_fixture_reconciler'}});
+  const view=await s.getObjectiveBudget({tenantId:o.tenantId,rootTaskId:o.root.id});
+  assert.deepEqual(view.usd,{settledMicro:'3',reservedMicro:'9'});
+  assert.equal(view.calls.reservedMicro,'1000000');
+  assert.equal(view.revision_iterations,undefined);
+  assert.equal(await fx.n('SELECT count(*)::int AS n FROM sketch_resource_uses WHERE tenant_id=$1',[o.tenantId]),6);
+  assert.equal(await fx.n("SELECT count(*)::int AS n FROM sketch_resource_use_events WHERE tenant_id='sb15' AND event='attempted'"),2);
+  await assert.rejects(resource.reserve({...a,tenantId:'another-tenant',effectKey:'cross'}),F.code('sketch_resource_root_invalid'));
+  await assert.rejects(resource.reserve({...a,provider:'unapproved',effectKey:'provider'}),F.code('sketch_resource_provider_ineligible'));
+  await assert.rejects(resource.reserve(use(t1,'calls','multi-call','2000000')),F.code('sketch_resource_amount_invalid'));
+  await resource.markAttempted({...b,reservationId:pair[0].reservationId});
+  await fx.pool.query(`INSERT INTO sketch_context_grant_revocations
+    (tenant_id,site_id,kind,grant_ref,reason) VALUES($1,$2,'budget',$3,'fixture_revocation')`,
+  [o.tenantId,p1.target.siteId,p1.limits.budgetAuthorizationRef]);
+  assert.equal((await resource.reserve(a)).replay,true);
+  await assert.rejects(resource.reserve(use(t1,'usd','post-revoke','1')),F.code('sketch_resource_grant_invalid'));
+  await resource.markUncertain({...b,reservationId:pair[0].reservationId});
+  await assert.rejects(fx.pool.query("DELETE FROM sketch_resource_uses WHERE tenant_id='sb15' AND effect_key='provider-call-2'"),/immutable/);
+  await assert.rejects(resource.reserve({...a,fixtureOnly:false,effectKey:'forbidden'}),F.code('sketch_resource_authority_unavailable'));
+  assert.equal(await fx.n("SELECT count(*)::int AS n FROM max_durable_execution_tasks WHERE tenant_id='sb15' AND specialist='sketch' AND state<>'requested'"),0);
+  assert.equal(createDefaultCapabilityRegistry().get('sketch','site_design').callable,false);
 });

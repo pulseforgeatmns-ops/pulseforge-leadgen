@@ -2495,7 +2495,9 @@ function createDurableExecutionOwnership(pool, options = {}) {
   }
 
   /** Frozen public surface. `acceptOn` stays internal: it bypasses the public transaction boundary and must not be reachable by callers. */
-  return { accept, claim, claimTask, fail, planRecovery, requireOwner, start, heartbeat, checkpoint, reportCompletion, verify, recoverExpired, revalidateDependencies, cancel, cancelIfQueued, get, getByLogicalKey, latestAttempt, list, listEvents, registerObjectiveWake, recordDriverEvent, reserveObjectiveBudget, settleObjectiveBudget, releaseObjectiveBudget, reconcileObjectiveBudget, getObjectiveBudget, getObjectiveControl, controlObjective, escalateObjectiveTask, getObjectivePlan, recordObjectiveIntervention, admitObjectivePlan, admitSketchObjectiveTurn, closeSketchTurnWindow, progressObjective, applyVerdict, refreshVerifierReport, requestCorrection, getObjectiveProgress };
+  const sketchResources = require('../../packages/max/sketch/ResourceAccounting').createSketchResourceAccounting(pool,
+    {fixtureReconciler:options.sketchResourceFixtureReconciler});
+  return { accept, claim, claimTask, fail, planRecovery, requireOwner, start, heartbeat, checkpoint, reportCompletion, verify, recoverExpired, revalidateDependencies, cancel, cancelIfQueued, get, getByLogicalKey, latestAttempt, list, listEvents, registerObjectiveWake, recordDriverEvent, reserveObjectiveBudget, settleObjectiveBudget, releaseObjectiveBudget, reconcileObjectiveBudget, getObjectiveBudget, getObjectiveControl, controlObjective, escalateObjectiveTask, getObjectivePlan, recordObjectiveIntervention, admitObjectivePlan, admitSketchObjectiveTurn, closeSketchTurnWindow, sketchResources, progressObjective, applyVerdict, refreshVerifierReport, requestCorrection, getObjectiveProgress };
 }
 module.exports = {
   STATES, REQUIRED_TABLES, UNRESOLVED_ACTION_STATES, DISPATCHED_ACTION_STATES,
