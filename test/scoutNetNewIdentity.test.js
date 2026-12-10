@@ -4,7 +4,7 @@
 // No database, provider or network.
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const { sameNameIsDistinctBusiness, localitiesConflict, canonicalDomainSql } = require('../packages/scout/identity/BusinessIdentity');
+const { sameNameIsDistinctBusiness, localitiesConflict, sharedDomainFacilityConflict, canonicalDomainSql } = require('../packages/scout/identity/BusinessIdentity');
 const { classifyInventoryOwnership, OWNERSHIP_KINDS } = require('../services/outboundInventory');
 const { loadScoutDiscoveryBackoff, replenishmentScorecard, _test: { replenishmentOutcome } } = require('../services/maxOutboundControlLoop');
 
@@ -21,6 +21,16 @@ test('same name is a different business only when both domains AND both towns di
     { domain: 'b.example', location: '9 Main St, Manchester, NH 03101' }), false);
   assert.equal(localitiesConflict('Bedford, NH', 'Manchester, NH 03101'), true);
   assert.equal(localitiesConflict('', 'Manchester'), false);
+});
+
+test('Airport Diner and Common Man share a domain but remain a distinct facility review observation', () => {
+  const known = { company: 'The Common Man Merrimack', domain: 'thecman.com',
+    location: '304 Daniel Webster Hwy, Merrimack, NH 03054, USA' };
+  const diner = { company: 'Airport Diner', website: 'https://thecman.com',
+    location: '2280 Brown Ave, Manchester, NH 03103, USA' };
+  assert.equal(sharedDomainFacilityConflict(known, diner), true);
+  assert.equal(sameNameIsDistinctBusiness(known, diner), false, 'existing domain deduplication remains in force');
+  assert.equal(sharedDomainFacilityConflict({ ...known, company: 'Airport Diner', location: diner.location }, diner), false);
 });
 
 test('canonical domain SQL is a single trusted expression over the given column', () => {

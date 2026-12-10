@@ -24,6 +24,24 @@ async function spendForCycle(pool, claim) {
   return { attempts: rows, reservedUsdMicros: rows.reduce((sum, row) => sum + row.micros, 0) };
 }
 
+async function readDurableRetainedCount(pool, claim) {
+  const retained = await pool.query(`SELECT count(*)::int AS retained FROM scout_research_candidates
+    WHERE tenant_id=$1 AND grant_id=$2 AND cycle_number=$3`, ['10', claim.grantId, claim.cycleNumber]);
+  const count = Number(retained.rows[0]?.retained);
+  if (!Number.isSafeInteger(count) || count < 0) throw Error('Invalid durable research retention count');
+  return count;
+}
+
+function reconcileDurableYield(result, durableRetained, reservedUsdMicros) {
+  result.retainedCandidates = durableRetained;
+  result.netNewRetained = durableRetained;
+  result.scorecard.newlyRetained = durableRetained;
+  result.scorecard.netNewQualified = durableRetained;
+  result.scorecard.costPerNetNewQualifiedUsdMicros = durableRetained > 0
+    ? Math.round(reservedUsdMicros / durableRetained) : null;
+  return result;
+}
+
 // Returns null when this branch does not apply (the caller keeps its existing
 // behavior), otherwise a complete research-only cycle result or governed halt.
 async function runResearchOnlyCycleIfGranted({ pool, store, program, governed, cycleId, now = new Date(), logger = console,
@@ -93,6 +111,12 @@ async function runResearchOnlyCycleIfGranted({ pool, store, program, governed, c
     }), pool);
   } catch (error) { failure = error; }
   const spend = await spendForCycle(pool, claim);
+  let durableRetained = 0;
+  try {
+    durableRetained = await readDurableRetainedCount(pool, claim);
+  } catch (error) {
+    failure ||= Object.assign(error, { reason: 'research_retention_reconciliation_failed' });
+  }
   const result = {
     status: failure ? 'stopped' : 'completed', reason: failure ? (failure.reason || failure.code || 'research_cycle_failed') : null,
     discoveryAttempted: Boolean(scout?.discoveryAttempted), discovery: scout?.discovery?.kind || null,
@@ -100,13 +124,18 @@ async function runResearchOnlyCycleIfGranted({ pool, store, program, governed, c
     // Accepted = passed admission; retained = a new research ledger row. They
     // differ when an accepted business is already retained or already queued.
     acceptedCandidates: Number(scout?.admission?.fit || 0), evaluatedCandidates: Number(scout?.admission?.evaluated || 0),
-    retainedCandidates: Number(scout?.discoveredQueued || 0), queuedForEnrichment: 0,
+    retainedCandidates: durableRetained, queuedForEnrichment: 0,
     // SPEC-SCOUT-P0-007: known identities (CRM, queue, research ledger) are
     // reported, never retained or counted as net-new. Retention is research
     // evidence only: it is never outreach-ready clean inventory.
     previouslyKnownCandidates: Number(scout?.admission?.previouslyKnown || 0),
     identityCollisions: Number(scout?.admission?.identityCollisions || 0),
-    netNewRetained: Number(scout?.discoveredQueued || 0), netNewCleanInventory: 0, outreachReady: false,
+    netNewRetained: durableRetained, netNewCleanInventory: 0, outreachReady: false,
+    backlogTicketsProcessed: Number(scout?.researchTicketYield?.backlogTicketsProcessed || 0),
+    selectedPageTicketsStaged: Number(scout?.researchTicketYield?.selectedPageTicketsStaged || 0),
+    selectedPageTicketsProcessed: Number(scout?.researchTicketYield?.selectedPageTicketsProcessed || 0),
+    selectedPageTicketsPending: Number(scout?.researchTicketYield?.selectedPageTicketsPending || 0),
+    totalTicketClaims: Number(scout?.researchTicketYield?.totalTicketClaims || 0),
     candidateLedger: scout?.candidateWork ? { total: scout.candidateWork.total, byState: scout.candidateWork.byState,
       byReason: scout.candidateWork.byReason } : null,
     searchGeneration: Number(scout?.searchGeneration || 0), searchGenerationExhausted: scout?.searchGenerationExhausted === true,
@@ -116,6 +145,7 @@ async function runResearchOnlyCycleIfGranted({ pool, store, program, governed, c
     enrichment: false, verification: false, preparation: false, outbound: false,
   };
   result.scorecard = control.replenishmentScorecard(scout, 0, { researchOnly: true, paidResearchUsdMicros: spend.reservedUsdMicros });
+  reconcileDurableYield(result, durableRetained, spend.reservedUsdMicros);
   await grants.finishResearchCycle(pool, claim, { completed: !failure, result });
   const researchOnly = { grantId: claim.grantId, cycleNumber: claim.cycleNumber, cyclesRemaining: claim.maxCycles - claim.cycleNumber,
     releasedCycles: claim.releasedCycles, releasedCyclesRemaining: Math.max(0, claim.releasedCycles - claim.cycleNumber),
@@ -143,9 +173,11 @@ async function runResearchOnlyCycleIfGranted({ pool, store, program, governed, c
   }
   return { cycleId, programId: program.id, mode: program.mode, recoveryMode: recovery.mode, researchOnly, scout,
     replenishment: { status: 'research_only', reason: null, newQueueAdmissions: 0, retainedCandidates: result.retainedCandidates,
-      researchYield: result.netNewRetained > 0 ? 'retained_research_candidates' : 'zero_yield',
+      researchYield: result.netNewRetained > 0 ? 'retained_research_candidates'
+        : result.selectedPageTicketsPending > 0 ? 'awaiting_qualification' : 'zero_yield',
       newQualifiedInventory: 0, scorecard: result.scorecard },
     prepareRequested: false, preparedAdded: 0, sent: 0 };
 }
 
-module.exports = { RESEARCH_PLAN, runResearchOnlyCycleIfGranted };
+module.exports = { RESEARCH_PLAN, runResearchOnlyCycleIfGranted,
+  _test: { readDurableRetainedCount, reconcileDurableYield } };

@@ -34,7 +34,7 @@ require.cache[recoveryPath].exports = { ...recovery, attemptSameCompanyAlternate
 } };
 const { defaultScoutRamp } = require('../services/maxOutboundControlLoop');
 const { createCandidateTicketStore } = require('../services/scoutCandidateTickets');
-const { claimedCompanies, candidateTicketDependencyKey } = require('../services/scoutCandidateTicketDispatch');
+const { claimedCompanies, candidateTicketDependencyKey, createCandidateTicketDispatcher } = require('../services/scoutCandidateTicketDispatch');
 const { PLAN_VERSION } = require('../services/scoutQueryCheckpoints');
 const source = { payload: { structuredMission: {
   market: { segment: 'small_business_owners', industry: 'founder_led_smb', capability: 'business_transformation' },
@@ -213,6 +213,39 @@ test('real PostgreSQL governed ramp: sustained independent candidate flow, bound
     assert.equal(work.state,'deferred');assert.ok(work.next_attempt_at-Date.now()>23*3600000);
     await db.query("UPDATE scout_candidate_work SET next_attempt_at=now()-interval '1 second' WHERE reason='transient_business_evidence_failure'");
     await run({backoff:true});assert.equal(calls.website.length,after+1);
+  });
+
+  await t.test('100 due backlog tickets leave 20 claims for a transferred 20-result page', async () => {
+    const mission = 'yield-reserve-fixture';
+    const tickets = createCandidateTicketStore({ pool, tenantId: '13', fingerprint: mission });
+    const stagePage = async (queryKey, rows) => {
+      await db.query(`INSERT INTO scout_query_checkpoints(tenant_id,search_fingerprint,query_key,plan_version,state,candidates)
+        VALUES('13',$1,$2,$3,'fetched',$4::jsonb)`, [mission, queryKey, PLAN_VERSION, JSON.stringify(rows)]);
+      await tickets.transferQuery(queryKey);
+    };
+    await stagePage('yield-backlog', Array.from({length:100},(_,i)=>raw(`yield-old-${i}`)));
+    await stagePage('yield-selected', Array.from({length:20},(_,i)=>raw(`yield-page-${i}`)));
+    const providerCalls = calls.discovery;
+    const dispatcher = createCandidateTicketDispatcher({ ticketStore: tickets, tenantId: '13',
+      dependencyKey: 'yield-reserve-dependency', selectedPageReserve: 20,
+      persist: async ({ companies }, pass) => {
+        for (const company of companies) await pass.finish(company._scoutTicketRefs, { state:'handled', reason:'queued' });
+        return { inserted: 0 };
+      } });
+    await dispatcher.drain();
+    await dispatcher.drainSelectedPage('yield-selected');
+    assert.deepEqual(dispatcher.cycleYield, { backlogTicketsProcessed:80, selectedPageTicketsStaged:20,
+      selectedPageTicketsProcessed:20, selectedPageTicketsPending:0, totalTicketClaims:100 });
+    const counts = (await db.query(`SELECT m.query_key,w.state,count(*)::int AS n,min(w.attempts)::int AS min_attempts,
+      max(w.attempts)::int AS max_attempts FROM scout_candidate_work w JOIN scout_candidate_memberships m
+      USING (tenant_id,search_fingerprint,plan_version,ticket_version,candidate_key)
+      WHERE w.tenant_id='13' AND w.search_fingerprint=$1 GROUP BY m.query_key,w.state ORDER BY m.query_key,w.state`, [mission])).rows;
+    assert.deepEqual(counts, [
+      {query_key:'yield-backlog',state:'handled',n:80,min_attempts:1,max_attempts:1},
+      {query_key:'yield-backlog',state:'pending',n:20,min_attempts:0,max_attempts:0},
+      {query_key:'yield-selected',state:'handled',n:20,min_attempts:1,max_attempts:1},
+    ]);
+    assert.equal(calls.discovery, providerCalls, 'the reserved pass cannot issue another provider request');
   });
 
 });
