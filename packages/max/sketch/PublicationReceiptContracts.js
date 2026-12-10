@@ -23,7 +23,7 @@ function payload(v){const p=shape(v,['blobId','storageRef','sha256','byteLength'
 }
 const RECEIPT_FIELDS=['schemaVersion','receiptId','tenantId','objectiveId','siteId','publicationTaskId',
   'publicationDelegationId','sourceRevisionId','sourceArtifactId','sourceCreatorTaskId','sourceCreatorDelegationId',
-  'sourceManifestHash','sourceContentHash','candidateHash','candidateManifestHash','operation','destinationId',
+  'sourceManifestHash','sourceContentHash','candidateHash','candidateEnvelopeHash','operation','destinationId',
   'environmentId','logicalEffectKey','effectFingerprint','claimKey','claimFingerprint','providerCorrelationId',
   'payload','createdAt','receiptHash'];
 function validateSketchPublicationReceiptV1(value){const v=shape(value,RECEIPT_FIELDS);
@@ -32,7 +32,7 @@ function validateSketchPublicationReceiptV1(value){const v=shape(value,RECEIPT_F
     'sourceRevisionId','sourceArtifactId','sourceCreatorTaskId','sourceCreatorDelegationId','destinationId',
     'environmentId','logicalEffectKey','claimKey'])id(v[k],k);
   if(v.sourceCreatorTaskId===v.publicationTaskId||v.sourceCreatorDelegationId===v.publicationDelegationId)fail('task_separation');
-  for(const k of ['sourceManifestHash','sourceContentHash','candidateHash','candidateManifestHash','effectFingerprint','claimFingerprint','receiptHash'])hash(v[k],k);
+  for(const k of ['sourceManifestHash','sourceContentHash','candidateHash','candidateEnvelopeHash','effectFingerprint','claimFingerprint','receiptHash'])hash(v[k],k);
   if(!['publish','rollback'].includes(v.operation))fail('operation');
   if(v.providerCorrelationId!==null)id(v.providerCorrelationId,'providerCorrelationId');
   v.payload=payload(v.payload);date(v.createdAt,'createdAt');

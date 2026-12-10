@@ -7,6 +7,7 @@ const {validateSketchObjectiveTurnV1}=require('./StageBTurn');
 const {canonical}=require('../objectiveOrchestration/ObjectiveContract');
 const authority=require('./ContextAuthority');
 const {STAGES}=require('./CreativeLifecycle');
+const {reconcileSketchResultMetering}=require('./ResourceAccounting');
 const ALLOWED={site_design:'draft',site_revision:'draft',visual_evaluation:'observe'};
 function fail(code){const e=new Error(code);e.code=code;throw e;}
 async function assertCreativeCheckpoints({pool,artifactStore,request,revisionId}){
@@ -111,7 +112,7 @@ function createSketchCreativeExecutor({pool,tasks,artifactStore,fixturePipeline,
       if(!revisionId)fail('sketch_executor_result_invalid');
       await assertCreativeCheckpoints({pool,artifactStore,request,revisionId});
       if(result.status!=='partial'||result.verification.state!=='pending'||!result.artifactRefs.length
-        ||result.metering.some(m=>m.chargeMicros!=='0'))fail('sketch_executor_result_invalid');}
+        ||result.metering.length)fail('sketch_executor_result_invalid');}
     catch(e){
       if(use) await tasks.sketchResources.markUncertain({...resourceInput,reservationId:use.reservationId});
       e.effectful=Boolean(use);throw e;
@@ -120,6 +121,8 @@ function createSketchCreativeExecutor({pool,tasks,artifactStore,fixturePipeline,
     await tasks.requireOwner(ctx.owner);
     if(use)await tasks.sketchResources.settle({...resourceInput,reservationId:use.reservationId,
       actualMicro:'1000000',proof:{ref:fixtureReconciliationRef,outcome:'charged'}});
+    result=validateSketchResultV1({...result,metering:await reconcileSketchResultMetering(pool,
+      {tenantId:request.tenantId,rootTaskId:ctx.rootTaskId,childTaskId:ctx.taskId})},request);
     const evidenceRefs=result.artifactRefs.map(x=>x.id);
     return {resultRef:{schemaVersion:'sketch.executor-report.v1',requestId:request.requestId,
       taskId:request.taskId,executionFingerprint:request.idempotency.requestFingerprint,

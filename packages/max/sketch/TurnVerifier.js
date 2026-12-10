@@ -9,6 +9,8 @@ const {validateRenderEvidencePayloadV1}=require('./RenderContracts');
 const {sha256}=require('./ArtifactManifest');
 const {STAGES}=require('./CreativeLifecycle');
 const {validateCreativeContractV1}=require('./CreativeContracts');
+const {reconcileSketchResultMetering}=require('./ResourceAccounting');
+const {canonical}=require('../objectiveOrchestration/ObjectiveContract');
 const KIND='specialist_deliverable',SOURCE_ID='sketch:turn:v1';
 const READS=Object.freeze({
   sketch_turn_identity:Object.freeze({params:['taskId'],sql:`SELECT to_jsonb(t) AS turn,to_jsonb(d) AS task,
@@ -55,6 +57,14 @@ async function inspectTurn({ctx,store}){
     if(!sourceRef||!renderRef||!result.evaluation?.renderEvidenceRefs.includes(renderRef.id))
       fail('evidence_missing');
   }catch(_){return observation('unverifiable','identity_or_report_invalid');}
+  try{
+    const metering=await reconcileSketchResultMetering(store.db,{tenantId:ctx.tenantId,
+      rootTaskId:ctx.rootTaskId,childTaskId:ctx.taskId});
+    if(canonical(metering)!==canonical(result.metering))
+      return observation('unverifiable','metering_ledger_mismatch');
+    if(metering.some(x=>!/:settled$|:released$/.test(x.settlementRef)))
+      return observation('unverifiable','resource_use_unresolved');
+  }catch(_){return observation('unverifiable','metering_ledger_mismatch');}
   const rev=(await ctx.read('sketch_revision',{revisionId:sourceRef.revisionId}))[0]?.revision;
   if(!rev||rev.tenant_id!==ctx.tenantId||rev.objective_id!==ctx.objectiveId
     ||rev.site_id!==request.target.siteId||rev.task_id!==ctx.taskId

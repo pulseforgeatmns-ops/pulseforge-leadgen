@@ -84,4 +84,4 @@ function validateSketchPublicationCandidateV1(value) {
   return freeze(v);
 }
 function createSketchPublicationCandidateV1(fields) { const body={schemaVersion:'sketch.publication.candidate.v1',...fields}; return validateSketchPublicationCandidateV1({...body,candidateHash:candidateHash(body)}); }
-module.exports={validateSketchPublicationApprovalV1,createSketchPublicationApprovalV1,validateSketchPublicationCandidateV1,createSketchPublicationCandidateV1,fingerprint};
+module.exports={validateSketchPublicationApprovalV1,createSketchPublicationApprovalV1,validateSketchPublicationCandidateV1,createSketchPublicationCandidateV1,fingerprint,canonical};

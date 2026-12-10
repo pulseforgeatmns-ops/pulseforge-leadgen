@@ -8,8 +8,8 @@ const {Pool}=require('pg');
 const F=require('./helpers/maxObjectiveGraphFixtures');
 const {createMemoryPrivateBlobs,SketchArtifactStore}=require('../packages/max/sketch/ArtifactStore');
 const {createSketchArtifactManifestV1,sha256}=require('../packages/max/sketch/ArtifactManifest');
-const {createSketchPublicationCandidateV1,createSketchPublicationApprovalV1,fingerprint}=require('../packages/max/sketch/PublicationContracts');
-const {SketchPublicationReceiptStore}=require('../packages/max/sketch/PublicationReceiptStore');
+const {createSketchPublicationCandidateV1,createSketchPublicationApprovalV1,fingerprint,canonical}=require('../packages/max/sketch/PublicationContracts');
+const {SketchPublicationReceiptStore,publicationStateFromEvidence}=require('../packages/max/sketch/PublicationReceiptStore');
 const {createExternalActionLedger}=require('../services/maxReliability/externalActionLedger');
 const {readStudioCanvas}=require('../packages/max/sketch/StudioCanvas');
 const {validateSketchPublicationReceiptV1,validateSketchPublicationVerificationEventV1}=require('../packages/max/sketch/PublicationReceiptContracts');
@@ -93,7 +93,7 @@ before(async()=>{
     sourceRevisionId:revision,sourceArtifactId:source.artifactId,sourceCreatorTaskId:designTask,
     sourceCreatorDelegationId:designDelegation,sourceManifestHash:source.manifestHash,
     sourceContentHash:source.blob.sha256,candidateHash:candidate.candidateHash,
-    candidateManifestHash:fingerprint(candidate),operation:'publish',destinationId:candidate.destinationId,
+    candidateEnvelopeHash:fingerprint(candidate),operation:'publish',destinationId:candidate.destinationId,
     environmentId:candidate.environmentId,logicalEffectKey:claimKey,effectFingerprint,
     claimKey,claimFingerprint:effectFingerprint,providerCorrelationId:null,createdAt:new Date().toISOString()};
   verificationFields={eventId:'verification-1',receiptId:fields.receiptId,tenantId:tenant,siteId:site,
@@ -106,10 +106,20 @@ before(async()=>{
 });
 after(async()=>{if(pool)await pool.end();if(container)execFileSync('docker',['stop',container],{stdio:'ignore'});});
 const create=(over={},extra={})=>store.receipt(auth,{fields:{...fields,...over},payloadBytes:payload,candidate,
-  approval,fence,...extra});
+  candidateEnvelopeBytes:Buffer.from(canonical(candidate)),approval,fence,...extra});
 test('closed immutable contracts and separate publication task',()=>{
   assert.throws(()=>validateSketchPublicationReceiptV1({...fields,unexpected:true}),{code:'sketch_receipt_invalid'});
   assert.throws(()=>validateSketchPublicationVerificationEventV1({...verificationFields,unexpected:true}),{code:'sketch_receipt_invalid'});
+});
+test('status distinguishes claim, attempt, acknowledgement, observed live and uncertainty',()=>{
+  assert.equal(publicationStateFromEvidence('claimed',{observedLive:true}),'claimed');
+  assert.equal(publicationStateFromEvidence('dispatch_attempted'),'dispatch_attempted');
+  assert.equal(publicationStateFromEvidence('provider_acknowledged'),'provider_acknowledged');
+  assert.equal(publicationStateFromEvidence('provider_acknowledged',{observedLive:true}),'live_unverified');
+  assert.equal(publicationStateFromEvidence('verified',{observedLive:true,verified:true}),'verified');
+  assert.equal(publicationStateFromEvidence('outcome_unknown',{observedLive:true}),'uncertain');
+  assert.equal(publicationStateFromEvidence('failed_definitive'),'failed');
+  assert.equal(publicationStateFromEvidence('dispatch_attempted',{rollbackUnderReview:true}),'rollback_under_review');
 });
 test('receipt persistence is unavailable outside the isolated fixture context',async()=>{
   const saved=process.env.NODE_TEST_CONTEXT;delete process.env.NODE_TEST_CONTEXT;
@@ -138,12 +148,42 @@ test('exact and concurrent receipt replay, changed identities and authority fail
   await assert.rejects(create({sourceCreatorTaskId:publicationTask}),{code:'sketch_receipt_invalid'});
   await assert.rejects(create({}, {fence:{...fence,fenceEpoch:2}}),{code:'sketch_receipt_approval_binding'});
   allowPublication=false;await assert.rejects(create(),{code:'sketch_receipt_authority_denied'});allowPublication=true;
+  allowPublication=false;
+  await assert.rejects(create({receiptId:'unauthorized-new'}),{code:'sketch_receipt_authority_denied'});
+  await assert.rejects(blobs.getPrivate({tenantId:tenant,blobId:'receipt:unauthorized-new'}),
+    {code:'sketch_blob_missing'});
+  allowPublication=true;
+  await assert.rejects(create({receiptId:'stale-new'},{fence:{...fence,fenceEpoch:2}}));
+  await assert.rejects(blobs.getPrivate({tenantId:tenant,blobId:'receipt:stale-new'}),
+    {code:'sketch_blob_missing'});
+  await assert.rejects(create({receiptId:'candidate-changed'},
+    {candidateEnvelopeBytes:Buffer.from('{}')}),{code:'sketch_receipt_candidate_envelope_invalid'});
+  const {candidateHash:ignored,...candidateFields}=candidate;
+  const changedCandidate=createSketchPublicationCandidateV1({...candidateFields,
+    proposedChanges:['A different fixture change']});
+  await assert.rejects(create({receiptId:'candidate-content-changed'},
+    {candidate:changedCandidate,candidateEnvelopeBytes:Buffer.from(canonical(changedCandidate))}),
+    {code:'sketch_receipt_approval_binding'});
+  await assert.rejects(blobs.getPrivate({tenantId:tenant,blobId:'receipt:candidate-content-changed'}),
+    {code:'sketch_blob_missing'});
   await assert.rejects(create({}, {approval:{...approval,revokedAt:new Date().toISOString()}}));
+});
+test('interrupted private staging leaves no readable receipt and unresolved bytes are retained',async()=>{
+  const original=store.privateBlobs;
+  store.privateBlobs={...blobs,putPrivate:async args=>{await blobs.putPrivate(args);throw Error('fixture_stage_interrupted');}};
+  try{await assert.rejects(create({receiptId:'interrupted-new'}),/fixture_stage_interrupted/);}
+  finally{store.privateBlobs=original;}
+  await assert.rejects(store.read(auth,{tenantId:tenant,receiptId:'interrupted-new'}),
+    {code:'sketch_receipt_missing'});
+  assert.deepEqual(await store.cleanupEligibility(auth,{tenantId:tenant,blobId:'receipt:interrupted-new',
+    taskId:publicationTask,claimKey:fields.claimKey}),{eligible:false,reason:'retain_unresolved'});
+  assert.deepEqual(await store.cleanupEligibility(auth,{tenantId:tenant,blobId:'receipt:receipt-1',
+    taskId:publicationTask,claimKey:fields.claimKey}),{eligible:false,reason:'retained_reference'});
 });
 test('independent verifier owns append-only evidence; acknowledgment is not verification',async()=>{
   const first=await store.verify(auth,{fields:verificationFields,evidenceBytes,fence:evidenceFence});
   assert.equal(first.event.verificationTaskId,verificationTask);assert.equal(first.replay,false);
-  assert.equal((await store.status(auth,{tenantId:tenant,receiptId:'receipt-1'})).state,'live_unverified');
+  assert.equal((await store.status(auth,{tenantId:tenant,receiptId:'receipt-1'})).state,'claimed');
   assert.equal((await store.readVerification(auth,{tenantId:tenant,eventId:'verification-1'})).bytes.toString(),evidenceBytes.toString());
   assert.equal((await store.verify(auth,{fields:verificationFields,evidenceBytes,fence:evidenceFence})).replay,true);
   await assert.rejects(store.verify(auth,{fields:{...verificationFields,eventId:'other'},evidenceBytes,
@@ -159,7 +199,7 @@ test('independent verifier owns append-only evidence; acknowledgment is not veri
   await assert.rejects(store.readVerification(auth,{tenantId:tenant,eventId:'verification-1'}),
     {code:'sketch_receipt_content_mismatch'});
   const missingEvidence=await store.status(auth,{tenantId:tenant,receiptId:'receipt-1'});
-  assert.equal(missingEvidence.state,'live_unverified');assert.equal(missingEvidence.evidenceUnavailable,true);
+  assert.equal(missingEvidence.state,'claimed');assert.equal(missingEvidence.evidenceUnavailable,true);
   blobs.corruptForTest(tenant,'verification:verification-1',evidenceBytes);
 });
 test('corrupted receipt payload and P0 dispatch guard reject false completion',async()=>{
@@ -184,10 +224,10 @@ test('Studio reads receipt status without elevating a journal acknowledgement',a
     sourceRevisionId:revision,candidateHash:candidate.candidateHash,state:'provider_acknowledged'})};
   const view=await readStudioCanvas({store:sourceStore,auth,rawSelection:selection,
     publicationJournal:journal,publicationReceiptReader:store});
-  assert.equal(view.publicationReview.state,'provider_acknowledged');
+  assert.equal(view.publicationReview.state,'claimed');
   assert.equal(view.publicationReview.verified,false);
   assert.equal((await store.latestStatus(auth,{tenantId:tenant,objectiveId:objective,siteId:site,
-    sourceRevisionId:revision,candidateHash:candidate.candidateHash})).state,'live_unverified');
+    sourceRevisionId:revision,candidateHash:candidate.candidateHash})).state,'claimed');
 });
 test('claim, site, tenant and task identities cannot be substituted',async()=>{
   await assert.rejects(create({claimKey:'sketch:activate:missing',logicalEffectKey:'sketch:activate:missing'}),
@@ -238,12 +278,56 @@ test('rollback requires a separate candidate, approval, claim and publication ta
     [tenant,rollbackKey,rollbackFingerprint,rollbackTask]);
   const result=await store.receipt(auth,{fields:{...fields,receiptId:'rollback-receipt',
     publicationTaskId:rollbackTask,publicationDelegationId:rollbackDelegation,
-    candidateHash:rollbackCandidate.candidateHash,candidateManifestHash:fingerprint(rollbackCandidate),
+    candidateHash:rollbackCandidate.candidateHash,candidateEnvelopeHash:fingerprint(rollbackCandidate),
     operation:'rollback',logicalEffectKey:rollbackKey,effectFingerprint:rollbackFingerprint,
     claimKey:rollbackKey,claimFingerprint:rollbackFingerprint},payloadBytes:Buffer.from('{"rollback":"fixture"}'),
-    candidate:rollbackCandidate,approval:rollbackApproval,fence:{ownershipToken:'rollback-owner',fenceEpoch:1}});
+    candidate:rollbackCandidate,candidateEnvelopeBytes:Buffer.from(canonical(rollbackCandidate)),
+    approval:rollbackApproval,fence:{ownershipToken:'rollback-owner',fenceEpoch:1}});
   assert.equal(result.receipt.operation,'rollback');
   assert.notEqual(result.receipt.publicationTaskId,publicationTask);
   assert.equal((await pool.query('SELECT count(*)::int AS n FROM sketch_publication_receipts WHERE tenant_id=$1',
     [tenant])).rows[0].n,2);
+});
+test('historical text creator identities remain exact and tenant scoped',async()=>{
+  const legacyTask='legacy-task-A',legacyDelegation='legacy-delegation-A',legacyRevision='legacy-revision';
+  await pool.query(`INSERT INTO sketch_revisions(tenant_id,site_id,revision_id,objective_id,task_id,delegation_id,
+    fence_epoch,logical_key,input_fingerprint) VALUES($1,$2,$3,$4,$5,$6,0,'legacy-source',$7)`,
+    [tenant,site,legacyRevision,objective,legacyTask,legacyDelegation,sha256('legacy-source')]);
+  const blobId='legacy-source-blob',ref=await blobs.putPrivate({tenantId:tenant,blobId,bytes:sourceBytes});
+  const legacySource=createSketchArtifactManifestV1({...source,artifactId:'legacy-source-artifact',
+    revisionId:legacyRevision,taskId:legacyTask,delegationId:legacyDelegation,
+    blob:{...source.blob,blobId}});
+  await pool.query(`INSERT INTO sketch_blob_refs(tenant_id,blob_id,sha256,byte_length,mime_type,storage_ref,state)
+    VALUES($1,$2,$3,$4,'application/json',$5,'committed')`,
+    [tenant,blobId,legacySource.blob.sha256,sourceBytes.length,ref]);
+  await pool.query(`INSERT INTO sketch_artifacts(tenant_id,site_id,revision_id,artifact_id,blob_id,kind,
+    logical_key,manifest,manifest_hash) VALUES($1,$2,$3,$4,$5,'source_bundle','legacy-source',$6::jsonb,$7)`,
+    [tenant,site,legacyRevision,legacySource.artifactId,blobId,JSON.stringify(legacySource),legacySource.manifestHash]);
+  const {candidateHash:unusedCandidateHash,...candidateFields}=candidate;
+  const legacyCandidate=createSketchPublicationCandidateV1({...candidateFields,sourceRevisionId:legacyRevision,
+    sourceArtifactId:legacySource.artifactId,sourceManifestHash:legacySource.manifestHash});
+  const {approvalHash:unusedApprovalHash,...approvalFields}=approval;
+  const legacyApproval=createSketchPublicationApprovalV1({...approvalFields,
+    candidateHash:legacyCandidate.candidateHash,sourceRevisionId:legacyRevision,
+    sourceArtifactId:legacySource.artifactId,sourceManifestHash:legacySource.manifestHash});
+  const key=`sketch:activate:${legacyCandidate.candidateHash}`;
+  const fp=fingerprint({phase:'activate',candidateHash:legacyCandidate.candidateHash,
+    approvalHash:legacyApproval.approvalHash});
+  await pool.query(`INSERT INTO max_external_action_claims(tenant_id,idempotency_key,action_kind,
+    request_fingerprint,state,task_id,owner_token) VALUES($1,$2,'sketch_activate',$3,'claimed',$4,'fixture-owner')`,
+    [tenant,key,fp,publicationTask]);
+  const identity={...fields,receiptId:'legacy-receipt',sourceRevisionId:legacyRevision,
+    sourceArtifactId:legacySource.artifactId,sourceCreatorTaskId:legacyTask,
+    sourceCreatorDelegationId:legacyDelegation,sourceManifestHash:legacySource.manifestHash,
+    candidateHash:legacyCandidate.candidateHash,candidateEnvelopeHash:fingerprint(legacyCandidate),
+    logicalEffectKey:key,effectFingerprint:fp,claimKey:key,claimFingerprint:fp};
+  const result=await store.receipt(auth,{fields:identity,payloadBytes:payload,
+    candidate:legacyCandidate,candidateEnvelopeBytes:Buffer.from(canonical(legacyCandidate)),
+    approval:legacyApproval,fence});
+  assert.equal(result.receipt.sourceCreatorTaskId,legacyTask);
+  assert.equal((await store.read(auth,{tenantId:tenant,receiptId:'legacy-receipt'})).receipt.sourceCreatorDelegationId,
+    legacyDelegation);
+  await assert.rejects(create({...identity,receiptId:'legacy-wrong-task',sourceCreatorTaskId:'other-task'},
+    {candidate:legacyCandidate,candidateEnvelopeBytes:Buffer.from(canonical(legacyCandidate)),
+      approval:legacyApproval}),{code:'sketch_receipt_source_binding'});
 });

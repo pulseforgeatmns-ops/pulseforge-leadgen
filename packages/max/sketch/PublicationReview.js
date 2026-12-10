@@ -1,7 +1,7 @@
 'use strict';
 
 const { fingerprint } = require('./PublicationContracts');
-const STATES=Object.freeze({prepared:'Prepared',awaiting_approval:'Awaiting publication approval',approved:'Approved for exact revision',submitted:'Submitted to destination',provider_acknowledged:'Provider acknowledged',live_unverified:'Live, verification incomplete',verified:'Independently verified',failed:'Publication failed',uncertain:'Outcome uncertain; reconciliation required',rollback_under_review:'Rollback under review'});
+const STATES=Object.freeze({prepared:'Prepared',awaiting_approval:'Awaiting publication approval',approved:'Approved for exact revision',submitted:'Submitted to destination',claimed:'Claimed; not dispatched',dispatch_attempted:'Dispatch attempted',provider_acknowledged:'Provider acknowledged',live_unverified:'Live, verification incomplete',verified:'Independently verified',failed:'Publication failed',uncertain:'Outcome uncertain; reconciliation required',rollback_under_review:'Rollback under review'});
 function publicationReview(record, scope, receiptStatus = undefined) {
   if (!record) return Object.freeze({state:'not_prepared',label:'No publication prepared',verified:false});
   if (record.tenantId!==scope.tenantId||record.objectiveId!==scope.objectiveId||record.siteId!==scope.siteId
@@ -18,10 +18,12 @@ function publicationReview(record, scope, receiptStatus = undefined) {
     && Object.values(evidence.checks||{}).every(value=>value===true) && Object.keys(evidence.checks||{}).length>=8
     && record.receiptHash===fingerprint({candidateHash:record.candidateHash,approvalHash:record.approvalHash,
       deploymentId:record.deploymentId,verificationHash:evidence.evidenceHash,state:'verified'});
-  const state=receiptStatus?.state==='uncertain'?'uncertain':verified?'verified':record.state==='verified'?'live_unverified':record.state;
+  const state=receiptStatus?.state&&Object.hasOwn(STATES,receiptStatus.state)
+    ?receiptStatus.state==='verified'&&!verified?'live_unverified':receiptStatus.state
+    :verified?'verified':record.state==='verified'?'live_unverified':record.state;
   return Object.freeze({state,
     label:STATES[state],
-    verified,operation:record.operation||null,deploymentId:record.deploymentId||null,
+    verified:state==='verified',operation:record.operation||null,deploymentId:record.deploymentId||null,
     evidenceHash:evidence?.evidenceHash||null});
 }
 module.exports={publicationReview,STATES};

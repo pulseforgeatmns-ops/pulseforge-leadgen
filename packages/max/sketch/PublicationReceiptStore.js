@@ -2,7 +2,7 @@
 
 /** Persistence only. There is no publication adapter, dispatcher or provider call. */
 const {sha256,validateSketchArtifactManifestV1}=require('./ArtifactManifest');
-const {fingerprint,validateSketchPublicationCandidateV1,validateSketchPublicationApprovalV1}=require('./PublicationContracts');
+const {fingerprint,canonical,validateSketchPublicationCandidateV1,validateSketchPublicationApprovalV1}=require('./PublicationContracts');
 const {createSketchPublicationReceiptV1,validateSketchPublicationReceiptV1,
   createSketchPublicationVerificationEventV1,validateSketchPublicationVerificationEventV1}=require('./PublicationReceiptContracts');
 function deny(code){const e=new Error(code);e.code=code;throw e;}
@@ -11,24 +11,40 @@ function bytesOk(bytes){if(!Buffer.isBuffer(bytes)||bytes.length<1||bytes.length
 async function tx(pool,fn){const db=await pool.connect();try{await db.query('BEGIN');const result=await fn(db);await db.query('COMMIT');return result;}
   catch(e){await db.query('ROLLBACK').catch(()=>{});throw e;}finally{db.release();}}
 function verifyPayload(bytes,p){if(sha256(bytes)!==p.sha256||bytes.length!==p.byteLength)deny('sketch_receipt_content_mismatch');}
+function publicationStateFromEvidence(claimState,{observedLive=false,verified=false,rollbackUnderReview=false}={}){
+  if(claimState==='outcome_unknown')return 'uncertain';
+  if(['failed_definitive','abandoned_not_dispatched'].includes(claimState))return 'failed';
+  if(!claimState||claimState==='claimed')return 'claimed';
+  if(rollbackUnderReview)return 'rollback_under_review';
+  if(claimState==='verified'&&verified&&observedLive)return 'verified';
+  if(observedLive)return 'live_unverified';
+  if(claimState==='provider_acknowledged'||claimState==='verified')return 'provider_acknowledged';
+  if(claimState==='dispatch_attempted')return 'dispatch_attempted';
+  return 'claimed';
+}
 class SketchPublicationReceiptStore{
-  constructor({db,privateBlobs,sourceStore,publicationAuthority,verificationAuthority}){
+  constructor({db,privateBlobs,sourceStore,publicationAuthority,verificationAuthority,journal=null}){
     if(typeof db?.connect!=='function'||typeof privateBlobs?.putPrivate!=='function'
       ||typeof privateBlobs?.getPrivate!=='function'||typeof publicationAuthority?.assertAuthorized!=='function'
       ||typeof verificationAuthority?.assertAuthorized!=='function'||typeof sourceStore?.getArtifact!=='function')
       deny('sketch_receipt_dependencies_missing');
-    Object.assign(this,{db,privateBlobs,sourceStore,publicationAuthority,verificationAuthority});
+    if(journal!==null&&typeof journal.get!=='function')deny('sketch_receipt_dependencies_missing');
+    Object.assign(this,{db,privateBlobs,sourceStore,publicationAuthority,verificationAuthority,journal});
   }
   async stage(tenantId,blobId,bytes){bytesOk(bytes);const storageRef=await this.privateBlobs.putPrivate({tenantId,blobId,bytes});
     return {blobId,storageRef,sha256:sha256(bytes),byteLength:bytes.length,mimeType:'application/json'};}
-  async receipt(auth,{fields,payloadBytes,candidate,approval,fence}){
+  async receipt(auth,{fields,payloadBytes,candidate,candidateEnvelopeBytes,approval,fence}){
     if(!process.env.NODE_TEST_CONTEXT||auth?.fixtureOnly!==true)deny('sketch_receipt_not_activated');
     same(auth,fields?.tenantId);const c=validateSketchPublicationCandidateV1(candidate);
+    if(!Buffer.isBuffer(candidateEnvelopeBytes)||!candidateEnvelopeBytes.equals(Buffer.from(canonical(c))))
+      deny('sketch_receipt_candidate_envelope_invalid');
     const a=validateSketchPublicationApprovalV1(approval);
     if(a.revokedAt!==null||Date.parse(a.expiresAt)<=Date.now())deny('sketch_receipt_approval_unavailable');
     if(!fence?.ownershipToken||!Number.isSafeInteger(fence.fenceEpoch))deny('sketch_receipt_stale_fence');
-    const payload=await this.stage(fields.tenantId,`receipt:${fields.receiptId}`,payloadBytes);
-    const receipt=createSketchPublicationReceiptV1({...fields,payload});
+    bytesOk(payloadBytes);
+    let payload={blobId:`receipt:${fields.receiptId}`,storageRef:'private:pending',
+      sha256:sha256(payloadBytes),byteLength:payloadBytes.length,mimeType:'application/json'};
+    let receipt=createSketchPublicationReceiptV1({...fields,payload});
     const sourceBytes=await this.sourceStore.getArtifact({authenticated:true,tenantId:receipt.tenantId,
       objectiveId:receipt.objectiveId},{tenantId:receipt.tenantId,artifactId:receipt.sourceArtifactId});
     if(sourceBytes.manifest?.manifestHash!==receipt.sourceManifestHash
@@ -44,7 +60,7 @@ class SketchPublicationReceiptStore{
       ||c.sourceManifestHash!==receipt.sourceManifestHash||c.sourceContentHash!==receipt.sourceContentHash
       ||c.destinationId!==receipt.destinationId||c.environmentId!==receipt.environmentId
       ||c.operation!==receipt.operation||c.candidateHash!==receipt.candidateHash
-      ||fingerprint(c)!==receipt.candidateManifestHash)deny('sketch_receipt_approval_binding');
+      ||sha256(candidateEnvelopeBytes)!==receipt.candidateEnvelopeHash)deny('sketch_receipt_approval_binding');
     return tx(this.db,async db=>{
       const task=(await db.query(`SELECT * FROM max_durable_execution_tasks WHERE tenant_id=$1 AND id=$2 FOR UPDATE`,
         [receipt.tenantId,receipt.publicationTaskId])).rows[0];
@@ -76,6 +92,10 @@ class SketchPublicationReceiptStore{
         ||(claim.correlation_id||null)!==receipt.providerCorrelationId)deny('sketch_receipt_claim_binding');
       if(await this.publicationAuthority.assertAuthorized({db,auth,receipt,candidate:c,approval:a,task,claim})!==true)
         deny('sketch_receipt_authority_denied');
+      payload=await this.stage(fields.tenantId,`receipt:${fields.receiptId}`,payloadBytes);
+      receipt=createSketchPublicationReceiptV1({...fields,payload});
+      if(await this.publicationAuthority.assertAuthorized({db,auth,receipt,candidate:c,approval:a,task,claim})!==true)
+        deny('sketch_receipt_authority_denied');
       const prior=(await db.query(`SELECT receipt FROM sketch_publication_receipts WHERE tenant_id=$1
         AND logical_effect_key=$2`,[receipt.tenantId,receipt.logicalEffectKey])).rows[0];
       if(prior){const old=validateSketchPublicationReceiptV1(prior.receipt);
@@ -84,7 +104,7 @@ class SketchPublicationReceiptStore{
         return {receipt:old,replay:true};}
       await db.query(`INSERT INTO sketch_publication_receipts(tenant_id,receipt_id,objective_id,site_id,
         source_revision_id,source_artifact_id,publication_task_id,publication_delegation_id,
-        source_creator_task_id,source_creator_delegation_id,candidate_hash,candidate_manifest_hash,
+        source_creator_task_id,source_creator_delegation_id,candidate_hash,candidate_envelope_hash,
         logical_effect_key,effect_fingerprint,claim_key,claim_fingerprint,operation,destination_id,
         environment_id,provider_correlation_id,payload_blob_id,payload_storage_ref,payload_sha256,
         payload_bytes,receipt,receipt_hash,created_at)
@@ -92,7 +112,7 @@ class SketchPublicationReceiptStore{
         [receipt.tenantId,receipt.receiptId,receipt.objectiveId,receipt.siteId,receipt.sourceRevisionId,
           receipt.sourceArtifactId,receipt.publicationTaskId,receipt.publicationDelegationId,
           receipt.sourceCreatorTaskId,receipt.sourceCreatorDelegationId,receipt.candidateHash,
-          receipt.candidateManifestHash,receipt.logicalEffectKey,receipt.effectFingerprint,
+          receipt.candidateEnvelopeHash,receipt.logicalEffectKey,receipt.effectFingerprint,
           receipt.claimKey,receipt.claimFingerprint,receipt.operation,receipt.destinationId,
           receipt.environmentId,receipt.providerCorrelationId,payload.blobId,payload.storageRef,payload.sha256,
           payload.byteLength,JSON.stringify(receipt),receipt.receiptHash,receipt.createdAt]);
@@ -120,8 +140,10 @@ class SketchPublicationReceiptStore{
   async verify(auth,{fields,evidenceBytes,fence}){
     if(!process.env.NODE_TEST_CONTEXT||auth?.fixtureOnly!==true)deny('sketch_receipt_not_activated');
     same(auth,fields?.tenantId);if(!fence?.ownershipToken||!Number.isSafeInteger(fence.fenceEpoch))deny('sketch_receipt_stale_fence');
-    const evidence=await this.stage(fields.tenantId,`verification:${fields.eventId}`,evidenceBytes);
-    const event=createSketchPublicationVerificationEventV1({...fields,evidence});
+    bytesOk(evidenceBytes);
+    let evidence={blobId:`verification:${fields.eventId}`,storageRef:'private:pending',
+      sha256:sha256(evidenceBytes),byteLength:evidenceBytes.length,mimeType:'application/json'};
+    let event=createSketchPublicationVerificationEventV1({...fields,evidence});
     return tx(this.db,async db=>{
       const receipt=(await db.query(`SELECT receipt FROM sketch_publication_receipts WHERE tenant_id=$1
         AND receipt_id=$2`,[event.tenantId,event.receiptId])).rows[0];
@@ -140,6 +162,10 @@ class SketchPublicationReceiptStore{
         [event.tenantId,event.verificationDelegationId])).rows[0];
       if(!delegation||delegation.specialist!=='sketch'||delegation.capability!=='visual_evaluation'
         ||delegation.authority!=='observe')deny('sketch_receipt_verification_delegation');
+      if(await this.verificationAuthority.assertAuthorized({db,auth,event,receipt:r,task})!==true)
+        deny('sketch_receipt_verifier_denied');
+      evidence=await this.stage(fields.tenantId,`verification:${fields.eventId}`,evidenceBytes);
+      event=createSketchPublicationVerificationEventV1({...fields,evidence});
       if(await this.verificationAuthority.assertAuthorized({db,auth,event,receipt:r,task})!==true)
         deny('sketch_receipt_verifier_denied');
       const prior=(await db.query(`SELECT verification_event FROM sketch_publication_verification_events
@@ -188,12 +214,20 @@ class SketchPublicationReceiptStore{
     for(const row of rows){try{events.push((await this.readVerification(auth,{tenantId,eventId:row.event_id})).event);}
       catch(_){evidenceUnavailable=true;break;}}
     const latest=events.at(-1)||null;
-    // P0's objective dispatch guard prevents claimed fixture actions from becoming verified.
-    const verified=!evidenceUnavailable&&claim?.state==='verified'&&latest?.verdict==='verified';
+    const journalRecord=this.journal?await this.journal.get({tenantId,candidateHash:receipt.candidateHash}):null;
+    const v=journalRecord?.verification;
+    const observedLive=Boolean(v&&['verified','contradicted'].includes(v.state)
+      &&v.tenantId===tenantId&&v.objectiveId===receipt.objectiveId&&v.siteId===receipt.siteId
+      &&v.destinationId===receipt.destinationId&&v.environmentId===receipt.environmentId
+      &&v.candidateHash===receipt.candidateHash&&v.deploymentId===journalRecord.deploymentId
+      &&v.checks?.destination===true&&v.checks?.liveIdentity===true&&v.checks?.source===true
+      &&fingerprint(Object.fromEntries(Object.entries(v).filter(([key])=>key!=='evidenceHash')))===v.evidenceHash);
+    const verified=!evidenceUnavailable&&latest?.verdict==='verified'&&v?.state==='verified';
+    const state=publicationStateFromEvidence(claim?.state,{observedLive,verified,
+      rollbackUnderReview:journalRecord?.state==='rollback_under_review'});
     return Object.freeze({receiptId,tenantId,objectiveId:receipt.objectiveId,siteId:receipt.siteId,
       sourceRevisionId:receipt.sourceRevisionId,candidateHash:receipt.candidateHash,
-      state:verified?'verified':claim?.state==='outcome_unknown'?'uncertain':'live_unverified',
-      verified,claimState:claim?.state||'missing',latestEventId:latest?.eventId||null,
+      state,verified:state==='verified',claimState:claim?.state||'missing',latestEventId:latest?.eventId||null,
       evidenceUnavailable});
   }
   async latestStatus(auth,{tenantId,objectiveId,siteId,sourceRevisionId,candidateHash}){
@@ -204,5 +238,26 @@ class SketchPublicationReceiptStore{
       [tenantId,objectiveId,siteId,sourceRevisionId,candidateHash])).rows[0];
     return row?this.status(auth,{tenantId,receiptId:row.receipt_id}):null;
   }
+  /** Classification only. Provider-specific deletion and retention policy are not selected. */
+  async cleanupEligibility(auth,{tenantId,blobId,taskId,claimKey}){
+    same(auth,tenantId);
+    if(typeof blobId!=='string'||!(/^(receipt|verification):[A-Za-z0-9._:-]+$/.test(blobId)))
+      deny('sketch_receipt_cleanup_identity_invalid');
+    const refs=(await this.db.query(`SELECT
+      (SELECT count(*)::int FROM sketch_publication_receipts WHERE tenant_id=$1 AND payload_blob_id=$2) AS receipts,
+      (SELECT count(*)::int FROM sketch_publication_verification_events WHERE tenant_id=$1 AND evidence_blob_id=$2) AS verifications`,
+      [tenantId,blobId])).rows[0];
+    if(refs.receipts||refs.verifications)return Object.freeze({eligible:false,reason:'retained_reference'});
+    const task=(await this.db.query('SELECT state FROM max_durable_execution_tasks WHERE tenant_id=$1 AND id=$2',
+      [tenantId,taskId])).rows[0];
+    const claim=(await this.db.query('SELECT state,task_id FROM max_external_action_claims WHERE tenant_id=$1 AND idempotency_key=$2',
+      [tenantId,claimKey])).rows[0];
+    // No durable staging identity or approved retention provider exists yet.
+    // Even a terminal claim cannot prove that an orphaned blob is unrelated to
+    // another interrupted effect, so this interface never authorizes deletion.
+    return Object.freeze({eligible:false,reason:task&&claim&&claim.task_id===taskId
+      &&['abandoned_not_dispatched','failed_definitive'].includes(claim.state)
+      ?'requires_durable_stage_proof':'retain_unresolved'});
+  }
 }
-module.exports={SketchPublicationReceiptStore};
+module.exports={SketchPublicationReceiptStore,publicationStateFromEvidence};

@@ -12,6 +12,7 @@ const {createSketchAdmissionProposalV1,createSketchAdmissionContextSnapshotV1} =
 const contextAuthority = require('../packages/max/sketch/ContextAuthority');
 const {bindFinalizedTurn}=require('../packages/max/sketch/CreativeExecutor');
 const {createSketchCreativeExecutor}=require('../packages/max/sketch/CreativeExecutor');
+const {reconcileSketchResultMetering}=require('../packages/max/sketch/ResourceAccounting');
 const {createSketchTurnVerifier,inspectTurn,READS:SKETCH_READS,SOURCE_ID}=require('../packages/max/sketch/TurnVerifier');
 const {SketchArtifactStore,createMemoryPrivateBlobs}=require('../packages/max/sketch/ArtifactStore');
 const {createSketchArtifactManifestV1,sha256}=require('../packages/max/sketch/ArtifactManifest');
@@ -404,6 +405,8 @@ test('Package 4 resource identities share Max root budget across parked turns',a
   assert.equal(pair[0].state,'reserved');assert.equal(pair[1].code,'sketch_resource_root_cap');
   assert.equal((await resource.markAttempted({...a,reservationId:first.reservationId})).state,'attempted');
   assert.equal((await resource.markUncertain({...a,reservationId:first.reservationId})).state,'uncertain');
+  assert.ok((await reconcileSketchResultMetering(fx.pool,{tenantId:o.tenantId,
+    rootTaskId:o.root.id,childTaskId:t1.taskId})).some(x=>x.settlementRef.endsWith(':uncertain')));
   await assert.rejects(resource.release({...a,reservationId:first.reservationId}),F.code('sketch_resource_proof_required'));
   await assert.rejects(resource.reserve(c),F.code('sketch_resource_root_cap'));
   const meterProof={ref:'fixture-meter-1',outcome:'charged',authority:'isolated_fixture_reconciler'};
@@ -428,6 +431,13 @@ test('Package 4 resource identities share Max root budget across parked turns',a
   assert.deepEqual(view.usd,{settledMicro:'3',reservedMicro:'9'});
   assert.equal(view.calls.reservedMicro,'1000000');
   assert.equal(view.revision_iterations,undefined);
+  const projected=await reconcileSketchResultMetering(fx.pool,{tenantId:o.tenantId,
+    rootTaskId:o.root.id,childTaskId:t1.taskId});
+  assert.ok(projected.some(x=>x.settlementRef.endsWith(':settled')));
+  assert.ok(projected.some(x=>x.settlementRef.endsWith(':released')));
+  assert.ok(projected.some(x=>x.settlementRef.endsWith(':reserved')));
+  assert.deepEqual(projected,await reconcileSketchResultMetering(fx.pool,{tenantId:o.tenantId,
+    rootTaskId:o.root.id,childTaskId:t1.taskId}));
   assert.equal(await fx.n('SELECT count(*)::int AS n FROM sketch_resource_uses WHERE tenant_id=$1',[o.tenantId]),6);
   assert.equal(await fx.n("SELECT count(*)::int AS n FROM sketch_resource_use_events WHERE tenant_id='sb15' AND event='attempted'"),2);
   await assert.rejects(resource.reserve({...a,tenantId:'another-tenant',effectKey:'cross'}),F.code('sketch_resource_root_invalid'));
@@ -635,6 +645,11 @@ test('Package 5 offline rendered turn reports through Max and receives an indepe
     const task=await s.get({tenantId:o.tenantId,taskId:turn.taskId});
     assert.equal(task.state,'awaiting_verification',
       JSON.stringify({tick,task,events:await s.listEvents({tenantId:o.tenantId,taskId:turn.taskId})}));
+    const metering=task.result_ref.result.metering;
+    assert.equal(metering.length,2);
+    assert.ok(metering.every(x=>x.settlementRef.includes('max-budget:')&&x.chargeMicros==='0'));
+    assert.deepEqual(metering,await reconcileSketchResultMetering(fx.pool,{tenantId:o.tenantId,
+      rootTaskId:o.root.id,childTaskId:turn.taskId}));
     const verifyCtx={tenantId:o.tenantId,objectiveId:String(o.objective.id),rootTaskId:o.root.id,
       taskId:turn.taskId,task:{resultRef:task.result_ref},read:async(name,params)=>{
         const def=SKETCH_READS[name];
@@ -643,6 +658,8 @@ test('Package 5 offline rendered turn reports through Max and receives an indepe
       }};
     const initialObservation=await inspectTurn({ctx:verifyCtx,store:artifacts});
     assert.equal(initialObservation.outcome,'verified',JSON.stringify(initialObservation));
+    assert.equal((await inspectTurn({ctx:{...verifyCtx,task:{resultRef:{...task.result_ref,
+      result:{...task.result_ref.result,metering:[]}}}},store:artifacts})).outcome,'unverifiable');
     assert.equal((await inspectTurn({ctx:{...verifyCtx,task:{resultRef:{...task.result_ref,
       executionFingerprint:H}}},store:artifacts})).outcome,'unverifiable');
     const renderBytes=(await artifacts.getArtifact({authenticated:true,tenantId:o.tenantId,

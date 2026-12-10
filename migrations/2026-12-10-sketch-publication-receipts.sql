@@ -5,9 +5,10 @@ CREATE TABLE IF NOT EXISTS sketch_publication_receipts (
   tenant_id TEXT NOT NULL, receipt_id TEXT NOT NULL, objective_id TEXT NOT NULL,
   site_id TEXT NOT NULL, source_revision_id TEXT NOT NULL, source_artifact_id TEXT NOT NULL,
   publication_task_id UUID NOT NULL, publication_delegation_id UUID NOT NULL,
-  source_creator_task_id UUID NOT NULL, source_creator_delegation_id UUID NOT NULL,
+  -- Phase 2 creator identities are TEXT; preserve historical values verbatim.
+  source_creator_task_id TEXT NOT NULL, source_creator_delegation_id TEXT NOT NULL,
   candidate_hash TEXT NOT NULL CHECK(candidate_hash ~ '^[0-9a-f]{64}$'),
-  candidate_manifest_hash TEXT NOT NULL CHECK(candidate_manifest_hash ~ '^[0-9a-f]{64}$'),
+  candidate_envelope_hash TEXT NOT NULL CHECK(candidate_envelope_hash ~ '^[0-9a-f]{64}$'),
   logical_effect_key TEXT NOT NULL, effect_fingerprint TEXT NOT NULL CHECK(effect_fingerprint ~ '^[0-9a-f]{64}$'),
   claim_key TEXT NOT NULL, claim_fingerprint TEXT NOT NULL CHECK(claim_fingerprint ~ '^[0-9a-f]{64}$'),
   operation TEXT NOT NULL CHECK(operation IN ('publish','rollback')),
@@ -24,10 +25,9 @@ CREATE TABLE IF NOT EXISTS sketch_publication_receipts (
   FOREIGN KEY (tenant_id, site_id, source_revision_id) REFERENCES sketch_revisions(tenant_id,site_id,revision_id),
   FOREIGN KEY (tenant_id, source_artifact_id) REFERENCES sketch_artifacts(tenant_id,artifact_id),
   FOREIGN KEY (tenant_id, publication_task_id) REFERENCES max_durable_execution_tasks(tenant_id,id),
-  FOREIGN KEY (tenant_id, source_creator_task_id) REFERENCES max_durable_execution_tasks(tenant_id,id),
   FOREIGN KEY (tenant_id, claim_key) REFERENCES max_external_action_claims(tenant_id,idempotency_key),
-  CHECK (publication_task_id <> source_creator_task_id),
-  CHECK (publication_delegation_id <> source_creator_delegation_id)
+  CHECK (publication_task_id::text <> source_creator_task_id),
+  CHECK (publication_delegation_id::text <> source_creator_delegation_id)
 );
 CREATE TABLE IF NOT EXISTS sketch_publication_verification_events (
   tenant_id TEXT NOT NULL, event_id TEXT NOT NULL, receipt_id TEXT NOT NULL,

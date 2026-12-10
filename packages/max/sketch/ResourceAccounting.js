@@ -193,4 +193,39 @@ function createSketchResourceAccounting(pool,{fixtureReconciler}={}) {
   return Object.freeze({reserve,markAttempted:i=>transition(i,'attempted'),markUncertain:i=>transition(i,'uncertain'),
     settle:i=>transition(i,'settled'),release:i=>transition(i,'released')});
 }
-module.exports={createSketchResourceAccounting};
+/** Read-only projection: every reported use is backed by the existing Max root budget event. */
+async function reconcileSketchResultMetering(pool,{tenantId,rootTaskId,childTaskId}){
+  const uses=(await pool.query(`SELECT * FROM sketch_resource_uses WHERE tenant_id=$1
+    AND root_task_id=$2 AND child_task_id=$3 ORDER BY dimension,effect_key`,
+    [tenantId,rootTaskId,childTaskId])).rows;
+  const budget=(await pool.query(`SELECT id,event,detail FROM max_durable_execution_task_events
+    WHERE tenant_id=$1 AND task_id=$2 AND event=ANY($3::text[]) ORDER BY id`,
+    [tenantId,rootTaskId,['objective_budget_reserved','objective_budget_settled','objective_budget_released']])).rows;
+  const byReservation=new Map();
+  for(const e of budget){const id=e.detail?.reservationId;if(!id)continue;
+    const list=byReservation.get(id)||[];list.push(e);byReservation.set(id,list);}
+  const metering=[];
+  for(const use of uses){
+    const events=byReservation.get(use.reservation_id)||[];
+    const reserved=events.filter(e=>e.event==='objective_budget_reserved');
+    const terminal=events.filter(e=>e.event!=='objective_budget_reserved');
+    const expected=use.state==='settled'?'objective_budget_settled':use.state==='released'?'objective_budget_released':null;
+    if(reserved.length!==1||terminal.length!==(expected?1:0)
+      ||(expected&&terminal[0].event!==expected)
+      ||reserved[0].detail.taskId!==childTaskId||reserved[0].detail.dimension!==use.dimension
+      ||reserved[0].detail.sketchEffectKey!==use.effect_key
+      ||BigInt(reserved[0].detail.micro)!==BigInt(use.amount_micro)
+      ||(expected&&BigInt(terminal[0].detail.micro)!==BigInt(expected==='objective_budget_settled'?use.actual_micro:use.amount_micro)))
+      fail('sketch_resource_ledger_mismatch');
+    const latest=(await pool.query(`SELECT id,event FROM sketch_resource_use_events WHERE tenant_id=$1
+      AND root_task_id=$2 AND child_task_id=$3 AND fence_epoch=$4 AND dimension=$5 AND effect_key=$6
+      ORDER BY id DESC LIMIT 1`,[tenantId,rootTaskId,childTaskId,use.fence_epoch,use.dimension,use.effect_key])).rows[0];
+    if(!latest||latest.event!==use.state)fail('sketch_resource_ledger_mismatch');
+    metering.push(Object.freeze({reservationRef:String(use.reservation_id),providerRef:use.provider,
+      measuredUnits:`${use.state}:${use.dimension}:${use.state==='settled'?use.actual_micro:use.amount_micro}`,
+      chargeMicros:use.dimension==='usd'&&use.state==='settled'?String(use.actual_micro):'0',
+      settlementRef:`max-budget:${expected?terminal[0].id:reserved[0].id}:sketch-use:${latest.id}:${use.state}`}));
+  }
+  return Object.freeze(metering);
+}
+module.exports={createSketchResourceAccounting,reconcileSketchResultMetering};
