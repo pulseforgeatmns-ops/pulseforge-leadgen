@@ -81,7 +81,7 @@ test('NO EXECUTION: an objective/root without an admitted plan cannot be driven,
 });
 
 test('RECOVERY REVALIDATES: a resume re-checks authorization, grant validity, revision and containment; each failure writes nothing', { timeout: 900000 }, async t => {
-  const w = await world(t);
+  const w = await world(t, { legacyGrant: true });
   await w.create(crash('root'));
   const partial = await w.state(); assert.deepEqual(pick(partial), { objectives: 1, tasks: 1, events: 1, deps: 0, delegations: 0 });
   const refused = async (label, over, expectCheck) => {
@@ -137,7 +137,7 @@ test('ROTATION: successor keeps the ORIGINAL expiry and limits; installer (globa
   const m = preview.manifest;
   assert.equal(m.expiresAt, oldRow.manifest.expiresAt, 'expiry preserved exactly');
   assert.equal(m.maxCycles, oldRow.max_cycles); assert.equal(m.dailyGoogleUsdMicros, oldRow.daily_google_usd_micros);
-  assert.equal(m.expectedRevision, NEW); assert.equal(m.operator.id, '3'); assert.deepEqual(m.permissions, oldRow.manifest.permissions); assert.deepEqual(m.providers, oldRow.manifest.providers);
+  assert.equal(m.authorizationPolicyVersion, grants.RESEARCH_AUTHORIZATION_POLICY_VERSION); assert.equal(m.operator.id, '3'); assert.deepEqual(m.permissions, oldRow.manifest.permissions); assert.deepEqual(m.providers, oldRow.manifest.providers);
   assert.ok(Date.parse(m.notBefore) >= Date.parse(oldRow.manifest.notBefore));
   const next = await grants.installResearchOnlyGrant(w.pool, { manifest: m, manifestHash: preview.manifestHash }, w.h.actor, { env: newEnv });
   assert.equal(next.installed, true); assert.equal(next.releasedCycles, 1);

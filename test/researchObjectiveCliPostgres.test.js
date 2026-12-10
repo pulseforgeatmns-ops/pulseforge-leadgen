@@ -16,7 +16,7 @@ const MIG = ['2026-08-13-operator-objectives.sql', '2026-08-16-specialist-delega
 const OPERATOR = '33';
 const iso = ms => new Date(Math.floor((Date.now() + ms) / 1000) * 1000).toISOString();
 
-async function world(t) {
+async function world(t, { legacyGrant = false } = {}) {
   const h = await startResearchOnlyHarness(); t.after(() => h.close());
   const { pool } = h;
   for (const f of MIG) await pool.query(fs.readFileSync(path.join(__dirname, '../migrations', f), 'utf8'));
@@ -33,7 +33,9 @@ async function world(t) {
   const gp = await grants.previewResearchOnlyGrant(pool, { approvalRef: 'cli-research-only-1', expiresAt: iso(86400000),
     statement: 'Synthetic operator approval for research-only Scout discovery.', researchMissionId: mission.missionId }, h.actor);
   assert.deepEqual(gp.blockers, []);
-  const grant = await grants.installResearchOnlyGrant(pool, { manifest: gp.manifest, manifestHash: gp.manifestHash }, h.actor);
+  const manifest = legacyGrant ? { ...gp.manifest, expectedRevision: REVISION } : gp.manifest;
+  if (legacyGrant) delete manifest.authorizationPolicyVersion;
+  const grant = await grants.installResearchOnlyGrant(pool, { manifest, manifestHash: hash(manifest) }, h.actor);
   assert.equal(grant.installed, true);
   const env = { ...process.env, ...ENV, DATABASE_URL: h.postgres.connectionString, PF_CLI_OWN_POOL: '1',
     MAX_AUTONOMOUS_OBJECTIVES: 'true', MAX_DURABLE_TASKS: 'true', MAX_OBJECTIVE_VERIFIERS: 'true', MAX_OBJECTIVE_DRIVER: 'true',
@@ -177,7 +179,7 @@ test('corrected CLI: fails closed with ZERO persisted records on missing/tampere
 });
 
 test('corrected CLI: revision pinning is NOT weakened — a different deployed revision fails preflight; nothing persists', { timeout: 300000 }, async t => {
-  const w = await world(t);
+  const w = await world(t, { legacyGrant: true });
   const r = await w.create({ RAILWAY_GIT_COMMIT_SHA: 'c'.repeat(40) });
   assert.equal(r.code, 3, r.out + r.err); assert.equal(r.json.created, false);
   const b = r.json.checks.find(c => c.name === 'grant_and_research_mission_bindings_current');
@@ -265,7 +267,7 @@ test('deriveObjectiveContext: missing, malformed and mismatched mission context 
 // Revision-binding consequence of deploying a NEW commit, and the controlled replacement sequence. Pinning is never relaxed: the old
 // grant simply cannot be used on the new revision, so it is revoked and a successor is installed that pins the new revision.
 test('revision replacement: new deployed revision invalidates the pinned grant; revoke + successor install restores the preflight; spend/cycle ledgers untouched', { timeout: 300000 }, async t => {
-  const w = await world(t);
+  const w = await world(t, { legacyGrant: true });
   const grants = require('../services/scoutResearchOnlyGrant'), missions = require('../services/scoutResearchMission');
   const NEW = 'c'.repeat(40), newEnv = { ...ENV, RAILWAY_GIT_COMMIT_SHA: NEW };
   const old = await grantId(w.pool);
@@ -285,7 +287,7 @@ test('revision replacement: new deployed revision invalidates the pinned grant; 
   assert.equal(rev.revoked, true);
   const preview = await grants.previewResearchOnlyGrant(w.pool, { approvalRef: 'cli-research-only-2', expiresAt: iso(86400000), statement: 'Synthetic successor approval.',
     researchMissionId: w.mission.missionId }, w.h.actor, { env: newEnv });
-  assert.deepEqual(preview.blockers, []); assert.equal(preview.manifest.expectedRevision, NEW);
+  assert.deepEqual(preview.blockers, []); assert.equal(preview.manifest.authorizationPolicyVersion, grants.RESEARCH_AUTHORIZATION_POLICY_VERSION);
   assert.equal(preview.manifest.researchMissionId, w.mission.missionId); assert.equal(preview.manifest.dailyGoogleUsdMicros, 5000000); assert.equal(preview.manifest.maxCycles, 8);
   const next = await grants.installResearchOnlyGrant(w.pool, { manifest: preview.manifest, manifestHash: preview.manifestHash }, w.h.actor, { env: newEnv });
   assert.equal(next.installed, true); assert.equal(next.releasedCycles, 1);
@@ -296,10 +298,10 @@ test('revision replacement: new deployed revision invalidates the pinned grant; 
   // 4. Ledgers (cycles, Google spend, usage, spend policy) are untouched by replacement; tenant-level caps continue to apply.
   assert.deepEqual(await ledgers(), before);
   assert.equal(await w.n("SELECT count(*)::int n FROM scout_research_only_grants WHERE tenant_id='10' AND revoked_at IS NULL"), 1);
-  // 5. The old revision can no longer use the successor either (pinning still strict), and the new revision passes.
-  assert.equal((await w.create({ RAILWAY_GIT_COMMIT_SHA: REVISION })).code, 3);
+  // 5. The policy-version successor works on either deployment SHA.
   const ok = await w.create({ RAILWAY_GIT_COMMIT_SHA: NEW });
   assert.equal(ok.code, 0, ok.out + ok.err); assert.equal(ok.json.created, true);
+  assert.equal((await w.create({ RAILWAY_GIT_COMMIT_SHA: REVISION })).code, 0);
   // The objective id is bound to the successor grant, and its context is the same mission-derived context.
   const { deterministicObjectiveId } = require('../services/maxReliability/researchObjectiveContext');
   const mh = (await w.pool.query('SELECT mission_hash FROM scout_research_missions WHERE id=$1', [w.mission.missionId])).rows[0].mission_hash;

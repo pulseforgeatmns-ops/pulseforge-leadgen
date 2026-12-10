@@ -56,12 +56,14 @@ async function runResearchOnlyCycleIfGranted({ pool, store, program, governed, c
     // SPEC-SCOUT-P0-005: a revision hold names its grant and both revisions,
     // so a new grant or revision is a new durable hold, not a merged one.
     const detail = diagnostic ? `research_only:grant=${diagnostic.grantId.slice(0, 12)}`
-      + `:pinned=${diagnostic.pinnedRevision.slice(0, 12)}:deployed=${(diagnostic.deployedRevision || 'unknown').slice(0, 12)}` : 'research_only';
+      + `:pinned=${String(diagnostic.pinnedRevision || diagnostic.pinnedPolicyVersion).slice(0, diagnostic.pinnedRevision ? 12 : 32)}`
+      + `:deployed=${String(diagnostic.deployedRevision || diagnostic.deployedPolicyVersion || 'unknown').slice(0, diagnostic.pinnedRevision ? 12 : 32)}` : 'research_only';
     await recordHold({ reason, detail });
     return { halted: reason, programId: program.id, recoveryMode: recovery.mode,
       researchOnly: { status: reason === 'research_only_awaiting_cycle_release' ? 'awaiting_cycle_release'
         : reason === 'research_only_cycles_exhausted' ? 'cycles_exhausted'
-          : reason === 'research_only_revision_mismatch' ? 'revision_mismatch' : 'blocked', reason,
+          : reason === 'research_only_revision_mismatch' ? 'revision_mismatch'
+            : reason === 'research_only_authorization_policy_mismatch' ? 'authorization_policy_mismatch' : 'blocked', reason,
       ...(diagnostic ? { diagnostic } : {}) },
       prepareRequested: false, preparedAdded: 0, sent: 0 };
   };
@@ -87,7 +89,7 @@ async function runResearchOnlyCycleIfGranted({ pool, store, program, governed, c
     }
     return halt(error.code === '23505' ? 'research_only_cycle_already_claimed'
       : /^research_only_[a-z_]+$/.test(error.code || '') ? error.code : 'research_only_claim_failed',
-    error.code === 'research_only_revision_mismatch' ? error.diagnostic || null : null);
+    ['research_only_revision_mismatch', 'research_only_authorization_policy_mismatch'].includes(error.code) ? error.diagnostic || null : null);
   }
   if (!claim) return null;
 

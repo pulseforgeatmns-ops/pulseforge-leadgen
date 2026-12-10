@@ -15,7 +15,7 @@ const MIG = ['2026-08-13-operator-objectives.sql', '2026-08-16-specialist-delega
 const OPERATOR = '33';
 const iso = ms => new Date(Math.floor((Date.now() + ms) / 1000) * 1000).toISOString();
 
-async function world(t, { expiresInMs = 86400000 } = {}) {
+async function world(t, { expiresInMs = 86400000, legacyGrant = false } = {}) {
   const h = await startResearchOnlyHarness(); t.after(() => h.close());
   const { pool } = h;
   for (const f of MIG) await pool.query(fs.readFileSync(path.join(__dirname, '../../migrations', f), 'utf8'));
@@ -32,7 +32,9 @@ async function world(t, { expiresInMs = 86400000 } = {}) {
   const gp = await grants.previewResearchOnlyGrant(pool, { approvalRef: 'cli-research-only-1', expiresAt: iso(expiresInMs),
     statement: 'Synthetic operator approval for research-only Scout discovery.', researchMissionId: mission.missionId }, h.actor);
   assert.deepEqual(gp.blockers, []);
-  const grant = await grants.installResearchOnlyGrant(pool, { manifest: gp.manifest, manifestHash: gp.manifestHash }, h.actor);
+  const manifest = legacyGrant ? { ...gp.manifest, expectedRevision: REVISION } : gp.manifest;
+  if (legacyGrant) delete manifest.authorizationPolicyVersion;
+  const grant = await grants.installResearchOnlyGrant(pool, { manifest, manifestHash: hash(manifest) }, h.actor);
   assert.equal(grant.installed, true);
   const env = { ...process.env, ...ENV, DATABASE_URL: h.postgres.connectionString, PF_CLI_OWN_POOL: '1',
     MAX_AUTONOMOUS_OBJECTIVES: 'true', MAX_DURABLE_TASKS: 'true', MAX_OBJECTIVE_VERIFIERS: 'true', MAX_OBJECTIVE_DRIVER: 'true',

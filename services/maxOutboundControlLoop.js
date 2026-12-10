@@ -2212,7 +2212,7 @@ async function recordReplenishmentHold(pool, { tenantId, clientId, programId, re
            -- SPEC-SCOUT-P0-005: for a revision hold only, a changed grant or
            -- revision is a new hold. Other reasons keep reason-only dedupe
            -- (their detail can carry timestamps).
-           AND ($5 <> 'research_only_revision_mismatch' OR payload->>'detail' IS NOT DISTINCT FROM $6)
+           AND ($5 NOT IN ('research_only_revision_mismatch','research_only_authorization_policy_mismatch') OR payload->>'detail' IS NOT DISTINCT FROM $6)
       )
     `, [
       'Anchor Scout replenishment is blocked',

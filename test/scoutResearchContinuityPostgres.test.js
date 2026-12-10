@@ -27,7 +27,9 @@ test('revision mismatch holds, concurrent workers and successor-grant continuity
   const install = async () => {
     const p = await grants.previewResearchOnlyGrant(pool, { approvalRef: `synthetic-continuity-grant-${++seq}`, researchMissionId: mission.missionId,
       expiresAt: new Date(Date.now() + 86400000).toISOString(), statement: 'Synthetic approval for continuity testing.' }, h.actor);
-    return grants.installResearchOnlyGrant(pool, { manifest: p.manifest, manifestHash: p.manifestHash }, h.actor);
+    const manifest = { ...p.manifest, expectedRevision: process.env.RAILWAY_GIT_COMMIT_SHA };
+    delete manifest.authorizationPolicyVersion;
+    return grants.installResearchOnlyGrant(pool, { manifest, manifestHash: require('../services/scoutBoundedAcquisitionBudget').hash(manifest) }, h.actor);
   };
   const deploy = sha => { process.env.RAILWAY_GIT_COMMIT_SHA = sha; };
   const tick = id => control.runMaxOutboundControlLoop({ pool, tenantId: '10', cycleId: id, logger: quiet,
@@ -95,7 +97,7 @@ test('revision mismatch holds, concurrent workers and successor-grant continuity
   let receipt = await grants.inspectResearchOnlyGrant(pool, g.grantId);
   assert.equal(receipt.executionStatus, 'revision_mismatch');
   assert.equal(receipt.status, 'installed', 'historical status alias kept');
-  assert.deepEqual(receipt.revision, { pinned: ENV.RAILWAY_GIT_COMMIT_SHA, deployed: OTHER, matches: false });
+  assert.deepEqual(receipt.revision, { pinned: ENV.RAILWAY_GIT_COMMIT_SHA, deployed: OTHER, matches: false, legacy: true });
   assert.equal(receipt.hold.releasable, false); assert.match(receipt.hold.action, /successor/);
   assert.equal(receipt.expectedRevision, ENV.RAILWAY_GIT_COMMIT_SHA, 'pin never changes');
   await assert.rejects(grants.claimResearchCycle(pool, { program, source, cycleId: 'synthetic-direct-claim' }), { code: 'research_only_revision_mismatch' });

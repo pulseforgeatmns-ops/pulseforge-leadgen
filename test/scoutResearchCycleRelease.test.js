@@ -25,3 +25,11 @@ test('invalid release never touches a database or a provider', async () => {
   await assert.rejects(grants.releaseResearchCycle(noDb, { release: release(), releaseHash: H }, { id: '71', role: 'admin' }),
     { code: 'research_only_release_exact_confirmation_required' });
 });
+
+test('policy-version release remains bound to its grant and exact approval', () => {
+  const current = { ...release(), authorizationPolicyVersion: grants.RESEARCH_AUTHORIZATION_POLICY_VERSION };
+  delete current.expectedRevision;
+  assert.equal(grants.validateCycleRelease(current).authorizationPolicyVersion, grants.RESEARCH_AUTHORIZATION_POLICY_VERSION);
+  assert.throws(() => grants.validateCycleRelease({ ...current, expectedRevision: 'b'.repeat(40) }), { code: 'research_only_release_invalid' });
+  assert.throws(() => grants.validateCycleRelease({ ...current, authorizationPolicyVersion: '' }), { code: 'research_only_release_invalid' });
+});

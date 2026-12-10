@@ -120,7 +120,7 @@ test('Scout research approval and Remember me (synthetic Tenant 10)', { timeout:
     const preview = (await http(API + 'research-only-grant/preview', { method: 'POST', cookie: admin, body: grantBody('synthetic-ui-grant-1') })).json;
     assert.equal(preview.status, 'previewed'); assert.equal(preview.installable, true);
     assert.equal(preview.maxCycles, 8); assert.equal(preview.dailyGoogleUsdMicros, 5000000);
-    assert.equal(preview.expectedRevision, 'b'.repeat(40));
+    assert.equal(preview.authorizationPolicyVersion, require('../services/scoutResearchOnlyGrant').RESEARCH_AUTHORIZATION_POLICY_VERSION);
     assert.equal(preview.manifest.researchMissionHash, mission.missionHash);
     const body = { manifest: preview.manifest, manifestHash: preview.manifestHash };
     assert.equal((await http(API + 'research-only-grant/install', { method: 'POST', cookie: admin, body })).status, 403);

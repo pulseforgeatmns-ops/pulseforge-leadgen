@@ -78,7 +78,10 @@ test('SPEC-SCOUT-P0-007 research-only: known identities never become net-new and
     const grantPreview = await grants.previewResearchOnlyGrant(pool, { approvalRef: 'p007-grant', expiresAt: iso(86400000),
       statement: 'Synthetic operator approval for research-only Scout discovery.', researchMissionId: research.missionId }, h.actor);
     assert.deepEqual(grantPreview.blockers, []);
-    const grant = await grants.installResearchOnlyGrant(pool, { manifest: grantPreview.manifest, manifestHash: grantPreview.manifestHash }, h.actor);
+    const legacyManifest = { ...grantPreview.manifest, expectedRevision: REVISION };
+    delete legacyManifest.authorizationPolicyVersion;
+    const grant = await grants.installResearchOnlyGrant(pool, { manifest: legacyManifest,
+      manifestHash: require('../services/scoutBoundedAcquisitionBudget').hash(legacyManifest) }, h.actor);
     const crmBefore = await crm();
 
     let first;
