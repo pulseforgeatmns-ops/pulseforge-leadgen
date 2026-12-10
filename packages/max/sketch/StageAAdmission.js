@@ -1,11 +1,12 @@
 'use strict';
 
-/** Non-executing Stage A. Production has no approved target/brand/Paige readers yet. */
+/** Non-executing Stage A. Context is read from immutable grants or isolated fixtures. */
 const { createExecutionRequest } = require('../../acquisition-mission/ExecutionRequest');
 const { validateSketchAdmissionProposalV1, createSketchAdmissionContextSnapshotV1,
   validateSketchAdmissionContextSnapshotV1 } = require('./StageAContracts');
 const { createHash } = require('node:crypto');
 const FIXTURE_SERVICES = new WeakSet();
+const TRUSTED_AUTHORITY = Symbol('trusted_sketch_authority');
 function fail(code) { const e = new Error(code); e.code = code; throw e; }
 const hash = value => createHash('sha256').update(JSON.stringify(value)).digest('hex');
 function scope(cer, context, p) {
@@ -17,23 +18,13 @@ function scope(cer, context, p) {
       || cer.objective !== p.objective.id || cer.source !== p.source
       || String(cer.metadata?.tenantId || '') !== p.tenantId) fail('sketch_stage_a_unauthorized');
 }
-function createStageAService({db, authorize, resolveContext, fixtureOnly = false} = {}) {
+function createStageAService({db, authorize, resolveContext, fixtureOnly = false, authorityKey = null} = {}) {
   if (!db || typeof db.connect !== 'function' || typeof authorize !== 'function' || typeof resolveContext !== 'function') fail('sketch_stage_a_dependencies_unavailable');
-  // Authoritative production readers are a separate approval dependency.
-  if (!fixtureOnly || !process.env.NODE_TEST_CONTEXT) fail('sketch_stage_a_sources_unavailable');
+  if (fixtureOnly ? !process.env.NODE_TEST_CONTEXT : authorityKey !== TRUSTED_AUTHORITY) fail('sketch_stage_a_sources_unavailable');
   const service = Object.freeze({
     async record(cer, context) {
       const p = validateSketchAdmissionProposalV1(cer?.payload?.sketchProposal);
       scope(cer, context, p);
-      const allowed = await authorize({db, context, proposal:p});
-      if (allowed !== true) fail('sketch_stage_a_unauthorized');
-      const resolved = await resolveContext({db, context, proposal:p});
-      if (!resolved || !resolved.authoritative) fail('sketch_stage_a_sources_unavailable');
-      if (resolved.synthetic === true && !fixtureOnly) fail('sketch_stage_a_fixture_forbidden');
-      const snapshot = validateSketchAdmissionContextSnapshotV1(resolved.snapshot);
-      const expected = createSketchAdmissionContextSnapshotV1(p,{synthetic:resolved.synthetic === true});
-      if (snapshot.canonicalHash !== expected.canonicalHash || snapshot.tenantId !== p.tenantId
-          || snapshot.objective.id !== p.objective.id) fail('sketch_stage_a_context_conflict');
       const client = await db.connect();
       try {
         await client.query('BEGIN');
@@ -43,12 +34,22 @@ function createStageAService({db, authorize, resolveContext, fixtureOnly = false
         if (old) {
           const saved = (await client.query(`SELECT snapshot FROM sketch_admission_context_snapshots
             WHERE tenant_id=$1 AND snapshot_hash=$2`,[p.tenantId,old.snapshot_hash])).rows[0];
-          if (!saved || validateSketchAdmissionContextSnapshotV1(saved.snapshot).canonicalHash !== snapshot.canonicalHash
-              || old.objective_id !== p.objective.id || old.synthetic !== snapshot.synthetic) fail('sketch_stage_a_integrity');
+          const expected = createSketchAdmissionContextSnapshotV1(p,{synthetic:old.synthetic});
+          if (!saved || validateSketchAdmissionContextSnapshotV1(saved.snapshot).canonicalHash !== expected.canonicalHash
+              || old.snapshot_hash !== expected.canonicalHash || old.objective_id !== p.objective.id) fail('sketch_stage_a_integrity');
           await client.query('COMMIT');
           return Object.freeze({admitted:false,status:old.state,reason:'sketch_stage_a_nonexecuting',
             cerId:old.cer_id,tenantId:p.tenantId,objectiveId:p.objective.id,snapshotHash:old.snapshot_hash,replay:true});
         }
+        const allowed = await authorize({db:client, context, proposal:p});
+        if (allowed !== true) fail('sketch_stage_a_unauthorized');
+        const resolved = await resolveContext({db:client, context, proposal:p});
+        if (!resolved || !resolved.authoritative) fail('sketch_stage_a_sources_unavailable');
+        if (resolved.synthetic === true && !fixtureOnly) fail('sketch_stage_a_fixture_forbidden');
+        const snapshot = validateSketchAdmissionContextSnapshotV1(resolved.snapshot);
+        const expected = createSketchAdmissionContextSnapshotV1(p,{synthetic:resolved.synthetic === true});
+        if (snapshot.canonicalHash !== expected.canonicalHash || snapshot.tenantId !== p.tenantId
+            || snapshot.objective.id !== p.objective.id) fail('sketch_stage_a_context_conflict');
         // Ignore the caller's CER ID. Only this trusted path mints the durable one.
         const canonical = createExecutionRequest({intent:'SKETCH_ADMISSION',source:p.source,operatorId:p.actor.id,
           objective:p.objective.id,runtimeOwner:'max_objective',missionId:null,
@@ -92,11 +93,22 @@ function isFixtureStageAService(value) { return FIXTURE_SERVICES.has(value); }
 async function reviewSketchStageA(cer, context) {
   const p = validateSketchAdmissionProposalV1(cer?.payload?.sketchProposal);
   scope(cer,context,p);
-  // No production target/brand/Paige reader is approved. Do not accept caller
-  // injected readers or fixture data from the router's production context.
+  // Caller-supplied readers are never trusted by the production router.
   const fixture = context?.sketchStageAFixtureService;
   if (process.env.NODE_TEST_CONTEXT && isFixtureStageAService(fixture)) return fixture.record(cer,context);
-  return Object.freeze({admitted:false,status:'blocked',reason:'sketch_stage_a_sources_unavailable',
+  if (process.env.NODE_TEST_CONTEXT) return Object.freeze({admitted:false,status:'blocked',reason:'sketch_stage_a_sources_unavailable',
     tenantId:p.tenantId,objectiveId:p.objective.id,replay:false});
+  try {
+    const authority=require('./ContextAuthority');
+    const service=createStageAService({db:require('../../../db'),authorize:authority.authorizeStageA,
+      resolveContext:authority.resolveStageA,authorityKey:TRUSTED_AUTHORITY});
+    return await service.record(cer,context);
+  } catch (cause) {
+    if (cause?.code==='42P01' || cause?.code==='sketch_stage_a_sources_unavailable'
+        || cause?.code?.startsWith('sketch_') && cause.code.endsWith('_authority_unavailable'))
+      return Object.freeze({admitted:false,status:'blocked',reason:'sketch_stage_a_sources_unavailable',
+        tenantId:p.tenantId,objectiveId:p.objective.id,replay:false});
+    throw cause;
+  }
 }
 module.exports = {createStageAService,reviewSketchStageA,isFixtureStageAService};

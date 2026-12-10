@@ -9,6 +9,7 @@ const C = require('../packages/max/objectiveOrchestration/ObjectiveContract');
 const {createDurableExecutionOwnership} = require('../services/maxReliability/durableExecutionOwnership');
 const {createStageAService} = require('../packages/max/sketch/StageAAdmission');
 const {createSketchAdmissionProposalV1,createSketchAdmissionContextSnapshotV1} = require('../packages/max/sketch/StageAContracts');
+const contextAuthority = require('../packages/max/sketch/ContextAuthority');
 const {createExecutionRequest} = require('../packages/acquisition-mission/ExecutionRequest');
 const {routeExecutionRequest} = require('../packages/acquisition-mission/ExecutionRouter');
 const {createDefaultCapabilityRegistry} = require('../packages/max/specialistDelegation/CapabilityRegistry');
@@ -20,7 +21,8 @@ const H='a'.repeat(64); const FUTURE='2030-01-01T00:00:00.000Z';
 let fx, store, stageA, fixtureGrant=true;
 before(async () => {
   const migrations=[...F.BASE,F.C1,F.C2,F.D1,'2026-12-09-sketch-artifact-foundation.sql',
-    '2026-12-10-sketch-stage-a-admission.sql','2026-12-10-sketch-stage-b-turns.sql'];
+    '2026-12-10-sketch-stage-a-admission.sql','2026-12-10-sketch-stage-b-turns.sql',
+    '2026-12-10-sketch-context-authority.sql'];
   try { fx=await F.setup('sketch-stage-b-',{migrations}); }
   catch (cause) {
     if (!/initdb and pg_ctl are required/.test(cause.message)) throw cause;
@@ -73,11 +75,52 @@ function proposal(o,key,capability='site_design',baseline={siteRevisionId:null,c
     limits:{budgetAuthorizationRef:'fixture-budget',currency:'USD',maximumChargeMicros:'0',maximumProviderCalls:0,maximumRevisionIterations:0,deadlineAt:o.contract.deadlineAt},
     logicalRequestKey:key});
 }
-async function record(p) {
+async function seedAuthority(o,key,{paigeExpired=false,paigeWebsiteUse=true,evidenceStale=false,omitCapabilityRole=false}={}) {
+  const base=proposal(o,key);
+  const observedAt=new Date(Date.now()-(evidenceStale?7_200_000:60_000)).toISOString();
+  const contents={
+    site_target:{schemaVersion:'sketch.site-target.v1',siteId:base.target.siteId,objectiveId:base.objective.id,
+      destinationId:base.target.canonicalDestinationId,environmentId:base.target.environmentId,routes:base.target.routeSet,
+      targetVersion:'1',contentHash:null,baselineKind:'draft',baselineRevisionId:null,designUse:true},
+    objective:{schemaVersion:'sketch.objective-context.v1',objective:base.objective},
+    brand:{schemaVersion:'sketch.brand-context.v1',version:'1',rules:['Use approved navy palette'],assets:[{ref:'logo-1',hash:H}],websiteUse:true},
+    paige_website:{schemaVersion:'sketch.paige-website-grant.v1',contentId:'copy-1',revision:'1',claimIds:[{id:'claim-1',hash:H}],
+      websiteUse:paigeWebsiteUse,permittedUse:['site_design'],environmentId:base.target.environmentId},
+    evidence:{schemaVersion:'sketch.evidence-grant.v1',id:'evidence',sourceKind:'operator_instruction',observedAt,
+      provenance:{source:'operator',record:'evidence-1'},freshnessMs:3_600_000},
+    direction:{schemaVersion:'sketch.operator-direction.v1',text:'Make the visual hierarchy clear.',approvedBy:base.actor.id},
+    constraints:{schemaVersion:'sketch.constraints.v1',technical:['Static preview only'],accessibility:['WCAG 2.2 AA']},
+    budget:{schemaVersion:'sketch.budget-grant.v1',currency:'USD',maximumChargeMicros:'0',maximumProviderCalls:0,maximumRevisionIterations:0},
+  };
+  const refs={site_target:'target-v1',objective:`objective:${base.objective.id}:v${base.objective.contractVersion}`,
+    brand:'brand-1',paige_website:'copy-1:1',evidence:'evidence',direction:'direction-1',constraints:'constraints-1',budget:'fixture-budget'};
+  const hashes=Object.fromEntries(Object.entries(contents).map(([kind,content])=>[kind,C.fingerprint(content)]));
+  const p=createSketchAdmissionProposalV1({...base,context:{...base.context,brandSnapshotHash:hashes.brand,
+    paigeMessageRefs:[{id:'copy-1',revision:'1',hash:hashes.paige_website}],
+    evidenceRefs:[{id:'evidence',tenantId:o.tenantId,hash:hashes.evidence,sourceKind:'operator_instruction',observedAt}],
+    operatorDirectionRef:'direction-1',pins:{operatorDirectionHash:hashes.direction,constraintsHash:hashes.constraints,
+      parentArtifactHash:null,targetHash:hashes.site_target}}});
+  for(const [kind,content] of Object.entries(contents)) {
+    await fx.pool.query(`INSERT INTO sketch_context_grants
+      (tenant_id,site_id,kind,grant_ref,version,objective_id,environment_id,issuer,content,content_hash,
+        approved_at,expires_at,synthetic) VALUES($1,$2,$3,$4,'1',$5,$6,$7,$8::jsonb,$9,
+          clock_timestamp()-interval '2 hours',clock_timestamp()+$10::interval,TRUE)`,
+    [o.tenantId,p.target.siteId,kind,refs[kind],p.objective.id,p.target.environmentId,
+      kind==='paige_website'?'paige':'max',JSON.stringify(content),hashes[kind],
+      kind==='paige_website'&&paigeExpired?'-1 hour':'1 hour']);
+  }
+  for(const operation of ['design_objective_admission',...(omitCapabilityRole?[]:['site_design']),'artifact_review','creative_window_closure'])
+    await fx.pool.query(`INSERT INTO sketch_role_grants
+      (tenant_id,site_id,actor_id,role,operation,capability,objective_id,approved_at,expires_at,synthetic)
+      VALUES($1,$2,$3,$4,$5,$6,$7,clock_timestamp()-interval '1 hour',clock_timestamp()+interval '1 hour',TRUE)`,
+    [o.tenantId,p.target.siteId,p.actor.id,p.actor.role,operation,operation==='site_design'?operation:null,p.objective.id]);
+  return {p,refs,hashes};
+}
+async function record(p,service=stageA) {
   const cer=createExecutionRequest({intent:'SKETCH_ADMISSION',source:p.source,operatorId:p.actor.id,objective:p.objective.id,
     runtimeOwner:'max_objective',payload:{sketchProposal:p},metadata:{tenantId:p.tenantId}});
   const routed=await routeExecutionRequest(cer,{tenantId:p.tenantId,authorizedTenantId:p.tenantId,authenticatedActorId:p.actor.id,
-    sketchStageAFixtureService:stageA});
+    sketchStageAFixtureService:service});
   return routed.executionResult;
 }
 const admit=(o,p) => store.admitSketchObjectiveTurn({tenantId:o.tenantId,rootTaskId:o.root.id,
@@ -219,4 +262,91 @@ test('lost commit acknowledgement reconciles to the admitted turn without duplic
   assert.equal(replay.delegationId,saved.delegation_id);
   assert.equal(replay.executionFingerprint,saved.execution_fingerprint);
   assert.equal(await fx.n('SELECT count(*)::int AS n FROM sketch_objective_turn_events WHERE tenant_id=$1',[o.tenantId]),1);
+});
+
+test('authoritative Stage A grants bind Stage B and revocation blocks a later turn',async () => {
+  const o=await root('sb7');const {p,refs}=await seedAuthority(o,'sb7-turn-1');
+  const trustedStageA=createStageAService({db:fx.pool,fixtureOnly:true,
+    authorize:contextAuthority.authorizeStageA,resolveContext:contextAuthority.resolveStageA});
+  const trustedStore=createDurableExecutionOwnership(fx.pool,{sketchStageBRequireAuthoritativeGrants:true,
+    sketchStageBFixtureAuthority:async ({snapshot})=>({synthetic:true,authorized:true,role:snapshot.actor.role,
+      budgetAuthorizationRef:snapshot.limits.budgetAuthorizationRef,siteId:snapshot.target.siteId,
+      snapshotHash:snapshot.canonicalHash,remainingChargeMicros:'0',remainingProviderCalls:0})});
+  const stageAResult=await record(p,trustedStageA);
+  assert.equal(stageAResult.status,'proposal_recorded');
+  const client=await fx.pool.connect();
+  try {
+    await client.query('BEGIN');
+    assert.equal(await contextAuthority.authorizeSketchRole(client,p,'artifact_review'),true);
+    await assert.rejects(contextAuthority.authorizeSketchRole(client,p,'approved_publication'),
+      F.code('sketch_role_operation_invalid'));
+    await client.query('COMMIT');
+  } catch (cause) {await client.query('ROLLBACK').catch(()=>{});throw cause;}
+  finally {client.release();}
+  const persisted=(await fx.q('SELECT snapshot FROM sketch_admission_context_snapshots WHERE tenant_id=$1 AND snapshot_hash=$2',
+    [o.tenantId,stageAResult.snapshotHash]))[0].snapshot;
+  assert.equal(persisted.context.pins.targetHash,p.context.pins.targetHash);
+  assert.equal(persisted.context.pins.operatorDirectionHash,p.context.pins.operatorDirectionHash);
+  assert.equal(persisted.context.paigeMessageRefs[0].hash,p.context.paigeMessageRefs[0].hash);
+  const conflict=createSketchAdmissionProposalV1({...p,context:{...p.context,pins:{...p.context.pins,operatorDirectionHash:H}}});
+  await assert.rejects(record(conflict,trustedStageA),F.code('sketch_admission_identity_conflict'));
+  await assert.rejects(fx.pool.query(`UPDATE sketch_context_grants SET content='{}'::jsonb
+    WHERE tenant_id=$1 AND site_id=$2 AND kind='direction'`,[o.tenantId,p.target.siteId]),/immutable/);
+  const input=(key)=>({tenantId:o.tenantId,rootTaskId:o.root.id,logicalRequestKey:key,actor:F.actor(o.tenantId),fixtureOnly:true});
+  const admitted=await trustedStore.admitSketchObjectiveTurn(input(p.logicalRequestKey));
+  assert.equal(admitted.cerId,stageAResult.cerId);
+  assert.equal(admitted.executable,false);
+  const second=createSketchAdmissionProposalV1({...p,logicalRequestKey:'sb7-turn-2'});
+  await record(second,trustedStageA);
+  await fx.pool.query(`INSERT INTO sketch_context_grant_revocations
+    (tenant_id,site_id,kind,grant_ref,reason) VALUES($1,$2,'paige_website',$3,'editorial_retracted')`,
+    [o.tenantId,p.target.siteId,refs.paige_website]);
+  await assert.rejects(trustedStore.admitSketchObjectiveTurn(input(second.logicalRequestKey)),
+    F.code('sketch_paige_website_authority_unavailable'));
+  const replay=await record(p,trustedStageA);
+  assert.equal(replay.replay,true);
+  assert.equal(replay.cerId,stageAResult.cerId);
+  assert.equal(await fx.n("SELECT count(*)::int AS n FROM max_durable_execution_tasks WHERE tenant_id='sb7' AND specialist='sketch'"),1);
+  await assert.rejects(trustedStore.closeSketchTurnWindow({tenantId:o.tenantId,rootTaskId:o.root.id,
+    siteId:p.target.siteId,actor:{...F.actor(o.tenantId),role:'viewer'},fixtureOnly:true}),F.code('sketch_role_unauthorized'));
+  await assert.rejects(trustedStore.closeSketchTurnWindow({tenantId:o.tenantId,rootTaskId:o.root.id,
+    siteId:'other-site',actor:{...F.actor(o.tenantId),role:'admin'},fixtureOnly:true}),F.code('sketch_role_unauthorized'));
+});
+
+test('missing, revoked and expired context grants fail closed before identity creation',async () => {
+  const trustedStageA=createStageAService({db:fx.pool,fixtureOnly:true,
+    authorize:contextAuthority.authorizeStageA,resolveContext:contextAuthority.resolveStageA});
+  const missing=await root('sb8');const missingP=proposal(missing,'sb8-turn');
+  await assert.rejects(record(missingP,trustedStageA),F.code('sketch_role_unauthorized'));
+  const revoked=await root('sb9');const {p:revokedP,refs}=await seedAuthority(revoked,'sb9-turn');
+  await fx.pool.query(`INSERT INTO sketch_context_grant_revocations(tenant_id,site_id,kind,grant_ref,reason)
+    VALUES($1,$2,'brand',$3,'brand_retracted')`,[revoked.tenantId,revokedP.target.siteId,refs.brand]);
+  await assert.rejects(record(revokedP,trustedStageA),F.code('sketch_brand_authority_unavailable'));
+  const expired=await root('sb10');const {p:expiredP}=await seedAuthority(expired,'sb10-turn',{paigeExpired:true});
+  await assert.rejects(record(expiredP,trustedStageA),F.code('sketch_paige_website_authority_unavailable'));
+  for(const tenantId of ['sb8','sb9','sb10'])
+    assert.equal(await fx.n('SELECT count(*)::int AS n FROM sketch_cer_admission_identities WHERE tenant_id=$1',[tenantId]),0);
+});
+
+test('site routes, direction hashes, evidence freshness, Paige use and role scope are exact',async () => {
+  const trusted=createStageAService({db:fx.pool,fixtureOnly:true,
+    authorize:contextAuthority.authorizeStageA,resolveContext:contextAuthority.resolveStageA});
+  const routes=await root('sb11');const {p:r}=await seedAuthority(routes,'sb11-turn');
+  const changedRoute=createSketchAdmissionProposalV1({...r,target:{...r.target,routeSet:['/other']}});
+  await assert.rejects(record(changedRoute,trusted),F.code('sketch_site_authority_invalid'));
+  const changedDestination=createSketchAdmissionProposalV1({...r,target:{...r.target,canonicalDestinationId:'different'}});
+  await assert.rejects(record(changedDestination,trusted),F.code('sketch_site_authority_invalid'));
+  const changedDirection=createSketchAdmissionProposalV1({...r,context:{...r.context,pins:{...r.context.pins,operatorDirectionHash:H}}});
+  await assert.rejects(record(changedDirection,trusted),F.code('sketch_direction_authority_unavailable'));
+  const crossTenant=createSketchAdmissionProposalV1({...r,tenantId:'other',actor:{...r.actor,authorizedTenantId:'other'},
+    context:{...r.context,evidenceRefs:r.context.evidenceRefs.map(x=>({...x,tenantId:'other'}))}});
+  await assert.rejects(record(crossTenant,trusted),F.code('sketch_role_unauthorized'));
+  const stale=await root('sb12');const {p:staleP}=await seedAuthority(stale,'sb12-turn',{evidenceStale:true});
+  await assert.rejects(record(staleP,trusted),F.code('sketch_evidence_authority_invalid'));
+  const social=await root('sb13');const {p:socialP}=await seedAuthority(social,'sb13-turn',{paigeWebsiteUse:false});
+  await assert.rejects(record(socialP,trusted),F.code('sketch_paige_authority_invalid'));
+  const role=await root('sb14');const {p:roleP}=await seedAuthority(role,'sb14-turn',{omitCapabilityRole:true});
+  await assert.rejects(record(roleP,trusted),F.code('sketch_role_unauthorized'));
+  for(const tenantId of ['sb11','sb12','sb13','sb14'])
+    assert.equal(await fx.n('SELECT count(*)::int AS n FROM sketch_cer_admission_identities WHERE tenant_id=$1',[tenantId]),0);
 });

@@ -1861,7 +1861,10 @@ function createDurableExecutionOwnership(pool, options = {}) {
       if (!objective || objective.status !== 'active') throw error('sketch_stage_b_objective_stale', 'Objective is unavailable or inactive.');
       const site = (await db.query(`SELECT * FROM sketch_sites WHERE tenant_id=$1 AND site_id=$2 FOR SHARE`,
         [tenantId, snapshot.target.siteId])).rows[0];
-      if (!site || site.objective_id !== snapshot.objective.id || (site.current_revision_id || null) !== snapshot.baseline.siteRevisionId)
+      if (!site || site.objective_id !== snapshot.objective.id
+          || (options.sketchStageBRequireAuthoritativeGrants === true
+            ? ![(site.current_revision_id||null),(site.approved_revision_id||null)].includes(snapshot.baseline.siteRevisionId)
+            : (site.current_revision_id || null) !== snapshot.baseline.siteRevisionId))
         throw error('sketch_stage_b_revision_stale', 'Site or source revision changed.');
       if (snapshot.baseline.parentArtifactId) {
         const source = (await db.query(`SELECT a.artifact_id FROM sketch_artifacts a
@@ -1871,6 +1874,11 @@ function createDurableExecutionOwnership(pool, options = {}) {
         [tenantId,snapshot.target.siteId,snapshot.baseline.siteRevisionId,snapshot.baseline.parentArtifactId,snapshot.baseline.contentHash])).rows[0];
         if (!source) throw error('sketch_stage_b_revision_stale', 'Parent source artifact is unavailable or changed.');
       }
+      // Package 3's opt-in fixture exercises the same locked authority reads
+      // that a separately approved production policy would require. Legacy
+      // Package 2 fixtures remain synthetic and non-executing.
+      const contextAuthority = options.sketchStageBRequireAuthoritativeGrants === true
+        ? await require('../../packages/max/sketch/ContextAuthority').revalidateStageB({db,snapshot,actor}) : null;
       const grant = await options.sketchStageBFixtureAuthority({db,tenantId,actor,root,objective,site,snapshot,policy});
       if (!grant || grant.synthetic !== true || grant.authorized !== true || grant.role !== snapshot.actor.role
           || grant.budgetAuthorizationRef !== snapshot.limits.budgetAuthorizationRef
@@ -1880,6 +1888,10 @@ function createDurableExecutionOwnership(pool, options = {}) {
           || !Number.isSafeInteger(grant.remainingProviderCalls)
           || grant.remainingProviderCalls<snapshot.limits.maximumProviderCalls)
         throw error('sketch_stage_b_unauthorized', 'Fixture role or resource authorization is missing.');
+      if (contextAuthority && (contextAuthority.snapshot.canonicalHash!==snapshot.canonicalHash
+          || BigInt(contextAuthority.remainingChargeMicros)<BigInt(snapshot.limits.maximumChargeMicros)
+          || contextAuthority.remainingProviderCalls<snapshot.limits.maximumProviderCalls))
+        throw error('sketch_stage_b_context_stale','Authoritative context or resource grant changed.');
       const window = (await db.query(`INSERT INTO sketch_objective_turn_windows
         (tenant_id,root_task_id,objective_id,mode,policy_hash,policy,state,synthetic)
         VALUES($1,$2,$3,'sketch_turns_v1',$4,$5::jsonb,'open',TRUE)
@@ -1943,6 +1955,16 @@ function createDurableExecutionOwnership(pool, options = {}) {
     return tx(async (db) => {
       const root=await lockTask(db,tenantId,rootTaskId);
       if (!root || !isObjectiveRoot(root) || !root.immutable_input?.sketchObjectiveMode) throw error('sketch_stage_b_root_invalid','Root unavailable.');
+      if (options.sketchStageBRequireAuthoritativeGrants === true) {
+        if (!input.siteId || !input.actor.role) throw error('sketch_role_unauthorized','Site and role are required.');
+        const sites=(await db.query('SELECT DISTINCT site_id FROM sketch_objective_turns WHERE tenant_id=$1 AND root_task_id=$2',
+          [tenantId,rootTaskId])).rows;
+        if (sites.length!==1 || sites[0].site_id!==String(input.siteId))
+          throw error('sketch_role_unauthorized','The creative window is not bound to this site.');
+        await require('../../packages/max/sketch/ContextAuthority').authorizeSketchRole(db,{
+          tenantId,siteId:String(input.siteId),objectiveId:String(root.objective_id),actorId:String(input.actor.id),
+          actorRole:String(input.actor.role),operation:'creative_window_closure'});
+      }
       const window=(await db.query('SELECT * FROM sketch_objective_turn_windows WHERE tenant_id=$1 AND root_task_id=$2 FOR UPDATE',[tenantId,rootTaskId])).rows[0];
       if (!window) throw error('sketch_stage_b_window_missing','Turn window unavailable.');
       if (window.state==='closed') return {state:'closed',replay:true};
