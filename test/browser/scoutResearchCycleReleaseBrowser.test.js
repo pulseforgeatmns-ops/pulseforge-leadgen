@@ -36,7 +36,7 @@ test('Anchor admin reviews and releases exactly one next cycle on tablet and pho
   await page.click('#previewRelease');
   await page.waitForSelector('#confirmDialog[open]');
   const facts = await page.$eval('#confirmFacts', e => e.textContent);
-  assert.match(facts, /1 → 2/); assert.match(facts, /\$5\.00/); assert.match(facts, new RegExp(gp.expectedRevision));
+  assert.match(facts, /1 → 2/); assert.match(facts, /\$5\.00/); assert.match(facts, new RegExp(gp.authorizationPolicyVersion));
   await page.click('#confirmCancel');
   assert.equal((await grants.inspectResearchOnlyGrant(pool, grant.grantId)).releasedCycles, 1);
   await page.click('#previewRelease'); await page.waitForSelector('#confirmDialog[open]');
