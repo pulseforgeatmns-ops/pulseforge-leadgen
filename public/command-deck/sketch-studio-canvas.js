@@ -2,7 +2,7 @@
 (function(){
   const $=id=>document.getElementById(id);
   if(!$('sketchStudio'))return;
-  let identity=null, shell=null, selection=null, view=null, generation=0, pending=null, findingRef=null;
+  let identity=null, shell=null, selection=null, view=null, generation=0, pending=null, findingRef=null, collaborationAvailable=false;
   let lastKey=null;
   let snapshotVersion=0, snapshotQueue=Promise.resolve(), eventTimer=null, eventCursor=0;
   const VIEWS=new Set(['desktop','tablet','mobile']);
@@ -63,6 +63,7 @@
     $(`${prefix}Hash`).title=revision?.revisionHash||'';
     $(`${prefix}Hash`).setAttribute('aria-label',revision?`Full revision hash ${revision.revisionHash}`:'No revision hash');
     const shot=selection.pagePath==='/'?revision?.render?.screenshots.find(s=>s.viewport===selection.viewport):null;
+    image.alt=revision?`Verified ${selection.viewport} browser screenshot of ${revision.revisionId}, ${selection.pagePath} (${revision.state})`:'No selected revision screenshot';
     image.hidden=true;image.removeAttribute('src');missing.hidden=false;
     missing.textContent=!revision?'No revision selected.':!revision.pages.includes(selection.pagePath)?'This page is missing from the revision.':!shot?'No verified screenshot for this page and viewport.':'Loading verified screenshot…';
     if(shot){const expected=shot.sha256;image.onload=()=>{if(image.dataset.sha256===expected){image.hidden=false;missing.hidden=true;}};
@@ -85,8 +86,8 @@
     $('skComparePanel').hidden=!view.compared;
     panel('skPrimary',view.selected);if(view.compared)panel('skCompare',view.compared);
     text('skCanvasNote',view.currentRevisionId&&view.currentRevisionId!==selection.revisionId?
-      `A newer revision ${view.currentRevisionId} is available. Your current view is preserved.`:
-      'Only verified browser evidence appears here.');
+      `A newer revision ${view.currentRevisionId} is available. Your current view is preserved. Interactive preview unavailable.`:
+      'Verified screenshots only. Interactive preview unavailable.');
     drawInspector();
   }
   async function load(){if(!identity||!selection)return;const token=++generation;const p=params();
@@ -97,8 +98,10 @@
       if(data.schemaVersion!=='sketch.canvas.view.v1'||data.selection?.tenantId!==identity.tenantId||data.selection?.objectiveId!==identity.objectiveId||data.selection?.siteId!==identity.siteId
         ||data.selection?.revisionId!==selection.revisionId||data.selection?.comparedRevisionId!==selection.comparedRevisionId
         ||data.selection?.viewport!==selection.viewport||data.selection?.pagePath!==selection.pagePath)throw Error('context mismatch');
-      view=data;draw();status('Describe a change in plain language.');}
-    catch{if(token!==generation)return;view=null;$('skCanvasControls').hidden=true;$('skPreviewArea').hidden=true;$('skEmptyStage').hidden=false;
+      collaborationAvailable=response.headers.get('X-Sketch-Max-Turn-Available')==='true';
+      $('skTurnSend').disabled=!collaborationAvailable;
+      view=data;draw();status(collaborationAvailable?'Describe a change in plain language.':'Max requests are unavailable here. Continue in Max.');}
+    catch{if(token!==generation)return;view=null;collaborationAvailable=false;$('skTurnSend').disabled=true;$('skCanvasControls').hidden=true;$('skPreviewArea').hidden=true;$('skEmptyStage').hidden=false;
       text('skStageEyebrow','EVIDENCE UNAVAILABLE');text('skStageTitle','Your design is safe.');text('skStageDescription','Verified canvas evidence is unavailable in this workspace.');drawInspector();status('Design requests are unavailable until evidence is verified.');}
   }
   function change(patch){if(!identity||!selection)return;selection={...selection,...patch};
@@ -132,8 +135,8 @@
       clearInterval(eventTimer);eventTimer=setInterval(pollEvents,15000);}
     else if(next.revisionId&&selection.revisionId!==next.revisionId){selection={...selection,revisionId:next.revisionId,comparedRevisionId:null,pagePath:'/'};save('selection',selection);}
     load();});
-  document.addEventListener('pulseforge:sketch-shell-closed',()=>{++generation;clearInterval(eventTimer);if(identity){save('draft',$('skTurnInput').value);save('cursor',eventCursor);}identity=null;shell=null;view=null;lastKey=null;});
-  document.addEventListener('pulseforge:tenant-changed',()=>{++generation;clearInterval(eventTimer);identity=null;view=null;lastKey=null;$('skTurnInput').value='';$('skTurnThread').replaceChildren();});
+  document.addEventListener('pulseforge:sketch-shell-closed',()=>{++generation;clearInterval(eventTimer);if(identity){save('draft',$('skTurnInput').value);save('cursor',eventCursor);}identity=null;shell=null;view=null;collaborationAvailable=false;lastKey=null;});
+  document.addEventListener('pulseforge:tenant-changed',()=>{++generation;clearInterval(eventTimer);identity=null;view=null;collaborationAvailable=false;lastKey=null;$('skTurnInput').value='';$('skTurnThread').replaceChildren();});
   $('skRevisionSelect').addEventListener('change',e=>change({revisionId:e.target.value||null,comparedRevisionId:null,pagePath:'/'}));
   $('skCompareSelect').addEventListener('change',e=>change({comparedRevisionId:e.target.value||null}));
   $('skPageSelect').addEventListener('change',e=>change({pagePath:e.target.value}));
@@ -142,7 +145,7 @@
   $('skInspectorToggle').addEventListener('click',()=>setTimeout(persistSnapshot,0));
   $('skInspectorClose').addEventListener('click',()=>setTimeout(persistSnapshot,0));
   $('skTurnInput').addEventListener('input',()=>{if(identity)save('draft',$('skTurnInput').value);});
-  $('skTurnForm').addEventListener('submit',async event=>{event.preventDefault();if(!identity||!selection||!view)return;
+  $('skTurnForm').addEventListener('submit',async event=>{event.preventDefault();if(!identity||!selection||!view||!collaborationAvailable)return;
     const message=$('skTurnInput').value.trim();if(!message)return;
     const base=view.selected;if(selection.revisionId&&!base?.revisionHash){status('Select a verified revision before sending.');return;}
     const same=pending&&pending.text===message&&pending.baseRevisionId===selection.revisionId;
@@ -161,7 +164,7 @@
       const entry=document.createElement('p');entry.textContent=feedback.reply||feedback.clarification||'Max has no confirmed reply.';$('skTurnThread').append(entry);
       if(feedback.status!=='blocked'&&feedback.status!=='failed'){$('skTurnInput').value='';save('draft','');pending=null;clear('pending');}
     }catch{status('Max could not confirm this request. Retry safely.');}
-    finally{$('sketchStudio').dataset.turn='idle';$('skTurnSend').disabled=false;}
+    finally{$('sketchStudio').dataset.turn='idle';$('skTurnSend').disabled=!collaborationAvailable;}
   });
   window.PulseforgeSketchCanvas=Object.freeze({selection:()=>selection&&{...selection},refresh:()=>load()});
 })();
