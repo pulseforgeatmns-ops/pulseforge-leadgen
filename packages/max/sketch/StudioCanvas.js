@@ -67,7 +67,7 @@ async function revisionView(store,auth,selection,row,approvedRevisionId){
     pages,render:evaluations.at(-1)||null,creative,
     artifacts:manifests.map(m=>({artifactId:m.artifactId,kind:m.kind,manifestHash:m.manifestHash}))};
 }
-async function readStudioCanvas({store,auth,rawSelection,publicationJournal=null}){
+async function readStudioCanvas({store,auth,rawSelection,publicationJournal=null,publicationReceiptReader=null}){
   const selection=validateCanvasSelectionV1(rawSelection);authorize(auth,selection);
   if(!store||!store.db||typeof store.listArtifacts!=='function'||typeof store.getArtifact!=='function')deny('sketch_canvas_store_unavailable');
   const site=(await store.db.query(`SELECT objective_id,current_revision_id,approved_revision_id FROM sketch_sites
@@ -79,9 +79,15 @@ async function readStudioCanvas({store,auth,rawSelection,publicationJournal=null
   const ids=[selection.revisionId,selection.comparedRevisionId].filter(Boolean);
   if(ids.some(id=>!rows.some(row=>row.revision_id===id)))deny('sketch_studio_not_found');
   const selected=selection.revisionId ? await revisionView(store,auth,selection,rows.find(r=>r.revision_id===selection.revisionId),site.approved_revision_id):null;
-  const publication=selected&&publicationJournal ? publicationReview(await publicationJournal.latest({tenantId:selection.tenantId,
-    objectiveId:selection.objectiveId,siteId:selection.siteId,sourceRevisionId:selected.revisionId}),
-    {tenantId:selection.tenantId,objectiveId:selection.objectiveId,siteId:selection.siteId,revisionId:selected.revisionId}) : null;
+  const publicationRecord=selected&&publicationJournal ? await publicationJournal.latest({tenantId:selection.tenantId,
+    objectiveId:selection.objectiveId,siteId:selection.siteId,sourceRevisionId:selected.revisionId}):null;
+  const receiptStatus=publicationReceiptReader&&publicationRecord
+    ? await publicationReceiptReader.latestStatus(auth,{tenantId:selection.tenantId,objectiveId:selection.objectiveId,
+      siteId:selection.siteId,sourceRevisionId:selected.revisionId,candidateHash:publicationRecord.candidateHash})
+    : undefined;
+  const publication=selected&&publicationJournal ? publicationReview(publicationRecord,
+    {tenantId:selection.tenantId,objectiveId:selection.objectiveId,siteId:selection.siteId,revisionId:selected.revisionId},
+    publicationReceiptReader?receiptStatus:undefined) : null;
   const compared=selection.comparedRevisionId ? await revisionView(store,auth,selection,rows.find(r=>r.revision_id===selection.comparedRevisionId),site.approved_revision_id):null;
   const history=rows.map(r=>({revisionId:r.revision_id,parentRevisionId:r.parent_revision_id,createdAt:r.created_at,
     state:r.revision_id===site.approved_revision_id?'approved':'draft'}));
