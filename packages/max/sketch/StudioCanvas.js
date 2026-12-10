@@ -7,6 +7,7 @@ const { validateCreativeContractV1 } = require('./CreativeContracts');
 const { parseRenderSource } = require('./RenderSource');
 const { sha256 } = require('./ArtifactManifest');
 const { saveStudioSnapshot, restoreStudioSnapshot } = require('./StudioSnapshot');
+const { publicationReview } = require('./PublicationReview');
 function deny(code){const error=new Error(code);error.code=code;throw error;}
 function authorize(auth,selection){if(!auth?.authenticated||String(auth.tenantId)!==selection.tenantId||!auth.actorId)deny('sketch_studio_forbidden');}
 function bound(manifest,selection,revisionId){if(manifest.tenantId!==selection.tenantId||manifest.objectiveId!==selection.objectiveId
@@ -66,7 +67,7 @@ async function revisionView(store,auth,selection,row,approvedRevisionId){
     pages,render:evaluations.at(-1)||null,creative,
     artifacts:manifests.map(m=>({artifactId:m.artifactId,kind:m.kind,manifestHash:m.manifestHash}))};
 }
-async function readStudioCanvas({store,auth,rawSelection}){
+async function readStudioCanvas({store,auth,rawSelection,publicationJournal=null}){
   const selection=validateCanvasSelectionV1(rawSelection);authorize(auth,selection);
   if(!store||!store.db||typeof store.listArtifacts!=='function'||typeof store.getArtifact!=='function')deny('sketch_canvas_store_unavailable');
   const site=(await store.db.query(`SELECT objective_id,current_revision_id,approved_revision_id FROM sketch_sites
@@ -78,6 +79,9 @@ async function readStudioCanvas({store,auth,rawSelection}){
   const ids=[selection.revisionId,selection.comparedRevisionId].filter(Boolean);
   if(ids.some(id=>!rows.some(row=>row.revision_id===id)))deny('sketch_studio_not_found');
   const selected=selection.revisionId ? await revisionView(store,auth,selection,rows.find(r=>r.revision_id===selection.revisionId),site.approved_revision_id):null;
+  const publication=selected&&publicationJournal ? publicationReview(await publicationJournal.latest({tenantId:selection.tenantId,
+    objectiveId:selection.objectiveId,siteId:selection.siteId,sourceRevisionId:selected.revisionId}),
+    {tenantId:selection.tenantId,objectiveId:selection.objectiveId,siteId:selection.siteId,revisionId:selected.revisionId}) : null;
   const compared=selection.comparedRevisionId ? await revisionView(store,auth,selection,rows.find(r=>r.revision_id===selection.comparedRevisionId),site.approved_revision_id):null;
   const history=rows.map(r=>({revisionId:r.revision_id,parentRevisionId:r.parent_revision_id,createdAt:r.created_at,
     state:r.revision_id===site.approved_revision_id?'approved':'draft'}));
@@ -93,7 +97,7 @@ async function readStudioCanvas({store,auth,rawSelection}){
       if(before&&before!==finding.verdict)evaluationChanges.push({pagePath:finding.route,viewport:finding.viewport,criterion:finding.criterion,from:before,to:finding.verdict});}
   }
   return {schemaVersion:'sketch.canvas.view.v1',selection,currentRevisionId:site.current_revision_id,
-    approvedRevisionId:site.approved_revision_id,history,selected,compared,
+    approvedRevisionId:site.approved_revision_id,history,selected,compared,publicationReview:publication,
     changed:selected&&compared?selected.revisionHash!==compared.revisionHash:null,
     comparison:selected&&compared?{changedViews,evaluationChanges}:null};
 }

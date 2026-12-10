@@ -1,0 +1,8 @@
+{
+  "initialState": "uncertain",
+  "phase": "activate",
+  "replayState": "uncertain",
+  "activationCallsBeforeAndAfter": 1,
+  "reconciledState": "verified",
+  "evidenceHash": "971725a00191f98a3815d25b640f5b76682ffd2c3be3705fea11d340ea42258f"
+}

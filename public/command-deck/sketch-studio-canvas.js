@@ -49,7 +49,11 @@
     const evidence=section('Evidence and unresolved issues');paragraph(evidence,selected?.render?
       `${selected.render.status} browser evidence · ${selected.render.screenshots.length} captured viewport(s) · ${selected.revisionHash.slice(0,12)}…`:
       'Rendered evidence is missing or has not been verified.');
-    paragraph(evidence,selected?.publicationState==='receipt_unverified'?'A publication receipt exists; live publication has not been verified.':'This revision is not verified as published.');
+    paragraph(evidence,view.publicationReview?.verified?'Live publication independently verified for this exact revision.':
+      selected?.publicationState==='receipt_unverified'?'A publication receipt exists; live publication has not been verified.':'This revision is not verified as published.');
+    if(view.publicationReview){const review=section('Publication');
+      paragraph(review,`${view.publicationReview.label}${view.publicationReview.deploymentId?` · ${view.publicationReview.deploymentId}`:''}`);
+      if(!view.publicationReview.verified)paragraph(review,'Publication remains unverified. Review the governed evidence before taking any further action.');}
     const unresolved=findingsList.filter(f=>f.verdict!=='pass');if(unresolved.length)list(evidence,unresolved.slice(0,8).map(f=>`${f.criterion.replaceAll('_',' ')}: ${f.detail}`));
     for(const artifact of selected?.artifacts||[]){const b=document.createElement('button');b.type='button';b.textContent=`${artifact.kind.replaceAll('_',' ')} · ${artifact.manifestHash.slice(0,8)}`;
       b.setAttribute('aria-label',`Open ${artifact.kind.replaceAll('_',' ')} artifact ${artifact.artifactId}`);

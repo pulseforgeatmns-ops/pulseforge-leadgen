@@ -22,7 +22,8 @@ function failure(res,error){const code=error.code||'sketch_canvas_unavailable';c
   return res.status(status).json({error:code});}
 router.get('/api/v1/sketch/studio/canvas',read,async(req,res)=>{
   const auth=scope(req);if(!auth)return res.status(403).json({error:'sketch_studio_forbidden'});
-  try{const view=await readStudioCanvas({store:req.app.locals.sketchArtifactStore,auth,rawSelection:selection(req,auth)});
+  try{const view=await readStudioCanvas({store:req.app.locals.sketchArtifactStore,
+    publicationJournal:req.app.locals.sketchPublicationJournal,auth,rawSelection:selection(req,auth)});
     res.set('Cache-Control','no-store');
     res.set('X-Sketch-Max-Turn-Available',String(Boolean(req.app.locals.sketchStudioTurnLedger&&req.app.locals.sketchStudioMaxTurn)));
     return res.json(view);}catch(error){return failure(res,error);}

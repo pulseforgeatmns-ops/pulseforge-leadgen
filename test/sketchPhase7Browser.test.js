@@ -54,6 +54,7 @@ browserTest('Phase 7 fixture UX audit and bounded accessibility checks',async()=
   await page.click('#skInspectorToggle');
   await page.waitForFunction(()=>!document.getElementById('skInspector').hidden);
   assert.ok(await page.$eval('#skInspectorSections',e=>e.textContent.includes('Function and accessibility')));
+  await page.click('#skInspectorClose');
   await page.select('#skCompareSelect','rev-2');
   await page.waitForFunction(()=>!document.getElementById('skCompareImage').hidden);
   assert.match(await page.$eval('#skPrimaryImage',e=>e.alt),/desktop.*rev-1/);
@@ -62,7 +63,8 @@ browserTest('Phase 7 fixture UX audit and bounded accessibility checks',async()=
   for(const [name,width,height] of [['desktop',1440,900],['tablet',820,1100],['mobile',390,844]]){
    await page.setViewport({width,height,deviceScaleFactor:1});
    await page.click(`[data-sk-viewport="${name}"]`);
-   await page.waitForFunction(v=>document.getElementById('skViewport').textContent===v.toUpperCase()+' VIEW',{},name);
+   await page.waitForFunction(v=>document.getElementById('skViewport').textContent===v.toUpperCase()+' VIEW',{timeout:5000},name)
+    .catch(async error=>{throw new Error(`${error.message}; viewport=${name}; state=${JSON.stringify(await page.evaluate(()=>({label:document.getElementById('skViewport').textContent,stage:document.getElementById('sketchStudio').dataset.phase,status:document.getElementById('skTurnStatus').textContent})))}`);});
    await page.waitForFunction(()=>!document.getElementById('skPrimaryImage').hidden);
    const metrics=await page.evaluate(()=>({width:innerWidth,documentWidth:document.documentElement.scrollWidth,
     imageAlt:document.getElementById('skPrimaryImage').alt,
