@@ -479,8 +479,8 @@ describe('GADS-009 integration boundaries (PR 1 adds no parallel Penny architect
           || (/collectDiagnosticEvidence/.test(text) && /penny-paid-acquisition/.test(text))) consumers.push(path.relative(ROOT, full));
       }
     }(ROOT));
-    // the index re-export plus the operator-only verification generator and its generated output
-    assert.deepEqual(consumers.sort(), ['packages/penny-paid-acquisition/index.js', 'scripts/penny-gads-009/buildLiveVerification.js', 'scripts/penny-gads-009/liveCollectorVerification.js']);
+    // PR 2 adds only a pure in-package consumer; production entrypoints remain untouched.
+    assert.deepEqual(consumers.sort(), ['packages/penny-paid-acquisition/diagnosticBaselineSignificance.js', 'packages/penny-paid-acquisition/index.js', 'scripts/penny-gads-009/buildLiveVerification.js', 'scripts/penny-gads-009/liveCollectorVerification.js']);
   });
 
   it('adds no new Penny agent, cron route or scheduled workflow', () => {
