@@ -486,7 +486,10 @@ async function routeExecutionRequest(request, context = {}) {
   // deliberately non-dispatching until objective policy, durable admission,
   // artifact storage and an adapter receive separate reviewed authorization.
   if (request.intent === EXECUTION_INTENTS.SKETCH_ADMISSION) {
-    const executionResult = require('../max/sketch/Admission').reviewSketchAdmission(request, context);
+    const proposal = request.payload && Object.keys(request.payload).length === 1 && request.payload.sketchProposal;
+    const executionResult = proposal
+      ? await require('../max/sketch/StageAAdmission').reviewSketchStageA(request, context)
+      : require('../max/sketch/Admission').reviewSketchAdmission(request, context);
     const audit = recordRouterAudit({ requestId: request.id, source: request.source,
       intent: request.intent, operatorId: request.operatorId, runtimeOwner: 'max_objective',
       specialist: 'sketch', action: 'sketch_admission_reviewed', outcome: executionResult.reason,
