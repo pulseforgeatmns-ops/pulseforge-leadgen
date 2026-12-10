@@ -29,10 +29,12 @@ test('durable per-cycle execution allowance (native PostgreSQL, synthetic provid
     'acquisition_outbound_items','acquisition_outbound_envelopes','acquisition_missions','companies','prospects','scout_unenriched'];
   const protectedBefore = Object.fromEntries(await Promise.all(protectedNames.map(async n => [n, await table(n)])));
   const count = async (name, grantId) => Number((await pool.query(`SELECT count(*)::int n FROM ${name} WHERE grant_id=$1`, [grantId])).rows[0].n);
-  const install = async (ms = 86400000) => {
+  const install = async (ms = 86400000, legacy = false) => {
     const p = await grants.previewResearchOnlyGrant(pool, { approvalRef: `synthetic-cycle-grant-${++sequence}`, researchMissionId: mission.missionId,
       expiresAt: new Date(Date.now() + ms).toISOString(), statement: 'Synthetic approval: ceiling eight, only first cycle released.' }, h.actor);
-    return grants.installResearchOnlyGrant(pool, { manifest: p.manifest, manifestHash: p.manifestHash }, h.actor);
+    const manifest = legacy ? { ...p.manifest, expectedRevision: ENV.RAILWAY_GIT_COMMIT_SHA } : p.manifest;
+    if (legacy) delete manifest.authorizationPolicyVersion;
+    return grants.installResearchOnlyGrant(pool, { manifest, manifestHash: hash(manifest) }, h.actor);
   };
   const close = grantId => grants.revokeResearchOnlyGrant(pool, { grantId, approvalReference: `synthetic-close-${++sequence}` }, { kind: 'operator_cli' });
   t.afterEach(async () => {
@@ -133,7 +135,7 @@ test('durable per-cycle execution allowance (native PostgreSQL, synthetic provid
   });
 
   await t.test('invalid, foreign, tampered, expired-session and unverified release approvals fail closed', async () => {
-    const g = await install(), c = await claim('synthetic-auth-consumed');
+    const g = await install(86400000, true), c = await claim('synthetic-auth-consumed');
     await grants.finishResearchCycle(pool, c, { completed: false, result: {} });
     const p = await preview(g.grantId);
     for (const mutate of [r => { r.newAllowance = 8; }, r => { r.tenantId = '13'; }, r => { r.expiresAt = '2099-01-01'; }, r => { r.operator.role = 'ao'; }]) {

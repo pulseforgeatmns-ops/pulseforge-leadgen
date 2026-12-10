@@ -36,6 +36,22 @@ test('scheduler branch is default-off and needs the closed environment', () => {
     assert.throws(() => grants.assertEnvironment(grants.validateManifest(manifest()), { ...env, [key]: value }));
 });
 
+test('policy-version grants survive routine deployments and fail closed on policy changes', () => {
+  const current = { ...manifest(), authorizationPolicyVersion: grants.RESEARCH_AUTHORIZATION_POLICY_VERSION };
+  delete current.expectedRevision;
+  grants.validateManifest(current);
+  const env = { SCOUT_RESEARCH_ONLY_GRANTS_ENABLED: 'true', ANCHOR_EMAIL_RECOVERY_MAINTENANCE: 'true', ANCHOR_RESEARCH_PROVIDERS_PAUSED: 'true',
+    ANCHOR_GOVERNED_OUTBOUND_ENABLED: 'false', SCOUT_ANCHOR_DISCOVERY_MEMORY_ENABLED: 'true' };
+  assert.doesNotThrow(() => grants.assertEnvironment(current, env));
+  assert.doesNotThrow(() => grants.assertEnvironment(current, { ...env, RENDER_GIT_COMMIT: 'c'.repeat(40) }));
+  assert.doesNotThrow(() => grants.assertEnvironment(current, { ...env, RAILWAY_GIT_COMMIT_SHA: 'd'.repeat(40) }));
+  assert.deepEqual(grants.revisionStatus(current, env), {
+    pinned: grants.RESEARCH_AUTHORIZATION_POLICY_VERSION, deployed: grants.RESEARCH_AUTHORIZATION_POLICY_VERSION, matches: true, legacy: false });
+  const stale = { ...current, authorizationPolicyVersion: 'scout-research-authorization-v0' };
+  assert.throws(() => grants.assertEnvironment(stale, env), { code: 'research_only_authorization_policy_mismatch' });
+  assert.throws(() => grants.validateManifest({ ...current, expectedRevision: 'b'.repeat(40) }), { code: 'research_only_manifest_invalid' });
+});
+
 test('outside a claimed cycle nothing is allowed and no meter exists', () => {
   assert.equal(grants.allowsResearchOnlyProvider('research', '10'), false);
   assert.equal(grants.allowsResearchOnlyProvider('google_places', '10'), false);

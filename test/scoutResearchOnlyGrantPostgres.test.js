@@ -216,7 +216,9 @@ async function run(t, part) {
     ['recovery kill switch lowered', 'ANCHOR_EMAIL_RECOVERY_MAINTENANCE', 'false', null],
     ['scoped resume activated', 'ANCHOR_EMAIL_SCOPED_RESUME_ID', 'synthetic-other', null],
   ]) await scenario(`${name} rejects the grant without a cycle or provider call`, async () => {
-    await install();
+    await install({ mutate: name === 'different deployed revision' ? m => {
+      m.expectedRevision = ENV.RAILWAY_GIT_COMMIT_SHA; delete m.authorizationPolicyVersion;
+    } : undefined });
     const saved = process.env[key], before = places.calls.length;
     process.env[key] = value;
     try {

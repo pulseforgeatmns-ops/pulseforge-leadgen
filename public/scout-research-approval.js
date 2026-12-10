@@ -32,6 +32,7 @@
     research_only_closed_environment_required: 'Recovery maintenance, the provider pause and the outbound restriction must all be in place. They are not, so no grant can be installed.',
     research_only_discovery_memory_required: 'Durable discovery memory is not enabled, so research cannot run safely.',
     research_only_revision_mismatch: 'The running revision differs from the one this grant would be pinned to.',
+    research_only_authorization_policy_mismatch: 'This grant was approved under another research authorization policy version. Revoke it and approve a successor.',
     research_only_schema_unavailable: 'The research-only grant tables are not installed. The operator migration has not been applied.',
     research_only_schema_guards_missing: 'The grant safety triggers are missing. Do not approve until the migration is verified.',
     research_only_operator_invalid: 'Your administrator session is not accepted as the approver. Sign in again directly as the Anchor administrator.',
@@ -181,9 +182,9 @@
       return sync();
     }
     // SPEC-SCOUT-P0-005: a revision hold outranks the releasable-pause label.
-    const held = grant.executionStatus === 'revision_mismatch';
+    const held = ['revision_mismatch', 'authorization_policy_mismatch'].includes(grant.executionStatus);
     const tone = held ? 'bad' : { installed: 'good', awaiting_cycle_release: 'warn', expired: 'warn', exhausted: 'warn', revoked: 'bad' }[grant.status] || '';
-    const label = held ? 'Held: revision mismatch'
+    const label = held ? (grant.executionStatus === 'authorization_policy_mismatch' ? 'Held: authorization policy mismatch' : 'Held: revision mismatch')
       : { installed: 'Active', awaiting_cycle_release: 'Awaiting cycle release', expired: 'Expired', exhausted: 'All cycles used', revoked: 'Revoked' }[grant.status] || grant.status;
     const max = Number(grant.maxCycles || 0), used = Number(grant.cyclesConsumed || 0);
     const fill = el('span');
@@ -212,8 +213,8 @@
         ['Released cycles', String(grant.releasedCycles ?? 0)],
         ['Released cycles remaining', String(grant.releasedCyclesRemaining ?? 0)],
         ['Window', `${utc(grant.notBefore)} → ${utc(grant.expiresAt)}`],
-        ['Revision pin', grant.expectedRevision, true],
-        ['Running revision', grant.revision?.deployed || 'unknown', true],
+        [grant.authorizationPolicyVersion ? 'Research policy version' : 'Legacy revision pin', grant.authorizationPolicyVersion || grant.expectedRevision, true],
+        [grant.authorizationPolicyVersion ? 'Running policy version' : 'Running revision', grant.revision?.deployed || 'unknown', true],
         ['Research mission', grant.researchMissionId, true],
         ['Installed', utc(grant.installedAt)],
         ['Checked', utc(grant.observedAt)],
@@ -357,7 +358,7 @@
         ['Google limit', `${dollars(preview.dailyGoogleUsdMicros)} per UTC day (Google Places only)`],
         ['Starts', utc(preview.notBefore)],
         ['Expires', utc(preview.expiresAt)],
-        ['Revision pin', preview.expectedRevision, true],
+        ['Research policy version', preview.authorizationPolicyVersion, true],
       ]),
       el('h3', null, 'Recovery safeguards'),
       el('ul', { class: 'list' },
@@ -366,7 +367,7 @@
         el('li', null, 'Outbound stays off. Discoveries are kept apart and never queued for enrichment or email without a separate reconciliation.'),
         el('li', null, `Permitted: ${Object.entries(perms).filter(([, v]) => v).map(([k]) => k).join(', ') || 'none'}. ` +
           `Not permitted: ${Object.entries(perms).filter(([, v]) => !v).map(([k]) => k).join(', ') || 'none'}.`),
-        el('li', null, 'Only the first cycle is released. Each later cycle needs separate administrator approval. The grant also stops at its eight-cycle ceiling, at expiry, on a revision change, or if pinned state changes. You can revoke it at any time.')),
+        el('li', null, 'Only the first cycle is released. Each later cycle needs separate administrator approval. The grant also stops at its eight-cycle ceiling, at expiry, on a research authorization policy change, or if pinned state changes. You can revoke it at any time.')),
       facts([
         ['Grant ID', preview.grantId, true],
         ['Research mission', m.researchMissionId, true],
@@ -379,7 +380,6 @@
     if (!missionHashMatches) nodes.push(el('p', { class: 'blocked' }, 'The research mission hash differs from the mission you previewed above. Do not install.'));
     const blockers = blockerBox(preview.blockers);
     if (blockers) nodes.push(blockers);
-    if (/^0{40}$/.test(preview.expectedRevision || '')) nodes.push(el('p', { class: 'blocked' }, 'No deployed revision is known, so this grant cannot be pinned.'));
     area.replaceChildren(...nodes);
     area.hidden = false;
     state.grantPreview.missionHashMatches = missionHashMatches;
@@ -507,10 +507,10 @@
     const g = state.grantPreview;
     if (!grantInstallable() || !$('grantConfirm').checked) return;
     const answer = await confirmDialog({ title: 'Install research-only grant', action: 'Install grant',
-      description: 'This releases one Scout discovery cycle. Every later cycle needs separate approval. The ceiling, budget, expiry and revision stay fixed.',
+      description: 'This releases one Scout discovery cycle. Every later cycle needs separate approval. The ceiling, budget, expiry and authorization policy version stay fixed.',
       password: true,
       pairs: [['Maximum cycles', String(g.maxCycles)], ['Initially released cycles', String(g.initiallyReleasedCycles)], ['Google limit', `${dollars(g.dailyGoogleUsdMicros)} per UTC day`],
-        ['Expires', utc(g.expiresAt)], ['Revision pin', g.expectedRevision, true], ['Grant ID', g.grantId, true]] });
+        ['Expires', utc(g.expiresAt)], ['Research policy version', g.authorizationPolicyVersion, true], ['Grant ID', g.grantId, true]] });
     if (!answer) return say('Grant installation cancelled. Nothing was recorded.');
     await busy(async () => {
       try {
@@ -565,7 +565,7 @@
       description: 'This permits one additional research-only cycle. The scheduler may claim it after approval. Every later cycle stays held.',
       pairs: [['Grant ID', grantId, true], ['Released allowance', `${r.previousAllowance} → ${r.newAllowance}`],
         ['Maximum cycles', String(preview.maxCycles)], ['Google limit', `${dollars(preview.dailyGoogleUsdMicros)} per UTC day`],
-        ['Expires', utc(preview.expiresAt)], ['Revision pin', r.expectedRevision, true],
+        ['Expires', utc(preview.expiresAt)], [r.authorizationPolicyVersion ? 'Research policy version' : 'Legacy revision pin', r.authorizationPolicyVersion || r.expectedRevision, true],
         ['Reference', r.approvalReference], ['Statement', r.statement]] });
     if (!answer) return say('Cycle release cancelled. Nothing was recorded.');
     await busy(async () => {

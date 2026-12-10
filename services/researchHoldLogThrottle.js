@@ -14,6 +14,7 @@
 const HEARTBEAT_MS = 60 * 60 * 1000;
 const STEADY_HOLDS = Object.freeze(new Set([
   'research_only_revision_mismatch',
+  'research_only_authorization_policy_mismatch',
   'research_only_awaiting_cycle_release',
   'research_only_cycles_exhausted',
 ]));
