@@ -51,10 +51,18 @@ test('research candidate accounting and parked website-evidence tickets (Tenant 
     assert.ok(first.researchOnly.acceptedCandidates > 0);
     assert.ok(first.researchOnly.retainedCandidates > 0);
     assert.equal(first.researchOnly.evaluatedCandidates, rows.length);
+    const durableFirst = await count('SELECT count(*)::int n FROM scout_research_candidates WHERE grant_id=$1 AND cycle_number=1', [grant.grantId]);
+    assert.equal(first.researchOnly.retainedCandidates, durableFirst);
+    assert.equal(first.researchOnly.scorecard.newlyRetained, durableFirst);
+    assert.equal(first.researchOnly.scorecard.netNewQualified, durableFirst);
 
     await require('./helpers/releaseResearchCycle').releaseNextResearchCycle(pool, h.actor, grant.grantId, 'synthetic-accounting-release-2');
     const second = await cycle('accounting-2');
     assert.equal(second.researchOnly.status, 'completed', JSON.stringify(second.researchOnly));
+    const durableSecond = await count('SELECT count(*)::int n FROM scout_research_candidates WHERE grant_id=$1 AND cycle_number=2', [grant.grantId]);
+    assert.equal(second.researchOnly.retainedCandidates, durableSecond);
+    assert.equal(second.researchOnly.scorecard.newlyRetained, durableSecond);
+    assert.equal(second.researchOnly.scorecard.netNewQualified, durableSecond);
     const after = await tickets();
     for (const row of parked) {
       const now = after.find(candidate => candidate.candidate_key === row.candidate_key);
