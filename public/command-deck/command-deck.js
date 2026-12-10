@@ -2821,6 +2821,7 @@
 
     await openWorkspace(buildMaxContext(enriched), {
       initialQuestion: prompt || null,
+      sketchStudio: enriched.sketchStudio || null,
     });
   }
 
@@ -2828,6 +2829,19 @@
     if (!els.workspace) return;
     workspaceLastFocus = document.activeElement;
     workspaceContext = context;
+
+    // Sketch entry is only offered when Max carries an explicit objective/site binding.
+    const studioButton = document.getElementById('mxOpenSketchStudio');
+    const sketch = options.sketchStudio;
+    if (studioButton) {
+      studioButton.hidden = !(sketch?.objectiveId && sketch?.siteId);
+      studioButton.onclick = studioButton.hidden ? null : () => window.PulseforgeSketchStudio?.open({
+        schemaVersion:'sketch.studio.open.v1',
+        tenantId:String(window.PulseforgeTenantCoordinator?.getActiveClientId() || ''),
+        objectiveId:sketch.objectiveId, siteId:sketch.siteId,
+        revisionId:sketch.revisionId || null, entry:'max_conversation',
+      });
+    }
 
     els.workspace.hidden = false;
     document.body.style.overflow = 'hidden';
@@ -5415,6 +5429,7 @@
 
   document.addEventListener('keydown', (event) => {
     if (event.key === 'Escape') {
+      if (window.PulseforgeSketchStudio?.isOpen()) return;
       if (els.missionWorkspace && !els.missionWorkspace.hidden) {
         closeMissionWorkspace();
         return;
@@ -5502,6 +5517,10 @@
   document.addEventListener('pulseforge:living-ask', event => {
     if (!currentModel) return;
     openWorkspaceFromAction({ page: 'command-deck', context: 'daily_brief', prompt: String(event.detail?.prompt || '') });
+  });
+  document.addEventListener('pulseforge:sketch-return-max', event => {
+    openWorkspaceFromAction({ page:'command-deck', context:'sketch_objective',
+      objectiveId:event.detail?.objectiveId });
   });
   document.addEventListener('pulseforge:living-refresh', () => loadDeck({ force: true }));
   document.addEventListener('pulseforge:content-reviewed', () => loadDeck({ force: true }));

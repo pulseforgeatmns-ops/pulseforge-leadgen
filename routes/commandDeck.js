@@ -25,6 +25,7 @@ const { buildLivingCommandBrief, resolveLivingGoogleAds } = require('../services
 router.use(require('./clarity'));
 // SPEC-PENNY-GADS-005 — Penny acquisition Living Workspace (read-only).
 router.use(require('./pennyAcquisitionWorkspace'));
+router.use(require('./sketchStudioShell'));
 const {
   listMissions,
   toCommandDeckCard,

@@ -10,6 +10,7 @@
   <link rel="stylesheet" href="/shared/shell.css">
   <link rel="stylesheet" href="/command-deck/command-deck.css">
   <link rel="stylesheet" href="/command-deck/living-command.css">
+  <link rel="stylesheet" href="/command-deck/sketch-studio.css">
   <link rel="stylesheet" href="/shared/content-review.css">
   <link rel="stylesheet" href="/shared/account-review.css">
   <link rel="stylesheet" href="/shared/operator-outcome.css">
@@ -142,6 +143,24 @@
     </form>
   </div>
 
+  <!-- Sketch Studio is a single immersive layer inside Command Deck. -->
+  <section id="sketchStudio" class="sk-studio" role="dialog" aria-modal="true" aria-labelledby="skTitle" hidden>
+    <header class="sk-header">
+      <div class="sk-brand" aria-hidden="true"><span class="sk-brand-mark">✳</span><span>SKETCH <i>/</i> STUDIO</span></div>
+      <div class="sk-identity"><span class="sk-kicker">CREATIVE WORKSPACE</span><h2 id="skTitle">Design Studio</h2><p id="skRevision" class="sk-revision">No revision selected</p></div>
+      <div class="sk-header-actions"><span id="skStatus" class="sk-status" role="status">Opening</span><button id="skInspectorToggle" type="button" aria-expanded="false" aria-controls="skInspector">Details</button><button id="skClose" class="sk-close" type="button" aria-label="Close Sketch Studio and return to workspace">Close <span aria-hidden="true">↗</span></button></div>
+    </header>
+    <div class="sk-body">
+      <div id="skCanvas" class="sk-canvas" role="region" aria-label="Creative canvas">
+        <div class="sk-canvas-topline"><span>CANVAS / <span id="skCanvasState">READY</span></span><span id="skViewport">DESKTOP VIEW</span></div>
+        <div class="sk-stage"><div class="sk-stage-halo" aria-hidden="true"></div><div class="sk-stage-card"><span class="sk-stage-monogram" aria-hidden="true">S</span><div class="sk-stage-copy"><span id="skStageEyebrow">YOUR CREATIVE SPACE</span><h3 id="skStageTitle">A clearer view of what’s next.</h3><p id="skStageDescription">Your design canvas is ready for a verified preview.</p></div><span class="sk-stage-rule" aria-hidden="true"></span></div></div>
+        <div class="sk-canvas-footer"><span id="skCanvasNote">Only verified design work appears here.</span><span>SKETCH STUDIO · PULSEFORGE</span></div>
+      </div>
+      <aside id="skInspector" class="sk-inspector" aria-label="Design details" hidden><div class="sk-inspector-heading"><span>THE DETAILS</span><button id="skInspectorClose" type="button" aria-label="Close design details">×</button></div><h3>Objective context</h3><dl><dt>Objective</dt><dd id="skDetailObjective">—</dd><dt>Site</dt><dd id="skDetailSite">—</dd><dt>Selected revision</dt><dd id="skDetailRevision">—</dd><dt>Task</dt><dd id="skDetailTask">—</dd></dl><p>Revision history, comparisons and critique will appear when available.</p></aside>
+    </div>
+    <footer class="sk-dock"><div class="sk-dock-intro"><span class="sk-dock-spark" aria-hidden="true">✦</span><div><strong>Make it yours with Max</strong><span>Continue the conversation from your workspace.</span></div></div><button id="skReturnMax" type="button">Return to Max <span aria-hidden="true">↗</span></button></footer>
+  </section>
+
   <!-- Max Intelligence Workspace (SPEC-009 / SPEC-045) -->
   <div
     id="maxWorkspace"
@@ -160,6 +179,7 @@
           <p id="mxContextLabel" class="mx-context-label"></p>
         </div>
         <button type="button" class="mx-close" data-mx-close aria-label="Close Max">Close</button>
+        <button type="button" id="mxOpenSketchStudio" class="mx-close" hidden>Open Sketch Studio</button>
       </header>
 
       <div id="mxSwitch" class="mx-switch" hidden role="status"></div>
@@ -270,6 +290,7 @@
   <script src="/shared/operator-outcome-preview.js"></script>
   <script src="/shared/operator-outcome.js"></script>
   <script src="/command-deck/living-command.js"></script>
+  <script src="/command-deck/sketch-studio.js"></script>
   <script src="/command-deck/command-deck.js"></script>
 </body>
 </html>
