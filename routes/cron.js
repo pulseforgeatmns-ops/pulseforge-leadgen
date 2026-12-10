@@ -141,7 +141,6 @@ const CRON_MODULES = {
   emmett:    '../emmettSchedulerCron',
   max:       '../maxAgent',
   rex:       '../rexAgent',
-  sketch:    '../sketchAgent',
   paige:     '../paigeAgent',
   enrich_prospects: '../enrichProspects',
   tiered_enrichment: '../tieredEnrichmentAgent',
@@ -170,6 +169,9 @@ const CRON_MODULES = {
 };
 
 async function runCronAgent(agent, res, query = {}) {
+  if (agent === 'sketch') {
+    return res.status(403).json({ error: 'sketch_direct_invocation_forbidden' });
+  }
   if (!CRON_MODULES[agent]) return res.status(400).json({ error: `Unknown agent: ${agent}` });
   const clientId = normalizeClientId(query.client_id || query.clientId);
 

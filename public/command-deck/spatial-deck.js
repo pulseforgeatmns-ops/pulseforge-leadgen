@@ -69,6 +69,7 @@
   const handlers = {
     onDiscussMax: null,
     onOpenMission: null,
+    onOpenSketchStudio: null,
     onReviewRecommendation: null,
     onAskMax: null,
     escapeHtml: null,
@@ -790,6 +791,15 @@
   function bindDrawerActions(domain) {
     if (!els.drawerBody) return;
 
+    els.drawerBody.querySelectorAll('[data-sketch-objective][data-sketch-site]').forEach(button => {
+      button.addEventListener('click', () => {
+        const objectiveId = button.dataset.sketchObjective;
+        const siteId = button.dataset.sketchSite;
+        closeDomainDrawer();
+        handlers.onOpenSketchStudio?.({ objectiveId, siteId });
+      });
+    });
+
     els.drawerBody.querySelectorAll('[data-cd-explain]').forEach((btn) => {
       btn.addEventListener('click', () => openPriorityExplain(domain));
     });
@@ -980,6 +990,7 @@
             <li>
               <span class="cd-domain-item-title">${esc(o.title)}</span>
               <span class="cd-domain-item-meta">${esc(o.status)}</span>
+              ${o.sketchStudio ? `<button type="button" class="cd-domain-item-action" data-sketch-objective="${esc(o.sketchStudio.objectiveId)}" data-sketch-site="${esc(o.sketchStudio.siteId)}">Open Sketch Studio</button>` : ''}
             </li>`
             )
             .join('')}
@@ -1164,6 +1175,7 @@
     bindElements();
     handlers.onDiscussMax = options.onDiscussMax || null;
     handlers.onOpenMission = options.onOpenMission || null;
+    handlers.onOpenSketchStudio = options.onOpenSketchStudio || null;
     handlers.onReviewRecommendation = options.onReviewRecommendation || null;
     handlers.onAskMax = options.onAskMax || null;
     handlers.escapeHtml = options.escapeHtml || null;

@@ -25,6 +25,8 @@ const { buildLivingCommandBrief, resolveLivingGoogleAds } = require('../services
 router.use(require('./clarity'));
 // SPEC-PENNY-GADS-005 — Penny acquisition Living Workspace (read-only).
 router.use(require('./pennyAcquisitionWorkspace'));
+router.use(require('./sketchStudioShell'));
+router.use(require('./sketchStudioCanvas'));
 const {
   listMissions,
   toCommandDeckCard,
@@ -248,6 +250,24 @@ async function buildSpatialContext(clientId, req, operatorBrief = null) {
       clientId: Number(clientId),
       limit: 10,
     });
+    // Attach only exact, tenant-scoped Sketch site bindings. Multiple sites
+    // for one objective require an explicit selection elsewhere.
+    if (activeObjectives.length) {
+      try {
+        const ids = activeObjectives.map(o => String(o.id));
+        const rows = (await require('../db').query(`SELECT objective_id,site_id FROM sketch_sites
+          WHERE tenant_id=$1 AND objective_id=ANY($2::text[])`, [tenantId, ids])).rows;
+        const sites = new Map();
+        for (const row of rows) sites.set(row.objective_id, [...(sites.get(row.objective_id) || []), row.site_id]);
+        activeObjectives = activeObjectives.map(o => {
+          const linked = sites.get(String(o.id)) || [];
+          return linked.length === 1 ? { ...o, sketchStudio:{ objectiveId:String(o.id), siteId:linked[0] } } : o;
+        });
+      } catch (error) {
+        // Phase 2 schema is not assumed to exist in every environment.
+        console.warn('[command-deck] Sketch site bindings unavailable:', error.message);
+      }
+    }
   } catch (err) {
     console.warn('[command-deck] spatial objectives failed:', err.message);
   }
