@@ -2,7 +2,7 @@
 
 // SPEC-SCOUT-P0-004. Pure observed-evidence decisions; no providers or writes.
 const { createHash } = require('node:crypto');
-const VERSION = 'anchor-facility-research-v2';
+const VERSION = 'anchor-facility-research-v3';
 const FLAG = 'SCOUT_ANCHOR_FACILITY_RECOVERY_ENABLED';
 const MISSION_SCOPED_FACILITIES_VERTICALS = Object.freeze([
   'dealership', 'school', 'campus', 'manufacturer', 'warehouse',
@@ -30,6 +30,13 @@ const text = value => typeof value === 'string' ? value.trim() : '';
 const norm = value => text(value).toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim();
 const unique = values => [...new Set(values.filter(Boolean))];
 const digest = value => createHash('sha256').update(JSON.stringify(value)).digest('hex');
+const MEDICAL_OFFICE_NAMES = Object.freeze([
+  /\bdentist(?:ry)?\b/i,
+  /\bfamily dental\b/i,
+  /\bdental (?:associates|care|clinic|office|practice|center|centre)\b/i,
+  /\bmedical (?:office|clinic|practice|center|centre)\b/i,
+  /\bphysicians? (?:office|clinic|practice)\b/i,
+]);
 
 function observedRows(candidate) {
   return [candidate, ...(Array.isArray(candidate.classificationObservations) ? candidate.classificationObservations : [])];
@@ -77,6 +84,19 @@ function recognizeFacility(candidate) {
   add('restaurant', 'restaurant_foh', /\b(?:restaurant|cafe|bistro|food truck)\b/i, ['restaurant', 'cafe', 'food_truck']);
   add('property_manager', 'commercial_property_management', /\b(?:commercial |industrial )?property manag(?:ement|er)\b/i, []);
   add('commercial_office', 'commercial_facility', /\boffice park\b|\b(?:commercial|professional) office building\b|\bbusiness cent(?:er|re)\b/i, []);
+  // Medical-office searches are approved managed-facility coverage. Only the
+  // observed listing identity or a specific Places type establishes that the
+  // listing is an office; a query, generic health tag or nearby snippet does not.
+  const medicalType = types.find(type => ['dentist', 'doctor'].includes(type));
+  const listingNames = observedRows(candidate).flatMap(row => [row.name, row.companyName, row.company])
+    .filter(value => typeof value === 'string');
+  const medicalName = listingNames.find(value => MEDICAL_OFFICE_NAMES.some(pattern => pattern.test(value)));
+  const nonOffice = listingNames.some(value => /\b(?:supplies|supply|equipment|software|insurance|marketing|laboratory|lab)\b/i.test(value));
+  if (!types.some(type => ['hospital', 'veterinary_care'].includes(type)) && !nonOffice && (medicalType || medicalName)) {
+    found.push({ vertical: 'medical', category: 'medical_office', evidence: medicalType
+      ? { field: 'google_place_type', value: medicalType }
+      : { field: 'observed_business_identity', value: medicalName.slice(0, 600) } });
+  }
   // A college can also carry Google's generic school type.
   const matches = found.some(x => x.vertical === 'campus') ? found.filter(x => x.vertical !== 'school') : found;
   if (matches.length !== 1) return { status: 'ambiguous', vertical: null, category: null,
