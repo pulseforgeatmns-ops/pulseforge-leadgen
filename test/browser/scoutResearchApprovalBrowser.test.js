@@ -177,7 +177,9 @@ test('Scout research approval page and Remember me in Chrome', { timeout: 600000
     await waitText(page, '#grantResult', /Ready to install/);
     const grantText = await text(page, '#grantResult');
     assert.match(grantText, /8 discovery cycles/); assert.match(grantText, /\$5\.00 per UTC day/);
-    assert.match(grantText, /Research policy version/); assert.match(grantText, /scout-research-authorization-v1/);
+    assert.match(grantText, /Research policy version/); assert.match(grantText, /scout-research-authorization-v2/);
+    assert.match(grantText, /Standing cycle ceiling8/);
+    assert.match(grantText, /Bound Max objective[0-9a-f-]{36}/);
     assert.match(grantText, /Email recovery stays in maintenance/);
     assert.equal(await disabled(page, '#installGrant'), true);
     await page.click('#grantConfirm');
