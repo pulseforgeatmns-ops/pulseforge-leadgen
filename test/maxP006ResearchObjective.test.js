@@ -36,7 +36,8 @@ before(async () => {
     CREATE TABLE scout_research_only_cycles(grant_id TEXT, cycle_number INT, tenant_id TEXT, cycle_id TEXT UNIQUE, state TEXT, finished_at TIMESTAMPTZ, lease_expires_at TIMESTAMPTZ, PRIMARY KEY(grant_id, cycle_number));
     CREATE TABLE scout_research_candidates(id BIGSERIAL PRIMARY KEY, tenant_id TEXT, grant_id TEXT, cycle_number INT, name_key TEXT, domain TEXT, vertical TEXT, location TEXT, discovered_at TIMESTAMPTZ DEFAULT clock_timestamp());
     CREATE TABLE scout_research_google_spend(id SERIAL PRIMARY KEY, tenant_id TEXT, grant_id TEXT, cycle_number INT, usage_day DATE, reserved_usd_micros INT, api_usage_id TEXT, state TEXT DEFAULT 'reserved');
-    CREATE TABLE scout_research_only_grants(grant_id TEXT PRIMARY KEY, tenant_id TEXT, revoked_at TIMESTAMPTZ);
+    CREATE TABLE scout_research_only_grants(grant_id TEXT PRIMARY KEY, tenant_id TEXT, revoked_at TIMESTAMPTZ,
+      manifest JSONB DEFAULT '{}'::jsonb, max_cycles INT DEFAULT 8, expires_at TIMESTAMPTZ DEFAULT now()+interval '1 day');
     CREATE TABLE scout_research_cycle_releases(grant_id TEXT, released_cycles INT);
     CREATE TABLE api_spend_policies(provider TEXT PRIMARY KEY, daily_usd_limit NUMERIC, monthly_usd_limit NUMERIC, paused BOOLEAN DEFAULT false);
     CREATE TABLE api_usage_events(id SERIAL PRIMARY KEY, provider TEXT, tenant_id INT, estimated_usd NUMERIC, reserved_usd NUMERIC, created_at TIMESTAMPTZ DEFAULT now());
@@ -228,7 +229,7 @@ test('P6-9 real Google activity needs explicit contract authority and is account
 
 test('P6-10 release and gap waits are derived from the ledger (no memory, no tight poll) and a halt is honoured when admission is off', async () => {
   const o = await fx.admitted(T, contract()); const calls = [];
-  await fx.q(`INSERT INTO scout_research_only_grants VALUES ('gR','10',NULL)`); await fx.q(`INSERT INTO scout_research_cycle_releases VALUES ('gR',1)`);
+  await fx.q(`INSERT INTO scout_research_only_grants(grant_id,tenant_id) VALUES ('gR','10')`); await fx.q(`INSERT INTO scout_research_cycle_releases VALUES ('gR',1)`);
   await fx.q(`INSERT INTO scout_research_only_cycles VALUES ('gR',1,'10','other-cycle','completed',now() - interval '2 days',now())`);
   const fresh = (extra = {}) => createResearchObjectiveRunner({ pool: mkPool(), runCycle: fakeCycle([{ rows: [] }], calls), gapMs: 1, now: () => Date.now(), ...extra });
   const alerts = [];
@@ -258,6 +259,36 @@ test('P6-10 release and gap waits are derived from the ledger (no memory, no tig
   finally { if (priorAdmission === undefined) delete process.env.MAX_AUTONOMOUS_OBJECTIVES; else process.env.MAX_AUTONOMOUS_OBJECTIVES = priorAdmission; process.env.MAX_OBJECTIVE_DRIVER = 'true'; }
   assert.equal(calls.length, before);
   await fx.q(`DELETE FROM scout_research_only_cycles WHERE grant_id='gR'`); await fx.q(`DELETE FROM scout_research_only_grants WHERE grant_id='gR'`); await fx.q(`DELETE FROM scout_research_cycle_releases`);
+});
+
+test('standing root authority schedules successive cycles without a release or fixed gap', async () => {
+  const researchMissionId = 'mission-synthetic', researchMissionHash = 'h'.repeat(64);
+  const expected = require('../services/maxReliability/researchObjectiveContext').deterministicObjectiveId({
+    grantId: 'standing', researchMissionId, researchMissionHash });
+  const o = await fx.admitted(T, contract(), expected); const calls = [];
+  await fx.q(`INSERT INTO scout_research_only_grants(grant_id,tenant_id,manifest,max_cycles)
+    VALUES ('standing','10',$1::jsonb,3)`, [JSON.stringify({ authorizationPolicyVersion: 'scout-research-authorization-v2',
+      researchMissionId, researchMissionHash, objectiveBinding: 'grant_mission_deterministic_v1' })]);
+  const runCycle = async id => {
+    calls.push(id);
+    const n = calls.length;
+    await fx.q(`INSERT INTO scout_research_only_cycles VALUES ('standing',$1,'10',$2,'completed',clock_timestamp(),clock_timestamp())`, [n, id]);
+    return { researchOnly: { cycleNumber: n, retainedCandidates: 0 } };
+  };
+  const runner = createResearchObjectiveRunner({ pool: mkPool(), runCycle });
+  assert.ok((await runner.nextAt([o.rootId])) <= Date.now() + 1000);
+  assert.equal((await runner.advance({ contract: RC, tenantId: T, rootTaskId: o.rootId })).ran, true);
+  assert.equal((await runner.advance({ contract: RC, tenantId: T, rootTaskId: o.rootId })).ran, true);
+  assert.deepEqual(calls, [`obj:${o.rootId}:1`, `obj:${o.rootId}:2`]);
+  for (let i = 0; i < 10; i += 1) await fx.q(`INSERT INTO scout_research_candidates(tenant_id,grant_id,cycle_number,name_key,domain,vertical,location)
+    VALUES ('10','standing',2,$1,$2,'school','Manchester, NH')`, [`standing-${i}`, `standing-${i}.test`]);
+  assert.equal(await runner.nextAt([o.rootId]), null, 'target attainment cannot create a hot scheduling loop');
+  assert.equal((await runner.advance({ contract: RC, tenantId: T, rootTaskId: o.rootId })).reason, 'target_met');
+  await fx.q(`UPDATE scout_research_only_grants SET revoked_at=clock_timestamp() WHERE grant_id='standing'`);
+  assert.equal(await runner.nextAt([o.rootId]), null, 'revocation removes the standing wake');
+  await fx.q(`DELETE FROM scout_research_candidates WHERE grant_id='standing'`);
+  await fx.q(`DELETE FROM scout_research_only_cycles WHERE grant_id='standing'`);
+  await fx.q(`DELETE FROM scout_research_only_grants WHERE grant_id='standing'`);
 });
 
 test('P6-11 the persistent worker is default-off, Tenant 10 only, concurrency one, and started from server.js alone', () => {

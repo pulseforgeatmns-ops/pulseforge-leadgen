@@ -55,7 +55,7 @@ async function bindObjectiveCycle(db, { cycleId, nextMicros = 0, nowMs = Date.no
   const refuse = (reason, extra = {}) => ({ refused: true, reason, ...extra });
   const parsed = parseObjectiveCycleId(cycleId);
   if (!parsed) return refuse('objective_cycle_invalid');
-  const root = (await db.query(`SELECT id, state, immutable_input FROM max_durable_execution_tasks
+  const root = (await db.query(`SELECT id, state, immutable_input, objective_id FROM max_durable_execution_tasks
      WHERE id=$1::uuid AND tenant_id=$2 AND parent_task_id IS NULL
        AND execution_scope->>'kind'='objective_orchestration' AND execution_scope->>'role'='root' FOR SHARE`, [parsed.rootTaskId, TENANT])).rows[0];
   if (!root) return refuse('objective_not_found');
@@ -67,7 +67,8 @@ async function bindObjectiveCycle(db, { cycleId, nextMicros = 0, nowMs = Date.no
   const spend = await objectiveSpend(db, parsed.rootTaskId);
   const auth = evaluateResearchProvider({ contract, provider: 'google_places', halted, nowMs, spentUsd: spend.spentUsd, calls: spend.calls, nextUsd: nextMicros / 1e6 });
   if (!auth.allowed) return refuse(auth.reason, { terminal: auth.terminal === true, spend });
-  return { bound: true, rootTaskId: parsed.rootTaskId, n: parsed.n, spend, remainingUsd: auth.remainingUsd, remainingCalls: auth.remainingCalls };
+  return { bound: true, rootTaskId: parsed.rootTaskId, objectiveId: String(root.objective_id), n: parsed.n,
+    spend, remainingUsd: auth.remainingUsd, remainingCalls: auth.remainingCalls };
 }
 
 module.exports = { bindObjectiveCycle, readHalt, objectiveSpend, isRootId, isObjectiveCycleId, parseObjectiveCycleId, TENANT };

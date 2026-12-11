@@ -4,7 +4,7 @@
  * MAX-P0-006 -- advances ONE Tenant 10 research objective: runs a research-only cycle through the existing grant machinery when (and only
  * when) one is due. It is the driver's `advance` hook; it is never a loop of its own and never polls.
  *
- *  - Every wake is DERIVED from durable state (cycle ledger `obj:<root>:<n>`, the Tenant 10 day-spend ledger, the grant's released allowance);
+ *  - Every wake is DERIVED from durable state (cycle ledger `obj:<root>:<n>`, the Tenant 10 day-spend ledger, the grant authority);
  *    nothing is held in memory, so restarts, UTC days and disconnects change nothing. The runner offers only FUTURE wake times: a blocked or
  *    release-gated objective is retried at the driver's own durable verification-poll cadence (1h..6h, attempt-bounded), never continuously.
  *  - Real Google Places activity needs explicit contract authority (`evaluateResearchProvider`: provider listed, usd/calls caps) checked here
@@ -12,7 +12,8 @@
  *  - A daily-ceiling stop is a WAIT until the next UTC day, not a failure. Only cycle/grant/deadline exhaustion ends the objective, and then
  *    it escalates with the verified progress so far (the ledger keeps every retained business).
  *  - It writes no outreach hold, DNC or setter state (`recordHold` is a recorder, never a writer), and calls no enrichment or send path.
- *  - Cycles beyond the grant's released allowance wait for the operator's existing cycle release; this module never releases one.
+ *  - Historical v1 grants retain their per-cycle release gate. Standing v2 grants are signed to one deterministic objective, bounded to eight cycles,
+ *    and cannot authorize a successor objective.
  */
 const { READS } = require('./outcomeVerifiers/reads');
 const { qualify, TARGET } = require('./outcomeVerifiers/researchDiscovery');
@@ -21,7 +22,7 @@ const binding = require('./researchObjectiveBinding');
 const { PLACES_UPPER_BOUND } = require('../../utils/apiPricing');
 const grants = require('../scoutResearchOnlyGrant');
 const DAY_MS = 86_400_000;
-const DEFAULT_GAP_MS = 6 * 3_600_000;
+const DEFAULT_GAP_MS = 0;
 const BLOCKED_RETRY_MS = 3_600_000;
 const ALERT_COOLDOWN_MS = 6 * 3_600_000;
 const TENANT = '10';
@@ -60,7 +61,7 @@ function createResearchObjectiveRunner({ pool, runCycle, gapMs = DEFAULT_GAP_MS,
     try { alert({ type, tenantId: TENANT, rootTaskId, ...detail }); } catch { /* an alert sink must never break the runner */ }
   };
 
-  /** Ledger view for one root: its cycles, and when the next one may start. */
+  /** Ledger view for one root: its cycles, active lease, and any configured gap. */
   async function ledger(rootTaskId) {
     const { rows } = await pool.query(
       `SELECT cycle_number, cycle_id, state, finished_at, lease_expires_at, clock_timestamp() AS db_now
@@ -104,10 +105,11 @@ function createResearchObjectiveRunner({ pool, runCycle, gapMs = DEFAULT_GAP_MS,
     return { exhausted: spent + searchMicros > cap || providerExhausted, monthlyExhausted: limits.monthlyRemainingMicros !== null && limits.monthlyRemainingMicros < searchMicros };
   }
 
-  /** The grant's operator-released allowance versus cycles already used under the open grant. */
+  /** Historical grants remain release-gated; a v2 grant is bounded by its signed objective and cycle ceiling. */
   async function releaseGated() {
-    const g = (await pool.query("SELECT grant_id FROM scout_research_only_grants WHERE tenant_id=$1 AND revoked_at IS NULL", [TENANT])).rows[0];
+    const g = (await pool.query("SELECT grant_id,manifest FROM scout_research_only_grants WHERE tenant_id=$1 AND revoked_at IS NULL", [TENANT])).rows[0];
     if (!g) return false;
+    if (g.manifest?.authorizationPolicyVersion === 'scout-research-authorization-v2') return false;
     const released = Number((await pool.query('SELECT COALESCE(max(released_cycles),0)::int AS n FROM scout_research_cycle_releases WHERE grant_id=$1', [g.grant_id])).rows[0].n);
     const used = Number((await pool.query('SELECT count(*)::int AS n FROM scout_research_only_cycles WHERE grant_id=$1', [g.grant_id])).rows[0].n);
     return used >= released;
@@ -222,18 +224,31 @@ function createResearchObjectiveRunner({ pool, runCycle, gapMs = DEFAULT_GAP_MS,
   }
 
   /**
-   * Earliest FUTURE moment a root needs a cycle, derived only from durable state: the cycle gap after the last finished cycle, or the next
-   * UTC day when the day ceiling is spent. null = nothing scheduled (the driver wakes on its own durable verification poll; a blocked or
-   * release-gated objective is retried at that cadence, not continuously).
+   * Wake a standing grant when a single cycle can be attempted. The driver has
+   * a 250 ms minimum sleep, single-flight lock and durable cycle lease; grant,
+   * objective and spending checks remain authoritative in advance and claim.
    */
   async function nextAt(rootTaskIds) {
     const t = now(); let best = null;
     const day = await dailyState().catch(() => null);
+    if (!day) return null; // unavailable spending enforcement cannot create an immediate wake loop
+    const grant = (await pool.query("SELECT grant_id,manifest,max_cycles,expires_at FROM scout_research_only_grants WHERE tenant_id=$1 AND revoked_at IS NULL", [TENANT])).rows[0];
+    const expectedObjectiveId = grant?.manifest?.authorizationPolicyVersion === 'scout-research-authorization-v2'
+      ? require('./researchObjectiveContext').deterministicObjectiveId({ grantId: grant.grant_id,
+        researchMissionId: grant.manifest.researchMissionId, researchMissionHash: grant.manifest.researchMissionHash }) : null;
     for (const id of rootTaskIds) {
       if (!binding.isRootId(id)) continue;
+      const root = (await pool.query('SELECT state,objective_id FROM max_durable_execution_tasks WHERE tenant_id=$1 AND id=$2::uuid', [TENANT, id])).rows[0];
+      if (!root || ['completed', 'failed', 'cancelled', 'escalated'].includes(root.state) || await binding.readHalt(pool, id)) continue;
+      const have = await qualifiedCount(id).catch(() => null);
+      if (have === null || have >= TARGET) continue;
       const led = await ledger(id);
       let at = led.readyAt > t ? led.readyAt : null;
       if (day && day.exhausted && !day.monthlyExhausted) at = Math.max(at || 0, nextUtcDay(t));
+      else if (grant?.manifest?.authorizationPolicyVersion === 'scout-research-authorization-v2'
+        && String(root.objective_id) === expectedObjectiveId && Date.parse(grant.expires_at) > t
+        && led.cycles < Number(grant.max_cycles) && !led.inProgress && !day?.monthlyExhausted)
+        at = Math.max(at || 0, t);
       if (at !== null && (best === null || at < best)) best = at;
     }
     return best;

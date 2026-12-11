@@ -52,6 +52,21 @@ test('policy-version grants survive routine deployments and fail closed on polic
   assert.throws(() => grants.validateManifest({ ...current, expectedRevision: 'b'.repeat(40) }), { code: 'research_only_manifest_invalid' });
 });
 
+test('standing authority is objective-bound, bounded, and leaves v1 records valid', () => {
+  const v1 = { ...manifest(), authorizationPolicyVersion: 'scout-research-authorization-v1' };
+  delete v1.expectedRevision;
+  assert.equal(grants.validateManifest(v1).authorizationPolicyVersion, 'scout-research-authorization-v1');
+  const v2 = { ...v1, authorizationPolicyVersion: 'scout-research-authorization-v2',
+    objectiveBinding: 'grant_mission_deterministic_v1' };
+  assert.equal(grants.validateManifest(v2).objectiveBinding, v2.objectiveBinding);
+  for (const change of [m => { delete m.objectiveBinding; }, m => { m.objectiveBinding = 'another_objective'; },
+    m => { m.maxCycles = 9; }, m => { m.dailyGoogleUsdMicros = 5000001; },
+    m => { m.permissions.outbound = true; }]) {
+    const bad = structuredClone(v2); change(bad);
+    assert.throws(() => grants.validateManifest(bad), { code: 'research_only_manifest_invalid' });
+  }
+});
+
 test('outside a claimed cycle nothing is allowed and no meter exists', () => {
   assert.equal(grants.allowsResearchOnlyProvider('research', '10'), false);
   assert.equal(grants.allowsResearchOnlyProvider('google_places', '10'), false);

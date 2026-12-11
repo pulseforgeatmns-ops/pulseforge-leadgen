@@ -47,6 +47,9 @@
     research_only_grant_conflict: 'This approval reference is already recorded for a different grant.',
     research_only_grant_revoked: 'This grant was revoked and cannot be reinstalled.',
     research_only_grant_not_found: 'No grant was found with that ID.',
+    research_only_standing_schema_unavailable: 'The standing research authority migration has not been applied. Installation is blocked.',
+    research_only_objective_not_authorized: 'The Max root is missing, completed, paused, expired, or lacks research authority. Review the active root before approving this grant.',
+    research_only_standing_authority_no_release: 'This objective already has standing cycle authority; no separate cycle release applies.',
     research_only_awaiting_cycle_release: 'The released allowance is used. A separate administrator approval is required for the next research cycle.',
     research_only_release_initial_missing: 'This older grant has no initial cycle release. Revoke it and approve a new grant; no release is backfilled.',
     research_only_release_not_due: 'An approved cycle is still unused or running. Review the next release after it finishes.',
@@ -210,19 +213,20 @@
         ['Reserved Google spend', `${dollars(grant.reservedUsdMicros)} total · ${dollars(todaySpend)} today (UTC) — upper-bound reservations, not Google’s invoice`],
         ['Google limit', `${dollars(grant.dailyGoogleUsdMicros)} per UTC day`],
         ['Cycles remaining', String(grant.cyclesRemaining ?? Math.max(0, max - used))],
-        ['Released cycles', String(grant.releasedCycles ?? 0)],
-        ['Released cycles remaining', String(grant.releasedCyclesRemaining ?? 0)],
+        [grant.authorizationMode === 'standing_objective' ? 'Authorized cycle ceiling' : 'Released cycles', String(grant.releasedCycles ?? 0)],
+        [grant.authorizationMode === 'standing_objective' ? 'Authorized cycles remaining' : 'Released cycles remaining', String(grant.releasedCyclesRemaining ?? 0)],
         ['Window', `${utc(grant.notBefore)} → ${utc(grant.expiresAt)}`],
         [grant.authorizationPolicyVersion ? 'Research policy version' : 'Legacy revision pin', grant.authorizationPolicyVersion || grant.expectedRevision, true],
         [grant.authorizationPolicyVersion ? 'Running policy version' : 'Running revision', grant.revision?.deployed || 'unknown', true],
         ['Research mission', grant.researchMissionId, true],
+        ...(grant.expectedObjectiveId ? [['Bound Max objective', grant.expectedObjectiveId, true]] : []),
         ['Installed', utc(grant.installedAt)],
         ['Checked', utc(grant.observedAt)],
       ]),
       ...renderCandidates(grant.candidates),
-      el('h3', null, 'Cycle release history'),
-      el('ul', { class: 'list' }, (grant.releases || []).map(r => el('li', null,
-        `${r.previous_allowance} → ${r.released_cycles} · administrator ${r.administrator_id} · ${utc(r.created_at)} · ${r.approval_reference}`))));
+      ...(grant.authorizationMode === 'standing_objective' ? [] : [el('h3', null, 'Cycle release history'),
+        el('ul', { class: 'list' }, (grant.releases || []).map(r => el('li', null,
+          `${r.previous_allowance} → ${r.released_cycles} · administrator ${r.administrator_id} · ${utc(r.created_at)} · ${r.approval_reference}`)))]));
     $('revokeArea').hidden = grant.status === 'revoked';
     $('releaseArea').hidden = held || grant.status !== 'awaiting_cycle_release' || !grant.releasedCycles || grant.cycleInProgress;
     sync();
@@ -354,7 +358,7 @@
       el('h3', null, 'Limits'),
       facts([
         ['Maximum cycles', `${preview.maxCycles} discovery cycles`],
-        ['Initially released cycles', String(preview.initiallyReleasedCycles ?? 0)],
+        ['Standing cycle ceiling', String(preview.initiallyReleasedCycles ?? 0)],
         ['Google limit', `${dollars(preview.dailyGoogleUsdMicros)} per UTC day (Google Places only)`],
         ['Starts', utc(preview.notBefore)],
         ['Expires', utc(preview.expiresAt)],
@@ -367,10 +371,11 @@
         el('li', null, 'Outbound stays off. Discoveries are kept apart and never queued for enrichment or email without a separate reconciliation.'),
         el('li', null, `Permitted: ${Object.entries(perms).filter(([, v]) => v).map(([k]) => k).join(', ') || 'none'}. ` +
           `Not permitted: ${Object.entries(perms).filter(([, v]) => !v).map(([k]) => k).join(', ') || 'none'}.`),
-        el('li', null, 'Only the first cycle is released. Each later cycle needs separate administrator approval. The grant also stops at its eight-cycle ceiling, at expiry, on a research authorization policy change, or if pinned state changes. You can revoke it at any time.')),
+        el('li', null, 'The signed grant permits successive cycles for this Max root only. It stops at the eight-cycle ceiling, objective completion, expiry, revocation, or a research authorization policy change.')),
       facts([
         ['Grant ID', preview.grantId, true],
         ['Research mission', m.researchMissionId, true],
+        ['Bound Max objective', preview.expectedObjectiveId, true],
         ['Research mission hash', m.researchMissionHash, true],
         ['Quarantine decision hash', m.quarantineDecisionHash, true],
         ['Recovery control hash', m.recoveryControlHash, true],
@@ -498,7 +503,8 @@
       $('grantResult').hidden = false;
       try {
         renderGrantPreview(await call(API + 'research-only-grant/preview', { approvalRef: $('grantRef').value.trim(), expiresAt,
-          statement: $('grantStatement').value.trim(), researchMissionId: $('grantMissionId').value.trim() }));
+          statement: $('grantStatement').value.trim(), researchMissionId: $('grantMissionId').value.trim(),
+          standingAuthorization: true }));
         say('');
       } catch (error) { state.grantPreview = null; $('grantApprove').hidden = true; $('grantResult').replaceChildren(errorBox(error)); say('Grant preview failed.', 'error'); }
     });
@@ -507,9 +513,9 @@
     const g = state.grantPreview;
     if (!grantInstallable() || !$('grantConfirm').checked) return;
     const answer = await confirmDialog({ title: 'Install research-only grant', action: 'Install grant',
-      description: 'This releases one Scout discovery cycle. Every later cycle needs separate approval. The ceiling, budget, expiry and authorization policy version stay fixed.',
+      description: 'This authorizes successive Scout research cycles for the Max objective derived from this grant and mission, within the fixed cycle, spending and expiry limits.',
       password: true,
-      pairs: [['Maximum cycles', String(g.maxCycles)], ['Initially released cycles', String(g.initiallyReleasedCycles)], ['Google limit', `${dollars(g.dailyGoogleUsdMicros)} per UTC day`],
+      pairs: [['Maximum cycles', String(g.maxCycles)], ['Bound Max objective', g.expectedObjectiveId, true], ['Google limit', `${dollars(g.dailyGoogleUsdMicros)} per UTC day`],
         ['Expires', utc(g.expiresAt)], ['Research policy version', g.authorizationPolicyVersion, true], ['Grant ID', g.grantId, true]] });
     if (!answer) return say('Grant installation cancelled. Nothing was recorded.');
     await busy(async () => {
