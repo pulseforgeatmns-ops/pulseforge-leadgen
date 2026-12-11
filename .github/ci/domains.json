@@ -57,9 +57,21 @@
       "label": "Max orchestration workspace",
       "classification": "DOMAIN_CRITICAL",
       "reason": "Max packages, workspace routing, briefing, and operator surfaces"
+    },
+    "sketch": {
+      "label": "Sketch isolated integration",
+      "classification": "DOMAIN_CRITICAL",
+      "reason": "Sketch admission, artifacts, rendering, Studio, receipts and P0 guard preservation"
     }
   },
   "domainPaths": {
+    "sketch": [
+      "packages/max/sketch/",
+      "test/sketch",
+      "public/command-deck/sketch-studio",
+      "migrations/*sketch*",
+      ".github/ci/sketch-browser.Dockerfile"
+    ],
     "signal-v1": [
       "packages/signal-v1/",
       "services/signalOperator/",

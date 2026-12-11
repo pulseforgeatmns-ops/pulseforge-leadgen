@@ -42,6 +42,7 @@ const EXECUTION_INTENTS = Object.freeze({
   EXECUTE_OUTBOUND: 'EXECUTE_OUTBOUND',
   OPERATOR_APPROVED: 'OPERATOR_APPROVED',
   REVIEW_CLARITY_RECOMMENDATION: 'REVIEW_CLARITY_RECOMMENDATION',
+  SKETCH_ADMISSION: 'SKETCH_ADMISSION',
 });
 
 const INTENT_SET = new Set(Object.values(EXECUTION_INTENTS));
@@ -104,6 +105,7 @@ const PENDING_KIND_TO_INTENT = Object.freeze({
 
 const INTENT_SPECIALISTS = Object.freeze({
   [EXECUTION_INTENTS.REVIEW_CLARITY_RECOMMENDATION]: 'operator',
+  [EXECUTION_INTENTS.SKETCH_ADMISSION]: 'max',
   [EXECUTION_INTENTS.APPROVE_PLAN]: 'max',
   [EXECUTION_INTENTS.APPROVE_DISCOVERY]: 'scout',
   [EXECUTION_INTENTS.START_DISCOVERY]: 'scout',
@@ -217,6 +219,7 @@ function createExecutionRequest(input = {}) {
   const runtimeOwner = asText(input.runtimeOwner)
     || (input.mission ? resolveMissionRuntimeOwner(input.mission) : null)
     || (missionId ? resolveMissionRuntimeOwner(missionId) : null)
+    || (intent === EXECUTION_INTENTS.SKETCH_ADMISSION ? 'max_objective' : null)
     || RUNTIME_OWNERS.AMO;
 
   const record = {

@@ -1,0 +1,12 @@
+{
+  "state": "verified",
+  "operation": "rollback",
+  "expectedBaseline": "current",
+  "restoredDeploymentId": "old",
+  "receiptHash": "e35c6767c668b7a16a1ed246fa503e69b528d5f91a15fd003ccd23c0bd921ab2",
+  "verificationHash": "d716aedf26ed7cb9ee822bcfac661bff1ad9a1f12e23d96410c823088f860288",
+  "adapterCalls": {
+    "stage": 1,
+    "activate": 1
+  }
+}

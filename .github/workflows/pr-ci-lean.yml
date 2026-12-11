@@ -481,6 +481,64 @@ jobs:
           retention-days: 3
           if-no-files-found: warn
 
+  sketch:
+    name: Sketch isolated integration
+    needs: plan
+    if: contains(fromJSON(needs.plan.outputs.suites), 'sketch')
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    env:
+      DATABASE_URL: postgresql://localhost:1/pulseforge_test_only
+      DATABASE_SSL: 'false'
+      PUPPETEER_SKIP_DOWNLOAD: 'true'
+      PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD: '1'
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Install disposable PostgreSQL prerequisites
+        id: postgres
+        uses: ./.github/actions/setup-postgres-environment
+      - run: npm ci --ignore-scripts
+      - name: Sketch contracts, admission, artifacts, creative logic, Studio and receipts
+        run: node --test test/sketchPhase1.test.js test/sketchPhase2.test.js test/sketchPhase3.test.js test/sketchPhase4.test.js test/sketchPhase6.test.js test/sketchPhase8.test.js test/sketchStudioShell.test.js test/sketchStageA.test.js
+      - name: Sketch isolated PostgreSQL admission, artifacts, resources and receipts
+        run: |
+          set -euo pipefail
+          export PATH="${{ steps.postgres.outputs.bindir }}:$PATH"
+          pg_dir="$(mktemp -d)"
+          initdb -D "$pg_dir" -A trust --no-instructions >/dev/null
+          pg_ctl -D "$pg_dir" -o "-h 127.0.0.1 -p 55439 -k $pg_dir" -l "$RUNNER_TEMP/sketch-postgres.log" start >/dev/null || {
+            cat "$RUNNER_TEMP/sketch-postgres.log"
+            exit 1
+          }
+          trap 'pg_ctl -D "$pg_dir" stop -m immediate >/dev/null' EXIT
+          index=0
+          for test_file in test/sketchStageA.test.js test/sketchPhase2Postgres.test.js test/sketchPhase3Postgres.test.js test/sketchPhase4Postgres.test.js test/sketchPhase6Postgres.test.js; do
+            index=$((index + 1))
+            db_name="sketch_ci_$index"
+            createdb -h 127.0.0.1 -p 55439 "$db_name"
+            SKETCH_TEST_DATABASE_URL="postgresql://127.0.0.1:55439/$db_name" node --test "$test_file"
+          done
+          node --test test/sketchStageBPostgres.test.js test/sketchPublicationReceiptsPostgres.test.js
+      - uses: browser-actions/setup-chrome@v1
+        id: sketch-chrome
+      - name: Sketch Studio and publication browser regressions
+        env:
+          SKETCH_TEST_CHROME_PATH: ${{ steps.sketch-chrome.outputs.chrome-path }}
+        run: node --test --test-concurrency=1 test/sketchStudioShellBrowser.test.js test/sketchPhase6Browser.test.js test/sketchPhase7Browser.test.js test/sketchPhase8Browser.test.js test/sketchPhase8StudioBrowser.test.js
+      - name: Phase 3 and 4 rendering in offline Chromium container
+        run: |
+          docker build -f .github/ci/sketch-browser.Dockerfile -t sketch-browser-ci .github/ci
+          docker run --rm --network none --read-only --tmpfs /tmp:rw,exec,mode=1777,size=1g --shm-size=1g --cap-drop ALL --security-opt no-new-privileges \
+            -v "$PWD:/workspace:ro" -w /workspace \
+            -e SKETCH_TEST_OFFLINE_CONTAINER=1 -e DATABASE_URL=postgresql://localhost:1/pulseforge_test_only \
+            -e SKETCH_TEST_CHROME_PATH=/usr/bin/chromium -e HOME=/tmp -e XDG_CONFIG_HOME=/tmp/.config -e XDG_CACHE_HOME=/tmp/.cache \
+            sketch-browser-ci sh -c 'node -e '\''require("puppeteer").launch({headless:true,executablePath:"/usr/bin/chromium",args:["--no-sandbox","--disable-setuid-sandbox","--disable-background-networking"],pipe:true,dumpio:true}).then(b=>b.close())'\'' && node --test --test-concurrency=1 test/sketchPhase3Browser.test.js test/sketchPhase4Browser.test.js'
+      - name: P0 external-action guard preservation
+        run: node --require ./test/helpers/denyExternalProviders.cjs --test test/maxReliabilityPolicy.test.js test/maxDurableOwnershipStructure.test.js test/maxP005PackageBStructure.test.js
+
   gate:
     name: PR CI gate
     needs:
@@ -496,6 +554,7 @@ jobs:
       - anchor-canonical-outbound
       - studio-substral
       - max
+      - sketch
     if: always()
     runs-on: ubuntu-latest
     steps:
@@ -513,6 +572,7 @@ jobs:
           CANONICAL: ${{ needs.anchor-canonical-outbound.result }}
           SUBSTRAL: ${{ needs.studio-substral.result }}
           MAX: ${{ needs.max.result }}
+          SKETCH: ${{ needs.sketch.result }}
           SUITES: ${{ needs.plan.outputs.suites }}
         run: |
           set -euo pipefail
@@ -534,6 +594,7 @@ jobs:
             'anchor-canonical-outbound': process.env.CANONICAL,
             'studio-substral': process.env.SUBSTRAL,
             max: process.env.MAX,
+            sketch: process.env.SKETCH,
           };
           const failures = [];
           for (const suite of suites) {

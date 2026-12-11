@@ -1,0 +1,42 @@
+{
+  "workflow": "fixture",
+  "maxTurnCalls": 0,
+  "executionAdmissions": 0,
+  "viewports": [
+    {
+      "name": "desktop",
+      "width": 1440,
+      "documentWidth": 1440,
+      "imageAlt": "Verified desktop browser screenshot of rev-1, / (approved)",
+      "canvasWidth": 1110,
+      "studioWidth": 1440,
+      "returnVisible": true,
+      "returnHeight": 42,
+      "dialogCount": 1
+    },
+    {
+      "name": "tablet",
+      "width": 820,
+      "documentWidth": 820,
+      "imageAlt": "Verified tablet browser screenshot of rev-1, / (approved)",
+      "canvasWidth": 820,
+      "studioWidth": 820,
+      "returnVisible": true,
+      "returnHeight": 42,
+      "dialogCount": 1
+    },
+    {
+      "name": "mobile",
+      "width": 390,
+      "documentWidth": 390,
+      "imageAlt": "Verified mobile browser screenshot of rev-1, / (approved)",
+      "canvasWidth": 390,
+      "studioWidth": 390,
+      "returnVisible": true,
+      "returnHeight": 44,
+      "dialogCount": 1
+    }
+  ],
+  "returnFocus": true,
+  "draftRestored": true
+}

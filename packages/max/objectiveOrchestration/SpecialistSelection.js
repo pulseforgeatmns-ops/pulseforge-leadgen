@@ -532,9 +532,13 @@ function makeSelector(registryEntries) {
 
     if (requestReasons.length) return refuse(requestReasons);
 
-    // Candidate universe: EVERY registry entry plus every non-internal policy entry. Each is judged and listed.
+    // Dormant registry entries cannot affect an unrelated selection or its explanation.
+    // Keep one when its capability was requested so refusal remains explainable.
     const keys = new Map();
-    for (const e of registryEntries) keys.set(capabilityKey(e.specialist, e.capability), { specialist: e.specialist, capability: e.capability });
+    for (const e of registryEntries) {
+      if (e.callable !== true && e.capability !== norm.capability) continue;
+      keys.set(capabilityKey(e.specialist, e.capability), { specialist: e.specialist, capability: e.capability });
+    }
     for (const p of Object.values(ELIGIBILITY_POLICY)) if (!p.internal) keys.set(capabilityKey(p.specialist, p.capability), { specialist: p.specialist, capability: p.capability });
     const candidates = [...keys.entries()].sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0)).map(([, v]) => v);
 

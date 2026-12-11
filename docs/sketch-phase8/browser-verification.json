@@ -1,0 +1,50 @@
+{
+  "destinationId": "fixture-destination",
+  "deploymentId": "deployment-1",
+  "candidateHash": "888d10931dfa47b077e012c593744de78bc44fc8dfd99141e769c1a299e0050e",
+  "sourceContentHash": "e3b9e60536d798852195a047609fb05ffc9c63d1a06f18e667f3d3aee653041a",
+  "evidenceHash": "891f18427c989f872f826671229c9932fcf7e7d7121e1ab7349887b4b95fc2d1",
+  "checks": {
+    "destination": true,
+    "liveIdentity": true,
+    "source": true,
+    "routes": true,
+    "responsive": true,
+    "navigation": true,
+    "safeInteractions": true,
+    "assets": true,
+    "accessibility": true
+  },
+  "screenshots": [
+    {
+      "route": "/",
+      "viewport": "desktop",
+      "sha256": "bf0aebf51f16b7a2fc21827190e38f26d8783ac9b35814dc2702174f7e2e3e29"
+    },
+    {
+      "route": "/",
+      "viewport": "tablet",
+      "sha256": "f42bd780ca2fe0af67df641b4d214acd940abf35902c58b38e217146ea279d26"
+    },
+    {
+      "route": "/",
+      "viewport": "mobile",
+      "sha256": "149634e12fb7e36ab95d62a23097cb708b8b065a50024d87d4a5c15b9b42f47f"
+    },
+    {
+      "route": "/about",
+      "viewport": "desktop",
+      "sha256": "b45c8da1105835ab533e0b4341ff60c54f5c5c0f80016760ed33e8b18b1fbea5"
+    },
+    {
+      "route": "/about",
+      "viewport": "tablet",
+      "sha256": "c5d277b93f652ccf8e5d307adbaef301ce557e6f0af3532a53f6f99a4acb2cd8"
+    },
+    {
+      "route": "/about",
+      "viewport": "mobile",
+      "sha256": "b3745a93c9074f1726eab831ac38261f4590ed9e4eef905657783bdf7f38075f"
+    }
+  ]
+}

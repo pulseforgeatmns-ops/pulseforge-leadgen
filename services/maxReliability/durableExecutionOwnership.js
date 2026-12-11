@@ -552,8 +552,17 @@ function createDurableExecutionOwnership(pool, options = {}) {
     const admitted = await db.query("SELECT detail->>'planFingerprint' AS fp FROM max_durable_execution_task_events WHERE tenant_id=$1 AND task_id=$2 AND event='objective_plan_admitted' ORDER BY id LIMIT 1", [fam.tenantId, fam.rootId]);
     const planFp = (admitted.rows[0] && admitted.rows[0].fp) || null;
     const decisions = await db.query("SELECT task_id, detail->>'decision' AS decision FROM max_durable_execution_task_events WHERE tenant_id=$1 AND event='objective_correction_decision' AND task_id = ANY($2::uuid[])", [fam.tenantId, ids]);
+    const sketchMode = fam.root.immutable_input && fam.root.immutable_input.sketchObjectiveMode;
+    const windowRow = sketchMode ? (await db.query('SELECT state FROM sketch_objective_turn_windows WHERE tenant_id=$1 AND root_task_id=$2', [fam.tenantId,fam.rootId])).rows[0] : null;
+    if (sketchMode && !windowRow) throw error('objective_family_inconsistent','The Sketch turn window is missing.');
+    const turnWindow = windowRow?.state || null;
+    const turnIds = sketchMode ? new Set((await db.query('SELECT child_task_id::text AS id FROM sketch_objective_turns WHERE tenant_id=$1 AND root_task_id=$2',
+      [fam.tenantId,fam.rootId])).rows.map((r)=>r.id)) : new Set();
+    if (fam.children.some((r)=>r.execution_scope?.sketchTurn === true ? !turnIds.has(String(r.id)) : turnIds.has(String(r.id))))
+      throw error('objective_family_inconsistent','An unclassified Sketch turn child is present.');
     return PR.buildFamily({
       root: { id: String(fam.root.id), state: fam.root.state, planFingerprint: planFp },
+      turnWindow,
       children: fam.children.map((r) => ({ id: String(r.id), logicalKey: r.logical_key, state: r.state, executionScope: r.execution_scope, parentTaskId: String(r.parent_task_id), specialist: r.specialist, immutableInput: r.immutable_input })),
       edges: edges.rows.map((e) => ({ taskId: String(e.task_id), dependsOnTaskId: String(e.depends_on_task_id) })),
       requirements: reqs.rows.map((e) => ({ taskId: String(e.task_id), dependsOnTaskId: String(e.depends_on_task_id), requirement: e.requirement })),
@@ -685,6 +694,10 @@ function createDurableExecutionOwnership(pool, options = {}) {
   async function acceptOn(db, input = {}) {
     const tenantId = text(input.tenantId, 'tenantId'); const logicalKey = text(input.logicalKey, 'logicalKey'); const specialist = text(input.specialist, 'specialist');
     const executionScope = json(input.executionScope, {}); const immutableInput = json(input.immutableInput, {}); const dependencyRefs = json(input.dependencyRefs, []);
+    const sketchRootPolicy = executionScope.kind === 'objective_orchestration' && executionScope.role === 'root'
+      && immutableInput.sketchObjectiveMode
+      ? require('../../packages/max/sketch/StageBTurn').validateSketchTurnPolicyV1(immutableInput.sketchObjectiveMode)
+      : null;
     if (!Array.isArray(dependencyRefs)) throw error('durable_task_invalid', 'dependencyRefs must be an array.');
     const deadlineAt = deadlineOf(input.deadlineAt); const retryBudget = retryBudgetOf(input.retryBudget);
     const parentTaskId = input.parentTaskId || null;
@@ -707,6 +720,16 @@ function createDurableExecutionOwnership(pool, options = {}) {
         ON CONFLICT DO NOTHING RETURNING *`, [taskId, tenantId, input.objectiveId || null, input.missionId || null, parentTaskId, logicalKey, fingerprint, specialist,
         JSON.stringify(executionScope), JSON.stringify(immutableInput), JSON.stringify(dependencyRefs), deadlineAt, retryBudget]);
       if (inserted.rows[0]) {
+        if (sketchRootPolicy) {
+          const B = require('../../packages/max/sketch/StageBTurn');
+          await db.query(`INSERT INTO sketch_objective_turn_windows
+            (tenant_id,root_task_id,objective_id,mode,policy_hash,policy,state,synthetic)
+            VALUES($1,$2,$3,'sketch_turns_v1',$4,$5::jsonb,'open',TRUE)`,
+          [tenantId,taskId,input.objectiveId,B.fingerprint(sketchRootPolicy),JSON.stringify(sketchRootPolicy)]);
+          await db.query(`INSERT INTO sketch_objective_window_events
+            (tenant_id,root_task_id,event_type,detail) VALUES($1,$2,'open',$3::jsonb)`,
+          [tenantId,taskId,JSON.stringify({policyHash:B.fingerprint(sketchRootPolicy)})]);
+        }
         if (dependencyTaskIds.length) await db.query('INSERT INTO max_durable_execution_task_dependencies(tenant_id,task_id,depends_on_task_id) SELECT $1,$2,unnest($3::uuid[])', [tenantId, taskId, dependencyTaskIds]);
         const status = await dependencyStatus(db, tenantId, taskId);
         let accepted = inserted.rows[0];
@@ -1368,7 +1391,35 @@ function createDurableExecutionOwnership(pool, options = {}) {
     const sups = packageC ? (await db.query('SELECT * FROM max_p005_objective_supersessions WHERE tenant_id=$1 AND root_task_id=$2 ORDER BY step_id, ordinal', [tenantId, rootTaskId])).rows : [];
     const replacementIds = new Set(sups.map((x) => String(x.replacement_task_id)));
     // Correction children are NOT merely excluded: they are validated independently below.
-    const rows = allRows.filter((r) => !replacementIds.has(String(r.id)));
+    const sketchMode = root.immutable_input && root.immutable_input.sketchObjectiveMode;
+    const turnRows = sketchMode ? (await db.query('SELECT * FROM sketch_objective_turns WHERE tenant_id=$1 AND root_task_id=$2 ORDER BY ordinal', [tenantId,rootTaskId])).rows : [];
+    const turnIds = new Set(turnRows.map((t) => String(t.child_task_id)));
+    if (sketchMode) {
+      const B = require('../../packages/max/sketch/StageBTurn');
+      let policy;
+      try { policy = B.validateSketchTurnPolicyV1(sketchMode); } catch (_) { bad('sketch_mode_invalid'); }
+      const window = (await db.query('SELECT * FROM sketch_objective_turn_windows WHERE tenant_id=$1 AND root_task_id=$2', [tenantId,rootTaskId])).rows[0];
+      if (!window || window.policy_hash !== B.fingerprint(policy) || window.objective_id !== objectiveId) bad('sketch_window');
+      if (turnRows.length > policy.maxTurns || turnIds.size !== turnRows.length) bad('sketch_turn_count');
+      for (let i=0;i<turnRows.length;i++) {
+        const t=turnRows[i];
+        if (Number(t.ordinal)!==i+1 || t.objective_id!==objectiveId || t.tenant_id!==tenantId) bad('sketch_turn_ordinal');
+        const task=allRows.find((r)=>String(r.id)===String(t.child_task_id));
+        const delegation=(await db.query('SELECT * FROM specialist_delegations WHERE tenant_id=$1 AND id=$2',[tenantId,t.delegation_id])).rows[0];
+        const identity=(await db.query('SELECT * FROM sketch_cer_admission_identities WHERE tenant_id=$1 AND logical_request_key=$2',[tenantId,t.logical_request_key])).rows[0];
+        const snap=identity && (await db.query('SELECT snapshot FROM sketch_admission_context_snapshots WHERE tenant_id=$1 AND snapshot_hash=$2',[tenantId,identity.snapshot_hash])).rows[0];
+        if (!task || !delegation || !identity || !snap || identity.cer_id!==t.cer_id || identity.admission_fingerprint!==t.admission_fingerprint
+          || task.specialist!=='sketch' || task.execution_scope?.sketchTurn!==true || task.immutable_input?.executionFingerprint!==t.execution_fingerprint
+          || task.immutable_input?.delegationId!==String(t.delegation_id) || task.immutable_input?.snapshotHash!==t.snapshot_hash
+          || String(task.parent_task_id)!==rootTaskId || String(task.objective_id)!==objectiveId
+          || delegation.specialist!=='sketch' || delegation.capability!==t.capability || delegation.authority!==t.authority
+          || delegation.business_context?.objectiveStep?.rootTaskId!==rootTaskId) bad('sketch_turn_binding');
+        try { B.validateSketchObjectiveTurnV1(t,snap.snapshot); } catch (_) { bad('sketch_turn_integrity'); }
+        const admitted=(await db.query("SELECT count(*)::int AS n FROM sketch_objective_turn_events WHERE tenant_id=$1 AND logical_request_key=$2 AND event_type='admitted'",[tenantId,t.logical_request_key])).rows[0].n;
+        if (admitted!==1) bad('sketch_turn_event');
+      }
+    }
+    const rows = allRows.filter((r) => !replacementIds.has(String(r.id)) && !turnIds.has(String(r.id)));
     if (allRows.some((r) => r.immutable_input && r.immutable_input.correction !== undefined && !replacementIds.has(String(r.id)))) bad('correction_without_supersession');
     if (!Array.isArray(detail.children) || !Array.isArray(detail.childTaskIds) || rows.length !== derived.length
       || detail.children.length !== derived.length || detail.childTaskIds.length !== derived.length) bad('child_count');
@@ -1736,6 +1787,239 @@ function createDurableExecutionOwnership(pool, options = {}) {
         return { admitted: true, replay: false, rootTaskId, planIdentity, planFingerprint: validated.fingerprint, children };
       });
     } catch (err) { throw classifyFailure(err); }
+  }
+
+  /** Sketch Stage B: one fixture-confined, non-claimable turn in this store's transaction. */
+  async function admitSketchObjectiveTurn(input = {}) {
+    if (!process.env.NODE_TEST_CONTEXT || input.fixtureOnly !== true
+        || typeof options.sketchStageBFixtureAuthority !== 'function') {
+      throw error('sketch_stage_b_authority_unavailable', 'Approved Sketch role, root and resource policy is unavailable.');
+    }
+    const tenantId = text(input.tenantId, 'tenantId');
+    const rootTaskId = text(input.rootTaskId, 'rootTaskId');
+    const logicalRequestKey = text(input.logicalRequestKey, 'logicalRequestKey');
+    const actor = input.actor;
+    if (!actor || !actor.id || String(actor.authorizedTenantId) !== tenantId) throw error('sketch_stage_b_unauthorized', 'Tenant-bound actor required.');
+    const B = require('../../packages/max/sketch/StageBTurn');
+    const A = require('../../packages/max/sketch/StageAContracts');
+    const C = require('../../packages/max/objectiveOrchestration/ObjectiveContract');
+    const { createDelegation, OBJECTIVE_ADMISSION } = require('../../packages/max/specialistDelegation');
+    const { createPostgresStore } = require('../../packages/max/specialistDelegation/Store');
+    return tx(async (db) => {
+      await db.query("SET LOCAL lock_timeout = '5000ms'");
+      const identity = (await db.query(`SELECT * FROM sketch_cer_admission_identities
+        WHERE tenant_id=$1 AND logical_request_key=$2 FOR UPDATE`, [tenantId, logicalRequestKey])).rows[0];
+      if (!identity || identity.state !== 'proposal_recorded' || identity.synthetic !== true)
+        throw error('sketch_stage_b_stage_a_missing', 'A synthetic, recorded Stage A identity is required.');
+      const saved = (await db.query(`SELECT * FROM sketch_admission_context_snapshots
+        WHERE tenant_id=$1 AND snapshot_hash=$2`, [tenantId, identity.snapshot_hash])).rows[0];
+      if (!saved) throw error('sketch_stage_b_snapshot_invalid', 'Admission snapshot is missing.');
+      let snapshot;
+      try { snapshot = A.validateSketchAdmissionContextSnapshotV1(saved.snapshot); }
+      catch (cause) { throw error('sketch_stage_b_snapshot_invalid', 'Admission snapshot failed integrity validation.', { cause }); }
+      const { canonicalHash: _hash, synthetic: _synthetic, ...fields } = snapshot;
+      const proposal = A.createSketchAdmissionProposalV1(fields);
+      if (snapshot.synthetic !== true || saved.synthetic !== true || snapshot.canonicalHash !== identity.snapshot_hash
+          || proposal.admissionFingerprint !== identity.admission_fingerprint || identity.objective_id !== snapshot.objective.id
+          || String(actor.id) !== snapshot.actor.id || snapshot.tenantId !== tenantId)
+        throw error('sketch_stage_b_identity_conflict', 'Stage A identity and authoritative snapshot disagree.');
+      const root = await lockTask(db, tenantId, rootTaskId);
+      if (!root || !isObjectiveRoot(root) || root.specialist !== 'max_objective' || root.mission_id !== null
+          || String(root.objective_id) !== snapshot.objective.id || !root.immutable_input?.sketchObjectiveMode)
+        throw error('sketch_stage_b_root_invalid', 'Sketch turns require an explicitly opted-in canonical root.');
+      const policy = B.validateSketchTurnPolicyV1(root.immutable_input.sketchObjectiveMode);
+      const contract = C.validateObjectiveContract(root.immutable_input.contract, { allowExpired:true });
+      if (Number(root.immutable_input.objectiveRevision) !== snapshot.objective.contractVersion)
+        throw error('sketch_stage_b_objective_stale', 'Objective contract revision changed.');
+      const plan = (await db.query(`SELECT detail FROM max_durable_execution_task_events
+        WHERE tenant_id=$1 AND task_id=$2 AND event='objective_plan_admitted'`, [tenantId, rootTaskId])).rows;
+      if (plan.length !== 1) throw error('sketch_stage_b_plan_missing', 'The root requires one immutable initial plan.');
+      await verifyAdmittedPlan(db, tenantId, root, contract, plan[0].detail);
+      const prior = (await db.query(`SELECT * FROM sketch_objective_turns
+        WHERE tenant_id=$1 AND logical_request_key=$2`, [tenantId, logicalRequestKey])).rows[0];
+      if (prior) {
+        if (String(prior.root_task_id) !== rootTaskId || prior.cer_id !== identity.cer_id || prior.admission_fingerprint !== identity.admission_fingerprint)
+          throw error('sketch_stage_b_replay_conflict', 'Turn identity was previously bound to another root or CER.');
+        try { B.validateSketchObjectiveTurnV1(prior, snapshot); }
+        catch (cause) { throw error('sketch_stage_b_replay_conflict', 'Persisted turn failed integrity validation.', { cause }); }
+        const task = (await db.query('SELECT * FROM max_durable_execution_tasks WHERE tenant_id=$1 AND id=$2', [tenantId, prior.child_task_id])).rows[0];
+        const delegation = (await db.query('SELECT * FROM specialist_delegations WHERE tenant_id=$1 AND id=$2', [tenantId, prior.delegation_id])).rows[0];
+        if (!task || !delegation || task.immutable_input?.executionFingerprint !== prior.execution_fingerprint
+            || task.immutable_input?.delegationId !== String(prior.delegation_id) || task.immutable_input?.snapshotHash !== snapshot.canonicalHash
+            || delegation.specialist !== 'sketch' || delegation.capability !== prior.capability || delegation.authority !== prior.authority)
+          throw error('sketch_stage_b_replay_conflict', 'Persisted task or delegation binding is inconsistent.');
+        return { admitted:true, replay:true, executable:false, cerId:identity.cer_id, turnId:String(prior.turn_id), ordinal:prior.ordinal,
+          taskId:String(prior.child_task_id), delegationId:String(prior.delegation_id), executionFingerprint:prior.execution_fingerprint };
+      }
+      const now=(await db.query('SELECT clock_timestamp() AS now')).rows[0].now;
+      if (Date.parse(snapshot.limits.deadlineAt)>Date.parse(contract.deadlineAt)
+          || Date.parse(snapshot.limits.deadlineAt)<=now.getTime())
+        throw error('sketch_stage_b_deadline_invalid','The turn deadline exceeds or outlives the root contract.');
+      if (TERMINAL.includes(root.state)) throw error('sketch_stage_b_root_terminal', 'A terminal root cannot admit turns.');
+      const objective = (await db.query(`SELECT id::text,tenant_id,status,updated_at FROM operator_objectives
+        WHERE id::text=$1 AND tenant_id=$2 FOR SHARE`, [snapshot.objective.id, tenantId])).rows[0];
+      if (!objective || objective.status !== 'active') throw error('sketch_stage_b_objective_stale', 'Objective is unavailable or inactive.');
+      const site = (await db.query(`SELECT * FROM sketch_sites WHERE tenant_id=$1 AND site_id=$2 FOR SHARE`,
+        [tenantId, snapshot.target.siteId])).rows[0];
+      if (!site || site.objective_id !== snapshot.objective.id
+          || (options.sketchStageBRequireAuthoritativeGrants === true
+            ? ![(site.current_revision_id||null),(site.approved_revision_id||null)].includes(snapshot.baseline.siteRevisionId)
+            : (site.current_revision_id || null) !== snapshot.baseline.siteRevisionId))
+        throw error('sketch_stage_b_revision_stale', 'Site or source revision changed.');
+      if (snapshot.baseline.parentArtifactId) {
+        const source = (await db.query(`SELECT a.artifact_id FROM sketch_artifacts a
+          JOIN sketch_blob_refs b ON b.tenant_id=a.tenant_id AND b.blob_id=a.blob_id
+          WHERE a.tenant_id=$1 AND a.site_id=$2 AND a.revision_id=$3 AND a.artifact_id=$4
+            AND a.kind='source_bundle' AND b.sha256=$5 AND b.state='committed'`,
+        [tenantId,snapshot.target.siteId,snapshot.baseline.siteRevisionId,snapshot.baseline.parentArtifactId,snapshot.baseline.contentHash])).rows[0];
+        if (!source) throw error('sketch_stage_b_revision_stale', 'Parent source artifact is unavailable or changed.');
+      }
+      // Package 3's opt-in fixture exercises the same locked authority reads
+      // that a separately approved production policy would require. Legacy
+      // Package 2 fixtures remain synthetic and non-executing.
+      const contextAuthority = options.sketchStageBRequireAuthoritativeGrants === true
+        ? await require('../../packages/max/sketch/ContextAuthority').revalidateStageB({db,snapshot,actor}) : null;
+      const grant = await options.sketchStageBFixtureAuthority({db,tenantId,actor,root,objective,site,snapshot,policy});
+      if (!grant || grant.synthetic !== true || grant.authorized !== true || grant.role !== snapshot.actor.role
+          || grant.budgetAuthorizationRef !== snapshot.limits.budgetAuthorizationRef
+          || grant.siteId !== snapshot.target.siteId || grant.snapshotHash !== snapshot.canonicalHash
+          || typeof grant.remainingChargeMicros !== 'string' || !/^(0|[1-9]\d*)$/.test(grant.remainingChargeMicros)
+          || BigInt(grant.remainingChargeMicros)<BigInt(snapshot.limits.maximumChargeMicros)
+          || !Number.isSafeInteger(grant.remainingProviderCalls)
+          || grant.remainingProviderCalls<snapshot.limits.maximumProviderCalls)
+        throw error('sketch_stage_b_unauthorized', 'Fixture role or resource authorization is missing.');
+      if (contextAuthority && (contextAuthority.snapshot.canonicalHash!==snapshot.canonicalHash
+          || BigInt(contextAuthority.remainingChargeMicros)<BigInt(snapshot.limits.maximumChargeMicros)
+          || contextAuthority.remainingProviderCalls<snapshot.limits.maximumProviderCalls))
+        throw error('sketch_stage_b_context_stale','Authoritative context or resource grant changed.');
+      const window = (await db.query(`INSERT INTO sketch_objective_turn_windows
+        (tenant_id,root_task_id,objective_id,mode,policy_hash,policy,state,synthetic)
+        VALUES($1,$2,$3,'sketch_turns_v1',$4,$5::jsonb,'open',TRUE)
+        ON CONFLICT(tenant_id,root_task_id) DO NOTHING RETURNING *`,
+        [tenantId,rootTaskId,snapshot.objective.id,B.fingerprint(policy),JSON.stringify(policy)])).rows[0]
+        || (await db.query('SELECT * FROM sketch_objective_turn_windows WHERE tenant_id=$1 AND root_task_id=$2', [tenantId,rootTaskId])).rows[0];
+      if (!window || window.state !== 'open' || window.policy_hash !== B.fingerprint(policy))
+        throw error('sketch_stage_b_window_closed', 'The creative turn window is not open.');
+      const turns = (await db.query('SELECT count(*)::int AS n,coalesce(max(ordinal),0)::int AS ordinal FROM sketch_objective_turns WHERE tenant_id=$1 AND root_task_id=$2', [tenantId,rootTaskId])).rows[0];
+      const active = (await db.query(`SELECT count(*)::int AS n FROM sketch_objective_turns t
+        JOIN max_durable_execution_tasks d ON d.tenant_id=t.tenant_id AND d.id=t.child_task_id
+        WHERE t.tenant_id=$1 AND t.root_task_id=$2 AND d.state NOT IN ('completed','failed','cancelled','escalated')`, [tenantId,rootTaskId])).rows[0].n;
+      const children = (await db.query('SELECT count(*)::int AS n FROM max_durable_execution_tasks WHERE tenant_id=$1 AND parent_task_id=$2', [tenantId,rootTaskId])).rows[0].n;
+      if (turns.n >= policy.maxTurns || active >= policy.maxActiveTurns || children >= contract.plan.maxChildren
+          || children >= contract.plan.maxSteps + contract.plan.maxReplans)
+        throw error('sketch_stage_b_limit', 'Approved root or turn limit reached.');
+      const ordinal = turns.ordinal + 1;
+      const turnId = deterministicUuid('sketch-objective-turn:v1',tenantId,identity.cer_id);
+      const taskId = deterministicUuid('sketch-turn-task:v1',tenantId,rootTaskId,identity.cer_id);
+      const delegationId = deterministicUuid('sketch-turn-delegation:v1',tenantId,rootTaskId,identity.cer_id);
+      const request = B.createSketchTurnRequest(snapshot,{cerId:identity.cer_id,taskId,delegationId});
+      const executionFingerprint = request.idempotency.requestFingerprint;
+      const stepId = `sketch_turn_${ordinal}`;
+      await db.query("SELECT set_config('max_p005.objective_admission', $1, true)", [rootTaskId]);
+      await db.query("SELECT set_config('sketch_stage_b.admission', $1, true)", [rootTaskId]);
+      const accepted = await acceptOn(db,{tenantId,objectiveId:snapshot.objective.id,missionId:null,parentTaskId:rootTaskId,
+        taskId,logicalKey:`sketch:turn:${identity.cer_id}`,specialist:'sketch',
+        executionScope:{kind:'objective_orchestration',role:'step',stepId,sketchTurn:true},
+        immutableInput:{sketchTurn:true,cerId:identity.cer_id,snapshotHash:snapshot.canonicalHash,
+          executionFingerprint,delegationId,finalizedRequest:request,authority:request.authority},
+        dependencyRefs:[],dependencyTaskIds:[],deadlineAt:request.limits.deadlineAt,retryBudget:0,
+        acceptedEventDetail:{admission:'sketch_turn',rootTaskId,cerId:identity.cer_id,executionFingerprint}});
+      if (accepted.replay) throw error('sketch_stage_b_replay_conflict', 'An orphan turn task already exists.');
+      const parked = (await db.query(`UPDATE max_durable_execution_tasks SET state='requested',updated_at=clock_timestamp()
+        WHERE tenant_id=$1 AND id=$2 AND state='queued' RETURNING *`, [tenantId,taskId])).rows[0];
+      if (!parked) throw error('sketch_stage_b_task_conflict', 'Turn task could not be parked.');
+      await event(db,parked,'sketch_turn_parked','queued','requested',{rootTaskId,cerId:identity.cer_id});
+      await createDelegation({id:delegationId,tenantId,authorizedTenantId:tenantId,specialist:'sketch',
+        capability:request.capability,authority:request.authority,objective:`Objective ${snapshot.objective.id} Sketch turn ${ordinal}`,
+        reason:'Non-executing Sketch turn; callable adapter remains disabled.',requestedBy:'max_objective',
+        businessContext:{objectiveStep:{rootTaskId,stepId,planIdentity:plan[0].detail.planIdentity,taskLogicalKey:accepted.task.logicalKey}}},
+      {store:createPostgresStore(db),objectiveAdmission:OBJECTIVE_ADMISSION});
+      await db.query(`INSERT INTO sketch_objective_turns
+        (tenant_id,root_task_id,logical_request_key,turn_id,ordinal,cer_id,objective_id,site_id,capability,authority,
+          parent_revision_id,source_hash,snapshot_hash,admission_fingerprint,execution_fingerprint,child_task_id,delegation_id,finalized_request,synthetic)
+        VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18::jsonb,TRUE)`,
+        [tenantId,rootTaskId,logicalRequestKey,turnId,ordinal,identity.cer_id,snapshot.objective.id,snapshot.target.siteId,
+          request.capability,request.authority,snapshot.baseline.siteRevisionId,snapshot.baseline.contentHash,
+          snapshot.canonicalHash,identity.admission_fingerprint,executionFingerprint,taskId,delegationId,JSON.stringify(request)]);
+      await db.query(`INSERT INTO sketch_objective_turn_events
+        (tenant_id,logical_request_key,event_key,event_type,detail) VALUES($1,$2,$3,'admitted',$4::jsonb)`,
+        [tenantId,logicalRequestKey,`admitted:${executionFingerprint}`,JSON.stringify({rootTaskId,turnId,ordinal,cerId:identity.cer_id,taskId,delegationId,executionFingerprint})]);
+      return {admitted:true,replay:false,executable:false,cerId:identity.cer_id,turnId,ordinal,taskId,delegationId,executionFingerprint};
+    });
+  }
+
+  async function closeSketchTurnWindow(input = {}) {
+    if (!process.env.NODE_TEST_CONTEXT || input.fixtureOnly !== true) throw error('sketch_stage_b_authority_unavailable', 'Turn-window policy is unavailable.');
+    const tenantId=text(input.tenantId,'tenantId'); const rootTaskId=text(input.rootTaskId,'rootTaskId');
+    if (!input.actor?.id || String(input.actor.authorizedTenantId)!==tenantId) throw error('sketch_stage_b_unauthorized','Tenant-bound actor required.');
+    return tx(async (db) => {
+      const root=await lockTask(db,tenantId,rootTaskId);
+      if (!root || !isObjectiveRoot(root) || !root.immutable_input?.sketchObjectiveMode) throw error('sketch_stage_b_root_invalid','Root unavailable.');
+      if (options.sketchStageBRequireAuthoritativeGrants === true) {
+        if (!input.siteId || !input.actor.role) throw error('sketch_role_unauthorized','Site and role are required.');
+        const sites=(await db.query('SELECT DISTINCT site_id FROM sketch_objective_turns WHERE tenant_id=$1 AND root_task_id=$2',
+          [tenantId,rootTaskId])).rows;
+        if (sites.length!==1 || sites[0].site_id!==String(input.siteId))
+          throw error('sketch_role_unauthorized','The creative window is not bound to this site.');
+        await require('../../packages/max/sketch/ContextAuthority').authorizeSketchRole(db,{
+          tenantId,siteId:String(input.siteId),objectiveId:String(root.objective_id),actorId:String(input.actor.id),
+          actorRole:String(input.actor.role),operation:'creative_window_closure'});
+      }
+      const window=(await db.query('SELECT * FROM sketch_objective_turn_windows WHERE tenant_id=$1 AND root_task_id=$2 FOR UPDATE',[tenantId,rootTaskId])).rows[0];
+      if (!window) throw error('sketch_stage_b_window_missing','Turn window unavailable.');
+      if (window.state==='closed') return {state:'closed',replay:true};
+      if (window.state==='open') {
+        await db.query("UPDATE sketch_objective_turn_windows SET state='closing',updated_at=clock_timestamp() WHERE tenant_id=$1 AND root_task_id=$2",[tenantId,rootTaskId]);
+        await db.query("INSERT INTO sketch_objective_window_events(tenant_id,root_task_id,event_type,detail) VALUES($1,$2,'closing',$3::jsonb)",
+          [tenantId,rootTaskId,JSON.stringify({actorId:String(input.actor.id)})]);
+        return {state:'closing',replay:false};
+      }
+      const unresolved=(await db.query(`SELECT count(*)::int AS n FROM sketch_objective_turns t
+        JOIN max_durable_execution_tasks d ON d.tenant_id=t.tenant_id AND d.id=t.child_task_id
+        WHERE t.tenant_id=$1 AND t.root_task_id=$2 AND (d.state<>'completed' OR NOT EXISTS
+          (SELECT 1 FROM max_durable_execution_task_events e WHERE e.tenant_id=d.tenant_id AND e.task_id=d.id
+             AND e.event='objective_verdict_applied' AND e.detail->>'outcome'='verified'))`,[tenantId,rootTaskId])).rows[0].n;
+      if (unresolved) throw error('sketch_stage_b_turns_unresolved','Independent verification is required before closure.');
+      await db.query("UPDATE sketch_objective_turn_windows SET state='closed',updated_at=clock_timestamp() WHERE tenant_id=$1 AND root_task_id=$2",[tenantId,rootTaskId]);
+      await db.query("INSERT INTO sketch_objective_window_events(tenant_id,root_task_id,event_type,detail) VALUES($1,$2,'closed',$3::jsonb)",
+        [tenantId,rootTaskId,JSON.stringify({actorId:String(input.actor.id)})]);
+      return {state:'closed',replay:false};
+    });
+  }
+  /** Isolated Package 5 bridge: authorize a parked turn for the existing driver.
+   * No production caller can satisfy the test context and explicit fixture policy. */
+  async function promoteSketchTurnFixture(input = {}) {
+    if (!process.env.NODE_TEST_CONTEXT || input.fixtureOnly !== true
+        || options.sketchStageBRequireAuthoritativeGrants !== true)
+      throw error('sketch_executor_authority_unavailable','Sketch execution authority is unavailable.');
+    const tenantId=text(input.tenantId,'tenantId'),rootTaskId=text(input.rootTaskId,'rootTaskId');
+    const taskId=text(input.taskId,'taskId');
+    if (!input.actor?.id || String(input.actor.authorizedTenantId)!==tenantId)
+      throw error('sketch_executor_unauthorized','Tenant-bound actor required.');
+    return tx(async db=>{
+      const root=await lockTask(db,tenantId,rootTaskId);
+      const task=await lockTask(db,tenantId,taskId);
+      const turn=(await db.query(`SELECT * FROM sketch_objective_turns WHERE tenant_id=$1
+        AND root_task_id=$2 AND child_task_id=$3`,[tenantId,rootTaskId,taskId])).rows[0];
+      const window=(await db.query('SELECT state FROM sketch_objective_turn_windows WHERE tenant_id=$1 AND root_task_id=$2',
+        [tenantId,rootTaskId])).rows[0];
+      if (!root||!isObjectiveRoot(root)||!task||!turn||!turn.synthetic||task.specialist!=='sketch'
+          ||window?.state!=='open'||TERMINAL.includes(root.state))
+        throw error('sketch_executor_turn_invalid','Admitted turn is unavailable.');
+      const saved=(await db.query(`SELECT snapshot FROM sketch_admission_context_snapshots
+        WHERE tenant_id=$1 AND snapshot_hash=$2`,[tenantId,turn.snapshot_hash])).rows[0];
+      if (!saved) throw error('sketch_executor_context_missing','Stage A snapshot is missing.');
+      await require('../../packages/max/sketch/ContextAuthority').revalidateStageB({db,snapshot:saved.snapshot,actor:input.actor});
+      require('../../packages/max/sketch/StageBTurn').validateSketchObjectiveTurnV1(turn,saved.snapshot);
+      if (task.state==='queued') return {queued:true,replay:true};
+      if (task.state!=='requested'||Number(task.fence_epoch)!==0)
+        throw error('sketch_executor_turn_invalid','Turn is not parked.');
+      const updated=(await db.query(`UPDATE max_durable_execution_tasks SET state='queued',updated_at=clock_timestamp()
+        WHERE tenant_id=$1 AND id=$2 AND state='requested' RETURNING *`,[tenantId,taskId])).rows[0];
+      if (!updated) throw error('sketch_executor_turn_invalid','Turn could not be queued.');
+      await event(db,updated,'sketch_fixture_queued','requested','queued',{rootTaskId,turnId:turn.turn_id});
+      return {queued:true,replay:false};
+    });
   }
   /* ----------------------------------------------------------------------
    * Package C public operations (autonomous activity: flag-gated).
@@ -2246,7 +2530,9 @@ function createDurableExecutionOwnership(pool, options = {}) {
   }
 
   /** Frozen public surface. `acceptOn` stays internal: it bypasses the public transaction boundary and must not be reachable by callers. */
-  return { accept, claim, claimTask, fail, planRecovery, requireOwner, start, heartbeat, checkpoint, reportCompletion, verify, recoverExpired, revalidateDependencies, cancel, cancelIfQueued, get, getByLogicalKey, latestAttempt, list, listEvents, registerObjectiveWake, recordDriverEvent, reserveObjectiveBudget, settleObjectiveBudget, releaseObjectiveBudget, reconcileObjectiveBudget, getObjectiveBudget, getObjectiveControl, controlObjective, escalateObjectiveTask, getObjectivePlan, recordObjectiveIntervention, admitObjectivePlan, progressObjective, applyVerdict, refreshVerifierReport, requestCorrection, getObjectiveProgress };
+  const sketchResources = require('../../packages/max/sketch/ResourceAccounting').createSketchResourceAccounting(pool,
+    {fixtureReconciler:options.sketchResourceFixtureReconciler});
+  return { accept, claim, claimTask, fail, planRecovery, requireOwner, start, heartbeat, checkpoint, reportCompletion, verify, recoverExpired, revalidateDependencies, cancel, cancelIfQueued, get, getByLogicalKey, latestAttempt, list, listEvents, registerObjectiveWake, recordDriverEvent, reserveObjectiveBudget, settleObjectiveBudget, releaseObjectiveBudget, reconcileObjectiveBudget, getObjectiveBudget, getObjectiveControl, controlObjective, escalateObjectiveTask, getObjectivePlan, recordObjectiveIntervention, admitObjectivePlan, admitSketchObjectiveTurn, closeSketchTurnWindow, promoteSketchTurnFixture, sketchResources, progressObjective, applyVerdict, refreshVerifierReport, requestCorrection, getObjectiveProgress };
 }
 module.exports = {
   STATES, REQUIRED_TABLES, UNRESOLVED_ACTION_STATES, DISPATCHED_ACTION_STATES,

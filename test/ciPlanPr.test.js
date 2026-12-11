@@ -78,6 +78,18 @@ it('native Anchor approval UI and identity changes retain real browser/SQL safet
 });
 
 describe('CI plan PR selector (SPEC-CI-LEAN-001)', () => {
+  it('selects the direct Sketch lane for admission, artifact, Studio and migration changes', () => {
+    for (const file of ['packages/max/sketch/StageAAdmission.js', 'test/sketchStageBPostgres.test.js',
+      'public/command-deck/sketch-studio.js', 'migrations/2026-12-10-sketch-stage-b-turns.sql',
+      '.github/ci/sketch-browser.Dockerfile']) {
+      assert.ok(buildPlan([file]).suites.includes('sketch'), file);
+    }
+    const workflow = require('node:fs').readFileSync(require('node:path').join(__dirname, '../.github/workflows/pr-ci-lean.yml'), 'utf8');
+    for (const testFile of ['sketchStageA.test.js', 'sketchStageBPostgres.test.js', 'sketchPhase2Postgres.test.js',
+      'sketchPhase3Browser.test.js', 'sketchPhase4Browser.test.js', 'sketchStudioShellBrowser.test.js',
+      'sketchPublicationReceiptsPostgres.test.js']) assert.ok(workflow.includes(testFile), testFile);
+    assert.match(workflow, /sketch: process\.env\.SKETCH/);
+  });
   it('opportunity engine and acceptance tests select the Signal domain',()=>{
     for(const file of ['services/signalOpportunities/worker.js','test/signalOpportunity.test.js','test/signalOpportunityPostgres.test.js','test/signalOpportunityBrowser.test.js','test/signalHistoricalBackfill.test.js','test/signalHistoricalReconstruction.test.js','test/signalHistoricalStats.test.js','test/signalPaperAccount.test.js'])assert.deepEqual(buildPlan([file]).suites,['global','signal-v1']);
   });

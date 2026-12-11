@@ -497,6 +497,7 @@ function buildDomainDrawer(domainId, signals) {
         title: o.title,
         status: o.status,
         summary: o.summary || null,
+        sketchStudio: o.sketchStudio || null,
       })),
     };
   }
