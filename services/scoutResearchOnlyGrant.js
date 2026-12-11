@@ -21,14 +21,18 @@ const CYCLE_LEASE_MS = 30 * 60 * 1000;
 const PERMISSIONS = Object.freeze({ discovery: true, enrichment: false, verification: false, preparation: false, outbound: false });
 const PROVIDERS = Object.freeze(['google_places']);
 // Manifest version 2 is the durable JSON schema. This separate authorization
-// version must change whenever grant authorization semantics change; a grant
-// approved under another version must be revoked and approved again.
+// V1 retains its release gate. V2 signs standing authority to the one Max
+// objective deterministically derived from this grant and research mission.
+// Both versions remain explicit and retain their original semantics.
 const RESEARCH_AUTHORIZATION_POLICY_VERSION = 'scout-research-authorization-v1';
+const STANDING_POLICY_VERSION = 'scout-research-authorization-v2';
+const STANDING_OBJECTIVE_BINDING = 'grant_mission_deterministic_v1';
 // missionId/sourceHash pin the unchanged outbound mission; discovery runs only
 // under the separately approved research mission (id + exact hash).
 const MANIFEST_KEYS = ['version', 'kind', 'approvalRef', 'tenantId', 'programId', 'missionId', 'programHash', 'sourceHash',
   'researchMissionId', 'researchMissionHash', 'fingerprint', 'authorizationPolicyVersion', 'quarantineDecisionHash', 'recoveryControlHash', 'operator', 'authorizationEvidence',
   'maxCycles', 'dailyGoogleUsdMicros', 'notBefore', 'expiresAt', 'permissions', 'providers'];
+const STANDING_MANIFEST_KEYS = [...MANIFEST_KEYS, 'objectiveBinding'];
 const LEGACY_MANIFEST_KEYS = MANIFEST_KEYS.map(key => key === 'authorizationPolicyVersion' ? 'expectedRevision' : key);
 const OPERATOR_KEYS = ['id', 'role', 'accountClientId', 'sessionHash'];
 const PROGRAM_COLUMNS = 'id,tenant_id,source_mission_id,policy,policy_hash,scope_hash,authorized_by,authorized_at,mode';
@@ -58,7 +62,8 @@ function schedulerEnabled(env = process.env) { return env.SCOUT_RESEARCH_ONLY_GR
 function validateManifest(raw) {
   const invalid = reason => fail('research_only_manifest_invalid', reason);
   const legacy = exact(raw, LEGACY_MANIFEST_KEYS);
-  if (!legacy && !exact(raw, MANIFEST_KEYS)) invalid('fields');
+  const standing = raw?.authorizationPolicyVersion === STANDING_POLICY_VERSION;
+  if (!legacy && !(standing ? exact(raw, STANDING_MANIFEST_KEYS) : exact(raw, MANIFEST_KEYS))) invalid('fields');
   if (raw.version !== 2 || raw.kind !== 'scout_research_only' || raw.tenantId !== '10') invalid('scope');
   if (!/^[a-zA-Z0-9_.:-]{1,120}$/.test(raw.approvalRef || '')) invalid('approval_ref');
   if (!text(raw.programId) || !text(raw.missionId)) invalid('program');
@@ -67,6 +72,7 @@ function validateManifest(raw) {
     .every(key => HEX64.test(raw[key] || ''))) invalid('hash');
   if (legacy ? !/^[a-f0-9]{40}$/.test(raw.expectedRevision || '')
     : !text(raw.authorizationPolicyVersion, 120)) invalid('authorization_policy');
+  if (standing && raw.objectiveBinding !== STANDING_OBJECTIVE_BINDING) invalid('objective_binding');
   const operator = raw.operator;
   if (!exact(operator, OPERATOR_KEYS) || !/^[1-9][0-9]{0,18}$/.test(operator.id || '') || operator.role !== 'admin'
     || ![null, 10].includes(operator.accountClientId) || !HEX64.test(operator.sessionHash || '')) invalid('operator');
@@ -106,8 +112,9 @@ function assertEnvironment(manifest, env = process.env) {
 
 function revisionStatus(manifest, env = process.env) {
   if (Object.hasOwn(manifest, 'authorizationPolicyVersion')) return {
-    pinned: manifest.authorizationPolicyVersion, deployed: RESEARCH_AUTHORIZATION_POLICY_VERSION,
-    matches: manifest.authorizationPolicyVersion === RESEARCH_AUTHORIZATION_POLICY_VERSION, legacy: false };
+    pinned: manifest.authorizationPolicyVersion, deployed: manifest.authorizationPolicyVersion === STANDING_POLICY_VERSION
+      ? STANDING_POLICY_VERSION : RESEARCH_AUTHORIZATION_POLICY_VERSION,
+    matches: [RESEARCH_AUTHORIZATION_POLICY_VERSION, STANDING_POLICY_VERSION].includes(manifest.authorizationPolicyVersion), legacy: false };
   // Existing grants retain their exact SHA semantics; never silently repin one.
   const resolved = require('./maxReliability/platformRevision').resolveDeployedRevision(env);
   const deployed = resolved.ok ? resolved.revision : null;
@@ -139,6 +146,10 @@ async function assertSchema(db) {
   if (releaseGuards?.count !== 4) fail('research_only_schema_guards_missing');
   await require('./scoutResearchMission').assertSchema(db)
     .catch(error => fail(error.code === 'research_mission_schema_guards_missing' ? 'research_only_schema_guards_missing' : 'research_only_schema_unavailable'));
+}
+async function assertStandingSchema(db) {
+  const row = (await db.query(`SELECT obj_description(to_regprocedure('public.scout_research_cycle_released()'), 'pg_proc') AS marker`)).rows[0];
+  if (row?.marker !== 'scout-standing-research-authority-v2') fail('research_only_standing_schema_unavailable');
 }
 
 async function one(db, sql, values, code) {
@@ -232,12 +243,18 @@ function storedManifest(row) {
 }
 
 function summary(manifest) {
+  const standing = manifest.objectiveBinding === STANDING_OBJECTIVE_BINDING;
   return { grantId: hash(manifest), approvalRef: manifest.approvalRef, tenantId: '10', programId: manifest.programId,
     missionId: manifest.missionId, researchMissionId: manifest.researchMissionId, researchMissionHash: manifest.researchMissionHash,
     fingerprint: manifest.fingerprint, ...(manifest.expectedRevision ? { expectedRevision: manifest.expectedRevision }
       : { authorizationPolicyVersion: manifest.authorizationPolicyVersion }),
+    ...(standing ? { expectedObjectiveId: require('./maxReliability/researchObjectiveContext').deterministicObjectiveId({
+      grantId: hash(manifest), researchMissionId: manifest.researchMissionId, researchMissionHash: manifest.researchMissionHash }),
+      authorizationMode: 'standing_objective' }
+      : { authorizationMode: 'per_cycle_release' }),
     quarantineDecisionHash: manifest.quarantineDecisionHash, operatorId: manifest.operator.id,
-    maxCycles: manifest.maxCycles, initiallyReleasedCycles: INITIAL_RELEASED_CYCLES, dailyGoogleUsdMicros: manifest.dailyGoogleUsdMicros,
+    maxCycles: manifest.maxCycles, initiallyReleasedCycles: standing ? manifest.maxCycles : INITIAL_RELEASED_CYCLES,
+    dailyGoogleUsdMicros: manifest.dailyGoogleUsdMicros,
     notBefore: manifest.notBefore, expiresAt: manifest.expiresAt, permissions: { ...PERMISSIONS }, providers: [...PROVIDERS],
     preparationInvoked: false, sent: 0, retryAllowed: false };
 }
@@ -245,12 +262,16 @@ function summary(manifest) {
 // Preview derives the exact manifest from live state for the signed-in admin.
 // It is read-only: no grant, cycle, spend, provider call or envelope change.
 async function previewResearchOnlyGrant(pool, input, actor, { env = process.env } = {}) {
-  if (!exact(input, ['approvalRef', 'expiresAt', 'statement', 'researchMissionId']) || !/^[a-zA-Z0-9_.:-]{1,120}$/.test(input.approvalRef || '')
+  const standing = Object.hasOwn(input || {}, 'standingAuthorization');
+  if (!(standing ? exact(input, ['approvalRef', 'expiresAt', 'statement', 'researchMissionId', 'standingAuthorization'])
+    : exact(input, ['approvalRef', 'expiresAt', 'statement', 'researchMissionId'])) || !/^[a-zA-Z0-9_.:-]{1,120}$/.test(input.approvalRef || '')
+    || (standing && input.standingAuthorization !== true)
     || !isoTime(input.expiresAt) || !text(input.statement, 2000)) fail('research_only_preview_invalid');
   const identity = require('./anchorCrmPreparationIdentity');
   if (!actor || actor.role !== 'admin' || !/^[1-9][0-9]{0,18}$/.test(String(actor.id || ''))) fail('research_only_operator_invalid');
   return transaction(pool, async db => {
     await assertSchema(db);
+    if (standing) await assertStandingSchema(db);
     const account = (await db.query('SELECT client_id FROM users WHERE id::text=$1', [String(actor.id)])).rows[0];
     if (!account) fail('research_only_operator_invalid');
     const user = await assertOperatorAccount(db, { id: String(actor.id),
@@ -272,7 +293,8 @@ async function previewResearchOnlyGrant(pool, input, actor, { env = process.env 
       programId: program.id, missionId: source.id, programHash: hash(program), sourceHash: hash(source),
       researchMissionId: research.id, researchMissionHash: research.mission_hash,
       fingerprint: require('./maxOutboundControlLoop').scoutSearchFingerprint(missions.researchProgram(program, research), missions.researchSource(research)),
-      authorizationPolicyVersion: RESEARCH_AUTHORIZATION_POLICY_VERSION,
+      authorizationPolicyVersion: standing ? STANDING_POLICY_VERSION : RESEARCH_AUTHORIZATION_POLICY_VERSION,
+      ...(standing ? { objectiveBinding: STANDING_OBJECTIVE_BINDING } : {}),
       quarantineDecisionHash: quarantines[0].decision_hash, recoveryControlHash: hash(control[0] || null),
       operator: { id: String(user.id), role: 'admin', accountClientId: user.client_id == null ? null : Number(user.client_id),
         sessionHash: identity.sessionBindingHash(actor.sessionId) },
@@ -303,6 +325,7 @@ async function installResearchOnlyGrant(pool, input, actor, { env = process.env 
   return transaction(pool, async db => {
     await recoveryLock(db, true);
     await assertSchema(db);
+    if (manifest.objectiveBinding) await assertStandingSchema(db);
     await identity.assertPreparationApprover(db, approverIdentity(manifest), { sessionId: actor.sessionId });
     await assertOperatorAccount(db, manifest.operator);
     await liveBindings(db, manifest);
@@ -313,8 +336,9 @@ async function installResearchOnlyGrant(pool, input, actor, { env = process.env 
       storedManifest(existing[0]);
       if (existing[0].revoked_at) fail('research_only_grant_revoked');
       const releasedCycles = await releasedAllowance(db, hash(manifest));
-      return { ...summary(manifest), initiallyReleasedCycles: releasedCycles ? INITIAL_RELEASED_CYCLES : 0,
-        releasedCycles, status: 'installed', installed: false, idempotent: true };
+      return { ...summary(manifest), initiallyReleasedCycles: manifest.objectiveBinding ? manifest.maxCycles : releasedCycles ? INITIAL_RELEASED_CYCLES : 0,
+        releasedCycles: manifest.objectiveBinding ? manifest.maxCycles : releasedCycles,
+        status: 'installed', installed: false, idempotent: true };
     }
     if ((await db.query("SELECT 1 FROM scout_research_only_grants WHERE tenant_id='10' AND revoked_at IS NULL")).rows.length)
       fail('research_only_other_grant_open');
@@ -325,12 +349,13 @@ async function installResearchOnlyGrant(pool, input, actor, { env = process.env 
     [hash(manifest), manifest.approvalRef, manifest.programId, manifest.missionId, manifest.fingerprint, JSON.stringify(manifest),
       manifest.operator.id, manifest.operator.sessionHash, manifest.maxCycles, manifest.dailyGoogleUsdMicros,
       manifest.notBefore, manifest.expiresAt, manifest.researchMissionId]);
-    // Installation releases one cycle, not the eight-cycle ceiling. An older
-    // grant is never backfilled on an idempotent installation retry.
-    await appendRelease(db, { grantId: hash(manifest), previousAllowance: 0, newAllowance: INITIAL_RELEASED_CYCLES,
+    // V2's signed, objective-bound manifest is the standing authority. Historical
+    // grants retain their append-only release records and per-cycle gate.
+    if (!manifest.objectiveBinding) await appendRelease(db, { grantId: hash(manifest), previousAllowance: 0, newAllowance: INITIAL_RELEASED_CYCLES,
       operator: manifest.operator, approvalReference: manifest.approvalRef,
       statement: manifest.authorizationEvidence.statement, authorizationPolicyVersion: manifest.authorizationPolicyVersion }, 'initial_install');
-    return { ...summary(manifest), releasedCycles: INITIAL_RELEASED_CYCLES, status: 'installed', installed: true, idempotent: false };
+    return { ...summary(manifest), releasedCycles: manifest.objectiveBinding ? manifest.maxCycles : INITIAL_RELEASED_CYCLES,
+      status: 'installed', installed: true, idempotent: false };
   });
 }
 
@@ -404,6 +429,7 @@ async function releaseBindings(db, grantId, actor, env, lock) {
   return { grant, manifest, operator };
 }
 async function assertReleaseDue(db, grant, previousAllowance) {
+  if (storedManifest(grant).objectiveBinding) fail('research_only_standing_authority_no_release');
   const allowance = await releasedAllowance(db, grant.grant_id);
   if (!allowance) fail('research_only_release_initial_missing');
   if (allowance >= grant.max_cycles) fail('research_only_cycles_exhausted');
@@ -475,7 +501,7 @@ async function inspectResearchOnlyGrant(pool, grantId, { env = process.env } = {
       FROM scout_research_google_spend WHERE grant_id=$1 GROUP BY usage_day,state,operation ORDER BY usage_day,operation,state`, [grant.grant_id])).rows;
     const releases = (await db.query(`SELECT release_id,previous_allowance,released_cycles,administrator_id,approval_reference,
       authorization_statement,kind,created_at FROM scout_research_cycle_releases WHERE grant_id=$1 ORDER BY released_cycles`, [grant.grant_id])).rows;
-    const releasedCycles = releases.at(-1)?.released_cycles || 0;
+    const releasedCycles = manifest.objectiveBinding ? grant.max_cycles : releases.at(-1)?.released_cycles || 0;
     const status = grant.revoked_at ? 'revoked' : +now >= +new Date(grant.expires_at) ? 'expired'
       : cycles.length >= grant.max_cycles ? 'exhausted' : cycles.length >= releasedCycles ? 'awaiting_cycle_release' : 'installed';
     // SPEC-SCOUT-P0-005: an open grant pinned to another revision cannot run
@@ -490,7 +516,7 @@ async function inspectResearchOnlyGrant(pool, grantId, { env = process.env } = {
       // execution outcome separately from a pause awaiting another release.
       status, executionStatus: mismatched ? revision.legacy ? 'revision_mismatch' : 'authorization_policy_mismatch' : status === 'exhausted' ? 'cycles_exhausted' : status,
       revision, hold,
-      initiallyReleasedCycles: releases.length ? INITIAL_RELEASED_CYCLES : 0,
+      initiallyReleasedCycles: manifest.objectiveBinding ? grant.max_cycles : releases.length ? INITIAL_RELEASED_CYCLES : 0,
       releasedCycles, releasedCyclesRemaining: Math.max(0, releasedCycles - cycles.length), releases,
       cycleInProgress: cycles.some(row => row.state === 'claimed' && +new Date(row.lease_expires_at) > +now),
       installedAt: grant.installed_at, revokedAt: grant.revoked_at, revokedBy: grant.revoked_by,
@@ -625,13 +651,19 @@ async function claimResearchCycle(pool, { program, source, cycleId, env = proces
       fail('research_only_cycle_already_claimed');
     if (cycles.some(row => row.state === 'claimed')) fail('research_only_cycle_in_progress');
     if (cycles.length >= grant.max_cycles) fail('research_only_cycles_exhausted');
-    const releasedCycles = await releasedAllowance(db, grant.grant_id);
+    const releasedCycles = manifest.objectiveBinding ? grant.max_cycles : await releasedAllowance(db, grant.grant_id);
     if (cycles.length >= releasedCycles) fail('research_only_awaiting_cycle_release');
     // MAX-P0-006: an `obj:<root>:<n>` cycle belongs to an authoritative Tenant 10 objective (halt, deadline, contract, cumulative caps);
     // it is bound HERE so no cycle is consumed for a halted, terminal, unknown or exhausted objective. Other cycle ids are untouched.
     const objectiveBound = await require('./maxReliability/researchObjectiveBinding').bindObjectiveCycle(db, { cycleId,
       nextMicros: Math.ceil(PLACES_UPPER_BOUND.text_search * 1e6), nowMs: +now });
     if (objectiveBound.refused) fail(objectiveClaimCode(objectiveBound.reason));
+    if (manifest.objectiveBinding) {
+      const expected = require('./maxReliability/researchObjectiveContext').deterministicObjectiveId({
+        grantId: grant.grant_id, researchMissionId: manifest.researchMissionId, researchMissionHash: manifest.researchMissionHash });
+      if (!objectiveBound.bound || objectiveBound.objectiveId !== expected || objectiveBound.n !== cycles.length + 1)
+        fail('research_only_objective_not_authorized');
+    }
     // Do not consume a cycle that today's ceiling cannot fund a single search for.
     const spent = Number((await db.query(`SELECT COALESCE(sum(reserved_usd_micros),0)::bigint AS micros FROM scout_research_google_spend
       WHERE tenant_id='10' AND usage_day=(clock_timestamp() AT TIME ZONE 'UTC')::date`)).rows[0].micros);

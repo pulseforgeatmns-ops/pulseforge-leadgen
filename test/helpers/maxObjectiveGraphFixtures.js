@@ -82,14 +82,14 @@ async function setup(prefix, { c2 = true, migrations = null } = {}) {
       const s = makeSource(id, outcome, tamper);
       sources.set(id, s); return s;
     },
-    async newObjective(tenantId, c = contract(), context = COMPLETE) {
-      const objective = await objectives.createOperatorObjective({ tenantId, scope: 'operator', title: `p-${tenantId}-${Math.random()}`, objectiveText: 'Find durable leads.', context }, { pool });
+    async newObjective(tenantId, c = contract(), context = COMPLETE, objectiveId) {
+      const objective = await objectives.createOperatorObjective({ ...(objectiveId ? { id: objectiveId } : {}), tenantId, scope: 'operator', title: `p-${tenantId}-${Math.random()}`, objectiveText: 'Find durable leads.', context }, { pool });
       const root = (await tasks.accept(C.rootTaskInput({ tenantId, objective, contract: c }))).task;
       return { objective, root, contract: c };
     },
     /** Create an objective and admit the reviewed three-step plan (observe -> recommend -> verify). */
-    async admitted(tenantId, c = contract()) {
-      const o = await fx.newObjective(tenantId, c);
+    async admitted(tenantId, c = contract(), objectiveId) {
+      const o = await fx.newObjective(tenantId, c, COMPLETE, objectiveId);
       const res = await A.admitObjectiveTasks({ tenantId, rootTaskId: o.root.id, actor: actor(tenantId) }, { env: process.env, pool });
       if (!res.admitted) throw new Error(`admission failed: ${JSON.stringify(res)}`);
       const rows = await q('SELECT id, execution_scope->>\'stepId\' AS step FROM max_durable_execution_tasks WHERE tenant_id=$1 AND parent_task_id=$2', [tenantId, o.root.id]);

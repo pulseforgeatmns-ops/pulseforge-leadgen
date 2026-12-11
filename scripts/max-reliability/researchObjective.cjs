@@ -10,7 +10,8 @@
  *   node scripts/max-reliability/researchObjective.cjs --tick  --objective <rootId> --confirm-tenant 10   # ONE bounded tick, then exit (restart-safe; cron-friendly)
  *
  * Halt/resume/escalate stay in recover.cjs (--objective <root> --resolve-intervention halt|resume|escalate).
- * Research only: no enrichment, no verification provider, no outbound. Cycle releases remain the operator's separate approval.
+ * Research only: no enrichment, no verification provider, no outbound. V1 grants retain per-cycle releases; V2 grants
+ * authorize the objective derived from that grant and mission within their signed ceiling.
  */
 const arg = (n) => { const i = process.argv.indexOf(n); return i === -1 ? null : (process.argv[i + 1] || null); };
 const has = (n) => process.argv.includes(n);
@@ -60,8 +61,14 @@ async function main() {
       try {
         const tasks = createDurableExecutionOwnership(pool, { verificationReaderPool: readerPool });
         const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
-        // A research objective for another grant/mission (e.g. orphaned by a grant rotation) must be resolved by the operator, never duplicated.
-        const others = (await pool.query("SELECT id FROM operator_objectives WHERE tenant_id='10' AND title=$1 AND id<>$2", [TITLE, resolved.objectiveId])).rows;
+        // An unfinished objective for another grant still needs operator resolution.
+        // A completed root has met its own contract; it cannot consume the new
+        // grant and must not block a separately authorized successor objective.
+        const others = (await pool.query(`SELECT o.id FROM operator_objectives o
+          LEFT JOIN max_durable_execution_tasks t ON t.tenant_id=o.tenant_id
+            AND t.logical_key=('objective:'||o.id::text||':root')
+          WHERE o.tenant_id='10' AND o.title=$1 AND o.id<>$2
+            AND (t.id IS NULL OR t.state<>'completed')`, [TITLE, resolved.objectiveId])).rows;
         if (others.length) return out({ created: false, reason: 'another_research_objective_exists', objectiveIds: others.map((r) => r.id), objectiveId: resolved.objectiveId }, 5);
         let objective = await objectives.getObjectiveById(resolved.objectiveId, { pool, tenantId: '10' });
         if (objective) {

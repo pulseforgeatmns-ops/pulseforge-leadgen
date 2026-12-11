@@ -61,10 +61,11 @@ async function run(t, part) {
     out.programs = (await pool.query(`SELECT to_jsonb(x)-'last_tick_at'-'last_error' AS row FROM acquisition_outbound_programs x ORDER BY id`)).rows;
     return out;
   }
-  async function install({ expiresIn = 86400000, actor = h.actor, mutate, blockers = [], statement = 'Synthetic operator approval for research-only Scout discovery.' } = {}) {
+  async function install({ expiresIn = 86400000, actor = h.actor, mutate, blockers = [], standingAuthorization = false,
+    statement = 'Synthetic operator approval for research-only Scout discovery.' } = {}) {
     const preview = await grants.previewResearchOnlyGrant(pool, { approvalRef: `synthetic-research-only-${++approvals}`,
       expiresAt: iso(expiresIn), statement,
-      researchMissionId: research.missionId }, actor);
+      researchMissionId: research.missionId, ...(standingAuthorization ? { standingAuthorization: true } : {}) }, actor);
     assert.deepEqual(preview.blockers, blockers); assert.equal(preview.previewOnly, true);
     const manifest = structuredClone(preview.manifest); if (mutate) mutate(manifest);
     const result = await grants.installResearchOnlyGrant(pool, { manifest, manifestHash: mutate ? hash(manifest) : preview.manifestHash }, actor);
@@ -402,6 +403,36 @@ async function run(t, part) {
       assert.equal((await cycle('exhausted-plan')).halted, 'scout_approved_search_plan_exhausted');
       assert.equal(places.calls.length, before); assert.equal(await openCycles(), 0);
     } finally { await pool.query("DELETE FROM acquisition_outbound_events WHERE id='synthetic-exhausted'"); }
+  });
+
+  await scenario('standing grant is bound to one derived objective and claims sequentially without releases', async () => {
+    const root = '11111111-1111-4111-8111-111111111111';
+    const contract = require('../services/maxReliability/researchObjectiveContract').buildResearchObjectiveContract();
+    await pool.query(`CREATE TABLE max_durable_execution_tasks(id uuid PRIMARY KEY,tenant_id text,parent_task_id uuid,
+      execution_scope jsonb,state text,immutable_input jsonb,objective_id uuid,deadline_at timestamptz);
+      CREATE TABLE max_durable_execution_task_events(id bigserial PRIMARY KEY,tenant_id text,task_id uuid,event text);`);
+    const grant = await install({ standingAuthorization: true });
+    const sqlObjectiveId = (await pool.query('SELECT scout_research_expected_objective_id($1,$2,$3) AS id',
+      [grant.grantId, grant.manifest.researchMissionId, grant.manifest.researchMissionHash])).rows[0].id;
+    assert.equal(sqlObjectiveId, grant.expectedObjectiveId, 'SQL trigger and Max derive the same bound objective');
+    await pool.query(`INSERT INTO max_durable_execution_tasks VALUES ($1,'10',NULL,
+      '{"kind":"objective_orchestration","role":"root"}'::jsonb,'queued',$2::jsonb,$3,($2::jsonb->'contract'->>'deadlineAt')::timestamptz)`,
+    [root, JSON.stringify({ contract }), grant.expectedObjectiveId]);
+    assert.equal(grant.authorizationMode, 'standing_objective');
+    assert.equal((await grants.inspectResearchOnlyGrant(pool, grant.grantId)).releasedCycles, 8);
+    assert.equal(await count('SELECT count(*)::int n FROM scout_research_cycle_releases WHERE grant_id=$1', [grant.grantId]), 0);
+    await assert.rejects(claimDirect('unbound-cycle'), { code: 'research_only_objective_not_authorized' });
+    await assert.rejects(pool.query(`INSERT INTO scout_research_only_cycles(grant_id,cycle_number,tenant_id,cycle_id,execution_token,lease_expires_at)
+      VALUES($1,1,'10','obj:33333333-3333-4333-8333-333333333333:1',gen_random_uuid(),clock_timestamp()+interval '1 minute')`,
+    [grant.grantId]), /research_only_objective_not_authorized/);
+    const first = await claimDirect(`obj:${root}:1`);
+    await assert.rejects(claimDirect(`obj:${root}:2`), { code: 'research_only_cycle_in_progress' });
+    await grants.finishResearchCycle(pool, first, { completed: true, result: {} });
+    const second = await claimDirect(`obj:${root}:2`);
+    await grants.finishResearchCycle(pool, second, { completed: true, result: {} });
+    assert.equal((await grants.inspectResearchOnlyGrant(pool, grant.grantId)).cyclesConsumed, 2);
+    await pool.query("UPDATE max_durable_execution_tasks SET state='completed' WHERE id=$1", [root]);
+    await assert.rejects(claimDirect(`obj:${root}:3`), { code: 'research_only_objective_not_authorized' });
   });
 
   }
