@@ -23,7 +23,7 @@ function summarizeResearchProviderIssues(result = {}, reports) {
   let observations = 0, errorObservations = 0, queryObservations = 0, omittedObservations = 0;
   let malformed = 0, unknownErrorCount = 0, failedWithoutCauseCount = 0, omittedIssueGroups = 0;
   let successfulReports = 0;
-  function observe(provider, error) {
+  function observe(provider, error, skippedWithoutExecution = false) {
     if (!object(error)) malformed++;
     const code = choice(error?.code, CODES), status = error?.googleStatus == null ? null : choice(error.googleStatus, CODES);
     const cause = CAUSES.includes(error?.causeCode) ? error.causeCode : null;
@@ -33,7 +33,9 @@ function summarizeResearchProviderIssues(result = {}, reports) {
     else if (codes.some(x => QUOTA.includes(x))) seen.quota = true;
     else if (UNAVAILABLE.includes(code) && (status === null || UNAVAILABLE.includes(status))) seen.unavailable = true;
     else if (SCOPE.includes(code) && status === null) seen[code] = true;
-    else seen.failure = true; // Unknown and mixed failures are never optional unavailability.
+    else if (!(skippedWithoutExecution && code === 'unknown' && status === null)) {
+      seen.failure = true; // Unknown executed and mixed failures are never optional unavailability.
+    }
     const key = JSON.stringify([provider, code, status, cause]);
     if (groups.has(key)) groups.get(key).observations++;
     else if (groups.size < LIMITS.issueGroups) groups.set(key, { provider, code, status, cause, observations: 1 });
@@ -60,7 +62,8 @@ function summarizeResearchProviderIssues(result = {}, reports) {
     if (status === 'unknown') malformed++;
     if (['completed', 'success', 'empty'].includes(status)) successfulReports++;
     let causes = 0;
-    const error = value => { causes++; errorObservations++; observe(provider, value); };
+    const error = value => { causes++; errorObservations++;
+      observe(provider, value, status === 'skipped' && report.execution?.executed !== true); };
     scan(report.errors, error);
     scan(report.execution?.errors, error);
     scan(report.execution?.queries, query => {

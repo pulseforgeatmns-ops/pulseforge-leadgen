@@ -11,6 +11,24 @@ function receipt(extra = [], errors = [], status = 'completed') {
   } }, { researchOnly: true });
 }
 
+test('successful Places discovery is not failed by unknown skipped, unexecuted observations', () => {
+  const skipped = Array.from({ length: 8 }, () => ({ providerId: 'unrecognized_adapter', status: 'skipped',
+    errors: [{ code: 'unrecognized_skip_reason' }], execution: { executed: false, errors: [], queries: [] } }));
+  const r = receipt(skipped);
+  assert.equal(r.discovery.outcome, 'completed');
+  assert.equal(r.discovery.blocker, 'none');
+  assert.equal(r.discovery.nonBlockingProviderIssue, null);
+  assert.equal(r.providerIssueSummary.errorObservations, 8);
+  assert.equal(r.providerIssueSummary.unknownErrorCount, 8);
+  assert.equal(r.providerIssueSummary.complete, true);
+  assert.equal(r.providers[0].executed, true);
+  assert.equal(r.providers[0].queries[0].status, 'OK');
+  assert.equal(r.providers[0].queries[0].httpStatus, 200);
+  assert.equal(receipt([...skipped, { providerId: 'google_places', status: 'failed',
+    errors: [{ code: 'provider_error' }] }]).discovery.blocker, 'provider_failed');
+  assert.equal(receipt([{ ...skipped[0], errors: [{ code: 'provider_error' }] }]).discovery.blocker, 'provider_failed');
+});
+
 test('late unavailable adapters survive the detail sample without an unexplained blocker', () => {
   const r = receipt([{ providerId: 'website', status: 'failed', errors: [{ code: 'adapter_unavailable' }] }]);
   assert.equal(r.providers.length, 20); assert.equal(r.reportsTruncated, true);
