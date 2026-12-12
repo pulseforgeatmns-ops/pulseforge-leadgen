@@ -35,7 +35,7 @@ These 31 files were copied into an isolated worktree. SHA-256 values below are t
 | `test/atlasMissionPanelBrowser.test.js` | `81d1433f50ae02119bcacb8b721082b3a2c90c1f8076f3e7991626e6215c4efb` | `8786a5d372265850a5cfa3e9211b74e82d079874508a9e6ebb714f83f8869055` |
 | `test/atlasOrganicCollaborationPostgres.test.js` | `7d7ca976d1a6cd6ee3a54f1d1bf90ac05c7a91c0fe8e4dd6ba637f6ea5cec0ac` | `7d7ca976d1a6cd6ee3a54f1d1bf90ac05c7a91c0fe8e4dd6ba637f6ea5cec0ac` |
 | `test/atlasPhase1Boundary.test.js` | `8427bcbe1db71b993ba49c640d2a074872b20be1612b95f521638738bcef0fcd` | `8427bcbe1db71b993ba49c640d2a074872b20be1612b95f521638738bcef0fcd` |
-| `test/atlasReviewApplicabilityPostgres.test.js` | `80cb167dc7655d0607f836bfa16b33b1abf1b9c4b7684b3300224fe792c54d49` | `80cb167dc7655d0607f836bfa16b33b1abf1b9c4b7684b3300224fe792c54d49` |
+| `test/atlasReviewApplicabilityPostgres.test.js` | `80cb167dc7655d0607f836bfa16b33b1abf1b9c4b7684b3300224fe792c54d49` | `2cc1d30876a87feaf09a13df771c47e7141a0cf6a217a3d45e16c2cf95933e17` |
 | `test/atlasSeoIntelligence.test.js` | `704e3eefc3f20471bbaa9f75e203cbfc5780d6fa42afba1137d48156acd24d99` | `704e3eefc3f20471bbaa9f75e203cbfc5780d6fa42afba1137d48156acd24d99` |
 | `test/atlasWorkspaceAdapter.test.js` | `4c32ce31a6ea1a7001a5bb40de14895f8b47166a9bb4b678d2a508e1ac0e63e8` | `4c32ce31a6ea1a7001a5bb40de14895f8b47166a9bb4b678d2a508e1ac0e63e8` |
 
@@ -43,7 +43,7 @@ These 31 files were copied into an isolated worktree. SHA-256 values below are t
 
 The target branch contained no files at these Atlas paths. The existing Max, Scout, Paige, Emmett, Rex, route, startup, and mission-page files are unchanged. Atlas is not registered or mounted.
 
-Two Atlas-only corrections were made. `public/shared/atlas-mission-panel.js` prevents an asynchronous detail-toggle focus event from moving focus away from a requested draft passage. `test/atlasMissionPanelBrowser.test.js` accepts an injected `CHROMIUM_PATH` so CI can use its installed browser; the local `/usr/bin/chromium` fallback is unchanged. The source browser test failed 206/207 during this preflight; the integrated copy passes 207/207 after the focus correction.
+Three Atlas-only corrections were made. `public/shared/atlas-mission-panel.js` prevents an asynchronous detail-toggle focus event from moving focus away from a requested draft passage. `test/atlasMissionPanelBrowser.test.js` accepts an injected `CHROMIUM_PATH` so CI can use its installed browser; the local `/usr/bin/chromium` fallback is unchanged. The source browser test failed 206/207 during this preflight; the integrated copy passes 207/207 after the focus correction. `test/atlasReviewApplicabilityPostgres.test.js` now waits for physical PostgreSQL client closure before stopping its disposable server and settles both concurrent decision promises before checking their results. This test-only lifecycle correction responds to the hosted failure in run `48996252641`; it does not change Atlas contracts or production code.
 
 The existing PR CI selector did not select any Atlas suite for the new paths. `.github/ci/domains.json` and `.github/workflows/pr-ci-lean.yml` now add a dormant-code Atlas test job to the existing PR gate. The CI selector's existing tests pass 81/81 with one pre-existing skip. The workflow change selects the existing fail-closed safety suites as well as Atlas, so those results must be reviewed on the PR.
 

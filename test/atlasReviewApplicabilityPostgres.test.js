@@ -8,6 +8,7 @@ const axios=require('axios');
 const {randomUUID}=require('node:crypto');
 const {execFileSync}=require('node:child_process');
 const {startDisposablePostgres}=require('./helpers/disposablePostgres');
+const {createTrackedPostgresPool,closePostgresPool}=require('./helpers/closePostgresPool');
 const {createStore}=require('../services/atlasArtifactStore');
 const {createService}=require('../services/atlasReviewApplicability');
 const {compare,TYPO_DIGEST}=require('../services/atlasCosmeticDiff');
@@ -114,7 +115,7 @@ async function publication(f,article=f.article,applicability){const b=bindings(f
 }
 before(async()=>{
   server=await disposable();
-  admin=new Pool({connectionString:server.connectionString});
+  admin=createTrackedPostgresPool({connectionString:server.connectionString});
   await admin.query(fs.readFileSync(path.join(root,'migrations/2026-08-19-acquisition-mission-orchestration.sql'),'utf8'));
   await admin.query(fs.readFileSync(path.join(root,'migrations/2026-12-11-atlas-artifact-versions.sql'),'utf8'));
   await admin.query(`INSERT INTO acquisition_missions(id,tenant_id,stage,status,objective,priority,payload)
@@ -124,14 +125,22 @@ before(async()=>{
   await admin.query('GRANT atlas_review_decision_writer TO atlas_review_trusted');
   await admin.query('GRANT SELECT ON acquisition_missions TO atlas_review_ordinary,atlas_review_trusted');
   await admin.query('GRANT SELECT,INSERT ON atlas_artifact_versions TO atlas_review_ordinary,atlas_review_trusted');
-  ordinaryPool=new Pool({connectionString:server.connectionString.replace('postgres@','atlas_review_ordinary@')});
-  trustedPool=new Pool({connectionString:server.connectionString.replace('postgres@','atlas_review_trusted@')});
+  ordinaryPool=createTrackedPostgresPool({connectionString:server.connectionString.replace('postgres@','atlas_review_ordinary@')});
+  trustedPool=createTrackedPostgresPool({connectionString:server.connectionString.replace('postgres@','atlas_review_trusted@')});
   ordinary=createStore(ordinaryPool,context);trusted=createStore(trustedPool,context);
   service=createService({store:trusted,resolveMaxContext:(r)=>r.session==='trusted'
     ?{...context(r),objectiveRef:currentObjective}:null,
     resolveEvidence:async(id,ctx)=>ctx.tenantId==='t1'?evidenceCatalog.get(id):null});
 });
-after(async()=>{await ordinaryPool?.end();await trustedPool?.end();await admin?.end();await server?.stop();});
+after(async()=>{
+  const errors=[];
+  for(const pool of [ordinaryPool,trustedPool,admin]){
+    if(!pool)continue;
+    try{await closePostgresPool(pool);}catch(error){errors.push(error);}
+  }
+  try{await server?.stop();}catch(error){errors.push(error);}
+  if(errors.length)throw new AggregateError(errors,'Atlas review fixture shutdown failed');
+});
 
 test('direct package bytes remain stable and review mismatch still fails',async()=>{
   const f=await chain();const p=await publication(f);
@@ -240,8 +249,10 @@ test('same decision replays; changed decision input conflicts',async()=>{
 test('concurrent identical Max decisions preserve one canonical version',async()=>{
   const f=await chain();const revised=await revise(f,'The guide!');
   const id=next(),proof=ev();
-  const outcomes=await Promise.all([decision(f,revised,{decisionId:id,evidenceRefs:[proof]}),
+  const settled=await Promise.allSettled([decision(f,revised,{decisionId:id,evidenceRefs:[proof]}),
     decision(f,revised,{decisionId:id,evidenceRefs:[proof]})]);
+  for(const result of settled)if(result.status==='rejected')throw result.reason;
+  const outcomes=settled.map((result)=>result.value);
   assert.deepEqual(outcomes.map((x)=>x.replay).sort(),[false,true]);
   assert.equal(outcomes[0].ref.digest,outcomes[1].ref.digest);
   const count=await admin.query(`SELECT count(*)::int n FROM atlas_artifact_versions
