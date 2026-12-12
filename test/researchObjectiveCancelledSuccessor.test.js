@@ -26,7 +26,7 @@ async function historical(w, { status, rootState, tenant = '10' }) {
 
 for (const [status, rootState, allowed] of [
   ['cancelled', 'escalated', true], ['cancelled', 'completed', true],
-  ['active', 'escalated', false], ['active', 'queued', false], ['active', 'running', false],
+  ['active', 'escalated', false], ['active', 'queued', false],
   ['completed', 'completed', true], ['active', 'completed', true],
 ]) {
   test(`${status} historical objective with ${rootState} root ${allowed ? 'permits' : 'blocks'} successor`, { timeout: 300000 }, async t => {
@@ -55,6 +55,15 @@ for (const [status, rootState, allowed] of [
     assert.equal(await w.n('SELECT count(*)::int n FROM scout_research_google_spend'), 0);
   });
 }
+
+test('an active objective cannot acquire a running root and remains blocking without a root', { timeout: 300000 }, async t => {
+  const w = await world(t);
+  await assert.rejects(historical(w, { status: 'active', rootState: 'running' }), /objective root is administered/);
+  const blocked = await w.create();
+  assert.equal(blocked.code, 5, blocked.out + blocked.err);
+  assert.equal(blocked.json.reason, 'another_research_objective_exists');
+  assert.equal(await w.n(`SELECT count(*)::int n FROM operator_objectives WHERE tenant_id='10' AND title=$1 AND status='active'`, [TITLE]), 1);
+});
 
 test('concurrent successor replays serialize to one objective and one admitted root', { timeout: 300000 }, async t => {
   const w = await world(t);
