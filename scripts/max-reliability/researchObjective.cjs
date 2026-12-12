@@ -58,16 +58,21 @@ async function main() {
       // Persistence happens in three existing transactions (objective, root task, plan admission); each step is idempotent, so a partial
       // state (e.g. interrupted between steps) is completed by re-running the same command, and is always reported as such.
       const out = (o, code) => { console.log(JSON.stringify(o, null, 2)); if (code) process.exitCode = code; };
+      // Serialize successor admission for this tenant/title across CLI processes. The
+      // objective, root and plan use separate idempotent transactions, so a row
+      // lock on any one of them would not protect the whole conflict check.
+      const admissionLock = await pool.connect();
       try {
+        await admissionLock.query('SELECT pg_advisory_lock(hashtextextended($1, 24024))', [`10:${TITLE}`]);
         const tasks = createDurableExecutionOwnership(pool, { verificationReaderPool: readerPool });
         const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
-        // An unfinished objective for another grant still needs operator resolution.
-        // A completed root has met its own contract; it cannot consume the new
-        // grant and must not block a separately authorized successor objective.
-        const others = (await pool.query(`SELECT o.id FROM operator_objectives o
+        // An explicitly cancelled objective cannot run again, even when its
+        // historical root is escalated. Other unfinished objectives still block.
+        const others = (await admissionLock.query(`SELECT o.id FROM operator_objectives o
           LEFT JOIN max_durable_execution_tasks t ON t.tenant_id=o.tenant_id
             AND t.logical_key=('objective:'||o.id::text||':root')
           WHERE o.tenant_id='10' AND o.title=$1 AND o.id<>$2
+            AND o.status IS DISTINCT FROM 'cancelled'
             AND (t.id IS NULL OR t.state<>'completed')`, [TITLE, resolved.objectiveId])).rows;
         if (others.length) return out({ created: false, reason: 'another_research_objective_exists', objectiveIds: others.map((r) => r.id), objectiveId: resolved.objectiveId }, 5);
         let objective = await objectives.getObjectiveById(resolved.objectiveId, { pool, tenantId: '10' });
@@ -120,7 +125,10 @@ async function main() {
           // Admission (or root creation) threw after the objective was persisted: a failure, with the real persisted state. Re-running resumes.
           return out({ created: false, admitted: false, reason: (e && e.code) || 'admission_error', message: String(e && e.message || e).slice(0, 200), persisted: await persisted(), resumable: true }, 4);
         }
-      } finally { await readerPool.end(); }
+      } finally {
+        try { await admissionLock.query('SELECT pg_advisory_unlock(hashtextextended($1, 24024))', [`10:${TITLE}`]); }
+        finally { admissionLock.release(); await readerPool.end(); }
+      }
     }
     if (has('--drive') || has('--tick')) {
       const root = arg('--objective');
