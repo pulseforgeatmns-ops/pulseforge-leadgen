@@ -58,6 +58,11 @@
       "classification": "DOMAIN_CRITICAL",
       "reason": "Max packages, workspace routing, briefing, and operator surfaces"
     },
+    "atlas": {
+      "label": "Atlas dormant contract integration",
+      "classification": "DOMAIN_CRITICAL",
+      "reason": "Offline Atlas contracts, artifact integrity, and review presentation"
+    },
     "sketch": {
       "label": "Sketch isolated integration",
       "classification": "DOMAIN_CRITICAL",
@@ -65,6 +70,13 @@
     }
   },
   "domainPaths": {
+    "atlas": [
+      "services/atlas*",
+      "test/atlas*",
+      "migrations/*atlas*",
+      "public/shared/atlas*",
+      "docs/ATLAS*"
+    ],
     "sketch": [
       "packages/max/sketch/",
       "test/sketch",

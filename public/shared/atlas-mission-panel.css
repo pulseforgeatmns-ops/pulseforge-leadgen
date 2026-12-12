@@ -1,0 +1,23 @@
+/* Phase 6 isolated Atlas section; not included by production mission routes. */
+.atlas-mission { color: var(--pf-text, #e8f0fe); line-height: 1.5; }
+.atlas-mission .atlas-section { border-top: 1px solid rgba(139,92,246,.28); padding: 1rem 0; }
+.atlas-mission h2 { margin: 0 0 .65rem; font-size: 1.05rem; }
+.atlas-mission h3 { margin: .7rem 0 .35rem; font-size: .95rem; }
+.atlas-mission h4 { margin: .65rem 0 .25rem; font-size: .86rem; }
+.atlas-mission details { border: 1px solid rgba(139,92,246,.28); border-radius: 8px;
+  margin: .5rem 0; padding: .55rem .7rem; }
+.atlas-mission summary { cursor: pointer; font-weight: 600; }
+.atlas-mission summary:focus-visible, .atlas-mission button:focus-visible,
+.atlas-mission select:focus-visible { outline: 3px solid #fbbf24; outline-offset: 2px; }
+.atlas-mission p { overflow-wrap: anywhere; }
+.atlas-mission .atlas-article { white-space: pre-wrap; overflow-wrap: anywhere;
+  max-height: 45rem; overflow-y: auto; border-left: 3px solid #8b5cf6;
+  padding: .65rem 1rem; margin: .65rem 0; }
+.atlas-mission button, .atlas-mission select { max-width: 100%; margin: .3rem .35rem .3rem 0; }
+.atlas-mission button:disabled { opacity: .5; cursor: not-allowed; }
+@media (max-width: 720px) {
+  .atlas-mission .atlas-section { padding: .75rem 0; }
+  .atlas-mission details { padding: .45rem; }
+  .atlas-mission button, .atlas-mission select { display: block; width: 100%; margin: .45rem 0; }
+  .atlas-mission .atlas-article { max-height: 32rem; }
+}
