@@ -299,11 +299,12 @@ test('the dispatch marker is atomic with the fence: a stale owner is refused eve
     let settled = false;
     const marker = ledger.markDispatchAttempted({ tenantId: s.tenantId, idempotencyKey: k, ownerToken: action.ownerToken, taskFence: { taskId: ts.id, ownershipToken: 'new', fenceEpoch: fresh.fenceEpoch } })
       .then(v => { settled = true; return v; }, e => { settled = true; throw e; });
+    const markerRejection = assert.rejects(marker, { code: 'durable_task_fenced' });
     await new Promise(r => setTimeout(r, 300));
     assert.equal(settled, false, 'marker blocks behind the cancellation lock');
     await canceller.query("UPDATE max_durable_execution_tasks SET state='cancelled', ownership_token=NULL, lease_expires_at=NULL WHERE id=$1", [ts.id]);
     await canceller.query('COMMIT');
-    await assert.rejects(marker, { code: 'durable_task_fenced' });
+    await markerRejection;
   } finally { canceller.release(); }
   assert.equal((await ledger.get(s.tenantId, k)).state, 'claimed', 'never marked dispatched');
 });
