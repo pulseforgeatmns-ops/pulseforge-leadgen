@@ -136,6 +136,8 @@
     "anchor-outbound": [
       "services/scoutCommercialQualificationPreview.js",
       "test/scoutCommercialQualificationPreview.test.js",
+      "services/scoutCommercialEvidenceCollection.js",
+      "test/scoutCommercialEvidenceCollection.test.js",
       "routes/anchorPreparationApprovalPage.js",
       "public/anchor-preparation-approval",
       "services/anchorCrmPreparation",

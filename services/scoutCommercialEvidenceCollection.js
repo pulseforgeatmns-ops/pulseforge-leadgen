@@ -1,0 +1,232 @@
+'use strict';
+
+// SCOUT-P0-031: one isolated pass over the retained cohort. No DB, provider,
+// queue, model, persistence, preparation or outbound dependency.
+const crypto = require('node:crypto');
+const dns = require('node:dns').promises;
+const https = require('node:https');
+const net = require('node:net');
+const { previewCommercialQualification, RUBRIC_VERSION, TENANT, MISSION, GRANT, COHORT_IDS } =
+  require('./scoutCommercialQualificationPreview');
+const { FACILITY_BUYER_EVIDENCE_LINK_RE, extractRelevantLinks, resolveEnrichmentDomain } =
+  require('../utils/websiteEnrichmentCrawl');
+
+const SNAPSHOT_SHA = '89a202cf56cb87af3fcdf3acb8759dcb7dc611f0fe4bd78b7258eed8e3df6d3d';
+const LIMITS = Object.freeze({ perCandidateRequests: 8, perCandidatePages: 4, totalRequests: 200,
+  paidProviderUsd: 0, timeoutMs: 5000, responseBytes: 512000, redirects: 2 });
+const SAFE_SOURCES = Object.freeze(['company_website', 'official_parent_website', 'public_procurement', 'tenant_crm']);
+const SHARED_HOSTS = new Set(['sites.google.com', 'facebook.com', 'instagram.com', 'linkedin.com', 'cloveronline.com']);
+const SEED_PATHS = Object.freeze(['/procurement', '/vendors', '/facilities', '/about', '/locations', '/services']);
+const NOW = () => Date.now();
+
+function fail(code) { throw Object.assign(new Error(`commercial_evidence_denied:${code}`), { code }); }
+const clean = value => String(value || '').trim().toLowerCase().replace(/[^a-z0-9]+/g, ' ').replace(/\s+/g, ' ').trim();
+const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
+
+function assertAuthority(authority, snapshot, snapshotSha256, now) {
+  if (!authority || authority.tenantId !== TENANT || authority.researchMissionId !== MISSION || authority.rubricVersion !== RUBRIC_VERSION
+    || authority.mode !== 'isolated_collection_preview' || typeof authority.authorizationRef !== 'string'
+    || !authority.authorizationRef.trim()) fail('authority_scope');
+  if (!same(authority.candidateIds, COHORT_IDS) || authority.snapshotSha256 !== SNAPSHOT_SHA || snapshotSha256 !== SNAPSHOT_SHA)
+    fail('cohort_or_snapshot');
+  const issued = Date.parse(authority.issuedAt), expires = Date.parse(authority.expiresAt);
+  if (!Number.isFinite(issued) || !Number.isFinite(expires) || now < issued || now >= expires || expires - issued > 86400000)
+    fail('authority_window');
+  if (authority.maxRequestsPerCandidate !== LIMITS.perCandidateRequests || authority.maxPagesPerCandidate !== LIMITS.perCandidatePages
+    || authority.maxTotalRequests !== LIMITS.totalRequests || authority.maxProviderUsd !== 0) fail('authority_limits');
+  if (!Array.isArray(authority.permittedSources) || authority.permittedSources.some(x => !SAFE_SOURCES.includes(x))
+    || !authority.permittedSources.includes('company_website')) fail('authority_sources');
+  if (!authority.permissions || Object.keys(authority.permissions).length !== 5
+    || ['discovery', 'persistence', 'preparation', 'outbound', 'enrichment'].some(x => authority.permissions[x] !== false)
+    || authority.researchGrantId != null || authority.grantId != null) fail('authority_permissions');
+  if (!snapshot || snapshot.database !== 'pulseforge_production' || snapshot.transactionReadOnly !== 'on'
+    || snapshot.tenantId !== TENANT || snapshot.researchMissionId !== MISSION || snapshot.researchGrantId !== GRANT
+    || !Array.isArray(snapshot.candidates) || !same(snapshot.candidates.map(x => x.id), COHORT_IDS)
+    || snapshot.candidates.some(x => x.tenant_id !== TENANT || x.research_mission_id !== MISSION || x.grant_id !== GRANT))
+    fail('snapshot_identity');
+  if (crypto.createHash('sha256').update(JSON.stringify(snapshot)).digest('hex') !== snapshotSha256) fail('snapshot_integrity');
+}
+
+function publicIpv4(address) {
+  if (net.isIP(address) !== 4) return false;
+  const [a, b, c] = address.split('.').map(Number);
+  if (a === 0 || a === 10 || a === 127 || a >= 224 || a === 169 && b === 254
+    || a === 172 && b >= 16 && b <= 31 || a === 192 && (b === 168 || b === 0 || b === 2)
+    || a === 100 && b >= 64 && b <= 127 || a === 198 && (b === 18 || b === 19 || b === 51 && c === 100)
+    || a === 203 && b === 0 && c === 113) return false;
+  return true;
+}
+
+function validatedUrl(raw, officialHost) {
+  let url;
+  try { url = new URL(raw); } catch { fail('url_invalid'); }
+  const host = url.hostname.toLowerCase();
+  if (url.protocol !== 'https:' || url.port && url.port !== '443' || url.username || url.password || net.isIP(host)
+    || host === 'localhost' || /\.(?:localhost|local|internal|test|example)$/.test(host)
+    || ![officialHost, `www.${officialHost}`].includes(host)) fail('destination_not_official_public_https');
+  url.hash = '';
+  return url;
+}
+
+function pinnedLookup(ip) {
+  return (_host, opts, done) => opts.all
+    ? done(null, [{ address: ip.address, family: 4 }])
+    : done(null, ip.address, 4);
+}
+
+async function resolvePublicHost(host, resolver = hostname => dns.lookup(hostname, { all: true, family: 4 })) {
+  const records = await resolver(host);
+  if (!Array.isArray(records) || !records.length || records.some(x => !publicIpv4(x.address))) fail('destination_not_public');
+  return records[0];
+}
+
+function httpsTransport(url, ip, { timeoutMs, responseBytes }) {
+  return new Promise((resolve, reject) => {
+    const req = https.request(url, { method: 'GET', timeout: timeoutMs,
+      lookup: pinnedLookup(ip),
+      headers: { 'User-Agent': 'Scout-Commercial-Evidence-Preview/1.0', Accept: 'text/html,text/plain',
+        'Accept-Encoding': 'identity' } }, res => {
+      const chunks = []; let bytes = 0;
+      if (Number(res.headers['content-length'] || 0) > responseBytes) {
+        res.destroy(); reject(Error('response_too_large')); return;
+      }
+      res.on('data', chunk => {
+        bytes += chunk.length;
+        if (bytes > responseBytes) { res.destroy(); reject(Error('response_too_large')); return; }
+        chunks.push(chunk);
+      });
+      res.on('end', () => resolve({ status: res.statusCode, headers: res.headers,
+        body: Buffer.concat(chunks).toString('utf8') }));
+      res.on('error', reject);
+    });
+    req.on('timeout', () => req.destroy(Error('request_timeout')));
+    req.on('error', reject);
+    req.end();
+  });
+}
+
+function textFromHtml(html) {
+  return String(html).replace(/<(script|style|template|svg)\b[^>]*>[\s\S]*?<\/\1>/gi, ' ')
+    .replace(/<[^>]+>/g, ' ').replace(/&nbsp;|&#160;/gi, ' ').replace(/&amp;/gi, '&')
+    .replace(/\s+/g, ' ').trim();
+}
+
+function extractFindings(candidate, page) {
+  // A sentence containing the specific retained identity is required. Generic
+  // institutional or marketing copy is only an observation, never buyer proof.
+  const identity = clean(candidate.company);
+  const text = textFromHtml(page.body);
+  const sentences = text.split(/(?<=[.!?])\s+|\n+/).filter(x => x.length >= 20);
+  const matching = sentences.find(x => identity.length >= 8 && clean(x).includes(identity));
+  if (!matching) return { findings: [], unresolved: ['facility_identity_not_confirmed_on_page'] };
+  const facilityId = candidate.retainedEvidence?.facilityDecision?.procurement?.facilityId;
+  if (!facilityId) return { findings: [], unresolved: ['facility_identity_missing'] };
+  const excerpt = matching.slice(0, 400);
+  // The candidate name itself may say "School" or "Childcare". Require a
+  // separate descriptive phrase on the page before classifying the facility.
+  const companyAt = matching.toLowerCase().indexOf(String(candidate.company).toLowerCase());
+  const description = companyAt >= 0
+    ? `${matching.slice(0, companyAt)} ${matching.slice(companyAt + String(candidate.company).length)}`
+    : matching;
+  const base = { subjectId: candidate.id, source: 'company_website', ref: page.url,
+    sourceUrl: page.url, observedAt: page.retrievedAt, statement: excerpt, finding: 'affirmed' };
+  const findings = [];
+  let category = null;
+  if (/\b(?:child\s?care|day\s?care|preschool|early learning|early education)\b/i.test(description)) category = 'early_learning';
+  else if (/\b(?:cafe|caf[ée]|bakery|restaurant|patisserie)\b/i.test(description)) category = 'restaurant';
+  else if (/\b(?:school|academy)\b/i.test(description)) category = 'school';
+  else if (/\b(?:medical|primary care|health clinic|physician)\b/i.test(description)) category = 'medical';
+  if (category) findings.push({ ...base, kind: 'facility_classification', scope: { facilityId, category,
+    geographicScope: 'not_verified_by_this_source', serviceScope: 'not_verified_by_this_source',
+    purchasingAuthorityRelationship: 'not_verified_by_this_source' } });
+  // Never infer a buyer, contract, service scope or active intent from a name,
+  // address, vendor-page label or generic mention of cleaning.
+  return { findings, unresolved: findings.length ? [] : ['facility_classification_not_supported'] };
+}
+
+function createCommercialEvidenceCollector({ resolver, transport = httpsTransport, now = NOW } = {}) {
+  let used = false;
+  async function run({ authority, snapshot, snapshotSha256 }) {
+    if (used) fail('one_pass_consumed');
+    assertAuthority(authority, snapshot, snapshotSha256, now());
+    used = true;
+    const startedAt = now();
+    const receipt = { authorizationRef: authority.authorizationRef, snapshotSha256, startedAt: new Date(startedAt).toISOString(),
+      completedAt: null, requestCount: 0, pageCount: 0, retries: 0, redirects: 0, paidProviderUsd: 0,
+      candidates: [], exhausted: false };
+    const evidenceByCandidate = {};
+    for (const candidate of snapshot.candidates) {
+      const item = { candidateId: candidate.id, requestCount: 0, pageCount: 0, failures: [], unresolved: [], urls: [] };
+      receipt.candidates.push(item);
+      evidenceByCandidate[candidate.id] = [];
+      if (now() >= Date.parse(authority.expiresAt)) { item.failures.push('authority_expired'); receipt.exhausted = true; continue; }
+      const officialHost = resolveEnrichmentDomain({ website_url: candidate.website_url, domain: candidate.domain });
+      if (!officialHost || SHARED_HOSTS.has(officialHost)) { item.failures.push('official_website_unverifiable'); continue; }
+      const homepage = `https://${officialHost}/`;
+      const queue = [homepage, ...SEED_PATHS.map(path => `https://${officialHost}${path}`)];
+      const visited = new Set();
+      while (queue.length && item.requestCount < LIMITS.perCandidateRequests && item.pageCount < LIMITS.perCandidatePages
+        && receipt.requestCount < LIMITS.totalRequests && now() < Date.parse(authority.expiresAt)) {
+        let url = queue.shift();
+        if (visited.has(url)) continue;
+        visited.add(url);
+        let redirectCount = 0, retryCount = 0;
+        while (true) {
+          if (item.requestCount >= LIMITS.perCandidateRequests || receipt.requestCount >= LIMITS.totalRequests) break;
+          let target, ip;
+          try { target = validatedUrl(url, officialHost); ip = await resolvePublicHost(target.hostname, resolver); }
+          catch (error) { item.failures.push(`${error.code || error.message}:${url}`); break; }
+          item.requestCount++; receipt.requestCount++;
+          let response;
+          try { response = await transport(target, ip, { timeoutMs: LIMITS.timeoutMs, responseBytes: LIMITS.responseBytes }); }
+          catch (error) { item.failures.push(`${error.message}:${url}`); break; }
+          const status = Number(response.status);
+          if ([301, 302, 303, 307, 308].includes(status)) {
+            const location = response.headers?.location;
+            if (!location || redirectCount >= LIMITS.redirects) { item.failures.push(`redirect_limit:${url}`); break; }
+            try { url = validatedUrl(new URL(location, target).toString(), officialHost).toString(); }
+            catch (error) { item.failures.push(`redirect_rejected:${url}`); break; }
+            redirectCount++; receipt.redirects++;
+            continue;
+          }
+          if ((status === 429 || status >= 500) && retryCount < 1) { retryCount++; receipt.retries++; continue; }
+          if (status !== 200 || !/^(?:text\/html|text\/plain)/i.test(String(response.headers?.['content-type'] || ''))
+            || response.headers?.['content-encoding'] && response.headers['content-encoding'] !== 'identity'
+            || Buffer.byteLength(String(response.body || ''), 'utf8') > LIMITS.responseBytes) {
+            item.failures.push(`unusable_response_${status}:${url}`); break;
+          }
+          item.pageCount++; receipt.pageCount++; item.urls.push(url);
+          const page = { url, body: String(response.body), retrievedAt: new Date(now()).toISOString() };
+          const extracted = extractFindings(candidate, page);
+          item.unresolved.push(...extracted.unresolved);
+          evidenceByCandidate[candidate.id].push(...extracted.findings);
+          for (const link of extractRelevantLinks(page.body, url, officialHost, FACILITY_BUYER_EVIDENCE_LINK_RE))
+            if (!visited.has(link) && !queue.includes(link)) queue.unshift(link);
+          break;
+        }
+      }
+      if (receipt.requestCount >= LIMITS.totalRequests) receipt.exhausted = true;
+      if (!evidenceByCandidate[candidate.id].length) item.unresolved.push('no_verified_commercial_web_evidence');
+    }
+    const previewAuthority = { tenantId: TENANT, researchMissionId: MISSION, candidateIds: [...COHORT_IDS],
+      rubricVersion: RUBRIC_VERSION, mode: 'preview', authorizationRef: `${authority.authorizationRef}:preview`,
+      expiresAt: authority.expiresAt, permittedEvidenceSources: ['retained_research', 'company_website', 'tenant_crm'],
+      maxRequests: 0, maxProviderUsd: 0,
+      permissions: { discovery: false, enrichment: false, outbound: false, persistence: false } };
+    // The preview is pure and receives only source-linked facts produced above.
+    const completedAt = now();
+    if (completedAt >= Date.parse(authority.expiresAt)) fail('authority_expired_during_pass');
+    const preview = previewCommercialQualification({ authority: previewAuthority, candidates: snapshot.candidates,
+      evidenceByCandidate, now: completedAt });
+    for (const item of receipt.candidates) {
+      const assessment = preview.assessments.find(x => x.candidateId === item.candidateId);
+      item.unresolved = [...new Set([...item.unresolved, ...assessment.missingEvidence])];
+    }
+    receipt.completedAt = new Date(completedAt).toISOString();
+    return { receipt, evidenceByCandidate, preview };
+  }
+  return { run };
+}
+
+module.exports = { SNAPSHOT_SHA, LIMITS, assertAuthority, publicIpv4, validatedUrl, pinnedLookup, extractFindings,
+  createCommercialEvidenceCollector };
