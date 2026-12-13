@@ -193,7 +193,9 @@ function validateGeneratedFinding(fact, candidate, permittedSources, page) {
   const kinds = new Set(['facility_classification', 'geography', 'facility_suitability', 'purchasing_authority',
     'procurement_relationship', 'service_scope', 'buying_signal', 'commercial_relevance']);
   if (!fact || !kinds.has(fact.kind) || !['affirmed', 'refuted', 'unknown'].includes(fact.finding)
-    || !permittedSources.includes(fact.source) || fact.subjectId !== candidate.id
+    || !permittedSources.includes(fact.source)
+    || !['company_website', 'public_procurement', 'tenant_crm'].includes(fact.source)
+    || fact.subjectId !== candidate.id
     || typeof fact.ref !== 'string' || !fact.ref.trim() || fact.ref !== fact.ref.trim()
     || fact.sourceUrl !== fact.ref || page && (fact.ref !== page.url || fact.observedAt !== page.retrievedAt)
     || typeof fact.statement !== 'string' || !fact.statement.trim()
@@ -323,6 +325,16 @@ function createCommercialEvidenceCollector({ resolver, transport = httpsTranspor
           for (const fact of extracted.findings) {
             try { validateGeneratedFinding(fact, candidate, authority.permittedSources, page); }
             catch (error) { item.failures.push(`${error.message}:${url}`); await persist('evidence_rejected'); throw error; }
+          }
+          if (extracted.findings.length) {
+            // Use the accepted engine itself as the final contract check before
+            // admitting generated facts to the durable evidence set.
+            const stagedEvidence = { ...evidenceByCandidate,
+              [candidate.id]: [...evidenceByCandidate[candidate.id], ...extracted.findings] };
+            try {
+              replayCommercialQualification({ previewAuthority: previewAuthorityFor(authority), snapshot,
+                snapshotSha256, evidenceByCandidate: stagedEvidence, now: now() });
+            } catch (error) { item.failures.push(`${error.message}:${url}`); await persist('evidence_rejected'); throw error; }
           }
           item.unresolved.push(...extracted.unresolved);
           evidenceByCandidate[candidate.id].push(...extracted.findings);
