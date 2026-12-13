@@ -134,6 +134,8 @@
       "packages/max/workspace/tests/paige"
     ],
     "anchor-outbound": [
+      "services/scoutCommercialQualificationPreview.js",
+      "test/scoutCommercialQualificationPreview.test.js",
       "routes/anchorPreparationApprovalPage.js",
       "public/anchor-preparation-approval",
       "services/anchorCrmPreparation",
