@@ -4,8 +4,10 @@
 // queue, model, persistence, preparation or outbound dependency.
 const crypto = require('node:crypto');
 const dns = require('node:dns').promises;
+const http = require('node:http');
 const https = require('node:https');
 const net = require('node:net');
+const tls = require('node:tls');
 const { previewCommercialQualification, RUBRIC_VERSION, TENANT, MISSION, GRANT, COHORT_IDS } =
   require('./scoutCommercialQualificationPreview');
 const { FACILITY_BUYER_EVIDENCE_LINK_RE, extractRelevantLinks, resolveEnrichmentDomain } =
@@ -80,10 +82,52 @@ async function resolvePublicHost(host, resolver = hostname => dns.lookup(hostnam
   return records[0];
 }
 
-function httpsTransport(url, ip, { timeoutMs, responseBytes }) {
+function pinnedProxyOptions(ip, proxyUrl) {
+  if (!publicIpv4(ip.address) || proxyUrl.protocol !== 'http:' || proxyUrl.pathname !== '/'
+    || proxyUrl.search || proxyUrl.hash) fail('proxy_or_destination_invalid');
+  const headers = { Host: `${ip.address}:443` };
+  if (proxyUrl.username || proxyUrl.password) {
+    const username = decodeURIComponent(proxyUrl.username), password = decodeURIComponent(proxyUrl.password);
+    headers['Proxy-Authorization'] = `Basic ${Buffer.from(`${username}:${password}`).toString('base64')}`;
+  }
+  return { hostname: proxyUrl.hostname, port: proxyUrl.port || 80, method: 'CONNECT',
+    path: `${ip.address}:443`, headers };
+}
+
+function openPinnedProxySocket(url, ip, timeoutMs, proxyAddress) {
+  let proxyUrl;
+  try { proxyUrl = new URL(proxyAddress); } catch { fail('proxy_invalid'); }
+  const options = pinnedProxyOptions(ip, proxyUrl);
+  return new Promise((resolve, reject) => {
+    const req = http.request({ ...options, timeout: timeoutMs });
+    req.on('connect', (res, socket) => {
+      if (res.statusCode !== 200) { socket.destroy(); reject(Error(`proxy_connect_${res.statusCode}`)); return; }
+      const secure = tls.connect({ socket, servername: url.hostname, rejectUnauthorized: true }, () => {
+        if (!secure.authorized) { secure.destroy(); reject(Error('tls_certificate_unverified')); return; }
+        secure.setTimeout(0);
+        resolve(secure);
+      });
+      secure.setTimeout(timeoutMs, () => secure.destroy(Error('tls_timeout')));
+      secure.on('error', reject);
+    });
+    req.on('timeout', () => req.destroy(Error('proxy_connect_timeout')));
+    req.on('error', reject);
+    req.end();
+  });
+}
+
+async function httpsTransport(url, ip, { timeoutMs, responseBytes }) {
+  // The managed workspace only offers public HTTPS through its approved proxy.
+  // CONNECT targets the already validated public IP, keeping DNS pinning in the
+  // runner while TLS verifies the original hostname. No hostname is delegated
+  // to the proxy for destination resolution.
+  const proxyAddress = process.env.HTTPS_PROXY || process.env.https_proxy;
+  const socket = proxyAddress ? await openPinnedProxySocket(url, ip, timeoutMs, proxyAddress) : null;
+  const agent = socket ? new https.Agent({ keepAlive: false }) : null;
+  if (agent) agent.createConnection = () => socket;
   return new Promise((resolve, reject) => {
     const req = https.request(url, { method: 'GET', timeout: timeoutMs,
-      lookup: pinnedLookup(ip),
+      ...(agent ? { agent } : { lookup: pinnedLookup(ip) }),
       headers: { 'User-Agent': 'Scout-Commercial-Evidence-Preview/1.0', Accept: 'text/html,text/plain',
         'Accept-Encoding': 'identity' } }, res => {
       const chunks = []; let bytes = 0;
@@ -100,7 +144,7 @@ function httpsTransport(url, ip, { timeoutMs, responseBytes }) {
       res.on('error', reject);
     });
     req.on('timeout', () => req.destroy(Error('request_timeout')));
-    req.on('error', reject);
+    req.on('error', error => { if (socket) socket.destroy(); reject(error); });
     req.end();
   });
 }
@@ -228,5 +272,6 @@ function createCommercialEvidenceCollector({ resolver, transport = httpsTranspor
   return { run };
 }
 
-module.exports = { SNAPSHOT_SHA, LIMITS, assertAuthority, publicIpv4, validatedUrl, pinnedLookup, extractFindings,
+module.exports = { SNAPSHOT_SHA, LIMITS, assertAuthority, publicIpv4, validatedUrl, pinnedLookup,
+  pinnedProxyOptions, httpsTransport, extractFindings,
   createCommercialEvidenceCollector };

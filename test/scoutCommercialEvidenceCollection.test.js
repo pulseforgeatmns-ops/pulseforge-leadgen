@@ -7,7 +7,8 @@ const crypto = require('node:crypto');
 const Module = require('node:module');
 const path = require('node:path');
 const { COHORT_IDS, TENANT, MISSION, GRANT, RUBRIC_VERSION } = require('../services/scoutCommercialQualificationPreview');
-const { SNAPSHOT_SHA, LIMITS, assertAuthority, publicIpv4, validatedUrl, pinnedLookup, extractFindings,
+const { SNAPSHOT_SHA, LIMITS, assertAuthority, publicIpv4, validatedUrl, pinnedLookup,
+  pinnedProxyOptions, extractFindings,
   createCommercialEvidenceCollector } = require('../services/scoutCommercialEvidenceCollection');
 
 test('commercial collector pins the verified cohort and snapshot and refuses arbitrary authority', () => {
@@ -56,6 +57,15 @@ test('pinned DNS callback supports both Node address forms', () => {
   lookup('example.org', { all: true }, (error, addresses) => {
     assert.equal(error, null); assert.deepEqual(addresses, [{ address: '8.8.8.8', family: 4 }]);
   });
+});
+
+test('approved proxy tunnel targets only the validated public IP', () => {
+  const options = pinnedProxyOptions({ address: '8.8.8.8', family: 4 }, new URL('http://proxy.local:8080/'));
+  assert.equal(options.method, 'CONNECT');
+  assert.equal(options.path, '8.8.8.8:443');
+  assert.equal(options.headers.Host, '8.8.8.8:443');
+  assert.throws(() => pinnedProxyOptions({ address: '169.254.169.254' }, new URL('http://proxy.local:8080/')));
+  assert.throws(() => pinnedProxyOptions({ address: '8.8.8.8' }, new URL('https://proxy.local:8080/')));
 });
 
 test('untrusted website content produces only source-linked classification evidence', () => {
