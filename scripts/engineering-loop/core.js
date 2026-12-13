@@ -5,6 +5,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 const crypto = require('node:crypto');
 const cp = require('node:child_process');
+const os = require('node:os');
 
 const DAY_USD = 5;
 const WEEK_USD = 25;
@@ -153,10 +154,12 @@ function containerCheck(cwd, args) {
 }
 function prepareDependencies(cwd) {
   if (!fs.existsSync(path.join(cwd, 'package-lock.json')) || fs.existsSync(path.join(cwd, 'node_modules'))) return;
-  const result = cp.spawnSync('docker', ['run', '--rm', '--cap-drop', 'ALL', '--security-opt', 'no-new-privileges',
-    '--pids-limit', '128', '--memory', '2g', '--cpus', '2', '--user', `${process.getuid()}:${process.getgid()}`,
-    '-v', `${cwd}:/work:rw`, '-w', '/work', 'node:22-bookworm', 'npm', 'ci', '--ignore-scripts', '--no-audit', '--no-fund'],
-    { encoding: 'utf8', timeout: 600000, maxBuffer: 1024 * 1024, env: { PATH: process.env.PATH, HOME: process.env.HOME } });
+  const env = networkEnv();
+  delete env.GH_TOKEN;
+  env.HOME = os.tmpdir();
+  env.NPM_CONFIG_CACHE = path.join(os.tmpdir(), 'eng-loop-npm-cache');
+  const result = cp.spawnSync('npm', ['ci', '--ignore-scripts', '--no-audit', '--no-fund', '--loglevel=error'],
+    { cwd, encoding: 'utf8', timeout: 600000, maxBuffer: 1024 * 1024, env });
   if (result.status !== 0) fail('dependency_setup_failed', (result.stdout + result.stderr).slice(-12000));
 }
 function safeSource(cwd, file) {

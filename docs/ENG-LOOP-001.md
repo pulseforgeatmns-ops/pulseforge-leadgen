@@ -42,7 +42,7 @@ ENG_LOOP_ANTHROPIC_API_KEY=... \
 node scripts/engineering-loop/run.js run /private/task.json
 ```
 
-`run` requires Git, Docker, GitHub CLI access sufficient to create a branch and PR, and access to the Anthropic Messages API. The key stays on the host. The builder only returns a unified patch; it receives no command execution capability. Verification commands run in a rootless, read-only, network-disabled Docker container with no credentials or production mounts. A check that cannot start fails verification. Only exact allowed paths can be patched. The loop permits one first implementation and at most two correction attempts.
+`run` requires Git, Docker, GitHub CLI access sufficient to create a branch and PR, and access to the Anthropic Messages API. The key stays on the host. The builder only returns a unified patch; it receives no command execution capability. Dependencies are installed in the isolated worktree with `npm ci --ignore-scripts` and a temporary cache, using an environment without API keys. Verification commands run in a nonroot, read-only, network-disabled Docker container with no credentials or production mounts. A check that cannot start fails verification. Only exact allowed paths can be patched. The loop permits one first implementation and at most two correction attempts.
 
 ## Cost and evidence
 
