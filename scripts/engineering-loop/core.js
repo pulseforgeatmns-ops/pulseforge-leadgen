@@ -17,7 +17,7 @@ const OUTPUT_USD_PER_M = 50;
 const MAX_OUTPUT_TOKENS = 4096;
 const MAX_INPUT_CHARS = 60000;
 const FORBIDDEN = /(^|\/)(\.git|\.github|\.env[^/]*|secrets?[^/]*|node_modules|deploy|migrations)(\/|$)|^(Dockerfile|railway\.json|render\.yaml|AGENTS\.md|AGENT_RULES\.md)$/i;
-const TERMINAL = new Set(['rejected', 'completed', 'failed', 'budget_exhausted', 'blocked']);
+const TERMINAL = new Set(['rejected', 'completed', 'failed']);
 
 function fail(code, detail = '') { const error = new Error(detail || code); error.code = code; throw error; }
 function sha(value) { return crypto.createHash('sha256').update(value).digest('hex'); }
@@ -94,37 +94,69 @@ function dateKeys(now) {
   start.setUTCDate(start.getUTCDate() - ((start.getUTCDay() + 6) % 7));
   return { day, week: start.toISOString().slice(0, 10) };
 }
-function reserve(ledgerFile, taskId, input, now = new Date()) {
-  if (input.length > MAX_INPUT_CHARS) fail('prompt_too_large');
+function reservationUsd(inputLength) {
+  if (inputLength > MAX_INPUT_CHARS) fail('prompt_too_large');
+  return Math.ceil((inputLength * INPUT_USD_PER_M + MAX_OUTPUT_TOKENS * OUTPUT_USD_PER_M) / 1e6 * 1e6) / 1e6;
+}
+function budgetCapacity(ledgerFile, inputLength, now = new Date()) {
   const ledger = read(ledgerFile, { reservations: [] });
   if (ledger.reservations.some(x => x.status === 'pending')) fail('unsettled_spend');
   const keys = dateKeys(now);
-  const day = ledger.reservations.filter(x => x.day === keys.day).reduce((s, x) => s + x.reservedUsd, 0);
-  const week = ledger.reservations.filter(x => x.week === keys.week).reduce((s, x) => s + x.reservedUsd, 0);
-  // One UTF-8 character per input token is a conservative bound.
-  const reservedUsd = Math.ceil((input.length * INPUT_USD_PER_M + MAX_OUTPUT_TOKENS * OUTPUT_USD_PER_M) / 1e6 * 1e6) / 1e6;
-  if (day + reservedUsd > DAY_USD || week + reservedUsd > WEEK_USD) fail('budget_exhausted');
-  const entry = { id: crypto.randomUUID(), taskId, model: MODEL, day: keys.day, week: keys.week,
-    reservedUsd, status: 'pending', startedAt: now.toISOString() };
+  const daySpent = ledger.reservations.filter(x => x.day === keys.day).reduce((s, x) => s + x.reservedUsd, 0);
+  const weekSpent = ledger.reservations.filter(x => x.week === keys.week).reduce((s, x) => s + x.reservedUsd, 0);
+  const requiredUsd = reservationUsd(inputLength);
+  return { ...keys, daySpent, weekSpent, requiredUsd, dayRemaining: DAY_USD - daySpent,
+    weekRemaining: WEEK_USD - weekSpent, available: daySpent + requiredUsd <= DAY_USD &&
+      weekSpent + requiredUsd <= WEEK_USD };
+}
+function reserve(ledgerFile, taskId, input, now = new Date()) {
+  const capacity = budgetCapacity(ledgerFile, input.length, now);
+  if (!capacity.available) fail('budget_exhausted');
+  const ledger = read(ledgerFile, { reservations: [] });
+  const entry = { id: crypto.randomUUID(), taskId, model: MODEL, day: capacity.day, week: capacity.week,
+    reservedUsd: capacity.requiredUsd, status: 'pending', startedAt: now.toISOString() };
   ledger.reservations.push(entry); save(ledgerFile, ledger);
   return entry;
 }
-function settle(ledgerFile, id, usage) {
+function reconcileReservation(ledgerFile, taskId, id, evidence, decisionDigest) {
+  const ledger = read(ledgerFile, { reservations: [] });
+  const existing = ledger.reservations.find(x => x.id === id && x.taskId === taskId);
+  if (existing?.status === 'reconciled' && existing.reconciliationDigest === decisionDigest &&
+      existing.providerReceipt === evidence?.receipt && existing.chargedUsd === evidence?.chargedUsd)
+    return existing;
+  const pending = ledger.reservations.filter(x => x.status === 'pending');
+  if (pending.length !== 1 || pending[0].id !== id || pending[0].taskId !== taskId) fail('reservation_mismatch');
+  if (!evidence || typeof evidence.receipt !== 'string' || evidence.receipt.trim().length < 8 ||
+      !Number.isFinite(evidence.chargedUsd) || evidence.chargedUsd < 0) fail('charge_evidence_missing');
+  const entry = pending[0];
+  entry.status = 'reconciled'; entry.providerReceipt = evidence.receipt;
+  entry.chargedUsd = evidence.chargedUsd;
+  entry.reconciliationDigest = decisionDigest;
+  entry.reservedUsd = Math.max(entry.reservedUsd, evidence.chargedUsd); // Never refund a reservation.
+  entry.reconciledAt = new Date().toISOString();
+  save(ledgerFile, ledger);
+  return entry;
+}
+function settle(ledgerFile, id, usage, responseDigest = null) {
   const ledger = read(ledgerFile, { reservations: [] });
   const entry = ledger.reservations.find(x => x.id === id && x.status === 'pending');
   if (!entry) fail('reservation_missing');
   entry.status = 'settled'; entry.inputTokens = usage.input_tokens; entry.outputTokens = usage.output_tokens;
   entry.estimatedUsd = (usage.input_tokens * INPUT_USD_PER_M + usage.output_tokens * OUTPUT_USD_PER_M) / 1e6;
   entry.reservedUsd = Math.max(entry.reservedUsd, entry.estimatedUsd);
+  if (responseDigest) entry.responseDigest = responseDigest;
   entry.finishedAt = new Date().toISOString(); save(ledgerFile, ledger);
   return entry;
 }
-async function modelCall(prompt, ledgerFile, taskId, apiKey, fetchFn = fetch) {
+async function modelCall(prompt, ledgerFile, taskId, apiKey, fetchFn = fetch, onReserved = null) {
   if (!apiKey) fail('model_key_missing');
   if (fetchFn === fetch && (process.env.HTTPS_PROXY || process.env.https_proxy) &&
       process.env.NODE_USE_ENV_PROXY !== '1' && !process.execArgv.includes('--use-env-proxy'))
     fail('proxy_configuration_missing', 'Start Node with NODE_USE_ENV_PROXY=1 before making model calls');
   const reservation = reserve(ledgerFile, taskId, prompt);
+  if (onReserved) {
+    try { onReserved(reservation); } catch { fail('spend_reconciliation_required', `Reservation checkpoint failed: ${reservation.id}`); }
+  }
   let response;
   try {
     response = await fetchFn('https://api.anthropic.com/v1/messages', {
@@ -134,10 +166,16 @@ async function modelCall(prompt, ledgerFile, taskId, apiKey, fetchFn = fetch) {
     });
   } catch (error) { fail('spend_reconciliation_required', error.message); }
   if (!response.ok) fail('spend_reconciliation_required', `Provider HTTP ${response.status}; reservation ${reservation.id}`);
-  const body = await response.json();
+  let body;
+  try { body = await response.json(); } catch { fail('spend_reconciliation_required', `Invalid provider response; reservation ${reservation.id}`); }
   if (!Number.isInteger(body.usage?.input_tokens) || !Number.isInteger(body.usage?.output_tokens)) fail('spend_reconciliation_required');
-  const usage = settle(ledgerFile, reservation.id, body.usage);
-  return { text: body.content?.filter(x => x.type === 'text').map(x => x.text).join('\n') || '', usage };
+  const text = body.content?.filter(x => x.type === 'text').map(x => x.text).join('\n') || '';
+  const artifact = { text, inputTokens: body.usage.input_tokens, outputTokens: body.usage.output_tokens };
+  const responseDigest = sha(canonical(artifact));
+  try { save(path.join(path.dirname(ledgerFile), 'responses', `${reservation.id}.json`), artifact); }
+  catch { fail('spend_reconciliation_required', `Response could not be saved; reservation ${reservation.id}`); }
+  const usage = settle(ledgerFile, reservation.id, body.usage, responseDigest);
+  return { text, usage };
 }
 function changedFiles(cwd, base) {
   return git(cwd, ['diff', '--name-only', base, 'HEAD']).split('\n').filter(Boolean);
@@ -199,5 +237,6 @@ function applyPatch(cwd, patch, task) {
   return git(cwd, ['rev-parse', 'HEAD']);
 }
 module.exports = { DAY_USD, WEEK_USD, MAX_CORRECTIONS, MODEL, TERMINAL, fail, canonical, validateTask,
-  git, networkEnv, save, read, lock, reserve, settle, modelCall, changedFiles, verifyScope, containerCheck,
+  git, networkEnv, save, read, lock, budgetCapacity, reserve, settle, reconcileReservation, modelCall,
+  changedFiles, verifyScope, containerCheck,
   prepareDependencies, safeSource, applyPatch };
