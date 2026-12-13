@@ -121,6 +121,9 @@ function settle(ledgerFile, id, usage) {
 }
 async function modelCall(prompt, ledgerFile, taskId, apiKey, fetchFn = fetch) {
   if (!apiKey) fail('model_key_missing');
+  if (fetchFn === fetch && (process.env.HTTPS_PROXY || process.env.https_proxy) &&
+      process.env.NODE_USE_ENV_PROXY !== '1' && !process.execArgv.includes('--use-env-proxy'))
+    fail('proxy_configuration_missing', 'Start Node with NODE_USE_ENV_PROXY=1 before making model calls');
   const reservation = reserve(ledgerFile, taskId, prompt);
   let response;
   try {

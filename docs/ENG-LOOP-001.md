@@ -39,6 +39,7 @@ node scripts/engineering-loop/run.js shadow /private/task.json
 ENG_LOOP_STATE_DIR=/private/durable/eng-loop \
 ENG_LOOP_APPROVAL_PUBLIC_KEY_FILE=/private/operator-public.pem \
 ENG_LOOP_ANTHROPIC_API_KEY=... \
+NODE_USE_ENV_PROXY=1 \
 node scripts/engineering-loop/run.js run /private/task.json
 ```
 
