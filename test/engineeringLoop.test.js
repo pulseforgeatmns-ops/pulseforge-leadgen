@@ -63,6 +63,11 @@ test('admission requires signed complete scope and rejects forbidden files', () 
   assert.throws(() => core.validateTask(bad.task, bad.publicKey), { code: 'incomplete_scope' });
 });
 
+test('terminal outcomes differ from recoverable pauses', () => {
+  for (const status of ['completed', 'rejected', 'failed']) assert.equal(core.TERMINAL.has(status), true);
+  for (const status of ['blocked', 'budget_exhausted']) assert.equal(core.TERMINAL.has(status), false);
+});
+
 test('daily and weekly budget reservations fail closed and uncertain spend blocks reuse', () => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'eng-loop-budget-'));
   try {
@@ -75,6 +80,22 @@ test('daily and weekly budget reservations fail closed and uncertain spend block
       status: 'settled' });
     core.save(file, ledger);
     assert.throws(() => core.reserve(file, 'task', 'short', new Date('2026-12-13T12:01:00Z')), { code: 'budget_exhausted' });
+  } finally { fs.rmSync(dir, { recursive: true, force: true }); }
+});
+
+test('uncertain provider HTTP result keeps its durable reservation pending', async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'eng-loop-provider-'));
+  try {
+    const ledgerFile = path.join(dir, 'budget.json');
+    let requests = 0;
+    await assert.rejects(core.modelCall('synthetic prompt', ledgerFile, 'sample_001', 'synthetic-key', async () => {
+      requests++; return { ok: false, status: 429 };
+    }), { code: 'spend_reconciliation_required' });
+    assert.equal(requests, 1);
+    const pending = core.read(ledgerFile, {}).reservations;
+    assert.equal(pending.length, 1);
+    assert.equal(pending[0].status, 'pending');
+    assert.throws(() => core.reserve(ledgerFile, 'sample_001', 'another request'), { code: 'unsettled_spend' });
   } finally { fs.rmSync(dir, { recursive: true, force: true }); }
 });
 
@@ -165,6 +186,31 @@ test('resume verifies a committed patch without another builder write', async ()
     assert.equal(done.commit, commit);
     assert.equal(builderCalls, 0);
     assert.ok(done.events.some(x => x.event === 'recovered_committed_patch'));
+  } finally { fs.rmSync(root, { recursive: true, force: true }); }
+});
+
+test('a saved builder response cannot apply to a different prompt checkpoint', async () => {
+  const { root, repo, revision } = fixtureRepo();
+  try {
+    const stateDir = path.join(root, 'state');
+    const { task, publicKey } = signedTask({ baseRevision: revision });
+    await runTask({ task, repo, stateDir, publicKey, shadow: true });
+    const worktree = path.join(stateDir, 'worktrees', task.id);
+    fs.mkdirSync(path.dirname(worktree), { recursive: true });
+    shell(repo, 'git', 'worktree', 'add', '-b', `eng-loop/${task.id}`, worktree, revision);
+    const stateFile = path.join(stateDir, 'tasks', `${task.id}.json`);
+    const state = core.read(stateFile, null);
+    Object.assign(state, { status: 'building', worktree, branch: `eng-loop/${task.id}`, commit: revision,
+      attempts: 1, pendingResponse: { phase: 'builder', promptHash: 'wrong',
+        text: passModel('builder').text, usage: { id: 'already-paid' } } });
+    core.save(stateFile, state);
+    let requests = 0;
+    await assert.rejects(runTask({ task, repo, stateDir, publicKey,
+      model: async () => { requests++; return passModel('builder'); },
+      check: exampleCheck, publish: false }), { code: 'recovery_checkpoint_conflict' });
+    assert.equal(requests, 0);
+    assert.equal(core.read(stateFile, null).status, 'blocked');
+    assert.equal(core.git(worktree, ['rev-parse', 'HEAD']), revision);
   } finally { fs.rmSync(root, { recursive: true, force: true }); }
 });
 

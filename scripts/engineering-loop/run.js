@@ -127,7 +127,8 @@ function reconcileTask({ task, repo, stateDir, publicKey, decision }) {
       decision.reservationId, decision.chargeEvidence, decisionDigest);
     if (artifact) {
       state.pendingResponse = { phase: state.inFlight.phase, text: artifact.text,
-        usage: inFlightReservation, promptHash: state.inFlight.promptHash };
+        usage: inFlightReservation, promptHash: state.inFlight.promptHash,
+        inputCommit: state.inFlight.inputCommit };
       state.modelUsage = [...(state.modelUsage || []), inFlightReservation];
     }
     state.inFlight = null;
@@ -216,9 +217,11 @@ async function runTask({ task, repo, stateDir, publicKey, apiKey, shadow = false
         if (state.attempts >= 1 + core.MAX_CORRECTIONS && !state.pendingResponse) {
           state.status = 'failed'; record(stateFile, state, 'correction_limit'); break;
         }
-        if (state.pendingResponse && state.pendingResponse.phase !== 'builder') core.fail('recovery_checkpoint_conflict');
+        const prompt = promptFor(task, cwd, state.failures.join('\n'));
+        if (state.pendingResponse && (state.pendingResponse.phase !== 'builder' ||
+            state.pendingResponse.promptHash !== crypto.createHash('sha256').update(prompt).digest('hex')))
+          core.fail('recovery_checkpoint_conflict');
         if (!state.pendingResponse) {
-          const prompt = promptFor(task, cwd, state.failures.join('\n'));
           state.pausedPromptLength = prompt.length;
           if (!core.budgetCapacity(ledgerFile, prompt.length, now()).available) core.fail('budget_exhausted');
           state.attempts++;
@@ -257,18 +260,21 @@ async function runTask({ task, repo, stateDir, publicKey, apiKey, shadow = false
       state.checks = checks;
       if (!failures.length) {
         if (state.pendingResponse && state.pendingResponse.phase !== 'verifier') core.fail('recovery_checkpoint_conflict');
+        if (state.pendingResponse && state.pendingResponse.inputCommit !== state.commit)
+          core.fail('recovery_checkpoint_conflict');
         if (!state.pendingResponse) {
           const diff = core.git(cwd, ['diff', '--no-ext-diff', task.baseRevision, 'HEAD', '--', ...changed]);
           const prompt = verificationPrompt(task, diff, checks);
           state.pausedPromptLength = prompt.length;
           if (!core.budgetCapacity(ledgerFile, prompt.length, now()).available) core.fail('budget_exhausted');
           state.inFlight = { phase: 'verifier', promptHash: crypto.createHash('sha256').update(prompt).digest('hex'),
-            startedAt: new Date().toISOString() };
+            inputCommit: state.commit, startedAt: new Date().toISOString() };
           record(stateFile, state, 'verification_started', { commit: state.commit });
           const reply = await model(prompt, ledgerFile, task.id, apiKey, fetch,
             reservation => { state.inFlight.reservationId = reservation.id;
               record(stateFile, state, 'model_reservation_created', { reservationId: reservation.id }); });
-          state.pendingResponse = { phase: 'verifier', ...reply, promptHash: state.inFlight.promptHash };
+          state.pendingResponse = { phase: 'verifier', ...reply, promptHash: state.inFlight.promptHash,
+            inputCommit: state.commit };
           state.inFlight = null;
           state.modelUsage = [...(state.modelUsage || []), reply.usage];
           record(stateFile, state, 'verification_response_saved', { reservationId: reply.usage?.id });
