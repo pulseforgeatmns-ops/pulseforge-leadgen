@@ -7,7 +7,7 @@ const path = require('node:path');
 const crypto = require('node:crypto');
 const cp = require('node:child_process');
 const core = require('../scripts/engineering-loop/core');
-const { runTask } = require('../scripts/engineering-loop/run');
+const { runTask, reconcileTask, promptFor } = require('../scripts/engineering-loop/run');
 
 function signedTask(overrides = {}) {
   const { publicKey, privateKey } = crypto.generateKeyPairSync('ed25519');
@@ -46,6 +46,11 @@ test('admission requires signed complete scope and rejects forbidden files', () 
   assert.throws(() => core.validateTask({ ...task, approval: undefined }, publicKey), { code: 'approval_missing' });
   const bad = signedTask({ allowedFiles: ['.github/workflows/render-release-gate.yml'] });
   assert.throws(() => core.validateTask(bad.task, bad.publicKey), { code: 'incomplete_scope' });
+});
+
+test('terminal success and rejection differ from recoverable pauses', () => {
+  for (const state of ['completed', 'rejected', 'failed']) assert.equal(core.TERMINAL.has(state), true);
+  for (const state of ['blocked', 'budget_exhausted']) assert.equal(core.TERMINAL.has(state), false);
 });
 
 test('daily and weekly budget reservations fail closed and uncertain spend blocks reuse', () => {
@@ -151,4 +156,187 @@ test('resume verifies a committed patch without another builder write', async ()
     assert.equal(builderCalls, 0);
     assert.ok(done.events.some(x => x.event === 'recovered_committed_patch'));
   } finally { fs.rmSync(root, { recursive: true, force: true }); }
+});
+
+test('uncertain model spend requires operator evidence, preserves reservation, and never auto-replays', async () => {
+  const { root, repo, revision } = fixtureRepo();
+  try {
+    const stateDir = path.join(root, 'state'), ledgerFile = path.join(stateDir, 'budget.json');
+    const { task, publicKey } = signedTask({ baseRevision: revision });
+    const patch = 'diff --git a/example.js b/example.js\n--- a/example.js\n+++ b/example.js\n@@ -1 +1 @@\n-module.exports = 1;\n+module.exports = 2;\n';
+    let providerCalls = 0;
+    const model = async prompt => {
+      if (prompt.includes('independent verifier')) return { text: JSON.stringify({ pass: true, failures: [] }), usage: { id: 'verifier' } };
+      providerCalls++;
+      if (providerCalls === 1) {
+        core.reserve(ledgerFile, task.id, prompt, new Date('2026-12-13T12:00:00Z'));
+        core.fail('spend_reconciliation_required', 'uncertain response');
+      }
+      return { text: patch, usage: { id: 'second-builder' } };
+    };
+    const check = cwd => ({ ok: cp.spawnSync('node', ['example.test.js'], { cwd }).status === 0, output: '' });
+    await runTask({ task, repo, stateDir, publicKey, shadow: true });
+    await assert.rejects(runTask({ task, repo, stateDir, publicKey, model, check, publish: false }),
+      { code: 'spend_reconciliation_required' });
+    const stateFile = path.join(stateDir, 'tasks', `${task.id}.json`);
+    const blocked = core.read(stateFile, null);
+    assert.equal(blocked.status, 'blocked'); assert.equal(blocked.attempts, 1);
+    const originalEvents = blocked.events.length;
+    const reservation = core.read(ledgerFile, {}).reservations[0];
+    assert.equal(reservation.status, 'pending');
+    assert.equal((await runTask({ task, repo, stateDir, publicKey, model, check, publish: false })).status, 'blocked');
+    assert.equal(providerCalls, 1);
+    assert.throws(() => reconcileTask({ task, repo, stateDir, publicKey, decision: {
+      operator: 'operator', evidenceRef: 'provider-record', modelResponseDisposition: 'unavailable', reservations: []
+    }}), { code: 'reconciliation_evidence_missing' });
+    assert.equal(core.read(ledgerFile, {}).reservations[0].status, 'pending');
+    const decision = { operator: 'operator', evidenceRef: 'provider-record', modelResponseDisposition: 'unavailable',
+      reservations: [{ id: reservation.id, chargeOutcome: 'charged', evidenceRef: 'provider-record', inputTokens: 100, outputTokens: 50 }] };
+    const reconciled = reconcileTask({ task, repo, stateDir, publicKey, decision });
+    assert.equal(reconciled.status, 'building');
+    assert.equal(reconciled.events.length, originalEvents + 1);
+    assert.equal(core.read(ledgerFile, {}).reservations[0].id, reservation.id);
+    assert.equal(core.read(ledgerFile, {}).reservations[0].status, 'reconciled');
+    assert.ok(core.read(ledgerFile, {}).reservations[0].reservedUsd >= reservation.reservedUsd);
+    assert.throws(() => reconcileTask({ task, repo, stateDir, publicKey, decision }), { code: 'task_not_blocked' });
+    const done = await runTask({ task, repo, stateDir, publicKey, model, check, publish: false });
+    assert.equal(done.status, 'verified'); assert.equal(done.attempts, 2);
+    assert.equal(providerCalls, 2); assert.equal(done.prUrl, undefined);
+    assert.equal(done.events.filter(x => x.event === 'operator_reconciled').length, 1);
+  } finally { fs.rmSync(root, { recursive: true, force: true }); }
+});
+
+test('dirty worktree, changed base and altered signed scope block reconciliation', async () => {
+  const { root, repo, revision } = fixtureRepo();
+  try {
+    const stateDir = path.join(root, 'state');
+    const { task, publicKey } = signedTask({ baseRevision: revision });
+    await runTask({ task, repo, stateDir, publicKey, shadow: true });
+    const stateFile = path.join(stateDir, 'tasks', `${task.id}.json`);
+    const state = core.read(stateFile, null);
+    const worktree = path.join(stateDir, 'worktrees', task.id);
+    shell(repo, 'git', 'worktree', 'add', '-b', `eng-loop/${task.id}`, worktree, revision);
+    Object.assign(state, { status: 'blocked', worktree, branch: `eng-loop/${task.id}`, commit: revision, recoveryPhase: 'building' });
+    core.save(stateFile, state);
+    const decision = { operator: 'operator', evidenceRef: 'inspection-1', modelResponseDisposition: 'unavailable', reservations: [] };
+    fs.writeFileSync(path.join(worktree, 'example.js'), 'module.exports = 9;\n');
+    assert.throws(() => reconcileTask({ task, repo, stateDir, publicKey, decision }), { code: 'worktree_reconciliation_required' });
+    shell(worktree, 'git', 'checkout', '--', 'example.js');
+    assert.throws(() => reconcileTask({ task: { ...task, specification: task.specification + ' changed' }, repo, stateDir, publicKey, decision }),
+      { code: 'approval_invalid' });
+    shell(worktree, 'git', '-c', 'user.name=Test', '-c', 'user.email=test@example.com',
+      'commit', '--allow-empty', '-m', 'unexpected worktree head');
+    assert.throws(() => reconcileTask({ task, repo, stateDir, publicKey, decision }),
+      { code: 'worktree_reconciliation_required' });
+    shell(worktree, 'git', 'reset', '--hard', revision);
+    shell(repo, 'git', '-c', 'user.name=Test', '-c', 'user.email=test@example.com',
+      'commit', '--allow-empty', '-m', 'base moved');
+    shell(repo, 'git', 'push', 'origin', 'migration/render-current-main');
+    assert.throws(() => reconcileTask({ task, repo, stateDir, publicKey, decision }), { code: 'base_revision_changed' });
+    assert.equal(core.read(stateFile, null).status, 'blocked');
+  } finally { fs.rmSync(root, { recursive: true, force: true }); }
+});
+
+test('budget exhaustion pauses without spending and resumes after day rollover under weekly ceiling', async () => {
+  const { root, repo, revision } = fixtureRepo();
+  try {
+    const stateDir = path.join(root, 'state'), ledgerFile = path.join(stateDir, 'budget.json');
+    const { task, publicKey } = signedTask({ baseRevision: revision });
+    await runTask({ task, repo, stateDir, publicKey, shadow: true });
+    core.save(ledgerFile, { reservations: [{ id: 'prior', taskId: 'other', model: core.MODEL,
+      day: '2026-12-14', week: '2026-12-14', reservedUsd: 5, status: 'settled' }] });
+    let current = new Date('2026-12-14T23:59:00Z'), providerCalls = 0;
+    const model = async (prompt) => {
+      const row = core.reserve(ledgerFile, task.id, prompt, current);
+      providerCalls++;
+      core.settle(ledgerFile, row.id, { input_tokens: 10, output_tokens: 10 });
+      return prompt.includes('independent verifier') ?
+        { text: JSON.stringify({ pass: true, failures: [] }), usage: row } :
+        { text: 'diff --git a/example.js b/example.js\n--- a/example.js\n+++ b/example.js\n@@ -1 +1 @@\n-module.exports = 1;\n+module.exports = 2;\n', usage: row };
+    };
+    const opts = { task, repo, stateDir, publicKey, model, publish: false, now: () => current,
+      check: cwd => ({ ok: cp.spawnSync('node', ['example.test.js'], { cwd }).status === 0, output: '' }) };
+    await assert.rejects(runTask(opts), { code: 'budget_exhausted' });
+    let paused = core.read(path.join(stateDir, 'tasks', `${task.id}.json`), null);
+    assert.equal(paused.status, 'budget_exhausted'); assert.equal(paused.attempts, 0); assert.equal(providerCalls, 0);
+    assert.equal((await runTask(opts)).status, 'budget_exhausted'); assert.equal(providerCalls, 0);
+    current = new Date('2026-12-15T00:01:00Z');
+    const done = await runTask(opts);
+    assert.equal(done.status, 'verified'); assert.equal(done.attempts, 1); assert.equal(providerCalls, 2);
+    assert.ok(done.events.some(x => x.event === 'budget_period_resumed'));
+    const ledger = core.read(ledgerFile, {}).reservations;
+    assert.equal(ledger[0].reservedUsd, 5); assert.equal(ledger.length, 3);
+    assert.equal((await runTask(opts)).status, 'verified'); assert.equal(providerCalls, 2);
+  } finally { fs.rmSync(root, { recursive: true, force: true }); }
+});
+
+test('weekly ceiling remains after daily rollover and reconciliation cannot reset correction count', async () => {
+  const { root, repo, revision } = fixtureRepo();
+  try {
+    const stateDir = path.join(root, 'state'), ledgerFile = path.join(stateDir, 'budget.json');
+    const { task, publicKey } = signedTask({ baseRevision: revision });
+    await runTask({ task, repo, stateDir, publicKey, shadow: true });
+    core.save(ledgerFile, { reservations: [{ id: 'week-full', taskId: 'other', day: '2026-12-14',
+      week: '2026-12-14', reservedUsd: 25, status: 'settled' }] });
+    let current = new Date('2026-12-14T23:59:00Z'), calls = 0;
+    const model = async prompt => { core.reserve(ledgerFile, task.id, prompt, current); calls++; return { text: '', usage: {} }; };
+    const opts = { task, repo, stateDir, publicKey, model, publish: false, now: () => current };
+    await assert.rejects(runTask(opts), { code: 'budget_exhausted' });
+    current = new Date('2026-12-15T00:01:00Z');
+    assert.equal((await runTask(opts)).status, 'budget_exhausted'); assert.equal(calls, 0);
+    assert.equal(core.budgetAvailability(ledgerFile, 'short', current).available, false);
+    const stateFile = path.join(stateDir, 'tasks', `${task.id}.json`), state = core.read(stateFile, null);
+    state.status = 'blocked'; state.recoveryPhase = 'builder'; state.attempts = 3;
+    state.inflight = { kind: 'builder', promptChars: 100, startedAt: current.toISOString() };
+    core.save(stateFile, state);
+    assert.equal(reconcileTask({ task, repo, stateDir, publicKey, decision: {
+      operator: 'operator', evidenceRef: 'verified-no-charge', modelResponseDisposition: 'unavailable', reservations: []
+    }}).status, 'failed');
+    assert.equal(core.read(stateFile, null).attempts, 3);
+  } finally { fs.rmSync(root, { recursive: true, force: true }); }
+});
+
+test('checkpointed builder response resumes without repeating its model request', async () => {
+  const { root, repo, revision } = fixtureRepo();
+  try {
+    const stateDir = path.join(root, 'state');
+    const { task, publicKey } = signedTask({ baseRevision: revision });
+    await runTask({ task, repo, stateDir, publicKey, shadow: true });
+    const worktree = path.join(stateDir, 'worktrees', task.id);
+    shell(repo, 'git', 'worktree', 'add', '-b', `eng-loop/${task.id}`, worktree, revision);
+    const stateFile = path.join(stateDir, 'tasks', `${task.id}.json`), state = core.read(stateFile, null);
+    const patch = 'diff --git a/example.js b/example.js\n--- a/example.js\n+++ b/example.js\n@@ -1 +1 @@\n-module.exports = 1;\n+module.exports = 2;\n';
+    const promptHash = crypto.createHash('sha256').update(promptFor(task, worktree, '')).digest('hex');
+    Object.assign(state, { status: 'building', worktree, branch: `eng-loop/${task.id}`, commit: revision,
+      attempts: 1, pendingModelReply: { kind: 'builder', promptHash,
+        reply: { text: patch, usage: { id: 'already-paid' } } },
+      modelUsage: [{ id: 'already-paid' }] });
+    core.save(stateFile, state);
+    let builderCalls = 0, verifierCalls = 0;
+    const model = async prompt => {
+      if (prompt.includes('independent verifier')) {
+        verifierCalls++; return { text: JSON.stringify({ pass: true, failures: [] }), usage: { id: 'verify' } };
+      }
+      builderCalls++; throw new Error('checkpoint was replayed');
+    };
+    const done = await runTask({ task, repo, stateDir, publicKey, model, publish: false,
+      check: cwd => ({ ok: cp.spawnSync('node', ['example.test.js'], { cwd }).status === 0, output: '' }) });
+    assert.equal(done.status, 'verified'); assert.equal(builderCalls, 0); assert.equal(verifierCalls, 1);
+    assert.equal(done.modelUsage.filter(x => x.id === 'already-paid').length, 1);
+  } finally { fs.rmSync(root, { recursive: true, force: true }); }
+});
+
+test('uncertain provider HTTP result keeps its durable reservation pending', async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'eng-loop-provider-'));
+  try {
+    const ledgerFile = path.join(dir, 'budget.json');
+    let attempts = 0;
+    await assert.rejects(core.modelCall('synthetic prompt', ledgerFile, 'sample_001', 'synthetic-key', async () => {
+      attempts++; return { ok: false, status: 429 };
+    }), { code: 'spend_reconciliation_required' });
+    assert.equal(attempts, 1);
+    const pending = core.read(ledgerFile, {}).reservations;
+    assert.equal(pending.length, 1); assert.equal(pending[0].status, 'pending');
+    assert.throws(() => core.reserve(ledgerFile, 'sample_001', 'another request'), { code: 'unsettled_spend' });
+  } finally { fs.rmSync(dir, { recursive: true, force: true }); }
 });

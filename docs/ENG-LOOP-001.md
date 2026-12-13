@@ -51,8 +51,20 @@ The budget ledger reserves a conservative upper bound before every model call, w
 
 The task journal records admission, branch, base and implementation commits, attempt count, failures, check output, model usage references, independent review result, and PR URL. The PR body includes changed files, base revision, commit and check results. The loop only opens a PR after deterministic checks and independent model review pass. GitHub CI and required reviews then run under existing repository governance. A failed or blocked task has no PR creation path. No automatic next-task discovery is included; only explicitly submitted, signed manifests can start work.
 
-Recovery is conservative: a clean worktree whose HEAD matches the journal resumes; a committed patch not yet journaled moves to verification without reapplying it. A dirty worktree, unexpected commit, unresolved model reservation, changed base revision, or conflicting active task blocks execution. Resolve the cause and preserve the journal before restarting. Never remove a live `.lock` directory.
+Recovery states are distinct. `completed`, `rejected`, and `failed` are terminal. `blocked` requires explicit operator reconciliation. `budget_exhausted` pauses until a new UTC budget period has enough capacity under both the $5 daily and $25 Monday-to-Monday weekly ceilings. Neither paused state is a success. Recovery never adds attempts or refunds reservations merely because a period changes.
+
+Every admitted task retains its original canonical signed manifest and digest in the private state journal. A model call has a durable in-flight marker before the request and a durable response checkpoint before its output is applied. A response checkpoint is reused after interruption; an uncertain call is never automatically repeated. A committed patch not yet journaled moves to verification without reapplying it. Every resumed run rechecks the signed task, base revision, clean worktree and expected HEAD.
+
+For `blocked`, inspect provider billing evidence, the ledger, journal, base revision and worktree. Resolve a dirty worktree or unexpected commit separately; reconciliation will reject either until the clean HEAD equals the recorded checkpoint. Prepare a private JSON decision with `operator`, `evidenceRef`, `modelResponseDisposition: "unavailable"` and one `reservations` entry per pending reservation. Use `"discarded"` only to explicitly discard a checkpointed response whose prompt binding no longer matches. Each reservation entry needs its existing `id`, `chargeOutcome` (`charged` or `not_charged`) and `evidenceRef`; charged entries also need `inputTokens` and `outputTokens`. Reconciliation retains the reservation and its conservative charge against the original UTC periods. It records the operator decision and timestamp, then discards the unavailable or mismatched response and uses a remaining correction attempt. Insufficient evidence leaves the task blocked.
+
+```sh
+ENG_LOOP_STATE_DIR=/private/durable/eng-loop \
+ENG_LOOP_APPROVAL_PUBLIC_KEY_FILE=/private/operator-public.pem \
+node scripts/engineering-loop/run.js reconcile /private/task.json /private/reconciliation.json
+```
+
+The reconciliation command does not create a PR, merge, deploy, change the signed task, alter the allowed files or acceptance criteria, or change P0 gates. A second reconciliation command cannot repeat a completed decision. Never remove a live `.lock` directory.
 
 ## Validation record
 
-`node --test test/engineeringLoop.test.js` covers signed admission, forged and forbidden manifests, budget stops, shadow validation, an isolated branch, a failed check followed by correction, independent verification, and idempotent resume. The test uses a synthetic approved task and mock model; it does not consume API spend or open a PR. CI evidence for this implementation is the PR's checks after it is opened.
+`node --test test/engineeringLoop.test.js` covers signed admission, forged and forbidden manifests, budget stops and rollover, shadow validation, an isolated branch, corrections, independent verification, operator reconciliation, uncertain charges, dirty worktrees, changed bases and idempotent resume. The test uses synthetic approved tasks and mock model responses; it consumes no live model spend and opens no PR. CI evidence is the PR's checks.

@@ -17,7 +17,7 @@ const OUTPUT_USD_PER_M = 50;
 const MAX_OUTPUT_TOKENS = 4096;
 const MAX_INPUT_CHARS = 60000;
 const FORBIDDEN = /(^|\/)(\.git|\.github|\.env[^/]*|secrets?[^/]*|node_modules|deploy|migrations)(\/|$)|^(Dockerfile|railway\.json|render\.yaml|AGENTS\.md|AGENT_RULES\.md)$/i;
-const TERMINAL = new Set(['rejected', 'completed', 'failed', 'budget_exhausted', 'blocked']);
+const TERMINAL = new Set(['rejected', 'completed', 'failed']);
 
 function fail(code, detail = '') { const error = new Error(detail || code); error.code = code; throw error; }
 function sha(value) { return crypto.createHash('sha256').update(value).digest('hex'); }
@@ -94,7 +94,7 @@ function dateKeys(now) {
   start.setUTCDate(start.getUTCDate() - ((start.getUTCDay() + 6) % 7));
   return { day, week: start.toISOString().slice(0, 10) };
 }
-function reserve(ledgerFile, taskId, input, now = new Date()) {
+function budgetAvailability(ledgerFile, input, now = new Date()) {
   if (input.length > MAX_INPUT_CHARS) fail('prompt_too_large');
   const ledger = read(ledgerFile, { reservations: [] });
   if (ledger.reservations.some(x => x.status === 'pending')) fail('unsettled_spend');
@@ -103,10 +103,35 @@ function reserve(ledgerFile, taskId, input, now = new Date()) {
   const week = ledger.reservations.filter(x => x.week === keys.week).reduce((s, x) => s + x.reservedUsd, 0);
   // One UTF-8 character per input token is a conservative bound.
   const reservedUsd = Math.ceil((input.length * INPUT_USD_PER_M + MAX_OUTPUT_TOKENS * OUTPUT_USD_PER_M) / 1e6 * 1e6) / 1e6;
-  if (day + reservedUsd > DAY_USD || week + reservedUsd > WEEK_USD) fail('budget_exhausted');
+  return { ledger, keys, day, week, reservedUsd, available: day + reservedUsd <= DAY_USD && week + reservedUsd <= WEEK_USD };
+}
+function reserve(ledgerFile, taskId, input, now = new Date()) {
+  const { ledger, keys, reservedUsd, available } = budgetAvailability(ledgerFile, input, now);
+  if (!available) fail('budget_exhausted');
   const entry = { id: crypto.randomUUID(), taskId, model: MODEL, day: keys.day, week: keys.week,
     reservedUsd, status: 'pending', startedAt: now.toISOString() };
   ledger.reservations.push(entry); save(ledgerFile, ledger);
+  return entry;
+}
+function reconcileReservation(ledgerFile, taskId, decision, now = new Date()) {
+  if (!decision || typeof decision.id !== 'string' ||
+      !['charged', 'not_charged'].includes(decision.chargeOutcome) ||
+      typeof decision.evidenceRef !== 'string' || !decision.evidenceRef.trim()) fail('reconciliation_evidence_missing');
+  const ledger = read(ledgerFile, { reservations: [] });
+  const entry = ledger.reservations.find(x => x.id === decision.id && x.taskId === taskId && x.status === 'pending');
+  if (!entry) fail('reservation_missing');
+  if (decision.chargeOutcome === 'charged' &&
+      (!Number.isInteger(decision.inputTokens) || decision.inputTokens < 0 ||
+       !Number.isInteger(decision.outputTokens) || decision.outputTokens < 0)) fail('reconciliation_evidence_missing');
+  entry.status = 'reconciled'; entry.chargeOutcome = decision.chargeOutcome;
+  entry.reconciliationEvidenceRef = decision.evidenceRef;
+  if (decision.chargeOutcome === 'charged') {
+    entry.inputTokens = decision.inputTokens; entry.outputTokens = decision.outputTokens;
+    entry.estimatedUsd = (decision.inputTokens * INPUT_USD_PER_M + decision.outputTokens * OUTPUT_USD_PER_M) / 1e6;
+    entry.reservedUsd = Math.max(entry.reservedUsd, entry.estimatedUsd);
+  }
+  entry.reconciledAt = now.toISOString();
+  save(ledgerFile, ledger);
   return entry;
 }
 function settle(ledgerFile, id, usage) {
@@ -134,9 +159,12 @@ async function modelCall(prompt, ledgerFile, taskId, apiKey, fetchFn = fetch) {
     });
   } catch (error) { fail('spend_reconciliation_required', error.message); }
   if (!response.ok) fail('spend_reconciliation_required', `Provider HTTP ${response.status}; reservation ${reservation.id}`);
-  const body = await response.json();
+  let body;
+  try { body = await response.json(); } catch (error) { fail('spend_reconciliation_required', error.message); }
   if (!Number.isInteger(body.usage?.input_tokens) || !Number.isInteger(body.usage?.output_tokens)) fail('spend_reconciliation_required');
-  const usage = settle(ledgerFile, reservation.id, body.usage);
+  let usage;
+  try { usage = settle(ledgerFile, reservation.id, body.usage); }
+  catch (error) { fail('spend_reconciliation_required', error.message); }
   return { text: body.content?.filter(x => x.type === 'text').map(x => x.text).join('\n') || '', usage };
 }
 function changedFiles(cwd, base) {
@@ -199,5 +227,6 @@ function applyPatch(cwd, patch, task) {
   return git(cwd, ['rev-parse', 'HEAD']);
 }
 module.exports = { DAY_USD, WEEK_USD, MAX_CORRECTIONS, MODEL, TERMINAL, fail, canonical, validateTask,
-  git, networkEnv, save, read, lock, reserve, settle, modelCall, changedFiles, verifyScope, containerCheck,
+  git, networkEnv, save, read, lock, budgetAvailability, reserve, settle, reconcileReservation,
+  modelCall, changedFiles, verifyScope, containerCheck,
   prepareDependencies, safeSource, applyPatch };

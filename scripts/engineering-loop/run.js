@@ -4,6 +4,7 @@
 const fs = require('node:fs');
 const path = require('node:path');
 const cp = require('node:child_process');
+const crypto = require('node:crypto');
 const core = require('./core');
 
 function record(stateFile, state, event, details = {}) {
@@ -39,8 +40,78 @@ function createWorktree(repo, stateDir, state, task, stateFile) {
   state.status = 'building'; record(stateFile, state, 'worktree_created', { branch, revision: task.baseRevision });
   return cwd;
 }
+function assertOriginalTask(state, task, digest) {
+  if (state.digest !== digest || state.originalTask !== core.canonical(task)) core.fail('task_changed');
+}
+function checkpointedReply(stateFile, state, kind, prompt, ledgerFile, taskId, apiKey, model) {
+  const promptHash = crypto.createHash('sha256').update(prompt).digest('hex');
+  if (state.pendingModelReply) {
+    if (state.pendingModelReply.kind !== kind || state.pendingModelReply.promptHash !== promptHash)
+      core.fail('checkpoint_mismatch');
+    return Promise.resolve(state.pendingModelReply.reply);
+  }
+  if (!state.inflight) {
+    state.inflight = { kind, promptChars: prompt.length, startedAt: new Date().toISOString() };
+    record(stateFile, state, 'model_call_started', { kind });
+  }
+  return Promise.resolve(model(prompt, ledgerFile, taskId, apiKey)).then(reply => {
+    if (!reply || typeof reply.text !== 'string' || !reply.usage) core.fail('model_response_invalid');
+    state.modelUsage = [...(state.modelUsage || []), reply.usage];
+    state.pendingModelReply = { kind, promptHash, reply };
+    state.inflight = null;
+    record(stateFile, state, 'model_response_checkpointed', { kind, usage: reply.usage });
+    return reply;
+  });
+}
+function clearReply(state) { state.pendingModelReply = null; state.inflight = null; }
+function reconcileTask({ task, repo, stateDir, publicKey, decision }) {
+  const unlock = core.lock(stateDir);
+  try {
+    const digest = core.validateTask(task, publicKey);
+    const stateFile = path.join(stateDir, 'tasks', `${task.id}.json`);
+    const state = core.read(stateFile, null);
+    if (!state || state.status !== 'blocked') core.fail('task_not_blocked');
+    assertOriginalTask(state, task, digest);
+    if (!decision || typeof decision.operator !== 'string' || !decision.operator.trim() ||
+        typeof decision.evidenceRef !== 'string' || !decision.evidenceRef.trim() ||
+        !['unavailable', 'discarded'].includes(decision.modelResponseDisposition) ||
+        (state.pendingModelReply ? decision.modelResponseDisposition !== 'discarded' :
+          decision.modelResponseDisposition !== 'unavailable')) core.fail('reconciliation_evidence_missing');
+    checkBase(repo, task);
+    if (!state.worktree || !fs.existsSync(state.worktree) ||
+        core.git(state.worktree, ['status', '--porcelain']) ||
+        core.git(state.worktree, ['rev-parse', 'HEAD']) !== state.commit) core.fail('worktree_reconciliation_required');
+    const ledgerFile = path.join(stateDir, 'budget.json');
+    const pending = core.read(ledgerFile, { reservations: [] }).reservations.filter(x => x.status === 'pending');
+    const supplied = decision.reservations || [];
+    if (!Array.isArray(supplied) || pending.length !== supplied.length ||
+        new Set(supplied.map(x => x.id)).size !== supplied.length ||
+        pending.some(x => x.taskId !== task.id || !supplied.some(y => y.id === x.id)))
+      core.fail('reconciliation_evidence_missing');
+    // Validate all evidence before changing the durable ledger.
+    for (const row of supplied) {
+      if (!pending.some(x => x.id === row.id) || !['charged', 'not_charged'].includes(row.chargeOutcome) ||
+          typeof row.evidenceRef !== 'string' || !row.evidenceRef.trim() ||
+          row.chargeOutcome === 'charged' && (!Number.isInteger(row.inputTokens) || row.inputTokens < 0 ||
+            !Number.isInteger(row.outputTokens) || row.outputTokens < 0)) core.fail('reconciliation_evidence_missing');
+    }
+    const reconciled = supplied.map(row => core.reconcileReservation(ledgerFile, task.id, row));
+    const priorPhase = state.recoveryPhase || state.inflight?.kind || state.status;
+    if (!['builder', 'verifier', 'building', 'verifying', 'verified'].includes(priorPhase))
+      core.fail('recovery_checkpoint_missing');
+    const uncertainCall = !!state.inflight || pending.length > 0 || !!state.pendingModelReply;
+    clearReply(state);
+    if (uncertainCall) state.failures = [...state.failures, 'uncertain_model_response_discarded'];
+    state.status = uncertainCall ? state.attempts >= 1 + core.MAX_CORRECTIONS ? 'failed' : 'building' : priorPhase;
+    state.recoveryPhase = null;
+    record(stateFile, state, 'operator_reconciled', { operator: decision.operator,
+      evidenceRef: decision.evidenceRef, reservationIds: reconciled.map(x => x.id),
+      priorPhase, decision: decision.modelResponseDisposition });
+    return state;
+  } finally { unlock(); }
+}
 async function runTask({ task, repo, stateDir, publicKey, apiKey, shadow = false, model = core.modelCall,
-  check = core.containerCheck, publish = true }) {
+  check = core.containerCheck, publish = true, now = () => new Date() }) {
   const unlock = core.lock(stateDir);
   let state;
   let stateFile;
@@ -49,7 +120,7 @@ async function runTask({ task, repo, stateDir, publicKey, apiKey, shadow = false
     stateFile = path.join(stateDir, 'tasks', `${task.id}.json`);
     const ledgerFile = path.join(stateDir, 'budget.json');
     state = core.read(stateFile, null);
-    if (state && state.digest !== digest) core.fail('task_changed');
+    if (state) assertOriginalTask(state, task, digest);
     if (!state) {
       const active = fs.existsSync(path.join(stateDir, 'tasks')) &&
         fs.readdirSync(path.join(stateDir, 'tasks')).filter(x => x.endsWith('.json')).some(x => {
@@ -57,7 +128,7 @@ async function runTask({ task, repo, stateDir, publicKey, apiKey, shadow = false
           return s.id !== task.id && !core.TERMINAL.has(s.status);
         });
       if (active) core.fail('another_task_active');
-      state = { id: task.id, digest, status: 'admitted', attempts: 0, corrections: 0,
+      state = { id: task.id, digest, originalTask: core.canonical(task), status: 'admitted', attempts: 0, corrections: 0,
         baseRevision: task.baseRevision, events: [], checks: [], failures: [] };
       record(stateFile, state, 'admitted', { actor: task.approval.actor });
     }
@@ -68,6 +139,21 @@ async function runTask({ task, repo, stateDir, publicKey, apiKey, shadow = false
     }
     if (!state.events.some(x => x.event === 'shadow_validated')) core.fail('shadow_validation_required');
     if (core.TERMINAL.has(state.status)) return state;
+    if (state.status === 'blocked') return state;
+    if (state.inflight) {
+      state.recoveryPhase = state.inflight.kind; state.status = 'blocked';
+      record(stateFile, state, 'interrupted_model_call', { kind: state.inflight.kind });
+      return state;
+    }
+    if (state.status === 'budget_exhausted') {
+      if (!['building', 'verifying'].includes(state.recoveryPhase) || !Number.isInteger(state.budgetPromptChars))
+        core.fail('recovery_checkpoint_missing');
+      const capacity = core.budgetAvailability(ledgerFile, 'x'.repeat(state.budgetPromptChars), now());
+      if (!capacity.available) return state;
+      state.status = state.recoveryPhase; state.recoveryPhase = null; state.budgetPromptChars = null;
+      record(stateFile, state, 'budget_period_resumed', { day: capacity.keys.day, week: capacity.keys.week });
+    }
+    checkBase(repo, task);
     if (state.status === 'admitted') {
       checkBase(repo, task);
       createWorktree(repo, stateDir, state, task, stateFile);
@@ -82,6 +168,7 @@ async function runTask({ task, repo, stateDir, publicKey, apiKey, shadow = false
       if (state.status !== 'building' || !core.git(cwd, ['log', '-1', '--format=%s']).startsWith(`ENG-LOOP task ${task.id}`))
         core.fail('unexpected_worktree_commit');
       state.commit = head; state.status = 'verifying';
+      clearReply(state);
       record(stateFile, state, 'recovered_committed_patch', { commit: head });
     }
     while (state.status === 'building' || state.status === 'verifying') {
@@ -90,16 +177,20 @@ async function runTask({ task, repo, stateDir, publicKey, apiKey, shadow = false
           state.status = 'failed'; record(stateFile, state, 'correction_limit'); break;
         }
         const prompt = promptFor(task, cwd, state.failures.join('\n'));
-        state.attempts++;
-        record(stateFile, state, 'builder_started', { attempt: state.attempts });
-        const reply = await model(prompt, ledgerFile, task.id, apiKey);
-        state.modelUsage = [...(state.modelUsage || []), reply.usage];
+        if (!state.pendingModelReply) {
+          state.attempts++;
+          state.inflight = { kind: 'builder', promptChars: prompt.length, startedAt: new Date().toISOString() };
+          record(stateFile, state, 'builder_started', { attempt: state.attempts });
+        }
+        const reply = await checkpointedReply(stateFile, state, 'builder', prompt, ledgerFile, task.id, apiKey, model);
         try { state.commit = core.applyPatch(cwd, reply.text, task); state.status = 'verifying';
           state.corrections = Math.max(0, state.attempts - 1);
+          clearReply(state);
           record(stateFile, state, 'builder_committed', { commit: state.commit, attempt: state.attempts }); }
         catch (error) {
           state.failures = [`${error.code || 'patch_error'}: ${error.message}`];
           state.corrections = state.attempts - 1;
+          clearReply(state);
           record(stateFile, state, 'builder_rejected', { failures: state.failures });
           continue;
         }
@@ -116,14 +207,15 @@ async function runTask({ task, repo, stateDir, publicKey, apiKey, shadow = false
       state.checks = checks;
       if (!failures.length) {
         const diff = core.git(cwd, ['diff', '--no-ext-diff', task.baseRevision, 'HEAD', '--', ...changed]);
-        const reply = await model(verificationPrompt(task, diff, checks), ledgerFile, task.id, apiKey);
-        state.modelUsage = [...(state.modelUsage || []), reply.usage];
+        const reply = await checkpointedReply(stateFile, state, 'verifier',
+          verificationPrompt(task, diff, checks), ledgerFile, task.id, apiKey, model);
         try {
           const verdict = JSON.parse(reply.text);
           if (verdict.pass !== true || !Array.isArray(verdict.failures) || verdict.failures.length) {
             failures.push(...(verdict.failures?.length ? verdict.failures : ['independent_verifier_rejected']));
           }
         } catch { failures.push('independent_verifier_invalid_response'); }
+        clearReply(state);
       }
       if (failures.length) {
         state.failures = failures; state.corrections = Math.max(0, state.attempts - 1);
@@ -160,9 +252,20 @@ async function runTask({ task, repo, stateDir, publicKey, apiKey, shadow = false
   } catch (error) {
     // The ledger's pending reservation remains pending on uncertain provider outcomes.
     if (state && stateFile) {
-      if (error.code === 'budget_exhausted') state.status = 'budget_exhausted';
+      if (error.code === 'budget_exhausted') {
+        const kind = state.inflight?.kind;
+        state.recoveryPhase = kind === 'builder' ? 'building' : 'verifying';
+        state.budgetPromptChars = state.inflight?.promptChars;
+        if (kind === 'builder') state.attempts--;
+        clearReply(state); state.status = 'budget_exhausted';
+      }
       else if (error.code === 'spend_reconciliation_required' || error.code === 'unsettled_spend' ||
-        error.code === 'interrupted_dirty_worktree' || error.code === 'unexpected_worktree_commit') state.status = 'blocked';
+        error.code === 'checkpoint_mismatch' ||
+        error.code === 'interrupted_dirty_worktree' || error.code === 'unexpected_worktree_commit' ||
+        state.inflight) {
+        state.recoveryPhase = state.inflight?.kind || state.recoveryPhase || state.status;
+        state.status = 'blocked';
+      }
       record(stateFile, state, 'execution_error', { code: error.code || 'error', message: error.message });
     } else if (stateDir) {
       const auditFile = path.join(stateDir, 'rejections.jsonl');
@@ -174,9 +277,9 @@ async function runTask({ task, repo, stateDir, publicKey, apiKey, shadow = false
 }
 
 if (require.main === module) {
-  const [mode, taskFile] = process.argv.slice(2);
-  if (!['shadow', 'run'].includes(mode) || !taskFile) {
-    process.stderr.write('Usage: node scripts/engineering-loop/run.js shadow|run task.json\n'); process.exit(2);
+  const [mode, taskFile, reconciliationFile] = process.argv.slice(2);
+  if (!['shadow', 'run', 'reconcile'].includes(mode) || !taskFile || mode === 'reconcile' && !reconciliationFile) {
+    process.stderr.write('Usage: node scripts/engineering-loop/run.js shadow|run task.json OR reconcile task.json decision.json\n'); process.exit(2);
   }
   const task = JSON.parse(fs.readFileSync(taskFile, 'utf8'));
   const repo = path.resolve(__dirname, '../..');
@@ -184,8 +287,11 @@ if (require.main === module) {
   const publicKeyFile = process.env.ENG_LOOP_APPROVAL_PUBLIC_KEY_FILE;
   if (!stateDir || !publicKeyFile) core.fail('configuration_missing');
   const publicKey = fs.readFileSync(publicKeyFile, 'utf8');
-  runTask({ task, repo, stateDir, publicKey, apiKey: process.env.ENG_LOOP_ANTHROPIC_API_KEY,
-    shadow: mode === 'shadow' }).then(state => process.stdout.write(JSON.stringify(state, null, 2) + '\n'))
+  const operation = mode === 'reconcile' ? Promise.resolve().then(() => reconcileTask({ task, repo, stateDir, publicKey,
+    decision: JSON.parse(fs.readFileSync(reconciliationFile, 'utf8')) })) :
+    runTask({ task, repo, stateDir, publicKey, apiKey: process.env.ENG_LOOP_ANTHROPIC_API_KEY,
+      shadow: mode === 'shadow' });
+  operation.then(state => process.stdout.write(JSON.stringify(state, null, 2) + '\n'))
     .catch(error => { process.stderr.write(`${error.code || 'error'}: ${error.message}\n`); process.exitCode = 1; });
 }
-module.exports = { runTask, promptFor, verificationPrompt };
+module.exports = { runTask, reconcileTask, promptFor, verificationPrompt };
