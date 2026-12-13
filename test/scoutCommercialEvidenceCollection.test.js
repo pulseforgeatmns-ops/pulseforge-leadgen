@@ -221,12 +221,15 @@ test('initial receipt and request consumption persist before transport; source f
   assert.equal(state.receipt.requestCount, calls);
   assert.equal(state.receipt.requests.length, calls);
   assert.ok(state.receipt.requests.every(request => request.status === 'failed'));
+  assert.ok(state.receipt.requests.every(request => request.completedAt));
   assert.match(state.receipt.candidates[0].failures[0], /synthetic_transport_failure/);
   assert.equal(state.receipt.pageCount, 0);
   assert.equal(state.receipt.paidProviderUsd, 0);
   assert.equal(result.preview.databaseMutations, 0);
   assert.equal(result.preview.downstreamActivation, false);
   assert.throws(() => createFileCheckpoint(journal.statePath, journal.authorityPath), /trial_receipt_already_exists/);
+  fs.unlinkSync(journal.statePath);
+  assert.throws(() => createFileCheckpoint(journal.statePath, journal.authorityPath), /EEXIST/);
   await assert.rejects(collector.run({ authority, snapshot, snapshotSha256: sha }), /one_pass_consumed/);
 });
 
@@ -250,6 +253,8 @@ test('extraction and malformed finding failures retain a failed receipt and retr
     assert.equal(state.receipt.requestCount, 1);
     assert.equal(state.receipt.pageCount, 1);
     assert.equal(state.receipt.candidates[0].pageCount, 1);
+    assert.equal(state.receipt.candidates[0].status, 'failed');
+    assert.ok(state.receipt.candidates[0].failures.length);
     assert.equal(state.receipt.requests[0].status, 'responded');
     assert.equal(state.receipt.paidProviderUsd, 0);
   }

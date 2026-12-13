@@ -245,6 +245,7 @@ function createCommercialEvidenceCollector({ resolver, transport = httpsTranspor
       requestCount: 0, pageCount: 0, retries: 0, redirects: 0, paidProviderUsd: 0,
       candidates: [], requests: [], exhausted: false };
     const evidenceByCandidate = {};
+    let currentItem = null;
     const persist = async stage => {
       receipt.stage = stage;
       receipt.updatedAt = new Date(now()).toISOString();
@@ -255,6 +256,7 @@ function createCommercialEvidenceCollector({ resolver, transport = httpsTranspor
       await persist('collection_start');
       for (const candidate of snapshot.candidates) {
       const item = { candidateId: candidate.id, requestCount: 0, pageCount: 0, failures: [], unresolved: [], urls: [] };
+      currentItem = item;
       item.status = 'processing'; item.evidenceRefs = [];
       receipt.candidates.push(item);
       evidenceByCandidate[candidate.id] = [];
@@ -291,11 +293,13 @@ function createCommercialEvidenceCollector({ resolver, transport = httpsTranspor
           let response;
           try { response = await transport(target, ip, { timeoutMs: LIMITS.timeoutMs, responseBytes: LIMITS.responseBytes }); }
           catch (error) {
-            attempt.status = 'failed'; attempt.failure = String(error.message || error);
+            attempt.status = 'failed'; attempt.completedAt = new Date(now()).toISOString();
+            attempt.failure = String(error.message || error);
             item.failures.push(`${attempt.failure}:${url}`); await persist('request_failed'); break;
           }
           const status = Number(response.status);
-          attempt.status = 'responded'; attempt.responseStatus = status;
+          attempt.status = 'responded'; attempt.completedAt = new Date(now()).toISOString();
+          attempt.responseStatus = status;
           await persist('request_responded');
           if ([301, 302, 303, 307, 308].includes(status)) {
             const location = response.headers?.location;
@@ -319,7 +323,12 @@ function createCommercialEvidenceCollector({ resolver, transport = httpsTranspor
           item.pageCount++; receipt.pageCount++; item.urls.push(url);
           await persist('page_retrieved');
           const page = { url, body: String(response.body), retrievedAt: new Date(now()).toISOString() };
-          const extracted = await extractor(candidate, page);
+          let extracted;
+          try { extracted = await extractor(candidate, page); }
+          catch (error) {
+            item.failures.push(`evidence_extraction_failed:${String(error.message || error)}:${url}`);
+            await persist('evidence_extraction_failed'); throw error;
+          }
           if (!extracted || !Array.isArray(extracted.findings) || !Array.isArray(extracted.unresolved))
             fail('malformed_extraction_result');
           for (const fact of extracted.findings) {
@@ -350,6 +359,7 @@ function createCommercialEvidenceCollector({ resolver, transport = httpsTranspor
       if (!evidenceByCandidate[candidate.id].length) item.unresolved.push('no_verified_commercial_web_evidence');
       item.status = 'completed';
       await persist('candidate_complete');
+      currentItem = null;
       }
     receipt.collectionCompletedAt = new Date(now()).toISOString();
     await persist('collection_complete');
@@ -369,6 +379,11 @@ function createCommercialEvidenceCollector({ resolver, transport = httpsTranspor
     } catch (error) {
       receipt.status = 'failed'; receipt.failedAt = new Date(now()).toISOString();
       receipt.failureReason = String(error.message || error);
+      if (currentItem?.status === 'processing') {
+        currentItem.status = 'failed';
+        if (!currentItem.failures.some(failure => failure.includes(receipt.failureReason)))
+          currentItem.failures.push(receipt.failureReason);
+      }
       try { await persist(receipt.stage === 'qualification_preview' ? 'qualification_failed' : 'collection_failed'); }
       catch { /* Preserve the last durable checkpoint and original error. */ }
       throw error;
