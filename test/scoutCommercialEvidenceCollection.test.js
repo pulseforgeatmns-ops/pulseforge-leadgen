@@ -6,10 +6,39 @@ const fs = require('node:fs');
 const crypto = require('node:crypto');
 const Module = require('node:module');
 const path = require('node:path');
+const os = require('node:os');
 const { COHORT_IDS, TENANT, MISSION, GRANT, RUBRIC_VERSION } = require('../services/scoutCommercialQualificationPreview');
 const { SNAPSHOT_SHA, LIMITS, assertAuthority, publicIpv4, validatedUrl, pinnedLookup,
-  pinnedProxyOptions, extractFindings,
+  pinnedProxyOptions, extractFindings, validateGeneratedFinding,
   createCommercialEvidenceCollector } = require('../services/scoutCommercialEvidenceCollection');
+const { atomicWriteJson, inspectLocalTrial, createFileCheckpoint } = require('../scripts/scoutCommercialEvidenceTrial');
+
+function fixture() {
+  const candidates = COHORT_IDS.map(id => {
+    const facilityDecision = { recognition: { category: 'early_learning' }, geography: {
+      evidence: { cities: ['nashua'] } }, procurement: { facilityId: `facility-${id}` } };
+    return { id, tenant_id: TENANT, research_mission_id: MISSION, grant_id: GRANT,
+      company: `Example Childcare ${id}`, domain: 'example.org', website_url: 'example.org',
+      vertical: 'early_learning', location: 'Nashua, NH', notes: `| facility_decision: ${JSON.stringify(facilityDecision)}`,
+      retainedEvidence: { facilityDecision } };
+  });
+  const snapshot = { database: 'pulseforge_production', transactionReadOnly: 'on', tenantId: TENANT,
+    researchMissionId: MISSION, researchGrantId: GRANT, candidates, commercialDecisions: [] };
+  const sha = crypto.createHash('sha256').update(JSON.stringify(snapshot)).digest('hex');
+  const filename = path.resolve(__dirname, '../services/scoutCommercialEvidenceCollection.js');
+  const source = fs.readFileSync(filename, 'utf8').replace(SNAPSHOT_SHA, sha);
+  const compiled = new Module(filename, module);
+  compiled.filename = filename; compiled.paths = module.paths; compiled._compile(source, filename);
+  const issued = Date.parse('2026-12-13T20:00:00.000Z');
+  const authority = { tenantId: TENANT, researchMissionId: MISSION, candidateIds: [...COHORT_IDS],
+    snapshotSha256: sha, rubricVersion: RUBRIC_VERSION, mode: 'isolated_collection_preview',
+    authorizationRef: 'SCOUT-P0-031:test', issuedAt: new Date(issued).toISOString(),
+    expiresAt: new Date(issued + 86400000).toISOString(), maxRequestsPerCandidate: 8,
+    maxPagesPerCandidate: 4, maxTotalRequests: 200, maxProviderUsd: 0,
+    permittedSources: ['company_website'], permissions: { discovery: false, persistence: false,
+      preparation: false, outbound: false, enrichment: false } };
+  return { implementation: compiled.exports, snapshot, sha, authority, issued };
+}
 
 test('commercial collector pins the verified cohort and snapshot and refuses arbitrary authority', () => {
   assert.equal(COHORT_IDS.length, 25);
@@ -97,33 +126,10 @@ test('collector rejects execution before any transport on invalid snapshot', asy
 });
 
 test('one autonomous pass accounts for redirects, retries, exact cohort and global ceiling', async () => {
-  const candidates = COHORT_IDS.map(id => {
-    const facilityDecision = { recognition: { category: 'early_learning' }, geography: {
-      evidence: { cities: ['nashua'] } }, procurement: { facilityId: `facility-${id}` } };
-    return { id, tenant_id: TENANT, research_mission_id: MISSION, grant_id: GRANT,
-      company: `Example Childcare ${id}`, domain: 'example.org', website_url: 'example.org',
-      vertical: 'early_learning', location: 'Nashua, NH', notes: `| facility_decision: ${JSON.stringify(facilityDecision)}` };
-  });
-  const snapshot = { database: 'pulseforge_production', transactionReadOnly: 'on', tenantId: TENANT,
-    researchMissionId: MISSION, researchGrantId: GRANT, candidates, commercialDecisions: [] };
-  const fixtureSha = crypto.createHash('sha256').update(JSON.stringify(snapshot)).digest('hex');
-  // Compile the unchanged implementation with a fixture digest. Production's
-  // exported runner remains pinned to the verified authoritative checksum.
-  const filename = path.resolve(__dirname, '../services/scoutCommercialEvidenceCollection.js');
-  const source = fs.readFileSync(filename, 'utf8').replace(SNAPSHOT_SHA, fixtureSha);
-  const fixtureModule = new Module(filename, module);
-  fixtureModule.filename = filename; fixtureModule.paths = module.paths;
-  fixtureModule._compile(source, filename);
-  const issued = Date.parse('2026-12-13T20:00:00.000Z');
-  const authority = { tenantId: TENANT, researchMissionId: MISSION, candidateIds: [...COHORT_IDS],
-    snapshotSha256: fixtureSha, rubricVersion: RUBRIC_VERSION, mode: 'isolated_collection_preview',
-    authorizationRef: 'SCOUT-P0-031:test', issuedAt: new Date(issued).toISOString(),
-    expiresAt: new Date(issued + 86400000).toISOString(), maxRequestsPerCandidate: 8,
-    maxPagesPerCandidate: 4, maxTotalRequests: 200, maxProviderUsd: 0,
-    permittedSources: ['company_website'], permissions: { discovery: false, persistence: false,
-      preparation: false, outbound: false, enrichment: false } };
+  const { implementation, snapshot, sha, authority, issued } = fixture();
   let calls = 0;
-  const collector = fixtureModule.exports.createCommercialEvidenceCollector({ now: () => issued + 1000,
+  const collector = implementation.createCommercialEvidenceCollector({ now: () => issued + 1000,
+    checkpoint: () => {}, implementationRevision: 'fixture-revision',
     resolver: async () => [{ address: '8.8.8.8', family: 4 }],
     transport: async url => {
       calls++;
@@ -134,7 +140,7 @@ test('one autonomous pass accounts for redirects, retries, exact cohort and glob
       if (url.pathname === '/vendors') return { status: 503, headers: {}, body: '' };
       return { status: 404, headers: {}, body: '' };
     } });
-  const result = await collector.run({ authority, snapshot, snapshotSha256: fixtureSha });
+  const result = await collector.run({ authority, snapshot, snapshotSha256: sha });
   assert.equal(result.receipt.requestCount, 200);
   assert.equal(result.receipt.requestCount, calls);
   assert.equal(result.receipt.candidates.length, 25);
@@ -144,5 +150,137 @@ test('one autonomous pass accounts for redirects, retries, exact cohort and glob
   assert.equal(result.preview.counts.insufficient_evidence, 25);
   assert.ok(result.preview.assessments.every(x => x.outreachReadiness === 'unauthorized'));
   assert.equal(result.receipt.paidProviderUsd, 0);
-  await assert.rejects(collector.run({ authority, snapshot, snapshotSha256: fixtureSha }), /one_pass_consumed/);
+  await assert.rejects(collector.run({ authority, snapshot, snapshotSha256: sha }), /one_pass_consumed/);
+});
+
+function localJournal(authority) {
+  const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'scout-commercial-receipt-'));
+  const authorityPath = path.join(directory, 'authority.json');
+  const statePath = path.join(directory, 'state.json');
+  fs.writeFileSync(authorityPath, JSON.stringify(authority));
+  const checkpoint = createFileCheckpoint(statePath, authorityPath);
+  return { directory, authorityPath, statePath, checkpoint,
+    read: () => JSON.parse(fs.readFileSync(statePath, 'utf8')) };
+}
+
+test('truncated and padded excerpts are normalized before preview', () => {
+  const { implementation, snapshot } = fixture();
+  const candidate = snapshot.candidates[0];
+  const prefix = `${candidate.company} is a preschool `;
+  const body = prefix + 'x'.repeat(399 - prefix.length) + ' in Nashua.';
+  const result = implementation.extractFindings(candidate, { url: 'https://example.org/',
+    retrievedAt: '2026-12-13T20:01:00Z', body: `  <p> ${body} </p>  ` });
+  assert.equal(result.findings.length, 1);
+  assert.equal(result.findings[0].statement.length, 399);
+  assert.equal(result.findings[0].statement, result.findings[0].statement.trim());
+  assert.equal(result.findings[0].subjectId, candidate.id);
+  assert.equal(result.findings[0].observedAt, '2026-12-13T20:01:00Z');
+  assert.equal(result.findings[0].scope.facilityId, 'facility-87');
+  assert.doesNotThrow(() => implementation.validateGeneratedFinding(result.findings[0], candidate, ['company_website']));
+  const exact = { ...result.findings[0], statement: 'x'.repeat(400) };
+  assert.doesNotThrow(() => implementation.validateGeneratedFinding(exact, candidate, ['company_website']));
+  for (const statement of ['', '   ', ' leading', 'trailing ', 'x'.repeat(401)])
+    assert.throws(() => implementation.validateGeneratedFinding({ ...exact, statement }, candidate,
+      ['company_website']), /malformed_generated_finding/);
+  assert.throws(() => implementation.validateGeneratedFinding({ ...exact, sourceUrl: 'https://other.org/' },
+    candidate, ['company_website']), /malformed_generated_finding/);
+});
+
+test('atomic local journal distinguishes missing, interrupted, completed and corrupt states', () => {
+  const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'scout-atomic-'));
+  const target = path.join(directory, 'state.json');
+  assert.equal(inspectLocalTrial(target).status, 'unknown');
+  atomicWriteJson(target, { receipt: { status: 'running', requestCount: 1 }, evidenceByCandidate: {} });
+  assert.equal(inspectLocalTrial(target).status, 'interrupted');
+  atomicWriteJson(target, { receipt: { status: 'completed', requestCount: 1 }, evidenceByCandidate: {} });
+  assert.equal(inspectLocalTrial(target).status, 'completed');
+  assert.deepEqual(fs.readdirSync(directory), ['state.json']);
+  fs.writeFileSync(target, '{broken');
+  assert.equal(inspectLocalTrial(target).status, 'unknown');
+});
+
+test('initial receipt and request consumption persist before transport; source failures persist', async () => {
+  const { implementation, snapshot, sha, authority, issued } = fixture();
+  const journal = localJournal(authority);
+  let calls = 0;
+  const collector = implementation.createCommercialEvidenceCollector({ implementationRevision: 'fixture-revision',
+    now: () => issued + 1000, checkpoint: journal.checkpoint,
+    resolver: async () => [{ address: '8.8.8.8', family: 4 }],
+    transport: async () => {
+      calls++;
+      const state = journal.read();
+      assert.equal(state.receipt.status, 'running');
+      assert.equal(state.receipt.requestCount, calls);
+      assert.equal(state.receipt.requests.at(-1).status, 'initiated');
+      throw Error('synthetic_transport_failure');
+    } });
+  const result = await collector.run({ authority, snapshot, snapshotSha256: sha });
+  const state = journal.read();
+  assert.equal(result.receipt.status, 'completed');
+  assert.equal(state.receipt.implementationRevision, 'fixture-revision');
+  assert.equal(state.receipt.requestCount, calls);
+  assert.equal(state.receipt.requests.length, calls);
+  assert.ok(state.receipt.requests.every(request => request.status === 'failed'));
+  assert.match(state.receipt.candidates[0].failures[0], /synthetic_transport_failure/);
+  assert.equal(state.receipt.pageCount, 0);
+  assert.equal(state.receipt.paidProviderUsd, 0);
+  assert.equal(result.preview.databaseMutations, 0);
+  assert.equal(result.preview.downstreamActivation, false);
+  assert.throws(() => createFileCheckpoint(journal.statePath, journal.authorityPath), /trial_receipt_already_exists/);
+  await assert.rejects(collector.run({ authority, snapshot, snapshotSha256: sha }), /one_pass_consumed/);
+});
+
+test('extraction and malformed finding failures retain a failed receipt and retrieved page accounting', async () => {
+  for (const extractor of [() => { throw Error('synthetic_extractor_failure'); },
+    (candidate, page) => ({ findings: [{ subjectId: candidate.id, source: 'company_website',
+      sourceUrl: page.url, ref: page.url, observedAt: page.retrievedAt, statement: '  ',
+      kind: 'facility_classification', finding: 'affirmed', scope: { facilityId: `facility-${candidate.id}` } }],
+    unresolved: [] })]) {
+    const { implementation, snapshot, sha, authority, issued } = fixture();
+    const journal = localJournal(authority);
+    const collector = implementation.createCommercialEvidenceCollector({ implementationRevision: 'fixture-revision',
+      now: () => issued + 1000, checkpoint: journal.checkpoint,
+      resolver: async () => [{ address: '8.8.8.8', family: 4 }], extractor,
+      transport: async () => ({ status: 200, headers: { 'content-type': 'text/html' }, body: '<p>Example Childcare 87 is a preschool.</p>' }) });
+    await assert.rejects(collector.run({ authority, snapshot, snapshotSha256: sha }));
+    const state = journal.read();
+    assert.equal(state.receipt.status, 'failed');
+    assert.equal(state.receipt.stage, 'collection_failed');
+    assert.ok(state.receipt.failedAt);
+    assert.equal(state.receipt.requestCount, 1);
+    assert.equal(state.receipt.pageCount, 1);
+    assert.equal(state.receipt.candidates[0].pageCount, 1);
+    assert.equal(state.receipt.requests[0].status, 'responded');
+    assert.equal(state.receipt.paidProviderUsd, 0);
+  }
+});
+
+test('forced preview failure retains collection evidence; offline replay makes zero requests', async () => {
+  const { implementation, snapshot, sha, authority, issued } = fixture();
+  const journal = localJournal(authority);
+  let calls = 0;
+  const collector = implementation.createCommercialEvidenceCollector({ implementationRevision: 'fixture-revision',
+    now: () => issued + 1000, checkpoint: journal.checkpoint,
+    resolver: async () => [{ address: '8.8.8.8', family: 4 }],
+    transport: async url => {
+      calls++;
+      return url.pathname === '/' ? { status: 200, headers: { 'content-type': 'text/html' },
+        body: '<p>Example Childcare 87 is a preschool in Nashua.</p>' } : { status: 404, headers: {}, body: '' };
+    }, previewEvaluator: () => { throw Error('synthetic_preview_failure'); } });
+  await assert.rejects(collector.run({ authority, snapshot, snapshotSha256: sha }), /synthetic_preview_failure/);
+  const state = journal.read();
+  assert.equal(state.receipt.status, 'failed');
+  assert.equal(state.receipt.stage, 'qualification_failed');
+  assert.ok(state.receipt.collectionCompletedAt);
+  assert.match(state.receipt.failureReason, /synthetic_preview_failure/);
+  assert.equal(state.receipt.requestCount, calls);
+  assert.equal(state.evidenceByCandidate[87].length, 1);
+  assert.equal(state.receipt.candidates[0].evidenceRefs[0].ref, 'https://example.org/');
+  const before = calls;
+  const replay = implementation.replayCommercialQualification({ previewAuthority: implementation.previewAuthorityFor(authority),
+    snapshot, snapshotSha256: sha, evidenceByCandidate: state.evidenceByCandidate, now: issued + 2000 });
+  assert.equal(calls, before);
+  assert.equal(replay.cohortSize, 25);
+  assert.equal(replay.counts.insufficient_evidence, 25);
+  assert.ok(replay.assessments.every(assessment => assessment.outreachReadiness === 'unauthorized'));
 });

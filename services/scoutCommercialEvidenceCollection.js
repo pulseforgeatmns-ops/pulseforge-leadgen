@@ -165,7 +165,8 @@ function extractFindings(candidate, page) {
   if (!matching) return { findings: [], unresolved: ['facility_identity_not_confirmed_on_page'] };
   const facilityId = candidate.retainedEvidence?.facilityDecision?.procurement?.facilityId;
   if (!facilityId) return { findings: [], unresolved: ['facility_identity_missing'] };
-  const excerpt = matching.slice(0, 400);
+  const excerpt = matching.slice(0, 400).trim();
+  if (!excerpt) return { findings: [], unresolved: ['source_excerpt_empty'] };
   // The candidate name itself may say "School" or "Childcare". Require a
   // separate descriptive phrase on the page before classifying the facility.
   const companyAt = matching.toLowerCase().indexOf(String(candidate.company).toLowerCase());
@@ -188,24 +189,83 @@ function extractFindings(candidate, page) {
   return { findings, unresolved: findings.length ? [] : ['facility_classification_not_supported'] };
 }
 
-function createCommercialEvidenceCollector({ resolver, transport = httpsTransport, now = NOW } = {}) {
+function validateGeneratedFinding(fact, candidate, permittedSources, page) {
+  const kinds = new Set(['facility_classification', 'geography', 'facility_suitability', 'purchasing_authority',
+    'procurement_relationship', 'service_scope', 'buying_signal', 'commercial_relevance']);
+  if (!fact || !kinds.has(fact.kind) || !['affirmed', 'refuted', 'unknown'].includes(fact.finding)
+    || !permittedSources.includes(fact.source) || fact.subjectId !== candidate.id
+    || typeof fact.ref !== 'string' || !fact.ref.trim() || fact.ref !== fact.ref.trim()
+    || fact.sourceUrl !== fact.ref || page && (fact.ref !== page.url || fact.observedAt !== page.retrievedAt)
+    || typeof fact.statement !== 'string' || !fact.statement.trim()
+    || fact.statement !== fact.statement.trim() || fact.statement.length > 400
+    || !Number.isFinite(Date.parse(fact.observedAt)) || !fact.scope || Array.isArray(fact.scope)
+    || fact.scope.facilityId !== candidate.retainedEvidence?.facilityDecision?.procurement?.facilityId
+    || fact.finding === 'affirmed' && fact.source === 'retained_research'
+      && ['purchasing_authority', 'procurement_relationship', 'service_scope', 'buying_signal', 'commercial_relevance'].includes(fact.kind))
+    fail('malformed_generated_finding');
+  try {
+    const url = new URL(fact.ref);
+    if (url.protocol !== 'https:' || url.username || url.password) fail('malformed_generated_finding');
+  } catch { fail('malformed_generated_finding'); }
+  return fact;
+}
+
+function previewAuthorityFor(authority) {
+  return { tenantId: TENANT, researchMissionId: MISSION, candidateIds: [...COHORT_IDS],
+    rubricVersion: RUBRIC_VERSION, mode: 'preview', authorizationRef: `${authority.authorizationRef}:preview`,
+    expiresAt: authority.expiresAt, permittedEvidenceSources: ['retained_research',
+      ...authority.permittedSources.filter(source => ['company_website', 'public_procurement', 'tenant_crm'].includes(source))],
+    maxRequests: 0, maxProviderUsd: 0,
+    permissions: { discovery: false, enrichment: false, outbound: false, persistence: false } };
+}
+
+function replayCommercialQualification({ previewAuthority, snapshot, snapshotSha256, evidenceByCandidate, now = Date.now() }) {
+  if (!snapshot || snapshotSha256 !== SNAPSHOT_SHA
+    || crypto.createHash('sha256').update(JSON.stringify(snapshot)).digest('hex') !== SNAPSHOT_SHA)
+    fail('snapshot_integrity');
+  return previewCommercialQualification({ authority: previewAuthority, candidates: snapshot.candidates,
+    evidenceByCandidate, now });
+}
+
+function createCommercialEvidenceCollector({ resolver, transport = httpsTransport, now = NOW, checkpoint,
+  implementationRevision, extractor = extractFindings, previewEvaluator = replayCommercialQualification } = {}) {
   let used = false;
   async function run({ authority, snapshot, snapshotSha256 }) {
     if (used) fail('one_pass_consumed');
     assertAuthority(authority, snapshot, snapshotSha256, now());
+    if (typeof checkpoint !== 'function' || typeof implementationRevision !== 'string' || !implementationRevision.trim())
+      fail('durable_checkpoint_required');
     used = true;
     const startedAt = now();
-    const receipt = { authorizationRef: authority.authorizationRef, snapshotSha256, startedAt: new Date(startedAt).toISOString(),
-      completedAt: null, requestCount: 0, pageCount: 0, retries: 0, redirects: 0, paidProviderUsd: 0,
-      candidates: [], exhausted: false };
+    const receipt = { authorizationRef: authority.authorizationRef, implementationRevision, snapshotSha256,
+      startedAt: new Date(startedAt).toISOString(), updatedAt: null, collectionCompletedAt: null,
+      completedAt: null, failedAt: null, failureReason: null, status: 'running', stage: 'initializing',
+      requestCount: 0, pageCount: 0, retries: 0, redirects: 0, paidProviderUsd: 0,
+      candidates: [], requests: [], exhausted: false };
     const evidenceByCandidate = {};
-    for (const candidate of snapshot.candidates) {
+    const persist = async stage => {
+      receipt.stage = stage;
+      receipt.updatedAt = new Date(now()).toISOString();
+      await checkpoint({ receipt, evidenceByCandidate });
+    };
+    try {
+      // This must succeed before any network request is permitted.
+      await persist('collection_start');
+      for (const candidate of snapshot.candidates) {
       const item = { candidateId: candidate.id, requestCount: 0, pageCount: 0, failures: [], unresolved: [], urls: [] };
+      item.status = 'processing'; item.evidenceRefs = [];
       receipt.candidates.push(item);
       evidenceByCandidate[candidate.id] = [];
-      if (now() >= Date.parse(authority.expiresAt)) { item.failures.push('authority_expired'); receipt.exhausted = true; continue; }
+      await persist('candidate_start');
+      if (now() >= Date.parse(authority.expiresAt)) {
+        item.failures.push('authority_expired'); item.status = 'skipped'; receipt.exhausted = true;
+        await persist('candidate_skipped'); continue;
+      }
       const officialHost = resolveEnrichmentDomain({ website_url: candidate.website_url, domain: candidate.domain });
-      if (!officialHost || SHARED_HOSTS.has(officialHost)) { item.failures.push('official_website_unverifiable'); continue; }
+      if (!officialHost || SHARED_HOSTS.has(officialHost)) {
+        item.failures.push('official_website_unverifiable'); item.status = 'skipped';
+        await persist('candidate_skipped'); continue;
+      }
       const homepage = `https://${officialHost}/`;
       const queue = [homepage, ...SEED_PATHS.map(path => `https://${officialHost}${path}`)];
       const visited = new Set();
@@ -219,31 +279,56 @@ function createCommercialEvidenceCollector({ resolver, transport = httpsTranspor
           if (item.requestCount >= LIMITS.perCandidateRequests || receipt.requestCount >= LIMITS.totalRequests) break;
           let target, ip;
           try { target = validatedUrl(url, officialHost); ip = await resolvePublicHost(target.hostname, resolver); }
-          catch (error) { item.failures.push(`${error.code || error.message}:${url}`); break; }
+          catch (error) { item.failures.push(`${error.code || error.message}:${url}`); await persist('source_failure'); break; }
           item.requestCount++; receipt.requestCount++;
+          const attempt = { candidateId: candidate.id, url: target.toString(), startedAt: new Date(now()).toISOString(),
+            status: 'initiated', responseStatus: null, failure: null };
+          receipt.requests.push(attempt);
+          // A crash after this checkpoint leaves the attempt consumed.
+          await persist('request_initiated');
           let response;
           try { response = await transport(target, ip, { timeoutMs: LIMITS.timeoutMs, responseBytes: LIMITS.responseBytes }); }
-          catch (error) { item.failures.push(`${error.message}:${url}`); break; }
+          catch (error) {
+            attempt.status = 'failed'; attempt.failure = String(error.message || error);
+            item.failures.push(`${attempt.failure}:${url}`); await persist('request_failed'); break;
+          }
           const status = Number(response.status);
+          attempt.status = 'responded'; attempt.responseStatus = status;
+          await persist('request_responded');
           if ([301, 302, 303, 307, 308].includes(status)) {
             const location = response.headers?.location;
-            if (!location || redirectCount >= LIMITS.redirects) { item.failures.push(`redirect_limit:${url}`); break; }
+            if (!location || redirectCount >= LIMITS.redirects) {
+              item.failures.push(`redirect_limit:${url}`); await persist('source_failure'); break;
+            }
             try { url = validatedUrl(new URL(location, target).toString(), officialHost).toString(); }
-            catch (error) { item.failures.push(`redirect_rejected:${url}`); break; }
+            catch (error) { item.failures.push(`redirect_rejected:${url}`); await persist('source_failure'); break; }
             redirectCount++; receipt.redirects++;
+            await persist('redirect_accepted');
             continue;
           }
-          if ((status === 429 || status >= 500) && retryCount < 1) { retryCount++; receipt.retries++; continue; }
+          if ((status === 429 || status >= 500) && retryCount < 1) {
+            retryCount++; receipt.retries++; await persist('retry_scheduled'); continue;
+          }
           if (status !== 200 || !/^(?:text\/html|text\/plain)/i.test(String(response.headers?.['content-type'] || ''))
             || response.headers?.['content-encoding'] && response.headers['content-encoding'] !== 'identity'
             || Buffer.byteLength(String(response.body || ''), 'utf8') > LIMITS.responseBytes) {
-            item.failures.push(`unusable_response_${status}:${url}`); break;
+            item.failures.push(`unusable_response_${status}:${url}`); await persist('source_failure'); break;
           }
           item.pageCount++; receipt.pageCount++; item.urls.push(url);
+          await persist('page_retrieved');
           const page = { url, body: String(response.body), retrievedAt: new Date(now()).toISOString() };
-          const extracted = extractFindings(candidate, page);
+          const extracted = await extractor(candidate, page);
+          if (!extracted || !Array.isArray(extracted.findings) || !Array.isArray(extracted.unresolved))
+            fail('malformed_extraction_result');
+          for (const fact of extracted.findings) {
+            try { validateGeneratedFinding(fact, candidate, authority.permittedSources, page); }
+            catch (error) { item.failures.push(`${error.message}:${url}`); await persist('evidence_rejected'); throw error; }
+          }
           item.unresolved.push(...extracted.unresolved);
           evidenceByCandidate[candidate.id].push(...extracted.findings);
+          item.evidenceRefs.push(...extracted.findings.map(fact => ({ kind: fact.kind, ref: fact.ref,
+            observedAt: fact.observedAt })));
+          await persist('evidence_extracted');
           for (const link of extractRelevantLinks(page.body, url, officialHost, FACILITY_BUYER_EVIDENCE_LINK_RE))
             if (!visited.has(link) && !queue.includes(link)) queue.unshift(link);
           break;
@@ -251,27 +336,35 @@ function createCommercialEvidenceCollector({ resolver, transport = httpsTranspor
       }
       if (receipt.requestCount >= LIMITS.totalRequests) receipt.exhausted = true;
       if (!evidenceByCandidate[candidate.id].length) item.unresolved.push('no_verified_commercial_web_evidence');
-    }
-    const previewAuthority = { tenantId: TENANT, researchMissionId: MISSION, candidateIds: [...COHORT_IDS],
-      rubricVersion: RUBRIC_VERSION, mode: 'preview', authorizationRef: `${authority.authorizationRef}:preview`,
-      expiresAt: authority.expiresAt, permittedEvidenceSources: ['retained_research', 'company_website', 'tenant_crm'],
-      maxRequests: 0, maxProviderUsd: 0,
-      permissions: { discovery: false, enrichment: false, outbound: false, persistence: false } };
-    // The preview is pure and receives only source-linked facts produced above.
+      item.status = 'completed';
+      await persist('candidate_complete');
+      }
+    receipt.collectionCompletedAt = new Date(now()).toISOString();
+    await persist('collection_complete');
+    await persist('qualification_preview');
     const completedAt = now();
     if (completedAt >= Date.parse(authority.expiresAt)) fail('authority_expired_during_pass');
-    const preview = previewCommercialQualification({ authority: previewAuthority, candidates: snapshot.candidates,
-      evidenceByCandidate, now: completedAt });
+    const preview = await previewEvaluator({ previewAuthority: previewAuthorityFor(authority), snapshot,
+      snapshotSha256, evidenceByCandidate, now: completedAt });
     for (const item of receipt.candidates) {
       const assessment = preview.assessments.find(x => x.candidateId === item.candidateId);
       item.unresolved = [...new Set([...item.unresolved, ...assessment.missingEvidence])];
     }
-    receipt.completedAt = new Date(completedAt).toISOString();
+    receipt.completedAt = new Date(now()).toISOString();
+    receipt.status = 'completed';
+    await persist('completed');
     return { receipt, evidenceByCandidate, preview };
+    } catch (error) {
+      receipt.status = 'failed'; receipt.failedAt = new Date(now()).toISOString();
+      receipt.failureReason = String(error.message || error);
+      try { await persist(receipt.stage === 'qualification_preview' ? 'qualification_failed' : 'collection_failed'); }
+      catch { /* Preserve the last durable checkpoint and original error. */ }
+      throw error;
+    }
   }
   return { run };
 }
 
 module.exports = { SNAPSHOT_SHA, LIMITS, assertAuthority, publicIpv4, validatedUrl, pinnedLookup,
   pinnedProxyOptions, httpsTransport, extractFindings,
-  createCommercialEvidenceCollector };
+  validateGeneratedFinding, previewAuthorityFor, replayCommercialQualification, createCommercialEvidenceCollector };
