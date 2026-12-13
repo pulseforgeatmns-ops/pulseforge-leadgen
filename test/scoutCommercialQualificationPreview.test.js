@@ -193,6 +193,11 @@ test('institutional affiliation is ambiguous until facility-specific childcare e
   const resolved = run({ candidates: rows, evidenceByCandidate: { 87: childcare } }).assessments[0];
   assert.equal(resolved.classification.evaluated, 'early_learning');
   assert.equal(resolved.commercialQualification, 'qualified');
+  const contradictory = run({ candidates: rows, evidenceByCandidate: { 87: [
+    ...childcare, fact(87, 'facility_classification', 'affirmed', { ref: 'crm:87:campus', scope: { category: 'campus' } }),
+  ] } }).assessments[0];
+  assert.equal(contradictory.commercialQualification, 'insufficient_evidence');
+  assert.ok(contradictory.scopeConflicts.some(item => item.reason === 'multiple_facility_categories'));
 });
 
 test('specific childcare evidence overrides a generic school listing type', () => {

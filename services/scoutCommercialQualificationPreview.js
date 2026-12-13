@@ -208,6 +208,12 @@ function assessCandidate(row, suppliedEvidence, allowed) {
   const verifiedRelationship = relationships.length === 1 ? relationships[0] : null;
   const context = { identity, classification, relationship: verifiedRelationship };
   const dimensions = Object.fromEntries([...EVIDENCE_KINDS].map(kind => [kind, reconcile(kind, evidence, context)]));
+  if (supported.length > 1) {
+    dimensions.facility_classification.status = 'conflicting_evidence';
+    dimensions.facility_classification.conflicts.push({ kind: 'facility_classification', reason: 'multiple_facility_categories',
+      ref: evidence.filter(item => item.kind === 'facility_classification' && item.finding === 'affirmed')
+        .map(item => item.ref).join(',') });
+  }
   if (relationships.length > 1) {
     dimensions.procurement_relationship.status = 'conflicting_evidence';
     dimensions.procurement_relationship.conflicts.push({ kind: 'procurement_relationship', reason: 'multiple_authorities',
