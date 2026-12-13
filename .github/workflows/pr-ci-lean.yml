@@ -36,7 +36,7 @@ jobs:
         with:
           node-version: '22'
       - name: Verify CI selection and fail-closed gate contracts
-        run: node --test test/ciPlanPr.test.js test/ciPostgresProvisioning.test.js
+        run: node --test test/ciPlanPr.test.js test/ciPostgresProvisioning.test.js test/engineeringLoop.test.js
       - name: Select CI suites
         id: plan
         run: node .github/scripts/ci-plan-pr.js changed-files.txt --github-output
