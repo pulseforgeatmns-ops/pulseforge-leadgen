@@ -136,7 +136,7 @@ async function runTask({ task, repo, stateDir, publicKey, apiKey, shadow = false
     }
     if (state.status === 'verified' && publish && !state.prUrl) {
       core.git(cwd, ['push', '-u', 'origin', state.branch]);
-      const ghEnv = { PATH: process.env.PATH, HOME: process.env.HOME, GH_TOKEN: process.env.GH_TOKEN };
+      const ghEnv = core.networkEnv();
       const existing = cp.spawnSync('gh', ['pr', 'view', state.branch, '--repo', task.repository,
         '--json', 'url,baseRefName,headRefOid'], { cwd, encoding: 'utf8', timeout: 30000, env: ghEnv });
       if (existing.status === 0) {

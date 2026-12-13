@@ -49,9 +49,14 @@ function validateTask(task, publicKey) {
   if (!valid) fail('approval_invalid');
   return sha(canonical(task));
 }
+function networkEnv() {
+  const names = ['PATH', 'HOME', 'GH_TOKEN', 'HTTPS_PROXY', 'HTTP_PROXY', 'ALL_PROXY', 'NO_PROXY',
+    'https_proxy', 'http_proxy', 'all_proxy', 'no_proxy', 'SSL_CERT_FILE', 'GIT_SSL_CAINFO'];
+  return Object.fromEntries(names.filter(name => process.env[name] !== undefined).map(name => [name, process.env[name]]));
+}
 function git(cwd, args) {
   const result = cp.spawnSync('git', args, { cwd, encoding: 'utf8', timeout: 30000,
-    env: { PATH: process.env.PATH, HOME: process.env.HOME, GIT_TERMINAL_PROMPT: '0' } });
+    env: { ...networkEnv(), GIT_TERMINAL_PROMPT: '0' } });
   if (result.status !== 0) fail('git_failed', (result.stderr || '').trim());
   return result.stdout.trimEnd();
 }
@@ -188,5 +193,5 @@ function applyPatch(cwd, patch, task) {
   return git(cwd, ['rev-parse', 'HEAD']);
 }
 module.exports = { DAY_USD, WEEK_USD, MAX_CORRECTIONS, MODEL, TERMINAL, fail, canonical, validateTask,
-  git, save, read, lock, reserve, settle, modelCall, changedFiles, verifyScope, containerCheck,
+  git, networkEnv, save, read, lock, reserve, settle, modelCall, changedFiles, verifyScope, containerCheck,
   prepareDependencies, safeSource, applyPatch };
