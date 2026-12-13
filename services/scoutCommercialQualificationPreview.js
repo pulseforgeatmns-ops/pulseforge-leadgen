@@ -57,10 +57,14 @@ function classify(row, facility) {
   const types = facility?.recognition?.evidence || [];
   const childcare = /\b(?:day\s?care|child\s?care|preschool|pre-school|early learning|nursery school)\b/i.test(name)
     || types.some(item => /day_care|child_care|preschool|early_learning/i.test(String(item.value || '')));
+  // A listing named "X at Y University" can be a tenant or affiliated facility.
+  // The institution's name is not evidence that X is a campus.
+  const affiliation = canonical === 'campus' && /\b(?:at|inside|within|on(?: the)?)\s+.+\b(?:university|college|campus)\b/i.test(name);
   const evaluated = childcare ? 'early_learning' : canonical;
   const conflict = childcare && canonical != null && !['early_learning', 'school'].includes(canonical);
-  return { existing, evaluated: conflict ? null : evaluated, status: conflict ? 'conflicting_evidence' : evaluated ? 'provisional' : 'unknown',
-    reason: conflict ? 'childcare_institutional_label_conflict' : null };
+  const ambiguous = conflict || affiliation;
+  return { existing, evaluated: ambiguous ? null : evaluated, status: ambiguous ? 'ambiguous' : evaluated ? 'provisional' : 'unknown',
+    reason: conflict ? 'childcare_institutional_label_conflict' : affiliation ? 'institutional_affiliation_not_facility_type' : null };
 }
 
 function normalizeEvidence(items, allowed) {
@@ -74,13 +78,7 @@ function normalizeEvidence(items, allowed) {
     if (item.finding === 'affirmed' && ['purchasing_authority', 'procurement_relationship', 'service_scope',
       'buying_signal', 'commercial_relevance'].includes(item.kind) && item.source === 'retained_research')
       deny('research_suitability_is_not_commercial_evidence');
-    if (item.kind === 'geography' && item.finding === 'affirmed'
-      && (!item.scope || item.scope.state !== 'NH' || !ANCHOR_FACILITY_TIERS.scope.cities.includes(item.scope.city)))
-      deny('approved_geography_missing');
-    if (item.kind === 'facility_classification' && item.finding === 'affirmed'
-      && (!item.scope || !ANCHOR_FACILITY_TIERS.tierByCategory[item.scope.category])) deny('facility_category_missing');
-    if (item.kind === 'service_scope' && item.finding === 'affirmed'
-      && !['managed_facilities', 'restaurant_foh'].includes(item.scope?.segment)) deny('service_scope_missing');
+    if (item.scope != null && (typeof item.scope !== 'object' || Array.isArray(item.scope))) deny('evidence_scope_shape');
     return { kind: item.kind, finding: item.finding, source: item.source, ref: item.ref,
       statement: item.statement, observedAt: item.observedAt || null, subjectId: item.subjectId || null,
       scope: item.scope || null, procurementAuthorityId: item.procurementAuthorityId || null };
@@ -95,34 +93,125 @@ function assess(kind, evidence) {
     : affirmative.length ? 'verified' : negative.length ? 'refuted' : 'unknown', evidenceRefs: rows.map(item => item.ref) };
 }
 
+const norm = value => String(value || '').trim().toLowerCase();
+function facilityIdentity(row, facility) {
+  const facilityId = facility?.procurement?.facilityId || null;
+  const researchCities = facility?.geography?.evidence?.cities || [];
+  const addressCities = ANCHOR_FACILITY_TIERS.scope.cities.filter(city =>
+    new RegExp(`(?:^|[,\\s])${city}(?:[,\\s]|$)`, 'i').test(String(row.location || '')));
+  const researchCity = researchCities.length === 1 ? norm(researchCities[0]) : null;
+  const addressCity = addressCities.length === 1 ? norm(addressCities[0]) : null;
+  return { facilityId, city: researchCity || addressCity,
+    locationConflict: Boolean(researchCity && addressCity && researchCity !== addressCity) };
+}
+
+function authorityId(item) {
+  if (item.procurementAuthorityId && item.scope?.procurementAuthorityId
+    && item.procurementAuthorityId !== item.scope.procurementAuthorityId) return null;
+  return item.procurementAuthorityId || item.scope?.procurementAuthorityId || null;
+}
+const authorityIdConflict = item => Boolean(item.procurementAuthorityId && item.scope?.procurementAuthorityId
+  && item.procurementAuthorityId !== item.scope.procurementAuthorityId);
+
+// Each finding must name the premises it concerns. Central buyers may be based
+// elsewhere, but their verified relationship must point back to these premises.
+function scopeFinding(item, context) {
+  const { kind, finding, scope } = item;
+  const { identity, classification, relationship } = context;
+  if (!scope || !identity.facilityId) return 'scope_missing';
+  if (authorityIdConflict(item)) return 'authority_mismatch';
+  const buyer = authorityId(item);
+  if (kind === 'purchasing_authority' && finding === 'affirmed') {
+    if (scope.facilityId && scope.facilityId !== identity.facilityId) return 'facility_mismatch';
+    if (!buyer || !relationship) return 'authority_relationship_missing';
+    if (buyer !== relationship.authorityId) return 'authority_mismatch';
+    if (relationship.kind === 'centralized')
+      return scope.organizationId === relationship.organizationId ? null : scope.organizationId ? 'organization_mismatch' : 'organization_missing';
+    if (scope.organizationId) return 'organization_mismatch';
+    return scope.facilityId === identity.facilityId ? null : scope.facilityId ? 'facility_mismatch' : 'facility_missing';
+  }
+  if (scope.facilityId !== identity.facilityId) return scope.facilityId ? 'facility_mismatch' : 'facility_missing';
+  if (kind === 'geography') {
+    if (!scope.city || !scope.state || !identity.city) return 'geography_scope_missing';
+    if (identity.locationConflict || scope.state !== 'NH' || !ANCHOR_FACILITY_TIERS.scope.cities.some(x => norm(x) === norm(scope.city))
+      || norm(scope.city) !== identity.city) return 'geography_mismatch';
+  }
+  if (kind === 'facility_classification') {
+    if (!scope.category) return 'category_missing';
+    if (!ANCHOR_FACILITY_TIERS.tierByCategory[scope.category]) return 'category_outside_target';
+    if (classification.evaluated && scope.category !== classification.evaluated) return 'category_mismatch';
+    if (!classification.evaluated && finding === 'affirmed') return 'category_unresolved';
+  }
+  if (kind === 'facility_suitability' && scope.segment && classification.evaluated
+    && scope.segment !== (classification.evaluated === 'restaurant' ? 'restaurant_foh' : 'managed_facilities'))
+    return 'service_segment_mismatch';
+  if (kind === 'procurement_relationship' && finding === 'affirmed') {
+    if (!buyer || !scope.relationship) return 'relationship_scope_missing';
+    if (!['independent', 'centralized'].includes(scope.relationship)) return 'relationship_mismatch';
+    if (scope.relationship === 'centralized' && !scope.organizationId) return 'organization_missing';
+    if (scope.relationship === 'independent' && scope.organizationId) return 'organization_mismatch';
+  }
+  if (kind === 'service_scope' || kind === 'commercial_relevance' || kind === 'buying_signal') {
+    if (finding === 'affirmed' && !classification.evaluated) return 'category_unresolved';
+    const segment = classification.evaluated === 'restaurant' ? 'restaurant_foh' : 'managed_facilities';
+    if (!scope.segment) return 'service_segment_missing';
+    if (classification.evaluated && scope.segment !== segment) return 'service_segment_mismatch';
+    if (finding === 'affirmed') {
+      if (!buyer || !relationship) return 'authority_relationship_missing';
+      if (buyer !== relationship.authorityId) return 'authority_mismatch';
+      if (scope.organizationId && scope.organizationId !== relationship.organizationId) return 'organization_mismatch';
+    }
+  }
+  return null;
+}
+
+function reconcile(kind, evidence, context) {
+  const rows = evidence.filter(item => item.kind === kind);
+  const conflicts = [], missingScope = [], applicable = [];
+  for (const item of rows) {
+    const reason = scopeFinding(item, context);
+    if (reason?.endsWith('_missing') || reason === 'scope_missing' || reason === 'category_unresolved')
+      missingScope.push({ kind, reason, ref: item.ref });
+    else if (reason) conflicts.push({ kind, reason, ref: item.ref });
+    else applicable.push(item);
+  }
+  const assessed = assess(kind, applicable);
+  return { ...assessed, status: conflicts.length ? 'conflicting_evidence' : missingScope.length ? 'unknown' : assessed.status,
+    evidenceRefs: rows.map(item => item.ref), conflicts, missingScope };
+}
+
 function assessCandidate(row, suppliedEvidence, allowed) {
   const facility = parseMarker(row.notes, 'facility_decision');
   const classification = classify(row, facility);
   const evidence = normalizeEvidence(suppliedEvidence || [], allowed);
   if (evidence.some(item => item.subjectId != null && String(item.subjectId) !== String(row.id))) deny('evidence_candidate_mismatch');
-  if (classification.status === 'conflicting_evidence') {
-    const specific = evidence.filter(item => item.kind === 'facility_classification' && item.finding === 'affirmed'
-      && item.scope.category === 'early_learning' && item.source !== 'retained_research');
-    if (specific.length && !evidence.some(item => item.kind === 'facility_classification' && item.finding === 'refuted')) {
-      classification.evaluated = 'early_learning'; classification.status = 'provisional';
-      classification.reason = 'specific_childcare_evidence_resolved_affiliation';
-    }
+  const identity = facilityIdentity(row, facility);
+  // Specific, sourced classification can resolve an affiliation ambiguity. A
+  // brand name or the retained institutional label alone cannot do so.
+  const supported = [...new Set(evidence.filter(item => item.kind === 'facility_classification' && item.finding === 'affirmed'
+    && item.source !== 'retained_research' && item.scope?.facilityId === identity.facilityId
+    && ANCHOR_FACILITY_TIERS.tierByCategory[item.scope?.category]).map(item => item.scope.category))];
+  if (supported.length === 1 && !evidence.some(item => item.kind === 'facility_classification' && item.finding === 'refuted')
+    && (classification.status === 'ambiguous' || (supported[0] === 'early_learning'
+      && ['school', 'campus'].includes(classification.evaluated)))) {
+    classification.evaluated = supported[0]; classification.status = 'provisional';
+    classification.reason = 'specific_facility_evidence_resolved_affiliation';
   }
-  const dimensions = Object.fromEntries([...EVIDENCE_KINDS].map(kind => [kind, assess(kind, evidence)]));
-  if (classification.evaluated === 'restaurant' && evidence.some(item => item.kind === 'service_scope'
-    && item.finding === 'affirmed' && item.scope.segment !== 'restaurant_foh')) deny('restaurant_scope_not_foh');
-  if (classification.evaluated && evidence.some(item => item.kind === 'facility_classification'
-    && item.finding === 'affirmed' && item.scope.category !== classification.evaluated))
-    dimensions.facility_classification.status = 'conflicting_evidence';
-  if (evidence.some(item => item.kind === 'purchasing_authority' && item.finding === 'affirmed'
-    && !item.procurementAuthorityId)) dimensions.purchasing_authority.status = 'unknown';
-  if (evidence.some(item => item.kind === 'procurement_relationship' && item.finding === 'affirmed'
-    && !item.procurementAuthorityId)) dimensions.procurement_relationship.status = 'unknown';
-  const authorityIds = new Set(evidence.filter(item => ['purchasing_authority', 'procurement_relationship'].includes(item.kind)
-    && item.finding === 'affirmed' && item.procurementAuthorityId).map(item => item.procurementAuthorityId));
-  if (authorityIds.size > 1) {
-    dimensions.purchasing_authority.status = 'conflicting_evidence';
+  const relationshipRows = evidence.filter(item => item.kind === 'procurement_relationship' && item.finding === 'affirmed'
+    && item.scope?.facilityId === identity.facilityId && authorityId(item)
+    && ['independent', 'centralized'].includes(item.scope.relationship)
+    && (item.scope.relationship !== 'centralized' || item.scope.organizationId));
+  const relationships = [...new Map(relationshipRows.map(item => {
+    const value = { kind: item.scope.relationship, authorityId: authorityId(item), organizationId: item.scope.organizationId || null };
+    return [JSON.stringify(value), value];
+  })).values()];
+  const verifiedRelationship = relationships.length === 1 ? relationships[0] : null;
+  const context = { identity, classification, relationship: verifiedRelationship };
+  const dimensions = Object.fromEntries([...EVIDENCE_KINDS].map(kind => [kind, reconcile(kind, evidence, context)]));
+  if (relationships.length > 1) {
     dimensions.procurement_relationship.status = 'conflicting_evidence';
+    dimensions.procurement_relationship.conflicts.push({ kind: 'procurement_relationship', reason: 'multiple_authorities',
+      ref: relationshipRows.map(item => item.ref).join(',') });
   }
   const allowedCities = ANCHOR_FACILITY_TIERS.scope.cities;
   const address = String(row.location || '');
@@ -137,7 +226,8 @@ function assessCandidate(row, suppliedEvidence, allowed) {
   if (classification.status !== 'provisional' || classification.evaluated == null) missing.push('facility_classification_review');
   if (relationship.status !== 'verified') missing.push('facility_vs_central_procurement');
   const conflicts = REQUIRED.filter(kind => dimensions[kind].status === 'conflicting_evidence');
-  if (classification.status === 'conflicting_evidence') conflicts.push('facility_classification');
+  const scopeConflicts = Object.values(dimensions).flatMap(value => value.conflicts);
+  const missingScopes = Object.values(dimensions).flatMap(value => value.missingScope);
   const positive = REQUIRED.every(kind => dimensions[kind].status === 'verified') && !missing.length && !conflicts.length;
   const negative = REQUIRED.some(kind => dimensions[kind].status === 'refuted') && !conflicts.length;
   const outcome = negative ? 'not_qualified' : positive ? 'qualified' : 'insufficient_evidence';
@@ -151,7 +241,8 @@ function assessCandidate(row, suppliedEvidence, allowed) {
     geography: dimensions.geography, purchasingAuthority: dimensions.purchasing_authority,
     procurementRelationship: relationship, serviceScope: dimensions.service_scope,
     buyingSignals: dimensions.buying_signal, commercialRelevance: dimensions.commercial_relevance,
-    evidence, missingEvidence: [...new Set(missing)], conflictingEvidence: conflicts, commercialQualification: outcome,
+    evidence, missingEvidence: [...new Set(missing)], conflictingEvidence: conflicts, scopeConflicts, missingScopes,
+    commercialQualification: outcome,
     decisionRationale: conflicts.length ? 'conflicting_evidence' : negative ? 'affirmative_disqualification'
       : positive ? 'all_required_commercial_evidence_verified' : 'required_commercial_evidence_missing',
     activeBuyingIntent: dimensions.buying_signal.status === 'verified' ? 'verified' : 'unverified',
