@@ -85,6 +85,11 @@ test('centralized purchasing requires distinct authority evidence and restaurant
   const centralized = run({ evidenceByCandidate: { 87: full(87).filter(item => item.kind !== 'procurement_relationship') } });
   assert.equal(centralized.assessments[0].commercialQualification, 'insufficient_evidence');
   assert.ok(centralized.assessments[0].missingEvidence.includes('facility_vs_central_procurement'));
+  const mismatched = full(87).map(item => item.kind === 'procurement_relationship'
+    ? { ...item, procurementAuthorityId: 'buyer:other' } : item);
+  const conflict = run({ evidenceByCandidate: { 87: mismatched } });
+  assert.equal(conflict.assessments[0].commercialQualification, 'insufficient_evidence');
+  assert.ok(conflict.assessments[0].conflictingEvidence.includes('purchasing_authority'));
   const rows = cohort(); rows[0] = { ...rows[0], vertical: 'restaurant' };
   assert.throws(() => run({ candidates: rows, evidenceByCandidate: { 87: full(87) } }), /restaurant_scope_not_foh/);
 });

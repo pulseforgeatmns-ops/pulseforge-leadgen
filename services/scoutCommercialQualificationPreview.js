@@ -118,6 +118,12 @@ function assessCandidate(row, suppliedEvidence, allowed) {
     && !item.procurementAuthorityId)) dimensions.purchasing_authority.status = 'unknown';
   if (evidence.some(item => item.kind === 'procurement_relationship' && item.finding === 'affirmed'
     && !item.procurementAuthorityId)) dimensions.procurement_relationship.status = 'unknown';
+  const authorityIds = new Set(evidence.filter(item => ['purchasing_authority', 'procurement_relationship'].includes(item.kind)
+    && item.finding === 'affirmed' && item.procurementAuthorityId).map(item => item.procurementAuthorityId));
+  if (authorityIds.size > 1) {
+    dimensions.purchasing_authority.status = 'conflicting_evidence';
+    dimensions.procurement_relationship.status = 'conflicting_evidence';
+  }
   const allowedCities = ANCHOR_FACILITY_TIERS.scope.cities;
   const address = String(row.location || '');
   const city = allowedCities.find(value => new RegExp(`(?:^|[,\\s])${value}(?:[,\\s]|$)`, 'i').test(address));
