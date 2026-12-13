@@ -289,3 +289,23 @@ test('forced preview failure retains collection evidence; offline replay makes z
   assert.equal(replay.counts.insufficient_evidence, 25);
   assert.ok(replay.assessments.every(assessment => assessment.outreachReadiness === 'unauthorized'));
 });
+
+test('normalized source finding reaches preview and a completed durable receipt', async () => {
+  const { implementation, snapshot, sha, authority, issued } = fixture();
+  const journal = localJournal(authority);
+  const collector = implementation.createCommercialEvidenceCollector({ implementationRevision: 'fixture-revision',
+    now: () => issued + 1000, checkpoint: journal.checkpoint,
+    resolver: async () => [{ address: '8.8.8.8', family: 4 }],
+    transport: async url => url.pathname === '/' ? { status: 200, headers: { 'content-type': 'text/html' },
+      body: '<p>Example Childcare 87 is a preschool in Nashua.</p>' } : { status: 404, headers: {}, body: '' } });
+  const result = await collector.run({ authority, snapshot, snapshotSha256: sha });
+  const state = journal.read();
+  assert.equal(state.receipt.status, 'completed');
+  assert.equal(state.receipt.pageCount, 25);
+  assert.equal(state.evidenceByCandidate[87].length, 1);
+  assert.equal(state.evidenceByCandidate[87][0].statement,
+    'Example Childcare 87 is a preschool in Nashua.');
+  assert.equal(result.preview.counts.insufficient_evidence, 25);
+  assert.equal(result.preview.assessments[0].evidence[0].source, 'company_website');
+  assert.equal(result.preview.externalRequests, 0);
+});
