@@ -539,6 +539,30 @@ jobs:
       - name: P0 external-action guard preservation
         run: node --require ./test/helpers/denyExternalProviders.cjs --test test/maxReliabilityPolicy.test.js test/maxDurableOwnershipStructure.test.js test/maxP005PackageBStructure.test.js
 
+  atlas:
+    name: Atlas dormant offline contracts
+    needs: plan
+    if: contains(fromJSON(needs.plan.outputs.suites), 'atlas')
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    env:
+      DATABASE_URL: postgresql://localhost:1/pulseforge_test_only
+      DATABASE_SSL: 'false'
+      PUPPETEER_SKIP_DOWNLOAD: 'true'
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - uses: ./.github/actions/setup-postgres-environment
+      - uses: browser-actions/setup-chrome@v1
+        id: chrome
+      - run: npm ci --ignore-scripts
+      - name: Verify Atlas offline contracts and review presentation
+        env:
+          CHROMIUM_PATH: ${{ steps.chrome.outputs.chrome-path }}
+        run: node --test test/atlas*.test.js
+
   gate:
     name: PR CI gate
     needs:
@@ -555,6 +579,7 @@ jobs:
       - studio-substral
       - max
       - sketch
+      - atlas
     if: always()
     runs-on: ubuntu-latest
     steps:
@@ -573,6 +598,7 @@ jobs:
           SUBSTRAL: ${{ needs.studio-substral.result }}
           MAX: ${{ needs.max.result }}
           SKETCH: ${{ needs.sketch.result }}
+          ATLAS: ${{ needs.atlas.result }}
           SUITES: ${{ needs.plan.outputs.suites }}
         run: |
           set -euo pipefail
@@ -595,6 +621,7 @@ jobs:
             'studio-substral': process.env.SUBSTRAL,
             max: process.env.MAX,
             sketch: process.env.SKETCH,
+            atlas: process.env.ATLAS,
           };
           const failures = [];
           for (const suite of suites) {
