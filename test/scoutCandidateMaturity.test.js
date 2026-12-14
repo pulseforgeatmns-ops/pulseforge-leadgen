@@ -27,6 +27,9 @@ test('canonical hashing, address normalization, and suite distinction', () => {
   assert.equal(m.recordHash({ a: 1, b: 2 }), m.recordHash({ b: 2, a: 1 }));
   assert.equal(m.normalizedAddress('7 E Taggart Street Suite E'), m.normalizedAddress('7 E Taggart St. Ste. E'));
   assert.notEqual(m.premisesKey(fixture()), m.premisesKey({ ...fixture(), location: '7 E Taggart Dr Suite F, Nashua NH' }));
+  const anchored = { ...fixture(), notes: '| facility_decision: {"procurement":{"facilityId":"site:1"}}' };
+  assert.notEqual(m.premisesKey(anchored), m.premisesKey({ ...anchored, location: '7 E Taggart Dr Suite F, Nashua NH' }));
+  assert.equal(m.premisesKey(anchored), m.premisesKey({ ...anchored, location: '7 E Taggart Dr Ste. E, Nashua NH' }));
   assert.notEqual(m.premisesKey(fixture()), m.premisesKey({ ...fixture(), id: 2 }));
   assert.match(m.premisesKey({ ...fixture(), location: '' }), /^unresolved:/);
 });

@@ -39,7 +39,8 @@ function researchFacilityId(candidate) {
 function premisesKey(candidate) {
   if (String(candidate.tenant_id) !== TENANT || !Number.isSafeInteger(Number(candidate.id))) deny('candidate_identity');
   const known = researchFacilityId(candidate);
-  if (known) return `research:${candidate.id}:${known}`;
+  const unit = normalizedAddress(candidate.location).match(/\b(?:suite|unit|apt)\s+([a-z0-9]+)\b/)?.[1] || null;
+  if (known) return `research:${candidate.id}:${known}${unit ? `:unit:${unit}` : ''}`;
   const address = normalizedAddress(candidate.location);
   return address ? `address:v1:${candidate.id}:${sha256(address)}` : `unresolved:v1:${candidate.id}`;
 }
