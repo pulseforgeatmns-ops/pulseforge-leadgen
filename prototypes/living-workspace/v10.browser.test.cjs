@@ -58,9 +58,13 @@ test('tablet touch profile preserves locked composition, scrolling and coordinat
   await page.tap('[data-workspace-view="spatial"]'); await page.tap('[data-lens="entities"]'); await page.tap('#entity-search'); await page.type('#entity-search', 'bakery'); await page.waitForSelector('#entity-suggestions [role="option"]'); await page.tap('#entity-suggestions [role="option"]');
   await page.waitForFunction(() => window.livingWorkspace.getState().selected === 'harbor-acquisition-1'); await page.tap('#layout-lock');
   const before = await page.evaluate(() => window.livingWorkspace.getState().panels.map(({ id, dock, x, y, width, height, follow }) => ({ id, dock, x, y, width, height, follow })));
-  const tabs = await page.$$('.panel-tabs button'); await tabs[0].click();
+  assert.equal(await page.evaluate(() => window.livingWorkspace.getState().workspaceView), 'focus');
+  await page.tap('[data-workspace-view="explore"]');
+  assert.equal(await page.evaluate(() => window.livingWorkspace.getState().workspaceView), 'explore');
+  await page.click('.panel-tabs button[aria-label="Show domain:harbor-acquisition-1"]');
   const detailScroll = await page.$eval('.panel[data-panel-id^="domain:"] .panel-body', body => { body.scrollTop = 140; return body.scrollTop; });
-  const currentTabs = await page.$$('.panel-tabs button'); await currentTabs[1].click();
+  await page.click('.panel-tabs button[aria-label="Show investigation:harbor-acquisition-1"]');
+  assert.equal(await page.$eval('.panel[data-panel-id^="investigation:"]', node => node.hidden), false);
   const investigationScroll = await page.$eval('.panel[data-panel-id^="investigation:"] .panel-body', body => { body.scrollTop = 110; return body.scrollTop; });
   assert.match(await page.$eval('.panel[data-panel-id^="investigation:"]', node => node.textContent), /Investigation working cell.*Findings.*Evidence.*Gaps.*History.*Nothing starts automatically/is);
   await page.click('#max-orb'); await page.type('#question', "What's holding us back?"); await page.click('#ask button');

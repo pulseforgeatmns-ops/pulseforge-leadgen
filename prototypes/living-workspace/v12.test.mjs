@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { fixtures } from './fixtures.mjs';
 import { createWorkspace } from './store.mjs';
-import { currentEmailRevision, deriveEmailReadiness, migrateOperationsV2, serializeEmailContent, transformEmailContent, validateOperationsV2 } from './email-artifacts.mjs';
+import { currentEmailRevision, deriveEmailReadiness, initialEmailGreeting, migrateOperationsV2, serializeEmailContent, transformEmailContent, validateOperationsV2 } from './email-artifacts.mjs';
 import { deriveWorkContext, planMaxTurn, resolveMaxIntent } from './max-sim.mjs';
 
 const memory = () => { const values = new Map(); return { getItem: key => values.get(key) ?? null, setItem: (key, value) => values.set(key, value), removeItem: key => values.delete(key), values }; };
@@ -18,6 +18,27 @@ function setup(storage = memory()) {
   send(store, 'create_email_cell', { recordId: 'harbor-acquisition-1' }, 'max');
   return { store, storage };
 }
+
+test('initial draft addresses the supported tenant contact and keeps an evidence-safe fallback', () => {
+  const { store } = setup(), state = store.getState();
+  const artifact = state.emailArtifacts['email-artifact:harbor-acquisition-1'];
+  assert.equal(currentEmailRevision(artifact).content.greeting, 'Hello Mara Venn,');
+  assert.equal(artifact.intendedRecipient.contactId, 'contact:northgate:mara-venn');
+  const contact = state.contacts[artifact.intendedRecipient.contactId];
+  assert.equal(initialEmailGreeting({ ...contact, tenantId: 'cedar' }, 'harbor', artifact.entityId, 'Hello Northgate Bakery team,'), 'Hello Northgate Bakery team,');
+  assert.equal(initialEmailGreeting({ ...contact, decisionRelevance: { status: 'unknown' } }, 'harbor', artifact.entityId, 'Hello Northgate Bakery team,'), 'Hello Northgate Bakery team,');
+  store.switchTenant('cedar'); assert.deepEqual(store.getState().contacts, {}); assert.deepEqual(store.getState().emailArtifacts, {});
+});
+
+test('migration removes only an adjacent identical introduction and preserves later repetition', () => {
+  const body = 'Hi Mara,\n\nIntroductory observation.\n\nIntroductory observation.\n\nDistinct operator detail.\n\nIntroductory observation.\n\nBest,\nHarbor Works';
+  const legacyCells = { email: { id: 'email', type: 'email', tenantId: 'harbor', context: { recordId: 'harbor-acquisition-1' }, subject: 'Subject', body,
+    revisions: [], createdAt: '2026-12-01T00:00:00Z', updatedAt: '2026-12-02T00:00:00Z' } };
+  const artifact = migrateOperationsV2({ tenantId: 'harbor', fixture: fixtures.harbor, legacyCells }).emailArtifacts['email-artifact:harbor-acquisition-1'];
+  const content = currentEmailRevision(artifact).content;
+  assert.deepEqual(content.bodyBlocks.map(block => block.text), ['Introductory observation.', 'Distinct operator detail.', 'Introductory observation.']);
+  assert.match(serializeEmailContent(content), /Distinct operator detail\.\n\nIntroductory observation\.\n\nBest,\nHarbor Works$/);
+});
 
 test('V1 migration recovers malformed content into a validated structured artifact', () => {
   const legacy = { 'email:harbor-acquisition-1': { id: 'email:harbor-acquisition-1', type: 'email', tenantId: 'harbor', context: { recordId: 'harbor-acquisition-1' },
@@ -37,6 +58,8 @@ test('structured transformations are section-aware and suppress duplicate accumu
   assert.deepEqual(longAgain, long); assert.equal(long.bodyBlocks.filter(block => block.id === 'max-practical-detail').length, 1);
   const warm = transformEmailContent(long, 'warmer'), warmAgain = transformEmailContent(warm, 'warmer');
   assert.deepEqual(warmAgain, warm); assert.equal(warm.bodyBlocks.filter(block => block.id === 'max-warmth').length, 0);
+  assert.deepEqual(transformEmailContent(warmAgain, 'longer'), warmAgain);
+  assert.deepEqual(warmAgain.bodyBlocks.filter(block => /expansion/i.test(block.text)).map(block => block.text), ['I was glad to notice the expansion.']);
   assert.match(serializeEmailContent(warm), /Best,\nHarbor Works$/);
 });
 

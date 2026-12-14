@@ -31,7 +31,7 @@ async function seedLegacy(page) {
     localStorage.setItem('pulseforge.fixture.working-cells.v1.harbor', JSON.stringify({ 'email:harbor-acquisition-1': {
       id: 'email:harbor-acquisition-1', type: 'email', tenantId: 'harbor', context: { recordId: 'harbor-acquisition-1', objectiveId: 'harbor-objective-1' },
       status: 'draft', lifecycle: 'active', recipient: '', recipientStatus: 'missing', subject: 'A quick idea for Northgate Bakery',
-      body: 'Hello Northgate Bakery team,\n\nExisting operator draft about ordering friction.\n\nBest,\nHarbor Works\n\nLegacy detail recovered from tablet.',
+      body: 'Hello Northgate Bakery team,\n\nExisting operator draft about ordering friction.\n\nExisting operator draft about ordering friction.\n\nBest,\nHarbor Works\n\nLegacy detail recovered from tablet.',
       revision: 5, dirty: true, createdAt: '2026-12-05T12:00:00Z', updatedAt: '2026-12-05T12:01:00Z', revisions: [] } }));
   });
   await page.reload(); await page.waitForFunction(() => window.livingWorkspace && livingWorkspace.getState().emailArtifacts['email-artifact:harbor-acquisition-1']);
@@ -39,7 +39,10 @@ async function seedLegacy(page) {
 
 for (const viewport of [{ width: 1440, height: 900 }, { width: 1180, height: 820 }, { width: 1024, height: 768 }, { width: 900, height: 700, hasTouch: true, isMobile: false }]) {
   test(`V1.2 governed email workflow · ${viewport.width}×${viewport.height}`, async t => {
-    const { page, errors } = await setup(t, viewport); await seedLegacy(page); await northgate(page);
+    const { page, errors } = await setup(t, viewport); await northgate(page);
+    await ask(page, 'Draft an email to the decision maker.', 'Mara Venn');
+    assert.equal(await page.$eval('.email-greeting input', node => node.value), 'Hello Mara Venn,');
+    await seedLegacy(page); await northgate(page);
     await ask(page, 'Draft an email to the decision maker.', 'Mara Venn');
     await page.waitForSelector('.panel[data-tool-id="email"] .email-message-canvas');
     let snapshot = await page.evaluate(() => {
@@ -50,6 +53,8 @@ for (const viewport of [{ width: 1440, height: 900 }, { width: 1180, height: 820
     assert.equal(snapshot.a.intendedRecipient.contactId, 'contact:northgate:mara-venn'); assert.equal(snapshot.contact.channels.email[0].verification, 'missing');
     assert.equal(await page.$eval('.email-readiness strong', node => node.textContent), 'Needs information');
     assert.match(await page.$eval('.email-body textarea', node => node.value), /Legacy detail recovered from tablet/);
+    assert.deepEqual(snapshot.a.revisions.at(-1).content.bodyBlocks.map(block => block.text),
+      ['Existing operator draft about ordering friction.', 'Legacy detail recovered from tablet.']);
     const migratedRevision = snapshot.a.revisions.at(-1).number;
 
     await page.reload(); await page.waitForFunction(() => window.livingWorkspace && livingWorkspace.getState().selected === 'harbor-acquisition-1');
@@ -86,6 +91,14 @@ for (const viewport of [{ width: 1440, height: 900 }, { width: 1180, height: 820
       presence: s.panels.find(panel => panel.toolId === 'email')?.presence, body: a.revisions.at(-1).content.bodyBlocks.map(block => block.text).join('\n') }; });
     assert.equal(final.revision, snapshot.revision); assert.equal(final.approvalCount, 1); assert.ok(final.messages >= messageCount); assert.equal(final.maxOpen, true);
     assert.equal(final.active, 'email:harbor-acquisition-1'); assert.ok(final.presence.views.includes('focus')); assert.match(final.body, /Existing operator draft/);
+    await ask(page, 'Make it warmer.', 'already warmer');
+    await ask(page, 'Make the email longer.', 'updated the current operator-edited draft');
+    await ask(page, 'Make the email longer.', 'already longer');
+    const transformed = await page.evaluate(() => { const s = livingWorkspace.getState(), a = s.emailArtifacts['email-artifact:harbor-acquisition-1'];
+      return { revision: a.revisions.at(-1).number, body: a.revisions.at(-1).content.bodyBlocks.map(block => block.text), approvalCount: Object.keys(s.emailApprovals).length }; });
+    assert.equal(transformed.revision, final.revision + 1); assert.equal(transformed.approvalCount, 1);
+    assert.equal(transformed.body.filter(block => /Existing operator draft about ordering friction/.test(block)).length, 1);
+    assert.equal(transformed.body.filter(block => /A practical next step/.test(block)).length, 1);
     assert.deepEqual(errors, []);
   });
 }

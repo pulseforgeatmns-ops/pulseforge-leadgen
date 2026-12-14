@@ -93,7 +93,7 @@ test('V1.1.3.2 continuous tablet conversation keeps the email target across inte
   assert.match(state.cell.body, /Best,\nHarbor Works$/); assert.equal(state.active, state.email.id);
   await ask(page, 'make it warmer', 'updated the current operator-edited draft');
   state = await read(); const afterWarm = structuredClone(state.cell);
-  assert.equal(state.cell.revision, initial.cell.revision + 2); assert.match(state.cell.body, /^Hi Northgate Bakery team,/);
+  assert.equal(state.cell.revision, initial.cell.revision + 2); assert.match(state.cell.body, /^Hi Mara Venn,/);
   assert.match(state.cell.body, /Best,\nHarbor Works$/);
   const beforeWide = structuredClone(state.email);
   await ask(page, 'make it wider', 'resized the email draft working cell');

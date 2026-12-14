@@ -2,6 +2,12 @@ const clone = value => structuredClone(value);
 const SIGN_OFF = /^(best|thanks|thank you|regards|sincerely|warmly|cheers)[,!]?(?:\n|$)/i;
 const DEFAULT_SIGN_OFF = { phrase: 'Best,', senderName: 'Harbor Works' };
 
+export function initialEmailGreeting(contact, tenantId, entityId, fallback) {
+  return contact?.tenantId === tenantId && contact.entityId === entityId
+    && contact.decisionRelevance?.status === 'supported' && contact.displayName?.trim()
+    ? `Hello ${contact.displayName.trim()},` : fallback;
+}
+
 export function parseLegacyEmail(subject = '', source = '') {
   const paragraphs = String(source).split(/\n\s*\n/).map(part => part.trim()).filter(Boolean);
   const greeting = /^(hello|hi|dear)\b/i.test(paragraphs[0] || '') ? paragraphs.shift() : 'Hello,';
@@ -12,6 +18,14 @@ export function parseLegacyEmail(subject = '', source = '') {
   const closing = closingIndex >= 0 ? body.splice(closingIndex, 1)[0] : '';
   return { subject: String(subject), greeting, bodyBlocks: body.map((text, index) => ({ id: `body-${index + 1}`, text })), closing,
     signOff: { phrase: lines[0] || DEFAULT_SIGN_OFF.phrase, senderName: lines.slice(1).join('\n') || DEFAULT_SIGN_OFF.senderName } };
+}
+
+function migratedEmailContent(subject, body) {
+  const content = parseLegacyEmail(subject, body);
+  // Only the adjacent, identical opening pair is the legacy duplication case.
+  if (content.bodyBlocks.length > 1 && content.bodyBlocks[0].text === content.bodyBlocks[1].text)
+    content.bodyBlocks = content.bodyBlocks.slice(1).map((block, index) => ({ ...block, id: `body-${index + 1}` }));
+  return content;
 }
 
 export function serializeEmailContent(content) {
@@ -92,7 +106,7 @@ export function transformEmailContent(source, transformation) {
     content.bodyBlocks = blocks.map(block => ({ ...block, text: block.text.replace(/I would welcome/gi, 'I’d enjoy').replace(/The idea would be/gi, 'One idea is') }));
   }
   if (transformation === 'subject') content.subject = 'Northgate Bakery — a practical growth idea';
-  if (transformation === 'opening') content.greeting = 'Hi Northgate Bakery team,';
+  if (transformation === 'opening') content.greeting = content.greeting.replace(/^(Hello|Dear)\b/i, 'Hi');
   if (transformation === 'closing') content.closing = 'If this feels relevant, I’d be happy to compare notes.';
   return content;
 }
@@ -130,7 +144,7 @@ export function migrateOperationsV2({ tenantId, fixture, legacyCells = {} }) {
     artifact.revisions = snapshots.slice(-20).map((snapshot, index) => ({ id: revisionId(artifact, index + 1), number: index + 1,
       previousRevisionId: index ? revisionId(artifact, index) : null, author: { kind: ['operator', 'max'].includes(snapshot.actor) ? snapshot.actor : 'migration' },
       changeType: 'legacy_migration', createdAt: snapshot.at || cell.updatedAt, recipientContext: { contactId, channelId: null, addressAtRevision: cell.recipient || null,
-        verificationAtRevision: cell.recipient ? 'operator_entered_unverified' : 'missing' }, content: parseLegacyEmail(snapshot.subject, snapshot.body) }));
+      verificationAtRevision: cell.recipient ? 'operator_entered_unverified' : 'missing' }, content: migratedEmailContent(snapshot.subject, snapshot.body) }));
     artifact.currentRevisionId = artifact.revisions.at(-1).id; artifact.updatedAt = cell.updatedAt; emailArtifacts[artifact.id] = artifact;
   }
   return { schemaVersion: 2, contacts, emailArtifacts, emailApprovals: {} };

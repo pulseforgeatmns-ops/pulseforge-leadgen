@@ -1,4 +1,4 @@
-import { appendEmailRevision, createEmailArtifact, currentEmailRevision, deriveEmailReadiness, migrateOperationsV2,
+import { appendEmailRevision, createEmailArtifact, currentEmailRevision, deriveEmailReadiness, initialEmailGreeting, migrateOperationsV2,
   parseLegacyEmail, serializeEmailContent, transformEmailContent, validateOperationsV2 } from './email-artifacts.mjs';
 
 // Presentation state only. Neither this registry nor commands grant business authority.
@@ -466,9 +466,11 @@ export function createWorkspace(fixtures, initialTenant = Object.keys(fixtures)[
       case 'create_email_cell': {
         if (!record?.businessProfile || record.type !== 'Prospect') return false;
         const id = `email:${record.id}`, artifactId = `email-artifact:${record.id}`;
+        const contactId = fixtures[next.tenantId].entityContacts?.[record.id]?.[0] || null;
+        const greeting = initialEmailGreeting(next.contacts[contactId], next.tenantId, record.id, `Hello ${record.name} team,`);
         if (!next.emailArtifacts[artifactId]) next.emailArtifacts[artifactId] = createEmailArtifact({ tenantId: next.tenantId, entityId: record.id,
-          contactId: fixtures[next.tenantId].entityContacts?.[record.id]?.[0] || null, subject: `A quick idea for ${record.name}`,
-          body: `Hello Northgate Bakery team,\n\nI noticed the fictional signs of growth around your second storefront and online ordering experience. I would welcome a conversation about whether focused support could help.\n\nBest,\nHarbor Works`, author: command.source === 'max' ? 'max' : 'operator' });
+          contactId, subject: `A quick idea for ${record.name}`,
+          body: `${greeting}\n\nI noticed the fictional signs of growth around your second storefront and online ordering experience. I would welcome a conversation about whether focused support could help.\n\nBest,\nHarbor Works`, author: command.source === 'max' ? 'max' : 'operator' });
         next.workingCells[id] = projectWorkingCell(next.emailArtifacts[artifactId], next.workingCells[id]); next.workingCells[id].lifecycle = 'active'; break;
       }
       case 'edit_email_draft': {
