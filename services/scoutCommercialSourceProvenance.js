@@ -156,6 +156,69 @@ function resolveRelationships(candidate, records = []) {
   return resolved;
 }
 
+function equivalentFacilityDomains(first, second, candidate, requests) {
+  const a = sourceUrl(first.sourceUrl), b = sourceUrl(second.sourceUrl);
+  if (!a || !b || isSharedHost(a.hostname) || isSharedHost(b.hostname)
+    || first.sourceType !== second.sourceType
+    || !['facility_website', 'facility_location'].includes(first.sourceType)
+    || a.pathname !== b.pathname || a.search !== b.search
+    || ![a.hostname, `www.${a.hostname}`].includes(b.hostname)
+      && ![b.hostname, `www.${b.hostname}`].includes(a.hostname)
+    || a.hostname === b.hostname || first.pathPrefix !== second.pathPrefix
+    || norm(first.organizationIdentity) !== norm(second.organizationIdentity)
+    || !same(first.applicablePremises, second.applicablePremises)
+    || first.candidateId !== candidate.id || second.candidateId !== candidate.id)
+    return false;
+  const pair = new Set([a.toString(), b.toString()]);
+  return requests.some((request, index) => request.candidateId === candidate.id
+    && pair.has(request.url) && [301, 302, 303, 307, 308].includes(request.responseStatus)
+    && requests[index + 1]?.candidateId === candidate.id
+    && pair.has(requests[index + 1].url) && request.url !== requests[index + 1].url
+    && requests[index + 1].responseStatus === 200);
+}
+
+function reconcileVerifiedDomains(snapshot, plan, receipt) {
+  if (!plan || !receipt || receipt.status !== 'completed'
+    || receipt.snapshotSha256 !== SNAPSHOT_SHA
+    || receipt.sourcePlanSha256 !== sourcePlanSha256(plan)
+    || !same(snapshot.candidates.map(x => x.id), COHORT_IDS)
+    || !same(plan.candidates.map(x => x.candidateId), COHORT_IDS)
+    || !Array.isArray(receipt.requests)) throw Error('domain_reconciliation_inputs_invalid');
+  const result = structuredClone(plan);
+  for (const row of result.candidates) {
+    const candidate = snapshot.candidates.find(x => x.id === row.candidateId);
+    const records = row.relationships;
+    const reconciled = [];
+    for (let i = 0; i < records.length; i++) for (let j = i + 1; j < records.length; j++) {
+      const first = records[i], second = records[j];
+      if (!equivalentFacilityDomains(first, second, candidate, receipt.requests)
+        || ![first, second].some(x => x.verificationStatus === 'verified')) continue;
+      for (const record of [first, second]) {
+        const combined = [...new Map([record, record === first ? second : first]
+          .flatMap(x => Array.isArray(x.supportingEvidence) ? x.supportingEvidence
+            : x.supportingEvidence ? [x.supportingEvidence] : [])
+          .map(x => [JSON.stringify([x.ref, x.statement]), x])).values()];
+        record.supportingEvidence = combined;
+        record.supportingEvidenceRef = combined[0]?.ref || null;
+        record.observedAt = combined[0]?.observedAt || null;
+      }
+      reconciled.push({ sourceUrls: [first.sourceUrl, second.sourceUrl].sort(),
+        redirectReceiptRef: receipt.authorizationRef });
+    }
+    if (!reconciled.length) continue;
+    row.relationships = resolveRelationships(candidate, records);
+    row.verifiedFacilitySource = row.relationships.some(x => ['facility_website', 'facility_location']
+      .includes(x.sourceType) && x.verificationStatus === 'verified');
+    if (row.relationships.filter(x => ['facility_website', 'facility_location'].includes(x.sourceType))
+      .every(x => x.verificationStatus === 'verified'))
+      row.unresolvedSourceIdentity = row.unresolvedSourceIdentity.filter(x => ![
+        'facility_identity_unverified', 'facility_organization_unverified', 'source_proof_missing',
+        'official_facility_relationship_unverified'].includes(x));
+    row.domainReconciliation = reconciled;
+  }
+  return result;
+}
+
 function sourcePlanSha256(plan) { return crypto.createHash('sha256').update(JSON.stringify(plan)).digest('hex'); }
 
 function assertBoundSourcePlan(authority, snapshot, plan) {
@@ -202,10 +265,18 @@ function plannedSources(candidate, relationships, missingEvidence = []) {
     - (type === 'facility_location' && missing.has('geography') ? 2 : 0)
     - (['procurement_portal', 'contract_repository', 'vendor_registration'].includes(type)
       && (missing.has('purchasing_authority') || missing.has('service_scope')) ? 1 : 0);
+  const sourceKey = record => {
+    const url = sourceUrl(record.sourceUrl);
+    if (!url || isSharedHost(url.hostname)
+      || !['facility_website', 'facility_location'].includes(record.sourceType)) return record.sourceUrl;
+    const host = url.hostname.startsWith('www.') ? url.hostname.slice(4) : url.hostname;
+    return JSON.stringify([record.sourceType, host, url.pathname, url.search,
+      norm(record.organizationIdentity), record.applicablePremises]);
+  };
   return [...new Map(admitted
     .sort((a, b) => priority(a.sourceType) - priority(b.sourceType)
       || a.sourceUrl.localeCompare(b.sourceUrl))
-    .map(x => [x.sourceUrl, x])).values()];
+    .map(x => [sourceKey(x), x])).values()];
 }
 
 function buildOfflineSourcePlan(snapshot, receipts) {
@@ -270,5 +341,6 @@ function buildOfflineSourcePlan(snapshot, receipts) {
 }
 
 module.exports = { SHARED_HOSTS, isSharedHost, sourceUrl, sourceBoundary, withinSource, premisesProof,
-  inspectRelationship, resolveRelationships, sourcePlanSha256, assertBoundSourcePlan, plannedSources,
+  inspectRelationship, resolveRelationships, reconcileVerifiedDomains, sourcePlanSha256,
+  assertBoundSourcePlan, plannedSources,
   buildOfflineSourcePlan };

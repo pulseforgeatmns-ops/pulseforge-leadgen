@@ -16,6 +16,7 @@ const sourceProvenance = require('./scoutCommercialSourceProvenance');
 const SNAPSHOT_SHA = '89a202cf56cb87af3fcdf3acb8759dcb7dc611f0fe4bd78b7258eed8e3df6d3d';
 const LIMITS = Object.freeze({ perCandidateRequests: 8, perCandidatePages: 4, totalRequests: 200,
   paidProviderUsd: 0, timeoutMs: 5000, responseBytes: 512000, redirects: 2 });
+const FOCUSED_SOURCE_IDS = Object.freeze([90, 93, 103, 110]);
 const SAFE_SOURCES = Object.freeze(['company_website', 'official_parent_website', 'public_procurement', 'tenant_crm']);
 const SHARED_HOSTS = new Set(['sites.google.com', 'facebook.com', 'instagram.com', 'linkedin.com', 'cloveronline.com']);
 const NOW = () => Date.now();
@@ -33,8 +34,12 @@ function assertAuthority(authority, snapshot, snapshotSha256, now) {
   const issued = Date.parse(authority.issuedAt), expires = Date.parse(authority.expiresAt);
   if (!Number.isFinite(issued) || !Number.isFinite(expires) || now < issued || now >= expires || expires - issued > 86400000)
     fail('authority_window');
+  const focused = authority.eligibleCandidateIds != null;
+  if (focused && (!same(authority.eligibleCandidateIds, FOCUSED_SOURCE_IDS)
+    || !/^[a-f0-9]{64}$/.test(authority.sourcePlanSha256 || ''))) fail('focused_source_scope');
   if (authority.maxRequestsPerCandidate !== LIMITS.perCandidateRequests || authority.maxPagesPerCandidate !== LIMITS.perCandidatePages
-    || authority.maxTotalRequests !== LIMITS.totalRequests || authority.maxProviderUsd !== 0) fail('authority_limits');
+    || authority.maxTotalRequests !== (focused ? 32 : LIMITS.totalRequests)
+    || authority.maxProviderUsd !== 0) fail('authority_limits');
   if (!Array.isArray(authority.permittedSources) || authority.permittedSources.some(x => !SAFE_SOURCES.includes(x))
     || !authority.permittedSources.includes('company_website')) fail('authority_sources');
   if (!authority.permissions || Object.keys(authority.permissions).length !== 5
@@ -65,7 +70,8 @@ function validatedUrl(raw, officialHost) {
   if (url.protocol !== 'https:' || url.port && url.port !== '443' || url.username || url.password || net.isIP(host)
     || host.startsWith('[')
     || host === 'localhost' || /\.(?:localhost|local|internal|test|example)$/.test(host)
-    || ![officialHost, `www.${officialHost}`].includes(host)) fail('destination_not_official_public_https');
+    || ![officialHost, officialHost.startsWith('www.')
+      ? officialHost.slice(4) : `www.${officialHost}`].includes(host)) fail('destination_not_official_public_https');
   url.hash = '';
   return url;
 }
@@ -269,6 +275,10 @@ function createCommercialEvidenceCollector({ resolver, transport = httpsTranspor
       receipt.candidates.push(item);
       evidenceByCandidate[candidate.id] = [];
       await persist('candidate_start');
+      if (authority.eligibleCandidateIds && !authority.eligibleCandidateIds.includes(candidate.id)) {
+        item.status = 'skipped'; item.unresolved.push('focused_source_not_eligible');
+        await persist('candidate_skipped'); continue;
+      }
       if (now() >= Date.parse(authority.expiresAt)) {
         item.failures.push('authority_expired'); item.status = 'skipped'; receipt.exhausted = true;
         await persist('candidate_skipped'); continue;
@@ -299,7 +309,7 @@ function createCommercialEvidenceCollector({ resolver, transport = httpsTranspor
       const visited = new Set();
       const requested = new Set();
       while ((queue.length || fallback.length) && item.requestCount < LIMITS.perCandidateRequests && item.pageCount < LIMITS.perCandidatePages
-        && receipt.requestCount < LIMITS.totalRequests && now() < Date.parse(authority.expiresAt)) {
+        && receipt.requestCount < authority.maxTotalRequests && now() < Date.parse(authority.expiresAt)) {
         let url = queue.length ? queue.shift() : fallback.shift();
         if (visited.has(url)) continue;
         visited.add(url);
@@ -309,7 +319,7 @@ function createCommercialEvidenceCollector({ resolver, transport = httpsTranspor
         }
         let redirectCount = 0, retryCount = 0;
         while (true) {
-          if (item.requestCount >= LIMITS.perCandidateRequests || receipt.requestCount >= LIMITS.totalRequests) break;
+          if (item.requestCount >= LIMITS.perCandidateRequests || receipt.requestCount >= authority.maxTotalRequests) break;
           let target, ip;
           try {
             target = validatedUrl(url, admittedSource ? sourceProvenance.sourceBoundary(admittedSource).host : officialHost);
@@ -413,7 +423,7 @@ function createCommercialEvidenceCollector({ resolver, transport = httpsTranspor
           break;
         }
       }
-      if (receipt.requestCount >= LIMITS.totalRequests) receipt.exhausted = true;
+      if (receipt.requestCount >= authority.maxTotalRequests) receipt.exhausted = true;
       if (!evidenceByCandidate[candidate.id].length) item.unresolved.push('no_verified_commercial_web_evidence');
       item.status = 'completed';
       await persist('candidate_complete');
@@ -450,6 +460,6 @@ function createCommercialEvidenceCollector({ resolver, transport = httpsTranspor
   return { run };
 }
 
-module.exports = { SNAPSHOT_SHA, LIMITS, assertAuthority, publicIpv4, validatedUrl, pinnedLookup,
+module.exports = { SNAPSHOT_SHA, LIMITS, FOCUSED_SOURCE_IDS, assertAuthority, publicIpv4, validatedUrl, pinnedLookup,
   pinnedProxyOptions, resolvePublicHost, httpsTransport, extractFindings,
   validateGeneratedFinding, previewAuthorityFor, replayCommercialQualification, createCommercialEvidenceCollector };

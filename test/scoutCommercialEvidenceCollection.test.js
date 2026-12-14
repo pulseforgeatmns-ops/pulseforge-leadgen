@@ -79,6 +79,8 @@ test('private, local, and unrelated network destinations are rejected', () => {
     'https://example.org:8443/', 'https://user@example.org/', 'https://example.org.evil.test/'])
     assert.throws(() => validatedUrl(url, 'example.org'));
   assert.equal(validatedUrl('https://example.org/path#fragment', 'example.org').toString(), 'https://example.org/path');
+  assert.equal(validatedUrl('https://example.org/', 'www.example.org').hostname, 'example.org');
+  assert.throws(() => validatedUrl('https://other.example.org/', 'www.example.org'));
 });
 
 test('pinned DNS callback supports both Node address forms', () => {
@@ -214,6 +216,48 @@ test('authority-bound source plan traverses verified parent and procurement root
   await assert.rejects(implementation.createCommercialEvidenceCollector({ checkpoint: () => {},
     implementationRevision: 'fixture-revision' }).run({ authority: { ...authority, sourcePlanSha256: 'bad' },
     snapshot, snapshotSha256: sha, sourcePlan }), /source_plan_not_bound/);
+});
+
+test('focused bound plan accounts for 25 candidates and requests only four verified sources', async () => {
+  const { implementation, snapshot, sha, authority, issued } = fixture();
+  const eligible = [90, 93, 103, 110];
+  const sourcePlan = { tenantId: TENANT, researchMissionId: MISSION, snapshotSha256: sha,
+    candidates: snapshot.candidates.map(candidate => {
+      if (!eligible.includes(candidate.id)) return { candidateId: candidate.id, relationships: [] };
+      const sourceUrl = `https://facility-${candidate.id}.example.org/`;
+      const supportingEvidence = { ref: sourceUrl, observedAt: new Date(issued).toISOString(),
+        statement: `${candidate.company}, 123 Main St, Nashua, NH 03060 is a childcare facility.` };
+      return { candidateId: candidate.id, relationships: resolveRelationships(candidate, [{
+        candidateId: candidate.id, sourceType: 'facility_website', sourceUrl,
+        organizationIdentity: candidate.company, relationship: 'candidate_facility',
+        applicablePremises: [`facility-${candidate.id}`], pathPrefix: '/',
+        supportingEvidenceRef: sourceUrl, observedAt: supportingEvidence.observedAt,
+        supportingEvidence: [supportingEvidence] }]) };
+    }) };
+  authority.eligibleCandidateIds = eligible;
+  authority.maxTotalRequests = 32;
+  authority.sourcePlanSha256 = sourcePlanSha256(sourcePlan);
+  assert.doesNotThrow(() => implementation.assertAuthority(authority, snapshot, sha, issued + 1000));
+  assert.throws(() => implementation.assertAuthority({ ...authority, maxTotalRequests: 33 },
+    snapshot, sha, issued + 1000), /authority_limits/);
+  assert.throws(() => implementation.assertAuthority({ ...authority, eligibleCandidateIds: [90, 93, 103, 111] },
+    snapshot, sha, issued + 1000), /focused_source_scope/);
+  let calls = 0;
+  const result = await implementation.createCommercialEvidenceCollector({ now: () => issued + 1000,
+    checkpoint: () => {}, implementationRevision: 'fixture-revision',
+    resolver: async () => [{ address: '8.8.8.8', family: 4 }],
+    transport: async () => { calls++; return { status: 200,
+      headers: { 'content-type': 'text/html' }, body: '<p>Facility information.</p>' }; } })
+    .run({ authority, snapshot, snapshotSha256: sha, sourcePlan });
+  assert.equal(result.receipt.candidates.length, 25);
+  assert.equal(result.receipt.requestCount, 4);
+  assert.equal(calls, 4);
+  assert.deepEqual(result.receipt.requests.map(x => x.candidateId), eligible);
+  assert.equal(result.receipt.candidates.filter(x => x.status === 'skipped').length, 21);
+  assert.ok(result.receipt.candidates.filter(x => !eligible.includes(x.candidateId))
+    .every(x => x.requestCount === 0));
+  assert.equal(result.receipt.paidProviderUsd, 0);
+  assert.ok(result.preview.assessments.every(x => x.outreachReadiness === 'unauthorized'));
 });
 
 test('unsupported procurement PDFs are recorded explicitly and never treated as evidence', async () => {

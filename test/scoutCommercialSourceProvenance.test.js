@@ -3,7 +3,7 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const { resolveRelationships, withinSource, plannedSources, sourcePlanSha256,
-  assertBoundSourcePlan } = require('../services/scoutCommercialSourceProvenance');
+  assertBoundSourcePlan, reconcileVerifiedDomains } = require('../services/scoutCommercialSourceProvenance');
 const { COHORT_IDS, TENANT, MISSION } = require('../services/scoutCommercialQualificationPreview');
 
 function candidate(id = 87, name = 'Example Clinic') {
@@ -152,4 +152,56 @@ test('segment planning favors verified operational sources over repeated generic
     sourceUrl: 'https://district.org/' };
   assert.equal(plannedSources(school, [...records, district], ['purchasing_authority'])[0].sourceType,
     'district_website');
+});
+
+test('retained apex redirect and exact-premises proof reconcile www without losing history', () => {
+  const rows = COHORT_IDS.map(id => candidate(id));
+  const row = rows[0];
+  const apex = relationship(row, 'facility_website', 'https://exampleclinic.org/', row.company,
+    'Example Clinic, 123 Main St, Nashua, NH 03060 is a clinic.');
+  apex.supportingEvidence = [{ ...apex.supportingEvidence,
+    ref: 'https://www.exampleclinic.org/' }];
+  apex.supportingEvidenceRef = 'https://www.exampleclinic.org/';
+  const www = relationship(row, 'facility_website', 'https://www.exampleclinic.org/', row.company,
+    'Example Clinic welcomes visitors.');
+  const prior = resolveRelationships(row, [apex, www]);
+  assert.deepEqual(prior.map(x => x.verificationStatus), ['verified', 'unverified']);
+  const plan = { tenantId: TENANT, researchMissionId: MISSION,
+    snapshotSha256: '89a202cf56cb87af3fcdf3acb8759dcb7dc611f0fe4bd78b7258eed8e3df6d3d',
+    candidates: rows.map((candidateRow, index) => ({ candidateId: candidateRow.id,
+      relationships: index ? [] : prior, verifiedFacilitySource: index === 0,
+      unresolvedSourceIdentity: index ? [] : ['facility_identity_unverified',
+        'parent_or_district_relationship_unverified'] })) };
+  const snapshot = { candidates: rows };
+  const receipt = { status: 'completed', snapshotSha256: plan.snapshotSha256,
+    sourcePlanSha256: sourcePlanSha256(plan), authorizationRef: 'SCOUT-P0-033B',
+    requests: [{ candidateId: 87, url: apex.sourceUrl, responseStatus: 301 },
+      { candidateId: 87, url: www.sourceUrl, responseStatus: 200 }] };
+  const reconciled = reconcileVerifiedDomains(snapshot, plan, receipt);
+  assert.deepEqual(reconciled.candidates[0].relationships.map(x => x.verificationStatus),
+    ['verified', 'verified']);
+  assert.equal(reconciled.candidates[0].relationships[1].supportingEvidence[0].statement,
+    www.supportingEvidence.statement);
+  assert.ok(!reconciled.candidates[0].unresolvedSourceIdentity.includes('facility_identity_unverified'));
+  assert.deepEqual(plannedSources(row, reconciled.candidates[0].relationships).map(x => x.sourceUrl),
+    [www.sourceUrl]);
+  assert.deepEqual(reconcileVerifiedDomains(snapshot, plan, receipt), reconciled);
+  assert.equal(plan.candidates[0].relationships[1].verificationStatus, 'unverified');
+  const unsupported = structuredClone(receipt);
+  unsupported.requests[0].responseStatus = 200;
+  assert.deepEqual(reconcileVerifiedDomains(snapshot, plan, unsupported).candidates[0].relationships, prior);
+  const other = structuredClone(plan);
+  other.candidates[0].relationships[1].sourceUrl = 'https://other.exampleclinic.org/';
+  other.candidates[0].relationships[1].supportingEvidenceRef = 'https://other.exampleclinic.org/';
+  other.candidates[0].relationships[1].supportingEvidence.ref = 'https://other.exampleclinic.org/';
+  unsupported.sourcePlanSha256 = sourcePlanSha256(other);
+  assert.equal(reconcileVerifiedDomains(snapshot, other, unsupported).candidates[0]
+    .relationships[1].verificationStatus, 'unverified');
+  const shared = structuredClone(plan);
+  shared.candidates[0].relationships[0].sourceUrl = 'https://sites.google.com/view/one/';
+  shared.candidates[0].relationships[1].sourceUrl = 'https://www.sites.google.com/view/one/';
+  shared.candidates[0].relationships[0].pathPrefix = '/view/one/';
+  shared.candidates[0].relationships[1].pathPrefix = '/view/one/';
+  receipt.sourcePlanSha256 = sourcePlanSha256(shared);
+  assert.ok(!reconcileVerifiedDomains(snapshot, shared, receipt).candidates[0].domainReconciliation);
 });
