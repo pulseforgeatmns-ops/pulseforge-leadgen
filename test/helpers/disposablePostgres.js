@@ -49,6 +49,15 @@ function osAssignedPort() {
 }
 
 function processAlive(pid) {
+  // A stopped postmaster can remain a zombie under a container parent.
+  // kill(pid, 0) succeeds for zombies, though they hold no socket or port.
+  if (process.platform === 'linux') {
+    try {
+      const stat = fs.readFileSync(path.join('/proc', String(pid), 'stat'), 'utf8');
+      const state = stat.slice(stat.lastIndexOf(') ') + 2, stat.lastIndexOf(') ') + 3);
+      if (state === 'Z' || state === 'X') return false;
+    } catch { /* Fall through to kill(0) if procfs is unavailable. */ }
+  }
   try {
     process.kill(pid, 0);
     return true;
@@ -338,6 +347,7 @@ function resetRevenueService(connectionString) {
 
 module.exports = {
   PORT_LOCK_DIRECTORY,
+  processAlive,
   prepareRevenueDatabase,
   reservePort,
   releasePortLock,
