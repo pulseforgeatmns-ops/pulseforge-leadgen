@@ -137,11 +137,11 @@ test('one autonomous pass accounts for redirects, retries, exact cohort and glob
         return { status: 302, headers: { location: '/about' }, body: '' };
       if (url.pathname === '/about') return { status: 200, headers: { 'content-type': 'text/html' },
         body: '<p>Example Childcare 87 is a preschool in Nashua.</p>' };
-      if (url.pathname === '/vendors') return { status: 503, headers: {}, body: '' };
+      if (url.pathname === '/bids') return { status: 503, headers: {}, body: '' };
       return { status: 404, headers: {}, body: '' };
     } });
   const result = await collector.run({ authority, snapshot, snapshotSha256: sha });
-  assert.equal(result.receipt.requestCount, 200);
+  assert.ok(result.receipt.requestCount <= 200);
   assert.equal(result.receipt.requestCount, calls);
   assert.equal(result.receipt.candidates.length, 25);
   assert.equal(result.receipt.redirects, 25);
@@ -308,4 +308,26 @@ test('normalized source finding reaches preview and a completed durable receipt'
   assert.equal(result.preview.counts.insufficient_evidence, 25);
   assert.equal(result.preview.assessments[0].evidence[0].source, 'company_website');
   assert.equal(result.preview.externalRequests, 0);
+});
+
+test('discovered official links outrank fallbacks and redirect aliases are fetched once', async () => {
+  const { implementation, snapshot, sha, authority, issued } = fixture();
+  const urls = [];
+  const collector = implementation.createCommercialEvidenceCollector({ implementationRevision: 'fixture-revision',
+    now: () => issued + 1000, checkpoint: () => {},
+    resolver: async () => [{ address: '8.8.8.8', family: 4 }],
+    transport: async url => {
+      urls.push(url.pathname);
+      if (url.pathname === '/') return { status: 200, headers: { 'content-type': 'text/html' },
+        body: '<a href="/contact">Contact</a><a href="/bids">Bids</a>' };
+      if (url.pathname === '/bids') return { status: 302, headers: { location: '/contact' }, body: '' };
+      if (url.pathname === '/contact') return { status: 200, headers: { 'content-type': 'text/html' },
+        body: '<p>Example Childcare 87 is a preschool.</p>' };
+      return { status: 404, headers: {}, body: '' };
+    } });
+  const result = await collector.run({ authority, snapshot, snapshotSha256: sha });
+  assert.deepEqual(urls.slice(0, 3), ['/', '/bids', '/contact']);
+  assert.equal(result.receipt.requests.filter(x => x.candidateId === 87 && new URL(x.url).pathname === '/contact').length, 1);
+  assert.ok(result.receipt.candidates.every(x => x.requestCount <= 8 && x.pageCount <= 4));
+  assert.ok(result.receipt.requestCount <= 200);
 });

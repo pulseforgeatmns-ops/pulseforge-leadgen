@@ -10,15 +10,13 @@ const net = require('node:net');
 const tls = require('node:tls');
 const { previewCommercialQualification, RUBRIC_VERSION, TENANT, MISSION, GRANT, COHORT_IDS } =
   require('./scoutCommercialQualificationPreview');
-const { FACILITY_BUYER_EVIDENCE_LINK_RE, extractRelevantLinks, resolveEnrichmentDomain } =
-  require('../utils/websiteEnrichmentCrawl');
+const { resolveEnrichmentDomain } = require('../utils/websiteEnrichmentCrawl');
 
 const SNAPSHOT_SHA = '89a202cf56cb87af3fcdf3acb8759dcb7dc611f0fe4bd78b7258eed8e3df6d3d';
 const LIMITS = Object.freeze({ perCandidateRequests: 8, perCandidatePages: 4, totalRequests: 200,
   paidProviderUsd: 0, timeoutMs: 5000, responseBytes: 512000, redirects: 2 });
 const SAFE_SOURCES = Object.freeze(['company_website', 'official_parent_website', 'public_procurement', 'tenant_crm']);
 const SHARED_HOSTS = new Set(['sites.google.com', 'facebook.com', 'instagram.com', 'linkedin.com', 'cloveronline.com']);
-const SEED_PATHS = Object.freeze(['/procurement', '/vendors', '/facilities', '/about', '/locations', '/services']);
 const NOW = () => Date.now();
 
 function fail(code) { throw Object.assign(new Error(`commercial_evidence_denied:${code}`), { code }); }
@@ -230,7 +228,9 @@ function replayCommercialQualification({ previewAuthority, snapshot, snapshotSha
 }
 
 function createCommercialEvidenceCollector({ resolver, transport = httpsTransport, now = NOW, checkpoint,
-  implementationRevision, extractor = extractFindings, previewEvaluator = replayCommercialQualification } = {}) {
+  implementationRevision, extractor, previewEvaluator = replayCommercialQualification } = {}) {
+  const targeted = require('./scoutTargetedCommercialEvidence');
+  const effectiveExtractor = extractor || targeted.extractCommercialFindings;
   let used = false;
   async function run({ authority, snapshot, snapshotSha256 }) {
     if (used) fail('one_pass_consumed');
@@ -254,6 +254,8 @@ function createCommercialEvidenceCollector({ resolver, transport = httpsTranspor
     try {
       // This must succeed before any network request is permitted.
       await persist('collection_start');
+      const baseline = replayCommercialQualification({ previewAuthority: previewAuthorityFor(authority), snapshot,
+        snapshotSha256, evidenceByCandidate, now: now() });
       for (const candidate of snapshot.candidates) {
       const item = { candidateId: candidate.id, requestCount: 0, pageCount: 0, failures: [], unresolved: [], urls: [] };
       currentItem = item;
@@ -271,11 +273,16 @@ function createCommercialEvidenceCollector({ resolver, transport = httpsTranspor
         await persist('candidate_skipped'); continue;
       }
       const homepage = `https://${officialHost}/`;
-      const queue = [homepage, ...SEED_PATHS.map(path => `https://${officialHost}${path}`)];
+      const missing = baseline.assessments.find(row => row.candidateId === candidate.id).missingEvidence;
+      const plan = targeted.planResearch(candidate, missing);
+      item.researchPurposes = plan.purposes;
+      const queue = [homepage];
+      const fallback = plan.fallbackPaths.map(path => `https://${officialHost}${path}`);
       const visited = new Set();
-      while (queue.length && item.requestCount < LIMITS.perCandidateRequests && item.pageCount < LIMITS.perCandidatePages
+      const requested = new Set();
+      while ((queue.length || fallback.length) && item.requestCount < LIMITS.perCandidateRequests && item.pageCount < LIMITS.perCandidatePages
         && receipt.requestCount < LIMITS.totalRequests && now() < Date.parse(authority.expiresAt)) {
-        let url = queue.shift();
+        let url = queue.length ? queue.shift() : fallback.shift();
         if (visited.has(url)) continue;
         visited.add(url);
         let redirectCount = 0, retryCount = 0;
@@ -284,6 +291,8 @@ function createCommercialEvidenceCollector({ resolver, transport = httpsTranspor
           let target, ip;
           try { target = validatedUrl(url, officialHost); ip = await resolvePublicHost(target.hostname, resolver); }
           catch (error) { item.failures.push(`${error.code || error.message}:${url}`); await persist('source_failure'); break; }
+          if (requested.has(target.toString())) break;
+          requested.add(target.toString());
           item.requestCount++; receipt.requestCount++;
           const attempt = { candidateId: candidate.id, url: target.toString(), startedAt: new Date(now()).toISOString(),
             status: 'initiated', responseStatus: null, failure: null };
@@ -324,34 +333,38 @@ function createCommercialEvidenceCollector({ resolver, transport = httpsTranspor
           await persist('page_retrieved');
           const page = { url, body: String(response.body), retrievedAt: new Date(now()).toISOString() };
           let extracted;
-          try { extracted = await extractor(candidate, page); }
+          try { extracted = await effectiveExtractor(candidate, page); }
           catch (error) {
             item.failures.push(`evidence_extraction_failed:${String(error.message || error)}:${url}`);
             await persist('evidence_extraction_failed'); throw error;
           }
           if (!extracted || !Array.isArray(extracted.findings) || !Array.isArray(extracted.unresolved))
             fail('malformed_extraction_result');
-          for (const fact of extracted.findings) {
+          const newFindings = targeted.dedupeFindings(evidenceByCandidate[candidate.id], extracted.findings);
+          for (const fact of newFindings) {
             try { validateGeneratedFinding(fact, candidate, authority.permittedSources, page); }
             catch (error) { item.failures.push(`${error.message}:${url}`); await persist('evidence_rejected'); throw error; }
           }
-          if (extracted.findings.length) {
+          if (newFindings.length) {
             // Use the accepted engine itself as the final contract check before
             // admitting generated facts to the durable evidence set.
             const stagedEvidence = { ...evidenceByCandidate,
-              [candidate.id]: [...evidenceByCandidate[candidate.id], ...extracted.findings] };
+              [candidate.id]: [...evidenceByCandidate[candidate.id], ...newFindings] };
             try {
               replayCommercialQualification({ previewAuthority: previewAuthorityFor(authority), snapshot,
                 snapshotSha256, evidenceByCandidate: stagedEvidence, now: now() });
             } catch (error) { item.failures.push(`${error.message}:${url}`); await persist('evidence_rejected'); throw error; }
           }
           item.unresolved.push(...extracted.unresolved);
-          evidenceByCandidate[candidate.id].push(...extracted.findings);
-          item.evidenceRefs.push(...extracted.findings.map(fact => ({ kind: fact.kind, ref: fact.ref,
+          evidenceByCandidate[candidate.id].push(...newFindings);
+          item.evidenceRefs.push(...newFindings.map(fact => ({ kind: fact.kind, ref: fact.ref,
             observedAt: fact.observedAt })));
           await persist('evidence_extracted');
-          for (const link of extractRelevantLinks(page.body, url, officialHost, FACILITY_BUYER_EVIDENCE_LINK_RE))
-            if (!visited.has(link) && !queue.includes(link)) queue.unshift(link);
+          const currentAssessment = replayCommercialQualification({ previewAuthority: previewAuthorityFor(authority),
+            snapshot, snapshotSha256, evidenceByCandidate, now: now() }).assessments.find(row => row.candidateId === candidate.id);
+          const discovered = targeted.discoverPlannedLinks(page.body, url, officialHost,
+            currentAssessment.missingEvidence).filter(link => !visited.has(link) && !requested.has(link) && !queue.includes(link));
+          queue.unshift(...discovered);
           break;
         }
       }
