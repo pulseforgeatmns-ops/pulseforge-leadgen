@@ -134,6 +134,7 @@
       "packages/max/workspace/tests/paige"
     ],
     "anchor-outbound": [
+      "test/scoutP0038ACohortPostgres.test.js",
       "services/scoutCommercialQualificationPreview.js",
       "test/scoutCommercialQualificationPreview.test.js",
       "services/scoutCommercialEvidenceCollection.js",

@@ -7,12 +7,13 @@ const { makeRecord, buildRetainedImport } = require('../services/scoutCandidateM
 const { routeCandidate, POLICY_VERSION } = require('../services/scoutCandidateRouting');
 const { OWNERSHIP_KINDS } = require('../services/outboundInventory');
 const H = require('../services/scoutCandidateEnrichmentHandoff');
+const { _test: agentPolicy } = require('../scoutUnenrichedEnrichmentAgent');
 const paths = { snapshotPath: '/workspace/work/scout-p0-032a-private/snapshot.txt',
   sourcePlanPath: '/workspace/work/scout-p0-033c-private/reconciled-source-plan.json',
   receiptPath: '/workspace/work/scout-p0-033d-private/state.json' };
 const observedAt = '2026-12-14T00:00:00Z';
 function candidate() { return { id: 500, tenant_id: '10', research_mission_id: 'mission-test',
-  company: 'Granite Distribution', location: '100 Commerce Dr, Nashua, NH',
+  company: 'Granite Distribution', domain:'granite.example', location: '100 Commerce Dr, Nashua, NH',
   notes: '| facility_decision: {"procurement":{"facilityId":"site:500"}}' }; }
 function row(c, dimension, payload) { return makeRecord({ tenant_id: '10', research_candidate_id: String(c.id),
   premises_key: premisesKey(c), kind: 'evidence', dimension, finding: 'supported',
@@ -122,6 +123,14 @@ test('isolated enrichment checkpoints, normalizes contact dimensions and never i
   assert.throws(()=>H.normalizeContactEvidence(c,premisesKey(c),contact(c,{confirmedPurchasingAuthority:'confirmed'})),
     /unsupported_purchasing_authority/);
   assert.throws(()=>H.normalizeContactEvidence(c,premisesKey(c),contact(c,{candidateId:501})),/contact_source_provenance/);
+  assert.throws(()=>H.normalizeContactEvidence(c,premisesKey(c),contact(c,{professionalRole:'Patient'})),
+    /professional_contact_scope/);
+  assert.throws(()=>H.normalizeContactEvidence(c,premisesKey(c),contact(c,{statement:'Family contact list'})),
+    /professional_contact_scope/);
+  assert.throws(()=>H.normalizeContactEvidence(c,premisesKey(c),contact(c,{contactRoute:'person@gmail.com'})),
+    /business_contact_route_required/);
+  assert.equal(H.normalizeContactEvidence(c,premisesKey(c),contact(c,{contactRoute:'ops@granite.example'}))
+    .contactRoute,'ops@granite.example');
 });
 test('one-time reconciliation requires exact mission-wide plan and durable claim',async()=>{
   const {c,records,a}=assessment();const auth=authority('reconciliation',c,a);const s=store();
@@ -165,4 +174,19 @@ test('retained cohort has four review eligible, 21 identity review, no execution
     {id:103,vertical:'school',queuePolicyEligible:false},{id:110,vertical:'school',queuePolicyEligible:false}]);
   assert.ok(report.every(x=>x.executionPermitted===false && x.executionAuthority==='authority_missing_or_wrong_kind'));
   assert.ok(report.every(x=>x.definitiveQualification==='unchanged'));
+});
+test('governed facility exception requires matching verified category and current assessment',()=>{
+  const c={...candidate(),vertical:'medical'};
+  const base=[row(c,'facility_identity',{applicablePremises:['site:500']}),
+    row(c,'facility_category',{category:'medical'}),row(c,'geography',{city:'Nashua',state:'NH'})];
+  const assessed=makeRecord({tenant_id:'10',research_candidate_id:'500',premises_key:premisesKey(c),
+    kind:'assessment',dimension:'target_profile_fit',finding:'supported',source_ref:null,
+    source_observed_at:null,assessment_version:VERSION,evidence_record_ids:base.map(x=>x.id),
+    conflict_record_ids:[],payload:{}});
+  assert.ok(agentPolicy.governedVerticals(c,[...base,assessed]).includes('medical'));
+  assert.ok(!agentPolicy.ANCHOR_PRIORITY_VERTICALS.includes('medical'));
+  assert.ok(!agentPolicy.governedVerticals({...c,vertical:'school'},[...base,assessed]).includes('school'));
+  assert.throws(()=>agentPolicy.governedVerticals(c,base),/maturity_assessment_reference_required/);
+  const wrongTenant={...c,tenant_id:'11'};
+  assert.throws(()=>agentPolicy.governedVerticals(wrongTenant,[...base,assessed]),/candidate_identity/);
 });

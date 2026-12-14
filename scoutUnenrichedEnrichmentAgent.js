@@ -20,6 +20,25 @@ const ENRICHMENT_ELIGIBILITY_SQL = buildEnrichmentEligibilitySql({
   unrestrictedVerticals: true,
   maxAttempts: '$2', retryInterval: "($3::numeric * INTERVAL '1 hour')",
 });
+// Only the separately authorized, premises-scoped candidate path may admit
+// these canonical facility classifications. The batch selector keeps its
+// unchanged Tenant 10 vertical list.
+const GOVERNED_FACILITY_CATEGORIES = Object.freeze({
+  medical: new Set(['medical']), school: new Set(['school', 'early_learning']),
+  early_learning: new Set(['early_learning']),
+});
+function governedVerticals(candidate, records) {
+  const { evaluateCandidate } = require('./services/scoutCandidateMaturity');
+  const { routeCandidate } = require('./services/scoutCandidateRouting');
+  const maturity = evaluateCandidate(candidate, records);
+  const route = routeCandidate(candidate, records);
+  if (maturity.targetProfileFit !== 'supported' || !route.maturityAssessmentCurrent
+    || !['relationship_only', 'trigger_only', 'both'].includes(route.pathway)
+    || route.conflictingEvidence.length) return ANCHOR_PRIORITY_VERTICALS;
+  const categories = GOVERNED_FACILITY_CATEGORIES[candidate.vertical];
+  return categories?.has(maturity.facilityCategory)
+    ? [...ANCHOR_PRIORITY_VERTICALS, candidate.vertical] : ANCHOR_PRIORITY_VERTICALS;
+}
 
 // Candidate-bound path is deliberately separate from runScoped's batch and
 // promotion loop. It cannot select other queue rows or create a CRM prospect.
@@ -47,15 +66,16 @@ async function runGovernedCandidate({ db, authority, provider, now = new Date(),
   H.validateAuthority(authority, 'enrichment', candidate, require('./services/scoutCandidateMaturity').premisesKey(candidate), true, now);
   if (String(authority.queueId || '') !== String(candidate.reconciled_queue_id))
     throw Object.assign(new Error('governed_queue_identity'), { code: 'governed_queue_identity' });
+  const records = (await db.query(`SELECT * FROM scout_candidate_maturity_records
+    WHERE tenant_id='10' AND research_candidate_id=$1 ORDER BY created_at,id`, [candidate.id])).rows;
   const queue = (await db.query(`SELECT u.*,(${ENRICHMENT_ELIGIBILITY_SQL}) AS eligibility
     FROM scout_unenriched u WHERE u.client_id=$1 AND u.id::text=$4`,
-  [10, DEFAULT_MAX_ATTEMPTS, DEFAULT_RETRY_HOURS, String(candidate.reconciled_queue_id), ANCHOR_PRIORITY_VERTICALS])).rows[0];
+  [10, DEFAULT_MAX_ATTEMPTS, DEFAULT_RETRY_HOURS, String(candidate.reconciled_queue_id),
+    governedVerticals(candidate, records)])).rows[0];
   if (!queue || queue.source !== 'governed_research_reconciliation'
     || queue.eligibility !== 'eligible_now'
     || String(queue.domain).toLowerCase() !== String(candidate.domain).toLowerCase())
     throw Object.assign(new Error('governed_queue_policy_or_identity'), { code: 'governed_queue_policy_or_identity' });
-  const records = (await db.query(`SELECT * FROM scout_candidate_maturity_records
-    WHERE tenant_id='10' AND research_candidate_id=$1 ORDER BY created_at,id`, [candidate.id])).rows;
   const store = new GovernedOutboundStore(db, '10');
   const ownership = await classifyInventoryOwnership(store, { company: candidate.company, domain: candidate.domain,
     website: candidate.website_url, location: candidate.location }, { pool: db, clientId: 10 });
@@ -287,7 +307,7 @@ module.exports = {
   runGovernedCandidate,
   startAnchorUnenrichedEnrichmentScheduler,
   _test: { ENRICHMENT_ELIGIBILITY_SQL, easternParts, scheduledWindowOpen, ANCHOR_PRIORITY_VERTICALS,
-    DEFAULT_MAX_ATTEMPTS },
+    DEFAULT_MAX_ATTEMPTS, governedVerticals },
 };
 
 if (require.main === module) {

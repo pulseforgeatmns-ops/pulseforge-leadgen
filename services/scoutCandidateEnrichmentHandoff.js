@@ -13,6 +13,8 @@ const RESTRICTIONS = Object.freeze(['no_crm_creation', 'no_preparation', 'no_out
   'no_definitive_qualification_write']);
 const OBJECTIVES = Object.freeze(['professional_role', 'business_contact_route', 'organization_affiliation',
   'premises_applicability', 'contact_verification', 'purchasing_responsibility']);
+const PROFESSIONAL_ROLE = /\b(?:facilit(?:y|ies)|operations?|administrat(?:ion|or|ive)|procurement|purchasing|business|office|executive|director|manager|principal|superintendent|owner)\b/i;
+const PRIVATE_PERSON_CONTEXT = /\b(?:patient|student|pupil|child|children|parent|guardian|family|families|medical record|school record)\b/i;
 function deny(code) { throw Object.assign(new Error(`candidate_handoff:${code}`), { code }); }
 function hash(value) { return sha256(JSON.stringify(canonical(value))); }
 function same(a, b) { return String(a) === String(b); }
@@ -126,6 +128,17 @@ function normalizeContactEvidence(candidate, key, finding) {
   if (!finding || !same(finding.tenantId, TENANT) || !same(finding.candidateId, candidate.id)
     || finding.premisesKey !== key || !finding.sourceRef || !Number.isFinite(Date.parse(finding.observedAt))
     || !finding.statement || !finding.sourceType) deny('contact_source_provenance');
+  // Contact discovery is restricted to professional functions and business
+  // routes. Facility fit never authorizes patient, student or family research.
+  if (!finding.professionalRole || !PROFESSIONAL_ROLE.test(finding.professionalRole)
+    || [finding.professionalRole, finding.statement, finding.contactIdentity, finding.contactRoute]
+      .some(value => PRIVATE_PERSON_CONTEXT.test(String(value || '')))) deny('professional_contact_scope');
+  if (finding.contactRoute) {
+    const email = String(finding.contactRoute).trim().toLowerCase();
+    const domain = String(candidate.domain || '').toLowerCase();
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email) || email.split('@')[1] !== domain)
+      deny('business_contact_route_required');
+  }
   if (finding.confirmedPurchasingAuthority && finding.confirmedPurchasingAuthority !== 'unknown')
     deny('unsupported_purchasing_authority');
   if (['procurementRelationship','cleaningServiceScope','buyingIntent'].some(k =>
