@@ -30,6 +30,8 @@ function authorize(context, mode) {
     || !assertAuthorizedClientSwitch(user, tenantId).ok) throw error('forbidden');
   const roles = mode === 'write' ? WRITE_ROLES : READ_ROLES;
   if (!roles.has(user.role)) throw error('forbidden');
+  if (user.role !== 'admin' && String(user.client_id ?? '') !== tenantId)
+    throw error('forbidden');
   return { tenantId, actorId: String(user.id), role: user.role };
 }
 
@@ -161,6 +163,7 @@ function createGovernedDraftService({ pool, evidenceReader = readCanonicalCrmEvi
       [Number(scope.actorId)]);
     const current = actor.rows[0];
     if (!current || current.active !== true || current.role !== scope.role
+      || (current.role !== 'admin' && String(current.client_id ?? '') !== scope.tenantId)
       || !assertAuthorizedClientSwitch(current, scope.tenantId).ok)
       throw error('forbidden');
   }
