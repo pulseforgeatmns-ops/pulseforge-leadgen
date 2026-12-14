@@ -5200,8 +5200,12 @@
       const payload = await apiRequest(
         `/api/v1/intelligence/live?${qs.toString()}`
       );
-      if (generation !== deckLoadGeneration || requestTenant !== activeDeckTenantId()
-        || (payload.deck && !deckMatchesActiveTenant(payload.deck))) return;
+      if (!window.PulseforgeDeckResponseGuard.accepts({
+        generation, currentGeneration: deckLoadGeneration, requestTenant,
+        activeTenant: activeDeckTenantId(),
+        modelTenant: payload.deck ? tenantIdFromModel(payload.deck) : requestTenant,
+        projectionTenant: payload.deck?.livingWorkspace?.tenantId,
+      })) return;
       if (payload.cursor) liveCursor = payload.cursor;
 
       if (payload.notifications && payload.notifications.length) {
@@ -5222,6 +5226,10 @@
         // snapshot, with its original timestamp, only within the same tenant.
         if (!next.livingBrief && currentModel?.livingBrief && String(tenantIdFromModel(next)) === String(currentModel.livingBrief.clientId)) {
           next.livingBrief = currentModel.livingBrief;
+        }
+        if (!next.livingWorkspace && currentModel?.livingWorkspace
+          && String(tenantIdFromModel(next)) === String(currentModel.livingWorkspace.tenantId)) {
+          next.livingWorkspace = currentModel.livingWorkspace;
         }
         if (next.live && next.live.cursor) liveCursor = next.live.cursor;
         writeCache(next);
@@ -5303,13 +5311,18 @@
 
   async function loadDeck(options = {}) {
     const generation = ++deckLoadGeneration;
+    const requestTenant = activeDeckTenantId();
     currentModel = null;
     setStatus(options.force ? 'Retrying…' : 'Assembling today’s briefing…');
     hideError();
     clearSections();
     try {
       const model = await fetchCommandDeck();
-      if (generation !== deckLoadGeneration || !deckMatchesActiveTenant(model)) return;
+      if (!window.PulseforgeDeckResponseGuard.accepts({
+        generation, currentGeneration: deckLoadGeneration, requestTenant,
+        activeTenant: activeDeckTenantId(), modelTenant: tenantIdFromModel(model),
+        projectionTenant: model.livingWorkspace?.tenantId,
+      })) return;
       writeCache(model);
       renderModel(model);
     } catch (err) {
