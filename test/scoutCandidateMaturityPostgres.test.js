@@ -41,7 +41,8 @@ test('disposable PostgreSQL rejects unsupported facts, foreign candidates and cr
       source_ref: null, source_observed_at: null, assessment_version: 'fixture-v1', evidence_record_ids: [source.id] });
     await assert.rejects(insert(assessment, '93'), /reference_scope/);
     await assert.rejects(insert(assessment, '90', 'site:other'), /reference_scope/);
-    await assert.rejects(insert(source, '999'), /foreign key/);
+    const foreign = imp.makeRecord({ ...source, research_candidate_id: '999' });
+    await assert.rejects(insert(foreign), /foreign key/);
     await assert.rejects(db.query('DELETE FROM scout_candidate_maturity_records'), /immutable/);
     await assert.rejects(db.query('TRUNCATE scout_candidate_maturity_records'), /immutable/);
   } finally { await db.end(); await instance.stop(); }
