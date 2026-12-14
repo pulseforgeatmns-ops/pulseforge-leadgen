@@ -11,6 +11,7 @@ const tls = require('node:tls');
 const { previewCommercialQualification, RUBRIC_VERSION, TENANT, MISSION, GRANT, COHORT_IDS } =
   require('./scoutCommercialQualificationPreview');
 const { resolveEnrichmentDomain } = require('../utils/websiteEnrichmentCrawl');
+const sourceProvenance = require('./scoutCommercialSourceProvenance');
 
 const SNAPSHOT_SHA = '89a202cf56cb87af3fcdf3acb8759dcb7dc611f0fe4bd78b7258eed8e3df6d3d';
 const LIMITS = Object.freeze({ perCandidateRequests: 8, perCandidatePages: 4, totalRequests: 200,
@@ -62,6 +63,7 @@ function validatedUrl(raw, officialHost) {
   try { url = new URL(raw); } catch { fail('url_invalid'); }
   const host = url.hostname.toLowerCase();
   if (url.protocol !== 'https:' || url.port && url.port !== '443' || url.username || url.password || net.isIP(host)
+    || host.startsWith('[')
     || host === 'localhost' || /\.(?:localhost|local|internal|test|example)$/.test(host)
     || ![officialHost, `www.${officialHost}`].includes(host)) fail('destination_not_official_public_https');
   url.hash = '';
@@ -232,14 +234,18 @@ function createCommercialEvidenceCollector({ resolver, transport = httpsTranspor
   const targeted = require('./scoutTargetedCommercialEvidence');
   const effectiveExtractor = extractor || targeted.extractCommercialFindings;
   let used = false;
-  async function run({ authority, snapshot, snapshotSha256 }) {
+  async function run({ authority, snapshot, snapshotSha256, sourcePlan }) {
     if (used) fail('one_pass_consumed');
     assertAuthority(authority, snapshot, snapshotSha256, now());
+    // Detach the reviewed plan from caller mutation before the first await.
+    const boundSourcePlan = sourcePlan == null ? null : JSON.parse(JSON.stringify(sourcePlan));
+    sourceProvenance.assertBoundSourcePlan(authority, snapshot, boundSourcePlan);
     if (typeof checkpoint !== 'function' || typeof implementationRevision !== 'string' || !implementationRevision.trim())
       fail('durable_checkpoint_required');
     used = true;
     const startedAt = now();
     const receipt = { authorizationRef: authority.authorizationRef, implementationRevision, snapshotSha256,
+      sourcePlanSha256: boundSourcePlan ? authority.sourcePlanSha256 : null,
       startedAt: new Date(startedAt).toISOString(), updatedAt: null, collectionCompletedAt: null,
       completedAt: null, failedAt: null, failureReason: null, status: 'running', stage: 'initializing',
       requestCount: 0, pageCount: 0, retries: 0, redirects: 0, paidProviderUsd: 0,
@@ -268,16 +274,28 @@ function createCommercialEvidenceCollector({ resolver, transport = httpsTranspor
         await persist('candidate_skipped'); continue;
       }
       const officialHost = resolveEnrichmentDomain({ website_url: candidate.website_url, domain: candidate.domain });
-      if (!officialHost || SHARED_HOSTS.has(officialHost)) {
+      const missing = baseline.assessments.find(row => row.candidateId === candidate.id).missingEvidence;
+      const relationships = boundSourcePlan?.candidates.find(x => x.candidateId === candidate.id)?.relationships;
+      const admittedSources = relationships ? sourceProvenance.plannedSources(candidate, relationships, missing) : [];
+      item.sourceRelationships = admittedSources.map(source => ({ sourceUrl: source.sourceUrl,
+        sourceType: source.sourceType, organizationId: source.organizationId,
+        applicablePremises: source.applicablePremises, pathPrefix: source.pathPrefix,
+        supportingEvidenceRef: source.supportingEvidenceRef, verificationStatus: source.verificationStatus }));
+      if (boundSourcePlan && !admittedSources.length) {
+        item.failures.push('official_source_relationship_unverified'); item.status = 'skipped';
+        await persist('candidate_skipped'); continue;
+      }
+      if (!boundSourcePlan && (!officialHost || SHARED_HOSTS.has(officialHost))) {
         item.failures.push('official_website_unverifiable'); item.status = 'skipped';
         await persist('candidate_skipped'); continue;
       }
+      const sourceFor = url => admittedSources.filter(source => sourceProvenance.withinSource(url, source))
+        .sort((a, b) => b.pathPrefix?.length - a.pathPrefix?.length)[0];
       const homepage = `https://${officialHost}/`;
-      const missing = baseline.assessments.find(row => row.candidateId === candidate.id).missingEvidence;
       const plan = targeted.planResearch(candidate, missing);
       item.researchPurposes = plan.purposes;
-      const queue = [homepage];
-      const fallback = plan.fallbackPaths.map(path => `https://${officialHost}${path}`);
+      const queue = boundSourcePlan ? admittedSources.map(source => source.sourceUrl) : [homepage];
+      const fallback = boundSourcePlan ? [] : plan.fallbackPaths.map(path => `https://${officialHost}${path}`);
       const visited = new Set();
       const requested = new Set();
       while ((queue.length || fallback.length) && item.requestCount < LIMITS.perCandidateRequests && item.pageCount < LIMITS.perCandidatePages
@@ -285,11 +303,20 @@ function createCommercialEvidenceCollector({ resolver, transport = httpsTranspor
         let url = queue.length ? queue.shift() : fallback.shift();
         if (visited.has(url)) continue;
         visited.add(url);
+        const admittedSource = boundSourcePlan ? sourceFor(url) : null;
+        if (boundSourcePlan && !admittedSource) {
+          item.failures.push(`source_relationship_unverified:${url}`); await persist('source_failure'); continue;
+        }
         let redirectCount = 0, retryCount = 0;
         while (true) {
           if (item.requestCount >= LIMITS.perCandidateRequests || receipt.requestCount >= LIMITS.totalRequests) break;
           let target, ip;
-          try { target = validatedUrl(url, officialHost); ip = await resolvePublicHost(target.hostname, resolver); }
+          try {
+            target = validatedUrl(url, admittedSource ? sourceProvenance.sourceBoundary(admittedSource).host : officialHost);
+            if (admittedSource && !sourceProvenance.withinSource(target.toString(), admittedSource))
+              fail('source_boundary_rejected');
+            ip = await resolvePublicHost(target.hostname, resolver);
+          }
           catch (error) { item.failures.push(`${error.code || error.message}:${url}`); await persist('source_failure'); break; }
           if (requested.has(target.toString())) break;
           requested.add(target.toString());
@@ -315,7 +342,12 @@ function createCommercialEvidenceCollector({ resolver, transport = httpsTranspor
             if (!location || redirectCount >= LIMITS.redirects) {
               item.failures.push(`redirect_limit:${url}`); await persist('source_failure'); break;
             }
-            try { url = validatedUrl(new URL(location, target).toString(), officialHost).toString(); }
+            try {
+              url = validatedUrl(new URL(location, target).toString(),
+                admittedSource ? sourceProvenance.sourceBoundary(admittedSource).host : officialHost).toString();
+              if (admittedSource && !sourceProvenance.withinSource(url, admittedSource))
+                fail('source_boundary_rejected');
+            }
             catch (error) { item.failures.push(`redirect_rejected:${url}`); await persist('source_failure'); break; }
             redirectCount++; receipt.redirects++;
             await persist('redirect_accepted');
@@ -323,6 +355,10 @@ function createCommercialEvidenceCollector({ resolver, transport = httpsTranspor
           }
           if ((status === 429 || status >= 500) && retryCount < 1) {
             retryCount++; receipt.retries++; await persist('retry_scheduled'); continue;
+          }
+          if (status === 200 && (/^application\/pdf\b/i.test(String(response.headers?.['content-type'] || ''))
+            || String(response.body || '').startsWith('%PDF-'))) {
+            item.failures.push(`unsupported_pdf_document:${url}`); await persist('source_failure'); break;
           }
           if (status !== 200 || !/^(?:text\/html|text\/plain)/i.test(String(response.headers?.['content-type'] || ''))
             || response.headers?.['content-encoding'] && response.headers['content-encoding'] !== 'identity'
@@ -340,6 +376,12 @@ function createCommercialEvidenceCollector({ resolver, transport = httpsTranspor
           }
           if (!extracted || !Array.isArray(extracted.findings) || !Array.isArray(extracted.unresolved))
             fail('malformed_extraction_result');
+          if (admittedSource) for (const fact of extracted.findings) {
+            if (['procurement_portal', 'vendor_registration', 'contract_repository'].includes(admittedSource.sourceType))
+              fact.source = 'public_procurement';
+            fact.sourceRelationshipRef = admittedSource.supportingEvidenceRef;
+            fact.sourceOrganizationIdentity = admittedSource.organizationIdentity;
+          }
           const newFindings = targeted.dedupeFindings(evidenceByCandidate[candidate.id], extracted.findings);
           for (const fact of newFindings) {
             try { validateGeneratedFinding(fact, candidate, authority.permittedSources, page); }
@@ -362,8 +404,11 @@ function createCommercialEvidenceCollector({ resolver, transport = httpsTranspor
           await persist('evidence_extracted');
           const currentAssessment = replayCommercialQualification({ previewAuthority: previewAuthorityFor(authority),
             snapshot, snapshotSha256, evidenceByCandidate, now: now() }).assessments.find(row => row.candidateId === candidate.id);
-          const discovered = targeted.discoverPlannedLinks(page.body, url, officialHost,
-            currentAssessment.missingEvidence).filter(link => !visited.has(link) && !requested.has(link) && !queue.includes(link));
+          const discovered = targeted.discoverPlannedLinks(page.body, url,
+            admittedSource ? sourceProvenance.sourceBoundary(admittedSource).host : officialHost,
+            currentAssessment.missingEvidence).filter(link => (!admittedSource
+              || sourceProvenance.withinSource(link, admittedSource))
+              && !visited.has(link) && !requested.has(link) && !queue.includes(link));
           queue.unshift(...discovered);
           break;
         }

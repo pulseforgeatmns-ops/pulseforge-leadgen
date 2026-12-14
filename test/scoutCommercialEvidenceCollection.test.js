@@ -12,14 +12,17 @@ const { SNAPSHOT_SHA, LIMITS, assertAuthority, publicIpv4, validatedUrl, pinnedL
   pinnedProxyOptions, extractFindings, validateGeneratedFinding,
   createCommercialEvidenceCollector } = require('../services/scoutCommercialEvidenceCollection');
 const { atomicWriteJson, inspectLocalTrial, createFileCheckpoint } = require('../scripts/scoutCommercialEvidenceTrial');
+const { resolveRelationships, sourcePlanSha256 } = require('../services/scoutCommercialSourceProvenance');
 
 function fixture() {
   const candidates = COHORT_IDS.map(id => {
     const facilityDecision = { recognition: { category: 'early_learning' }, geography: {
-      evidence: { cities: ['nashua'] } }, procurement: { facilityId: `facility-${id}` } };
+      evidence: { cities: ['nashua'] } }, procurement: { facilityId: `facility-${id}`,
+        name: `Example Childcare ${id}`, address: '123 Main St, Nashua, NH 03060' } };
     return { id, tenant_id: TENANT, research_mission_id: MISSION, grant_id: GRANT,
       company: `Example Childcare ${id}`, domain: 'example.org', website_url: 'example.org',
-      vertical: 'early_learning', location: 'Nashua, NH', notes: `| facility_decision: ${JSON.stringify(facilityDecision)}`,
+      vertical: 'early_learning', location: '123 Main St, Nashua, NH 03060',
+      notes: `| facility_decision: ${JSON.stringify(facilityDecision)}`,
       retainedEvidence: { facilityDecision } };
   });
   const snapshot = { database: 'pulseforge_production', transactionReadOnly: 'on', tenantId: TENANT,
@@ -151,6 +154,79 @@ test('one autonomous pass accounts for redirects, retries, exact cohort and glob
   assert.ok(result.preview.assessments.every(x => x.outreachReadiness === 'unauthorized'));
   assert.equal(result.receipt.paidProviderUsd, 0);
   await assert.rejects(collector.run({ authority, snapshot, snapshotSha256: sha }), /one_pass_consumed/);
+});
+
+test('authority-bound source plan traverses verified parent and procurement roots without escaping redirects', async () => {
+  const { implementation, snapshot, sha, authority, issued } = fixture();
+  const candidate = snapshot.candidates[0];
+  const make = (sourceType, sourceUrl, organizationIdentity, statement) => {
+    const supportingEvidence = { ref: sourceUrl, observedAt: '2026-12-13T20:00:00Z', statement };
+    const relationship = sourceType === 'facility_website' ? 'candidate_facility'
+      : sourceType === 'parent_website' ? 'facility_to_parent' : 'procurement_for_organization';
+    return { candidateId: candidate.id, sourceType, sourceUrl, organizationIdentity,
+      applicablePremises: ['facility-87'], relationship, pathPrefix: '/',
+      supportingEvidenceRef: sourceUrl, observedAt: supportingEvidence.observedAt, supportingEvidence };
+  };
+  const premises = 'Example Childcare 87, 123 Main St, Nashua, NH 03060';
+  const relationships = resolveRelationships(candidate, [
+    make('facility_website', 'https://facility.example.org/', 'Example Childcare 87',
+      `${premises} is operated by Example Childcare 87.`),
+    make('parent_website', 'https://parent.example.org/', 'Parent Services Inc',
+      `${premises} is operated by Parent Services Inc.`),
+    make('procurement_portal', 'https://bids.parent.example.org/', 'Parent Services Inc',
+      `Parent Services Inc procurement portal lists ${premises}.`),
+  ]);
+  relationships[1].relationshipEvidence = { ref: 'https://facility.example.org/',
+    observedAt: '2026-12-13T20:00:00Z', linkedSourceUrl: 'https://parent.example.org/',
+    statement: `${premises} is operated by Parent Services Inc; official site https://parent.example.org/.` };
+  relationships[2].relationshipEvidence = { ref: 'https://parent.example.org/',
+    observedAt: '2026-12-13T20:00:00Z', linkedSourceUrl: 'https://bids.parent.example.org/',
+    statement: 'Parent Services Inc procurement portal https://bids.parent.example.org/.' };
+  const admitted = resolveRelationships(candidate, relationships);
+  assert.ok(admitted.every(x => x.verificationStatus === 'verified'));
+  const sourcePlan = { tenantId: TENANT, researchMissionId: MISSION, snapshotSha256: sha,
+    candidates: snapshot.candidates.map((row, index) => ({ candidateId: row.id,
+      relationships: index ? [] : admitted })) };
+  authority.sourcePlanSha256 = sourcePlanSha256(sourcePlan);
+  authority.permittedSources = ['company_website', 'official_parent_website', 'public_procurement'];
+  const calls = [];
+  const collector = implementation.createCommercialEvidenceCollector({ now: () => issued + 1000,
+    checkpoint: () => {}, implementationRevision: 'fixture-revision',
+    resolver: async () => [{ address: '8.8.8.8', family: 4 }],
+    transport: async url => {
+      calls.push(url.toString());
+      if (url.hostname === 'parent.example.org') return { status: 302,
+        headers: { location: 'https://unrelated.example.org/private' }, body: '' };
+      return { status: 200, headers: { 'content-type': 'text/html' },
+        body: `<p>${premises} is a preschool.</p>` };
+    } });
+  const result = await collector.run({ authority, snapshot, snapshotSha256: sha, sourcePlan });
+  assert.deepEqual(calls, ['https://bids.parent.example.org/', 'https://parent.example.org/',
+    'https://facility.example.org/']);
+  assert.ok(result.receipt.candidates[0].failures.some(x => x.startsWith('redirect_rejected:')));
+  assert.equal(result.receipt.sourcePlanSha256, authority.sourcePlanSha256);
+  assert.equal(result.receipt.candidates[0].sourceRelationships.length, 3);
+  assert.ok(result.receipt.candidates[0].sourceRelationships.every(x => x.verificationStatus === 'verified'
+    && x.supportingEvidenceRef));
+  assert.equal(result.receipt.requestCount, 3);
+  assert.equal(result.receipt.paidProviderUsd, 0);
+  assert.equal(result.preview.counts.insufficient_evidence, 25);
+  await assert.rejects(implementation.createCommercialEvidenceCollector({ checkpoint: () => {},
+    implementationRevision: 'fixture-revision' }).run({ authority: { ...authority, sourcePlanSha256: 'bad' },
+    snapshot, snapshotSha256: sha, sourcePlan }), /source_plan_not_bound/);
+});
+
+test('unsupported procurement PDFs are recorded explicitly and never treated as evidence', async () => {
+  const { implementation, snapshot, sha, authority, issued } = fixture();
+  const collector = implementation.createCommercialEvidenceCollector({ now: () => issued + 1000,
+    checkpoint: () => {}, implementationRevision: 'fixture-revision',
+    resolver: async () => [{ address: '8.8.8.8', family: 4 }],
+    transport: async () => ({ status: 200, headers: { 'content-type': 'application/pdf' },
+      body: '%PDF synthetic content' }) });
+  const result = await collector.run({ authority, snapshot, snapshotSha256: sha });
+  assert.equal(result.receipt.pageCount, 0);
+  assert.ok(result.receipt.candidates[0].failures.some(x => x.startsWith('unsupported_pdf_document:')));
+  assert.equal(result.preview.counts.insufficient_evidence, 25);
 });
 
 function localJournal(authority) {
