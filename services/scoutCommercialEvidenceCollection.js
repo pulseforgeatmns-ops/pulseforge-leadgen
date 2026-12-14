@@ -451,5 +451,5 @@ function createCommercialEvidenceCollector({ resolver, transport = httpsTranspor
 }
 
 module.exports = { SNAPSHOT_SHA, LIMITS, assertAuthority, publicIpv4, validatedUrl, pinnedLookup,
-  pinnedProxyOptions, httpsTransport, extractFindings,
+  pinnedProxyOptions, resolvePublicHost, httpsTransport, extractFindings,
   validateGeneratedFinding, previewAuthorityFor, replayCommercialQualification, createCommercialEvidenceCollector };

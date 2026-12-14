@@ -26,3 +26,13 @@ The current transport returns UTF-8 text, while the runner has no bounded isolat
 ## Limits
 
 Source verification is a provenance gate, not commercial qualification. A source-linked organization relationship does not establish who purchases cleaning. The full source plan and its supporting excerpts must be reviewed before any later authority binds it. Direct confirmation may be necessary when public material does not identify the buyer or service scope; this branch performs no contact or outreach.
+
+## Restricted source-verification mode (SCOUT-P0-033A)
+
+`isolated_source_verification` has its own authority. It requires Tenant 10, the exact 25 IDs, mission and snapshot hashes, a digest of the reviewed baseline source plan, an authorization reference beginning `SCOUT-P0-033A:`, issuance and expiry within 24 hours, explicit candidate seed URLs, and the unchanged 8-request, 4-page, 200-request, 512 KB and $0 limits. Discovery, enrichment, persistence, preparation, outbound, commercial collection and qualification permissions must all be false. It cannot use a research grant as authority.
+
+The offline plan proposes inspection seeds only from candidate website information already in the snapshot. Seeds on shared hosts require a specific site path already present in the snapshot or retained pages. In the current cohort, 23 candidates have bounded seed proposals; candidates 94 and 114 lack a suitable shared-host path. These are unverified inspection seeds, not official source approvals.
+
+The isolated runner inspects a seed only under that authority, records requests before transport, and admits no commercial evidence or decisions. It first seeks candidate name and exact premises proof. Only after a facility source verifies may an explicit upstream link seed a parent, district, or facility procurement source. A verified parent/district source can also link to its procurement source. The existing provenance resolver still requires reciprocal source evidence before any relationship becomes `verified`. HTTP success alone never promotes a source. All unverified and conflicting records remain in the output plan with reasons. The output plan digest is separate from source-verification authority; any later commercial collection authority must bind the reviewed output digest.
+
+The trial harness is `scripts/scoutCommercialSourceVerificationTrial.js`. It checks the authority, snapshot, plan and clean revision, creates one local consumption marker, and atomically persists an initial receipt before a request. This implementation does not issue an authority or run a live pass. PDF handling remains disabled and explicit.
