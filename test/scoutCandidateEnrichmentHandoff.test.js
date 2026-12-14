@@ -1,0 +1,149 @@
+'use strict';
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const { premisesKey, VERSION } = require('../services/scoutCandidateMaturity');
+const { makeRecord, buildRetainedImport } = require('../services/scoutCandidateMaturityImport');
+const { routeCandidate, POLICY_VERSION } = require('../services/scoutCandidateRouting');
+const { OWNERSHIP_KINDS } = require('../services/outboundInventory');
+const H = require('../services/scoutCandidateEnrichmentHandoff');
+const paths = { snapshotPath: '/workspace/work/scout-p0-032a-private/snapshot.txt',
+  sourcePlanPath: '/workspace/work/scout-p0-033c-private/reconciled-source-plan.json',
+  receiptPath: '/workspace/work/scout-p0-033d-private/state.json' };
+const observedAt = '2026-12-14T00:00:00Z';
+function candidate() { return { id: 500, tenant_id: '10', research_mission_id: 'mission-test',
+  company: 'Granite Distribution', location: '100 Commerce Dr, Nashua, NH',
+  notes: '| facility_decision: {"procurement":{"facilityId":"site:500"}}' }; }
+function row(c, dimension, payload) { return makeRecord({ tenant_id: '10', research_candidate_id: String(c.id),
+  premises_key: premisesKey(c), kind: 'evidence', dimension, finding: 'supported',
+  source_ref: 'https://granite.example/facility', source_observed_at: observedAt,
+  assessment_version: null, evidence_record_ids: [], conflict_record_ids: [], payload }); }
+function fixture() {
+  const c = candidate();
+  const records = [row(c,'facility_identity',{applicablePremises:['site:500']}),
+    row(c,'facility_category',{category:'warehouse'}), row(c,'geography',{city:'Nashua',state:'NH'})];
+  records.push(makeRecord({ tenant_id: '10', research_candidate_id: '500', premises_key: premisesKey(c),
+    kind: 'assessment', dimension: 'target_profile_fit', finding: 'supported', source_ref: null,
+    source_observed_at: null, assessment_version: VERSION, evidence_record_ids: records.map(x=>x.id),
+    conflict_record_ids: [], payload: {} }));
+  return { c, records };
+}
+function authority(kind,c,a,patch={}) { return { id:`${kind}-1`,kind,tenantId:'10',candidateId:c.id,
+  premisesKey:premisesKey(c), routingPolicyVersion:POLICY_VERSION,maturityVersion:VERSION,
+  routingAssessmentRef:a.routingAssessmentRef,maturityAssessmentRef:a.maturityAssessmentRef,
+  executionRef:'TEST-APPROVAL', expiresAt:'2099-01-01T00:00:00Z',
+  objectives:['professional_role'],providers:['synthetic'],sourceTypes:['official_website'],
+  maxRequests:1,maxSpendUsd:0,missionId:'mission-test',planHash:'a'.repeat(64),...patch }; }
+function assessment(extra={}) { const {c,records}=fixture(); return {c,records,a:H.assessEnrichmentEligibility({candidate:c,records,
+  ownership:{kind:OWNERSHIP_KINDS.CLEAR},suppression:false,contactRestriction:false,
+  policy:{tenantId:'10',routingPolicyVersion:POLICY_VERSION,status:'allowed'},
+  reconciliation:{reconciledAt:observedAt,queueId:'queue-1'},queue:{id:'queue-1',eligibility:'eligible_now'},...extra})}; }
+function store() { const claimed=new Set(),events=[]; return {claimed,events,
+  async claim(receipt){if(claimed.has(receipt.authorityId))return false;claimed.add(receipt.authorityId);events.push(receipt);return true},
+  async append(id,event){events.push({authorityId:id,...event})} }; }
+const contact = (c,override={}) => ({tenantId:'10',candidateId:c.id,premisesKey:premisesKey(c),
+  sourceRef:'https://granite.example/team',sourceType:'official_website',observedAt,
+  statement:'Operations director listed for Granite Distribution',professionalRole:'Operations director',
+  contactVerification:'unverified',...override});
+
+test('relationship review allows unknown buyer; current policy and ownership remain prerequisites',()=>{
+  const {c,records,a}=assessment(); assert.equal(a.enrichmentReviewEligible,true);
+  assert.equal(a.executionAuthority,'authority_missing_or_wrong_kind');
+  assert.equal(a.executionPermitted,false);assert.equal(a.purchasingAuthority,'unresolved');
+  assert.equal(a.buyingIntent,'unverified');
+  assert.equal(H.assessEnrichmentEligibility({candidate:c,records}).enrichmentReviewEligible,true);
+  assert.equal(assessment({ownership:{kind:OWNERSHIP_KINDS.VALID_COLLISION}}).a.conflicts[0],
+    'ownership:valid_ownership_collision');
+  assert.equal(assessment({prospect:{id:'crm-1'}}).a.conflicts[0],'existing_crm_prospect');
+  assert.equal(assessment({suppression:true}).a.executionPermitted,false);
+  assert.equal(assessment({reconciliation:{reconciledAt:observedAt,queueId:'other'}}).a.conflicts[0],
+    'reconciliation_queue_identity');
+  assert.equal(assessment({currentRoutingRef:'stale'}).a.enrichmentReviewEligible,false);
+  assert.throws(()=>H.assessEnrichmentEligibility({candidate:{...c,tenant_id:'11'},records}),/candidate_scope/);
+});
+test('authority kinds, scope, expiration, consumption and bounded provider policy fail closed',()=>{
+  const {c,a}=assessment();
+  for(const patch of [{tenantId:'11'},{candidateId:501},{premisesKey:'other'},
+    {routingPolicyVersion:'old'},{expiresAt:'2020-01-01T00:00:00Z'},{consumed:true},
+    {maxRequests:0},{objectives:['outbound']},{providers:[]},{maxSpendUsd:-1}])
+    assert.equal(H.validateAuthority(authority('enrichment',c,a,patch),'enrichment',c,premisesKey(c),false).valid,false);
+  assert.equal(H.validateAuthority(authority('reconciliation',c,a),'enrichment',c,premisesKey(c),false).valid,false);
+});
+test('trigger-only pathway is review eligible; conflicting and excluded facility evidence is not',()=>{
+  const {c,records}=fixture();
+  const trigger={candidateId:500,premisesKey:premisesKey(c),applicablePremises:[premisesKey(c)],
+    organizationName:c.company,facilityLocation:'Nashua, NH',vertical:'warehouse',
+    primaryTriggerCategory:'opening_or_expansion',discoveryChannel:'public_business_data',
+    evidenceUrl:'https://granite.example/news',eventDate:'2026-12-14',observedAt,
+    observedFacts:['Granite Distribution opened a new warehouse at 100 Commerce Dr in Nashua, NH on 2026-12-14.'],
+    sourceInvestigation:{status:'retrieved',evidenceAuthority:'source_page_excerpt',
+      finalUrl:'https://granite.example/news',freshness:'fresh'}};
+  const event=makeRecord({tenant_id:'10',research_candidate_id:'500',premises_key:premisesKey(c),
+    kind:'evidence',dimension:'trigger_event',finding:'supported',source_ref:'https://granite.example/news',
+    source_observed_at:observedAt,assessment_version:null,evidence_record_ids:[],conflict_record_ids:[],
+    payload:{triggerCandidate:trigger}});
+  const both=H.assessEnrichmentEligibility({candidate:c,records:[...records,event]});
+  assert.equal(both.pathway,'both');assert.equal(both.enrichmentReviewEligible,true);
+  const triggerOnly=H.assessEnrichmentEligibility({candidate:c,records:[records[1],
+    makeRecord({...records[3],finding:'unknown',evidence_record_ids:[]}),event]});
+  assert.equal(triggerOnly.pathway,'trigger_only');assert.equal(triggerOnly.enrichmentReviewEligible,true);
+  const conflict=makeRecord({...records[1],finding:'conflicted',conflict_record_ids:[records[1].id]});
+  const blocked=H.assessEnrichmentEligibility({candidate:c,records:[...records,conflict]});
+  assert.equal(blocked.enrichmentReviewEligible,false);
+  const excluded=makeRecord({...records[1],payload:{category:'restaurant_boh'}});
+  assert.equal(H.assessEnrichmentEligibility({candidate:c,records:[records[0],excluded,records[2],records[3]]})
+    .enrichmentReviewEligible,false);
+});
+test('isolated enrichment checkpoints, normalizes contact dimensions and never implies purchasing authority',async()=>{
+  const {c,records,a}=assessment(); const auth=authority('enrichment',c,a); const s=store();
+  const authorized=H.assessEnrichmentEligibility({candidate:c,records,authority:auth,
+    ownership:{kind:OWNERSHIP_KINDS.CLEAR},suppression:false,contactRestriction:false,
+    policy:{tenantId:'10',routingPolicyVersion:POLICY_VERSION,status:'allowed'},
+    reconciliation:{reconciledAt:observedAt,queueId:'queue-1'},queue:{id:'queue-1',eligibility:'eligible_now'}});
+  assert.equal(authorized.executionPermitted,true);
+  let calls=0;const provider={async request(){calls++;return {provider:'synthetic',sourceType:'official_website',spendUsd:0,
+    findings:[contact(c)]}}};
+  const result=await H.executeEnrichment({candidate:c,records,assessment:authorized,authority:auth,queue:{id:'queue-1',eligibility:'eligible_now'},
+    provider,receiptStore:s,isolated:true});
+  assert.equal(calls,1);assert.equal(result.requests,1);assert.equal(result.spendUsd,0);
+  assert.equal(result.findings[0].confirmedPurchasingAuthority,'unknown');
+  assert.equal(result.findings[0].buyingIntent,'unknown');
+  assert.deepEqual(s.events.map(e=>e.status),['claimed','request_checkpoint','response','completed']);
+  await assert.rejects(H.executeEnrichment({candidate:c,records,assessment:authorized,authority:auth,
+    queue:{id:'queue-1',eligibility:'eligible_now'},provider,receiptStore:s,isolated:true}),/authority_consumed/);
+  assert.equal(calls,1);
+  const handoff=H.buildHandoff({candidate:c,assessment:authorized,contactEvidence:[contact(c)],
+    reconciliation:{queueId:'queue-1'},suppression:false,contactRestriction:false});
+  assert.equal(handoff.activation,'none');assert.equal(handoff.crmProspectId,null);
+  assert.ok(handoff.executionRestrictions.includes('outbound_authority_required'));
+  assert.equal(handoff.definitiveQualification,'unchanged');
+  assert.throws(()=>H.normalizeContactEvidence(c,premisesKey(c),contact(c,{confirmedPurchasingAuthority:'confirmed'})),
+    /unsupported_purchasing_authority/);
+  assert.throws(()=>H.normalizeContactEvidence(c,premisesKey(c),contact(c,{candidateId:501})),/contact_source_provenance/);
+});
+test('one-time reconciliation requires exact mission-wide plan and durable claim',async()=>{
+  const {c,records,a}=assessment();const auth=authority('reconciliation',c,a);const s=store();
+  let applied=0;const port={async previewReconciliation(){return {candidateIds:['500'],planHash:'a'.repeat(64),blockers:[]}},
+    async applyReconciliation(){applied++;return {queued:1,prospectsCreated:0,sent:0}}};
+  const result=await H.executeReconciliation({candidate:c,records,assessment:a,authority:auth,missionId:'mission-test',
+    pool:{},receiptStore:s,reconciliation:port,isolated:true});
+  assert.equal(result.status,'completed');assert.equal(result.result.queued,1);
+  assert.deepEqual(s.events.map(e=>e.status),['claimed','completed']);
+  await assert.rejects(H.executeReconciliation({candidate:c,records,assessment:a,authority:auth,missionId:'mission-test',
+    pool:{},receiptStore:s,reconciliation:port,isolated:true}),/authority_consumed/);assert.equal(applied,1);
+  const many={...port,async previewReconciliation(){return {candidateIds:['500','501'],planHash:'a'.repeat(64),blockers:[]}}};
+  const fresh=store();await assert.rejects(H.executeReconciliation({candidate:c,records,assessment:a,authority:auth,
+    missionId:'mission-test',pool:{},receiptStore:fresh,reconciliation:many,isolated:true}),/mission_wide_reconciliation_scope/);
+  assert.equal(fresh.claimed.size,0);
+});
+test('retained cohort has four review eligible, 21 identity review, no execution authority',{
+  skip:!Object.values(paths).every(p=>fs.existsSync(p))},()=>{
+  const bundle=buildRetainedImport(paths);const report=bundle.results.map(({candidate,evidence,assessment})=>{
+    const records=[...evidence,assessment];const route=routeCandidate(candidate,records);
+    return H.assessEnrichmentEligibility({candidate,records, currentRoutingRef:H.routeRef(candidate,route)});
+  });
+  assert.equal(report.length,25);assert.deepEqual(report.filter(x=>x.enrichmentReviewEligible).map(x=>x.candidateId),[90,93,103,110]);
+  assert.equal(report.filter(x=>!x.enrichmentReviewEligible).length,21);
+  assert.ok(report.every(x=>x.executionPermitted===false && x.executionAuthority==='authority_missing_or_wrong_kind'));
+  assert.ok(report.every(x=>x.definitiveQualification==='unchanged'));
+});
