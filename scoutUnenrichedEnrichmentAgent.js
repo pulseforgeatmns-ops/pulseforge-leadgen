@@ -21,6 +21,93 @@ const ENRICHMENT_ELIGIBILITY_SQL = buildEnrichmentEligibilitySql({
   maxAttempts: '$2', retryInterval: "($3::numeric * INTERVAL '1 hour')",
 });
 
+// Candidate-bound path is deliberately separate from runScoped's batch and
+// promotion loop. It cannot select other queue rows or create a CRM prospect.
+// The caller supplies a separately authorized provider port; tests use a
+// synthetic one. No scheduler invokes this entry point.
+async function runGovernedCandidate({ db, authority, provider, now = new Date(), isolated = false }) {
+  if (!db?.query || !db?.connect) throw Object.assign(new Error('governed_database_required'), { code: 'governed_database_required' });
+  if (isolated ? (authority?.providers?.length !== 1 || authority.providers[0] !== 'synthetic'
+    || !provider?.request || authority.maxSpendUsd !== 0)
+    : (provider != null || authority?.providers?.length !== 1
+      || !['prospeo','hunter'].includes(authority.providers[0])
+      || JSON.stringify(authority.sourceTypes) !== JSON.stringify(['provider_api'])))
+    throw Object.assign(new Error('governed_provider_contract'), { code: 'governed_provider_contract' });
+  const H = require('./services/scoutCandidateEnrichmentHandoff');
+  const { hash } = require('./services/scoutBoundedAcquisitionBudget');
+  const { GovernedOutboundStore } = require('./services/governedOutboundStore');
+  const { classifyInventoryOwnership } = require('./services/outboundInventory');
+  const candidate = (await db.query(`SELECT * FROM scout_research_candidates
+    WHERE tenant_id='10' AND id::text=$1 AND research_mission_id=$2`,
+  [String(authority?.candidateId || ''), authority?.missionId || ''])).rows[0];
+  if (!candidate || !candidate.reconciled_at || !candidate.reconciled_queue_id)
+    throw Object.assign(new Error('governed_candidate_not_reconciled'), { code: 'governed_candidate_not_reconciled' });
+  H.validateAuthority(authority, 'enrichment', candidate, require('./services/scoutCandidateMaturity').premisesKey(candidate), true, now);
+  if (String(authority.queueId || '') !== String(candidate.reconciled_queue_id))
+    throw Object.assign(new Error('governed_queue_identity'), { code: 'governed_queue_identity' });
+  const queue = (await db.query(`SELECT u.*,(${ENRICHMENT_ELIGIBILITY_SQL}) AS eligibility
+    FROM scout_unenriched u WHERE u.client_id=10 AND u.id::text=$4`,
+  [10, DEFAULT_MAX_ATTEMPTS, DEFAULT_RETRY_HOURS, String(candidate.reconciled_queue_id), ANCHOR_PRIORITY_VERTICALS])).rows[0];
+  if (!queue || queue.source !== 'governed_research_reconciliation'
+    || queue.eligibility !== 'eligible_now'
+    || String(queue.domain).toLowerCase() !== String(candidate.domain).toLowerCase())
+    throw Object.assign(new Error('governed_queue_policy_or_identity'), { code: 'governed_queue_policy_or_identity' });
+  const records = (await db.query(`SELECT * FROM scout_candidate_maturity_records
+    WHERE tenant_id='10' AND research_candidate_id=$1 ORDER BY created_at,id`, [candidate.id])).rows;
+  const store = new GovernedOutboundStore(db, '10');
+  const ownership = await classifyInventoryOwnership(store, { company: candidate.company, domain: candidate.domain,
+    website: candidate.website_url, location: candidate.location }, { pool: db, clientId: 10 });
+  const suppressed = await store.suppression({ candidateId: String(candidate.id), company: candidate.company,
+    domain: candidate.domain, email: '', companyId: '' });
+  const assessment = H.assessEnrichmentEligibility({ candidate, records, ownership,
+    reconciliation: { reconciledAt: candidate.reconciled_at, queueId: candidate.reconciled_queue_id }, queue,
+    suppression: Boolean(suppressed), contactRestriction: Boolean(suppressed),
+    policy: { tenantId: '10', routingPolicyVersion: require('./services/scoutCandidateRouting').POLICY_VERSION,
+      status: 'allowed' }, authority });
+  if (!assessment.executionPermitted) throw Object.assign(new Error('governed_eligibility_blocked'),
+    { code: 'governed_eligibility_blocked', assessment });
+  const receiptStore = {
+    async claim(receipt) {
+      const result = await db.query(`INSERT INTO scout_candidate_execution_receipts
+        (authority_id,kind,tenant_id,research_mission_id,candidate_ids,authority_hash,status)
+        VALUES($1,'enrichment','10',$2,ARRAY[$3::bigint],$4,'claimed') ON CONFLICT DO NOTHING`,
+      [receipt.authorityId, authority.missionId, candidate.id, hash(authority)]);
+      return result.rowCount === 1;
+    },
+    async reserve(id, request, maxRequests, maxSpendUsd) {
+      const cost = authority.providerCostUsd?.[request.provider];
+      if (typeof cost !== 'number' || !Number.isFinite(cost) || cost < 0) return false;
+      const result = await db.query(`UPDATE scout_candidate_execution_receipts
+        SET request_count=request_count+1,reserved_spend_usd=reserved_spend_usd+$2
+        WHERE authority_id=$1 AND status='claimed' AND request_count<$3
+          AND reserved_spend_usd+$2<=$4 RETURNING authority_id`, [id,cost,maxRequests,maxSpendUsd]);
+      return result.rowCount === 1;
+    },
+    async append(id, event) {
+      await db.query(`UPDATE scout_candidate_execution_receipts
+        SET result=jsonb_set(result,'{events}',COALESCE(result->'events','[]'::jsonb)||$2::jsonb),
+          status=CASE WHEN $3 IN ('completed','failed') THEN $3 ELSE status END,
+          completed_at=CASE WHEN $3 IN ('completed','failed') THEN clock_timestamp() ELSE completed_at END
+        WHERE authority_id=$1`, [id,JSON.stringify(event),event.status]);
+    },
+  };
+  const existingProvider = isolated ? provider : { boundToExisting:true,
+    async request({ request }) {
+      const result = await require('./leadgen').runGovernedContactProvider(request.provider,queue.domain,'10');
+      const cost = authority.providerCostUsd[request.provider]; // reserved upper bound
+      return { provider:request.provider,sourceType:'provider_api',spendUsd:cost,
+        findings:result ? [{ tenantId:'10',candidateId:Number(candidate.id),premisesKey:assessment.premisesKey,
+          contactIdentity:result.contact || null,professionalRole:result.title || null,
+          organizationAffiliation:candidate.company,contactRoute:result.email || null,
+          contactVerification:'unverified',sourceRef:request.provider==='prospeo'
+            ? 'https://api.prospeo.io/search-person' : 'https://api.hunter.io/v2/domain-search',
+          sourceType:'provider_api',observedAt:new Date().toISOString(),
+          statement:`${request.provider} returned a professional contact route for ${candidate.company}` }] : [] };
+    } };
+  return H.executeEnrichment({ candidate, records, assessment, authority, queue,
+    provider:existingProvider, receiptStore, now, isolated });
+}
+
 function easternParts(now = new Date()) {
   const values = new Intl.DateTimeFormat('en-CA', {
     timeZone: 'America/New_York',
@@ -82,6 +169,7 @@ async function runScoped(params = {}) {
     SELECT *
     FROM scout_unenriched
     WHERE client_id = $1
+      AND COALESCE(source,'') <> 'governed_research_reconciliation'
       AND (${ENRICHMENT_ELIGIBILITY_SQL}) = 'eligible_now'
     ORDER BY last_attempt_at ASC, id ASC
     LIMIT $4
@@ -194,6 +282,7 @@ function startAnchorUnenrichedEnrichmentScheduler() {
 
 module.exports = {
   run,
+  runGovernedCandidate,
   startAnchorUnenrichedEnrichmentScheduler,
   _test: { ENRICHMENT_ELIGIBILITY_SQL, easternParts, scheduledWindowOpen, ANCHOR_PRIORITY_VERTICALS,
     DEFAULT_MAX_ATTEMPTS },

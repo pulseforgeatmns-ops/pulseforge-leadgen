@@ -77,7 +77,10 @@ function validateAuthority(authority, kind, candidate, key, throwOnFailure = tru
     || authority.objectives.some(x => !OBJECTIVES.includes(x)) || !Array.isArray(authority.providers)
     || !authority.providers.length || !Array.isArray(authority.sourceTypes) || !authority.sourceTypes.length
     || !Number.isSafeInteger(authority.maxRequests) || authority.maxRequests < 1
-    || !Number.isFinite(authority.maxSpendUsd) || authority.maxSpendUsd < 0)) reason = 'authority_bounds';
+    || !Number.isFinite(authority.maxSpendUsd) || authority.maxSpendUsd < 0
+    || authority.providers.some(p => typeof authority.providerCostUsd?.[p] !== 'number'
+      || !Number.isFinite(authority.providerCostUsd[p]) || authority.providerCostUsd[p] < 0
+      || authority.providerCostUsd[p] > authority.maxSpendUsd))) reason = 'authority_bounds';
   if (reason && throwOnFailure) deny(reason);
   return { valid: !reason, reason: reason || 'valid' };
 }
@@ -139,13 +142,16 @@ function normalizeContactEvidence(candidate, key, finding) {
 }
 async function executeEnrichment({ candidate, records, assessment, authority, queue, provider, receiptStore,
   now = new Date(), isolated = false }) {
-  if (!isolated) deny('isolated_execution_only');
+  if (!isolated && provider?.boundToExisting !== true) deny('existing_provider_boundary_required');
   const key = premisesKey(candidate);
   validateAuthority(authority, 'enrichment', candidate, key, true, now);
-  if (authority.maxSpendUsd !== 0) deny('isolated_zero_spend_required');
+  if (isolated && authority.maxSpendUsd !== 0) deny('isolated_zero_spend_required');
+  if (String(authority.queueId || '') !== String(queue?.id || '')
+    || authority.missionId !== candidate.research_mission_id) deny('authority_queue_or_mission_scope');
   validateAssessment(candidate, records, assessment, authority);
   if (!assessment.executionPermitted || !queue?.id || queue.eligibility !== 'eligible_now') deny('existing_enrichment_prerequisites');
-  if (!provider?.request || !receiptStore?.claim || !receiptStore?.append) deny('durable_ports_required');
+  if (!provider?.request || !receiptStore?.claim || !receiptStore?.append || !receiptStore?.reserve)
+    deny('durable_ports_required');
   const receipt = { authorityId: authority.id, kind: 'enrichment', tenantId: TENANT,
     candidateId: Number(candidate.id), queueId: String(queue.id), premisesKey: key,
     requests: 0, spendUsd: 0, status: 'claimed' };
@@ -156,11 +162,14 @@ async function executeEnrichment({ candidate, records, assessment, authority, qu
       if (receipt.requests >= authority.maxRequests) break;
       const request = { objective, provider: authority.providers[0], sourceType: authority.sourceTypes[0],
         requestNumber: receipt.requests + 1 };
+      if (!await receiptStore.reserve(authority.id, request, authority.maxRequests, authority.maxSpendUsd))
+        deny('request_or_spend_ceiling');
       await receiptStore.append(authority.id, { status: 'request_checkpoint', request });
       receipt.requests += 1; // ambiguous transport attempts remain consumed
       const response = await provider.request({ candidate, queue, request });
       if (!authority.providers.includes(response.provider) || !authority.sourceTypes.includes(response.sourceType)
         || !Number.isFinite(response.spendUsd) || response.spendUsd < 0
+        || response.spendUsd > Number(authority.providerCostUsd?.[request.provider])
         || receipt.spendUsd + response.spendUsd > authority.maxSpendUsd) deny('provider_or_spend_bound');
       receipt.spendUsd += response.spendUsd;
       const normalized = (response.findings || []).map(x => normalizeContactEvidence(candidate, key, x));

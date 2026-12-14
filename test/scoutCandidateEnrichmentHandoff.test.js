@@ -33,13 +33,14 @@ function authority(kind,c,a,patch={}) { return { id:`${kind}-1`,kind,tenantId:'1
   routingAssessmentRef:a.routingAssessmentRef,maturityAssessmentRef:a.maturityAssessmentRef,
   executionRef:'TEST-APPROVAL', expiresAt:'2099-01-01T00:00:00Z',
   objectives:['professional_role'],providers:['synthetic'],sourceTypes:['official_website'],
-  maxRequests:1,maxSpendUsd:0,missionId:'mission-test',planHash:'a'.repeat(64),...patch }; }
+  maxRequests:1,maxSpendUsd:0,providerCostUsd:{synthetic:0},missionId:'mission-test',queueId:'queue-1',planHash:'a'.repeat(64),...patch }; }
 function assessment(extra={}) { const {c,records}=fixture(); return {c,records,a:H.assessEnrichmentEligibility({candidate:c,records,
   ownership:{kind:OWNERSHIP_KINDS.CLEAR},suppression:false,contactRestriction:false,
   policy:{tenantId:'10',routingPolicyVersion:POLICY_VERSION,status:'allowed'},
   reconciliation:{reconciledAt:observedAt,queueId:'queue-1'},queue:{id:'queue-1',eligibility:'eligible_now'},...extra})}; }
 function store() { const claimed=new Set(),events=[]; return {claimed,events,
   async claim(receipt){if(claimed.has(receipt.authorityId))return false;claimed.add(receipt.authorityId);events.push(receipt);return true},
+  async reserve(){return true},
   async append(id,event){events.push({authorityId:id,...event})} }; }
 const contact = (c,override={}) => ({tenantId:'10',candidateId:c.id,premisesKey:premisesKey(c),
   sourceRef:'https://granite.example/team',sourceType:'official_website',observedAt,

@@ -209,7 +209,16 @@ async function findRetainedCandidate(db, { company, domain }) {
 // targeting equals the research mission's, after recovery maintenance ends.
 // It creates no prospect, companies row, envelope or send; ordinary Scout
 // enrichment and every outbound gate still apply afterwards. One-time per row.
-async function planReconciliation(db, { researchMissionId, env = process.env, now = new Date() }) {
+function reconcileScopeIds(scope) {
+  if (scope == null) return null; // preserve the existing mission-wide operator path
+  if (scope.tenantId !== '10' || !Array.isArray(scope.candidates) || !scope.candidates.length) fail('research_reconcile_scope_invalid');
+  const ids = scope.candidates.map(x => Number(x.id));
+  if (ids.some(x => !Number.isSafeInteger(x) || x <= 0) || new Set(ids).size !== ids.length)
+    fail('research_reconcile_scope_invalid');
+  return ids.sort((a, b) => a - b).map(String);
+}
+async function planReconciliation(db, { researchMissionId, scope = null, env = process.env, now = new Date() }) {
+  const scopedIds = reconcileScopeIds(scope);
   const state = await require('./anchorEmailRecovery').loadRecoveryState(db, { env, now });
   const blockers = [];
   if (state.mode === 'maintenance') blockers.push('research_reconcile_recovery_maintenance_active');
@@ -223,22 +232,67 @@ async function planReconciliation(db, { researchMissionId, env = process.env, no
   else if (targetingHash(target.payload) !== mission.targeting_hash) blockers.push('research_reconcile_target_scope_mismatch');
   if ((await db.query("SELECT 1 FROM scout_research_only_grants WHERE tenant_id='10' AND revoked_at IS NULL")).rows.length)
     blockers.push('research_reconcile_grant_still_open');
-  const pending = (await db.query(`SELECT id,company,domain,website_url,vertical,location,notes FROM scout_research_candidates
-    WHERE tenant_id='10' AND research_mission_id=$1 AND reconciled_at IS NULL ORDER BY id`, [researchMissionId])).rows;
+  const pending = (await db.query(`SELECT id,tenant_id,company,domain,website_url,vertical,location,notes FROM scout_research_candidates
+    WHERE tenant_id='10' AND research_mission_id=$1 AND reconciled_at IS NULL
+      AND ($2::text[] IS NULL OR id::text=ANY($2::text[])) ORDER BY id`, [researchMissionId, scopedIds])).rows;
+  if (scopedIds && JSON.stringify(pending.map(x => String(x.id))) !== JSON.stringify(scopedIds))
+    fail('research_reconcile_scope_changed');
+  if (scopedIds) {
+    const { routeCandidate } = require('./scoutCandidateRouting');
+    const { routeRef } = require('./scoutCandidateEnrichmentHandoff');
+    for (const candidate of pending) {
+      const binding = scope.candidates.find(x => String(x.id) === String(candidate.id));
+      const records = (await db.query(`SELECT * FROM scout_candidate_maturity_records
+        WHERE tenant_id='10' AND research_candidate_id=$1 ORDER BY created_at,id`, [candidate.id])).rows;
+      const route = routeCandidate(candidate, records);
+      if (!route.maturityAssessmentCurrent || !['relationship_only','trigger_only','both'].includes(route.pathway)
+        || route.conflictingEvidence.length || binding.premisesKey !== route.premisesKey
+        || binding.maturityAssessmentRef !== route.maturityAssessmentRef
+        || binding.routingAssessmentRef !== routeRef(candidate, route)
+        || binding.routingPolicyVersion !== route.routingPolicyVersion)
+        fail('research_reconcile_assessment_scope');
+    }
+  }
   const plan = { researchMissionId, researchMissionHash: mission.mission_hash, targetMissionId: target?.id || null,
-    targetProgramId: program?.id || null, candidateIds: pending.map(c => String(c.id)) };
+    targetProgramId: program?.id || null, candidateIds: pending.map(c => String(c.id)),
+    ...(scopedIds ? { scope: scope.candidates.map(x => ({ id: String(x.id), premisesKey: x.premisesKey,
+      maturityAssessmentRef: x.maturityAssessmentRef, routingAssessmentRef: x.routingAssessmentRef,
+      routingPolicyVersion: x.routingPolicyVersion })).sort((a,b) => Number(a.id)-Number(b.id)) } : {}) };
   return { ...plan, planHash: hash(plan), candidates: pending.length, blockers, recoveryMode: state.mode };
 }
 async function previewReconciliation(pool, input) {
   return transaction(pool, db => planReconciliation(db, input), { readOnly: true });
 }
-async function applyReconciliation(pool, { researchMissionId, approvalRef, confirm, env = process.env, now = new Date() }) {
+async function applyReconciliation(pool, { researchMissionId, approvalRef, confirm, scope = null,
+  authority = null, env = process.env, now = new Date() }) {
   if (!REF.test(approvalRef || '') || !HEX64.test(confirm || '')) fail('research_reconcile_explicit_approval_required');
+  if (scope && (!authority || authority.kind !== 'reconciliation' || authority.tenantId !== '10'
+    || authority.missionId !== researchMissionId || authority.planHash !== confirm
+    || authority.executionRef !== approvalRef || !REF.test(authority.id || '')
+    || !Number.isFinite(Date.parse(authority.expiresAt)) || Date.parse(authority.expiresAt) <= +now))
+    fail('research_reconcile_scoped_authority_required');
   return transaction(pool, async db => {
     await db.query('SELECT pg_advisory_xact_lock(hashtextextended($1,0))', [`scout-research-reconcile:10:${researchMissionId}`]);
-    const plan = await planReconciliation(db, { researchMissionId, env, now });
+    if (scope) {
+      const prior = (await db.query(`SELECT authority_hash,status,result FROM scout_candidate_execution_receipts
+        WHERE authority_id=$1`, [authority.id])).rows[0];
+      if (prior) {
+        if (prior.authority_hash !== hash(authority) || prior.status !== 'completed')
+          fail('research_reconcile_authority_consumed');
+        return prior.result;
+      }
+    }
+    const plan = await planReconciliation(db, { researchMissionId, scope, env, now });
     if (plan.blockers.length) fail(plan.blockers[0]);
     if (plan.planHash !== confirm) fail('research_reconcile_plan_changed');
+    if (scope) {
+      const claimed = await db.query(`INSERT INTO scout_candidate_execution_receipts
+        (authority_id,kind,tenant_id,research_mission_id,candidate_ids,authority_hash,status)
+        VALUES($1,'reconciliation','10',$2,$3::bigint[],$4,'claimed')
+        ON CONFLICT DO NOTHING RETURNING authority_id`, [authority.id, researchMissionId,
+        plan.candidateIds, hash(authority)]);
+      if (!claimed.rowCount) fail('research_reconcile_authority_consumed');
+    }
     const { GovernedOutboundStore } = require('./governedOutboundStore');
     const { classifyInventoryOwnership, OWNERSHIP_KINDS } = require('./outboundInventory');
     const store = new GovernedOutboundStore({ query: (sql, values) => db.query(sql, values) }, '10');
@@ -261,17 +315,22 @@ async function applyReconciliation(pool, { researchMissionId, approvalRef, confi
         await db.query('SELECT pg_advisory_xact_lock(261023,hashtext($1))', [key]);
       const queued = await db.query(`INSERT INTO scout_unenriched(client_id,company,website_url,domain,vertical,location,source,
         enrichment_attempts,last_attempt_at,notes)
-        SELECT 10,$1,$2,$3,$4,$5,'max_buffer_replenishment',0,NULL,$6
+        SELECT 10,$1,$2,$3,$4,$5,$7,0,NULL,$6
         WHERE NOT EXISTS (SELECT 1 FROM scout_unenriched u WHERE u.client_id=10
           AND (${require('../packages/scout/identity/BusinessIdentity').canonicalDomainSql('u.domain')}=lower($3)
             OR lower(trim(u.company))=lower(trim($1)))) RETURNING id`,
       [candidate.company, candidate.website_url || `https://${candidate.domain}`, candidate.domain, candidate.vertical, candidate.location,
-        `${candidate.notes || ''} | reconciled from research mission ${researchMissionId}`.trim()]);
+        `${candidate.notes || ''} | reconciled from research mission ${researchMissionId}`.trim(),
+        scope ? 'governed_research_reconciliation' : 'max_buffer_replenishment']);
       if (queued.rows.length) outcome.queued += 1; else outcome.alreadyQueued += 1;
       await db.query(`UPDATE scout_research_candidates SET reconciled_at=clock_timestamp(),reconciled_mission_id=$2,reconciled_queue_id=$3,
         reconcile_approval_ref=$4 WHERE id=$1 AND reconciled_at IS NULL`, [candidate.id, plan.targetMissionId, queued.rows[0]?.id == null ? null : String(queued.rows[0].id), approvalRef]);
     }
-    return { ...plan, ...outcome, applied: true, prospectsCreated: 0, preparationInvoked: false, sent: 0 };
+    const applied = { ...plan, ...outcome, applied: true, prospectsCreated: 0, preparationInvoked: false, sent: 0 };
+    if (scope) await db.query(`UPDATE scout_candidate_execution_receipts SET status='completed',
+      result=$2::jsonb, completed_at=clock_timestamp() WHERE authority_id=$1`,
+    [authority.id, JSON.stringify(applied)]);
+    return applied;
   });
 }
 
