@@ -46,7 +46,7 @@ function store() { const claimed=new Set(),events=[]; return {claimed,events,
 const contact = (c,override={}) => ({tenantId:'10',candidateId:c.id,premisesKey:premisesKey(c),
   sourceRef:'https://granite.example/team',sourceType:'official_website',observedAt,
   statement:'Operations director listed for Granite Distribution',professionalRole:'Operations director',
-  contactVerification:'unverified',...override});
+  organizationAffiliation:c.company,contactVerification:'unverified',...override});
 
 test('relationship review allows unknown buyer; current policy and ownership remain prerequisites',()=>{
   const {c,records,a}=assessment(); assert.equal(a.enrichmentReviewEligible,true);
@@ -130,7 +130,28 @@ test('isolated enrichment checkpoints, normalizes contact dimensions and never i
   assert.throws(()=>H.normalizeContactEvidence(c,premisesKey(c),contact(c,{contactRoute:'person@gmail.com'})),
     /business_contact_route_required/);
   assert.equal(H.normalizeContactEvidence(c,premisesKey(c),contact(c,{contactRoute:'ops@granite.example'}))
-    .contactRoute,'ops@granite.example');
+    .contactRoute,null);
+});
+test('email-specific suppression removes the contact route while preserving provider accounting',async()=>{
+  const {c,records,a}=assessment();const auth=authority('enrichment',c,a,{id:'suppressed-contact'});
+  const authorized=H.assessEnrichmentEligibility({candidate:c,records,authority:auth,
+    ownership:{kind:OWNERSHIP_KINDS.CLEAR},suppression:false,contactRestriction:false,
+    policy:{tenantId:'10',routingPolicyVersion:POLICY_VERSION,status:'allowed'},
+    reconciliation:{reconciledAt:observedAt,queueId:'queue-1'},queue:{id:'queue-1',eligibility:'eligible_now'}});
+  const s=store();let checks=0;
+  const result=await H.executeEnrichment({candidate:c,records,assessment:authorized,authority:auth,
+    queue:{id:'queue-1',eligibility:'eligible_now'},isolated:true,receiptStore:s,
+    provider:{async request(){return{provider:'synthetic',sourceType:'official_website',spendUsd:0,
+      findings:[contact(c,{contactRoute:'ops@granite.example'})]}}},
+    suppressContact:async finding=>{checks++;assert.equal(finding.contactRoute,'ops@granite.example');return 'suppressed';}});
+  assert.equal(checks,1);assert.equal(result.requests,1);assert.equal(result.spendUsd,0);
+  assert.equal(result.findings[0].contactRoute,null);
+  assert.equal(result.findings[0].postContactSuppression,'suppressed');
+  assert.deepEqual(s.events.map(x=>x.status),['claimed','request_checkpoint','response','completed']);
+  assert.equal(s.events[2].findings[0].contactRoute,null);
+  const handoff=H.buildHandoff({candidate:c,assessment:authorized,contactEvidence:result.findings});
+  assert.equal(handoff.contactEvidence[0].contactRoute,null);
+  assert.ok(handoff.executionRestrictions.includes('outbound_authority_required'));
 });
 test('one-time reconciliation requires exact mission-wide plan and durable claim',async()=>{
   const {c,records,a}=assessment();const auth=authority('reconciliation',c,a);const s=store();
@@ -189,4 +210,61 @@ test('governed facility exception requires matching verified category and curren
   assert.throws(()=>agentPolicy.governedVerticals(c,base),/maturity_assessment_reference_required/);
   const wrongTenant={...c,tenant_id:'11'};
   assert.throws(()=>agentPolicy.governedVerticals(wrongTenant,[...base,assessed]),/candidate_identity/);
+});
+
+const quarantine=require("../services/anchorEmailQuarantine");
+const { GovernedOutboundStore }=require("../services/governedOutboundStore");
+const identity={candidateId:'90',queueId:'queue-90',premisesKey:'site:90',
+  company:'Lamprey Health Care',domain:'lampreyhealth.org',website:'https://lampreyhealth.org/'};
+const decision={tenantId:'10',itemId:'item-1',envelopeId:'envelope-1',programId:'program-1',
+  missionId:'mission-1',canonicalId:'canonical-1',attemptToken:'2026-12-14 12:00:00+00',
+  recipientEmail:'person@other.org',prospectId:'prospect-1',companyId:'company-1',
+  candidateId:'91',expectedRevision:'1',companyNameKey:'otherorganization',
+  companyDomain:'other.org',expectedStatus:'uncertain',expectedReason:'uncertain',approvalRef:'approval-1'};
+function quarantineRow(overrides={}){
+  const d={...decision,...overrides};const digest=quarantine.decisionHash(d);
+  const row={id:`quarantine_${digest}`,decision_hash:digest,item_id:d.itemId,
+    envelope_id:d.envelopeId,program_id:d.programId,mission_id:d.missionId,
+    canonical_id:d.canonicalId,attempt_token:d.attemptToken,recipient_email:d.recipientEmail,
+    prospect_id:d.prospectId,company_id:d.companyId,candidate_id:d.candidateId,
+    expected_revision:d.expectedRevision,company_name_key:d.companyNameKey,
+    company_domain:d.companyDomain,expected_status:d.expectedStatus,
+    expected_reason:d.expectedReason,approval_ref:d.approvalRef,tenant_id:d.tenantId};
+  return row;
+}
+function db(quarantines=[],lifecycles=[]){return{async query(sql){
+  if(sql.includes('FROM anchor_email_quarantines'))return{rows:quarantines};
+  if(sql.includes('FROM acquisition_outbound_lifecycle'))return{rows:lifecycles};
+  throw Error('unexpected_sql');
+}};}
+test('pre-contact identity clears applicable holds without treating unknown email as cleared',async()=>{
+  const store=new GovernedOutboundStore(db(), '10');
+  assert.equal(await store.preContactSuppression(identity),null);
+  const result=await quarantine.assertPreContactNotQuarantined(db(),{tenantId:'10',
+    candidateId:identity.candidateId,queueId:identity.queueId,premisesKey:identity.premisesKey,
+    companyName:identity.company,companyDomain:identity.domain,website:identity.website});
+  assert.equal(result.emailSpecific,'unknown');
+});
+test('candidate, company, domain and canonical alias quarantine holds remain effective',async()=>{
+  for(const patch of [{candidateId:'90'},{companyNameKey:'lampreyhealthcare'},
+    {companyDomain:'lampreyhealth.org'}]){
+    const store=new GovernedOutboundStore(db([quarantineRow(patch)]),'10');
+    assert.equal(await store.preContactSuppression(identity),'anchor_email_quarantined_company_alias');
+  }
+  const store=new GovernedOutboundStore(db([], [{state:'suppressed',name:'Other Organization',
+    domain:'lampreyhealth.org',website:'https://lampreyhealth.org/'}]),'10');
+  assert.equal(await store.preContactSuppression(identity),'suppressed');
+  for(const row of [{state:'candidate_hold',candidate_id:'90'},
+    {state:'premises_hold',premises_key:'site:90'}])
+    assert.equal(await new GovernedOutboundStore(db([],[row]),'10').preContactSuppression(identity),row.state);
+});
+test('missing or ambiguous identity and unavailable or invalid suppression evidence fail closed',async()=>{
+  assert.equal(await new GovernedOutboundStore(db(),'10').preContactSuppression({...identity,queueId:''}),
+    'anchor_quarantine_candidate_identity_required');
+  assert.equal(await new GovernedOutboundStore(db(),'10').preContactSuppression({...identity,
+    website:'https://different.org/'}),'anchor_quarantine_company_identity_unknown');
+  assert.equal(await new GovernedOutboundStore(db([{...quarantineRow(),decision_hash:'0'.repeat(64)}]),'10')
+    .preContactSuppression(identity),'anchor_quarantine_invalid_record');
+  assert.equal(await new GovernedOutboundStore({async query(){throw Error('database_unavailable')}},'10')
+    .preContactSuppression(identity),'pre_contact_suppression_unavailable');
 });

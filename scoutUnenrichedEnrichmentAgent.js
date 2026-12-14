@@ -81,8 +81,9 @@ async function runGovernedCandidate({ db, authority, provider, now = new Date(),
   const store = new GovernedOutboundStore(db, '10');
   const ownership = await classifyInventoryOwnership(store, { company: candidate.company, domain: candidate.domain,
     website: candidate.website_url, location: candidate.location }, { pool: db, clientId: 10 });
-  const suppressed = await store.suppression({ candidateId: String(candidate.id), company: candidate.company,
-    domain: candidate.domain, email: '', companyId: '' });
+  const suppressed = await store.preContactSuppression({ candidateId: String(candidate.id),
+    queueId: String(queue.id), premisesKey: require('./services/scoutCandidateMaturity').premisesKey(candidate),
+    company: candidate.company, domain: candidate.domain, website: candidate.website_url });
   const assessment = H.assessEnrichmentEligibility({ candidate, records, ownership,
     reconciliation: { reconciledAt: candidate.reconciled_at, queueId: candidate.reconciled_queue_id }, queue,
     suppression: Boolean(suppressed), contactRestriction: Boolean(suppressed),
@@ -129,7 +130,9 @@ async function runGovernedCandidate({ db, authority, provider, now = new Date(),
           statement:`${request.provider} returned a professional contact route for ${candidate.company}` }] : [] };
     } };
   return H.executeEnrichment({ candidate, records, assessment, authority, queue,
-    provider:existingProvider, receiptStore, now, isolated });
+    provider:existingProvider, receiptStore, now, isolated,
+    suppressContact: async finding => store.suppression({ candidateId:String(candidate.id),
+      company:candidate.company,domain:candidate.domain,email:finding.contactRoute || '',companyId:'' }) });
 }
 
 function easternParts(now = new Date()) {

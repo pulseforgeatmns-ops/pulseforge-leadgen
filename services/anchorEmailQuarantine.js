@@ -86,20 +86,38 @@ async function assertNotQuarantined(db, { tenantId, prospectId, companyId, email
   return true;
 }
 
-async function assertCandidateNotQuarantined(db, { tenantId, companyName, companyDomain, email } = {}) {
+async function assertCandidateNotQuarantined(db, { tenantId, candidateId, companyName, companyDomain, email } = {}) {
   if (!text(String(tenantId || '')) || !text(companyName) || !text(companyDomain) || !text(email)) {
     fail('anchor_quarantine_candidate_identity_required');
   }
   const normalizedEmail = email.trim().toLowerCase();
   const candidate = companyIdentity({ name: companyName, domain: companyDomain });
   const { rows } = await db.query('SELECT * FROM anchor_email_quarantines WHERE tenant_id=$1 ORDER BY item_id', [String(tenantId)]);
-  if (rows.some(q => q.recipient_email === normalizedEmail)) fail('anchor_email_quarantined');
+  if (rows.some(q => q.recipient_email === normalizedEmail || (candidateId && q.candidate_id === String(candidateId))))
+    fail('anchor_email_quarantined');
   if (!rows.length) return true;
   if (rows.some(q => !verifiedQuarantine(q))) fail('anchor_quarantine_invalid_record');
   if (rows.some(q => candidate.companyNameKey === q.company_name_key || candidate.companyDomain === q.company_domain)) {
     fail('anchor_email_quarantined_company_alias');
   }
   return true;
+}
+
+// Contact research has no email yet. Check every identity that is available
+// before the provider boundary; the email-specific guard above remains intact.
+async function assertPreContactNotQuarantined(db, { tenantId, candidateId, queueId,
+  premisesKey, companyName, companyDomain, website } = {}) {
+  if (String(tenantId) !== '10' || !/^[1-9][0-9]*$/.test(String(candidateId || ''))
+    || !text(String(queueId || '')) || !text(String(premisesKey || '')))
+    fail('anchor_quarantine_candidate_identity_required');
+  const identity = companyIdentity({ name: companyName, domain: companyDomain, website });
+  const { rows } = await db.query('SELECT * FROM anchor_email_quarantines WHERE tenant_id=$1 ORDER BY item_id', ['10']);
+  if (rows.some(q => !verifiedQuarantine(q))) fail('anchor_quarantine_invalid_record');
+  if (rows.some(q => q.candidate_id === String(candidateId)
+    || q.company_name_key === identity.companyNameKey || q.company_domain === identity.companyDomain))
+    fail('anchor_email_quarantined_company_alias');
+  return { companyNameKey: identity.companyNameKey, companyDomain: identity.companyDomain,
+    emailSpecific: 'unknown' };
 }
 
 // Explicit UTC text preserves PostgreSQL microseconds independently of session TZ
@@ -246,4 +264,6 @@ async function applyQuarantine(pool, input) {
   return result?.halted ? { ...result, outcome: 'UNKNOWN', retryAllowed: false, applied: false } : result;
 }
 module.exports = { RECOVERY_LOCK_KEY, DECISION_KEYS, normalizeDecision, decisionHash, validAttemptToken,
-  requireQuarantine, assertNotQuarantined, assertCandidateNotQuarantined, listUnresolved, classifyBlockingRows, inspectQuarantine, applyQuarantine, identityLockKeys, companyIdentity, authoritativeDomain };
+  requireQuarantine, assertNotQuarantined, assertCandidateNotQuarantined, assertPreContactNotQuarantined,
+  listUnresolved, classifyBlockingRows, inspectQuarantine, applyQuarantine, identityLockKeys,
+  companyIdentity, authoritativeDomain };

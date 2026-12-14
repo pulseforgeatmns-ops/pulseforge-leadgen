@@ -10,7 +10,8 @@ const { randomUUID } = require('node:crypto');
 const { Client } = require('pg');
 const { startResearchOnlyHarness } = require('./helpers/scoutResearchOnlyFixture');
 const { createTrackedPostgresPool, closePostgresPool } = require('./helpers/closePostgresPool');
-const { buildRetainedImport, importToIsolatedStore, COHORT } = require('../services/scoutCandidateMaturityImport');
+const { buildRetainedImport, importToIsolatedStore, previewProductionImport,
+  executeProductionImport, COHORT } = require('../services/scoutCandidateMaturityImport');
 const { routeCandidate, POLICY_VERSION } = require('../services/scoutCandidateRouting');
 const { routeRef } = require('../services/scoutCandidateEnrichmentHandoff');
 const { premisesKey, VERSION } = require('../services/scoutCandidateMaturity');
@@ -99,8 +100,61 @@ test('SCOUT-P0-038A exact retained cohort: scoped reconciliation and isolated go
       VALUES($1,'10',$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12)`,
     [c.id,missionId,grantId,c.cycle_number,c.company,c.company.trim().toLowerCase(),c.domain,c.website_url,
       c.vertical,c.location,c.notes,c.discovered_at]);
-    const imported = await importToIsolatedStore(db,paths);
-    assert.equal(imported.candidates,25);
+    // Existing production qualification table represented as an empty isolated
+    // schema fixture. No definitive decisions are imported or written.
+    await db.query(`CREATE TABLE scout_candidate_commercial_qualifications (
+      research_candidate_id bigint PRIMARY KEY, tenant_id text NOT NULL)`);
+    const importContext={releaseRevision:'290bf0988334fca41bf95bf8d45a391653315402',isolatedFixture:true};
+    const preview=await previewProductionImport(db,paths,importContext);
+    assert.equal(preview.expectedRecords,37);
+    assert.equal(preview.newRecords,37);
+    assert.deepEqual(preview.candidateIds,COHORT.map(String));
+    assert.equal((await db.query('SELECT count(*)::int n FROM scout_candidate_maturity_records')).rows[0].n,0);
+    // Simulate bad reads at the connection boundary while retaining the real
+    // isolated PostgreSQL transaction and unchanged immutable cohort rows.
+    const alteredRead=(fragment,change)=>({async connect(){const client=await db.connect();return{
+      async query(sql,params){const result=await client.query(sql,params);
+        return sql.includes(fragment)?change(result):result;},release(){client.release();}};}});
+    await assert.rejects(previewProductionImport(alteredRead("to_regclass('public.scout_candidate_maturity_records')",
+      result=>({rows:[{...result.rows[0],maturity:null}]})),paths,importContext),/migration_prerequisites/);
+    const candidateQuery='FROM scout_research_candidates WHERE tenant_id';
+    for(const change of [result=>({rows:result.rows.slice(1)}),
+      result=>({rows:result.rows.map((row,i)=>i===0?{...row,tenant_id:'11'}:row)}),
+      result=>({rows:result.rows.map((row,i)=>i===0?{...row,company:'Changed Company'}:row)}),
+      result=>({rows:result.rows.map((row,i)=>i===0?{...row,location:'Other Premises'}:row)})])
+      await assert.rejects(previewProductionImport(alteredRead(candidateQuery,change),paths,importContext),
+        /cohort_identity|candidate_identity_drift/);
+    const productionIdentity=alteredRead('SELECT current_database() AS name',
+      ()=>({rows:[{name:'pulseforge_production'}]}));
+    productionIdentity.options=db.options;
+    await assert.rejects(importToIsolatedStore(productionIdentity,paths),/isolated_database_required/);
+    await assert.rejects(previewProductionImport(db,paths,{...importContext,isolatedFixture:false,
+      serverAddress:preview.serverAddress}),/production_database_identity/);
+    await assert.rejects(previewProductionImport(db,paths,{...importContext,releaseRevision:'bad'}),
+      /release_revision_required/);
+    const importAuthority={id:'isolated-cohort-import',kind:'import',tenantId:'10',missionId,grantId,
+      candidateIds:preview.candidateIds,database:preview.database,serverAddress:preview.serverAddress,
+      releaseRevision:preview.releaseRevision,snapshotSha256:preview.snapshotSha256,
+      sourcePlanSha256:preview.sourcePlanSha256,receiptSha256:preview.receiptSha256,
+      planHash:preview.planHash,executionRef:'SCOUT-P0-041-fixture',backupRef:'isolated-backup-fixture',
+      releaseApprovalRef:'isolated-approval-fixture',expiresAt:'2099-01-01T00:00:00Z'};
+    await assert.rejects(executeProductionImport(db,paths,importContext,{...importAuthority,planHash:'0'.repeat(64)}),
+      /import_authority_invalid/);
+    await assert.rejects(executeProductionImport(db,paths,importContext,undefined),/import_authority_invalid/);
+    await assert.rejects(executeProductionImport(db,paths,importContext,
+      {...importAuthority,releaseRevision:'0'.repeat(40)}),/import_authority_invalid/);
+    assert.equal((await db.query('SELECT count(*)::int n FROM scout_candidate_maturity_records')).rows[0].n,0);
+    const attempts=await Promise.allSettled([1,2].map(()=>executeProductionImport(db,paths,importContext,importAuthority)));
+    assert.equal(attempts.filter(x=>x.status==='fulfilled').length,1);
+    assert.equal(attempts.filter(x=>x.status==='rejected').length,1);
+    assert.equal(attempts.find(x=>x.status==='fulfilled').value.inserted,37);
+    const afterImport=await previewProductionImport(db,paths,importContext);
+    assert.equal(afterImport.newRecords,0);
+    assert.equal(afterImport.existingRecords,37);
+    await assert.rejects(executeProductionImport(db,paths,importContext,importAuthority),
+      /import_authority_invalid|import_authority_consumed/);
+    await assert.rejects(executeProductionImport(db,paths,importContext,
+      {...importAuthority,id:'stale-plan-replay'}),/import_authority_invalid/);
     assert.equal((await importToIsolatedStore(db,paths)).inserted,0);
     await db.query('ALTER TABLE anchor_email_recovery_control RENAME TO anchor_email_recovery_control_parked');
     process.env.ANCHOR_EMAIL_RECOVERY_MAINTENANCE='false';
@@ -151,11 +205,6 @@ test('SCOUT-P0-038A exact retained cohort: scoped reconciliation and isolated go
       {routingAssessmentRef:'stale-assessment'},{expiresAt:'2020-01-01T00:00:00Z'}])
       await assert.rejects(agent.runGovernedCandidate({db,authority:{...trialAuthority,...patch},
         provider:noCall,isolated:true}));
-    await db.query(`INSERT INTO acquisition_outbound_lifecycle(tenant_id,email,company_id,state,suppressed)
-      VALUES('10','','','suppressed',true)`);
-    await assert.rejects(agent.runGovernedCandidate({db,authority:trialAuthority,provider:noCall,isolated:true}),
-      /governed_eligibility_blocked/);
-    await db.query("DELETE FROM acquisition_outbound_lifecycle WHERE tenant_id='10' AND email=''");
     await db.query(`INSERT INTO companies(id,client_id,name,domain,website)
       VALUES('isolated-owned',10,$1,$2,$3)`, [first.company,first.domain,`https://${first.domain}`]);
     await db.query(`INSERT INTO prospects(id,client_id,company_id,email,do_not_contact,is_synthetic,
@@ -190,7 +239,8 @@ test('SCOUT-P0-038A exact retained cohort: scoped reconciliation and isolated go
           sourceRef:'https://fixtures.example.invalid/synthetic-professional-contact',
           sourceType:'official_website',observedAt:new Date().toISOString(),
           statement:'Synthetic test data: facilities manager professional role only',
-          professionalRole:'Facilities manager',contactVerification:'unverified'}]};}};
+          professionalRole:'Facilities manager',organizationAffiliation:c.company,
+          contactVerification:'unverified'}]};}};
       const result=id===90 ? await (async()=>{
         const attempts=await Promise.allSettled([agent.runGovernedCandidate({db,authority:auth,provider,isolated:true}),
           agent.runGovernedCandidate({db,authority:auth,provider,isolated:true})]);
@@ -207,7 +257,8 @@ test('SCOUT-P0-038A exact retained cohort: scoped reconciliation and isolated go
     assert.equal(calls,4);
     const receipts=(await db.query(`SELECT authority_id,kind,candidate_ids,request_count,reserved_spend_usd,status,result
       FROM scout_candidate_execution_receipts ORDER BY authority_id`)).rows;
-    assert.equal(receipts.length,5);
+    assert.equal(receipts.length,6);
+    assert.equal(receipts.filter(x=>x.kind==='import'&&x.status==='completed').length,1);
     assert.equal(receipts.filter(x=>x.kind==='enrichment'&&x.status==='completed'&&x.request_count===1
       && Number(x.reserved_spend_usd)===0).length,4);
     const final=(await db.query(`SELECT

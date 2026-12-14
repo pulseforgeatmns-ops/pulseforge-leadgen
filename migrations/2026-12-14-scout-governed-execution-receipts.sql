@@ -1,9 +1,9 @@
 -- SCOUT-P0-038. Operator migration only; never run by application startup.
--- One durable claim per explicit reconciliation or enrichment authority.
+-- One durable claim per explicit reconciliation, enrichment or import authority.
 BEGIN;
 CREATE TABLE IF NOT EXISTS scout_candidate_execution_receipts (
   authority_id text PRIMARY KEY,
-  kind text NOT NULL CHECK (kind IN ('reconciliation','enrichment')),
+  kind text NOT NULL CHECK (kind IN ('reconciliation','enrichment','import')),
   tenant_id text NOT NULL CHECK (tenant_id='10'),
   research_mission_id text NOT NULL,
   candidate_ids bigint[] NOT NULL CHECK (cardinality(candidate_ids)>0),

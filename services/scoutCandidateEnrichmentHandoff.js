@@ -146,7 +146,9 @@ function normalizeContactEvidence(candidate, key, finding) {
   return { tenantId: TENANT, candidateId: Number(candidate.id), premisesKey: key,
     contactIdentity: finding.contactIdentity || null, professionalRole: finding.professionalRole || null,
     organizationAffiliation: finding.organizationAffiliation || null,
-    contactRoute: finding.contactRoute || null, contactVerification: finding.contactVerification || 'unverified',
+    contactRoute: finding.postContactSuppression === 'clear' ? finding.contactRoute || null : null,
+    postContactSuppression: finding.postContactSuppression || 'unverified',
+    contactVerification: finding.contactVerification || 'unverified',
     potentialPurchasingResponsibility: finding.potentialPurchasingResponsibility || 'unknown',
     confirmedPurchasingAuthority: 'unknown', purchasingAuthorityEvidenceRef: null,
     procurementRelationship: 'unknown', cleaningServiceScope: 'unknown', buyingIntent: 'unknown',
@@ -154,7 +156,7 @@ function normalizeContactEvidence(candidate, key, finding) {
     statement: finding.statement };
 }
 async function executeEnrichment({ candidate, records, assessment, authority, queue, provider, receiptStore,
-  now = new Date(), isolated = false }) {
+  suppressContact, now = new Date(), isolated = false }) {
   if (!isolated && provider?.boundToExisting !== true) deny('existing_provider_boundary_required');
   const key = premisesKey(candidate);
   validateAuthority(authority, 'enrichment', candidate, key, true, now);
@@ -165,6 +167,7 @@ async function executeEnrichment({ candidate, records, assessment, authority, qu
   if (!assessment.executionPermitted || !queue?.id || queue.eligibility !== 'eligible_now') deny('existing_enrichment_prerequisites');
   if (!provider?.request || !receiptStore?.claim || !receiptStore?.append || !receiptStore?.reserve)
     deny('durable_ports_required');
+  if (!isolated && typeof suppressContact !== 'function') deny('post_contact_suppression_required');
   const receipt = { authorityId: authority.id, kind: 'enrichment', tenantId: TENANT,
     candidateId: Number(candidate.id), queueId: String(queue.id), premisesKey: key,
     requests: 0, spendUsd: 0, status: 'claimed' };
@@ -185,7 +188,21 @@ async function executeEnrichment({ candidate, records, assessment, authority, qu
         || response.spendUsd > Number(authority.providerCostUsd?.[request.provider])
         || receipt.spendUsd + response.spendUsd > authority.maxSpendUsd) deny('provider_or_spend_bound');
       receipt.spendUsd += response.spendUsd;
-      const normalized = (response.findings || []).map(x => normalizeContactEvidence(candidate, key, x));
+      const normalized = [];
+      for (const raw of response.findings || []) {
+        if (String(raw.organizationAffiliation || '').trim().toLowerCase()
+          !== String(candidate.company || '').trim().toLowerCase()) deny('organization_affiliation_required');
+        const base = normalizeContactEvidence(candidate, key, { ...raw, postContactSuppression:'clear' });
+        let suppression = 'unverified';
+        if (base.contactRoute && suppressContact) {
+          try { suppression = await suppressContact(base) || 'clear'; }
+          catch (error) { suppression = error.code || 'suppression_unavailable'; }
+        }
+        normalized.push(normalizeContactEvidence(candidate, key, {
+          ...raw, contactRoute: suppression === 'clear' ? base.contactRoute : null,
+          postContactSuppression:suppression,
+        }));
+      }
       findings.push(...normalized);
       await receiptStore.append(authority.id, { status: 'response', request,
         spendUsd: receipt.spendUsd, findings: normalized });

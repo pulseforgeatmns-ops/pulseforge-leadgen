@@ -346,6 +346,25 @@ class GovernedOutboundStore {
       || [row.email, row.domain, row.website, ...(row.emails || [])].some(value => domains.has(ownershipDomain(value))))
       ? 'ao_owned_alias' : null;
   }
+  async preContactSuppression(item) {
+    try {
+      const identity = await require('./anchorEmailQuarantine').assertPreContactNotQuarantined(this.pool, {
+        tenantId:this.tenantId, candidateId:item.candidateId, queueId:item.queueId,
+        premisesKey:item.premisesKey, companyName:item.company,
+        companyDomain:item.domain, website:item.website,
+      });
+      const { rows } = await this.pool.query(`SELECT l.state,to_jsonb(l)->>'candidate_id' AS candidate_id,
+        to_jsonb(l)->>'premises_key' AS premises_key,c.name,c.domain,c.website
+        FROM acquisition_outbound_lifecycle l
+        LEFT JOIN companies c ON c.id::text=l.company_id AND c.client_id=10
+        WHERE l.tenant_id='10' AND l.suppressed=true`);
+      const hit = rows.find(row => row.candidate_id===String(item.candidateId)
+        || row.premises_key===String(item.premisesKey)
+        || ownershipNameKey(row.name)===identity.companyNameKey
+        || [row.domain,row.website].some(value=>ownershipDomain(value)===identity.companyDomain));
+      return hit ? hit.state || 'pre_contact_suppression_unavailable' : null;
+    } catch (error) { return error.code || 'pre_contact_suppression_unavailable'; }
+  }
   async suppression(item, ignoreMissionId = '', ignoreItemId = '') {
     try {
       const prospectId = item.prospectId || item.prospect_id;
@@ -357,6 +376,7 @@ class GovernedOutboundStore {
       } else {
         await recovery.assertCandidateNotQuarantinedWhenInstalled(this.pool, {
           tenantId: this.tenantId,
+          candidateId: item.candidateId,
           companyName: item.company || item.name,
           companyDomain: item.domain || item.website || item.website_url,
           email: item.email,

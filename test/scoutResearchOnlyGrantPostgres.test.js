@@ -619,7 +619,8 @@ async function run(t, part) {
           tenantId:'10',candidateId:Number(scopedCandidate.id),premisesKey:key,
           sourceRef:'https://synthetic.example/team',sourceType:'official_website',
           observedAt:'2026-12-14T00:00:00Z',statement:'Synthetic operations role listed',
-          professionalRole:'Operations director',contactVerification:'unverified' }] }; } };
+          professionalRole:'Operations director',organizationAffiliation:scopedCandidate.company,
+          contactVerification:'unverified' }] }; } };
       const agent = require('../scoutUnenrichedEnrichmentAgent');
       const paused = process.env.ANCHOR_RESEARCH_PROVIDERS_PAUSED;
       let ordinary;
