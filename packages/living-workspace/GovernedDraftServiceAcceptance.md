@@ -1,54 +1,59 @@
-# Governed draft service acceptance (004D)
+# Governed draft service acceptance (004G)
 
-Status: repository-only acceptance. The service has no HTTP route or runtime
-consumer. This document records the permissions enforced by the internal 004C
-service; it does not grant production activation.
+Status: operator-approved interim authorization and retention policy, enforced
+in the isolated repository service. The service has no HTTP route or runtime
+consumer. This approval does not grant production activation.
 
 ## Operation policy
 
 | Operation | Admin | Manager | Viewer | Client and other roles |
 | --- | --- | --- | --- | --- |
 | Create draft | Authorized tenant | Bound tenant | Deny | Deny |
-| Read or list drafts | Authorized tenant | Bound tenant | Bound tenant | Deny |
+| Read or list drafts | Authorized tenant | Bound tenant | Deny | Deny |
 | Append revision | Authorized tenant | Bound tenant | Deny | Deny |
 | Refresh recipient evidence | Authorized tenant | Bound tenant | Deny | Deny |
-| Derive readiness | Authorized tenant | Bound tenant | Bound tenant | Deny |
+| Derive readiness | Authorized tenant | Bound tenant | Deny | Deny |
 | Record content review | Explicit human control, authorized tenant | Explicit human control, bound tenant | Deny | Deny |
-| Read revision and receipt history | Authorized tenant | Bound tenant | Bound tenant | Deny |
+| Read revision and receipt history | Authorized tenant | Bound tenant | Deny | Deny |
 | Administrative access | Existing authenticated admin, selected authorized tenant | No elevated access | Deny | Deny |
 
 All operations require a trusted server session, a currently active database
 user with an unchanged role, and an active operator-switchable tenant. A
 non-admin user must have a current `users.client_id` matching the active
-tenant; an unbound manager or viewer is denied. Impersonation is denied.
+tenant; an unbound manager is denied. Viewer access is denied regardless of
+tenant binding. Impersonation is denied.
 Unknown and foreign-tenant artifacts have the same bounded `unavailable`
-result. Viewer access follows the existing operator read surface, and is
-tenant-scoped. A review additionally requires an explicit authenticated human
+result. A review additionally requires an explicit authenticated human
 control event; conversation text cannot invoke it. The service does not accept
 client-supplied actor, role, or tenant fields as authority.
 
-This is the minimum repository matrix carried forward from the 004B design
-and compatible with existing Command Deck operator roles. Product authorization
-of **manager review authority** and **viewer visibility of draft content and
-history** remains an operator decision before any live endpoint is designed.
-No new role or production permission is created here.
+The 004G operator decision approves admin and tenant-bound manager access,
+including exact-content review, and denies viewers, clients, and other roles.
+This domain-specific denial is stricter than general Command Deck read access.
+No existing production endpoint or role grant is changed. Live human-control
+binding still requires separate implementation and verification.
 
 ## Retention and safe disable
 
-Drafts, revisions, receipts, and audit records have no automatic expiry or
-cascade deletion. Revision, receipt, and audit rows reject update and delete;
-the guarded rollback refuses nonempty tables. The existing repository does not
+The approved interim policy has no automatic expiry, purge, or cascade deletion
+for active or abandoned drafts, immutable revisions, review receipts, audit
+records, and recipient-evidence snapshots attached to revisions. Legal holds
+remain protected by preserving records. Revision, receipt, and audit rows
+reject update and delete; the guarded rollback refuses nonempty tables. The
+existing repository does not
 establish a domain-wide retention period or a lawful erasure/redaction
-procedure for these email artifacts. Those two decisions are unresolved and
-block production activation. Do not infer a default from another domain.
+procedure for these email artifacts. Final durations, legal-hold handling
+details, and an erasure design are unresolved production blockers. Do not
+infer a default from another domain.
 
 Safe disable means leave the internal service unmounted, preserve all rows,
-and perform no migration or data deletion. In the isolated database,
+and perform no migration or data deletion. Tenant closure disables access
+without automatically destroying records. In the isolated database,
 deactivating or making a tenant non-switchable causes service reads and writes
 to fail closed; restoring the tenant permits reads of unchanged rows. If a
 future endpoint is introduced, it needs its own default-off feature control,
 CSRF, request identity validation, and operational rollback plan. None exists
-in 004D.
+in 004G.
 
 ## Schema acceptance boundary
 

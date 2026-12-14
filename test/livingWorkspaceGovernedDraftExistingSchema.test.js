@@ -82,6 +82,8 @@ test('004D accepts 004C against existing tenant, auth, CRM and AMO schema', asyn
   const service = createGovernedDraftService({ pool: db });
   const manager = principal(2, 'manager');
   const viewer = principal(3, 'viewer');
+  const admin = { ...principal(1, 'admin'),
+    user: { id: 1, role: 'admin', client_id: null, active: true } };
 
   await t.test('migration preserves source records and tenant foreign keys', async () => {
     const after = await db.query(`SELECT
@@ -128,12 +130,12 @@ test('004D accepts 004C against existing tenant, auth, CRM and AMO schema', asyn
     assert.equal(review.receipt.sendAuthority, false);
     assert.equal((await service.getReadiness({ context: manager,
       artifactId: made.artifact.id })).readiness.state, 'content_review_approved');
-    assert.equal((await service.getDraft({ context: viewer,
+    assert.equal((await service.getDraft({ context: manager,
       artifactId: made.artifact.id })).revision.id, selected.revision.id);
-    assert.ok((await service.listDrafts({ context: viewer })).artifacts.some(a => a.id === made.artifact.id));
-    assert.equal((await service.listRevisions({ context: viewer,
+    assert.ok((await service.listDrafts({ context: manager })).artifacts.some(a => a.id === made.artifact.id));
+    assert.equal((await service.listRevisions({ context: manager,
       artifactId: made.artifact.id })).revisions.length, 2);
-    assert.equal((await service.listContentReviews({ context: viewer,
+    assert.equal((await service.listContentReviews({ context: manager,
       artifactId: made.artifact.id })).reviews.length, 1);
     const unchanged = await service.refreshRecipientEvidence({ context: manager,
       artifactId: made.artifact.id, expectedRevisionId: selected.revision.id,
@@ -150,12 +152,82 @@ test('004D accepts 004C against existing tenant, auth, CRM and AMO schema', asyn
     assert.equal(changed.revision.recipientEvidence.eligibility, 'blocked');
   });
 
-  await t.test('unbound, cross-tenant, client and viewer writes fail closed', async () => {
+  await t.test('admin can use all operations; human control is required for review', async () => {
+    await db.query(`UPDATE prospects SET do_not_contact=false WHERE id=$1`, [prospectId]);
+    const made = await service.createDraft({ context: admin, idempotencyKey: key() });
+    assert.equal(made.ok, true, JSON.stringify(made));
+    const saved = await service.appendRevision({ context: admin,
+      artifactId: made.artifact.id, expectedRevisionId: null, recipientRef: prospectId,
+      content, idempotencyKey: key() });
+    assert.equal(saved.ok, true, JSON.stringify(saved));
+    assert.equal((await service.getDraft({ context: admin,
+      artifactId: made.artifact.id })).revision.id, saved.revision.id);
+    const adminOtherTenant = { ...admin, activeTenantId: '11' };
+    assert.equal((await service.getDraft({ context: adminOtherTenant,
+      artifactId: made.artifact.id })).code, 'unavailable');
+    assert.equal((await service.listDrafts({ context: adminOtherTenant })).artifacts.length, 0);
+    assert.ok((await service.listDrafts({ context: admin })).artifacts.some(a => a.id === made.artifact.id));
+    assert.equal((await service.getReadiness({ context: admin,
+      artifactId: made.artifact.id })).readiness.state, 'ready_for_content_review');
+    const reviewArgs = { artifactId: made.artifact.id,
+      expectedRevisionId: saved.revision.id,
+      expectedContentDigest: saved.revision.contentDigest,
+      expectedRecipientRef: prospectId,
+      expectedEvidenceVersion: saved.revision.recipientEvidence.evidenceVersion,
+      expectedEvidenceDigest: digest(saved.revision.recipientEvidence),
+      decision: 'approved', action: 'approve_content_review', idempotencyKey: key() };
+    assert.equal((await service.submitContentReview({ context: admin, ...reviewArgs })).code,
+      'unauthorized_review');
+    const approved = await service.submitContentReview({
+      context: { ...admin, humanControl: true }, ...reviewArgs });
+    assert.equal(approved.ok, true, JSON.stringify(approved));
+    assert.equal(approved.receipt.authorityScope, 'content_review_only');
+    assert.equal(approved.receipt.sendAuthority, false);
+    assert.equal((await service.listRevisions({ context: admin,
+      artifactId: made.artifact.id })).revisions.length, 1);
+    assert.equal((await service.listContentReviews({ context: admin,
+      artifactId: made.artifact.id })).reviews.length, 1);
+    assert.equal((await service.refreshRecipientEvidence({ context: admin,
+      artifactId: made.artifact.id, expectedRevisionId: saved.revision.id,
+      idempotencyKey: key() })).unchanged, true);
+  });
+
+  await t.test('viewer is denied every operation regardless of tenant binding', async () => {
+    const made = await service.createDraft({ context: manager, idempotencyKey: key() });
+    const attempts = [
+      service.createDraft({ context: viewer, idempotencyKey: key() }),
+      service.getDraft({ context: viewer, artifactId: made.artifact.id }),
+      service.listDrafts({ context: viewer }),
+      service.appendRevision({ context: viewer, artifactId: made.artifact.id,
+        expectedRevisionId: null, recipientRef: null, content, idempotencyKey: key() }),
+      service.refreshRecipientEvidence({ context: viewer, artifactId: made.artifact.id,
+        expectedRevisionId: 'a'.repeat(64), idempotencyKey: key() }),
+      service.getReadiness({ context: viewer, artifactId: made.artifact.id }),
+      service.submitContentReview({ context: { ...viewer, humanControl: true },
+        artifactId: made.artifact.id, action: 'approve_content_review',
+        decision: 'approved', idempotencyKey: key() }),
+      service.listRevisions({ context: viewer, artifactId: made.artifact.id }),
+      service.listContentReviews({ context: viewer, artifactId: made.artifact.id }),
+    ];
+    for (const result of await Promise.all(attempts))
+      assert.deepEqual(result, { ok: false, code: 'forbidden' });
+    await db.query("UPDATE users SET role='viewer' WHERE id=2");
+    assert.equal((await service.getDraft({ context: manager,
+      artifactId: made.artifact.id })).code, 'forbidden');
+    assert.equal((await service.listDrafts({ context: manager })).code, 'forbidden');
+    await db.query("UPDATE users SET role='manager' WHERE id=2");
+    assert.equal((await service.getDraft({ context: manager,
+      artifactId: made.artifact.id })).ok, true);
+  });
+
+  await t.test('unbound, cross-tenant, client and unknown roles fail closed', async () => {
     const made = await service.createDraft({ context: manager, idempotencyKey: key() });
     assert.equal((await service.getDraft({ context: principal(6, 'manager', 11),
       artifactId: made.artifact.id })).code, 'unavailable');
     assert.equal((await service.listDrafts({ context: principal(5, 'manager', 10) })).code, 'forbidden');
     assert.equal((await service.listDrafts({ context: principal(4, 'client') })).code, 'forbidden');
+    assert.equal((await service.listDrafts({ context: { ...manager,
+      user: { ...manager.user, role: 'unknown' } } })).code, 'forbidden');
     assert.equal((await service.createDraft({ context: viewer, idempotencyKey: key() })).code, 'forbidden');
     assert.equal((await service.submitContentReview({ context: { ...manager, humanControl: false },
       artifactId: made.artifact.id, action: 'approve_content_review', decision: 'approved',
@@ -173,6 +245,31 @@ test('004D accepts 004C against existing tenant, auth, CRM and AMO schema', asyn
     await db.query('UPDATE clients SET operator_switchable=true WHERE id=10');
     assert.equal((await service.getDraft({ context: manager,
       artifactId: made.artifact.id })).ok, true);
+    await db.query('UPDATE clients SET active=false WHERE id=10');
+    assert.equal((await service.getDraft({ context: manager,
+      artifactId: made.artifact.id })).code, 'forbidden');
+    await db.query('UPDATE clients SET active=true WHERE id=10');
+    assert.equal((await service.getDraft({ context: manager,
+      artifactId: made.artifact.id })).ok, true);
+  });
+
+  await t.test('old drafts and their audit remain without expiry or purge', async () => {
+    const oldService = createGovernedDraftService({ pool: db,
+      clock: () => new Date('2020-01-01T00:00:00.000Z') });
+    const made = await oldService.createDraft({ context: manager, idempotencyKey: key() });
+    assert.equal(made.ok, true, JSON.stringify(made));
+    const revision = await oldService.appendRevision({ context: manager,
+      artifactId: made.artifact.id, expectedRevisionId: null,
+      recipientRef: null, content, idempotencyKey: key() });
+    assert.equal(revision.ok, true, JSON.stringify(revision));
+    assert.equal((await service.getDraft({ context: manager,
+      artifactId: made.artifact.id })).revision.id, revision.revision.id);
+    const audit = await db.query(`SELECT event FROM living_workspace_email_audit
+      WHERE tenant_id=10 AND artifact_id=$1 ORDER BY at`, [made.artifact.id]);
+    assert.deepEqual(audit.rows.map(row => row.event), ['created', 'revision_created']);
+    await assert.rejects(db.query(`DELETE FROM living_workspace_email_audit
+      WHERE tenant_id=10 AND artifact_id=$1`, [made.artifact.id]),
+    /living_workspace_history_immutable/);
   });
 
   await t.test('guarded rollback refuses populated tables', async () => {
