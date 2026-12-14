@@ -279,6 +279,10 @@ async function applyReconciliation(pool, { researchMissionId, approvalRef, confi
       if (prior) {
         if (prior.authority_hash !== hash(authority) || prior.status !== 'completed')
           fail('research_reconcile_authority_consumed');
+        if (hash(prior.result.scope || []) !== hash(scope.candidates.map(x => ({
+          id:String(x.id),premisesKey:x.premisesKey,maturityAssessmentRef:x.maturityAssessmentRef,
+          routingAssessmentRef:x.routingAssessmentRef,routingPolicyVersion:x.routingPolicyVersion,
+        })).sort((a,b)=>Number(a.id)-Number(b.id)))) fail('research_reconcile_scope_changed');
         return prior.result;
       }
     }
@@ -322,6 +326,7 @@ async function applyReconciliation(pool, { researchMissionId, approvalRef, confi
       [candidate.company, candidate.website_url || `https://${candidate.domain}`, candidate.domain, candidate.vertical, candidate.location,
         `${candidate.notes || ''} | reconciled from research mission ${researchMissionId}`.trim(),
         scope ? 'governed_research_reconciliation' : 'max_buffer_replenishment']);
+      if (scope && !queued.rows.length) fail('research_reconcile_scoped_queue_collision');
       if (queued.rows.length) outcome.queued += 1; else outcome.alreadyQueued += 1;
       await db.query(`UPDATE scout_research_candidates SET reconciled_at=clock_timestamp(),reconciled_mission_id=$2,reconciled_queue_id=$3,
         reconcile_approval_ref=$4 WHERE id=$1 AND reconciled_at IS NULL`, [candidate.id, plan.targetMissionId, queued.rows[0]?.id == null ? null : String(queued.rows[0].id), approvalRef]);

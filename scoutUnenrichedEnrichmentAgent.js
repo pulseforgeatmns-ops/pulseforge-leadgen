@@ -31,7 +31,9 @@ async function runGovernedCandidate({ db, authority, provider, now = new Date(),
     || !provider?.request || authority.maxSpendUsd !== 0)
     : (provider != null || authority?.providers?.length !== 1
       || !['prospeo','hunter'].includes(authority.providers[0])
-      || JSON.stringify(authority.sourceTypes) !== JSON.stringify(['provider_api'])))
+      || JSON.stringify(authority.sourceTypes) !== JSON.stringify(['provider_api'])
+      || !Number.isFinite(authority.providerCostUsd?.[authority.providers[0]])
+      || authority.providerCostUsd[authority.providers[0]] <= 0))
     throw Object.assign(new Error('governed_provider_contract'), { code: 'governed_provider_contract' });
   const H = require('./services/scoutCandidateEnrichmentHandoff');
   const { hash } = require('./services/scoutBoundedAcquisitionBudget');
@@ -46,7 +48,7 @@ async function runGovernedCandidate({ db, authority, provider, now = new Date(),
   if (String(authority.queueId || '') !== String(candidate.reconciled_queue_id))
     throw Object.assign(new Error('governed_queue_identity'), { code: 'governed_queue_identity' });
   const queue = (await db.query(`SELECT u.*,(${ENRICHMENT_ELIGIBILITY_SQL}) AS eligibility
-    FROM scout_unenriched u WHERE u.client_id=10 AND u.id::text=$4`,
+    FROM scout_unenriched u WHERE u.client_id=$1 AND u.id::text=$4`,
   [10, DEFAULT_MAX_ATTEMPTS, DEFAULT_RETRY_HOURS, String(candidate.reconciled_queue_id), ANCHOR_PRIORITY_VERTICALS])).rows[0];
   if (!queue || queue.source !== 'governed_research_reconciliation'
     || queue.eligibility !== 'eligible_now'

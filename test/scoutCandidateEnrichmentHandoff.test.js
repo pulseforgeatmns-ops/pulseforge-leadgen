@@ -66,7 +66,8 @@ test('authority kinds, scope, expiration, consumption and bounded provider polic
   const {c,a}=assessment();
   for(const patch of [{tenantId:'11'},{candidateId:501},{premisesKey:'other'},
     {routingPolicyVersion:'old'},{expiresAt:'2020-01-01T00:00:00Z'},{consumed:true},
-    {maxRequests:0},{objectives:['outbound']},{providers:[]},{maxSpendUsd:-1}])
+    {maxRequests:0},{objectives:['outbound']},{providers:[]},{maxSpendUsd:-1},
+    {providerCostUsd:{synthetic:1}}])
     assert.equal(H.validateAuthority(authority('enrichment',c,a,patch),'enrichment',c,premisesKey(c),false).valid,false);
   assert.equal(H.validateAuthority(authority('reconciliation',c,a),'enrichment',c,premisesKey(c),false).valid,false);
 });
@@ -136,6 +137,18 @@ test('one-time reconciliation requires exact mission-wide plan and durable claim
   const fresh=store();await assert.rejects(H.executeReconciliation({candidate:c,records,assessment:a,authority:auth,
     missionId:'mission-test',pool:{},receiptStore:fresh,reconciliation:many,isolated:true}),/mission_wide_reconciliation_scope/);
   assert.equal(fresh.claimed.size,0);
+});
+test('a failed durable reservation prevents provider invocation and records a failure receipt',async()=>{
+  const {c,records,a}=assessment();const auth=authority('enrichment',c,a);
+  const authorized=H.assessEnrichmentEligibility({candidate:c,records,authority:auth,
+    ownership:{kind:OWNERSHIP_KINDS.CLEAR},suppression:false,contactRestriction:false,
+    policy:{tenantId:'10',routingPolicyVersion:POLICY_VERSION,status:'allowed'},
+    reconciliation:{reconciledAt:observedAt,queueId:'queue-1'},queue:{id:'queue-1',eligibility:'eligible_now'}});
+  const s=store();s.reserve=async()=>false;let calls=0;
+  await assert.rejects(H.executeEnrichment({candidate:c,records,assessment:authorized,authority:auth,
+    queue:{id:'queue-1',eligibility:'eligible_now'},provider:{async request(){calls++}},
+    receiptStore:s,isolated:true}),/request_or_spend_ceiling/);
+  assert.equal(calls,0);assert.deepEqual(s.events.map(x=>x.status),['claimed','failed']);
 });
 test('retained cohort has four review eligible, 21 identity review, no execution authority',{
   skip:!Object.values(paths).every(p=>fs.existsSync(p))},()=>{
