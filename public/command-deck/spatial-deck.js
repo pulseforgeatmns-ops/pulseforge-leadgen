@@ -71,6 +71,8 @@
   let canonicalTenant = null;
   let canonicalScope = null;
   let canonicalState = null;
+  // Dormant Max navigation boundary. Live session binding is intentionally absent.
+  let canonicalNavigationIdentity = null;
   let suppressCanonicalClick = false;
 
   const handlers = {
@@ -1304,6 +1306,7 @@
 
   function renderCanonical(projection, { operatorId = null, activeTenant = null } = {}) {
     if (!els.deck) bindElements();
+    canonicalNavigationIdentity = null;
     if (!projection || !/^[1-9]\d*$/.test(String(projection.tenantId))
       || (activeTenant != null && String(projection.tenantId) !== String(activeTenant))) {
       resetCanonical(); return false;
@@ -1330,13 +1333,50 @@
 
   function resetCanonical() {
     canonicalProjection = null; canonicalTenant = null; canonicalScope = null;
-    canonicalState = null; suppressCanonicalClick = false;
+    canonicalState = null; canonicalNavigationIdentity = null; suppressCanonicalClick = false;
     document.body.classList.remove('lw-active');
     delete document.body.dataset.lwMode;
     if (els.canonical) { els.canonical.hidden = true; els.canonical.replaceChildren(); }
     if (els.modes) els.modes.hidden = true;
     if (els.pin) els.pin.hidden = true;
     if (els.lock) els.lock.hidden = true;
+  }
+
+  function bindCanonicalNavigationIdentity(identity) {
+    if (!canonicalProjection || !canonicalScope || !identity
+      || String(identity.tenantId) !== canonicalTenant
+      || !String(identity.actorId || '').trim()
+      || !canonicalScope.includes(`:${encodeURIComponent(String(identity.actorId))}:${canonicalTenant}:`)
+      || !Number.isSafeInteger(identity.requestGeneration)
+      || identity.requestGeneration < 0
+      || !Number.isSafeInteger(identity.sessionGeneration)
+      || identity.sessionGeneration < 0) return false;
+    canonicalNavigationIdentity = { tenantId: canonicalTenant,
+      actorId: String(identity.actorId), requestGeneration: identity.requestGeneration,
+      sessionGeneration: identity.sessionGeneration };
+    return true;
+  }
+
+  function consumeCanonicalNavigation(action) {
+    const bound = canonicalNavigationIdentity;
+    if (!bound || !action || action.type !== 'reveal_canonical_object'
+      || String(action.tenantId) !== bound.tenantId
+      || String(action.actorId) !== bound.actorId
+      || action.requestGeneration !== bound.requestGeneration
+      || action.sessionGeneration !== bound.sessionGeneration
+      || !canonicalState || !canonicalById(action.targetId)
+      || (action.mode != null && !['explore', 'focus', 'spatial'].includes(action.mode))) return null;
+    if (action.mode) setCanonicalMode(action.mode);
+    selectCanonical(action.targetId);
+    const card = [...(els.canonical?.querySelectorAll('[data-object-id]') || [])]
+      .find(node => node.dataset.objectId === action.targetId && node.getAttribute('aria-pressed') === 'true');
+    const detail = els.canonical?.querySelector('.lw-detail');
+    const revealed = !els.canonical.hidden && canonicalState.selectedId === action.targetId
+      && (card || (detail && (canonicalState.mode === 'focus'
+        || (canonicalState.following && canonicalState.selectedId === action.targetId))));
+    return revealed ? { status: 'surface_rendered', type: action.type,
+      tenantId: bound.tenantId, targetId: action.targetId,
+      requestGeneration: bound.requestGeneration, sessionGeneration: bound.sessionGeneration } : null;
   }
 
   function renderRecentConversations() {
@@ -1515,6 +1555,8 @@
     render,
     renderCanonical,
     resetCanonical,
+    bindCanonicalNavigationIdentity,
+    consumeCanonicalNavigation,
     hide,
     clear,
     openDomainDrawer,

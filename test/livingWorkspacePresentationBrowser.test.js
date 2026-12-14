@@ -178,3 +178,50 @@ test('Command Deck binds the projection inside its existing model and tenant lif
   assert.match(consumer, /SpatialDeck\?\.resetCanonical\(\)/);
   assert.match(consumer, /deckLoadGeneration/);
 });
+
+test('dormant Max navigation receipt follows an actual authorized canvas reveal', async t => {
+  const server = createFixtureServer();
+  await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
+  t.after(() => server.close());
+  const browser = await puppeteer.launch({ executablePath: process.env.CHROMIUM_PATH || '/usr/bin/chromium',
+    headless: true, args: ['--no-sandbox', '--disable-dev-shm-usage', '--disable-background-networking'] });
+  t.after(() => browser.close());
+  const page = await browser.newPage();
+  await page.goto(`http://127.0.0.1:${server.address().port}/test-command-deck`);
+  const result = await page.evaluate(model => {
+    window.SpatialDeck.init();
+    window.SpatialDeck.renderCanonical(model, { operatorId: 'operator-1', activeTenant: '1' });
+    const action = { type: 'reveal_canonical_object', tenantId: '1', actorId: 'operator-1',
+      targetId: '1:executable_mission:m1', mode: 'focus', requestGeneration: 4, sessionGeneration: 8 };
+    const before = window.SpatialDeck.consumeCanonicalNavigation(action);
+    const bound = window.SpatialDeck.bindCanonicalNavigationIdentity({ tenantId: '1', actorId: 'operator-1',
+      requestGeneration: 4, sessionGeneration: 8 });
+    const stale = window.SpatialDeck.consumeCanonicalNavigation({ ...action, sessionGeneration: 7 });
+    const foreign = window.SpatialDeck.consumeCanonicalNavigation({ ...action, targetId: '2:prospect:p2' });
+    const receipt = window.SpatialDeck.consumeCanonicalNavigation(action);
+    const repeated = window.SpatialDeck.consumeCanonicalNavigation(action);
+    const detail = document.querySelector('.lw-detail h3')?.textContent;
+    const mode = document.querySelector('#cdCanonicalLayer')?.dataset.mode;
+    window.SpatialDeck.renderCanonical(model, { operatorId: 'operator-1', activeTenant: '1' });
+    const afterNewResponse = window.SpatialDeck.consumeCanonicalNavigation(action);
+    window.SpatialDeck.resetCanonical();
+    const afterReset = window.SpatialDeck.consumeCanonicalNavigation(action);
+    window.SpatialDeck.renderCanonical({ tenantId: '2', objects: [], sources: {} },
+      { operatorId: 'operator-1', activeTenant: '2' });
+    const afterTenantChange = window.SpatialDeck.consumeCanonicalNavigation(action);
+    return { before, bound, stale, foreign, receipt, repeated, detail, mode,
+      afterNewResponse, afterReset, afterTenantChange };
+  }, projection);
+  assert.equal(result.before, null);
+  assert.equal(result.bound, true);
+  assert.equal(result.stale, null);
+  assert.equal(result.foreign, null);
+  assert.equal(result.receipt.status, 'surface_rendered');
+  assert.equal(result.receipt.targetId, '1:executable_mission:m1');
+  assert.equal(result.repeated.status, 'surface_rendered');
+  assert.equal(result.detail, 'Find prospects');
+  assert.equal(result.mode, 'focus');
+  assert.equal(result.afterNewResponse, null);
+  assert.equal(result.afterReset, null);
+  assert.equal(result.afterTenantChange, null);
+});
