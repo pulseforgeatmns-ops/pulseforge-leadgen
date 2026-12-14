@@ -21,6 +21,14 @@ const PATHS = Object.freeze({
 });
 const norm = value => String(value || '').toLowerCase().replace(/&(?:amp|#38);/gi, '&')
   .replace(/[^a-z0-9]+/g, ' ').replace(/\s+/g, ' ').trim();
+const streetNorm = value => norm(value)
+  .replace(/\b(\d+)\s+([nsew])\b/g, '$1$2')
+  .replace(/\b(?:drive|dr)\b/g, 'dr')
+  .replace(/\b(?:street|st)\b/g, 'st')
+  .replace(/\b(?:road|rd)\b/g, 'rd')
+  .replace(/\b(?:avenue|ave)\b/g, 'ave')
+  .replace(/\b(?:boulevard|blvd)\b/g, 'blvd')
+  .replace(/\b(?:parkway|pkwy)\b/g, 'pkwy');
 const excerpt = value => String(value || '').replace(/\s+/g, ' ').trim().slice(0, 400).trim();
 const segmentFor = candidate => candidate.vertical === 'restaurant_foh' ? 'restaurant_foh' : 'managed_facilities';
 
@@ -31,7 +39,7 @@ function identityContext(candidate) {
     && x.sourceUrl && x.observedAt && x.facilityId === facility.facilityId).map(x => x.name)]
     .map(norm).filter(x => x.length >= 8);
   const address = String(facility.address || candidate.location || '');
-  const street = norm(address.split(',')[0]);
+  const street = streetNorm(address.split(',')[0]);
   const cities = TARGET_CITIES.filter(city => new RegExp(`\\b${city}\\b`, 'i').test(address));
   return { facilityId: facility.facilityId || null, names: [...new Set(names)], street,
     city: cities.length === 1 ? cities[0] : null, state: /\bNH\b|New Hampshire/i.test(address) ? 'NH' : null,
@@ -51,11 +59,27 @@ function resolveFacilityIdentity(candidate, statement) {
   const context = identityContext(candidate), text = norm(statement);
   const nameMatch = context.names.some(name => text.includes(name));
   const addressMatch = Boolean(context.street.length >= 8 && context.city && context.state
-    && text.includes(context.street) && text.includes(norm(context.city))
+    && ` ${streetNorm(statement)} `.includes(` ${context.street} `) && text.includes(norm(context.city))
     && /\bNH\b|New Hampshire/i.test(statement));
   return { ...context, status: nameMatch || addressMatch ? 'matched' : 'unresolved',
     basis: nameMatch ? 'facility_name_or_verified_alias' : addressMatch ? 'street_city_state' : null,
     premisesMatched: addressMatch };
+}
+
+function evidencedEducationCategory(statement) {
+  const earlyProgram = /\b(?:infants?|toddlers?|preschool|pre[ -]?k(?:indergarten)?|early (?:learning|childhood)|child\s?care|day\s?care)\b/i.test(statement)
+    || /\b[2-5][ -]?(?:year|yr)[ -]?olds?\b/i.test(statement);
+  if (earlyProgram) return 'early_learning';
+  // A school name, Montessori label, or institutional affiliation does not
+  // establish whether the premises is an early learning or K-12 facility.
+  const schoolProgram = /\b(?:elementary|middle school|high school|secondary school|k[ -]?12|grades?\s+[1-9])\b/i.test(statement);
+  return schoolProgram ? 'school' : null;
+}
+
+function reconciledClassification(fact) {
+  if (fact.kind !== 'facility_classification' || fact.scope.category !== 'school') return fact;
+  const category = evidencedEducationCategory(fact.statement);
+  return category ? { ...fact, scope: { ...fact.scope, category } } : null;
 }
 
 function planResearch(candidate, missingEvidence = []) {
@@ -110,9 +134,29 @@ function buyerFrom(statement, identity) {
 function extractCommercialFindings(candidate, page) {
   const base = extractFindings(candidate, page);
   const identity = identityContext(candidate);
-  const findings = base.findings.map(fact => ({ ...fact, scope: { ...fact.scope,
-    city: identity.city, state: identity.state, segment: identity.segment } }));
+  const findings = base.findings.map(reconciledClassification).filter(Boolean).map(fact => ({ ...fact,
+    scope: { ...fact.scope, city: identity.city, state: identity.state, segment: identity.segment } }));
   const unresolved = [...base.unresolved];
+  if (!findings.some(fact => fact.kind === 'facility_classification')) {
+    const prose = textBlocks(page.body).join(' ');
+    const position = prose.toLowerCase().indexOf(String(candidate.company).toLowerCase());
+    const statement = position < 0 ? '' : excerpt(prose.slice(position));
+    const category = evidencedEducationCategory(statement);
+    if (category && identity.facilityId && resolveFacilityIdentity(candidate, statement).status === 'matched') {
+      findings.push({ subjectId: candidate.id, source: 'company_website', ref: page.url,
+        sourceUrl: page.url, observedAt: page.retrievedAt, statement, finding: 'affirmed',
+        kind: 'facility_classification', scope: { facilityId: identity.facilityId, category,
+          geographicScope: 'not_verified_by_this_source', serviceScope: 'not_verified_by_this_source',
+          purchasingAuthorityRelationship: 'not_verified_by_this_source', city: identity.city,
+          state: identity.state, segment: identity.segment } });
+    }
+  }
+  if (findings.some(fact => fact.kind === 'facility_classification')) {
+    const stale = unresolved.indexOf('facility_classification_not_supported');
+    if (stale >= 0) unresolved.splice(stale, 1);
+  } else if (base.findings.some(fact => fact.kind === 'facility_classification')
+    || /montessori/i.test(candidate.company))
+    unresolved.push('facility_classification_ambiguous');
   if (!identity.facilityId) return { findings, unresolved: [...unresolved, 'facility_identity_missing'] };
   const blocks = textBlocks(page.body);
   const buyers = [...new Map(blocks.map(statement => {

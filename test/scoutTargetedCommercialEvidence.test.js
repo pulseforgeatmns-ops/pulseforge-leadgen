@@ -47,6 +47,45 @@ test('facility identity requires a name, sourced alias, or exact street, city an
   assert.equal(resolveFacilityIdentity(row, 'Anchor Early Learning has classrooms.').status, 'unresolved');
 });
 
+test('early childhood programs outrank a generic school name; Montessori alone stays ambiguous', () => {
+  const chapel = candidate(110, 'school');
+  chapel.company = 'Chapel School';
+  chapel.retainedEvidence.facilityDecision.procurement.name = chapel.company;
+  const early = extractCommercialFindings(chapel, page('<p>Chapel School | Our Facility '
+    + 'Programs 2 Year Old 3 Year Old 4 & 5 Year Old.</p>'));
+  assert.equal(early.findings.find(fact => fact.kind === 'facility_classification')?.scope.category,
+    'early_learning');
+  const upstone = candidate(111, 'school');
+  upstone.company = 'Upstone Montessori School';
+  upstone.retainedEvidence.facilityDecision.procurement.name = upstone.company;
+  const ambiguous = extractCommercialFindings(upstone,
+    page('<p>Upstone Montessori School About Programs Primary Extended Day.</p>'));
+  assert.ok(!ambiguous.findings.some(fact => fact.kind === 'facility_classification'));
+  assert.ok(ambiguous.unresolved.includes('facility_classification_ambiguous'));
+  const k12 = extractCommercialFindings(upstone,
+    page('<p>Upstone Montessori School provides elementary grades 1 through 6.</p>'));
+  assert.equal(k12.findings.find(fact => fact.kind === 'facility_classification')?.scope.category,
+    'school');
+  const affiliation = extractCommercialFindings(upstone,
+    page('<p>Upstone Montessori School is affiliated with Rivier University.</p>'));
+  assert.ok(!affiliation.findings.some(fact => fact.kind === 'facility_classification'));
+});
+
+test('facility street normalization accepts supported address spelling without relaxing city and state', () => {
+  const row = candidate(93, 'medical_office');
+  row.company = 'Fountains of Health Primary Care';
+  row.retainedEvidence.facilityDecision.procurement.name = row.company;
+  row.retainedEvidence.facilityDecision.procurement.address = '7E Taggart Dr, Nashua, NH 03060';
+  const actual = 'Fountains of Health Primary Care, 7 E Taggart Drive Suite E, Nashua NH 03060';
+  assert.equal(resolveFacilityIdentity(row, actual).premisesMatched, true);
+  assert.ok(extractCommercialFindings(row, page(`<p>${actual}</p>`)).findings
+    .some(fact => fact.kind === 'geography'));
+  assert.equal(resolveFacilityIdentity(row, actual.replace('Nashua', 'Manchester')).premisesMatched, false);
+  assert.equal(resolveFacilityIdentity(row, actual.replace('Taggart', 'Main')).premisesMatched, false);
+  assert.equal(resolveFacilityIdentity(row, actual.replace('7 E', '17 E')).premisesMatched, false);
+  assert.equal(resolveFacilityIdentity(row, actual.replace('NH', 'MA')).premisesMatched, false);
+});
+
 test('explicit official facts cover every required dimension and accepted centralized scope', () => {
   const row = candidate();
   const html = '<p>Anchor Daycare is a preschool at 123 Main St, Nashua, NH 03060, and has 12 classrooms.</p>'
