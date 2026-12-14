@@ -50,6 +50,13 @@
     <!-- SPEC-097 Living Command Deck — spatial intelligence surface -->
     <section id="cdSpatialDeck" class="cd-spatial-deck" aria-label="Living Command Deck" hidden>
       <div class="cd-spatial-toolbar">
+        <nav class="lw-modes" id="cdWorkspaceModes" aria-label="Workspace presentation" hidden>
+          <button type="button" data-lw-mode="explore" aria-pressed="true">Explore</button>
+          <button type="button" data-lw-mode="focus" aria-pressed="false">Focus</button>
+          <button type="button" data-lw-mode="spatial" aria-pressed="false">Spatial</button>
+        </nav>
+        <button type="button" id="cdWorkspacePin" class="lw-control" hidden>Pin details</button>
+        <button type="button" id="cdWorkspaceLock" class="lw-control" aria-pressed="false" hidden>Lock layout</button>
         <button type="button" id="cdViewToggle" class="cd-view-toggle" aria-pressed="false">
           View as list
         </button>
@@ -61,6 +68,7 @@
         <svg class="cd-intel-connections" id="cdIntelConnections" aria-hidden="true" focusable="false"></svg>
         <div class="cd-spatial-orbit" id="cdSpatialOrbit">
           <article class="cd-spatial-max" id="cdSpatialMax" role="button" tabindex="0" aria-label="Talk to Max">
+            <span class="lw-max-orb" aria-hidden="true"><span class="lw-max-orb-heart"></span></span>
             <span class="lc-ring lc-ring-one" aria-hidden="true"></span>
             <span class="lc-ring lc-ring-two" aria-hidden="true"></span>
             <span class="lc-ring lc-ring-three" aria-hidden="true"></span>
@@ -75,6 +83,7 @@
             </div>
           </article>
         </div>
+        <div id="cdCanonicalLayer" class="lw-canonical-layer" hidden aria-label="Canonical workspace objects"></div>
       </div>
       <div id="cdSpatialList" class="cd-spatial-list" hidden aria-label="Domain list view"></div>
     </section>

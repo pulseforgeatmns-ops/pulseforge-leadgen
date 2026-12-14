@@ -65,6 +65,13 @@
   let pendingCalibration = null;
   /** @type {number|null} */
   let calibrationTimer = null;
+  // Presentation state lives in this existing canvas controller. Canonical
+  // records remain server-owned and are never copied into browser storage.
+  let canonicalProjection = null;
+  let canonicalTenant = null;
+  let canonicalScope = null;
+  let canonicalState = null;
+  let suppressCanonicalClick = false;
 
   const handlers = {
     onDiscussMax: null,
@@ -99,6 +106,10 @@
     els.explainBody = document.getElementById('cdPriorityExplainBody');
     els.recentSelect = document.getElementById('cdRecentConversations');
     els.askInput = document.getElementById('cdAskInput');
+    els.canonical = document.getElementById('cdCanonicalLayer');
+    els.modes = document.getElementById('cdWorkspaceModes');
+    els.pin = document.getElementById('cdWorkspacePin');
+    els.lock = document.getElementById('cdWorkspaceLock');
   }
 
   function esc(value) {
@@ -338,6 +349,9 @@
 
   function renderMaxAnchor(overview) {
     const copy = synthesizeMaxCopy(overview);
+    const max = document.getElementById('cdSpatialMax');
+    if (max) max.dataset.attention = String((overview.domains || [])
+      .some(domain => domain.priority === 'urgent' || domain.priority === 'elevated'));
     if (els.maxHeadline) {
       els.maxHeadline.textContent = copy.headline || 'Max';
     }
@@ -1051,7 +1065,7 @@
     }
     if (!options.silent) {
       try {
-        localStorage.setItem('pulseforge.commandDeck.viewMode', listView ? 'list' : 'spatial');
+        if (canonicalScope) localStorage.setItem(`${canonicalScope}:domainView`, listView ? 'list' : 'spatial');
       } catch (_) {
         /* ignore */
       }
@@ -1063,18 +1077,273 @@
 
   function restoreViewPreference() {
     try {
-      const pref = localStorage.getItem('pulseforge.commandDeck.viewMode');
-      if (pref === 'list') setListView(true, { silent: true });
+      const pref = canonicalScope ? localStorage.getItem(`${canonicalScope}:domainView`) : null;
+      setListView(pref === 'list', { silent: true });
     } catch (_) {
       /* ignore */
     }
+  }
+
+  function canonicalObjects() {
+    if (!canonicalProjection) return [];
+    const tenant = String(canonicalProjection.tenantId);
+    return (Array.isArray(canonicalProjection.objects) ? canonicalProjection.objects : [])
+      .filter(item => item && typeof item.id === 'string' && String(item.tenantId) === tenant);
+  }
+
+  function canonicalById(id) {
+    return canonicalObjects().find(item => item.id === id) || null;
+  }
+
+  function defaultCanonicalState() {
+    return { mode: 'explore', selectedId: null, following: true, pinnedId: null,
+      layoutLocked: false, positions: {} };
+  }
+
+  function readCanonicalPreference(scope) {
+    if (!scope) return defaultCanonicalState();
+    try {
+      const value = JSON.parse(localStorage.getItem(scope) || 'null');
+      if (!value || typeof value !== 'object') return defaultCanonicalState();
+      return {
+        mode: ['explore', 'focus', 'spatial'].includes(value.mode) ? value.mode : 'explore',
+        selectedId: typeof value.selectedId === 'string' ? value.selectedId : null,
+        following: value.following !== false,
+        pinnedId: typeof value.pinnedId === 'string' ? value.pinnedId : null,
+        layoutLocked: value.layoutLocked === true,
+        positions: value.positions && typeof value.positions === 'object' && !Array.isArray(value.positions)
+          ? value.positions : {},
+      };
+    } catch (_) { return defaultCanonicalState(); }
+  }
+
+  function saveCanonicalPreference() {
+    if (!canonicalScope || !canonicalState) return;
+    const ids = new Set(canonicalObjects().map(item => item.id));
+    const positions = Object.fromEntries(Object.entries(canonicalState.positions)
+      .filter(([id, point]) => ids.has(id) && point && Number.isFinite(point.x)
+        && Number.isFinite(point.y) && point.x >= 0 && point.x <= 100 && point.y >= 0 && point.y <= 100));
+    try {
+      localStorage.setItem(canonicalScope, JSON.stringify({
+        mode: canonicalState.mode, selectedId: canonicalState.selectedId,
+        following: canonicalState.following, pinnedId: canonicalState.pinnedId,
+        layoutLocked: canonicalState.layoutLocked, positions,
+      }));
+    } catch (_) { /* presentation preferences are optional */ }
+  }
+
+  function el(tag, className, value) {
+    const node = document.createElement(tag);
+    if (className) node.className = className;
+    if (value != null) node.textContent = String(value);
+    return node;
+  }
+
+  function objectLabel(item) {
+    return ({ strategic_objective: 'Strategic objective', executable_mission: 'AMO mission',
+      prospect: 'Prospect', company: 'Company' })[item.type] || String(item.type || 'Record').replaceAll('_', ' ');
+  }
+
+  function objectTitle(item) {
+    return item.title || `Untitled ${objectLabel(item).toLowerCase()}`;
+  }
+
+  function selectCanonical(id) {
+    if (!canonicalById(id)) return;
+    const focusedInside = els.canonical?.contains(document.activeElement);
+    canonicalState.selectedId = id;
+    saveCanonicalPreference();
+    paintCanonical();
+    if (focusedInside) {
+      const card = [...els.canonical.querySelectorAll('[data-object-id]')]
+        .find(node => node.dataset.objectId === id);
+      const target = card || els.canonical.querySelector('.lw-detail h3');
+      if (target && !card) target.tabIndex = -1;
+      target?.focus({ preventScroll: true });
+    }
+  }
+
+  function setCanonicalMode(mode) {
+    if (!canonicalState || !['explore', 'focus', 'spatial'].includes(mode)) return;
+    canonicalState.mode = mode;
+    saveCanonicalPreference();
+    paintCanonical();
+  }
+
+  function detailFor(item) {
+    const detail = el('section', 'lw-detail');
+    detail.append(el('p', 'lw-kicker', objectLabel(item)), el('h3', '', objectTitle(item)));
+    const state = item.lifecycle?.status || item.state || 'Unavailable';
+    detail.append(el('p', 'lw-state', `${state}${item.lifecycle?.stage ? ` · ${item.lifecycle.stage}` : ''}`));
+    detail.append(el('p', 'lw-source', `Source: ${item.source?.system || 'unavailable'} · ${item.source?.provenance || 'unavailable'}`));
+    detail.append(el('p', 'lw-verification', item.verification === 'verified' ? 'Verified' : 'Verification unavailable'));
+    for (const value of item.uncertainty || []) detail.append(el('p', 'lw-uncertain', `Uncertain: ${value.replaceAll('_', ' ')}`));
+    for (const value of item.missing || []) detail.append(el('p', 'lw-missing', `Missing: ${value.replaceAll('_', ' ')}`));
+    const related = Array.isArray(item.related) ? item.related : [];
+    if (related.length) {
+      const group = el('div', 'lw-related');
+      group.append(el('h4', '', 'Related records'));
+      for (const ref of related) {
+        const target = canonicalById(ref?.id);
+        if (target && String(target.tenantId) === canonicalTenant) {
+          const button = el('button', 'lw-related-link', objectTitle(target));
+          button.type = 'button';
+          button.addEventListener('click', () => selectCanonical(target.id));
+          group.append(button);
+        } else {
+          group.append(el('p', 'lw-missing', 'Related record unavailable in this workspace view'));
+        }
+      }
+      detail.append(group);
+    }
+    return detail;
+  }
+
+  function cardFor(item, spatial = false, index = 0, columns = 3, planeHeight = 520) {
+    const card = el('button', spatial ? 'lw-object lw-object-spatial' : 'lw-object');
+    card.type = 'button';
+    card.dataset.objectId = item.id;
+    card.setAttribute('aria-pressed', String(canonicalState.selectedId === item.id));
+    card.append(el('span', 'lw-object-type', objectLabel(item)), el('strong', '', objectTitle(item)),
+      el('small', '', item.state || 'State unavailable'));
+    if (item.verification === 'verified') card.append(el('span', 'lw-object-verified', 'Verified'));
+    if (item.uncertainty?.length || item.missing?.length) card.append(el('span', 'lw-object-uncertain', 'Details incomplete'));
+    card.addEventListener('click', () => {
+      if (suppressCanonicalClick) { suppressCanonicalClick = false; return; }
+      selectCanonical(item.id);
+    });
+    if (spatial) {
+      const point = canonicalState.positions[item.id] || {
+        x: 5 + (index % columns) * (columns === 2 ? 46 : 30),
+        y: (38 + Math.floor(index / columns) * 162) / planeHeight * 100,
+      };
+      card.style.left = `${Math.max(2, Math.min(82, Number(point.x) || 2))}%`;
+      card.style.top = `${Math.max(5, Math.min(90, Number(point.y) || 5))}%`;
+      card.addEventListener('pointerdown', event => beginCanonicalDrag(event, card, item.id));
+    }
+    return card;
+  }
+
+  function beginCanonicalDrag(event, card, id) {
+    if (canonicalState.layoutLocked || event.button !== 0) return;
+    const plane = card.parentElement;
+    const rect = plane.getBoundingClientRect();
+    const origin = { x: event.clientX, y: event.clientY,
+      left: parseFloat(card.style.left), top: parseFloat(card.style.top) };
+    let moved = false;
+    card.setPointerCapture(event.pointerId);
+    const move = next => {
+      if (Math.abs(next.clientX - origin.x) + Math.abs(next.clientY - origin.y) > 4) moved = true;
+      if (!moved) return;
+      card.style.left = `${Math.max(2, Math.min(82, origin.left + (next.clientX - origin.x) / rect.width * 100))}%`;
+      card.style.top = `${Math.max(5, Math.min(90, origin.top + (next.clientY - origin.y) / rect.height * 100))}%`;
+    };
+    const end = () => {
+      card.removeEventListener('pointermove', move);
+      card.removeEventListener('pointerup', end);
+      card.removeEventListener('pointercancel', end);
+      if (!moved) return;
+      suppressCanonicalClick = true;
+      window.setTimeout(() => { suppressCanonicalClick = false; }, 0);
+      canonicalState.positions[id] = { x: parseFloat(card.style.left), y: parseFloat(card.style.top) };
+      saveCanonicalPreference();
+    };
+    card.addEventListener('pointermove', move);
+    card.addEventListener('pointerup', end);
+    card.addEventListener('pointercancel', end);
+  }
+
+  function paintCanonical() {
+    if (!canonicalProjection || !els.canonical || !canonicalState) return;
+    const objects = canonicalObjects();
+    const selected = canonicalById(canonicalState.selectedId);
+    const inspected = canonicalState.following ? selected : canonicalById(canonicalState.pinnedId);
+    document.body.classList.add('lw-active');
+    els.deck.hidden = false;
+    els.canonical.hidden = false;
+    els.canonical.dataset.mode = canonicalState.mode;
+    document.body.dataset.lwMode = canonicalState.mode;
+    els.canonical.replaceChildren();
+    if (els.modes) {
+      els.modes.hidden = false;
+      els.modes.querySelectorAll('[data-lw-mode]').forEach(button => {
+        button.setAttribute('aria-pressed', String(button.dataset.lwMode === canonicalState.mode));
+      });
+    }
+    if (els.pin) {
+      els.pin.hidden = !selected;
+      els.pin.textContent = canonicalState.following ? 'Pin details' : 'Follow selection';
+      els.pin.setAttribute('aria-pressed', String(!canonicalState.following));
+    }
+    if (els.lock) {
+      els.lock.hidden = canonicalState.mode !== 'spatial';
+      els.lock.textContent = canonicalState.layoutLocked ? 'Unlock layout' : 'Lock layout';
+      els.lock.setAttribute('aria-pressed', String(canonicalState.layoutLocked));
+    }
+    const unavailable = Object.entries(canonicalProjection.sources || {})
+      .filter(([, source]) => source?.status !== 'available')
+      .map(([name, source]) => `${name}: ${source?.status || 'unavailable'}`);
+    if (unavailable.length) els.canonical.append(el('p', 'lw-source-status', unavailable.join(' · ')));
+    if (!objects.length) {
+      els.canonical.append(el('p', 'lw-empty', 'No canonical objects available for this workspace view.'));
+      return;
+    }
+    if (canonicalState.mode === 'focus') {
+      els.canonical.append(selected ? detailFor(selected) : el('p', 'lw-empty', 'Select a record in Explore or Spatial to focus it.'));
+      return;
+    }
+    const field = el('div', canonicalState.mode === 'spatial' ? 'lw-spatial-plane' : 'lw-explore-grid');
+    const columns = window.innerWidth <= 1100 ? 2 : 3;
+    const planeHeight = Math.max(520, Math.ceil(objects.length / columns) * 162 + 45);
+    if (canonicalState.mode === 'spatial') field.style.minHeight = `${planeHeight}px`;
+    for (const [index, item] of objects.entries()) field.append(cardFor(item,
+      canonicalState.mode === 'spatial', index, columns, planeHeight));
+    els.canonical.append(field);
+    if (inspected) els.canonical.append(detailFor(inspected));
+  }
+
+  function renderCanonical(projection, { operatorId = null, activeTenant = null } = {}) {
+    if (!els.deck) bindElements();
+    if (!projection || !/^[1-9]\d*$/.test(String(projection.tenantId))
+      || (activeTenant != null && String(projection.tenantId) !== String(activeTenant))) {
+      resetCanonical(); return false;
+    }
+    const tenant = String(projection.tenantId);
+    const scope = operatorId != null && String(operatorId).trim()
+      ? `pulseforge.commandDeck.presentation.v1:${encodeURIComponent(String(operatorId))}:${tenant}:one-canvas`
+      : null;
+    if (tenant !== canonicalTenant || scope !== canonicalScope || !canonicalState) {
+      canonicalTenant = tenant;
+      canonicalScope = scope;
+      canonicalState = readCanonicalPreference(scope);
+      restoreViewPreference();
+    }
+    canonicalProjection = projection;
+    if (!canonicalById(canonicalState.selectedId)) canonicalState.selectedId = null;
+    if (!canonicalById(canonicalState.pinnedId)) {
+      canonicalState.pinnedId = null; canonicalState.following = true;
+    }
+    paintCanonical();
+    renderRecentConversations();
+    return true;
+  }
+
+  function resetCanonical() {
+    canonicalProjection = null; canonicalTenant = null; canonicalScope = null;
+    canonicalState = null; suppressCanonicalClick = false;
+    document.body.classList.remove('lw-active');
+    delete document.body.dataset.lwMode;
+    if (els.canonical) { els.canonical.hidden = true; els.canonical.replaceChildren(); }
+    if (els.modes) els.modes.hidden = true;
+    if (els.pin) els.pin.hidden = true;
+    if (els.lock) els.lock.hidden = true;
   }
 
   function renderRecentConversations() {
     if (!els.recentSelect) return;
     let entries = [];
     try {
-      entries = JSON.parse(localStorage.getItem('pulseforge.max.recentConversations') || '[]');
+      entries = canonicalScope ? JSON.parse(localStorage.getItem(`${canonicalScope}:recentConversations`) || '[]') : [];
     } catch (_) {
       entries = [];
     }
@@ -1093,10 +1362,10 @@
   }
 
   function recordConversation(title) {
-    if (!title) return;
+    if (!title || !canonicalScope) return;
     let entries = [];
     try {
-      entries = JSON.parse(localStorage.getItem('pulseforge.max.recentConversations') || '[]');
+      entries = JSON.parse(localStorage.getItem(`${canonicalScope}:recentConversations`) || '[]');
     } catch (_) {
       entries = [];
     }
@@ -1107,7 +1376,7 @@
     });
     entries = entries.slice(0, 12);
     try {
-      localStorage.setItem('pulseforge.max.recentConversations', JSON.stringify(entries));
+      localStorage.setItem(`${canonicalScope}:recentConversations`, JSON.stringify(entries));
     } catch (_) {
       /* ignore */
     }
@@ -1135,6 +1404,7 @@
           renderDomains(activeOverview.domains || []);
           renderConnections(activeOverview.domains || []);
         }
+        if (canonicalProjection && canonicalState?.mode === 'spatial') paintCanonical();
       }, 120);
     });
   }
@@ -1189,6 +1459,31 @@
     if (els.viewToggle) {
       els.viewToggle.addEventListener('click', () => setListView(!listView));
     }
+    if (els.modes) {
+      els.modes.addEventListener('click', event => {
+        const button = event.target.closest('[data-lw-mode]');
+        if (button) setCanonicalMode(button.dataset.lwMode);
+      });
+    }
+    if (els.pin) els.pin.addEventListener('click', () => {
+      if (!canonicalState || !canonicalById(canonicalState.selectedId)) return;
+      canonicalState.following = !canonicalState.following;
+      canonicalState.pinnedId = canonicalState.following ? null : canonicalState.selectedId;
+      saveCanonicalPreference(); paintCanonical();
+    });
+    if (els.lock) els.lock.addEventListener('click', () => {
+      if (!canonicalState) return;
+      canonicalState.layoutLocked = !canonicalState.layoutLocked;
+      saveCanonicalPreference(); paintCanonical();
+    });
+    const max = document.getElementById('cdSpatialMax');
+    const openMax = () => handlers.onAskMax?.({ page: 'command-deck', context: 'living_workspace' });
+    if (max) {
+      max.addEventListener('click', openMax);
+      max.addEventListener('keydown', event => {
+        if (event.key === 'Enter' || event.key === ' ') { event.preventDefault(); openMax(); }
+      });
+    }
 
     document.querySelectorAll('[data-cd-domain-close]').forEach((node) => {
       node.addEventListener('click', closeDomainDrawer);
@@ -1218,6 +1513,8 @@
   window.SpatialDeck = {
     init,
     render,
+    renderCanonical,
+    resetCanonical,
     hide,
     clear,
     openDomainDrawer,
