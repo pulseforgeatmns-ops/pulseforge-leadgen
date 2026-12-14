@@ -3611,6 +3611,26 @@ async function runEnrichmentChain(domain, jobTitle = 'owner', options = {}) {
   });
 }
 
+// A single existing provider request for the governed candidate path. The
+// caller must durably reserve one request and its maximum cost before entry.
+// No chain fallback, retry loop, website crawl, verification or CRM write.
+async function runGovernedContactProvider(provider, domain, tenantId) {
+  if (String(tenantId) !== '10' || !['prospeo','hunter'].includes(provider))
+    throw Object.assign(new Error('governed_provider_scope'), { code: 'governed_provider_scope' });
+  return withResearchProviderScope(tenantId, async () => {
+    assertResearchProviderAllowed(provider, tenantId);
+    if (provider === 'prospeo') {
+      require('./services/anchorTriggerEventResearchBudget').assertContactEnrichmentProviderAllowed('prospeo');
+      if (process.env.PROSPEO_ENABLED !== 'true' || !PROSPEO_API_KEY) return null;
+      const quota = await checkProspeoQuota();
+      if (!quota.ok) return null;
+      await recordProspeoCall();
+      return callProspeoSearchPerson(domain); // exactly one network attempt; no retry
+    }
+    return enrichWithHunter(domain); // at most one network attempt
+  });
+}
+
 async function runEnrichmentChainScoped(domain, jobTitle = 'owner', options = {}) {
   const savedTitle = CONFIG.jobTitle;
   const savedTitleIncludes = CONFIG.titleIncludes;
@@ -3688,6 +3708,7 @@ module.exports = {
   normalizeDomain,
   resolveEmailVerification,
   runEnrichmentChain,
+  runGovernedContactProvider,
   listProspeoContactsForDomain,
   searchProspeoContactsForDomain,
   normalizeVertical,

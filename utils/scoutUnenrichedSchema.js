@@ -1,7 +1,7 @@
 const pool = require('../db');
 
-async function ensureScoutUnenrichedTable() {
-  await pool.query(`
+async function ensureScoutUnenrichedTable(db = pool) {
+  await db.query(`
     CREATE TABLE IF NOT EXISTS scout_unenriched (
       id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
       client_id INTEGER NOT NULL,
@@ -16,10 +16,10 @@ async function ensureScoutUnenrichedTable() {
       notes TEXT
     )
   `);
-  await pool.query(`
+  await db.query(`
     CREATE INDEX IF NOT EXISTS idx_scout_unenriched_client ON scout_unenriched(client_id)
   `);
-  await pool.query(`
+  await db.query(`
     CREATE INDEX IF NOT EXISTS idx_scout_unenriched_domain ON scout_unenriched(domain)
   `);
 }

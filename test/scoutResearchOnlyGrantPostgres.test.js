@@ -517,36 +517,156 @@ async function run(t, part) {
       // Recovery ended: no recovery control table, kill switch lowered.
       await pool.query('ALTER TABLE anchor_email_recovery_control RENAME TO anchor_email_recovery_control_parked');
       process.env.ANCHOR_EMAIL_RECOVERY_MAINTENANCE = 'false';
-      const plan = await missions.previewReconciliation(pool, reconcile);
+      // This fixture's original Places candidates predate facility-decision
+      // provenance. Add one synthetic premises-scoped candidate for the new
+      // governed path without changing any existing retained row.
+      await pool.query(`INSERT INTO scout_research_candidates
+        (tenant_id,research_mission_id,grant_id,cycle_number,company,name_key,domain,website_url,
+         vertical,location,notes,discovered_at)
+        SELECT tenant_id,research_mission_id,grant_id,cycle_number,
+          'Synthetic Scoped Property Site','synthetic scoped property site',
+          'scoped-property.example','https://scoped-property.example',
+          'property_manager',location,$1,discovered_at
+        FROM scout_research_candidates WHERE vertical='property_manager' ORDER BY id LIMIT 1`,
+      ['| facility_decision: {"procurement":{"facilityId":"synthetic:scoped-site"}}']);
+      let plan = await missions.previewReconciliation(pool, reconcile);
       assert.deepEqual(plan.blockers, []); assert.ok(plan.candidates > 1);
       const candidates = (await pool.query('SELECT id,domain FROM scout_research_candidates WHERE research_mission_id=$1 ORDER BY id', [research.missionId])).rows;
+      // Exercise the legacy bigint/UUID mismatch before any scoped candidate
+      // has a queue link; this test conversion intentionally clears the field.
+      await pool.query('ALTER TABLE scout_research_candidates ALTER COLUMN reconciled_queue_id TYPE bigint USING NULL');
+      try {
+        const pre = await crm();
+        await assert.rejects(missions.applyReconciliation(pool, { ...reconcile,
+          approvalRef:'synthetic-reconcile',confirm:plan.planHash }),
+        {code:'research_reconcile_queue_id_type_mismatch'});
+        assert.deepEqual(await crm(),pre);
+      } finally {
+        await pool.query(fs.readFileSync(path.join(__dirname,
+          '../migrations/2026-10-28-scout-research-only-grants_queue-id-text.sql'),'utf8'));
+      }
+      assert.equal(await count("SELECT count(*)::int n FROM information_schema.columns WHERE table_name='scout_research_candidates' AND column_name='reconciled_queue_id' AND data_type='text'"),1);
+      // A candidate-bound authority may reconcile one verified premises while
+      // every other pending research candidate remains outside the queue.
+      const { makeRecord } = require('../services/scoutCandidateMaturityImport');
+      const { premisesKey, researchFacilityId, VERSION } = require('../services/scoutCandidateMaturity');
+      const { routeCandidate, POLICY_VERSION } = require('../services/scoutCandidateRouting');
+      const { routeRef } = require('../services/scoutCandidateEnrichmentHandoff');
+      const categories = require('../config/anchorFacilityTiers').ANCHOR_FACILITY_TIERS.tierByCategory;
+      const enrichable = require('../utils/replenishmentVertical').ENRICHABLE_SCOUT_VERTICALS;
+      const full = (await pool.query('SELECT * FROM scout_research_candidates WHERE research_mission_id=$1 ORDER BY id',
+        [research.missionId])).rows;
+      const scopedCandidate = full.find(c => c.domain === 'scoped-property.example');
+      assert.ok(scopedCandidate && categories[scopedCandidate.vertical]
+        && enrichable.includes(scopedCandidate.vertical) && researchFacilityId(scopedCandidate));
+      const key = premisesKey(scopedCandidate);
+      const facilityId = researchFacilityId(scopedCandidate);
+      const city = /,\s*([^,]+),\s*NH\b/i.exec(scopedCandidate.location)?.[1];
+      assert.ok(city);
+      const base = { tenant_id:'10',research_candidate_id:String(scopedCandidate.id),premises_key:key,
+        evidence_record_ids:[], conflict_record_ids:[] };
+      const evidence = [
+        ['facility_identity',{applicablePremises:[facilityId]}],
+        ['facility_category',{category:scopedCandidate.vertical}],
+        ['geography',{city,state:'NH'}],
+      ].map(([dimension,payload]) => makeRecord({ ...base,kind:'evidence',dimension,finding:'supported',
+        source_ref:'https://synthetic.example/facility',source_observed_at:'2026-12-14T00:00:00Z',
+        assessment_version:null,payload }));
+      const assessmentRecord = makeRecord({ ...base,kind:'assessment',dimension:'target_profile_fit',finding:'supported',
+        source_ref:null,source_observed_at:null,assessment_version:VERSION,
+        evidence_record_ids:evidence.map(x=>x.id),payload:{fixture:true} });
+      const insertRecord = r => pool.query(`INSERT INTO scout_candidate_maturity_records
+        (id,tenant_id,research_candidate_id,premises_key,kind,dimension,finding,source_ref,source_observed_at,
+         assessment_version,evidence_record_ids,conflict_record_ids,payload,record_sha256)
+        VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13::jsonb,$14)`,
+      [r.id,r.tenant_id,r.research_candidate_id,r.premises_key,r.kind,r.dimension,r.finding,r.source_ref,
+        r.source_observed_at,r.assessment_version,r.evidence_record_ids,r.conflict_record_ids,
+        JSON.stringify(r.payload),r.record_sha256]);
+      for (const r of [...evidence,assessmentRecord]) await insertRecord(r);
+      const route = routeCandidate(scopedCandidate,[...evidence,assessmentRecord]);
+      assert.equal(route.pathway,'relationship_only');
+      const scope = { tenantId:'10', candidates:[{ id:String(scopedCandidate.id),premisesKey:key,
+        maturityAssessmentRef:route.maturityAssessmentRef,routingAssessmentRef:routeRef(scopedCandidate,route),
+        routingPolicyVersion:POLICY_VERSION }] };
+      const scopedPlan = await missions.previewReconciliation(pool,{ ...reconcile,scope });
+      assert.deepEqual(scopedPlan.candidateIds,[String(scopedCandidate.id)]);
+      const scopedAuthority = { id:'synthetic-scoped-reconcile',kind:'reconciliation',tenantId:'10',
+        missionId:research.missionId,planHash:scopedPlan.planHash,executionRef:'synthetic-scoped-approval',
+        expiresAt:new Date(Date.now()+3600000).toISOString() };
+      const scopedInput = { ...reconcile,scope,authority:scopedAuthority,
+        approvalRef:scopedAuthority.executionRef,confirm:scopedPlan.planHash };
+      const beforeScoped = await crm();
+      const scopedApplied = await missions.applyReconciliation(pool,scopedInput);
+      assert.equal(scopedApplied.queued,1);
+      assert.deepEqual(await missions.applyReconciliation(pool,scopedInput),scopedApplied,'repeat is idempotent');
+      assert.equal((await crm()).queue,beforeScoped.queue+1);
+      assert.deepEqual((await pool.query(`SELECT id::text FROM scout_research_candidates
+        WHERE reconciled_at IS NOT NULL ORDER BY id`)).rows.map(x=>x.id),[String(scopedCandidate.id)]);
+      assert.equal(await count(`SELECT count(*)::int n FROM scout_candidate_execution_receipts
+        WHERE authority_id='synthetic-scoped-reconcile' AND status='completed'`),1);
+      const queueId = (await pool.query(`SELECT reconciled_queue_id FROM scout_research_candidates WHERE id=$1`,
+        [scopedCandidate.id])).rows[0].reconciled_queue_id;
+      const enrichmentAuthority = { id:'synthetic-scoped-enrichment',kind:'enrichment',tenantId:'10',
+        candidateId:Number(scopedCandidate.id),premisesKey:key,missionId:research.missionId,queueId,
+        routingPolicyVersion:POLICY_VERSION,maturityVersion:VERSION,
+        routingAssessmentRef:routeRef(scopedCandidate,route),maturityAssessmentRef:route.maturityAssessmentRef,
+        executionRef:'synthetic-enrichment-approval',expiresAt:new Date(Date.now()+3600000).toISOString(),
+        objectives:['professional_role'],providers:['synthetic'],sourceTypes:['official_website'],
+        providerCostUsd:{synthetic:0},maxRequests:1,maxSpendUsd:0 };
+      let providerRequests = 0;
+      const syntheticProvider = { async request() { providerRequests += 1;
+        return { provider:'synthetic',sourceType:'official_website',spendUsd:0,findings:[{
+          tenantId:'10',candidateId:Number(scopedCandidate.id),premisesKey:key,
+          sourceRef:'https://synthetic.example/team',sourceType:'official_website',
+          observedAt:'2026-12-14T00:00:00Z',statement:'Synthetic operations role listed',
+          professionalRole:'Operations director',organizationAffiliation:scopedCandidate.company,
+          contactVerification:'unverified' }] }; } };
+      const agent = require('../scoutUnenrichedEnrichmentAgent');
+      const paused = process.env.ANCHOR_RESEARCH_PROVIDERS_PAUSED;
+      let ordinary;
+      try {
+        process.env.ANCHOR_RESEARCH_PROVIDERS_PAUSED = 'false'; // isolated selector fixture; promote port is synthetic
+        ordinary = await agent.run({ client_id:10,db:pool,limit:5,
+          promote:async record => { assert.notEqual(String(record.id),queueId,'batch cannot process scoped queue');
+            return {promoted:false,recovered:false}; } });
+      } finally { process.env.ANCHOR_RESEARCH_PROVIDERS_PAUSED = paused; }
+      assert.ok(!ordinary.outcomes.some(x=>x.domain===scopedCandidate.domain));
+      const beforeEnrichment = await crm();
+      const enriched = await agent.runGovernedCandidate({ db:pool,authority:enrichmentAuthority,
+        provider:syntheticProvider,isolated:true });
+      assert.equal(enriched.findings.length,1); assert.equal(enriched.findings[0].confirmedPurchasingAuthority,'unknown');
+      assert.equal(enriched.spendUsd,0); assert.equal(providerRequests,1);
+      assert.deepEqual(await crm(),beforeEnrichment,'contact evidence does not activate CRM or outbound');
+      assert.equal(await count(`SELECT count(*)::int n FROM scout_candidate_execution_receipts
+        WHERE authority_id='synthetic-scoped-enrichment' AND kind='enrichment' AND status='completed'
+          AND request_count=1 AND reserved_spend_usd=0 AND jsonb_array_length(result->'events')=3`),1);
+      await assert.rejects(agent.runGovernedCandidate({ db:pool,authority:enrichmentAuthority,
+        provider:syntheticProvider,isolated:true }),{code:'authority_consumed'});
+      assert.equal(providerRequests,1);
+      await assert.rejects(missions.applyReconciliation(pool,{...scopedInput,confirm:plan.planHash}),
+        {code:'research_reconcile_scoped_authority_required'});
+      plan = await missions.previewReconciliation(pool,reconcile);
       // One candidate is now owned by an AO; one is already in the queue.
       await pool.query(`INSERT INTO companies(id,client_id,name,domain,website) VALUES('late-owned',10,'Late Owned',$1,$2)`, [candidates[0].domain, `https://${candidates[0].domain}`]);
       await pool.query(`INSERT INTO prospects(id,client_id,company_id,email,do_not_contact,is_synthetic,ao_outreach_review_required,assigned_ao_id,last_contacted_at)
         VALUES('late-owned-p',10,'late-owned',$1,false,false,false,7,now())`, [`a@${candidates[0].domain}`]);
       await pool.query(`INSERT INTO scout_unenriched(client_id,company,website_url,domain,vertical,source,enrichment_attempts)
         VALUES(10,'Already Queued',$1,$2,'managed_facilities','max_buffer_replenishment',0)`, [`https://${candidates[1].domain}`, candidates[1].domain]);
-      // Unmigrated production shape (bigint provenance vs uuid queue id) is refused before any write, never cast.
-      await pool.query('ALTER TABLE scout_research_candidates ALTER COLUMN reconciled_queue_id TYPE bigint USING NULL');
-      try {
-        const pre = await crm();
-        await assert.rejects(missions.applyReconciliation(pool, { ...reconcile, approvalRef: 'synthetic-reconcile', confirm: plan.planHash }),
-          { code: 'research_reconcile_queue_id_type_mismatch' });
-        assert.deepEqual(await crm(), pre);
-      } finally {
-        await pool.query(fs.readFileSync(path.join(__dirname, '../migrations/2026-10-28-scout-research-only-grants_queue-id-text.sql'), 'utf8'));
-      }
-      assert.equal(await count("SELECT count(*)::int n FROM information_schema.columns WHERE table_name='scout_research_candidates' AND column_name='reconciled_queue_id' AND data_type='text'"), 1);
       const before = await crm();
       await assert.rejects(missions.applyReconciliation(pool, { ...reconcile, approvalRef: 'synthetic-reconcile', confirm: '0'.repeat(64) }),
         { code: 'research_reconcile_plan_changed' });
       const applied = await missions.applyReconciliation(pool, { ...reconcile, approvalRef: 'synthetic-reconcile', confirm: plan.planHash });
       assert.equal(applied.ownershipHeld, 1); assert.equal(applied.alreadyQueued, 1);
-      assert.equal(applied.queued, candidates.length - 2); assert.equal(applied.prospectsCreated, 0); assert.equal(applied.sent, 0);
+      assert.equal(applied.queued, candidates.length - 3); assert.equal(applied.prospectsCreated, 0); assert.equal(applied.sent, 0);
       // Provenance records the real (uuid) queue identity of every queued row, and nothing else changes on the candidate.
       const link = (await pool.query(`SELECT c.reconciled_queue_id q,u.id::text u,c.domain d,u.domain ud FROM scout_research_candidates c
         JOIN scout_unenriched u ON u.id::text=c.reconciled_queue_id WHERE c.reconciled_at IS NOT NULL`)).rows;
-      assert.equal(link.length, applied.queued); assert.ok(link.every(r => /^[0-9a-f-]{36}$/.test(r.q) && r.q === r.u && r.d.toLowerCase() === r.ud.toLowerCase()));
+      const scopedLink = (await pool.query(`SELECT c.id::text,c.reconciled_at,c.reconciled_queue_id,
+        u.id::text AS queue_id FROM scout_research_candidates c LEFT JOIN scout_unenriched u
+        ON u.id::text=c.reconciled_queue_id WHERE c.id=$1`,[scopedCandidate.id])).rows[0];
+      assert.equal(link.length, applied.queued + 1,
+        JSON.stringify({link,scopedLink,applied,candidateCount:candidates.length}));
+      assert.ok(link.every(r => /^[0-9a-f-]{36}$/.test(r.q) && r.q === r.u && r.d.toLowerCase() === r.ud.toLowerCase()));
       assert.equal(await count("SELECT count(*)::int n FROM scout_research_candidates WHERE reconciled_at IS NOT NULL AND reconciled_queue_id IS NULL"), 1, 'already-queued row keeps null queue id');
       const after = await crm();
       assert.equal(after.queue, before.queue + applied.queued); assert.equal(after.prospects, before.prospects); assert.equal(after.companies, before.companies);
