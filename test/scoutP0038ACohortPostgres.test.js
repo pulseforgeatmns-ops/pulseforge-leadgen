@@ -166,6 +166,12 @@ test('SCOUT-P0-038A exact retained cohort: scoped reconciliation and isolated go
       /governed_eligibility_blocked/);
     await db.query("DELETE FROM prospects WHERE id='isolated-owned-prospect'");
     await db.query("DELETE FROM companies WHERE id='isolated-owned'");
+    await db.query("UPDATE scout_unenriched SET vertical='restaurant' WHERE id::text=$1",
+      [first.reconciled_queue_id]);
+    await assert.rejects(agent.runGovernedCandidate({db,authority:trialAuthority,provider:noCall,isolated:true}),
+      /governed_queue_policy_or_identity/);
+    await db.query("UPDATE scout_unenriched SET vertical='medical' WHERE id::text=$1",
+      [first.reconciled_queue_id]);
     assert.equal((await db.query("SELECT count(*)::int n FROM scout_candidate_execution_receipts WHERE authority_id='isolated-negative'")).rows[0].n,0);
     let calls=0;
     for(const id of selected) {

@@ -74,7 +74,9 @@ async function runGovernedCandidate({ db, authority, provider, now = new Date(),
     governedVerticals(candidate, records)])).rows[0];
   if (!queue || queue.source !== 'governed_research_reconciliation'
     || queue.eligibility !== 'eligible_now'
-    || String(queue.domain).toLowerCase() !== String(candidate.domain).toLowerCase())
+    || String(queue.domain).toLowerCase() !== String(candidate.domain).toLowerCase()
+    || String(queue.company).trim().toLowerCase() !== String(candidate.company).trim().toLowerCase()
+    || queue.vertical !== candidate.vertical || String(queue.location || '') !== String(candidate.location || ''))
     throw Object.assign(new Error('governed_queue_policy_or_identity'), { code: 'governed_queue_policy_or_identity' });
   const store = new GovernedOutboundStore(db, '10');
   const ownership = await classifyInventoryOwnership(store, { company: candidate.company, domain: candidate.domain,
