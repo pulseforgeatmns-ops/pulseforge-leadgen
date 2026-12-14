@@ -138,6 +138,8 @@
       "test/scoutCommercialQualificationPreview.test.js",
       "services/scoutCommercialEvidenceCollection.js",
       "test/scoutCommercialEvidenceCollection.test.js",
+      "services/scoutTargetedCommercialEvidence.js",
+      "test/scoutTargetedCommercialEvidence.test.js",
       "routes/anchorPreparationApprovalPage.js",
       "public/anchor-preparation-approval",
       "services/anchorCrmPreparation",

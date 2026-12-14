@@ -189,7 +189,7 @@ jobs:
       - name: Scout facility classification and coverage (network denied)
         run: node --require ./test/helpers/denyExternalProviders.cjs --test test/scoutFacilityClassification.test.js test/scoutFacilityResearchCoverage.test.js test/scoutFacilityEvaluation.test.js test/scoutFacilityProviderCoverage.test.js test/scoutResearchProviderSummary.test.js test/scoutFacilityResearchPostgres.test.js test/scoutResearchRetrospective.test.js
       - name: Scout commercial qualification preview (network denied)
-        run: node --require ./test/helpers/denyExternalProviders.cjs --test test/scoutCommercialQualificationPreview.test.js test/scoutCommercialEvidenceCollection.test.js
+        run: node --require ./test/helpers/denyExternalProviders.cjs --test test/scoutCommercialQualificationPreview.test.js test/scoutCommercialEvidenceCollection.test.js test/scoutTargetedCommercialEvidence.test.js
       - run: npm run test:anchor-outbound
       - name: Native login persistence before redirect (synthetic PostgreSQL)
         run: node --require ./test/helpers/denyExternalProviders.cjs --test test/loginSessionPersistencePostgres.test.js
