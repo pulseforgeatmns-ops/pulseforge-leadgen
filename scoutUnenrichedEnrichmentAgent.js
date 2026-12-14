@@ -164,8 +164,8 @@ async function runScoped(params = {}) {
   const db = params.db || pool;
   const promote = params.promote || promoteRecord;
 
-  await ensureScoutUnenrichedTable();
-  await ensureEmailVerificationColumns();
+  await ensureScoutUnenrichedTable(db);
+  await ensureEmailVerificationColumns(db);
 
   const rows = await db.query(`
     SELECT *

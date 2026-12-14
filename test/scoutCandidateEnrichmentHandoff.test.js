@@ -158,6 +158,11 @@ test('retained cohort has four review eligible, 21 identity review, no execution
   });
   assert.equal(report.length,25);assert.deepEqual(report.filter(x=>x.enrichmentReviewEligible).map(x=>x.candidateId),[90,93,103,110]);
   assert.equal(report.filter(x=>!x.enrichmentReviewEligible).length,21);
+  const allowedVerticals=require('../utils/replenishmentVertical').ENRICHABLE_SCOUT_VERTICALS;
+  assert.deepEqual(bundle.results.filter(x=>report.find(r=>r.candidateId===x.candidate.id)?.enrichmentReviewEligible)
+    .map(x=>({id:x.candidate.id,vertical:x.candidate.vertical,queuePolicyEligible:allowedVerticals.includes(x.candidate.vertical)})),
+  [{id:90,vertical:'medical',queuePolicyEligible:false},{id:93,vertical:'medical',queuePolicyEligible:false},
+    {id:103,vertical:'school',queuePolicyEligible:false},{id:110,vertical:'school',queuePolicyEligible:false}]);
   assert.ok(report.every(x=>x.executionPermitted===false && x.executionAuthority==='authority_missing_or_wrong_kind'));
   assert.ok(report.every(x=>x.definitiveQualification==='unchanged'));
 });
