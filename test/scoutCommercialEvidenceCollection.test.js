@@ -12,14 +12,17 @@ const { SNAPSHOT_SHA, LIMITS, assertAuthority, publicIpv4, validatedUrl, pinnedL
   pinnedProxyOptions, extractFindings, validateGeneratedFinding,
   createCommercialEvidenceCollector } = require('../services/scoutCommercialEvidenceCollection');
 const { atomicWriteJson, inspectLocalTrial, createFileCheckpoint } = require('../scripts/scoutCommercialEvidenceTrial');
+const { resolveRelationships, sourcePlanSha256 } = require('../services/scoutCommercialSourceProvenance');
 
 function fixture() {
   const candidates = COHORT_IDS.map(id => {
     const facilityDecision = { recognition: { category: 'early_learning' }, geography: {
-      evidence: { cities: ['nashua'] } }, procurement: { facilityId: `facility-${id}` } };
+      evidence: { cities: ['nashua'] } }, procurement: { facilityId: `facility-${id}`,
+        name: `Example Childcare ${id}`, address: '123 Main St, Nashua, NH 03060' } };
     return { id, tenant_id: TENANT, research_mission_id: MISSION, grant_id: GRANT,
       company: `Example Childcare ${id}`, domain: 'example.org', website_url: 'example.org',
-      vertical: 'early_learning', location: 'Nashua, NH', notes: `| facility_decision: ${JSON.stringify(facilityDecision)}`,
+      vertical: 'early_learning', location: '123 Main St, Nashua, NH 03060',
+      notes: `| facility_decision: ${JSON.stringify(facilityDecision)}`,
       retainedEvidence: { facilityDecision } };
   });
   const snapshot = { database: 'pulseforge_production', transactionReadOnly: 'on', tenantId: TENANT,
@@ -76,6 +79,8 @@ test('private, local, and unrelated network destinations are rejected', () => {
     'https://example.org:8443/', 'https://user@example.org/', 'https://example.org.evil.test/'])
     assert.throws(() => validatedUrl(url, 'example.org'));
   assert.equal(validatedUrl('https://example.org/path#fragment', 'example.org').toString(), 'https://example.org/path');
+  assert.equal(validatedUrl('https://example.org/', 'www.example.org').hostname, 'example.org');
+  assert.throws(() => validatedUrl('https://other.example.org/', 'www.example.org'));
 });
 
 test('pinned DNS callback supports both Node address forms', () => {
@@ -151,6 +156,233 @@ test('one autonomous pass accounts for redirects, retries, exact cohort and glob
   assert.ok(result.preview.assessments.every(x => x.outreachReadiness === 'unauthorized'));
   assert.equal(result.receipt.paidProviderUsd, 0);
   await assert.rejects(collector.run({ authority, snapshot, snapshotSha256: sha }), /one_pass_consumed/);
+});
+
+test('authority-bound source plan traverses verified parent and procurement roots without escaping redirects', async () => {
+  const { implementation, snapshot, sha, authority, issued } = fixture();
+  const candidate = snapshot.candidates[0];
+  const make = (sourceType, sourceUrl, organizationIdentity, statement) => {
+    const supportingEvidence = { ref: sourceUrl, observedAt: '2026-12-13T20:00:00Z', statement };
+    const relationship = sourceType === 'facility_website' ? 'candidate_facility'
+      : sourceType === 'parent_website' ? 'facility_to_parent' : 'procurement_for_organization';
+    return { candidateId: candidate.id, sourceType, sourceUrl, organizationIdentity,
+      applicablePremises: ['facility-87'], relationship, pathPrefix: '/',
+      supportingEvidenceRef: sourceUrl, observedAt: supportingEvidence.observedAt, supportingEvidence };
+  };
+  const premises = 'Example Childcare 87, 123 Main St, Nashua, NH 03060';
+  const relationships = resolveRelationships(candidate, [
+    make('facility_website', 'https://facility.example.org/', 'Example Childcare 87',
+      `${premises} is operated by Example Childcare 87.`),
+    make('parent_website', 'https://parent.example.org/', 'Parent Services Inc',
+      `${premises} is operated by Parent Services Inc.`),
+    make('procurement_portal', 'https://bids.parent.example.org/', 'Parent Services Inc',
+      `Parent Services Inc procurement portal lists ${premises}.`),
+  ]);
+  relationships[1].relationshipEvidence = { ref: 'https://facility.example.org/',
+    observedAt: '2026-12-13T20:00:00Z', linkedSourceUrl: 'https://parent.example.org/',
+    statement: `${premises} is operated by Parent Services Inc; official site https://parent.example.org/.` };
+  relationships[2].relationshipEvidence = { ref: 'https://parent.example.org/',
+    observedAt: '2026-12-13T20:00:00Z', linkedSourceUrl: 'https://bids.parent.example.org/',
+    statement: 'Parent Services Inc procurement portal https://bids.parent.example.org/.' };
+  const admitted = resolveRelationships(candidate, relationships);
+  assert.ok(admitted.every(x => x.verificationStatus === 'verified'));
+  const sourcePlan = { tenantId: TENANT, researchMissionId: MISSION, snapshotSha256: sha,
+    candidates: snapshot.candidates.map((row, index) => ({ candidateId: row.id,
+      relationships: index ? [] : admitted })) };
+  authority.sourcePlanSha256 = sourcePlanSha256(sourcePlan);
+  authority.permittedSources = ['company_website', 'official_parent_website', 'public_procurement'];
+  const calls = [];
+  const collector = implementation.createCommercialEvidenceCollector({ now: () => issued + 1000,
+    checkpoint: () => {}, implementationRevision: 'fixture-revision',
+    resolver: async () => [{ address: '8.8.8.8', family: 4 }],
+    transport: async url => {
+      calls.push(url.toString());
+      if (url.hostname === 'parent.example.org') return { status: 302,
+        headers: { location: 'https://unrelated.example.org/private' }, body: '' };
+      return { status: 200, headers: { 'content-type': 'text/html' },
+        body: `<p>${premises} is a preschool.</p>` };
+    } });
+  const result = await collector.run({ authority, snapshot, snapshotSha256: sha, sourcePlan });
+  assert.deepEqual(calls, ['https://bids.parent.example.org/', 'https://parent.example.org/',
+    'https://facility.example.org/']);
+  assert.ok(result.receipt.candidates[0].failures.some(x => x.startsWith('redirect_rejected:')));
+  assert.equal(result.receipt.sourcePlanSha256, authority.sourcePlanSha256);
+  assert.equal(result.receipt.candidates[0].sourceRelationships.length, 3);
+  assert.ok(result.receipt.candidates[0].sourceRelationships.every(x => x.verificationStatus === 'verified'
+    && x.supportingEvidenceRef));
+  assert.equal(result.receipt.requestCount, 3);
+  assert.equal(result.receipt.paidProviderUsd, 0);
+  assert.equal(result.preview.counts.insufficient_evidence, 25);
+  await assert.rejects(implementation.createCommercialEvidenceCollector({ checkpoint: () => {},
+    implementationRevision: 'fixture-revision' }).run({ authority: { ...authority, sourcePlanSha256: 'bad' },
+    snapshot, snapshotSha256: sha, sourcePlan }), /source_plan_not_bound/);
+});
+
+test('focused bound plan accounts for 25 candidates and requests only four verified sources', async () => {
+  const { implementation, snapshot, sha, authority, issued } = fixture();
+  const eligible = [90, 93, 103, 110];
+  const sourcePlan = { tenantId: TENANT, researchMissionId: MISSION, snapshotSha256: sha,
+    candidates: snapshot.candidates.map(candidate => {
+      if (!eligible.includes(candidate.id)) return { candidateId: candidate.id, relationships: [] };
+      const sourceUrl = `https://facility-${candidate.id}.example.org/`;
+      const supportingEvidence = { ref: sourceUrl, observedAt: new Date(issued).toISOString(),
+        statement: `${candidate.company}, 123 Main St, Nashua, NH 03060 is a childcare facility.` };
+      return { candidateId: candidate.id, relationships: resolveRelationships(candidate, [{
+        candidateId: candidate.id, sourceType: 'facility_website', sourceUrl,
+        organizationIdentity: candidate.company, relationship: 'candidate_facility',
+        applicablePremises: [`facility-${candidate.id}`], pathPrefix: '/',
+        supportingEvidenceRef: sourceUrl, observedAt: supportingEvidence.observedAt,
+        supportingEvidence: [supportingEvidence] }]) };
+    }) };
+  authority.eligibleCandidateIds = eligible;
+  authority.maxTotalRequests = 32;
+  authority.sourcePlanSha256 = sourcePlanSha256(sourcePlan);
+  assert.doesNotThrow(() => implementation.assertAuthority(authority, snapshot, sha, issued + 1000));
+  assert.throws(() => implementation.assertAuthority({ ...authority, maxTotalRequests: 33 },
+    snapshot, sha, issued + 1000), /authority_limits/);
+  assert.throws(() => implementation.assertAuthority({ ...authority, eligibleCandidateIds: [90, 93, 103, 111] },
+    snapshot, sha, issued + 1000), /focused_source_scope/);
+  let calls = 0;
+  const result = await implementation.createCommercialEvidenceCollector({ now: () => issued + 1000,
+    checkpoint: () => {}, implementationRevision: 'fixture-revision',
+    resolver: async () => [{ address: '8.8.8.8', family: 4 }],
+    transport: async () => { calls++; return { status: 200,
+      headers: { 'content-type': 'text/html' }, body: '<p>Facility information.</p>' }; } })
+    .run({ authority, snapshot, snapshotSha256: sha, sourcePlan });
+  assert.equal(result.receipt.candidates.length, 25);
+  assert.equal(result.receipt.requestCount, 4);
+  assert.equal(calls, 4);
+  assert.deepEqual(result.receipt.requests.map(x => x.candidateId), eligible);
+  assert.equal(result.receipt.candidates.filter(x => x.status === 'skipped').length, 21);
+  assert.ok(result.receipt.candidates.filter(x => !eligible.includes(x.candidateId))
+    .every(x => x.requestCount === 0));
+  assert.equal(result.receipt.paidProviderUsd, 0);
+  assert.ok(result.preview.assessments.every(x => x.outreachReadiness === 'unauthorized'));
+});
+
+test('durable harness validates a focused source plan before consuming authority', async () => {
+  const { implementation, snapshot, sha, authority } = fixture();
+  const urls = new Map([[90, 'https://lampreyhealth.org/'],
+    [93, 'https://fountainsofhealthprimarycare.com/'],
+    [103, 'https://www.wiseowl.academy/'], [110, 'https://www.chapelschool.org/']]);
+  const sourcePlan = { tenantId: TENANT, researchMissionId: MISSION, snapshotSha256: sha,
+    candidates: snapshot.candidates.map(candidate => {
+      const url = urls.get(candidate.id);
+      if (!url) return { candidateId: candidate.id, relationships: [] };
+      const proof = { ref: url, observedAt: new Date().toISOString(),
+        statement: `${candidate.company}, 123 Main St, Nashua, NH 03060 is a childcare facility.` };
+      return { candidateId: candidate.id, relationships: resolveRelationships(candidate, [{
+        candidateId: candidate.id, sourceType: 'facility_website', sourceUrl: url,
+        organizationIdentity: candidate.company, relationship: 'candidate_facility',
+        applicablePremises: [`facility-${candidate.id}`], pathPrefix: '/',
+        supportingEvidenceRef: url, observedAt: proof.observedAt,
+        supportingEvidence: [proof] }]) };
+    }) };
+  const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'scout-source-bound-harness-'));
+  const repoPath = path.join(directory, 'repo');
+  const { execFileSync } = require('node:child_process');
+  execFileSync('git', ['init', '-q', repoPath]);
+  execFileSync('git', ['-C', repoPath, '-c', 'user.name=Fixture', '-c', 'user.email=fixture@example.org',
+    'commit', '--allow-empty', '-qm', 'fixture']);
+  const snapshotPath = path.join(directory, 'snapshot.txt');
+  const authorityPath = path.join(directory, 'authority.json');
+  const sourcePlanPath = path.join(directory, 'source-plan.json');
+  const statePath = path.join(directory, 'state.json');
+  const write = (file, data) => fs.writeFileSync(file, JSON.stringify(data));
+  write(snapshotPath, { sha256: sha, snapshot });
+  write(sourcePlanPath, sourcePlan);
+  const now = Date.now();
+  Object.assign(authority, { authorizationRef: 'SCOUT-P0-033D:synthetic',
+    issuedAt: new Date(now - 1000).toISOString(),
+    expiresAt: new Date(now + 86400000 - 1000).toISOString(),
+    eligibleCandidateIds: [...urls.keys()], maxTotalRequests: 32,
+    sourcePlanSha256: sourcePlanSha256(sourcePlan) });
+  write(authorityPath, authority);
+  const filename = path.resolve(__dirname, '../scripts/scoutCommercialEvidenceTrial.js');
+  const source = fs.readFileSync(filename, 'utf8').replace(
+    "require('../services/scoutCommercialEvidenceCollection');",
+    'globalThis.__scoutSyntheticCollector;');
+  const calls = [];
+  const syntheticTransport = async url => { calls.push(url.toString()); return { status: 200,
+    headers: { 'content-type': 'text/html' }, body: '<p>Facility information.</p>' }; };
+  globalThis.__scoutSyntheticCollector = { ...implementation,
+    createCommercialEvidenceCollector: options => implementation.createCommercialEvidenceCollector({
+      ...options, resolver: async () => [{ address: '8.8.8.8', family: 4 }],
+      transport: syntheticTransport }) };
+  const compiled = new Module(filename, module);
+  compiled.filename = filename; compiled.paths = module.paths;
+  try { compiled._compile(source, filename); }
+  finally { delete globalThis.__scoutSyntheticCollector; }
+  const run = (planPath = sourcePlanPath) => compiled.exports.runPreparedTrial({
+    authorityPath, snapshotPath, sourcePlanPath: planPath, statePath, repoPath });
+  const rejected = async (pattern, planPath) => {
+    await assert.rejects(run(planPath), pattern);
+    assert.equal(calls.length, 0);
+    assert.equal(fs.existsSync(statePath), false);
+    assert.equal(fs.existsSync(`${authorityPath}.consumed`), false);
+  };
+  await rejected(/source_plan_missing/, null);
+  fs.writeFileSync(sourcePlanPath, '{invalid');
+  await rejected(/JSON|position|property|Expected/, sourcePlanPath);
+  write(sourcePlanPath, sourcePlan);
+  authority.sourcePlanSha256 = '0'.repeat(64); write(authorityPath, authority);
+  await rejected(/source_plan_not_bound/);
+  authority.sourcePlanSha256 = sourcePlanSha256(sourcePlan); write(authorityPath, authority);
+  for (const change of [
+    plan => { plan.tenantId = '11'; },
+    plan => { plan.researchMissionId = 'other-mission'; },
+    plan => { plan.candidates = plan.candidates.slice(1); },
+    plan => { plan.candidates.find(x => x.candidateId === 90).relationships[0]
+      .supportingEvidence[0].statement = 'No premises proof.'; },
+    plan => { plan.candidates.find(x => x.candidateId === 93).relationships = []; },
+    plan => { plan.candidates.find(x => x.candidateId === 87).relationships =
+      structuredClone(plan.candidates.find(x => x.candidateId === 90).relationships); },
+  ]) {
+    const changed = structuredClone(sourcePlan); change(changed);
+    write(sourcePlanPath, changed);
+    authority.sourcePlanSha256 = sourcePlanSha256(changed); write(authorityPath, authority);
+    await rejected(/source_plan_not_bound|source_plan_relationship_unverified|focused_source_scope_invalid/);
+  }
+  write(sourcePlanPath, sourcePlan);
+  authority.sourcePlanSha256 = sourcePlanSha256(sourcePlan);
+  authority.eligibleCandidateIds = [90, 93, 103, 111]; write(authorityPath, authority);
+  await rejected(/focused_source_scope/);
+  authority.eligibleCandidateIds = [...urls.keys()]; write(authorityPath, authority);
+  const result = await run();
+  assert.equal(result.receipt.sourcePlanSha256, authority.sourcePlanSha256);
+  assert.deepEqual(result.receipt.requests.map(x => x.candidateId), [...urls.keys()]);
+  assert.equal(result.receipt.candidates.length, 25);
+  assert.equal(result.receipt.candidates.filter(x => x.status === 'skipped').length, 21);
+  assert.equal(result.receipt.requestCount, 4);
+  assert.ok(result.receipt.requestCount <= 32);
+  assert.equal(result.receipt.paidProviderUsd, 0);
+  assert.ok(fs.existsSync(`${authorityPath}.consumed`));
+  assert.equal(inspectLocalTrial(statePath).status, 'completed');
+  await assert.rejects(run(), /trial_receipt_already_exists/);
+  const legacyAuthorityPath = path.join(directory, 'legacy-authority.json');
+  const legacyStatePath = path.join(directory, 'legacy-state.json');
+  const legacy = { ...authority, authorizationRef: 'SCOUT-P0-031D:synthetic', maxTotalRequests: 200 };
+  delete legacy.eligibleCandidateIds; delete legacy.sourcePlanSha256;
+  write(legacyAuthorityPath, legacy);
+  const previousCalls = calls.length;
+  const legacyResult = await compiled.exports.runPreparedTrial({ authorityPath: legacyAuthorityPath,
+    snapshotPath, statePath: legacyStatePath, repoPath });
+  assert.equal(legacyResult.receipt.candidates.length, 25);
+  assert.equal(legacyResult.receipt.sourcePlanSha256, null);
+  assert.ok(calls.length - previousCalls >= 25 && calls.length - previousCalls <= 200);
+});
+
+test('unsupported procurement PDFs are recorded explicitly and never treated as evidence', async () => {
+  const { implementation, snapshot, sha, authority, issued } = fixture();
+  const collector = implementation.createCommercialEvidenceCollector({ now: () => issued + 1000,
+    checkpoint: () => {}, implementationRevision: 'fixture-revision',
+    resolver: async () => [{ address: '8.8.8.8', family: 4 }],
+    transport: async () => ({ status: 200, headers: { 'content-type': 'application/pdf' },
+      body: '%PDF synthetic content' }) });
+  const result = await collector.run({ authority, snapshot, snapshotSha256: sha });
+  assert.equal(result.receipt.pageCount, 0);
+  assert.ok(result.receipt.candidates[0].failures.some(x => x.startsWith('unsupported_pdf_document:')));
+  assert.equal(result.preview.counts.insufficient_evidence, 25);
 });
 
 function localJournal(authority) {
