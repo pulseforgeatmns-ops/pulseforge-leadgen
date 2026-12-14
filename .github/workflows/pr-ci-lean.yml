@@ -68,7 +68,7 @@ jobs:
       - name: Global production startup smoke
         run: npm run test:global-smoke
       - name: Scout maturity and advisory routing (network denied)
-        run: node --require ./test/helpers/denyExternalProviders.cjs --test test/scoutCandidateMaturity.test.js test/scoutCandidateRouting.test.js test/scoutCommercialQualificationPreview.test.js
+        run: node --require ./test/helpers/denyExternalProviders.cjs --test test/scoutCandidateMaturity.test.js test/scoutCandidateRouting.test.js test/scoutCandidateEnrichmentHandoff.test.js test/scoutCommercialQualificationPreview.test.js
 
   signal-v1:
     name: Signal V1 core
@@ -317,7 +317,7 @@ jobs:
       - run: npm ci
       - run: npm run test:postgres:harness
       - name: Scout maturity and routing PostgreSQL contract
-        run: node --require ./test/helpers/denyExternalProviders.cjs --test test/scoutCandidateMaturityPostgres.test.js test/scoutCandidateRoutingPostgres.test.js
+        run: node --require ./test/helpers/denyExternalProviders.cjs --test test/scoutCandidateMaturityPostgres.test.js test/scoutCandidateRoutingPostgres.test.js test/scoutCandidateEnrichmentHandoffPostgres.test.js
       - name: Rollout preflight unit and non-skipping PostgreSQL gate
         run: npm run test:rollout-preflight && npm run test:rollout-preflight:postgres
       - run: npm run test:outcome-ingestion
