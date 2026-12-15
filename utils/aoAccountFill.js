@@ -218,6 +218,10 @@ async function fillActiveAoAccounts({
   _schemaReady = false,
 } = {}) {
   if (!clientId) throw new Error('clientId required');
+  if (!dryRun && String(clientId) === '10'
+    && !require('../services/governedOutboundTenant').maxControlExecutionEnabledForTenant('10')) {
+    throw Object.assign(new Error('max_control_execution_disabled'), { code: 'max_control_execution_disabled' });
+  }
   if (!_schemaReady) await ensureAoProspectRoutingSchema(db);
 
   // One fill transaction per tenant prevents overlapping control ticks from

@@ -161,7 +161,10 @@ async function run(t, part) {
   await scenario('research-only discovery runs with the quarantined email unresolved; preparation and sending stay blocked', async () => {
     const grant = await install();
     const before = places.calls.length, crmBefore = await crm();
-    const result = await cycle('research-1');
+    process.env.ANCHOR_MAX_OUTBOUND_CONTROL_ENABLED = 'false';
+    let result;
+    try { result = await cycle('research-1'); }
+    finally { process.env.ANCHOR_MAX_OUTBOUND_CONTROL_ENABLED = 'true'; }
     assert.equal(result.researchOnly.status, 'completed', JSON.stringify(result.researchOnly));
     assert.equal(result.researchOnly.cycleNumber, 1); assert.equal(result.researchOnly.cyclesRemaining, 7);
     assert.ok(result.researchOnly.retainedCandidates > 0, 'research candidates retained');

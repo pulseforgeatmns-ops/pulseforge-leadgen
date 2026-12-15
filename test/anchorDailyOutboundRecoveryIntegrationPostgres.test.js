@@ -35,6 +35,10 @@ test('real PostgreSQL gated leaf, claim, replay and cap integration',{timeout:12
   const pool=new Pool({connectionString:pg.connectionString,max:12});
   t.after(async()=>{await pool.end();await pg.stop();});
   const prior=process.env.ANCHOR_EMAIL_RECOVERY_MANIFEST_ID;
+  const priorMaxControl=process.env.ANCHOR_MAX_OUTBOUND_CONTROL_ENABLED;
+  process.env.ANCHOR_MAX_OUTBOUND_CONTROL_ENABLED='true';
+  t.after(()=>{if(priorMaxControl===undefined)delete process.env.ANCHOR_MAX_OUTBOUND_CONTROL_ENABLED;
+    else process.env.ANCHOR_MAX_OUTBOUND_CONTROL_ENABLED=priorMaxControl;});
   process.env.ANCHOR_EMAIL_RECOVERY_MANIFEST_ID='local-one-send-manifest';
   t.after(()=>{if(prior===undefined)delete process.env.ANCHOR_EMAIL_RECOVERY_MANIFEST_ID;else process.env.ANCHOR_EMAIL_RECOVERY_MANIFEST_ID=prior;});
   await t.test('only exact approved email reaches stub; same attempt replay is consumed',async()=>{

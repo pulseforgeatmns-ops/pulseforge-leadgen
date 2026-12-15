@@ -213,7 +213,7 @@ test('authority-bound source plan traverses verified parent and procurement root
   assert.equal(result.receipt.requestCount, 3);
   assert.equal(result.receipt.paidProviderUsd, 0);
   assert.equal(result.preview.counts.insufficient_evidence, 25);
-  await assert.rejects(implementation.createCommercialEvidenceCollector({ checkpoint: () => {},
+  await assert.rejects(implementation.createCommercialEvidenceCollector({ now: () => issued + 1000, checkpoint: () => {},
     implementationRevision: 'fixture-revision' }).run({ authority: { ...authority, sourcePlanSha256: 'bad' },
     snapshot, snapshotSha256: sha, sourcePlan }), /source_plan_not_bound/);
 });

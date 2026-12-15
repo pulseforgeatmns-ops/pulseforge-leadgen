@@ -29,6 +29,7 @@ function scopedFixture(t) {
   f.manifest.expiresAt = new Date(+f.now + 3600000).toISOString();
   setEnv(t, { ANCHOR_EMAIL_SCOPED_RESUME_ID: f.manifest.id,
     ANCHOR_EMAIL_RECOVERY_MANIFEST_ID: null, ANCHOR_EMAIL_RECOVERY_MAINTENANCE: null,
+    ANCHOR_MAX_OUTBOUND_CONTROL_ENABLED: 'true',
     ANCHOR_GOVERNED_OUTBOUND_ENABLED: 'false', ANCHOR_GOVERNED_PREPARATION_ENABLED: 'true' });
   return f;
 }
@@ -98,7 +99,8 @@ test('non-Anchor research retains original enrichment limits without recovery re
   assert.equal(result.discoveryAttempted, false);
 });
 
-test('installed maintenance blocks Anchor before recovery, enrichment, discovery and preparation callbacks', async () => {
+test('installed maintenance blocks Anchor before recovery, enrichment, discovery and preparation callbacks', async t => {
+  setEnv(t, { ANCHOR_MAX_OUTBOUND_CONTROL_ENABLED: 'true' });
   let effects = 0;
   const blocked = async () => { effects++; throw new Error('Unapproved callback'); };
   const pool = { query: async sql => ({ rows: /to_regclass/.test(sql)

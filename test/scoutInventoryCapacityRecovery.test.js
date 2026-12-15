@@ -1,6 +1,10 @@
 'use strict';
 
 const test = require('node:test');
+const priorMaxControlFlag = process.env.ANCHOR_MAX_OUTBOUND_CONTROL_ENABLED;
+process.env.ANCHOR_MAX_OUTBOUND_CONTROL_ENABLED = 'true';
+test.after(() => { if (priorMaxControlFlag == null) delete process.env.ANCHOR_MAX_OUTBOUND_CONTROL_ENABLED;
+  else process.env.ANCHOR_MAX_OUTBOUND_CONTROL_ENABLED = priorMaxControlFlag; });
 const assert = require('node:assert/strict');
 const { buildDiscoveryPlan } = require('../packages/scout/coverage/DiscoveryCoverageEngine');
 const { buildQueriesForEvidence } = require('../packages/capabilities/discovery/providers/PlacesProvider');

@@ -2,6 +2,10 @@
 
 const test = require('node:test');
 const assert = require('node:assert/strict');
+const priorMaxControlFlag = process.env.ANCHOR_MAX_OUTBOUND_CONTROL_ENABLED;
+process.env.ANCHOR_MAX_OUTBOUND_CONTROL_ENABLED = 'true';
+test.after(() => { if (priorMaxControlFlag == null) delete process.env.ANCHOR_MAX_OUTBOUND_CONTROL_ENABLED;
+  else process.env.ANCHOR_MAX_OUTBOUND_CONTROL_ENABLED = priorMaxControlFlag; });
 const fs = require('node:fs');
 const path = require('node:path');
 

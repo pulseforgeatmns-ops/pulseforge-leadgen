@@ -6,7 +6,17 @@ const {
   assertGovernedOutboundTenantId,
   createGovernedOutboundTenantContext,
   parseGovernedOutboundTenantIds,
+  maxControlExecutionEnabledForTenant,
 } = require('./governedOutboundTenant');
+
+const EXECUTION_HOLD = 'max_control_execution_disabled';
+async function controlExecutionAllowed(pool, tenantId, execute) {
+  if (execute === false || maxControlExecutionEnabledForTenant(tenantId)) return true;
+  // A separately governed research-only grant is not Max execution authority.
+  // Preserve its existing scheduler path while maintenance is armed.
+  try { return await require('./scoutResearchOnlyCycle').hasResearchOnlyOpportunity(pool); }
+  catch { return false; } // An unverified exception cannot authorize execution.
+}
 
 // In-process reservation plus a session advisory lock. The reservation closes
 // the gap before the database lock returns; the advisory lock covers another
@@ -180,18 +190,30 @@ function launchControlCycle({
 async function dispatchGovernedOutboundControl(options = {}) {
   const durable = require('./governedOutboundStageScheduler');
   const tenantIds = resolveTenantIds(options);
-  const scoped = options.execute !== false ? durable.scopedDurableControlTenantIds(tenantIds) : [];
+  const pool = options.pool || require('../db');
+  const execute = options.execute !== false;
+  const runnable = [], blocked = [];
+  for (const tenantId of tenantIds) {
+    (await controlExecutionAllowed(pool, tenantId, execute) ? runnable : blocked).push(tenantId);
+  }
+  const scoped = execute ? durable.scopedDurableControlTenantIds(tenantIds).filter(id => runnable.includes(id)) : [];
   // API `execute` is a boolean, whereas runStage's injection option is a
   // function. Never forward that boolean (or the legacy handler override) to
   // the durable runner: real execution must use its contained native worker.
   const { execute: _execute, runControl: _runControl, ...stageOptions } = options;
-  if (durable.durableSchedulingEnabled() && options.execute !== false) return durable.dispatchStages({ ...stageOptions, tenantIds, stages: ['control'] });
-  const pool = options.pool || require('../db');
+  if (durable.durableSchedulingEnabled() && execute) {
+    const result = runnable.length ? durable.dispatchStages({ ...stageOptions, pool, tenantIds: runnable, stages: ['control'] })
+      : { durable: true, status: 'blocked', requests: [] };
+    return { ...result, requests: [...result.requests, ...blocked.map(tenantId =>
+      ({ tenantId, stage: 'control', status: 'blocked', reason: EXECUTION_HOLD }))] };
+  }
   const logger = options.logger || console;
-  const execute = options.execute !== false;
   const runControl = options.runControl || defaultRunControl;
   const dispatchedAt = new Date().toISOString();
   const tenants = {};
+  for (const tenantId of blocked) tenants[tenantId] = publicTenantStatus({
+    tenantId, status: 'blocked', cycleId: null, reason: EXECUTION_HOLD, timestamp: dispatchedAt,
+  });
 
   if (scoped.length) {
     const receipt = durable.dispatchStages({ ...stageOptions, pool, tenantIds: scoped, stages: ['control'] });
@@ -203,7 +225,7 @@ async function dispatchGovernedOutboundControl(options = {}) {
     }
   }
 
-  await Promise.all(tenantIds.filter(tenantId => !scoped.includes(tenantId)).map(async (tenantId) => {
+  await Promise.all(runnable.filter(tenantId => !scoped.includes(tenantId)).map(async (tenantId) => {
     const timestamp = new Date().toISOString();
     try {
       const admission = await admitControlCycle(pool, tenantId);
@@ -260,6 +282,9 @@ async function dispatchGovernedOutboundControl(options = {}) {
 async function runBoundedMaxOutboundControl(options = {}) {
   const pool = options.pool || require('../db');
   const tenantId = require('./governedOutboundContext').assertGovernedOutboundTenantRequired(options.tenantId);
+  if (!await controlExecutionAllowed(pool, tenantId, options.execute !== false)) {
+    return { halted: EXECUTION_HOLD, tenantId, status: 'blocked', reason: EXECUTION_HOLD };
+  }
   const logger = options.logger || console;
   const runControl = options.runControl || defaultRunControl;
   const admission = await admitControlCycle(pool, tenantId);
