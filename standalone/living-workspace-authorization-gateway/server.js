@@ -30,7 +30,8 @@ function createGatewayServer({ tls, pool, fingerprints, sessionAuthority,
         if (Buffer.byteLength(body) > 16384) throw new Error('request_too_large');
       }
       const payload = JSON.parse(body);
-      if (!payload || Object.keys(payload).sort().join('|') !== 'args|envelope')
+      if (!payload || !['args|envelope','args|envelope|sessionRef']
+        .includes(Object.keys(payload).sort().join('|')))
         throw new Error('invalid_request');
       const result = await gateway.execute({ callerProof: proof, ...payload });
       // Only operation, outcome and status are logged. No claim, key, content,

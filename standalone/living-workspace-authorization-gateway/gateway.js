@@ -49,11 +49,11 @@ function keyFrom(row) {
     notBefore: Number(row.not_before), signingNotAfter: Number(row.signing_not_after),
     notAfter: Number(row.not_after) };
 }
-async function boundedSessionResolve(sessionAuthority, claim, db) {
+async function boundedSessionResolve(sessionAuthority, claim, sessionRef, db) {
   let timer;
   try {
     return await Promise.race([
-      sessionAuthority.resolve({ claim, db }),
+      sessionAuthority.resolve({ claim, sessionRef, db }),
       new Promise((_, reject) => {
         timer = setTimeout(() => reject(refused('session_unavailable')), 3000);
       }),
@@ -70,7 +70,7 @@ function createGovernedDraftGateway({ pool, callerAuthority, sessionAuthority,
     || pool.options.connectionTimeoutMillis > 5000)
     throw new Error('gateway_bounded_pool_required');
   if (typeof clock !== 'function') throw new Error('gateway_clock_required');
-  async function execute({ callerProof, envelope, args = {} } = {}) {
+  async function execute({ callerProof, envelope, args = {}, sessionRef = null } = {}) {
     if (!enabled) return { ok: false, code: 'gateway_disabled' };
     if (!callerAuthority.consume(callerProof)) return { ok: false, code: 'unauthenticated_caller' };
     const claim = evidence.decodeCanonical(envelope?.payload);
@@ -86,7 +86,7 @@ function createGovernedDraftGateway({ pool, callerAuthority, sessionAuthority,
       const identity = await db.query('SELECT current_user AS role');
       if (identity.rows[0]?.role !== 'lw_gateway_runtime') throw refused('gateway_role_mismatch');
       const keyRows = await db.query(`SELECT * FROM living_workspace_gateway_public_keys WHERE kid=$1`, [claim.kid]);
-      const facts = await boundedSessionResolve(sessionAuthority, claim, db);
+      const facts = await boundedSessionResolve(sessionAuthority, claim, sessionRef, db);
       if (!facts || facts.requestId !== claim.requestId || !evidence.verifyEnvelope(envelope, {
         keys: { [claim.kid]: keyRows.rows[0] ? keyFrom(keyRows.rows[0]) : null },
         expected: { ...facts, operation: claim.operation, scope: claim.scope }, now: clock(),
