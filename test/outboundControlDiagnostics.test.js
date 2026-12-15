@@ -1,6 +1,10 @@
 'use strict';
 const test = require('node:test');
 const assert = require('node:assert/strict');
+const priorMaxControlFlag = process.env.ANCHOR_MAX_OUTBOUND_CONTROL_ENABLED;
+process.env.ANCHOR_MAX_OUTBOUND_CONTROL_ENABLED = 'true';
+test.after(() => { if (priorMaxControlFlag == null) delete process.env.ANCHOR_MAX_OUTBOUND_CONTROL_ENABLED;
+  else process.env.ANCHOR_MAX_OUTBOUND_CONTROL_ENABLED = priorMaxControlFlag; });
 const { admissionReceiptDiagnostic, providerReceiptDiagnostic, scoutRampDiagnostic, controlCycleDiagnostic, discoveryDiagnostic } = require('../services/outboundControlDiagnostics');
 const { runMaxOutboundControlLoop } = require('../services/maxOutboundControlLoop');
 const cycleId = 'moc_13_1234567890abcdef';
