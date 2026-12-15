@@ -9,7 +9,7 @@ const { projectObjectiveStatus } = require('../../packages/max/workspace/Objecti
 const { toMicro } = require('../../packages/max/objectiveOrchestration/ObjectiveBudget');
 const { rootLogicalKey, validateObjectiveContract } = require('../../packages/max/objectiveOrchestration/ObjectiveContract');
 const { INTERNAL_VERIFIER_SPECIALIST } = require('../../packages/max/objectiveOrchestration/ObjectivePlan');
-const { PREDICATES } = require('./researchObjectiveContract');
+const { PREDICATES, matchesResearchAccountingShape } = require('./researchObjectiveContract');
 const research = require('./researchObjectiveBinding');
 
 function validResearchBinding(root, contract) {
@@ -17,9 +17,7 @@ function validResearchBinding(root, contract) {
     if (!research.isRootId(root.id) || root.parentTaskId || root.specialist !== 'max_objective' ||
         !root.objectiveId || root.immutableInput?.objectiveId !== root.objectiveId ||
         root.logicalKey !== rootLogicalKey(root.objectiveId)) return false;
-    const bound = validateObjectiveContract(contract, { allowExpired: true });
-    return bound.allowedProviders.includes('google_places') && bound.allowedSpecialists.includes('scout') &&
-      PREDICATES.every(predicate => bound.successPredicates.includes(predicate));
+    return matchesResearchAccountingShape(validateObjectiveContract(contract, { allowExpired: true }));
   } catch {
     return false;
   }

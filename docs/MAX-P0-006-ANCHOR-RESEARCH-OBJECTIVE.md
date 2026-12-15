@@ -115,7 +115,12 @@ task tables only for `obj:` cycle ids; if those tables are missing, such reserva
 `node scripts/max-reliability/recover.cjs --tenant 10 --objective <root-uuid>` reads the graph, verifier evidence and budget
 in one read-only PostgreSQL snapshot. It works with execution flags off. A debit committed after the snapshot appears on the next read.
 
-For this research contract, `status.budget.usd` and `status.budget.calls` report `available`, `source` and `used` in place of
+Google debits replace the generic USD and call totals only for the two research predicates together, Scout alone,
+exactly `deterministic_fixture` and `google_places`, and no additional action classes or provider policy entries.
+For Tenant 10 objectives containing a research predicate, any other authority makes both totals unavailable.
+Unrelated objectives retain their generic budget accounting.
+
+For the approved research contract, `status.budget.usd` and `status.budget.calls` report `available`, `source` and `used` in place of
 the generic `settled` and `reserved` fields. Each `scout_research_google_spend` debit for the root counts once against its
 caps, including reserved, error and uncertain attempts. These totals measure cap consumption. They do not establish provider billing.
 For example, 1,500,000 micros across 57 debits leaves `"8.5"` USD and `"343"` calls under a $10 and 400-call contract.

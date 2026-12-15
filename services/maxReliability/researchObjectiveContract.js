@@ -13,6 +13,16 @@ const RESEARCH_CAP_USD = 10;
 const RESEARCH_CAP_CALLS = 400;
 const PREDICATES = Object.freeze(['research_candidates_verified_10', 'research_discovery_milestone_recorded_10']);
 
+// Only this authority is fully accounted for by the Google ledger. Keep it independent
+// of the broader provider and specialist registries used for objective admission.
+function matchesResearchAccountingShape(contract) {
+  const exactly = (actual, expected) => actual.length === expected.length && expected.every(value => actual.includes(value));
+  return exactly(contract.successPredicates, PREDICATES) &&
+    exactly(contract.allowedSpecialists, ['scout']) &&
+    exactly(contract.allowedProviders, ['deterministic_fixture', 'google_places']) &&
+    contract.allowedActionClasses.length === 0 && Object.keys(contract.providerPolicy).length === 0;
+}
+
 function buildResearchObjectiveContract({ now = Date.now(), days = 7 } = {}) {
   const deadlineAt = new Date(now + Math.min(7, Math.max(1, days)) * DAY).toISOString();
   return C.validateObjectiveContract({
@@ -23,4 +33,4 @@ function buildResearchObjectiveContract({ now = Date.now(), days = 7 } = {}) {
     escalationPolicy: 'operator',
   });
 }
-module.exports = { buildResearchObjectiveContract, PREDICATES };
+module.exports = { buildResearchObjectiveContract, matchesResearchAccountingShape, PREDICATES };

@@ -56,7 +56,7 @@ after(async () => {
 });
 beforeEach(() => { process.env.MAX_OBJECTIVE_DRIVER = 'true'; });
 
-const { buildResearchObjectiveContract } = require('../services/maxReliability/researchObjectiveContract');
+const { buildResearchObjectiveContract, matchesResearchAccountingShape } = require('../services/maxReliability/researchObjectiveContract');
 const RC = buildResearchObjectiveContract();
 const contract = () => F.contract({ allowedProviders: ['deterministic_fixture', 'google_places'], budget: { caps: { usd: 10, calls: 400 } }, successPredicates: ['research_candidates_verified_10', 'research_discovery_milestone_recorded_10'],
   verification: { initialPollMs: 5000, maxPollMs: 60_000, maxAttempts: 48, backoffMultiplier: 1, deadlineAt: new Date(Date.now() + 3_600_000 / 2).toISOString() } });
@@ -434,6 +434,53 @@ test('research status uses the 57 Google debits exactly once, even with linked u
   });
   await assert.rejects(runObjectiveRecovery(fx.pool, { tenantId: '11', rootTaskId: o.rootId }),
     F.code('recovery_objective_not_found'));
+});
+
+test('mixed-provider research status never substitutes Google debits for generic usage', async () => {
+  const o = await fx.admitted(T, RC);
+  const owner = await fx.claimRun(T, o.observe);
+  const usd = await fx.tasks.reserveObjectiveBudget({ ...owner, dimension: 'usd', amount: 1 });
+  await fx.tasks.settleObjectiveBudget({ ...owner, reservationId: usd.reservationId });
+  await fx.tasks.reserveObjectiveBudget({ ...owner, dimension: 'calls', amount: 2 });
+  const generic = await fx.tasks.getObjectiveBudget({ tenantId: T, rootTaskId: o.rootId });
+  assert.equal(generic.usd.settledMicro, '1000000');
+  assert.equal(generic.calls.reservedMicro, '2000000');
+  await fx.q(`INSERT INTO scout_research_only_cycles (grant_id,cycle_number,tenant_id,cycle_id)
+    VALUES ('mixed',1,'10',$1)`, [`obj:${o.rootId}:1`]);
+  await fx.q(`INSERT INTO scout_research_google_spend (tenant_id,grant_id,cycle_number,reserved_usd_micros)
+    VALUES ('10','mixed',1,25000)`);
+
+  // Simulate a persisted contract from a wider provider registry only in disposable PostgreSQL.
+  const mixed = { ...RC, allowedProviders: [...RC.allowedProviders, 'other_fixture'] };
+  // Today's admission validator already rejects a third provider. Check accounting independently.
+  assert.equal(matchesResearchAccountingShape(RC), true);
+  assert.equal(matchesResearchAccountingShape(mixed), false);
+  await fx.withReplica(client => client.query(`UPDATE max_durable_execution_tasks
+    SET immutable_input=jsonb_set(immutable_input,'{contract}',$1::jsonb) WHERE tenant_id=$2 AND id=$3`,
+    [JSON.stringify(mixed), T, o.rootId]));
+  const { status, applied } = await statusPlan(o.rootId);
+  assert.equal(applied, false);
+  assert.equal(status.steps.total, 3);
+  for (const dimension of ['usd', 'calls']) {
+    assert.deepEqual(status.budget[dimension], {
+      cap: String(RC.budget.caps[dimension]), available: false, reason: 'research_binding_invalid',
+      used: null, remaining: null, overrun: null,
+    });
+  }
+});
+
+test('research accounting requires the exact predicates, Scout alone and both approved providers', async () => {
+  for (const change of [
+    { allowedSpecialists: ['scout', 'sketch'] },
+    { successPredicates: [...RC.successPredicates, 'lead_list_ready'] },
+    { allowedProviders: ['google_places'] },
+    { providerPolicy: { 'scout:acquisition_intelligence': 'deterministic_fixture' } },
+  ]) {
+    const o = await fx.newObjective(T, F.contract({ ...RC, ...change }));
+    const { status } = await statusPlan(o.root.id);
+    assert.equal(status.budget.usd.reason, 'research_binding_invalid', JSON.stringify(change));
+    assert.equal(status.budget.calls.remaining, null);
+  }
 });
 
 test('a Tenant 10 generic objective with the Anchor title keeps its event budget', async () => {
