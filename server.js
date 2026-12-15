@@ -584,10 +584,13 @@ app.post('/login', async (req, res) => {
   res.redirect('/login?error=1');
 });
 
-app.get('/logout', (req, res) => {
+app.get('/logout', async (req, res) => {
   // Deleting the store row ends remembered and ordinary sessions alike.
   const done = () => { res.clearCookie('connect.sid', { path: '/', httpOnly: true, sameSite: 'lax' }); res.redirect('/login'); };
   if (!req.session) return done();
+  try {
+    await sessionLifecycle.invalidateReviewChallengesForSession(req, 'invalidated_session');
+  } catch { /* Destroying the session still makes its challenges unusable. */ }
   req.session.destroy(() => done());
 });
 
