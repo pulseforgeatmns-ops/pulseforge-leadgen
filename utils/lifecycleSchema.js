@@ -26,6 +26,23 @@ function resetLifecycleSchemaCache() {
 }
 
 async function applyLifecycleSchema(db) {
+  if (process.env.PF_PREPARED_RUNTIME_SCHEMA === '1') {
+    const ready = require('./preparedRuntimeSchema');
+    await ready.requireColumns(db, 'prospect_lifecycle_events', [
+      'id', 'client_id', 'prospect_id', 'from_stage', 'to_stage',
+      'lifecycle_reason', 'source', 'created_at',
+    ]);
+    await ready.requireColumns(db, 'prospect_notes', [
+      'id', 'client_id', 'prospect_id', 'note_type', 'text', 'source', 'created_at',
+    ]);
+    await ready.requireColumns(db, 'clients', ['setter_qualification_threshold']);
+    for (const [table, index] of [
+      ['prospect_lifecycle_events', 'prospect_lifecycle_events_idempotency_idx'],
+      ['prospect_lifecycle_events', 'prospect_lifecycle_events_prospect_idx'],
+      ['prospect_notes', 'prospect_notes_prospect_idx'],
+    ]) await ready.requireIndex(db, table, index);
+    return;
+  }
   await db.query(`
     CREATE TABLE IF NOT EXISTS prospect_lifecycle_events (
       id UUID PRIMARY KEY DEFAULT gen_random_uuid(),

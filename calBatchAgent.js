@@ -223,6 +223,14 @@ async function createBlandBatch(callData) {
 }
 
 async function ensureCallDispositionSchema() {
+  if (process.env.PF_PREPARED_RUNTIME_SCHEMA === '1') {
+    await require('./utils/preparedRuntimeSchema').requireColumns(pool, 'cal_queue', [
+      'id', 'prospect_id', 'client_id', 'priority', 'reason', 'created_at',
+      'status', 'disposition', 'disposition_notes', 'called_at',
+    ]);
+    await ensureStructuredDispositionSchema(pool);
+    return;
+  }
   await pool.query(`
     CREATE TABLE IF NOT EXISTS cal_queue (
       id SERIAL PRIMARY KEY,

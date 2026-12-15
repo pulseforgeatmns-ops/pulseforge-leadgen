@@ -63,6 +63,10 @@ function computeSetterVisible(row, { reason, stageStatus } = {}) {
 }
 
 async function ensureSetterVisibilitySchema(db) {
+  if (process.env.PF_PREPARED_RUNTIME_SCHEMA === '1') {
+    return require('./preparedRuntimeSchema').requireColumns(db, 'prospects',
+      ['setter_visibility_reason']);
+  }
   if (!visibilitySchemaReady) {
     visibilitySchemaReady = db.query(`
       ALTER TABLE prospects

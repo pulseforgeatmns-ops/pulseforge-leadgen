@@ -5,6 +5,23 @@ let schemaPromise;
 function ensureTieredEnrichmentSchema() {
   if (!schemaPromise) {
     schemaPromise = (async () => {
+      if (process.env.PF_PREPARED_RUNTIME_SCHEMA === '1') {
+        const { requireColumns, requireConstraint, requireIndex } = require('./preparedRuntimeSchema');
+        await requireColumns(pool, 'prospects', ['practice_area', 'firm_size',
+          'enrichment_status', 'enrichment_resolved_tier', 'enrichment_provenance',
+          'enrichment_checked_at']);
+        await requireColumns(pool, 'companies', ['practice_area', 'firm_size', 'enrichment_provenance']);
+        await requireColumns(pool, 'enrichment_manual_queue', [
+          'id', 'client_id', 'prospect_id', 'company_name', 'website',
+          'missing_fields', 'candidate_names', 'candidate_emails', 'partial_data',
+          'status', 'last_attempted_at', 'resolved_at', 'created_at', 'updated_at',
+        ]);
+        await requireConstraint(pool, 'enrichment_manual_queue',
+          'enrichment_manual_queue_client_id_prospect_id_key');
+        await requireIndex(pool, 'enrichment_manual_queue',
+          'enrichment_manual_queue_client_status_idx');
+        return;
+      }
       await pool.query(`
         ALTER TABLE prospects
           ADD COLUMN IF NOT EXISTS practice_area TEXT,

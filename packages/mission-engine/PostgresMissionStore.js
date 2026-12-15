@@ -64,7 +64,22 @@ class PostgresMissionStore {
 
   async ensureSchema() {
     if (this._ensured) return;
-    await this._pool.query(ENSURE_SQL);
+    if (process.env.PF_PREPARED_RUNTIME_SCHEMA === '1') {
+      const ready = require('../../utils/preparedRuntimeSchema');
+      await ready.requireColumns(this._pool, 'missions', [
+        'id', 'tenant_id', 'client_id', 'type', 'status', 'objective_text',
+        'constraints', 'plan', 'progress', 'created_at', 'updated_at',
+      ]);
+      await ready.requireColumns(this._pool, 'mission_audit_events', [
+        'id', 'mission_id', 'at', 'kind', 'payload',
+      ]);
+      for (const index of ['missions_tenant_created_idx', 'missions_client_created_idx',
+        'missions_status_idx', 'mission_audit_mission_at_idx']) {
+        await ready.requireNamedIndex(this._pool, index);
+      }
+    } else {
+      await this._pool.query(ENSURE_SQL);
+    }
     this._ensured = true;
   }
 
@@ -294,6 +309,9 @@ function iso(v) {
 }
 
 async function ensureMissionSchema(pool) {
+  if (process.env.PF_PREPARED_RUNTIME_SCHEMA === '1') {
+    return new PostgresMissionStore(pool).ensureSchema();
+  }
   await pool.query(ENSURE_SQL);
 }
 

@@ -211,6 +211,50 @@ async function reconcilePhase3dSetterSchema(db) {
 }
 
 async function ensureCallDispositionSchema(db) {
+  if (process.env.PF_PREPARED_RUNTIME_SCHEMA === '1') {
+    const ready = require('./preparedRuntimeSchema');
+    await ready.requireColumns(db, 'call_dispositions', [
+      'id', 'prospect_id', 'client_id', 'setter_id', 'source', 'callback_at', 'created_at',
+    ]);
+    await ready.requireIndex(db, 'call_dispositions', 'call_dispositions_client_created_idx');
+    await ready.requireIndex(db, 'call_dispositions', 'call_dispositions_prospect_idx');
+    const phase3d = await isPhase3dSetterSchemaPresent(db);
+    if (phase3d) {
+      await ready.requireColumns(db, 'prospects', ['is_synthetic', 'synthetic_label',
+        'callback_completed_at', 'do_not_contact']);
+      await ready.requireColumns(db, 'clients', ['setter_pipeline_v2_enabled',
+        'setter_pipeline_v2_configured_at', 'setter_review_sample_percent']);
+      await ready.requireColumns(db, 'call_dispositions', [
+        'structured_notes', 'details', 'activity_result', 'next_action',
+        'suppression_state', 'lifecycle_result', 'is_synthetic', 'review_required',
+        'review_status', 'reviewed_by', 'reviewed_at', 'review_score',
+        'review_notes', 'review_outcome_accurate', 'review_notes_complete',
+        'idempotency_key',
+      ]);
+      await ready.requireIndex(db, 'call_dispositions', 'call_dispositions_idempotency_idx');
+      await ready.requireColumns(db, 'setter_callbacks', [
+        'id', 'client_id', 'prospect_id', 'due_at', 'status', 'created_at',
+      ]);
+      await ready.requireIndex(db, 'setter_callbacks', 'setter_callbacks_one_pending_idx');
+      await ready.requireIndex(db, 'setter_callbacks', 'setter_callbacks_due_idx');
+      for (const name of ['prospects_synthetic_suppression', 'prospects_suppression_cleanup']) {
+        const { rows } = await db.query(`SELECT 1 FROM pg_trigger
+          WHERE tgrelid=to_regclass('public.prospects') AND tgname=$1 AND NOT tgisinternal`, [name]);
+        if (!rows.length) throw new Error(`prepared_schema_missing: prospects.${name}`);
+      }
+      // These remain operational reconciliation, including suppression and
+      // pending callbacks. The schema and trigger definitions are owner-owned.
+      await db.query('UPDATE prospects SET do_not_contact = true WHERE is_synthetic = true AND do_not_contact IS DISTINCT FROM true');
+      await db.query(`INSERT INTO setter_callbacks (client_id, prospect_id, due_at, is_synthetic)
+        SELECT p.client_id, p.id, p.callback_at, COALESCE(p.is_synthetic, false)
+        FROM prospects p WHERE p.callback_at IS NOT NULL
+          AND COALESCE((to_jsonb(p)->>'ao_call_suppressed')::boolean, false) = false
+          AND NOT EXISTS (SELECT 1 FROM setter_callbacks sc
+            WHERE sc.client_id=p.client_id AND sc.prospect_id=p.id AND sc.status='pending')
+        ON CONFLICT DO NOTHING`);
+    }
+    return { phase3d };
+  }
   await ensureLegacyCallDispositionSchema(db);
   // Gate 1 / controlled migration: never soft-create Phase 3D from an absent schema.
   // After the approved migration lands, reconcile remaining IF NOT EXISTS objects only.

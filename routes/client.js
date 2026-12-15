@@ -89,6 +89,14 @@ let clientsTableReady = false;
 
 async function ensureClientsTable() {
   if (clientsTableReady) return;
+  if (process.env.PF_PREPARED_RUNTIME_SCHEMA === '1') {
+    await require('../utils/preparedRuntimeSchema').requireColumns(pool, 'clients', [
+      'id', 'name', 'business_name', 'vertical', 'enabled_agents', 'pin',
+      'email', 'created_at',
+    ]);
+    clientsTableReady = true;
+    return;
+  }
   await pool.query(CLIENT_TABLE_SQL);
   await pool.query(`ALTER TABLE clients ADD COLUMN IF NOT EXISTS enabled_agents TEXT[]`);
   clientsTableReady = true;

@@ -1034,6 +1034,13 @@ function delay(ms) { return new Promise(r => setTimeout(r, ms)); }
 
 // ── START ─────────────────────────────────────────────────────────────
 async function ensureAgentActionsTable() {
+  if (process.env.PF_PREPARED_RUNTIME_SCHEMA === '1') {
+    await require('./utils/preparedRuntimeSchema').requireColumns(pool, 'agent_actions', [
+      'id', 'created_by', 'action_type', 'title', 'description', 'payload',
+      'status', 'executed_at', 'result', 'created_at',
+    ]);
+    return;
+  }
   await pool.query(`
     CREATE TABLE IF NOT EXISTS agent_actions (
       id UUID PRIMARY KEY DEFAULT gen_random_uuid(),

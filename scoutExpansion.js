@@ -49,6 +49,17 @@ function matchProspectLocation(notes, serviceAreaMatch) {
 }
 
 async function ensureScoutExpansionTables() {
+  if (process.env.PF_PREPARED_RUNTIME_SCHEMA === '1') {
+    const ready = require('./utils/preparedRuntimeSchema');
+    await ready.requireColumns(pool, 'scout_yield', [
+      'id', 'client_id', 'vertical', 'location', 'prospects_found', 'week_start',
+    ]);
+    await ready.requireColumns(pool, 'scout_expansion_queue', [
+      'id', 'client_id', 'vertical', 'location', 'status', 'triggered_by', 'created_at',
+    ]);
+    await ready.requireIndex(pool, 'scout_expansion_queue', 'idx_scout_expansion_queue_pending');
+    return;
+  }
   await pool.query(`
     CREATE TABLE IF NOT EXISTS scout_yield (
       id SERIAL PRIMARY KEY,

@@ -1,6 +1,16 @@
 const pool = require('../db');
 
 async function ensureScoutUnenrichedTable(db = pool) {
+  if (process.env.PF_PREPARED_RUNTIME_SCHEMA === '1') {
+    const ready = require('./preparedRuntimeSchema');
+    await ready.requireColumns(db, 'scout_unenriched', [
+      'id', 'client_id', 'company', 'website_url', 'domain', 'vertical',
+      'location', 'source', 'enrichment_attempts', 'last_attempt_at', 'notes',
+    ]);
+    await ready.requireIndex(db, 'scout_unenriched', 'idx_scout_unenriched_client');
+    await ready.requireIndex(db, 'scout_unenriched', 'idx_scout_unenriched_domain');
+    return;
+  }
   await db.query(`
     CREATE TABLE IF NOT EXISTS scout_unenriched (
       id UUID PRIMARY KEY DEFAULT gen_random_uuid(),

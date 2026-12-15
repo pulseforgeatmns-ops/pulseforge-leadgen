@@ -27,6 +27,9 @@ async function ensureUsersTable() {
       'email_verified_at', 'password_change_required',
     ]);
     await preparedSchema.requireConstraint(pool, 'users', 'users_role_check');
+    // Legacy accounts and a newly bootstrapped admin retain the original
+    // reconciliation behavior without granting schema ownership to runtime.
+    await pool.query('UPDATE users SET email_verified = TRUE WHERE email_verified IS NULL');
     return;
   }
   await pool.query(`
@@ -62,8 +65,8 @@ async function initializeAuth() {
   if (count === 0 && process.env.ADMIN_EMAIL && process.env.ADMIN_PASSWORD) {
     const hash = await bcrypt.hash(process.env.ADMIN_PASSWORD, 12);
     await pool.query(`
-      INSERT INTO users (name, email, password_hash, role, active)
-      VALUES ($1, $2, $3, 'admin', true)
+      INSERT INTO users (name, email, password_hash, role, active, email_verified)
+      VALUES ($1, $2, $3, 'admin', true, true)
       ON CONFLICT (email) DO NOTHING
     `, [
       process.env.ADMIN_NAME || 'Pulseforge Admin',

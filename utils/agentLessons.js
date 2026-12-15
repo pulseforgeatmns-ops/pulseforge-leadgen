@@ -19,6 +19,16 @@ const ACTIVE_GUARDRAILS_SQL = `
 function ensureAgentLessonsSchema() {
   if (!schemaPromise) {
     schemaPromise = (async () => {
+      if (process.env.PF_PREPARED_RUNTIME_SCHEMA === '1') {
+        const ready = require('./preparedRuntimeSchema');
+        await ready.requireColumns(pool, 'agent_lessons', [
+          'id', 'agent', 'client_id', 'created_at', 'window_start', 'window_end',
+          'category', 'lesson', 'guardrail_text', 'severity', 'status',
+        ]);
+        await ready.requireIndex(pool, 'agent_lessons', 'idx_agent_lessons_active');
+        await ready.requireIndex(pool, 'agent_lessons', 'idx_agent_lessons_dedupe_scope');
+        return;
+      }
       await pool.query(`
         CREATE TABLE IF NOT EXISTS agent_lessons (
           id               SERIAL PRIMARY KEY,

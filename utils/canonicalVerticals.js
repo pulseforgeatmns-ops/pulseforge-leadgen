@@ -166,6 +166,11 @@ function canonicalVerticalSqlInList() {
 }
 
 async function ensureCanonicalVerticalConstraint(pool) {
+  if (process.env.PF_PREPARED_RUNTIME_SCHEMA === '1') {
+    const { requireConstraint } = require('./preparedRuntimeSchema');
+    await requireConstraint(pool, 'clients', 'clients_vertical_canonical_chk');
+    return;
+  }
   const allowedList = canonicalVerticalSqlInList();
   await pool.query(`
     DO $canonical$
@@ -193,6 +198,11 @@ async function ensureCanonicalVerticalConstraint(pool) {
 }
 
 async function ensureProspectsCanonicalVerticalConstraint(pool) {
+  if (process.env.PF_PREPARED_RUNTIME_SCHEMA === '1') {
+    const { requireConstraint } = require('./preparedRuntimeSchema');
+    await requireConstraint(pool, 'prospects', 'prospects_vertical_canonical_chk');
+    return;
+  }
   const allowedList = canonicalVerticalSqlInList();
   await pool.query(`
     DO $canonical$

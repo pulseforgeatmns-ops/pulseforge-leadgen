@@ -22,4 +22,41 @@ async function requireConstraint(db, table, name) {
   if (!rows.length) throw new Error(`prepared_schema_missing: ${table}.${name}`);
 }
 
-module.exports = { enabled, requireColumns, requireConstraint };
+async function requireIndex(db, table, name) {
+  const { rows } = await db.query(`
+    SELECT 1 FROM pg_index i JOIN pg_class c ON c.oid = i.indexrelid
+    WHERE i.indrelid = to_regclass($1) AND c.relname = $2
+      AND i.indisvalid AND i.indisready LIMIT 1
+  `, [`public.${table}`, name]);
+  if (!rows.length) throw new Error(`prepared_schema_missing: ${table}.${name}`);
+}
+
+async function requireNotNull(db, table, column) {
+  const { rows } = await db.query(`
+    SELECT 1 FROM pg_attribute
+    WHERE attrelid = to_regclass($1) AND attname = $2
+      AND attnotnull AND NOT attisdropped LIMIT 1
+  `, [`public.${table}`, column]);
+  if (!rows.length) throw new Error(`prepared_schema_missing: ${table}.${column}.not_null`);
+}
+
+async function requireTable(db, table) {
+  const { rows } = await db.query(`
+    SELECT 1 FROM pg_class c JOIN pg_namespace n ON n.oid=c.relnamespace
+    WHERE n.nspname='public' AND c.relname=$1 AND c.relkind IN ('r','p') LIMIT 1
+  `, [table]);
+  if (!rows.length) throw new Error(`prepared_schema_missing: ${table}`);
+}
+
+async function requireNamedIndex(db, name) {
+  const { rows } = await db.query(`
+    SELECT 1 FROM pg_index i JOIN pg_class c ON c.oid=i.indexrelid
+      JOIN pg_namespace n ON n.oid=c.relnamespace
+    WHERE n.nspname='public' AND c.relname=$1
+      AND i.indisvalid AND i.indisready LIMIT 1
+  `, [name]);
+  if (!rows.length) throw new Error(`prepared_schema_missing: ${name}`);
+}
+
+module.exports = { enabled, requireColumns, requireConstraint, requireIndex,
+  requireNotNull, requireTable, requireNamedIndex };

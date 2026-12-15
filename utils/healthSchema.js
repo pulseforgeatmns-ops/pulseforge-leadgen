@@ -1,6 +1,15 @@
 const pool = require('../db');
 
 async function ensureHealthSchema() {
+  if (process.env.PF_PREPARED_RUNTIME_SCHEMA === '1') {
+    const ready = require('./preparedRuntimeSchema');
+    await ready.requireColumns(pool, 'daily_health_log', [
+      'log_date', 'ran_at', 'send_count_today', 'scout_prospects_added_today',
+      'agent_error_count_today', 'per_client_send_today', 'health_flags', 'raw_snapshot',
+    ]);
+    await ready.requireIndex(pool, 'daily_health_log', 'daily_health_log_log_date_idx');
+    return;
+  }
   await pool.query(`
     CREATE TABLE IF NOT EXISTS daily_health_log (
       log_date DATE PRIMARY KEY,

@@ -37,6 +37,18 @@ function label(value, fallback) {
 }
 async function ensureApiUsageSchema(db = defaultDb()) {
   if (isHermeticOfflineDatabaseUrl()) throw offlineApiSpendError();
+  if (process.env.PF_PREPARED_RUNTIME_SCHEMA === '1') {
+    const readySchema = require('./preparedRuntimeSchema');
+    await assertApiUsageSchema(db);
+    await readySchema.requireColumns(db, 'api_spend_policy_changes', [
+      'id', 'provider', 'actor', 'before_policy', 'after_policy', 'created_at',
+    ]);
+    await readySchema.requireConstraint(db, 'api_usage_events', 'api_usage_events_provider_check');
+    await readySchema.requireConstraint(db, 'api_spend_policies', 'api_spend_policies_provider_check');
+    await readySchema.requireIndex(db, 'api_usage_events', 'api_usage_events_provider_time_idx');
+    await readySchema.requireIndex(db, 'api_usage_events', 'api_usage_events_tenant_time_idx');
+    return;
+  }
   if (!ready.has(db)) {
     const promise = (async () => {
       await db.query(readFileSync(path.join(__dirname, '../migrations/2026-10-14-api-usage-control.sql'), 'utf8'));

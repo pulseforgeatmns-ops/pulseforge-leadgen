@@ -2,7 +2,8 @@
 
 // Explicit, migration-owner-side preparation for the auth and tenant paths
 // converted in 005D. This is not called by server.js or a request handler.
-async function prepare({ pool, ensureUsersTable, ensureClientArchitecture }) {
+async function prepare({ pool, ensureUsersTable, ensureClientArchitecture,
+  preSteps = [], steps = [], onStep = () => {} }) {
   const { rows: [identity] } = await pool.query(`
     SELECT current_user AS role_name,
       has_schema_privilege(current_user, 'public', 'CREATE') AS can_create
@@ -12,9 +13,23 @@ async function prepare({ pool, ensureUsersTable, ensureClientArchitecture }) {
       || identity.role_name !== process.env.PF_SCHEMA_PREPARATION_EXPECTED_ROLE) {
     throw new Error('schema_preparation_role_mismatch');
   }
-  await ensureUsersTable();
-  await ensureClientArchitecture();
-  return { role: identity.role_name, components: ['users', 'client_architecture'] };
+  const components = [];
+  for (const [name, action] of [
+    ['users', ensureUsersTable],
+    ...preSteps,
+    ['client_architecture', ensureClientArchitecture],
+    ...steps,
+  ]) {
+    try {
+      await action();
+      components.push(name);
+      onStep({ component: name, outcome: 'prepared' });
+    } catch (error) {
+      onStep({ component: name, outcome: 'failed', sqlstate: error.code || 'unknown' });
+      throw error;
+    }
+  }
+  return { role: identity.role_name, components };
 }
 
 async function main() {
@@ -22,12 +37,70 @@ async function main() {
       || process.env.PF_PREPARED_RUNTIME_SCHEMA === '1') {
     throw new Error('explicit_schema_preparation_required');
   }
+  // Importing the existing Setter router for its schema function must not
+  // launch a second unrecorded preparation alongside the sequenced step.
+  globalThis.__pfSchemaPreparationEntryPoint = true;
   const pool = require('../db');
   try {
     const result = await prepare({
       pool,
       ensureUsersTable: require('../middleware/auth').ensureUsersTable,
       ensureClientArchitecture: require('../utils/clientContext').ensureClientArchitecture,
+      preSteps: [
+        ['agent_actions', async () => {
+          await pool.query(`CREATE TABLE IF NOT EXISTS agent_actions (
+            id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+            created_by TEXT DEFAULT 'max', action_type TEXT NOT NULL,
+            title TEXT NOT NULL, description TEXT NOT NULL, payload JSONB,
+            status TEXT DEFAULT 'pending', executed_at TIMESTAMPTZ,
+            result TEXT, created_at TIMESTAMPTZ DEFAULT NOW()
+          )`);
+        }],
+      ],
+      steps: [
+        ['call_disposition', require('../calBatchAgent').ensureCallDispositionSchema],
+        ['closer', require('../utils/closerSchema').ensureCloserSchema],
+        ['email_verification', require('../utils/emailVerificationSchema').ensureEmailVerificationColumns],
+        ['scout_unenriched', require('../utils/scoutUnenrichedSchema').ensureScoutUnenrichedTable],
+        ['scout_lock', require('../utils/scoutLock').ensureScoutLockTable],
+        ['icp_score_history', require('../utils/icpScoring').ensureIcpScoreHistoryTable],
+        ['lifecycle', () => require('../utils/lifecycleSchema').ensureLifecycleSchema(pool)],
+        ['scout_expansion', require('../scoutExpansion').ensureScoutExpansionTables],
+        ['places_attribution', require('../utils/placesCostAttribution').ensurePlacesAttributionSchema],
+        ['signal_v1', () => require('../packages/signal-v1').ensureSignalSchema(pool)],
+        ['mira', require('../utils/miraSchema').ensureMiraSchema],
+        ['emmett_autosend', require('../utils/emmettAutosend').ensureEmmettAutosendSchema],
+        ['ao_field', require('../utils/aoFieldSchema').ensureAoFieldSchema],
+        ['ao_prospect_routing', require('../utils/aoProspectRoutingSchema').ensureAoProspectRoutingSchema],
+        ['ao_crm', require('../utils/aoCrmSchema').ensureAoCrmSchema],
+        ['ao_communication_identity', () => require('../utils/aoCommunicationIdentitySchema').ensureAoCommunicationIdentitySchema(pool)],
+        ['anchor_portal', require('../utils/anchorPortalSchema').ensureAnchorPortalSchema],
+        ['tenant_workspace', () => require('../services/tenantWorkspace').ensureTenantWorkspaceSchema(pool)],
+        ['registration', () => require('../services/registration').ensureRegistrationSchema(pool)],
+        ['setter_visibility', () => require('../utils/setterVisibility').ensureSetterVisibilitySchema(pool)],
+        ['setter', () => require('../routes/setter').prepareRuntimeSchema()],
+        ['tiered_enrichment', require('../utils/tieredEnrichmentSchema').ensureTieredEnrichmentSchema],
+        ['business_name_short', () => require('../utils/businessNameShort').ensureBusinessNameShortColumns(pool)],
+        ['api_routes', () => require('../routes/api').prepareRuntimeSchema()],
+        ['api_usage', () => require('../utils/apiSpendControl').ensureApiUsageSchema(pool)],
+        ['mission_engine', () => require('../packages/mission-engine/PostgresMissionStore').ensureMissionSchema(pool)],
+        ['acquisition_mission', () => require('../services/acquisitionMissionPersistence').ensureAcquisitionMissionSchema(pool)],
+        ['acquisition_knowledge', () => require('../services/acquisitionKnowledgePersistence').ensureAcquisitionKnowledgeSchema(pool)],
+        ['acquisition_execution_audit', () => require('../services/acquisitionMissionPersistence').ensureExecutionAuditSchema(pool)],
+        ['acquisition_outbound_persistence', () => require('../services/acquisitionMissionOutboundPersistence').ensureOutboundExecutionSchema(pool)],
+        ['max_state_ingestion', () => require('../utils/maxStateIngestionSchema').ensureMaxStateIngestionSchema(pool)],
+        ['max_decision_execution', () => require('../utils/maxDecisionExecutionSchema').ensureMaxDecisionExecutionSchema(pool)],
+        ['max_attention', () => require('../utils/maxAttentionSchema').ensureMaxAttentionSchema(pool)],
+        ['acquisition_prospect_operationalization', () => require('../services/acquisitionProspectOperationalization').ensureOperationalizationSchema(pool)],
+        ['health', () => require('../utils/healthSchema').ensureHealthSchema()],
+        ['linkedin_scout', () => require('../utils/linkedinScoutSchema').ensureLinkedInScoutSchema()],
+        ['agent_lessons', () => require('../utils/agentLessons').ensureAgentLessonsSchema()],
+        ['monitor_state', () => pool.query(`CREATE TABLE IF NOT EXISTS monitor_state (
+          id BIGSERIAL PRIMARY KEY, snapshot JSONB NOT NULL, digest TEXT,
+          alert_level TEXT, checked_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+        )`)],
+      ],
+      onStep: entry => process.stdout.write(JSON.stringify({ schemaPreparationStep: entry }) + '\n'),
     });
     process.stdout.write(JSON.stringify({ outcome: 'prepared', ...result }) + '\n');
   } finally {

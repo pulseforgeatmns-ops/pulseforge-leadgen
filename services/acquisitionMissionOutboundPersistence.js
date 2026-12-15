@@ -87,6 +87,26 @@ function providerEventFromRow(row) {
 }
 
 async function ensureOutboundExecutionSchema(pool = defaultPool()) {
+  if (process.env.PF_PREPARED_RUNTIME_SCHEMA === '1') {
+    const ready = require('../utils/preparedRuntimeSchema');
+    await ready.requireColumns(pool, 'acquisition_mission_outbound_executions', [
+      'id', 'mission_id', 'tenant_id', 'prospect_id', 'prepared_artifact_revision',
+      'execution_identity', 'status', 'payload',
+    ]);
+    await ready.requireColumns(pool, 'acquisition_mission_provider_events', [
+      'id', 'dedupe_key', 'mission_id', 'tenant_id', 'execution_record_id',
+      'provider_event_id', 'event_type', 'payload',
+    ]);
+    for (const index of ['acquisition_mission_outbound_executions_identity_sent_idx',
+      'acquisition_mission_outbound_executions_mission_idx',
+      'acquisition_mission_outbound_executions_prospect_idx',
+      'acquisition_mission_outbound_executions_provider_msg_idx',
+      'acquisition_mission_provider_events_execution_idx',
+      'acquisition_mission_provider_events_mission_idx']) {
+      await ready.requireNamedIndex(pool, index);
+    }
+    return;
+  }
   await pool.query(`
     CREATE TABLE IF NOT EXISTS acquisition_mission_outbound_executions (
       id TEXT PRIMARY KEY,

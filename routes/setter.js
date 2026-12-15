@@ -106,6 +106,22 @@ async function ensureSetterSchema() {
   await ensureSetterVisibilitySchema(pool);
   await ensureCallDispositionSchema(pool);
   await ensureLifecycleSchema(pool);
+  if (process.env.PF_PREPARED_RUNTIME_SCHEMA === '1') {
+    const { requireColumns } = require('../utils/preparedRuntimeSchema');
+    await requireColumns(pool, 'prospects', [
+      'notes', 'callback_at', 'is_hot', 'enrichment_attempted',
+      'assigned_setter_id', 'setter_status', 'setter_visible', 'setter_updated_at',
+    ]);
+    await requireColumns(pool, 'activity_log', [
+      'id', 'lead_id', 'action_type', 'notes', 'setter_id', 'client_id', 'created_at',
+    ]);
+    await pool.query(`UPDATE prospects
+      SET setter_status = COALESCE(setter_status, 'new'),
+        setter_updated_at = COALESCE(setter_updated_at, NOW())
+      WHERE source = 'scout'
+        AND (setter_status IS NULL OR setter_updated_at IS NULL)`);
+    return;
+  }
   await pool.query(`
     ALTER TABLE prospects
     ADD COLUMN IF NOT EXISTS notes TEXT,
@@ -1609,6 +1625,9 @@ router.post(['/api/activity', '/activity'], requireSetterWrite, async (req, res)
   }
 });
 
-ensureSetterSchema().catch(err => console.error('[startup] setter schema error:', err.message));
+if (!globalThis.__pfSchemaPreparationEntryPoint) {
+  ensureSetterSchema().catch(err => console.error('[startup] setter schema error:', err.message));
+}
 
+router.prepareRuntimeSchema = ensureSetterSchema;
 module.exports = router;

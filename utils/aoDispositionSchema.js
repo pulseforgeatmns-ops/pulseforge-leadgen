@@ -9,6 +9,19 @@ const { ensureUsersTable } = require('../middleware/auth');
 const schemaInitPromises = new WeakMap();
 
 async function ensureAoDispositionSchemaOnce(db) {
+  if (process.env.PF_PREPARED_RUNTIME_SCHEMA === '1') {
+    const ready = require('./preparedRuntimeSchema');
+    for (const table of ['prospects', 'ao_leads']) {
+      await ready.requireColumns(db, table, [
+        'disposition_status', 'dead_reason', 'dead_note', 'dead_at', 'dead_by',
+      ]);
+      await ready.requireConstraint(db, table, `${table}_disposition_status_check`);
+      await ready.requireConstraint(db, table, `${table}_dead_reason_check`);
+      await ready.requireIndex(db, table, table === 'prospects'
+        ? 'idx_prospects_ao_disposition_active' : 'idx_ao_leads_disposition_active');
+    }
+    return;
+  }
   if (db === pool) {
     await ensureClientArchitecture();
     await ensureUsersTable();

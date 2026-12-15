@@ -11,6 +11,28 @@ const { ensureAoDispositionSchema } = require('./aoDispositionSchema');
 const schemaInitPromises = new WeakMap();
 
 async function ensureAoProspectRoutingSchemaOnce(db) {
+  if (process.env.PF_PREPARED_RUNTIME_SCHEMA === '1') {
+    const ready = require('./preparedRuntimeSchema');
+    if (db === pool) {
+      await ensureClientArchitecture();
+      await ensureUsersTable();
+    }
+    await ready.requireColumns(db, 'prospects', [
+      'prospect_motion', 'ao_fit_score', 'ao_fit_reason', 'assigned_ao_id',
+      'ao_assignment_reason', 'ao_assignment_category', 'recommended_angle',
+      'recommended_first_action', 'advisory_stage', 'last_debrief_status',
+      'next_action', 'next_action_owner', 'next_action_due_at',
+    ]);
+    for (const table of ['ao_prospect_tasks', 'ao_advisory_debriefs']) {
+      await ready.requireColumns(db, table, ['id', 'client_id', 'prospect_id']);
+    }
+    for (const index of ['idx_prospects_ao_routing',
+      'prospects_client_id_id_ao_routing_uidx',
+      'users_client_id_id_ao_routing_uidx']) await ready.requireNamedIndex(db, index);
+    await ensureAoRosterSchema(db);
+    await ensureAoDispositionSchema(db);
+    return;
+  }
   if (db === pool) {
     await ensureClientArchitecture();
     await ensureUsersTable();

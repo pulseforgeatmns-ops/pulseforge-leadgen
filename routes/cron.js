@@ -489,15 +489,21 @@ async function handlePulseHealthCron(req, res) {
   }
 
   try {
-    await pool.query(`
-      CREATE TABLE IF NOT EXISTS monitor_state (
-        id BIGSERIAL PRIMARY KEY,
-        snapshot JSONB NOT NULL,
-        digest TEXT,
-        alert_level TEXT,
-        checked_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
-      )
-    `);
+    if (process.env.PF_PREPARED_RUNTIME_SCHEMA === '1') {
+      await require('../utils/preparedRuntimeSchema').requireColumns(pool, 'monitor_state', [
+        'id', 'snapshot', 'digest', 'alert_level', 'checked_at',
+      ]);
+    } else {
+      await pool.query(`
+        CREATE TABLE IF NOT EXISTS monitor_state (
+          id BIGSERIAL PRIMARY KEY,
+          snapshot JSONB NOT NULL,
+          digest TEXT,
+          alert_level TEXT,
+          checked_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+        )
+      `);
+    }
 
     const [
       sendsByAction,

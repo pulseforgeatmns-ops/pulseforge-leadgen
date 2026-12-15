@@ -10,6 +10,17 @@ const { ensureMaxDecisionExecutionSchema } = require('./maxDecisionExecutionSche
 const schemaInitPromises = new WeakMap();
 
 async function ensureMaxAttentionSchemaOnce(db) {
+  if (process.env.PF_PREPARED_RUNTIME_SCHEMA === '1') {
+    const ready = require('./preparedRuntimeSchema');
+    await ensureMaxDecisionExecutionSchema(db);
+    for (const table of ['max_attention_items', 'max_attention_scheduler_runs',
+      'max_attention_heartbeats']) await ready.requireColumns(db, table, ['id']);
+    for (const index of ['idx_max_attention_items_due',
+      'idx_max_attention_items_subject', 'idx_max_attention_scheduler_runs_started']) {
+      await ready.requireNamedIndex(db, index);
+    }
+    return;
+  }
   if (db === pool) {
     await ensureClientArchitecture();
     await ensureUsersTable();

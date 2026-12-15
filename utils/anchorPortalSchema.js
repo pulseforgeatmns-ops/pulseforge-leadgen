@@ -439,6 +439,19 @@ async function seedDemoPortalData() {
 }
 
 async function ensureAnchorPortalSchema({ seedDemo = false } = {}) {
+  if (process.env.PF_PREPARED_RUNTIME_SCHEMA === '1') {
+    const ready = require('./preparedRuntimeSchema');
+    await ready.requireConstraint(pool, 'users', 'users_role_check');
+    for (const table of [
+      'anchor_portal_locations', 'anchor_portal_scope_sections',
+      'anchor_portal_scope_items', 'anchor_portal_user_locations',
+      'anchor_portal_visits', 'anchor_portal_visit_items',
+      'anchor_portal_issues', 'anchor_portal_evidence',
+    ]) await ready.requireColumns(pool, table, table === 'anchor_portal_user_locations'
+      ? ['user_id', 'location_id'] : ['id']);
+    await verifyAnchorPortalUpgrade(pool);
+    return seedDemo ? seedDemoPortalData() : { seeded: false };
+  }
   await withSchemaTransaction(pool, async client => {
     await refreshUsersRoleConstraintOnClient(client);
     await ensureAnchorPortalTables(client);

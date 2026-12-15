@@ -9,6 +9,22 @@ const { ensureUsersTable } = require('../middleware/auth');
 const schemaInitPromises = new WeakMap();
 
 async function ensureMaxStateIngestionSchemaOnce(db) {
+  if (process.env.PF_PREPARED_RUNTIME_SCHEMA === '1') {
+    const ready = require('./preparedRuntimeSchema');
+    for (const table of ['max_operational_ingestions', 'max_evidence_artifacts',
+      'max_ingestion_claims', 'max_ingestion_mutations',
+      'max_open_expectations', 'max_ingestion_conflicts', 'max_ingestion_evidence_links']) {
+      await ready.requireColumns(db, table, ['id']);
+    }
+    await ready.requireColumns(db, 'max_applied_claims', ['claim_fingerprint']);
+    for (const index of ['idx_max_operational_ingestions_client_received',
+      'idx_max_evidence_artifacts_ingestion', 'idx_max_ingestion_claims_ingestion',
+      'idx_max_ingestion_mutations_ingestion', 'idx_max_open_expectations_client_status',
+      'idx_max_open_expectations_prospect', 'idx_max_ingestion_evidence_links_entity']) {
+      await ready.requireNamedIndex(db, index);
+    }
+    return;
+  }
   if (db === pool) {
     await ensureClientArchitecture();
     await ensureUsersTable();

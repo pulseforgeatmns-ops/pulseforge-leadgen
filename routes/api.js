@@ -80,6 +80,10 @@ async function tableColumns(tableName) {
 }
 
 function ensureProspectSetterAssignmentSchema() {
+  if (process.env.PF_PREPARED_RUNTIME_SCHEMA === '1') {
+    return require('../utils/preparedRuntimeSchema').requireColumns(pool, 'prospects',
+      ['assigned_setter_id']);
+  }
   if (!prospectSetterAssignmentSchemaPromise) {
     prospectSetterAssignmentSchemaPromise = pool.query(`
       ALTER TABLE prospects
@@ -93,6 +97,10 @@ function ensureProspectSetterAssignmentSchema() {
 }
 
 function ensureAgentLogStatusSchema() {
+  if (process.env.PF_PREPARED_RUNTIME_SCHEMA === '1') {
+    return require('../utils/preparedRuntimeSchema').requireConstraint(pool, 'agent_log',
+      'agent_log_status_check');
+  }
   if (!agentLogStatusSchemaPromise) {
     agentLogStatusSchemaPromise = pool.query(`
       ALTER TABLE agent_log
@@ -108,6 +116,12 @@ function ensureAgentLogStatusSchema() {
 }
 
 function ensureLinkedInSlotTestSchema() {
+  if (process.env.PF_PREPARED_RUNTIME_SCHEMA === '1') {
+    const ready = require('../utils/preparedRuntimeSchema');
+    return ready.requireColumns(pool, 'pending_comments',
+      ['slot', 'format', 'posted_at', 'stats'])
+      .then(() => ready.requireConstraint(pool, 'pending_comments', 'pending_comments_slot_check'));
+  }
   if (!linkedinSlotTestSchemaPromise) {
     linkedinSlotTestSchemaPromise = (async () => {
       await pool.query(`
@@ -3106,4 +3120,9 @@ router.get(['/api/mira/context', '/api/mira/context/:secret'], requireMiraContex
   }
 });
 
+router.prepareRuntimeSchema = async () => {
+  await ensureProspectSetterAssignmentSchema();
+  await ensureAgentLogStatusSchema();
+  await ensureLinkedInSlotTestSchema();
+};
 module.exports = router;

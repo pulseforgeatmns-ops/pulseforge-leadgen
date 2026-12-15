@@ -11,6 +11,34 @@ const { ensureAoRosterSchema } = require('./aoRosterSchema');
 const schemaInitPromises = new WeakMap();
 
 async function ensureAoCrmSchemaOnce(db) {
+  if (process.env.PF_PREPARED_RUNTIME_SCHEMA === '1') {
+    const ready = require('./preparedRuntimeSchema');
+    if (db === pool) {
+      await ensureClientArchitecture();
+      await ensureUsersTable();
+    }
+    await ensureAoProspectRoutingSchema(db);
+    await ensureAoRosterSchema(db);
+    for (const table of [
+      'ao_prospect_activity', 'ao_followup_drafts', 'ao_account_flags',
+      'ao_flag_notifications', 'max_spreadsheet_proposals',
+      'max_spreadsheet_contacts', 'max_spreadsheet_relationships',
+      'max_spreadsheet_suppressions', 'max_spreadsheet_commit_requests',
+      'max_spreadsheet_effects',
+    ]) await ready.requireTable(db, table);
+    for (const index of [
+      'idx_prospects_ao_crm_owner', 'idx_ao_prospect_activity_prospect_created',
+      'idx_ao_prospect_activity_tenant_ao_created',
+      'idx_ao_followup_drafts_ao_created',
+      'idx_ao_followup_drafts_tenant_account',
+      'idx_ao_account_flags_account', 'idx_ao_account_flags_assignee_status',
+      'idx_ao_account_flags_client_open', 'idx_ao_account_flags_conversation',
+      'idx_ao_account_flags_idempotency_active',
+      'idx_ao_flag_notifications_user_unread',
+      'idx_ao_max_reports_canonical_flag',
+    ]) await ready.requireNamedIndex(db, index);
+    return;
+  }
   if (db === pool) {
     await ensureClientArchitecture();
     await ensureUsersTable();

@@ -43,6 +43,36 @@ const ROUTE_STATUSES = ['active', 'completed', 'cancelled'];
 const ROUTE_STOP_STATUSES = ['pending', 'done', 'skipped', 'moved_later'];
 
 async function ensureAoFieldSchemaOnce() {
+  if (process.env.PF_PREPARED_RUNTIME_SCHEMA === '1') {
+    const ready = require('./preparedRuntimeSchema');
+    await ensureClientArchitecture();
+    await ensureUsersTable();
+    await require('./aoRosterSchema').ensureAoRosterSchema(pool);
+    await ready.requireColumns(pool, 'users', [
+      'phone', 'territory', 'manager_id', 'daily_goal', 'weekly_goal',
+    ]);
+    for (const table of [
+      'ao_leads', 'ao_contacts', 'ao_follow_up_tasks', 'ao_escalations',
+      'ao_max_sessions', 'ao_routes', 'ao_route_stops',
+      'ao_max_conversation_reports', 'ao_routing_issue_flags',
+      'ao_prospect_updates',
+    ]) await ready.requireColumns(pool, table, ['id']);
+    await ready.requireColumns(pool, 'ao_leads', [
+      'probe_answers', 'campaign_name', 'crm_prospect_id', 'status',
+      'interest_level',
+    ]);
+    await ready.requireColumns(pool, 'ao_max_sessions', ['status']);
+    for (const index of [
+      'idx_ao_max_reports_client_created', 'idx_ao_max_reports_session',
+      'idx_ao_routing_flags_tenant_created', 'idx_ao_max_sessions_owner_status',
+      'idx_ao_prospect_updates_tenant_ao_created',
+      'idx_ao_prospect_updates_prospect_created', 'idx_ao_leads_owner',
+      'idx_ao_leads_next_follow_up', 'idx_ao_tasks_owner_due',
+      'idx_ao_escalations_status', 'idx_ao_leads_campaign',
+      'idx_ao_routes_owner_active', 'idx_ao_route_stops_route_seq',
+    ]) await ready.requireNamedIndex(pool, index);
+    return;
+  }
   await ensureClientArchitecture();
   await ensureUsersTable();
 

@@ -1,6 +1,36 @@
 const pool = require('../db');
 
 async function ensureMiraSchema() {
+  if (process.env.PF_PREPARED_RUNTIME_SCHEMA === '1') {
+    const ready = require('./preparedRuntimeSchema');
+    for (const table of [
+      'capture_inbox', 'client_notes', 'ideas', 'content_seeds', 'blockers',
+      'refs', 'reminders', 'daily_anchors', 'mira_corrections',
+      'mira_warm_capture_log',
+    ]) await ready.requireColumns(pool, table, ['id']);
+    await ready.requireColumns(pool, 'capture_inbox', [
+      'routed_to_id', 'capture_type', 'source', 'linked_entity_type',
+      'linked_entity_id', 'linked_capture_id', 'captured_at', 'archived',
+      'archived_at', 'archive_reason',
+    ]);
+    for (const table of ['client_notes', 'mira_corrections', 'mira_warm_capture_log']) {
+      await ready.requireColumns(pool, table, ['archived', 'archived_at', 'archive_reason']);
+    }
+    await ready.requireColumns(pool, 'daily_anchors', ['client_id', 'anchor_date']);
+    await ready.requireNotNull(pool, 'daily_anchors', 'client_id');
+    await ready.requireConstraint(pool, 'daily_anchors', 'daily_anchors_client_date_key');
+    await ready.requireConstraint(pool, 'capture_inbox', 'capture_inbox_linked_capture_id_fkey');
+    await ready.requireColumns(pool, 'prospects', [
+      'mira_archived', 'mira_archived_at', 'mira_archive_reason',
+    ]);
+    for (const [table, index] of [
+      ['capture_inbox', 'idx_capture_inbox_status'],
+      ['capture_inbox', 'idx_capture_inbox_received_at'],
+      ['client_notes', 'idx_client_notes_client_id'],
+      ['client_notes', 'idx_client_notes_created_at'],
+    ]) await ready.requireIndex(pool, table, index);
+    return;
+  }
   await pool.query(`
     CREATE TABLE IF NOT EXISTS capture_inbox (
       id              BIGSERIAL PRIMARY KEY,
