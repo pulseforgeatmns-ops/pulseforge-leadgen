@@ -37,6 +37,19 @@ async function verifyTask(client, fence, scope) {
   return objective.ref;
 }
 
+async function loadSession(pool, sessionId) {
+  const { rows } = await pool.query(`SELECT s.sess, u.id, u.role, u.client_id, u.password_hash
+    FROM "session" s JOIN users u ON u.id::text = s.sess->'user'->>'id'
+    WHERE s.sid=$1 AND s.expire > clock_timestamp() AND u.active AND u.email_verified
+      AND NOT u.password_change_required`, [sessionId]);
+  const account = rows[0];
+  const session = account?.sess;
+  if (session?.authenticated !== true || !session.user || session.user.role !== account.role
+      || session.user.client_id !== account.client_id
+      || session.credentialTag !== credentialTag(account.id, account.password_hash)) deny();
+  return session;
+}
+
 function createAtlasServerBinding({ pool, decisionPool }) {
   const { store, issueMaxTicket, resolveMaxContext } = createAtlasTrustedIntegration({
     pool, decisionPool, authorizeActor,
@@ -61,15 +74,7 @@ function createAtlasServerBinding({ pool, decisionPool }) {
         || Object.keys(command).some(key => !keys.includes(key))) deny();
     if (action === 'approval.decide' && (!['declined', 'approved_for_internal_handoff'].includes(decision)
         || typeof expectedDigest !== 'string')) deny();
-    const { rows } = await pool.query(`SELECT s.sess, u.id, u.role, u.client_id, u.password_hash
-      FROM "session" s JOIN users u ON u.id::text = s.sess->'user'->>'id'
-      WHERE s.sid=$1 AND s.expire > clock_timestamp() AND u.active AND u.email_verified
-        AND NOT u.password_change_required`, [sessionId]);
-    const account = rows[0];
-    const session = account?.sess;
-    if (session?.authenticated !== true || !session.user || session.user.role !== account.role
-        || session.user.client_id !== account.client_id
-        || session.credentialTag !== credentialTag(account.id, account.password_hash)) deny();
+    const session = await loadSession(pool, sessionId);
     const request = { session, missionId };
     switch (action) {
       case 'artifact.read': return store.read(request, physicalId);
@@ -86,7 +91,7 @@ function createAtlasServerBinding({ pool, decisionPool }) {
           dependencies: [{ ...ref, role: 'package' }],
           payload: { kind: ref.artifactType === 'atlas.publication_package' ? 'publication' : 'outreach',
             packageRef: ref, expectedPackageDigest: expectedDigest, decision,
-            approverId: String(account.id), decidedAt: now } });
+            approverId: String(session.user.id), decidedAt: now } });
       }
       default: deny();
     }
@@ -116,4 +121,4 @@ function createAtlasServerBinding({ pool, decisionPool }) {
   return Object.freeze({ actor, writeMax });
 }
 
-module.exports = { createAtlasServerBinding };
+module.exports = { createAtlasServerBinding, authorizeActor, verifyTask, loadSession };
