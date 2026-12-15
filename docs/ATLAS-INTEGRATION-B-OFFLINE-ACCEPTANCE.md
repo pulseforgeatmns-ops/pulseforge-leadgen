@@ -39,14 +39,29 @@ restart read-back, stale objective refusal, and retained audit permission.
 The established Atlas suites continue to test package invalidation, approval
 binding, migration guards, and denied external effects.
 
-Production use remains blocked until a separately authorized server integration
-binds `authorizeActor` to the actual role/purpose policy and
-`authorizeMaxInvocation` to a fenced, authenticated Max execution. The offline
-fixture's grants and Max invocation string are test data, not production policy.
+## Dormant server binding
+
+Only offline tests construct `createAtlasServerBinding`. Its actor entry point
+takes the server session ID separately from an allowlisted command. It reloads
+the unexpired PostgreSQL session and active, verified account, checks the
+credential tag, role and client assignment, then uses the Max tenant resolver.
+Managers and admins can read protected artifacts, inspect packages and decide
+exact package digests. Only admins can read retained history. Clients may
+inspect package applicability in their own tenant. All other roles are denied.
+These are offline Stage B policy choices. No live role grants are made.
+
+Max writes require the current execution fence and an existing Max-owned
+durable task whose immutable execution scope names Atlas, the operation,
+the AMO objective text and its stored physical ID. The server verifies that
+artifact and derives the authorization reference from task ID and epoch.
+The store repeats the fence check inside the write transaction, holding a
+shared row lock through commit. No task producer or objective bootstrap is
+registered. The binding cannot create its own authority.
+
 No production Atlas database role, route, capability, UI, migration runner, worker,
 or tenant flag is enabled by this change.
 
-## Verification record
+## Initial PR verification record
 
 - Base: `migration/render-current-main` at
   `48cfaf3b0f128dffc57a248c749876da79e0a7e1`.
@@ -64,3 +79,11 @@ or tenant flag is enabled by this change.
   checks an exact commit and invokes the Render deploy hook; it does not
   discover or apply Atlas migration files. The changed files add no runtime
   import, route, capability registration, worker, or scheduler entry point.
+
+## Completion verification
+
+The updated candidate was also tested over target
+`39b810330b0d9c9fd754ca250c55acba8d51191f`. Disposable PostgreSQL 19
+ran all four Max recovery tests and 18 durable execution ownership tests.
+The SPEC-170 Scout cross-runtime rejection case fails identically on that
+target alone and with Stage B. It remains in the existing AMO baseline.

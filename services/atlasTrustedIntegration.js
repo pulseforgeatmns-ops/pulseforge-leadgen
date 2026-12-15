@@ -50,6 +50,7 @@ function createAtlasTrustedIntegration({ pool, decisionPool, authorizeActor, aut
     const ticket = Object.freeze(Object.create(null));
     maxTickets.set(ticket, Object.freeze({ tenantId: row.tenant_id, missionId: row.id,
       runtimeOwner: 'amo', objective: row.objective, objectiveRef: grant.objectiveRef,
+      assertWrite: grant.assertWrite,
       authorizationRef: grant.authorizationRef, authorized: true, principalId: 'max',
       permissions: Object.freeze([operation, 'artifact.read', 'package.inspect']) }));
     return ticket;
@@ -107,4 +108,4 @@ function createAtlasTrustedIntegration({ pool, decisionPool, authorizeActor, aut
   return Object.freeze({ store, issueMaxTicket, resolveMaxContext });
 }
 
-module.exports = { createAtlasTrustedIntegration };
+module.exports = { createAtlasTrustedIntegration, isDecision };

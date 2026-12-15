@@ -163,6 +163,81 @@ test('restart reissues authority and stale objective ticket fails closed', async
   await admin.query("UPDATE acquisition_missions SET objective='Grow' WHERE id='mission_stage_b'");
 });
 
+test('dormant server binding enforces account, purpose and live task ownership', async t => {
+  const { createAtlasServerBinding } = require('../services/atlasServerBinding');
+  const { credentialTag } = require('../utils/sessionLifecycle');
+  const { runWithTaskFence } = require('../services/maxReliability/taskExecutionContext');
+  for (const name of ['003-reliability-core', '004-durable-execution-ownership'])
+    await admin.query(fs.readFileSync(path.join(root, 'migrations', `2026-11-25-max-p0-${name}.sql`), 'utf8'));
+  await admin.query(`CREATE TABLE users(id int PRIMARY KEY, role text, client_id int, password_hash text,
+      active boolean, email_verified boolean, password_change_required boolean);
+    CREATE TABLE "session"(sid text PRIMARY KEY, sess json, expire timestamptz);
+    INSERT INTO users VALUES (42,'manager',NULL,'hash',true,true,false),(43,'client',10,'hash',true,true,false);
+    GRANT SELECT ON users,"session" TO atlas_stage_b_ordinary;
+    GRANT SELECT, UPDATE (heartbeat_at) ON max_durable_execution_tasks TO atlas_stage_b_ordinary,atlas_stage_b_decision`);
+  for (const user of [{ id: 42, role: 'manager', client_id: null }, { id: 43, role: 'client', client_id: 10 }])
+    await admin.query(`INSERT INTO "session" VALUES ($1,$2,now()+interval '1 hour')`,
+      [user.role, { authenticated: true, user, credentialTag: credentialTag(user.id, 'hash'), active_client_id: 10 }]);
+
+  const missionId = 'mission_stage_b';
+  const ticket = await integration.issueMaxTicket('server-issued-max-fence',
+    { tenantId: '10', missionId, operation: 'artifact.write' });
+  const objective = await integration.store.write(ticket, input({ artifactType: 'max.objective',
+    responsibleActor: 'max', payload: { objective: 'Grow' } }));
+  const fence = { taskId: randomUUID(), tenantId: '10', missionId, ownershipToken: randomUUID(), fenceEpoch: 1 };
+  await admin.query(`INSERT INTO max_durable_execution_tasks
+    (id,tenant_id,mission_id,logical_key,input_fingerprint,specialist,execution_scope,state,
+      ownership_token,fence_epoch,lease_expires_at)
+    VALUES ($1,'10',$2,'offline',repeat('a',64),'max',$3,'running',$4,1,now()+interval '1 hour')`,
+  [fence.taskId, missionId, { kind: 'atlas', operation: 'artifact.write', objective: 'Grow',
+    objectivePhysicalId: objective.ref.physicalId }, fence.ownershipToken]);
+  const server = createAtlasServerBinding({ pool: ordinary, decisionPool: decision });
+  const evidence = input();
+  const command = { action: 'artifact.read', missionId, physicalId: evidence.physicalId };
+  await t.test('live fence writes and replays identical canonical bytes', async () => {
+    const saved = await runWithTaskFence(fence, () => server.writeMax(evidence));
+    assert.equal(saved.replay, false);
+    assert.equal((await runWithTaskFence(fence, () => server.writeMax(evidence))).replay, true);
+    assert.equal((await server.actor('manager', command)).ref.digest, saved.ref.digest);
+  });
+  await t.test('rejects forged claims, protected reads, foreign scope and revoked sessions', async () => {
+    for (const field of ['session','user','tenantId','permissions','approvedBy','principalId','asMax','authorizationRef'])
+      await assert.rejects(server.actor('manager', { ...command, [field]: true }), /atlas_authorization_required/);
+    await assert.rejects(server.actor('client', command), /atlas_authorization_required/);
+    await assert.rejects(server.actor('manager', { ...command, action: 'audit.read' }), /atlas_authorization_required/);
+    await assert.rejects(server.actor('manager', { ...command, missionId: 'mission_sibling' }), /atlas_artifact_missing/);
+    await assert.rejects(server.actor('manager', { ...command, missionId: 'mission_other' }), /atlas_authorization_required/);
+    await admin.query("UPDATE users SET password_hash='rotated' WHERE id=42");
+    await assert.rejects(server.actor('manager', command), /atlas_authorization_required/);
+    await admin.query("UPDATE users SET password_hash='hash', active=false WHERE id=42");
+    await assert.rejects(server.actor('manager', command), /atlas_authorization_required/);
+  });
+  await t.test('missing, stale, wrong mission, tenant and operation fences fail closed', async () => {
+    for (const change of [{ tenantId: '11' }, { missionId: 'mission_sibling' }, { permissions: ['artifact.write'] },
+      { payload: { objectiveRef: { ...objective.ref, physicalId: 'other' } } }])
+      await assert.rejects(runWithTaskFence(fence, () => server.writeMax({ ...evidence, ...change })),
+        /atlas_authorization_required/);
+    await assert.rejects(server.writeMax(evidence), /atlas_authorization_required/);
+    for (const change of [{ missionId: 'mission_sibling' }, { tenantId: '11' }, { fenceEpoch: 2 },
+      { ownershipToken: 'wrong' }])
+      await assert.rejects(runWithTaskFence({ ...fence, ...change }, () => server.writeMax(evidence)),
+        e => ['atlas_authorization_required','durable_task_fenced'].includes(e.code));
+    await assert.rejects(runWithTaskFence(fence, () => server.writeMax(input({
+      artifactType: 'max.seo_review_applicability_decision' }))), /atlas_authorization_required/);
+  });
+  await t.test('lease expiry after ticket issuance prevents insertion', async () => {
+    const expired = input();
+    const pool = { query: ordinary.query.bind(ordinary), async connect() {
+      await admin.query('UPDATE max_durable_execution_tasks SET lease_expires_at=now() WHERE id=$1', [fence.taskId]);
+      return ordinary.connect();
+    } };
+    const interrupted = createAtlasServerBinding({ pool, decisionPool: decision });
+    await assert.rejects(runWithTaskFence(fence, () => interrupted.writeMax(expired)), { code: 'durable_task_fenced' });
+    assert.equal((await admin.query('SELECT 1 FROM atlas_artifact_versions WHERE physical_id=$1',
+      [expired.physicalId])).rowCount, 0);
+  });
+});
+
 test('retained history requires explicit audit permission after mission deletion', async () => {
   const ticket = await integration.issueMaxTicket('server-issued-max-fence', {
     tenantId: '10', missionId: 'mission_stage_b', operation: 'artifact.write' });
