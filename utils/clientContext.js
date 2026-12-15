@@ -117,6 +117,20 @@ function ensureClientArchitecture() {
 }
 
 async function ensureClientArchitectureOnce() {
+  if (process.env.PF_PREPARED_RUNTIME_SCHEMA === '1') {
+    const preparedSchema = require('./preparedRuntimeSchema');
+    await preparedSchema.requireColumns(pool, 'clients', [
+      'id', ...CLIENT_COLUMNS.map(([name]) => name),
+    ]);
+    for (const table of CLIENT_SCOPED_TABLES) {
+      await preparedSchema.requireColumns(pool, table, ['client_id']);
+    }
+    await preparedSchema.requireConstraint(pool, 'clients', 'clients_slug_key');
+    await preparedSchema.requireConstraint(pool, 'prospects', 'prospects_status_check');
+    const { rows } = await pool.query('SELECT 1 FROM clients WHERE id = 1 LIMIT 1');
+    if (!rows.length) throw new Error('prepared_schema_missing: clients.operator_seed');
+    return;
+  }
   await pool.query(`
     CREATE TABLE IF NOT EXISTS clients (
       id serial primary key

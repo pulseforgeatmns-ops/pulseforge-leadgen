@@ -16,6 +16,19 @@ function isApiRequest(req) {
 }
 
 async function ensureUsersTable() {
+  // Load this opt-in boundary only on the prepared-schema path so the
+  // release-default auth dependency surface stays byte-for-byte compatible.
+  const preparedSchema = process.env.PF_PREPARED_RUNTIME_SCHEMA === '1'
+    ? require('../utils/preparedRuntimeSchema') : null;
+  if (preparedSchema) {
+    await preparedSchema.requireColumns(pool, 'users', [
+      'id', 'name', 'email', 'password_hash', 'role', 'client_id', 'active',
+      'created_at', 'last_login_at', 'phone', 'email_verified',
+      'email_verified_at', 'password_change_required',
+    ]);
+    await preparedSchema.requireConstraint(pool, 'users', 'users_role_check');
+    return;
+  }
   await pool.query(`
     CREATE TABLE IF NOT EXISTS users (
       id SERIAL PRIMARY KEY,
