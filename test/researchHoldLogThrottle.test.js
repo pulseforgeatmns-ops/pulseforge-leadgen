@@ -42,7 +42,11 @@ test('any non-steady outcome is always logged and restarts the sequence', () => 
   assert.equal(decide('11', MISMATCH(D1)).kind, 'initial', 'tenants are independent');
 });
 
-test('two scheduler paths share one throttle, and every tick still runs the control loop', async () => {
+test('two scheduler paths share one throttle, and every authorized tick still runs the control loop', async t => {
+  const prior = process.env.ANCHOR_MAX_OUTBOUND_CONTROL_ENABLED;
+  process.env.ANCHOR_MAX_OUTBOUND_CONTROL_ENABLED = 'true';
+  t.after(() => { if (prior == null) delete process.env.ANCHOR_MAX_OUTBOUND_CONTROL_ENABLED;
+    else process.env.ANCHOR_MAX_OUTBOUND_CONTROL_ENABLED = prior; });
   resetControlDispatchForTests({ now: () => 0 });
   const locks = new Set();
   const pool = { async connect() { return { async query(sql, a) {
