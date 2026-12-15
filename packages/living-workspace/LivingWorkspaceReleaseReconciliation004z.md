@@ -4,11 +4,12 @@
 
 - Authoritative release at the initial merge: `39b810330b0d9c9fd754ca250c55acba8d51191f`.
 - Authoritative release then advanced to `af705e424195a82daacc9eb14ce769b590da4f31`. Candidate merge `9b23035964e0d5abb9e9b5653a8e894e436b60ad` incorporated it. The intervening change only increases the Signal opportunity browser test and Chromium launch timeouts; it does not change application behavior.
+- Authoritative release advanced again to `8b9527c1dfaaa8923fc995b45647c0127ee2214d`. Candidate merge `156ec54dae472742b9475d99803318701604f3ad` incorporated dormant Atlas Stage B. Its five changed files are an offline Atlas acceptance document, three Atlas service files, and a PostgreSQL test. There is no new live route or server mount.
 - Integrated 004Y source `feat/living-workspace-production-shaped-rehearsal-004y`: `bca3aa3b07305f4ce80b3638a46fda7ff73ec270`.
 - Isolated branch: `feat/living-workspace-release-reconciliation-004z`.
 - Merge commit: `a0407bb4d7b213350bc1af2598d4decbc0eaba0d`, with the two revisions above as parents. The final evidence commit adds this report and `test/livingWorkspaceReleaseStartup004z.test.js`.
 
-Both merges applied without textual conflicts. The release changes since the older 004Y base affect Max research objective status, ownership, binding, contract, reader, tests, and documentation. Those seven release files were retained byte for byte. The later Signal browser timeout changes were also retained byte for byte. Living Workspace's Max navigation files and projection are additive and do not replace those owners. The merged candidate passed the current Max P0-006 test on PostgreSQL 18.7.
+All merges applied without textual conflicts. The release changes since the older 004Y base affect Max research objective status, ownership, binding, contract, reader, tests, and documentation. Those seven release files were retained byte for byte. The later Signal browser timeout and dormant Atlas changes were also retained byte for byte. Living Workspace's Max navigation files and projection are additive and do not replace those owners. The merged candidate passed the current Max P0-006 test on PostgreSQL 18.7.
 
 ## Actual application startup
 
@@ -40,6 +41,7 @@ All PostgreSQL results below used synthetic data and disposable PostgreSQL 18.7.
 | CI plan contract lane | 67/67 | 67/67 | CI selection contracts unchanged |
 | Max P0-006 and Scout diagnostic with PG18 binaries | 22/22 | 22/22 | Release P0 behavior retained |
 | Signal opportunity Chromium browser after release-head advance | 1/1 | 1/1 | Newer release test timeout retained |
+| Dormant Atlas Stage B PostgreSQL integration after second advance | 12/12 | 12/12 | Newer release authority boundary retained |
 
 An initial Max P0-006 run without the PostgreSQL binaries in `PATH` produced 22 infrastructure hook failures on each revision. Rerunning both with the required PG18 environment passed 22/22. This environmental setup error is excluded from regression counts.
 
@@ -57,7 +59,7 @@ Production activation is **NO-GO**. It still requires independent Render issuer 
 
 ## Complete release-relative file inventory
 
-The inventory below represents `git diff --name-status af705e424195a82daacc9eb14ce769b590da4f31 HEAD`. It is a repository candidate inventory only; none of these files is merged into the release branch.
+The inventory below represents `git diff --name-status 8b9527c1dfaaa8923fc995b45647c0127ee2214d HEAD`. It is a repository candidate inventory only; none of these files is merged into the release branch.
 
 ```text
 A	migrations/2026-12-14-living-workspace-governed-drafts.rollback.sql
