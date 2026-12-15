@@ -292,6 +292,14 @@ router.post('/api/clients/active', requireOperator, async (req, res) => {
     if (!active) {
       return res.status(404).json({ error: 'Client not found' });
     }
+    if (String(req.session?.active_client_id) !== String(clientId)) {
+      try {
+        await require('../utils/sessionLifecycle').invalidateReviewChallengesForSession(
+          req, 'invalidated_tenant');
+      } catch {
+        return res.status(503).json({ error: 'review_challenge_invalidation_unavailable' });
+      }
+    }
     req.session.active_client_id = clientId;
     let workspace = null;
     try {
