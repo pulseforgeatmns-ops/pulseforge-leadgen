@@ -107,6 +107,16 @@ function createDurableReviewChallengeStore({pool}={}) {
       return updated.rowCount;
     });
   }
-  return Object.freeze({put,take,finalize,invalidateSession});
+  async function invalidateActor({actorId,reason='invalidated_authority'}){
+    if(!positive(actorId)||reason!=='invalidated_authority')
+      throw new Error('challenge_invalidation_invalid');
+    return transaction(async db=>{
+      const updated=await db.query(`UPDATE living_workspace_review_challenges
+        SET consumed_at=clock_timestamp(),outcome='invalidated_authority'
+        WHERE actor_id=$1 AND consumed_at IS NULL`,[Number(actorId)]);
+      return updated.rowCount;
+    });
+  }
+  return Object.freeze({put,take,finalize,invalidateSession,invalidateActor});
 }
 module.exports=Object.freeze({createDurableReviewChallengeStore});

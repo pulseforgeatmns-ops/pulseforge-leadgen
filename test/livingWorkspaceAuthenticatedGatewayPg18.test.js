@@ -14,6 +14,7 @@ const {execFileSync} = require('node:child_process');
 const {generateKeyPairSync,sign,X509Certificate,randomUUID} = require('node:crypto');
 const {startDisposablePostgres} = require('./helpers/disposablePostgres');
 const {credentialTag,createSessionAccountGuard} = require('../utils/sessionLifecycle');
+const sessionLifecycle = require('../utils/sessionLifecycle');
 const {requireAuth} = require('../middleware/auth');
 const {createExpressSessionAuthority} = require('../services/livingWorkspaceExpressSessionAuthority');
 const {sessionHash} = require('../services/livingWorkspaceExpressSessionAuthority');
@@ -21,6 +22,7 @@ const {createGatewayClient} = require('../services/livingWorkspaceGatewayClient'
 const {createGovernedDraftIssuer} = require('../services/livingWorkspaceGovernedDraftIssuer');
 const {createAuthenticatedGatewayIntegration,emptyScope} = require('../services/livingWorkspaceAuthenticatedGateway');
 const {createDurableReviewChallengeStore} = require('../services/livingWorkspaceDurableReviewChallengeStore');
+const {createChallengeLifecycle} = require('../services/livingWorkspaceChallengeLifecycle');
 const {createLivingWorkspaceGatewayIsolatedRouter} = require('../routes/livingWorkspaceGatewayIsolated');
 const {createGatewayServer} = require('../standalone/living-workspace-authorization-gateway/server');
 const {readCanonicalCrmEvidence} = require('../services/livingWorkspaceGovernedDraftService');
@@ -143,6 +145,9 @@ test('004S/004T authenticated Express and durable review, disposable PostgreSQL 
   challengePool=new Pool({connectionString:instance.connectionString.replace('postgres@','lw_challenge_runtime@'),
     connectionTimeoutMillis:5000,max:8});
   const pair=generateKeyPairSync('ed25519');
+  let signingPair=pair;
+  let activeKid='ephemeral-004s';
+  let signingNotAfter=4102444800000;
   const pub=pair.publicKey.export({type:'spki',format:'pem'});
   const keyAdmin=new Pool({connectionString:instance.connectionString.replace('postgres@','lw_gateway_key_admin@')});
   await keyAdmin.query(`INSERT INTO living_workspace_gateway_public_keys
@@ -161,17 +166,19 @@ test('004S/004T authenticated Express and durable review, disposable PostgreSQL 
     tls:{key:keys.clientKey,cert:keys.clientCert,ca:keys.ca,servername:'localhost'}});
   let signerAvailable=true;
   const signer={currentKey:async()=>signerAvailable
-    ?{kid:'ephemeral-004s',state:'active',notBefore:0,
-      signingNotAfter:4102444800000,notAfter:4102444800000}:null,
+    ?{kid:activeKid,state:'active',notBefore:0,
+      signingNotAfter,notAfter:4102444800000}:null,
   sign:async({message})=>{
     if(!signerAvailable)throw new Error('unavailable');
-    return sign(null,message,pair.privateKey);
+    return sign(null,message,signingPair.privateKey);
   }};
   const challengeStore=createDurableReviewChallengeStore({pool:challengePool});
+  const challengeLifecycle=createChallengeLifecycle({store:challengeStore});
   let now=Date.now();
   const integration=createAuthenticatedGatewayIntegration({authority,gatewayClient:client,
     signer,challengeStore,canonicalOrigin:'https://pulseforge.example',clock:()=>now});
   const app=express();app.use(express.json({limit:'16kb'}));
+  app.locals.livingWorkspaceChallengeLifecycle=challengeLifecycle;
   app.use(session({store,secret:'synthetic-session-secret',resave:false,
     saveUninitialized:false,cookie:{maxAge:86400000}}));
   app.use(createSessionAccountGuard({pool:admin,intervalMs:0}));
@@ -188,8 +195,25 @@ test('004S/004T authenticated Express and durable review, disposable PostgreSQL 
       req.session.save(error=>res.status(error?500:200).json({ok:!error}));
     });
   });
-  app.post('/test-logout',requireAuth,(req,res)=>req.session.destroy(error=>
-    res.status(error?500:200).json({ok:!error})));
+  app.post('/test-logout',requireAuth,async(req,res)=>{
+    try { await sessionLifecycle.invalidateReviewChallengesForSession(req,'invalidated_session'); }
+    catch { /* destruction still denies a replay */ }
+    req.session.destroy(error=>res.status(error?500:200).json({ok:!error}));
+  });
+  app.post('/test-tenant-switch',requireAuth,async(req,res)=>{
+    try {
+      await sessionLifecycle.invalidateReviewChallengesForSession(req,'invalidated_tenant');
+      req.session.active_client_id=11;
+      req.session.save(error=>res.status(error?500:200).json({ok:!error}));
+    }catch{res.status(503).json({ok:false});}
+  });
+  app.post('/test-revoke/:id',async(req,res)=>{
+    try {
+      const count=await sessionLifecycle.revokeUserSessions(admin,req.params.id,
+        {challengeLifecycle});
+      res.json({ok:true,count});
+    }catch{res.status(503).json({ok:false});}
+  });
   app.use('/isolated-lw',createLivingWorkspaceGatewayIsolatedRouter({Router:express.Router,
     requireAuth,integration}));
   appServer=app.listen(0,'127.0.0.1');
@@ -200,7 +224,7 @@ test('004S/004T authenticated Express and durable review, disposable PostgreSQL 
     assert.equal(response.status,200,JSON.stringify(response.body));
     return response.cookie;
   };
-  const manager=await login(2);
+  let manager=await login(2);
   const send=(cookie,operation,scope,args)=>post(base,'/isolated-lw/operation',
     {operation,scope,...(args?{args}:{})},cookie);
   async function readyDraft(cookie,tag){
@@ -368,6 +392,54 @@ test('004S/004T authenticated Express and durable review, disposable PostgreSQL 
       if(mode==='role')await admin.query("UPDATE users SET role='manager' WHERE id=2");
       if(mode==='inactive')await admin.query('UPDATE users SET active=true WHERE id=2');
     }
+  });
+  await t.test('existing lifecycle hooks proactively consume logout, tenant and actor challenges',async()=>{
+    for(const mode of ['logout','tenant','actor']){
+      const cookie=await login(2);
+      const fresh=await readyDraft(cookie,`hook-${mode}`);
+      const challenge=await post(base,'/isolated-lw/review-challenge',
+        {artifactId:fresh.artifactId},cookie);
+      assert.equal(challenge.body.challengeId?.length>0,true);
+      let changed;
+      if(mode==='logout')changed=await post(base,'/test-logout',{},cookie);
+      if(mode==='tenant')changed=await post(base,'/test-tenant-switch',{},cookie);
+      if(mode==='actor')changed=await post(base,'/test-revoke/2',{},cookie);
+      assert.equal(changed.body.ok,true,mode);
+      const outcome=(await admin.query(`SELECT outcome FROM living_workspace_review_challenges
+        WHERE challenge_id=$1`,[challenge.body.challengeId])).rows[0].outcome;
+      assert.equal(outcome,mode==='logout'?'invalidated_session'
+        :mode==='tenant'?'invalidated_tenant':'invalidated_authority');
+      assert.notEqual((await post(base,'/isolated-lw/review-confirm',{
+        challengeId:challenge.body.challengeId,csrfToken:challenge.body.csrfToken,
+        action:'approve_content_review'},cookie)).status,200);
+      assert.equal((await admin.query(`SELECT count(*)::int AS n
+        FROM living_workspace_email_content_reviews WHERE artifact_id=$1`,
+      [fresh.artifactId])).rows[0].n,0);
+    }
+    manager=await login(2);
+  });
+  await t.test('cross-instance invalidation races confirmation safely',async()=>{
+    const cookie=await login(2);
+    const sid=decodeURIComponent(cookie.split('=')[1]).slice(2).split('.')[0];
+    const fresh=await readyDraft(cookie,'race-invalidation');
+    const challenge=await post(base,'/isolated-lw/review-challenge',
+      {artifactId:fresh.artifactId},cookie);
+    const secondStore=createDurableReviewChallengeStore({pool:secondPool});
+    const [confirmed,invalidated]=await Promise.all([
+      post(base,'/isolated-lw/review-confirm',{
+        challengeId:challenge.body.challengeId,csrfToken:challenge.body.csrfToken,
+        action:'approve_content_review'},cookie),
+      secondStore.invalidateSession({sessionHash:sessionHash(sid),
+        tenantId:'10',actorId:'2',reason:'invalidated_session'}),
+    ]);
+    const outcome=(await admin.query(`SELECT outcome FROM living_workspace_review_challenges
+      WHERE challenge_id=$1`,[challenge.body.challengeId])).rows[0].outcome;
+    assert.ok(['invalidated_session','gateway_committed'].includes(outcome));
+    assert.equal(confirmed.body.ok===true,outcome==='gateway_committed');
+    assert.equal(invalidated>=0,true);
+    assert.equal((await admin.query(`SELECT count(*)::int AS n
+      FROM living_workspace_email_content_reviews WHERE artifact_id=$1`,
+    [fresh.artifactId])).rows[0].n,outcome==='gateway_committed'?1:0);
   });
   await t.test('signer and gateway outages preserve consumed challenge outcomes',async()=>{
     const cookie=await login(2);
@@ -661,5 +733,66 @@ test('004S/004T authenticated Express and durable review, disposable PostgreSQL 
       await rollback.query('ROLLBACK');
       await rollback.query('RESET ROLE');
     }finally{rollback.release();}
+  });
+  await t.test('missing identities and key rotation fail closed without database fallback',async()=>{
+    assert.throws(()=>createDurableReviewChallengeStore(),
+      /challenge_store_bounded_pool_required/);
+    const wrongRole=new Pool({connectionString:instance.connectionString,
+      connectionTimeoutMillis:5000});
+    try {
+      await assert.rejects(createDurableReviewChallengeStore({pool:wrongRole})
+        .take('a'.repeat(48)),/challenge_role_mismatch/);
+    } finally { await wrongRole.end(); }
+    assert.throws(()=>createAuthenticatedGatewayIntegration({authority,
+      gatewayClient:client,signer:null,challengeStore,
+      canonicalOrigin:'https://pulseforge.example'}),
+    /authenticated_gateway_dependencies_required/);
+    assert.throws(()=>createGatewayClient({enabled:true,url:endpoint,
+      tls:{ca:keys.ca}}),/gateway_configuration_invalid/);
+    assert.throws(()=>createGatewayServer({enabled:true,
+      tls:{key:keys.serverKey,cert:keys.serverCert,ca:keys.ca},
+      fingerprints:[keys.fingerprint],sessionAuthority:authority}),
+    /trust_dependencies_missing/);
+    const keyAdmin2=new Pool({connectionString:instance.connectionString.replace('postgres@','lw_gateway_key_admin@')});
+    try {
+      const cookie=await login(2);
+      const rotating=await readyDraft(cookie,'rotation-004u');
+      const challenge=await post(base,'/isolated-lw/review-challenge',
+        {artifactId:rotating.artifactId},cookie);
+      const nextPair=generateKeyPairSync('ed25519');
+      const nextPub=nextPair.publicKey.export({type:'spki',format:'pem'});
+      await keyAdmin2.query(`INSERT INTO living_workspace_gateway_public_keys
+        (kid,public_key_pem,state,not_before,signing_not_after,not_after)
+        VALUES ('rotated-004u',$1,'active',0,4102444800000,4102444800000)`,[nextPub]);
+      await keyAdmin2.query(`UPDATE living_workspace_gateway_public_keys
+        SET state='verify_only' WHERE kid='ephemeral-004s'`);
+      activeKid='rotated-004u';signingPair=nextPair;
+      const reviewed=await post(base,'/isolated-lw/review-confirm',{
+        challengeId:challenge.body.challengeId,csrfToken:challenge.body.csrfToken,
+        action:'approve_content_review'},cookie);
+      assert.equal(reviewed.body.ok,true,JSON.stringify(reviewed.body));
+      assert.equal(reviewed.body.receipt.sendAuthority,false);
+      const expiring=await readyDraft(cookie,'expired-key-004u');
+      const expiredChallenge=await post(base,'/isolated-lw/review-challenge',
+        {artifactId:expiring.artifactId},cookie);
+      signingNotAfter=now-1;
+      assert.equal((await post(base,'/isolated-lw/review-confirm',{
+        challengeId:expiredChallenge.body.challengeId,
+        csrfToken:expiredChallenge.body.csrfToken,
+        action:'approve_content_review'},cookie)).body.ok,false);
+      signingNotAfter=4102444800000;
+      const revoking=await readyDraft(cookie,'revoked-key-004u');
+      const revokedChallenge=await post(base,'/isolated-lw/review-challenge',
+        {artifactId:revoking.artifactId},cookie);
+      await keyAdmin2.query(`UPDATE living_workspace_gateway_public_keys
+        SET state='revoked' WHERE kid='rotated-004u'`);
+      assert.equal((await post(base,'/isolated-lw/review-confirm',{
+        challengeId:revokedChallenge.body.challengeId,
+        csrfToken:revokedChallenge.body.csrfToken,
+        action:'approve_content_review'},cookie)).body.ok,false);
+      assert.equal((await admin.query(`SELECT count(*)::int AS n
+        FROM living_workspace_email_content_reviews WHERE artifact_id=$1`,
+      [revoking.artifactId])).rows[0].n,0);
+    } finally { await keyAdmin2.end(); }
   });
 });
