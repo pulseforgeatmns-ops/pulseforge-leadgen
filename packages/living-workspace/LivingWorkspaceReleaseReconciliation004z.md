@@ -13,15 +13,16 @@ All merges applied without textual conflicts. The release changes since the olde
 
 ## Actual application startup
 
-`test/livingWorkspaceReleaseStartup004z.test.js` launches the real `server.js` with a whitelist of synthetic environment variables and a disposable PostgreSQL 18.7 instance. It uses the production-shape revenue base fixture, creates synthetic tenants and the session table, and does not load a local `.env`. It verifies:
+`test/livingWorkspaceReleaseStartup004z.test.js` launches the real `server.js` with a whitelist of synthetic environment variables and a disposable PostgreSQL 18.7 instance. It starts from the production-shape revenue base fixture, applies the existing AMO schema contract, and adds bounded synthetic tenant, CRM, and objective records. It does not load a local `.env`. It verifies:
 
 - `/healthz` returns 200; an anonymous Command Deck request redirects to login.
 - A synthetic admin login issues a stored session. Authenticated Command Deck HTML and `/api/v1/command-deck` return 200.
-- The canonical `livingWorkspace` model is tenant `1`, contains no invented objects, and marks unavailable objective data explicitly.
+- The canonical `livingWorkspace` model reads one stored prospect, strategic objective, and executable mission for tenant `1`, with their source identities intact. Existing `/api/prospects` and `/api/v1/amo/missions` reads return the same tenant's records.
+- Switching the authenticated tenant through `/api/clients/active` changes the Command Deck projection and both existing read routes to tenant `10`; none returns tenant `1` records. An unauthenticated Max `/open` request is rejected with 401.
 - A draft POST is 404. No `living_workspace_%` tables are created on normal startup. No issuer signing or gateway credential is supplied.
 - Server shutdown leaves no application PostgreSQL connections.
 
-The same startup probe against the release HEAD produced the same health, login, session, and Command Deck responses. Both revisions log errors from schema prerequisites absent in the bounded fixture, including `vertical`, `cie_interview_sessions`, and older unrelated startup schema creation races. This proves the tested route and authority boundaries, not a complete historical production restore or every CRM and mission read. The projection correctly reports unavailable source schemas instead of substituting fixture objects.
+The same populated startup probe against the release HEAD returned the same health, login, session, Command Deck, CRM, and AMO read responses. The release model has no Living Workspace field, as expected. Both revisions log errors from unrelated schema prerequisites absent in the bounded fixture, including `cie_interview_sessions` and older startup schema creation races. This verifies the named read routes and authority boundaries; it is not a complete historical production restore. Separate projection tests verify unavailable source semantics without substituting fixture objects.
 
 The gateway route module is present only as an isolated, unmounted module. There is no `server.js` mount, automatic AMO handoff, retention scheduler, or draft outbound path. Existing Max and AMO execution owners remain unchanged.
 

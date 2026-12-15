@@ -88,6 +88,47 @@ test('004Z real Express entrypoint is authenticated and governed drafts default 
     await db.query(fs.readFileSync(path.join(root, 'test/fixtures/revenueBaseSchema.sql'), 'utf8'));
     await db.query("INSERT INTO clients(id,name) VALUES (1,'Synthetic Operator'),(10,'Synthetic Tenant')");
     await db.query('CREATE TABLE session(sid varchar PRIMARY KEY,sess json NOT NULL,expire timestamp NOT NULL)');
+    // Reproduce the established tenant, CRM, objective and AMO read contracts
+    // before starting the full app. These records are synthetic and disposable.
+    await db.query(`
+      ALTER TABLE clients ADD COLUMN active boolean DEFAULT true,
+        ADD COLUMN operator_switchable boolean DEFAULT true;
+      ALTER TABLE companies ADD COLUMN location text;
+      ALTER TABLE prospects ADD COLUMN setter_status text, ADD COLUMN status text,
+        ADD COLUMN created_at timestamptz DEFAULT now(), ADD COLUMN vertical text,
+        ADD COLUMN icp_score integer, ADD COLUMN do_not_contact boolean DEFAULT false,
+        ADD COLUMN notes text, ADD COLUMN last_contacted_at timestamptz,
+        ADD COLUMN assigned_setter_id integer;
+      INSERT INTO companies(id,client_id,name) VALUES
+        ('10000000-0000-4000-8000-000000000001',1,'Synthetic Company One'),
+        ('10000000-0000-4000-8000-000000000010',10,'Synthetic Company Ten');
+      INSERT INTO prospects(id,client_id,company_id,first_name,last_name,email,status,setter_status)
+        VALUES
+        ('20000000-0000-4000-8000-000000000001',1,
+          '10000000-0000-4000-8000-000000000001','Ada','One',
+          'ada@synthetic.invalid','warm','follow_up'),
+        ('20000000-0000-4000-8000-000000000010',10,
+          '10000000-0000-4000-8000-000000000010','Ben','Ten',
+          'ben@synthetic.invalid','warm','follow_up');
+    `);
+    await db.query(fs.readFileSync(path.join(root,
+      'migrations/2026-08-19-acquisition-mission-orchestration.sql'), 'utf8'));
+    await db.query(`
+      INSERT INTO acquisition_missions(id,tenant_id,client_id,stage,status,objective,title)
+        VALUES ('synthetic-mission-1','1',1,'discover','running',
+          'Synthetic mission one','Synthetic mission one'),
+        ('synthetic-mission-10','10',10,'discover','running',
+          'Synthetic mission ten','Synthetic mission ten');
+      CREATE TABLE operator_objectives(
+        id uuid PRIMARY KEY, tenant_id text, scope text, client_id integer,
+        title text, objective_text text, status text, current_phase text,
+        created_at timestamptz DEFAULT now(), updated_at timestamptz DEFAULT now());
+      INSERT INTO operator_objectives(id,tenant_id,scope,client_id,title,objective_text,status)
+        VALUES ('30000000-0000-4000-8000-000000000001','1','client',1,
+          'Synthetic Objective One','Synthetic objective one','active'),
+        ('30000000-0000-4000-8000-000000000010','10','client',10,
+          'Synthetic Objective Ten','Synthetic objective ten','active');
+    `);
     const port = await freePort();
     child = spawn(process.execPath, [path.join(root, 'server.js')], {
       cwd: root,
@@ -128,8 +169,55 @@ test('004Z real Express entrypoint is authenticated and governed drafts default 
     assert.equal(model.status, 200, model.body.slice(0, 300));
     const deck = JSON.parse(model.body);
     assert.equal(deck.livingWorkspace?.tenantId, '1');
-    assert.deepEqual(deck.livingWorkspace?.objects, []);
-    assert.equal(deck.livingWorkspace?.sources?.objectives?.status, 'unavailable');
+    assert.deepEqual(deck.livingWorkspace?.objects.map(object => object.type), [
+      'prospect', 'strategic_objective', 'executable_mission',
+    ]);
+    assert.ok(deck.livingWorkspace.objects.every(object => object.tenantId === '1'));
+    assert.equal(deck.livingWorkspace.sources.prospects.status, 'available');
+    assert.equal(deck.livingWorkspace.sources.objectives.status, 'available');
+    assert.equal(deck.livingWorkspace.sources.missions.status, 'available');
+    assert.equal(deck.livingWorkspace.objects[2].id, '1:executable_mission:synthetic-mission-1');
+    const prospects = await request(port, 'GET', '/api/prospects', { cookie: signIn.cookie });
+    assert.equal(prospects.status, 200);
+    assert.deepEqual(JSON.parse(prospects.body).map(row => row.id), [
+      '20000000-0000-4000-8000-000000000001',
+    ]);
+    const missions = await request(port, 'GET', '/api/v1/amo/missions', { cookie: signIn.cookie });
+    assert.equal(missions.status, 200);
+    assert.deepEqual(JSON.parse(missions.body).missions.map(row => row.id), ['synthetic-mission-1']);
+    const switched = await request(port, 'POST', '/api/clients/active', {
+      cookie: signIn.cookie, body: 'client_id=10',
+    });
+    assert.equal(switched.status, 200);
+    assert.equal(JSON.parse(switched.body).active_client_id, 10);
+    const nextModel = await request(port, 'GET', '/api/v1/command-deck', {
+      cookie: signIn.cookie,
+    });
+    assert.equal(nextModel.status, 200);
+    const next = JSON.parse(nextModel.body).livingWorkspace;
+    assert.equal(next.tenantId, '10');
+    assert.deepEqual(next.objects.map(object => object.type), [
+      'prospect', 'strategic_objective', 'executable_mission',
+    ]);
+    assert.ok(next.objects.every(object => object.tenantId === '10'));
+    assert.ok(next.objects.every(object => !object.id.endsWith('synthetic-mission-1')));
+    assert.equal(next.objects[2].id, '10:executable_mission:synthetic-mission-10');
+    const nextProspects = await request(port, 'GET', '/api/prospects', { cookie: signIn.cookie });
+    assert.equal(nextProspects.status, 200);
+    assert.deepEqual(JSON.parse(nextProspects.body).map(row => row.id), [
+      '20000000-0000-4000-8000-000000000010',
+    ]);
+    const nextMissions = await request(port, 'GET', '/api/v1/amo/missions', {
+      cookie: signIn.cookie,
+    });
+    assert.equal(nextMissions.status, 200);
+    assert.deepEqual(JSON.parse(nextMissions.body).missions.map(row => row.id), [
+      'synthetic-mission-10',
+    ]);
+    // Existing Max routes remain protected by the established session guard.
+    assert.equal((await request(port, 'POST', '/api/v1/max/workspace/open', {
+      body: 'objectId=synthetic-mission-10',
+    })).status, 401);
     assert.equal((await request(port, 'POST', '/api/v1/living-workspace/drafts', {
       cookie: signIn.cookie, body: 'subject=forbidden',
     })).status, 404);
