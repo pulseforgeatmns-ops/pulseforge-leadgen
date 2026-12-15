@@ -5,6 +5,10 @@
 require('./helpers/denyExternalProviders.cjs');
 const test = require('node:test');
 const assert = require('node:assert/strict');
+const priorMaxControlFlag = process.env.ANCHOR_MAX_OUTBOUND_CONTROL_ENABLED;
+process.env.ANCHOR_MAX_OUTBOUND_CONTROL_ENABLED = 'true';
+test.after(() => { if (priorMaxControlFlag == null) delete process.env.ANCHOR_MAX_OUTBOUND_CONTROL_ENABLED;
+  else process.env.ANCHOR_MAX_OUTBOUND_CONTROL_ENABLED = priorMaxControlFlag; });
 
 const quiet = { log() {}, warn() {}, error() {} };
 const LEGACY_SOURCE = { id: 'mission_anchor_weekend_20261003_approved_market', client_id: 10, objective: 'Anchor acquisition',

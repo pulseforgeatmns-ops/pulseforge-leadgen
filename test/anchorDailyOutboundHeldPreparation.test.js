@@ -9,6 +9,7 @@ const now = new Date('2026-10-01T17:00:00Z');
 
 function switches(t, preparation = 'true') {
   for (const [name, value] of Object.entries({ ANCHOR_GOVERNED_OUTBOUND_ENABLED: 'false', ANCHOR_GOVERNED_PREPARATION_ENABLED: preparation,
+    ANCHOR_MAX_OUTBOUND_CONTROL_ENABLED: 'true',
     BABRUN_GOVERNED_OUTBOUND_ENABLED: 'false', GOVERNED_OUTBOUND_TENANT_13_ENABLED: 'false' })) {
     const old = process.env[name];
     if (value == null) delete process.env[name]; else process.env[name] = value;
