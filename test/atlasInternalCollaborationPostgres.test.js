@@ -880,6 +880,18 @@ test('two cosmetic decisions, cumulative validity, invalidation and immutable hi
     applicabilityRef: prior,
     input: input(),
   });
+  const embedded = require('../services/atlasMissionReview').createMissionReview({
+    reader,
+    resolveSelection: ({ actorId }) => ({
+      ...scope, actorId, objectiveRef: objective,
+      selection: { drafts: [f.draft.ref, previous], reviews: [f.reviewed.ref],
+        dispositions: [f.resolved.ref], publicationPackages: [pkg.ref] },
+      permissions: ['atlas.mission.read', 'atlas.evidence.read', 'atlas.paige.read'],
+    }),
+  }).open('manager', scope);
+  const current = (await embedded.load()).packages[0];
+  assert.equal(current.reviewBasis, 'cosmetic carry-forward');
+  assert.deepEqual(current.blockers, []);
   const approvalRef = await approve('organic', pkg.ref);
   await execute('organic', 'invalidate', {
     decisionRef: first,
@@ -894,6 +906,9 @@ test('two cosmetic decisions, cumulative validity, invalidation and immutable hi
     action: 'package.inspect',
   });
   assert.equal(inspection.reason, 'review_applicability_invalidated');
+  const withdrawn = (await embedded.load()).packages[0];
+  assert.equal(withdrawn.approvalStatus, 'invalidated');
+  assert.equal(withdrawn.approvalReady, false);
   await assert.rejects(execute('organic', 'handoff', { packageRef: pkg.ref, approvalRef }), /invalidated/);
   assert.equal(
     (
@@ -936,4 +951,10 @@ test('protected contacts never authorize outreach and stale or blocked assessmen
     /scope|mismatch|invalid/,
   );
   assert.equal(guard.attempts(), 0);
+});
+
+// Reuse actual Stage D commands, fenced grants and the same isolated SELECT-only reader.
+require('./atlasMissionReviewAcceptance')({
+  getFixture: () => ({reader, admin, objective, scope, store}),
+  organicFixture, earnedFixture, input, execute, grant, invoke, write, evidence, guard,
 });

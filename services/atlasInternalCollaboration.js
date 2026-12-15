@@ -268,6 +268,11 @@ function createInternalCollaboration({
       }
       let actorRequest;
       if (action === 'decide') {
+        // A workspace confirmation cannot supersede a concurrent Max decision.
+        if (data.onlyIfPending === true) {
+          const status = journal.packageStatus(data.packageRef, authority);
+          requireScope(status.applicable && !status.approvalEventId);
+        }
         requireScope(typeof serverSessionId === 'string' && serverSessionId);
         const session = await loadSession(tx, serverSessionId);
         requireScope(String(session.user.id) === grant.approverId);
@@ -393,4 +398,4 @@ function createInternalCollaboration({
   return Object.freeze({ run });
 }
 
-module.exports = { createInternalCollaboration, commandDigest };
+module.exports = { createInternalCollaboration, commandDigest, recover };
