@@ -58,5 +58,20 @@ async function requireNamedIndex(db, name) {
   if (!rows.length) throw new Error(`prepared_schema_missing: ${name}`);
 }
 
+async function requireUniqueIndexColumns(db, table, name, columns) {
+  const { rows } = await db.query(`SELECT i.indisunique, i.indisvalid, i.indisready,
+    ARRAY(SELECT pg_get_indexdef(i.indexrelid, k.n, true)
+      FROM generate_series(1,i.indnkeyatts) AS k(n)
+      ORDER BY k.n) AS key_columns
+    FROM pg_index i JOIN pg_class c ON c.oid=i.indexrelid
+    WHERE i.indrelid=to_regclass($1) AND c.relname=$2`,
+  [`public.${table}`, name]);
+  const row = rows[0];
+  if (!row?.indisunique || !row.indisvalid || !row.indisready
+      || JSON.stringify(row.key_columns) !== JSON.stringify(columns)) {
+    throw new Error(`prepared_schema_missing: ${table}.${name}.unique_columns`);
+  }
+}
+
 module.exports = { enabled, requireColumns, requireConstraint, requireIndex,
-  requireNotNull, requireTable, requireNamedIndex };
+  requireNotNull, requireTable, requireNamedIndex, requireUniqueIndexColumns };

@@ -2874,6 +2874,21 @@ async function saveToPendingApprovals(company, content, contentType, channel, me
 // codebase convention of ADD COLUMN IF NOT EXISTS at run time.
 async function ensurePendingCommentsLinkedInColumns() {
   try {
+    if (process.env.PF_PREPARED_RUNTIME_SCHEMA === '1') {
+      const ready = require('./utils/preparedRuntimeSchema');
+      await ready.requireColumns(pool, 'pending_comments', [
+        'brand', 'format', 'source_anchors', 'slot', 'posted_at', 'stats',
+      ]);
+      await ready.requireConstraint(pool, 'pending_comments',
+        'pending_comments_slot_check');
+      const { rows } = await pool.query(`SELECT pg_get_constraintdef(oid) AS definition
+        FROM pg_constraint WHERE conrelid='public.pending_comments'::regclass
+          AND conname='pending_comments_linkedin_format_check'`);
+      if (!rows[0]?.definition?.includes('dialogue')) {
+        throw new Error('prepared_schema_missing: pending_comments.pending_comments_linkedin_format_check.dialogue');
+      }
+      return;
+    }
     await pool.query(`
       ALTER TABLE pending_comments
         ADD COLUMN IF NOT EXISTS brand TEXT,
@@ -3258,6 +3273,7 @@ async function run(options = {}) {
 
 module.exports = {
   run,
+  ensurePendingCommentsLinkedInColumns,
   generateSocialContent,
   mirrorSocialContentToPendingComments,
   _test: {

@@ -39,11 +39,23 @@ function request(port, route, method = 'GET', body = '', cookie = '') {
   });
 }
 
-test('005F prepared application startup, populated CRM and protected draft denial with a non-owner role',
+async function publicSchemaShape(db) {
+  return (await db.query(`SELECT
+    (SELECT count(*)::int FROM pg_class c JOIN pg_namespace n ON n.oid=c.relnamespace
+      WHERE n.nspname='public') AS relations,
+    (SELECT count(*)::int FROM pg_attribute a JOIN pg_class c ON c.oid=a.attrelid
+      JOIN pg_namespace n ON n.oid=c.relnamespace
+      WHERE n.nspname='public' AND a.attnum>0 AND NOT a.attisdropped) AS columns,
+    (SELECT count(*)::int FROM pg_constraint c JOIN pg_namespace n ON n.oid=c.connamespace
+      WHERE n.nspname='public') AS constraints`)).rows[0];
+}
+
+test('005G prepared Express startup and operational checks with explicit grants',
   { timeout: 45000 }, async t => {
     assert.equal(fs.existsSync(path.join(root, '.env')), false);
     const pg = await startDisposablePostgres('005d-prepared-');
     const owner = new Pool({ connectionString: pg.connectionString });
+    owner.on('error', () => {});
     let runtime;
     let child;
     t.after(async () => {
@@ -53,13 +65,19 @@ test('005F prepared application startup, populated CRM and protected draft denia
         if (child.exitCode === null) child.kill('SIGKILL');
       }
       if (runtime) await runtime.end();
-      if (require.cache[require.resolve('../db')]) await require('../db').end();
+      if (require.cache[require.resolve('../db')]) {
+        const shared = require('../db');
+        shared.on('error', () => {});
+        await shared.end();
+      }
       await owner.end();
       await pg.stop();
     });
     await owner.query(fs.readFileSync(path.join(root, 'test/fixtures/revenueBaseSchema.sql'), 'utf8'));
     await owner.query(fs.readFileSync(path.join(root,
       'migrations/2026-08-06-client-intelligence-engine.sql'), 'utf8'));
+    await owner.query(fs.readFileSync(path.join(root,
+      'migrations/2026-08-13-operator-objectives.sql'), 'utf8'));
     // The revenue fixture intentionally has older key/type shapes. Supply
     // the current client shape and the unrelated scoped tables synthetically.
     await owner.query(`
@@ -68,11 +86,22 @@ test('005F prepared application startup, populated CRM and protected draft denia
       ALTER TABLE clients ALTER COLUMN id SET DEFAULT nextval('clients_id_seq');
       ALTER TABLE prospects ADD COLUMN status text;
       ALTER TABLE prospects ADD COLUMN source text;
+      ALTER TABLE prospects ADD COLUMN vertical text;
+      ALTER TABLE prospects ADD COLUMN icp_score integer;
       ALTER TABLE prospects ADD COLUMN assigned_ao_id integer;
       ALTER TABLE prospects ADD COLUMN do_not_contact boolean DEFAULT false;
       ALTER TABLE prospects ADD COLUMN linkedin_url text;
       CREATE TABLE pending_comments(id serial PRIMARY KEY);
-      CREATE TABLE post_analytics(id serial PRIMARY KEY);
+      CREATE TABLE post_analytics (
+        id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+        pending_id INTEGER, company_id UUID, channel TEXT,
+        published_at TIMESTAMPTZ DEFAULT NOW(),
+        client_id INTEGER, buffer_metrics_updated_at TIMESTAMPTZ,
+        reach INTEGER DEFAULT 0, impressions INTEGER DEFAULT 0
+      );
+      INSERT INTO pending_comments(id) VALUES (901);
+      INSERT INTO post_analytics(id,client_id,channel)
+        VALUES ('90100000-0000-4000-8000-000000000003',901,'synthetic');
       CREATE TABLE activity_log (
         id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
         lead_id UUID REFERENCES prospects(id) ON DELETE CASCADE,
@@ -108,6 +137,13 @@ test('005F prepared application startup, populated CRM and protected draft denia
     assert.equal((await owner.query(`SELECT count(*)::int AS n FROM prospects p
       JOIN companies c ON c.id=p.company_id AND c.client_id=p.client_id
       WHERE p.client_id=901 AND p.email='existing@synthetic.invalid'`)).rows[0].n, 1);
+    assert.equal((await owner.query(`SELECT vertical FROM prospects
+      WHERE id='90100000-0000-4000-8000-000000000002'`)).rows[0].vertical,
+    'unknown');
+    assert.equal((await owner.query(`SELECT count(*)::int AS n FROM pending_comments
+      WHERE id=901`)).rows[0].n, 1);
+    assert.equal((await owner.query(`SELECT count(*)::int AS n FROM post_analytics
+      WHERE id='90100000-0000-4000-8000-000000000003'`)).rows[0].n, 1);
     assert.deepEqual(prepared.components, [
       'users', 'agent_actions', 'client_architecture', 'call_disposition', 'closer', 'email_verification',
       'scout_unenriched', 'scout_lock', 'icp_score_history', 'lifecycle',
@@ -134,6 +170,8 @@ test('005F prepared application startup, populated CRM and protected draft denia
       'website_opportunities', 'studio_substral', 'tenant_mailbox_capacity',
       'tenant_outreach_scheduler',
       'pending_comment_publish',
+      'scout_agent_queue', 'max_cal_queue', 'paige_pending_comments',
+      'analytics_agent', 'vera_last_review', 'setter_handoff',
     ]);
     // Install the accepted protected schema in this same disposable database.
     // The ordinary API role is created only after the gateway grants are set.
@@ -168,25 +206,45 @@ test('005F prepared application startup, populated CRM and protected draft denia
     await assert.rejects(requireColumns(owner, 'users', ['phone']),
       /prepared_schema_missing: users.phone/);
     await owner.query('ALTER TABLE users ADD COLUMN phone text');
-    await owner.query(`
-      CREATE ROLE lw_005d_runtime LOGIN;
-      REVOKE CREATE ON SCHEMA public FROM PUBLIC;
-      GRANT USAGE ON SCHEMA public TO lw_005d_runtime;
-      GRANT SELECT,INSERT,UPDATE,DELETE ON ALL TABLES IN SCHEMA public TO lw_005d_runtime;
-      GRANT USAGE,SELECT,UPDATE ON ALL SEQUENCES IN SCHEMA public TO lw_005d_runtime;
-    `);
-    for (const { tablename } of (await owner.query(`SELECT tablename FROM pg_tables
-      WHERE schemaname='public' AND tablename LIKE 'living_workspace_%'`)).rows) {
-      await owner.query(`REVOKE ALL ON public."${tablename}" FROM lw_005d_runtime`);
-    }
-    const runtimeUrl = pg.connectionString.replace('postgres@', 'lw_005d_runtime@');
+    await owner.query(fs.readFileSync(path.join(root,
+      'test/fixtures/runtimePrivileges005g.sql'), 'utf8'));
+    const runtimeUrl = pg.connectionString.replace('postgres@', 'lw_005g_runtime@');
     runtime = new Pool({ connectionString: runtimeUrl });
+    runtime.on('error', () => {});
     assert.equal((await runtime.query("SELECT has_schema_privilege(current_user,'public','CREATE') AS allowed")).rows[0].allowed, false);
     const runtimeIdentity = (await runtime.query(`SELECT r.rolsuper, r.rolcreatedb,
       r.rolcreaterole, r.rolinherit FROM pg_roles r WHERE r.rolname=current_user`)).rows[0];
     assert.equal(runtimeIdentity.rolsuper, false);
     assert.equal(runtimeIdentity.rolcreatedb, false);
     assert.equal(runtimeIdentity.rolcreaterole, false);
+    assert.equal(runtimeIdentity.rolinherit, false);
+    const boundary = (await runtime.query(`SELECT
+      has_database_privilege(current_user,current_database(),'CONNECT') AS can_connect,
+      has_schema_privilege(current_user,'public','USAGE') AS can_use_schema,
+      has_schema_privilege(current_user,'public','CREATE') AS can_create_schema,
+      has_function_privilege(current_user,
+        'pg_catalog.pg_advisory_xact_lock(integer,integer)','EXECUTE') AS can_lock`)).rows[0];
+    assert.deepEqual(boundary, { can_connect: true, can_use_schema: true,
+      can_create_schema: false, can_lock: true });
+    const protectedTables = (await runtime.query(`SELECT c.relname,
+      has_table_privilege(current_user,c.oid,'SELECT') AS can_select,
+      has_table_privilege(current_user,c.oid,'INSERT') AS can_insert,
+      has_table_privilege(current_user,c.oid,'UPDATE') AS can_update,
+      has_table_privilege(current_user,c.oid,'DELETE') AS can_delete
+      FROM pg_class c JOIN pg_namespace n ON n.oid=c.relnamespace
+      WHERE n.nspname='public' AND c.relkind IN ('r','p')
+        AND c.relname LIKE 'living_workspace_%'`)).rows;
+    assert.ok(protectedTables.length >= 4);
+    for (const table of protectedTables) {
+      assert.deepEqual([table.can_select, table.can_insert,
+        table.can_update, table.can_delete], [false, false, false, false], table.relname);
+    }
+    const protectedFunctions = (await runtime.query(`SELECT p.proname,
+      has_function_privilege(current_user,p.oid,'EXECUTE') AS can_execute
+      FROM pg_proc p JOIN pg_namespace n ON n.oid=p.pronamespace
+      WHERE n.nspname='public' AND p.proname LIKE 'living_workspace_gateway_%'`)).rows;
+    assert.ok(protectedFunctions.length > 0);
+    for (const fn of protectedFunctions) assert.equal(fn.can_execute, false, fn.proname);
     await assert.rejects(runtime.query('CREATE TABLE forbidden_005d(id int)'), { code: '42501' });
     await assert.rejects(runtime.query('ALTER TABLE users ADD COLUMN forbidden_005d text'), { code: '42501' });
     for (const statement of [
@@ -201,14 +259,73 @@ test('005F prepared application startup, populated CRM and protected draft denia
     ]) {
       await assert.rejects(runtime.query(statement), { code: '42501' }, statement);
     }
+    const agentSchemaCheck = `
+      const db = require('./db');
+      (async () => {
+        await require('./leadgen').prepareRuntimeSchema(db);
+        await require('./maxAgent').ensureCalQueueTable();
+        await require('./paigeAgent').ensurePendingCommentsLinkedInColumns();
+        await require('./analyticsAgent').ensureSchema();
+        await require('./analyticsAgent').ensureBufferMetricsSchema();
+        await require('./veraAgent').ensureSchema();
+        await require('./setterHandoffAgent').ensureSetterQueueColumns();
+        await require('./packages/signal-v1').ensureSignalSchema(db);
+        await require('./utils/placesCostAttribution').ensurePlacesAttributionSchema(db);
+        await require('./services/tenantOutreachScheduler')
+          .ensureSchedulerSchema(db.query.bind(db));
+        const schedules = await new (require('./services/tenantOutreachScheduler')
+          .PostgresScheduleStore)(db).listSchedules('901');
+        if (schedules.length !== 0) throw new Error('unexpected_synthetic_schedule');
+        await require('./services/emmettTenantMailboxCapacity').ensureCapacitySchema(db);
+        await require('./services/tenantMailbox').ensureTenantMailboxSchema(db);
+      })().then(() => db.end()).catch(async error => {
+        process.stderr.write(error.message);
+        await db.end(); process.exitCode = 1;
+      });`;
+    const agentEnv = { ...ownerEnv, DATABASE_URL: runtimeUrl,
+      PF_SCHEMA_PREPARATION_APPROVED: '0', PF_PREPARED_RUNTIME_SCHEMA: '1' };
+    await owner.query(`INSERT INTO scout_queue
+      (client_id, industry, vertical, location)
+      VALUES (901,'synthetic','synthetic','Synthetic City')`);
+    await owner.query('DROP INDEX cal_queue_pending_idx');
+    assert.throws(() => execFileSync(process.execPath, ['-e', agentSchemaCheck],
+      { cwd: root, env: agentEnv, encoding: 'utf8', stdio: 'pipe' }),
+    /prepared_schema_missing: cal_queue.cal_queue_pending_idx/);
+    await owner.query(`CREATE INDEX cal_queue_pending_idx
+      ON cal_queue (client_id, status, priority, created_at)`);
+    await owner.query('DROP INDEX scout_queue_client_vertical_location_idx');
+    await owner.query(`CREATE INDEX scout_queue_client_vertical_location_idx
+      ON scout_queue (client_id, vertical, location)`);
+    assert.throws(() => execFileSync(process.execPath, ['-e', agentSchemaCheck],
+      { cwd: root, env: agentEnv, encoding: 'utf8', stdio: 'pipe' }),
+    /prepared_schema_missing: scout_queue.scout_queue_client_vertical_location_idx.unique_columns/);
+    await owner.query('DROP INDEX scout_queue_client_vertical_location_idx');
+    await owner.query(`CREATE UNIQUE INDEX scout_queue_client_vertical_location_idx
+      ON scout_queue (client_id, vertical, location)`);
+    const beforeSchema = await publicSchemaShape(owner);
+    assert.doesNotThrow(() => execFileSync(process.execPath, ['-e', agentSchemaCheck],
+      { cwd: root, env: agentEnv,
+      encoding: 'utf8', stdio: 'pipe' }));
+    assert.doesNotThrow(() => execFileSync(process.execPath,
+      ['-e', `const db=require('./db');
+        require('./leadgen')._test.refreshQueueCounts(901)
+          .then(()=>db.end()).catch(async e=>{process.stderr.write(e.message);
+            await db.end();process.exitCode=1;});`],
+      { cwd: root, env: agentEnv, encoding: 'utf8', stdio: 'pipe' }));
+    assert.deepEqual(await publicSchemaShape(owner), beforeSchema);
     const port = await freePort();
+    const serverEnv = { ...ownerEnv, DATABASE_URL: runtimeUrl,
+      PF_SCHEMA_PREPARATION_APPROVED: '0', PF_PREPARED_RUNTIME_SCHEMA: '1',
+      PORT: String(port), PF_DISABLE_BACKGROUND_WORKERS: '1',
+      SCOUT_LEVI_RESEARCH_ONLY_ENABLED: '0',
+      MAX_RESEARCH_OBJECTIVE_WORKER_ENABLED: '0',
+      SESSION_SECRET: 'synthetic-005d-session',
+      ADMIN_EMAIL: 'admin@synthetic.invalid',
+      ADMIN_PASSWORD: 'Synthetic-Pass-005d!',
+      STRIPE_WEBHOOK_SECRET: 'whsec_synthetic_005d',
+      STRIPE_SECRET_KEY: 'sk_test_synthetic005d' };
     child = spawn(process.execPath, [path.join(root, 'server.js')], { cwd: root,
-      env: { ...ownerEnv, DATABASE_URL: runtimeUrl, PF_SCHEMA_PREPARATION_APPROVED: '0',
-        PF_PREPARED_RUNTIME_SCHEMA: '1', PORT: String(port), PF_DISABLE_BACKGROUND_WORKERS: '1',
-        SCOUT_LEVI_RESEARCH_ONLY_ENABLED: '0', MAX_RESEARCH_OBJECTIVE_WORKER_ENABLED: '0',
-        SESSION_SECRET: 'synthetic-005d-session', ADMIN_EMAIL: 'admin@synthetic.invalid',
-        ADMIN_PASSWORD: 'Synthetic-Pass-005d!', STRIPE_WEBHOOK_SECRET: 'whsec_synthetic_005d',
-        STRIPE_SECRET_KEY: 'sk_test_synthetic005d' }, stdio: ['ignore', 'pipe', 'pipe'] });
+      env: serverEnv, stdio: ['ignore', 'pipe', 'pipe'] });
     let output = '';
     for (const stream of [child.stdout, child.stderr]) {
       stream.on('data', chunk => { output = (output + chunk.toString()).slice(-16000); });
@@ -289,6 +406,42 @@ test('005F prepared application startup, populated CRM and protected draft denia
         operation: 'no-network', estimatedUsd: 0.01,
         pricingBasis: 'synthetic' }, { db: runtime }),
       { code: 'api_provider_paused' });
+      const objectives = require('../services/operatorObjectives');
+      const objective = await objectives.createOperatorObjective({
+        tenantId: 'synthetic-005g', scope: 'operator',
+        title: 'Synthetic review objective',
+        objectiveText: 'Verify restricted persistence only',
+        createdBy: 'synthetic-admin',
+      }, { pool: runtime });
+      const updatedObjective = await objectives.updateOperatorObjective(
+        objective.id, { tenantId: 'synthetic-005g', status: 'paused' },
+        { pool: runtime });
+      assert.equal(updatedObjective.status, 'paused');
+      const social = require('../packages/capabilities/contentGeneration/SocialContentStore')
+        .createPostgresSocialContentStore(runtime);
+      await social.ensureSchema();
+      const [draft] = await social.insertBatch([{
+        tenantId: String(nextTenant.id), clientId: Number(nextTenant.id),
+        platform: 'linkedin', label: 'Synthetic draft',
+        body: 'Synthetic internal review only',
+      }]);
+      assert.equal((await social.listByTenant(String(nextTenant.id),
+        Number(nextTenant.id))).some(row => row.id === draft.id), true);
+      const organic = require('../packages/capabilities/paigeOrganicSocial/store')
+        .createPostgresOrganicSocialStore(runtime);
+      await organic.ensureSchema();
+      const asset = await organic.upsertMediaAsset({
+        clientId: Number(nextTenant.id), driveFileId: 'synthetic-005g-file',
+        filename: 'synthetic.png', mediaKind: 'image',
+      });
+      assert.equal(asset.driveFileId, 'synthetic-005g-file');
+      assert.equal((await runtime.query('SELECT count(*)::int AS n FROM post_analytics')).rows[0].n, 1);
+      assert.equal((await runtime.query('SELECT count(*)::int AS n FROM content_performance_summary')).rows[0].n, 0);
+      await runtime.query(`UPDATE companies SET last_review_check=NOW()
+        WHERE client_id=901 AND id='90100000-0000-4000-8000-000000000001'`);
+      const setter = await require('../utils/setterVisibility').recomputeSetterVisibility(runtime,
+        { clientId: 901, reason: 'handoff', preserveOverrides: true });
+      assert.equal(setter.evaluated, 1);
     } finally {
       if (priorPreparedMode === undefined) delete process.env.PF_PREPARED_RUNTIME_SCHEMA;
       else process.env.PF_PREPARED_RUNTIME_SCHEMA = priorPreparedMode;
@@ -316,4 +469,22 @@ test('005F prepared application startup, populated CRM and protected draft denia
       console.log((output.match(/\[clients\] startup \{[\s\S]*?\}/g) || []).slice(0, 8));
     }
     assert.ok((await owner.query("SELECT count(*)::int AS n FROM pg_tables WHERE tablename LIKE 'living_workspace_%'")).rows[0].n >= 4);
+    const stopped = new Promise(resolve => child.once('exit', resolve));
+    child.kill('SIGTERM');
+    await stopped;
+    child = spawn(process.execPath, [path.join(root, 'server.js')],
+      { cwd: root, env: serverEnv, stdio: ['ignore', 'pipe', 'pipe'] });
+    for (const stream of [child.stdout, child.stderr]) {
+      stream.on('data', chunk => { output = (output + chunk.toString()).slice(-16000); });
+    }
+    for (let i = 0; i < 40; i++) {
+      try { if ((await request(port, '/healthz')).status === 200) break; } catch { /* restarting */ }
+      await sleep(250);
+    }
+    assert.equal((await request(port, '/healthz')).status, 200);
+    const continued = await request(port, '/api/clients', 'GET', '', login.cookie);
+    assert.equal(continued.status, 200, continued.body.slice(0, 200));
+    assert.equal(JSON.parse(continued.body).active_client_id, Number(nextTenant.id));
+    assert.deepEqual(await publicSchemaShape(owner), beforeSchema,
+    'prepared runtime and restart must not create schema objects');
   });

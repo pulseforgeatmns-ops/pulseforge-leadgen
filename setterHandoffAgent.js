@@ -13,6 +13,10 @@ const {
 const AGENT_NAME = 'handoff_utility';
 
 async function ensureSetterQueueColumns() {
+  if (process.env.PF_PREPARED_RUNTIME_SCHEMA === '1') {
+    return require('./utils/preparedRuntimeSchema').requireColumns(pool, 'prospects',
+      ['setter_status', 'setter_visible', 'setter_updated_at']);
+  }
   await pool.query(`
     ALTER TABLE prospects
     ADD COLUMN IF NOT EXISTS setter_status TEXT DEFAULT 'new',
@@ -127,7 +131,7 @@ async function run(params = {}) {
   console.log('─────────────────────────────────\n');
 }
 
-module.exports = { run };
+module.exports = { run, ensureSetterQueueColumns };
 
 if (require.main === module) {
   run().catch(err => {

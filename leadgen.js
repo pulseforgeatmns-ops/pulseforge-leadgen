@@ -2954,6 +2954,14 @@ async function saveToDatabase(leads, {
 }
 
 async function ensureSetterQueueColumns(pool) {
+  if (process.env.PF_PREPARED_RUNTIME_SCHEMA === '1') {
+    return require('./utils/preparedRuntimeSchema').requireColumns(pool, 'prospects', [
+      'setter_status', 'setter_visible', 'setter_updated_at', 'service_area_match',
+      'discovery_method', 'has_website', 'google_review_count', 'google_rating',
+      'has_facebook', 'has_instagram', 'facebook_url', 'instagram_url',
+      'website_url', 'preferred_channel', 'employee_count_estimate',
+    ]);
+  }
   await pool.query(`
     ALTER TABLE prospects
     ADD COLUMN IF NOT EXISTS setter_status TEXT DEFAULT 'new',
@@ -2975,6 +2983,12 @@ async function ensureSetterQueueColumns(pool) {
 }
 
 async function ensureCompanyColumns(pool) {
+  if (process.env.PF_PREPARED_RUNTIME_SCHEMA === '1') {
+    return require('./utils/preparedRuntimeSchema').requireColumns(pool, 'companies', [
+      'domain', 'places_locality', 'places_administrative_area_level_1',
+      'places_postal_code',
+    ]);
+  }
   await pool.query(`
     ALTER TABLE companies
     ADD COLUMN IF NOT EXISTS domain TEXT,
@@ -2989,6 +3003,18 @@ async function ensureCompanyColumns(pool) {
 // queue rotation: when a requested vertical is saturated, Scout pulls the
 // next least-saturated queued item instead.
 async function ensureScoutQueue(pool) {
+  if (process.env.PF_PREPARED_RUNTIME_SCHEMA === '1') {
+    const ready = require('./utils/preparedRuntimeSchema');
+    await ready.requireColumns(pool, 'scout_queue', [
+      'id', 'client_id', 'industry', 'vertical', 'location', 'prospect_count',
+      'threshold', 'saturated', 'status', 'last_run_at', 'created_at',
+      'updated_at', 'parked_at',
+    ]);
+    await ready.requireUniqueIndexColumns(pool, 'scout_queue',
+      'scout_queue_client_vertical_location_idx',
+      ['client_id', 'vertical', 'location']);
+    return;
+  }
   await pool.query(`
     CREATE TABLE IF NOT EXISTS scout_queue (
       id             SERIAL PRIMARY KEY,
@@ -3078,6 +3104,15 @@ async function ensureScoutQueue(pool) {
 // One-time-safe migration: rewrite any non-snake_case vertical values
 // (e.g. "home services", "auto repair", NULL) to the normalized form.
 async function normalizeExistingVerticals(pool) {
+  if (process.env.PF_PREPARED_RUNTIME_SCHEMA === '1') {
+    const { rows } = await pool.query(`SELECT 1 FROM prospects
+      WHERE vertical IS NULL OR TRIM(vertical) = ''
+        OR vertical <> LOWER(REGEXP_REPLACE(REGEXP_REPLACE(TRIM(vertical),
+          '[[:space:].-]+', '_', 'g'), '[^a-zA-Z0-9_]', '', 'g'))
+      LIMIT 1`);
+    if (rows.length) throw new Error('prepared_schema_data_not_normalized: prospects.vertical');
+    return;
+  }
   await pool.query(`
     UPDATE prospects
     SET vertical = LOWER(REGEXP_REPLACE(REGEXP_REPLACE(TRIM(vertical), '[[:space:].-]+', '_', 'g'), '[^a-zA-Z0-9_]', '', 'g'))
@@ -3701,6 +3736,12 @@ async function runEnrichmentChainScoped(domain, jobTitle = 'owner', options = {}
 
 module.exports = {
   run,
+  prepareRuntimeSchema: async (db) => {
+    await ensureSetterQueueColumns(db);
+    await ensureCompanyColumns(db);
+    await ensureScoutQueue(db);
+    await normalizeExistingVerticals(db);
+  },
   enrichWithProspeo,
   enrichWithHunter,
   scrapeWebsiteEmail,
@@ -3723,6 +3764,7 @@ module.exports = {
     saveLinkedInProspect,
     pickNextQueueItem,
     reconcileScoutQueueForClient,
+    refreshQueueCounts,
     getPlannedLocations,
     isQueueLocationValidForPlan,
     classifyPlacesB2B,

@@ -1,0 +1,61 @@
+'use strict';
+
+const { test } = require('node:test');
+const assert = require('node:assert/strict');
+const { Pool } = require('pg');
+const { startDisposablePostgres } = require('./helpers/disposablePostgres');
+const { prepare, prepareMaxCalQueue } = require('../scripts/prepareRuntimeSchema005d');
+
+test('005G preparation records completed and failed steps without claiming completion', async () => {
+  const prior = process.env.PF_SCHEMA_PREPARATION_EXPECTED_ROLE;
+  process.env.PF_SCHEMA_PREPARATION_EXPECTED_ROLE = 'synthetic_owner';
+  const receipts = [];
+  try {
+    await assert.rejects(prepare({
+      pool: { query: async () => ({ rows: [{ role_name: 'synthetic_owner', can_create: true }] }) },
+      ensureUsersTable: async () => {},
+      ensureClientArchitecture: async () => {},
+      steps: [['first', async () => {}],
+        ['failed', async () => { throw new Error('synthetic_step_failure'); }]],
+      onStep: receipt => receipts.push(receipt),
+    }), /synthetic_step_failure/);
+    assert.deepEqual(receipts.map(row => [row.component, row.outcome]), [
+      ['users', 'prepared'], ['client_architecture', 'prepared'],
+      ['first', 'prepared'], ['failed', 'failed'],
+    ]);
+    assert.equal(receipts.at(-1).partialApplicationPossible, true);
+  } finally {
+    if (prior === undefined) delete process.env.PF_SCHEMA_PREPARATION_EXPECTED_ROLE;
+    else process.env.PF_SCHEMA_PREPARATION_EXPECTED_ROLE = prior;
+  }
+});
+
+test('005G owner preparation refuses a populated legacy Max call queue',
+  { timeout: 20000 }, async t => {
+    const pg = await startDisposablePostgres('005g-cal-queue-');
+    const owner = new Pool({ connectionString: pg.connectionString });
+    owner.on('error', () => {});
+    t.after(async () => { await owner.end(); await pg.stop(); });
+    const priorApproval = process.env.PF_SCHEMA_PREPARATION_APPROVED;
+    const priorRole = process.env.PF_SCHEMA_PREPARATION_EXPECTED_ROLE;
+    t.after(() => {
+      if (priorApproval === undefined) delete process.env.PF_SCHEMA_PREPARATION_APPROVED;
+      else process.env.PF_SCHEMA_PREPARATION_APPROVED = priorApproval;
+      if (priorRole === undefined) delete process.env.PF_SCHEMA_PREPARATION_EXPECTED_ROLE;
+      else process.env.PF_SCHEMA_PREPARATION_EXPECTED_ROLE = priorRole;
+    });
+    process.env.PF_SCHEMA_PREPARATION_EXPECTED_ROLE = 'postgres';
+    await owner.query(`CREATE TABLE cal_queue (
+      id SERIAL PRIMARY KEY, prospect_id INTEGER NOT NULL, status TEXT);
+      INSERT INTO cal_queue(prospect_id,status) VALUES(17,'pending')`);
+    process.env.PF_SCHEMA_PREPARATION_APPROVED = '0';
+    await assert.rejects(prepareMaxCalQueue(owner),
+      /explicit_schema_preparation_required/);
+    process.env.PF_SCHEMA_PREPARATION_APPROVED = '1';
+    await assert.rejects(prepareMaxCalQueue(owner),
+      /schema_preparation_populated_legacy_cal_queue/);
+    assert.equal((await owner.query(`SELECT prospect_id,status FROM cal_queue`)).rows[0].prospect_id, 17);
+    assert.equal((await owner.query(`SELECT data_type FROM information_schema.columns
+      WHERE table_name='cal_queue' AND column_name='prospect_id'`)).rows[0].data_type,
+    'integer');
+  });

@@ -25,11 +25,35 @@ async function prepare({ pool, ensureUsersTable, ensureClientArchitecture,
       components.push(name);
       onStep({ component: name, outcome: 'prepared' });
     } catch (error) {
-      onStep({ component: name, outcome: 'failed', sqlstate: error.code || 'unknown' });
+      onStep({ component: name, outcome: 'failed',
+        sqlstate: error.code || 'unknown', partialApplicationPossible: true });
       throw error;
     }
   }
   return { role: identity.role_name, components };
+}
+
+async function prepareMaxCalQueue(pool) {
+  if (process.env.PF_SCHEMA_PREPARATION_APPROVED !== '1'
+      || process.env.PF_PREPARED_RUNTIME_SCHEMA === '1') {
+    throw new Error('explicit_schema_preparation_required');
+  }
+  const { rows: [identity] } = await pool.query(`SELECT current_user AS role_name,
+    has_schema_privilege(current_user,'public','CREATE') AS can_create`);
+  if (!identity?.can_create || !process.env.PF_SCHEMA_PREPARATION_EXPECTED_ROLE
+      || identity.role_name !== process.env.PF_SCHEMA_PREPARATION_EXPECTED_ROLE) {
+    throw new Error('schema_preparation_role_mismatch');
+  }
+  const { rows } = await pool.query(`SELECT data_type FROM information_schema.columns
+    WHERE table_schema='public' AND table_name='cal_queue'
+      AND column_name='prospect_id'`);
+  if (rows[0]?.data_type === 'integer') {
+    const populated = await pool.query('SELECT EXISTS (SELECT 1 FROM cal_queue) AS populated');
+    if (populated.rows[0].populated) {
+      throw new Error('schema_preparation_populated_legacy_cal_queue');
+    }
+  }
+  await require('../maxAgent').ensureCalQueueTable();
 }
 
 async function main() {
@@ -127,6 +151,13 @@ async function main() {
         ['tenant_outreach_scheduler', () => require('../services/tenantOutreachScheduler').ensureSchedulerSchema(pool.query.bind(pool))],
         ['pending_comment_publish', () => pool.query(`ALTER TABLE pending_comments
           ADD COLUMN IF NOT EXISTS posted_at TIMESTAMPTZ`)],
+        ['scout_agent_queue', () => require('../leadgen').prepareRuntimeSchema(pool)],
+        ['max_cal_queue', () => prepareMaxCalQueue(pool)],
+        ['paige_pending_comments', () => require('../paigeAgent').ensurePendingCommentsLinkedInColumns()],
+        ['analytics_agent', () => require('../analyticsAgent').ensureSchema()],
+        ['vera_last_review', () => pool.query(`ALTER TABLE companies
+          ADD COLUMN IF NOT EXISTS last_review_check TIMESTAMPTZ`)],
+        ['setter_handoff', () => require('../setterHandoffAgent').ensureSetterQueueColumns()],
       ],
       onStep: entry => process.stdout.write(JSON.stringify({ schemaPreparationStep: entry }) + '\n'),
     });
@@ -141,4 +172,4 @@ if (require.main === module) main().catch(error => {
   process.exitCode = 1;
 });
 
-module.exports = { prepare };
+module.exports = { prepare, prepareMaxCalQueue };

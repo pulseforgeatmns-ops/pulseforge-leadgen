@@ -2374,6 +2374,25 @@ async function runCopyReviewTrigger() {
 // "Actions executed" section.
 
 async function ensureCalQueueTable() {
+  if (process.env.PF_PREPARED_RUNTIME_SCHEMA === '1') {
+    const ready = require('./utils/preparedRuntimeSchema');
+    await ready.requireColumns(pool, 'cal_queue', [
+      'id', 'prospect_id', 'client_id', 'priority', 'reason', 'created_at',
+      'status', 'disposition', 'disposition_notes', 'called_at',
+    ]);
+    const { rows } = await pool.query(`SELECT a.atttypid='uuid'::regtype AS uuid
+      FROM pg_attribute a WHERE a.attrelid='public.cal_queue'::regclass
+        AND a.attname='prospect_id' AND NOT a.attisdropped`);
+    if (!rows[0]?.uuid) throw new Error('prepared_schema_missing: cal_queue.prospect_id.uuid');
+    await ready.requireIndex(pool, 'cal_queue', 'cal_queue_pending_idx');
+    await ready.requireColumns(pool, 'call_dispositions', [
+      'id', 'prospect_id', 'client_id', 'call_duration_seconds',
+      'disposition', 'notes', 'cal_queue_id', 'created_at',
+    ]);
+    await ready.requireIndex(pool, 'call_dispositions',
+      'call_dispositions_client_created_idx');
+    return;
+  }
   // prospects.id is UUID (server.js seeds it with gen_random_uuid()), so
   // cal_queue.prospect_id must also be UUID. An earlier version of this
   // function created the column as INTEGER, which made every INSERT and
@@ -2972,7 +2991,7 @@ async function run(args = {}) {
   return { ...result, attempts, successes, skipped: 0, errorSample };
 }
 
-module.exports = { run };
+module.exports = { run, ensureCalQueueTable };
 
 if (require.main === module) {
   run().catch(err => {
