@@ -72,6 +72,7 @@ function normalizeDate(value) {
 }
 
 async function ensureOpenSignalSchema(pool) {
+  if (require('./runtimeSchema').managedSchema()) return;
   if (schemaReady) return;
   if (!schemaReadyPromise) {
     schemaReadyPromise = (async () => {

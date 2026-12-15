@@ -78,6 +78,7 @@ function rampCap(stages, businessDay) {
 }
 
 async function applyEmmettAutosendSchema(query) {
+  if (require('./runtimeSchema').managedSchema()) return;
   await query(`
     ALTER TABLE clients
       ADD COLUMN IF NOT EXISTS warmup_start_date DATE,

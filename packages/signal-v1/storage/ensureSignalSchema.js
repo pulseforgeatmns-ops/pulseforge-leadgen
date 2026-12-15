@@ -9,6 +9,7 @@ const path = require('path');
  * @param {{ query: Function }} pool
  */
 async function ensureSignalSchema(pool) {
+  if (require('../../../utils/runtimeSchema').managedSchema() && pool === require('../../../db')) return;
   if (!pool || typeof pool.query !== 'function') {
     throw new Error('ensureSignalSchema requires a pg pool');
   }

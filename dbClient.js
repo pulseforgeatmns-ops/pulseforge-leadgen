@@ -7,6 +7,7 @@ const { isPhase3dSetterSchemaPresent, notSyntheticSql } = require('./utils/callD
 let pendingCommentPublishSchemaPromise;
 
 function ensurePendingCommentPublishSchema() {
+  if (require('./utils/runtimeSchema').managedSchema()) return Promise.resolve();
   if (!pendingCommentPublishSchemaPromise) {
     pendingCommentPublishSchemaPromise = pool.query(`
       ALTER TABLE pending_comments

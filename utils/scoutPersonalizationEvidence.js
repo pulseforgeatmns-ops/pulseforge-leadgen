@@ -344,6 +344,7 @@ function readScoutPersonalizationFromMetadata(metadata = {}) {
 }
 
 async function ensureScoutPersonalizationSchema(pool) {
+  if (require('./runtimeSchema').managedSchema()) return;
   await pool.query(`
     ALTER TABLE prospects
       ADD COLUMN IF NOT EXISTS acquisition_metadata JSONB NOT NULL DEFAULT '{}'::jsonb

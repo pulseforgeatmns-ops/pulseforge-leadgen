@@ -5,6 +5,7 @@ const { ensureWebsiteOpportunitySchema } = require('../services/websiteOpportuni
 let schemaReady;
 
 async function ensureStudioSubstralScoutSchema(db) {
+  if (require('./runtimeSchema').managedSchema()) return;
   if (!db) return;
   if (!schemaReady) {
     schemaReady = (async () => {

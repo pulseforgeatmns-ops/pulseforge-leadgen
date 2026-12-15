@@ -6,6 +6,7 @@ const path = require('node:path');
 const schemaInitPromises = new WeakMap();
 
 async function ensureAoCommunicationIdentitySchemaOnce(db) {
+  if (require('./runtimeSchema').managedSchema()) return;
   const migration = fs.readFileSync(
     path.join(__dirname, '..', 'migrations', '2026-10-06-ao-mailbox-001.sql'),
     'utf8'

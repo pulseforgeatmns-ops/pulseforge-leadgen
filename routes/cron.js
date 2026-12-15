@@ -489,7 +489,7 @@ async function handlePulseHealthCron(req, res) {
   }
 
   try {
-    await pool.query(`
+    if (!require('../utils/runtimeSchema').managedSchema()) await pool.query(`
       CREATE TABLE IF NOT EXISTS monitor_state (
         id BIGSERIAL PRIMARY KEY,
         snapshot JSONB NOT NULL,

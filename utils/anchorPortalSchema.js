@@ -439,6 +439,7 @@ async function seedDemoPortalData() {
 }
 
 async function ensureAnchorPortalSchema({ seedDemo = false } = {}) {
+  if (require('./runtimeSchema').managedSchema()) return verifyAnchorPortalUpgrade(pool).then(() => ({ seeded: false }));
   await withSchemaTransaction(pool, async client => {
     await refreshUsersRoleConstraintOnClient(client);
     await ensureAnchorPortalTables(client);

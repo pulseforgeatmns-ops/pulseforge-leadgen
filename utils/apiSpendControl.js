@@ -36,6 +36,7 @@ function label(value, fallback) {
   return /^[a-zA-Z0-9_.:/ -]{1,120}$/.test(text) ? text : (fallback || 'unknown');
 }
 async function ensureApiUsageSchema(db = defaultDb()) {
+  if (require('./runtimeSchema').managedSchema()) return assertApiUsageSchema(db);
   if (isHermeticOfflineDatabaseUrl()) throw offlineApiSpendError();
   if (!ready.has(db)) {
     const promise = (async () => {

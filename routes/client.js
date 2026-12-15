@@ -88,6 +88,7 @@ const PREVIEW_CLIENT = {
 let clientsTableReady = false;
 
 async function ensureClientsTable() {
+  if (require('../utils/runtimeSchema').managedSchema()) return;
   if (clientsTableReady) return;
   await pool.query(CLIENT_TABLE_SQL);
   await pool.query(`ALTER TABLE clients ADD COLUMN IF NOT EXISTS enabled_agents TEXT[]`);

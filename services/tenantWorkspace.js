@@ -435,6 +435,7 @@ async function getPublishedAimForTenant({ pool, store, clientId, aimLookup }) {
 }
 
 async function ensureTenantWorkspaceSchema(pool = defaultPool) {
+  if (require('../utils/runtimeSchema').managedSchema()) return;
   await ensureCanonicalVerticalConstraint(pool);
   await pool.query(`ALTER TABLE clients ADD COLUMN IF NOT EXISTS primary_contact TEXT`);
   await pool.query(`ALTER TABLE clients ADD COLUMN IF NOT EXISTS industry TEXT`);

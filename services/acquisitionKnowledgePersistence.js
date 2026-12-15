@@ -33,6 +33,7 @@ function ownsPersistenceTransaction(opts = {}) {
 }
 
 async function ensureAcquisitionKnowledgeSchema(pool = defaultPool()) {
+  if (require('../utils/runtimeSchema').managedSchema()) return;
   await pool.query(`
     CREATE TABLE IF NOT EXISTS acquisition_knowledge_objects (
       id TEXT PRIMARY KEY,

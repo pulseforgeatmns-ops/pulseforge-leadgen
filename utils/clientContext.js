@@ -117,6 +117,7 @@ function ensureClientArchitecture() {
 }
 
 async function ensureClientArchitectureOnce() {
+  if (require('./runtimeSchema').managedSchema()) return;
   await pool.query(`
     CREATE TABLE IF NOT EXISTS clients (
       id serial primary key
@@ -436,6 +437,7 @@ async function ensureClientArchitectureOnce() {
 const PROSPECT_STATUSES = ['cold', 'contacted', 'warm', 'dead', 'disqualified', 'closed'];
 
 async function ensureProspectStatusConstraint() {
+  if (require('./runtimeSchema').managedSchema()) return;
   // Normalize any legacy/out-of-domain values before tightening the constraint
   // so the ADD CONSTRAINT cannot fail on existing rows.
   await pool.query(`UPDATE prospects SET status = 'warm' WHERE status = 'hot'`);

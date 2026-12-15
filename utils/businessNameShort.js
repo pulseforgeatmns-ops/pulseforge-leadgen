@@ -82,6 +82,7 @@ function deriveBusinessNameShort(name) {
 const pendingBusinessNameShortColumns = new WeakMap();
 
 function ensureBusinessNameShortColumns(db) {
+  if (require('./runtimeSchema').managedSchema()) return Promise.resolve();
   if (!pendingBusinessNameShortColumns.has(db)) {
     const pending = Promise.resolve().then(async () => {
       // Resolve the visible relation, including caller-owned transactions. Pools must

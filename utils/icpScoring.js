@@ -46,6 +46,7 @@ const { isPhase3dSetterSchemaPresent } = require('./callDispositions');
 // and called lazily on the first recalc as a safety net.
 let _historyTableReady = false;
 async function ensureIcpScoreHistoryTable() {
+  if (require('./runtimeSchema').managedSchema()) return;
   await sharedPool.query(`
     CREATE TABLE IF NOT EXISTS icp_score_history (
       id SERIAL PRIMARY KEY,

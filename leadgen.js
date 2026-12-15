@@ -2954,6 +2954,7 @@ async function saveToDatabase(leads, {
 }
 
 async function ensureSetterQueueColumns(pool) {
+  if (require('./utils/runtimeSchema').managedSchema()) return;
   await pool.query(`
     ALTER TABLE prospects
     ADD COLUMN IF NOT EXISTS setter_status TEXT DEFAULT 'new',
@@ -2975,6 +2976,7 @@ async function ensureSetterQueueColumns(pool) {
 }
 
 async function ensureCompanyColumns(pool) {
+  if (require('./utils/runtimeSchema').managedSchema()) return;
   await pool.query(`
     ALTER TABLE companies
     ADD COLUMN IF NOT EXISTS domain TEXT,
@@ -2989,6 +2991,7 @@ async function ensureCompanyColumns(pool) {
 // queue rotation: when a requested vertical is saturated, Scout pulls the
 // next least-saturated queued item instead.
 async function ensureScoutQueue(pool) {
+  if (require('./utils/runtimeSchema').managedSchema()) return;
   await pool.query(`
     CREATE TABLE IF NOT EXISTS scout_queue (
       id             SERIAL PRIMARY KEY,

@@ -7,6 +7,7 @@
 const defaultPool = require('../db');
 
 async function ensureEmmettOutboundSchema(pool = defaultPool) {
+  if (require('../utils/runtimeSchema').managedSchema()) return;
   await pool.query(`
     CREATE TABLE IF NOT EXISTS emmett_send_plans (
       id TEXT PRIMARY KEY,

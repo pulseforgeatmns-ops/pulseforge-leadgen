@@ -43,6 +43,7 @@ async function reportAnalyticsRun({ runId, attempts, successes, skipped = 0, err
 // ── SCHEMA ────────────────────────────────────────────────────────────────────
 
 async function ensureSchema() {
+  if (require('./utils/runtimeSchema').managedSchema()) return;
   await pool.query(`
     CREATE TABLE IF NOT EXISTS post_analytics (
       id                 UUID PRIMARY KEY DEFAULT gen_random_uuid(),
@@ -97,6 +98,7 @@ async function ensureSchema() {
 }
 
 function ensureBufferMetricsSchema() {
+  if (require('./utils/runtimeSchema').managedSchema()) return Promise.resolve();
   if (!bufferMetricsSchemaPromise) {
     bufferMetricsSchemaPromise = pool.query(`
       ALTER TABLE post_analytics

@@ -201,6 +201,7 @@ function createPostgresIntelligenceStore(pool) {
   let ensured = false;
 
   async function ensureTables() {
+    if (require('../../../utils/runtimeSchema').managedSchema()) return;
     if (ensured) return;
     await db.query(`
       CREATE TABLE IF NOT EXISTS scout_intelligence_memory (

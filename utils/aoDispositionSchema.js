@@ -9,6 +9,7 @@ const { ensureUsersTable } = require('../middleware/auth');
 const schemaInitPromises = new WeakMap();
 
 async function ensureAoDispositionSchemaOnce(db) {
+  if (require('./runtimeSchema').managedSchema()) return;
   if (db === pool) {
     await ensureClientArchitecture();
     await ensureUsersTable();

@@ -11,6 +11,7 @@ const { ensureAoDispositionSchema } = require('./aoDispositionSchema');
 const schemaInitPromises = new WeakMap();
 
 async function ensureAoProspectRoutingSchemaOnce(db) {
+  if (require('./runtimeSchema').managedSchema()) return;
   if (db === pool) {
     await ensureClientArchitecture();
     await ensureUsersTable();

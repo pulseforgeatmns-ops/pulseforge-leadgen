@@ -102,6 +102,7 @@ function requireManagerWrite(req, res, next) {
 }
 
 async function ensureSetterSchema() {
+  if (require('../utils/runtimeSchema').managedSchema()) return;
   await ensureCloserSchema();
   await ensureSetterVisibilitySchema(pool);
   await ensureCallDispositionSchema(pool);

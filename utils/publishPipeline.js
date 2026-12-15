@@ -36,6 +36,7 @@ function publishFailure(platform, partial = {}) {
 let pendingCommentPublishSchemaPromise;
 
 function ensurePendingCommentPublishSchema() {
+  if (require('./runtimeSchema').managedSchema()) return Promise.resolve();
   if (!pendingCommentPublishSchemaPromise) {
     pendingCommentPublishSchemaPromise = pool.query(`
       ALTER TABLE pending_comments

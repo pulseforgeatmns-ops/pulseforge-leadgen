@@ -1,6 +1,7 @@
 const pool = require('../db');
 
 async function ensureMiraSchema() {
+  if (require('./runtimeSchema').managedSchema()) return;
   await pool.query(`
     CREATE TABLE IF NOT EXISTS capture_inbox (
       id              BIGSERIAL PRIMARY KEY,

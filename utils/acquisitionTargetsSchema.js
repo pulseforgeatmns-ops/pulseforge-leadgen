@@ -1,6 +1,7 @@
 const pool = require('../db');
 
 async function ensureAcquisitionTargetsSchema(db = pool) {
+  if (require('./runtimeSchema').managedSchema()) return;
   await db.query(`CREATE EXTENSION IF NOT EXISTS pgcrypto`);
 
   await db.query(`

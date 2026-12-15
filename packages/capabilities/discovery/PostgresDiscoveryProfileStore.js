@@ -266,6 +266,7 @@ function iso(v) {
 }
 
 async function ensureDiscoveryProfileSchema(pool) {
+  if (require('../../../utils/runtimeSchema').managedSchema()) return;
   await pool.query(ENSURE_SQL);
 }
 

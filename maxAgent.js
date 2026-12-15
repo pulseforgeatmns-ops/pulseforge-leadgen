@@ -2374,6 +2374,7 @@ async function runCopyReviewTrigger() {
 // "Actions executed" section.
 
 async function ensureCalQueueTable() {
+  if (require('./utils/runtimeSchema').managedSchema()) return;
   // prospects.id is UUID (server.js seeds it with gen_random_uuid()), so
   // cal_queue.prospect_id must also be UUID. An earlier version of this
   // function created the column as INTEGER, which made every INSERT and

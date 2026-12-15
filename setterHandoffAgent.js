@@ -13,6 +13,7 @@ const {
 const AGENT_NAME = 'handoff_utility';
 
 async function ensureSetterQueueColumns() {
+  if (require('./utils/runtimeSchema').managedSchema()) return;
   await pool.query(`
     ALTER TABLE prospects
     ADD COLUMN IF NOT EXISTS setter_status TEXT DEFAULT 'new',

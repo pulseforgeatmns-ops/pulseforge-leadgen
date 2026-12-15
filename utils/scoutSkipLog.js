@@ -10,6 +10,7 @@ const SCOUT_SKIP_REASONS = Object.freeze({
 });
 
 async function ensureScoutSkipLogTable() {
+  if (require('./runtimeSchema').managedSchema()) return;
   await pool.query(`
     CREATE TABLE IF NOT EXISTS scout_skip_log (
       id BIGSERIAL PRIMARY KEY, run_id TEXT, client_id INTEGER, vertical TEXT,

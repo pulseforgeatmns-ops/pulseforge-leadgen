@@ -10,6 +10,7 @@ function loadContext(query) {
     module, exports: module.exports,
     require(name) {
       if (name === '../db') return { query };
+      if (name === './runtimeSchema') return require('../utils/runtimeSchema');
       if (name === './canonicalVerticals') return { ensureCanonicalVerticalConstraint: async () => {} };
       throw new Error('Unexpected import');
     },

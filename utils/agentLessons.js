@@ -17,6 +17,7 @@ const ACTIVE_GUARDRAILS_SQL = `
 `;
 
 function ensureAgentLessonsSchema() {
+  if (require('./runtimeSchema').managedSchema()) return Promise.resolve();
   if (!schemaPromise) {
     schemaPromise = (async () => {
       await pool.query(`

@@ -49,6 +49,7 @@ function matchProspectLocation(notes, serviceAreaMatch) {
 }
 
 async function ensureScoutExpansionTables() {
+  if (require('./utils/runtimeSchema').managedSchema()) return;
   await pool.query(`
     CREATE TABLE IF NOT EXISTS scout_yield (
       id SERIAL PRIMARY KEY,

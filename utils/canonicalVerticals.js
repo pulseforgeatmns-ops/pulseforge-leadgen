@@ -166,6 +166,7 @@ function canonicalVerticalSqlInList() {
 }
 
 async function ensureCanonicalVerticalConstraint(pool) {
+  if (require('./runtimeSchema').managedSchema()) return;
   const allowedList = canonicalVerticalSqlInList();
   await pool.query(`
     DO $canonical$
@@ -193,6 +194,7 @@ async function ensureCanonicalVerticalConstraint(pool) {
 }
 
 async function ensureProspectsCanonicalVerticalConstraint(pool) {
+  if (require('./runtimeSchema').managedSchema()) return;
   const allowedList = canonicalVerticalSqlInList();
   await pool.query(`
     DO $canonical$

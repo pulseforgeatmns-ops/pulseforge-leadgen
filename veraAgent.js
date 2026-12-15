@@ -43,6 +43,7 @@ async function getAccessToken() {
 
 // ── SCHEMA MIGRATION ───────────────────────────────────────────────────
 async function ensureSchema() {
+  if (require('./utils/runtimeSchema').managedSchema()) return;
   await pool.query(
     `ALTER TABLE companies ADD COLUMN IF NOT EXISTS last_review_check TIMESTAMPTZ`
   );

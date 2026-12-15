@@ -43,6 +43,7 @@ const ROUTE_STATUSES = ['active', 'completed', 'cancelled'];
 const ROUTE_STOP_STATUSES = ['pending', 'done', 'skipped', 'moved_later'];
 
 async function ensureAoFieldSchemaOnce() {
+  if (require('./runtimeSchema').managedSchema()) return;
   await ensureClientArchitecture();
   await ensureUsersTable();
 

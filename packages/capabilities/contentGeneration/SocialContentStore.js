@@ -170,6 +170,7 @@ function mapRow(row) {
 }
 
 async function ensureSocialContentArtifactsTable(db) {
+  if (require('../../../utils/runtimeSchema').managedSchema()) return;
   await db.query(`
     CREATE TABLE IF NOT EXISTS paige_social_content_artifacts (
       id UUID PRIMARY KEY,

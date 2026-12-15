@@ -187,6 +187,7 @@ function isFutureSend(schedule, now) {
 }
 
 async function applySchedulerSchema(query) {
+  if (require('../utils/runtimeSchema').managedSchema()) return;
   await query(`
     CREATE TABLE IF NOT EXISTS tenant_outreach_scheduled_sends (
       id TEXT PRIMARY KEY,

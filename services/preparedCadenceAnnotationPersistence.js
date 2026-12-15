@@ -15,6 +15,7 @@ function defaultPool() {
 }
 
 async function ensurePreparedCadenceAnnotationSchema(pool = defaultPool()) {
+  if (require('../utils/runtimeSchema').managedSchema()) return;
   await pool.query(`
     CREATE TABLE IF NOT EXISTS acquisition_mission_prepared_cadence_annotations (
       id TEXT PRIMARY KEY,

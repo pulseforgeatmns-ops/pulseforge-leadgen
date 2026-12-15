@@ -9,6 +9,7 @@ const { ensureUsersTable } = require('../middleware/auth');
 const schemaInitPromises = new WeakMap();
 
 async function ensureMaxVoiceSchemaOnce(db) {
+  if (require('./runtimeSchema').managedSchema()) return;
   if (db === pool) {
     await ensureClientArchitecture();
     await ensureUsersTable();

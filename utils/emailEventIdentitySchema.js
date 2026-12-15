@@ -4,6 +4,7 @@ let schemaReady = false;
 let schemaPromise = null;
 
 async function ensureSenderIdentityEventSchema(pool) {
+  if (require('./runtimeSchema').managedSchema()) return;
   if (!pool || schemaReady) return;
   if (!schemaPromise) {
     schemaPromise = (async () => {
