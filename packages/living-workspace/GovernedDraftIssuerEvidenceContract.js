@@ -1,7 +1,7 @@
 'use strict';
 
-// 004N: pure, inactive wire contract. No issuer, secret, database, route or
-// service imports this module. The caller must supply independently trusted
+// 004N: pure, inactive wire contract. Only isolated issuer/tests consume it;
+// no live runtime route or database imports it. The caller must supply independently trusted
 // current facts and an atomic replay result before any operation can execute.
 const { verify } = require('node:crypto');
 const { canonicalJson } = require('./GovernedDraftContract');
