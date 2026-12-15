@@ -72,19 +72,22 @@ function missingEvidence(tenantId) {
 // The default reader uses only canonical CRM rows and no enrichment/provider.
 // An injected reader can be used in isolated tests; it must honor the same
 // scoped, locked snapshot contract.
-async function readCanonicalCrmEvidence({ db, tenantId, recipientRef, lock = false }) {
+async function readCanonicalCrmEvidence({ db, tenantId, recipientRef, lock = false,
+  snapshotReader = null }) {
   if (recipientRef == null) return missingEvidence(tenantId);
   if (!UUID.test(String(recipientRef))) throw error('invalid_recipient');
   const lockSql = lock ? ' FOR SHARE' : '';
-  const result = await db.query(`SELECT to_jsonb(p) AS record FROM prospects p
+  const snapshot = snapshotReader
+    ? await snapshotReader({ db, tenantId, recipientRef, lock }) : null;
+  const result = snapshot ? null : await db.query(`SELECT to_jsonb(p) AS record FROM prospects p
     WHERE p.client_id=$1 AND p.id=$2::uuid${lockSql}`, [Number(tenantId), recipientRef]);
-  const row = result.rows[0]?.record;
+  const row = snapshot ? snapshot.row : result.rows[0]?.record;
   if (!row) throw error('recipient_unavailable');
   let company = null;
   if (row.company_id) {
-    const related = await db.query(`SELECT to_jsonb(c) AS record FROM companies c
+    const related = snapshot ? null : await db.query(`SELECT to_jsonb(c) AS record FROM companies c
       WHERE c.client_id=$1 AND c.id=$2::uuid${lockSql}`, [Number(tenantId), row.company_id]);
-    company = related.rows[0]?.record || null;
+    company = snapshot ? snapshot.company : related.rows[0]?.record || null;
     if (!company) throw error('recipient_unavailable');
   }
   const crm = { ...row, company_domain: company?.domain || null,
@@ -127,11 +130,16 @@ async function audit(db, { scope, artifactId, event, revision = null,
 }
 
 function createGovernedDraftService({ pool, evidenceReader = readCanonicalCrmEvidence,
-  clock = () => new Date(), uuid = randomUUID } = {}) {
+  clock = () => new Date(), uuid = randomUUID, transactionRunner = null } = {}) {
   if (!pool || typeof pool.connect !== 'function' || typeof pool.query !== 'function')
     throw new Error('An injected PostgreSQL pool is required');
+  if (transactionRunner !== null && typeof transactionRunner !== 'function')
+    throw new Error('transactionRunner must be a function');
 
   async function transaction(fn) {
+    // A trusted gateway may pin every service query to its already-open outer
+    // transaction. The gateway owns nonce, domain and audit commit together.
+    if (transactionRunner) return transactionRunner(fn);
     const db = await pool.connect();
     let open = false;
     try {
