@@ -110,3 +110,15 @@ consuming a research cycle; the claim and the reservation meter remain authorita
 response cannot recall that one call. Runner `root_invalid` now requires a canonical lowercase UUID root id. The reservation-time binding queries the durable
 task tables only for `obj:` cycle ids; if those tables are missing, such reservations fail closed (`reservation_unavailable`).
 
+## Reading the objective budget
+
+`node scripts/max-reliability/recover.cjs --tenant 10 --objective <root-uuid>` reads the graph, verifier evidence and budget
+in one read-only PostgreSQL snapshot. It works with execution flags off. A debit committed after the snapshot appears on the next read.
+
+For this research contract, `status.budget.usd` and `status.budget.calls` report `available`, `source` and `used` in place of
+the generic `settled` and `reserved` fields. Each `scout_research_google_spend` debit for the root counts once against its
+caps, including reserved, error and uncertain attempts. These totals measure cap consumption. They do not establish provider billing.
+For example, 1,500,000 micros across 57 debits leaves `"8.5"` USD and `"343"` calls under a $10 and 400-call contract.
+
+If accounting is unavailable, both dimensions report `available: false`, a `reason` and null `used`, `remaining` and `overrun`.
+Check availability separately from `consistent`, which describes the snapshot, and `achieved`, which describes the objective outcome.

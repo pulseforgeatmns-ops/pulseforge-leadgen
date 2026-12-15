@@ -35,13 +35,25 @@ async function readHalt(db, rootTaskId) {
   return Boolean(r.rows[0] && r.rows[0].event === 'objective_halted');
 }
 
-/** Cumulative Google activity of one objective: every debit ever written for its `obj:<root>:%` cycles (in-flight included, never refunded). */
-async function objectiveSpend(db, rootTaskId) {
+// Only status needs to distinguish malformed data from a real zero balance.
+// Keep the reservation query and its result contract independent of these diagnostics.
+const STATUS_CHECK = `, count(*) FILTER (
+  WHERE s.reserved_usd_micros IS NULL OR s.reserved_usd_micros NOT BETWEEN 1 AND 5000000
+     OR c.cycle_id !~ '^obj:[^:]+:[1-9][0-9]{0,5}$'
+)::int AS invalid`;
+
+/** Each reservation counts once, regardless of settlement or shared-meter linkage. */
+async function objectiveDebitTotals(db, rootTaskId, { checkIntegrity = false } = {}) {
   if (!isRootId(rootTaskId)) throw Object.assign(new Error('A valid objective root id is required.'), { code: 'research_objective_root_invalid' });
-  const r = (await db.query(
-    `SELECT COALESCE(sum(s.reserved_usd_micros),0)::bigint AS micros, count(*)::int AS calls
+  return (await db.query(
+    `SELECT COALESCE(sum(s.reserved_usd_micros),0)::bigint AS micros, count(*)::int AS calls${checkIntegrity ? STATUS_CHECK : ''}
        FROM scout_research_google_spend s JOIN scout_research_only_cycles c ON c.grant_id=s.grant_id AND c.cycle_number=s.cycle_number
       WHERE c.tenant_id=$1 AND s.tenant_id=$1 AND c.cycle_id LIKE $2`, [TENANT, `obj:${rootTaskId}:%`])).rows[0];
+}
+
+/** Cumulative Google activity of one objective: every debit ever written for its `obj:<root>:%` cycles (in-flight included, never refunded). */
+async function objectiveSpend(db, rootTaskId) {
+  const r = await objectiveDebitTotals(db, rootTaskId);
   return { micros: Number(r.micros), calls: Number(r.calls), spentUsd: Number(r.micros) / 1e6 };
 }
 
@@ -71,4 +83,4 @@ async function bindObjectiveCycle(db, { cycleId, nextMicros = 0, nowMs = Date.no
     spend, remainingUsd: auth.remainingUsd, remainingCalls: auth.remainingCalls };
 }
 
-module.exports = { bindObjectiveCycle, readHalt, objectiveSpend, isRootId, isObjectiveCycleId, parseObjectiveCycleId, TENANT };
+module.exports = { bindObjectiveCycle, readHalt, objectiveSpend, objectiveDebitTotals, isRootId, isObjectiveCycleId, parseObjectiveCycleId, TENANT };
