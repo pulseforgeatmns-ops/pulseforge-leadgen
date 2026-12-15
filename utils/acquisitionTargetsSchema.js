@@ -1,6 +1,16 @@
 const pool = require('../db');
 
 async function ensureAcquisitionTargetsSchema(db = pool) {
+  if (process.env.PF_PREPARED_RUNTIME_SCHEMA === '1') {
+    const ready = require('./preparedRuntimeSchema');
+    await ready.requireColumns(db, 'acquisition_targets', [
+      'id', 'business_name', 'google_place_id', 'aging_score',
+      'status', 'notes', 'created_at', 'updated_at',
+    ]);
+    for (const index of ['idx_acquisition_targets_score',
+      'idx_acquisition_targets_city']) await ready.requireNamedIndex(db, index);
+    return;
+  }
   await db.query(`CREATE EXTENSION IF NOT EXISTS pgcrypto`);
 
   await db.query(`

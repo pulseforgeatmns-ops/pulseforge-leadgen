@@ -75,6 +75,21 @@ async function ensureOpenSignalSchema(pool) {
   if (schemaReady) return;
   if (!schemaReadyPromise) {
     schemaReadyPromise = (async () => {
+      if (process.env.PF_PREPARED_RUNTIME_SCHEMA === '1') {
+        const ready = require('./preparedRuntimeSchema');
+        await ready.requireColumns(pool, 'email_events', [
+          'open_source', 'open_source_reason', 'open_source_classified_at',
+          'user_agent', 'ip_address',
+        ]);
+        await ready.requireIndex(pool, 'email_events', 'email_events_open_source_idx');
+        await ready.requireIndex(pool, 'email_events', 'email_events_message_event_idx');
+        const { rows } = await pool.query(`SELECT 1 FROM pg_type t
+          JOIN pg_namespace n ON n.oid=t.typnamespace
+          WHERE n.nspname='public' AND t.typname='open_source' AND t.typtype='e'`);
+        if (!rows.length) throw new Error('prepared_schema_missing: open_source');
+        schemaReady = true;
+        return;
+      }
       await pool.query(`
         DO $$
         BEGIN

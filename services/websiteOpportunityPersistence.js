@@ -4,6 +4,21 @@ const fs = require('fs');
 const path = require('path');
 
 async function ensureWebsiteOpportunitySchema(pool) {
+  if (process.env.PF_PREPARED_RUNTIME_SCHEMA === '1') {
+    const ready = require('../utils/preparedRuntimeSchema');
+    await ready.requireColumns(pool, 'website_opportunity_assessments',
+      ['id', 'client_id', 'domain', 'cohort_tag', 'payload', 'updated_at']);
+    await ready.requireColumns(pool, 'website_opportunity_events',
+      ['id', 'event_type', 'client_id', 'payload']);
+    for (const name of ['website_opportunity_assessments_client_idx',
+      'website_opportunity_assessments_domain_idx',
+      'website_opportunity_assessments_cohort_idx']) {
+      await ready.requireIndex(pool, 'website_opportunity_assessments', name);
+    }
+    await ready.requireIndex(pool, 'website_opportunity_events',
+      'website_opportunity_events_type_idx');
+    return;
+  }
   const migrationPath = path.join(
     __dirname,
     '../migrations/2026-09-24-spec-web-001-website-opportunity.sql'

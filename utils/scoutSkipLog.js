@@ -10,6 +10,20 @@ const SCOUT_SKIP_REASONS = Object.freeze({
 });
 
 async function ensureScoutSkipLogTable() {
+  if (process.env.PF_PREPARED_RUNTIME_SCHEMA === '1') {
+    const ready = require('./preparedRuntimeSchema');
+    await ready.requireColumns(pool, 'scout_skip_log', [
+      'id', 'run_id', 'client_id', 'vertical', 'location', 'skip_reason',
+      'candidate_identifier', 'detail', 'created_at',
+    ]);
+    for (const index of ['idx_scout_skip_log_client_reason_created',
+      'idx_scout_skip_log_run']) await ready.requireNamedIndex(pool, index);
+    const { rows } = await pool.query(`SELECT 1 FROM pg_class c
+      JOIN pg_namespace n ON n.oid=c.relnamespace
+      WHERE n.nspname='public' AND c.relname='scout_skip_summary_7d' AND c.relkind='v'`);
+    if (!rows.length) throw new Error('prepared_schema_missing: scout_skip_summary_7d');
+    return;
+  }
   await pool.query(`
     CREATE TABLE IF NOT EXISTS scout_skip_log (
       id BIGSERIAL PRIMARY KEY, run_id TEXT, client_id INTEGER, vertical TEXT,

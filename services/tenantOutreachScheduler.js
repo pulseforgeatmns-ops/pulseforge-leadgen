@@ -238,9 +238,28 @@ async function applySchedulerSchema(query) {
 }
 
 function ensureSchedulerSchema(query) {
-  if (query) return applySchedulerSchema(query);
+  const action = async (db) => {
+    if (process.env.PF_PREPARED_RUNTIME_SCHEMA !== '1') {
+      return applySchedulerSchema(db.query.bind(db));
+    }
+    const ready = require('../utils/preparedRuntimeSchema');
+    await ready.requireColumns(db, 'tenant_outreach_scheduled_sends',
+      ['id', 'tenant_id', 'prospect_id', 'outreach_asset_id', 'sending_identity_id',
+        'scheduled_for', 'status', 'authorization_source', 'authorized_by',
+        'authorization_snapshot', 'idempotency_key', 'claim_token', 'updated_at']);
+    for (const name of ['tenant_outreach_scheduled_sends_idempotency_idx',
+      'tenant_outreach_scheduled_sends_due_idx',
+      'tenant_outreach_scheduled_sends_tenant_idx']) {
+      await ready.requireIndex(db, 'tenant_outreach_scheduled_sends', name);
+    }
+  };
+  if (query) {
+    if (process.env.PF_PREPARED_RUNTIME_SCHEMA !== '1') return applySchedulerSchema(query);
+    // Existing callers pass a bound query. Retain that contract for read-only checks.
+    return action({ query });
+  }
   if (!schemaPromise) {
-    schemaPromise = applySchedulerSchema(defaultPool.query.bind(defaultPool)).catch((err) => {
+    schemaPromise = action(defaultPool).catch((err) => {
       schemaPromise = null;
       throw err;
     });

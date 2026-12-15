@@ -12,6 +12,16 @@ let ensured = false;
 
 async function ensureTable() {
   if (ensured) return;
+  if (process.env.PF_PREPARED_RUNTIME_SCHEMA === '1') {
+    await require('../utils/preparedRuntimeSchema').requireColumns(pool,
+      'command_deck_domain_priority', [
+        'tenant_id', 'domain_id', 'priority_state', 'previous_state',
+        'transition_reason', 'evidence_refs', 'changed_at', 'reviewed_at',
+        'updated_at',
+      ]);
+    ensured = true;
+    return;
+  }
   await pool.query(`
     CREATE TABLE IF NOT EXISTS command_deck_domain_priority (
       tenant_id TEXT NOT NULL,

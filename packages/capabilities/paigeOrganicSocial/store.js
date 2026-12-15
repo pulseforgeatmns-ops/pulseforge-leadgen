@@ -76,6 +76,24 @@ function normalizeSignal(row) {
 }
 
 async function ensureOrganicSocialSchema(db) {
+  if (process.env.PF_PREPARED_RUNTIME_SCHEMA === '1') {
+    const ready = require('../../../utils/preparedRuntimeSchema');
+    await ready.requireColumns(db, 'paige_media_assets', [
+      'id', 'client_id', 'drive_file_id', 'filename', 'media_kind',
+      'metadata', 'discovered_at',
+    ]);
+    await ready.requireColumns(db, 'paige_content_backlog', [
+      'id', 'client_id', 'story_concept', 'content_category',
+      'target_platform', 'approval_state', 'created_at', 'updated_at',
+    ]);
+    await ready.requireColumns(db, 'paige_social_platform_history', [
+      'client_id', 'platform', 'content_category', 'format', 'dow',
+      'hour_local', 'sample_count',
+    ]);
+    await ready.requireIndex(db, 'paige_content_backlog',
+      'paige_content_backlog_client_state_idx');
+    return;
+  }
   await db.query('CREATE EXTENSION IF NOT EXISTS pgcrypto');
   await db.query(`
     CREATE TABLE IF NOT EXISTS paige_media_assets (

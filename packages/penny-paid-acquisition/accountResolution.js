@@ -8,6 +8,11 @@ const { UNAVAILABLE_REASON } = require('./types');
 
 async function ensureAdAccountsSchema(pool) {
   if (!pool || typeof pool.query !== 'function') return;
+  if (process.env.PF_PREPARED_RUNTIME_SCHEMA === '1') {
+    return require('../../utils/preparedRuntimeSchema').requireColumns(pool,
+      'ad_accounts', ['id', 'company_id', 'client_id', 'platform', 'account_id',
+        'access_token', 'refresh_token', 'token_expiry', 'is_active', 'created_at']);
+  }
   await pool.query(`
     CREATE TABLE IF NOT EXISTS ad_accounts (
       id            UUID         PRIMARY KEY DEFAULT gen_random_uuid(),

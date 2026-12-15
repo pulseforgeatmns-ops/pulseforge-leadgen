@@ -174,6 +174,17 @@ function createPostgresAcquisitionState(pool) {
   let ensured = false;
   async function ensureTable() {
     if (ensured) return;
+    if (process.env.PF_PREPARED_RUNTIME_SCHEMA === '1') {
+      await require('../../../utils/preparedRuntimeSchema').requireColumns(db,
+        'acquisition_intelligence_state', [
+          'tenant_id', 'summary', 'opportunity_count', 'timely_count',
+          'segment_highlights', 'unknowns', 'accepted_claims',
+          'unresolved_claims', 'investigation', 'coverage_confidence',
+          'conclusion_trust', 'updated_at',
+        ]);
+      ensured = true;
+      return;
+    }
     await db.query(`
       CREATE TABLE IF NOT EXISTS acquisition_intelligence_state (
         tenant_id TEXT PRIMARY KEY,
@@ -242,6 +253,7 @@ function createPostgresAcquisitionState(pool) {
   }
 
   return {
+    async ensureSchema() { await ensureTable(); },
     kind: 'postgres',
     async get(tenantId) {
       await ensureTable();

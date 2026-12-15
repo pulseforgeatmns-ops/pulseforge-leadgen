@@ -37,10 +37,12 @@ let pendingCommentPublishSchemaPromise;
 
 function ensurePendingCommentPublishSchema() {
   if (!pendingCommentPublishSchemaPromise) {
-    pendingCommentPublishSchemaPromise = pool.query(`
-      ALTER TABLE pending_comments
-        ADD COLUMN IF NOT EXISTS posted_at TIMESTAMPTZ
-    `).catch(err => {
+    const action = process.env.PF_PREPARED_RUNTIME_SCHEMA === '1'
+      ? require('./preparedRuntimeSchema').requireColumns(pool,
+        'pending_comments', ['posted_at'])
+      : pool.query(`ALTER TABLE pending_comments
+          ADD COLUMN IF NOT EXISTS posted_at TIMESTAMPTZ`);
+    pendingCommentPublishSchemaPromise = action.catch(err => {
       pendingCommentPublishSchemaPromise = null;
       throw err;
     });

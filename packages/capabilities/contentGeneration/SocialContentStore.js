@@ -170,6 +170,19 @@ function mapRow(row) {
 }
 
 async function ensureSocialContentArtifactsTable(db) {
+  if (process.env.PF_PREPARED_RUNTIME_SCHEMA === '1') {
+    const ready = require('../../../utils/preparedRuntimeSchema');
+    await ready.requireColumns(db, 'paige_social_content_artifacts', [
+      'id', 'tenant_id', 'client_id', 'platform', 'label', 'body',
+      'approval_state', 'approval_binding', 'publication', 'source_type',
+      'publish_state', 'approved_at', 'published_at', 'created_at', 'updated_at',
+    ]);
+    await ready.requireConstraint(db, 'paige_social_content_artifacts',
+      'paige_social_content_artifacts_approval_state_check');
+    await ready.requireIndex(db, 'paige_social_content_artifacts',
+      'paige_social_content_artifacts_tenant_client_idx');
+    return;
+  }
   await db.query(`
     CREATE TABLE IF NOT EXISTS paige_social_content_artifacts (
       id UUID PRIMARY KEY,

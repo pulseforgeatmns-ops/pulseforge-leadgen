@@ -9,6 +9,17 @@ async function ensureStudioSubstralScoutSchema(db) {
   if (!schemaReady) {
     schemaReady = (async () => {
       await ensureWebsiteOpportunitySchema(db);
+      if (process.env.PF_PREPARED_RUNTIME_SCHEMA === '1') {
+        const ready = require('./preparedRuntimeSchema');
+        await ready.requireColumns(db, 'prospects', [
+          'studio_fit_score', 'studio_category', 'website_pain_summary',
+          'business_strength_signals', 'proof_gap_summary',
+          'recommended_outreach_angle', 'studio_outreach_status',
+          'studio_reject_reason', 'studio_confidence', 'studio_scout_intelligence',
+        ]);
+        await ready.requireIndex(db, 'prospects', 'prospects_studio_substral_fit_idx');
+        return;
+      }
       await db.query(`
         ALTER TABLE prospects
           ADD COLUMN IF NOT EXISTS studio_fit_score INTEGER,

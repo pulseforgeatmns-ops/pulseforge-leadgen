@@ -39,7 +39,7 @@ function request(port, route, method = 'GET', body = '', cookie = '') {
   });
 }
 
-test('005E prepared application startup, authentication, tenant switch and user management with a non-owner role',
+test('005F prepared application startup, populated CRM and protected draft denial with a non-owner role',
   { timeout: 45000 }, async t => {
     assert.equal(fs.existsSync(path.join(root, '.env')), false);
     const pg = await startDisposablePostgres('005d-prepared-');
@@ -53,6 +53,7 @@ test('005E prepared application startup, authentication, tenant switch and user 
         if (child.exitCode === null) child.kill('SIGKILL');
       }
       if (runtime) await runtime.end();
+      if (require.cache[require.resolve('../db')]) await require('../db').end();
       await owner.end();
       await pg.stop();
     });
@@ -79,7 +80,18 @@ test('005E prepared application startup, authentication, tenant switch and user 
         client_id INTEGER NOT NULL, created_at TIMESTAMPTZ DEFAULT NOW()
       );
       CREATE TABLE session(sid varchar PRIMARY KEY,sess json NOT NULL,expire timestamp NOT NULL);
-      CREATE TABLE tenant_mailbox_integrations(id text PRIMARY KEY);
+      CREATE TABLE email_events (
+        id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+        client_id INTEGER, prospect_id UUID, event_at TIMESTAMPTZ,
+        event_type TEXT, brevo_message_id TEXT
+      );
+      INSERT INTO clients(id,name) VALUES (901,'Synthetic existing tenant');
+      INSERT INTO companies(id,client_id,name) VALUES
+        ('90100000-0000-4000-8000-000000000001',901,'Synthetic existing company');
+      INSERT INTO prospects(id,client_id,company_id,first_name,email,status,source)
+        VALUES ('90100000-0000-4000-8000-000000000002',901,
+          '90100000-0000-4000-8000-000000000001','Existing',
+          'existing@synthetic.invalid','cold','synthetic');
     `);
     const ownerEnv = { PATH: process.env.PATH, LD_LIBRARY_PATH: process.env.LD_LIBRARY_PATH,
       DATABASE_URL: pg.connectionString, DATABASE_SSL: 'false', NODE_ENV: 'test',
@@ -93,12 +105,15 @@ test('005E prepared application startup, authentication, tenant switch and user 
       [path.join(root, 'scripts/prepareRuntimeSchema005d.js')],
       { cwd: root, env: ownerEnv, encoding: 'utf8' }).trim().split('\n').at(-1));
     assert.equal(prepared.outcome, 'prepared');
+    assert.equal((await owner.query(`SELECT count(*)::int AS n FROM prospects p
+      JOIN companies c ON c.id=p.company_id AND c.client_id=p.client_id
+      WHERE p.client_id=901 AND p.email='existing@synthetic.invalid'`)).rows[0].n, 1);
     assert.deepEqual(prepared.components, [
       'users', 'agent_actions', 'client_architecture', 'call_disposition', 'closer', 'email_verification',
       'scout_unenriched', 'scout_lock', 'icp_score_history', 'lifecycle',
       'scout_expansion', 'places_attribution', 'signal_v1', 'mira',
       'emmett_autosend', 'ao_field', 'ao_prospect_routing', 'ao_crm',
-      'ao_communication_identity',
+      'tenant_mailbox', 'ao_communication_identity',
       'anchor_portal', 'tenant_workspace', 'registration', 'setter_visibility',
       'setter',
       'tiered_enrichment',
@@ -109,7 +124,46 @@ test('005E prepared application startup, authentication, tenant switch and user 
       'acquisition_prospect_operationalization', 'health', 'linkedin_scout',
       'agent_lessons',
       'monitor_state',
+      'operator_scorecards', 'emmett_outbound', 'command_deck_priority',
+      'mission_bound_crm', 'open_signal', 'scout_memory',
+      'aic', 'cog', 'prepared_cadence', 'acquisition_targets',
+      'scout_skip_log', 'agent_observability', 'scout_personalization',
+      'prospeo_usage', 'email_event_identity',
+      'client_playbooks', 'discovery_profiles', 'social_content',
+      'organic_social', 'acquisition_intelligence', 'penny_ad_accounts',
+      'website_opportunities', 'studio_substral', 'tenant_mailbox_capacity',
+      'tenant_outreach_scheduler',
+      'pending_comment_publish',
     ]);
+    // Install the accepted protected schema in this same disposable database.
+    // The ordinary API role is created only after the gateway grants are set.
+    const migration = name => fs.readFileSync(path.join(root, 'migrations', name), 'utf8');
+    await owner.query(migration('2026-12-14-living-workspace-governed-drafts.sql'));
+    await owner.query(`CREATE ROLE lw_migration_owner NOLOGIN;
+      CREATE ROLE lw_gateway_runtime LOGIN;
+      CREATE ROLE lw_app_runtime LOGIN;
+      CREATE ROLE lw_gateway_key_admin LOGIN;
+      CREATE ROLE lw_challenge_runtime LOGIN;
+      GRANT lw_migration_owner TO postgres;
+      GRANT CREATE ON SCHEMA public TO lw_migration_owner;
+      GRANT SELECT ON clients,users,companies,prospects,acquisition_missions
+        TO lw_migration_owner WITH GRANT OPTION;
+      GRANT UPDATE ON companies,prospects,"session" TO lw_migration_owner;
+      GRANT SELECT ON "session" TO lw_migration_owner;
+      ALTER TABLE living_workspace_email_drafts OWNER TO lw_migration_owner;
+      ALTER TABLE living_workspace_email_revisions OWNER TO lw_migration_owner;
+      ALTER TABLE living_workspace_email_content_reviews OWNER TO lw_migration_owner;
+      ALTER TABLE living_workspace_email_audit OWNER TO lw_migration_owner;`);
+    for (const name of ['2026-12-15-living-workspace-gateway-authority.sql',
+      '2026-12-16-living-workspace-gateway-session-snapshot.sql',
+      '2026-12-17-living-workspace-review-challenges.sql']) {
+      const client = await owner.connect();
+      try {
+        await client.query('SET ROLE lw_migration_owner');
+        await client.query(migration(name));
+        await client.query('RESET ROLE');
+      } finally { client.release(); }
+    }
     await owner.query('ALTER TABLE users DROP COLUMN phone');
     await assert.rejects(requireColumns(owner, 'users', ['phone']),
       /prepared_schema_missing: users.phone/);
@@ -121,6 +175,10 @@ test('005E prepared application startup, authentication, tenant switch and user 
       GRANT SELECT,INSERT,UPDATE,DELETE ON ALL TABLES IN SCHEMA public TO lw_005d_runtime;
       GRANT USAGE,SELECT,UPDATE ON ALL SEQUENCES IN SCHEMA public TO lw_005d_runtime;
     `);
+    for (const { tablename } of (await owner.query(`SELECT tablename FROM pg_tables
+      WHERE schemaname='public' AND tablename LIKE 'living_workspace_%'`)).rows) {
+      await owner.query(`REVOKE ALL ON public."${tablename}" FROM lw_005d_runtime`);
+    }
     const runtimeUrl = pg.connectionString.replace('postgres@', 'lw_005d_runtime@');
     runtime = new Pool({ connectionString: runtimeUrl });
     assert.equal((await runtime.query("SELECT has_schema_privilege(current_user,'public','CREATE') AS allowed")).rows[0].allowed, false);
@@ -131,6 +189,18 @@ test('005E prepared application startup, authentication, tenant switch and user 
     assert.equal(runtimeIdentity.rolcreaterole, false);
     await assert.rejects(runtime.query('CREATE TABLE forbidden_005d(id int)'), { code: '42501' });
     await assert.rejects(runtime.query('ALTER TABLE users ADD COLUMN forbidden_005d text'), { code: '42501' });
+    for (const statement of [
+      'SELECT * FROM living_workspace_email_drafts',
+      'INSERT INTO living_workspace_email_revisions (tenant_id) VALUES (1)',
+      'INSERT INTO living_workspace_email_content_reviews (tenant_id) VALUES (1)',
+      'SELECT * FROM living_workspace_gateway_claims',
+      'SELECT * FROM living_workspace_gateway_public_keys',
+      'ALTER TABLE living_workspace_email_revisions ADD COLUMN forbidden_005f text',
+      'SET ROLE lw_migration_owner',
+      'SET ROLE lw_gateway_runtime',
+    ]) {
+      await assert.rejects(runtime.query(statement), { code: '42501' }, statement);
+    }
     const port = await freePort();
     child = spawn(process.execPath, [path.join(root, 'server.js')], { cwd: root,
       env: { ...ownerEnv, DATABASE_URL: runtimeUrl, PF_SCHEMA_PREPARATION_APPROVED: '0',
@@ -245,5 +315,5 @@ test('005E prepared application startup, authentication, tenant switch and user 
       console.log(output.split('\n').filter(line => /error|blocked|failed|denied|\[clients\] startup/i.test(line)).slice(0, 60));
       console.log((output.match(/\[clients\] startup \{[\s\S]*?\}/g) || []).slice(0, 8));
     }
-    assert.equal((await owner.query("SELECT count(*)::int AS n FROM pg_tables WHERE tablename LIKE 'living_workspace_%'")).rows[0].n, 0);
+    assert.ok((await owner.query("SELECT count(*)::int AS n FROM pg_tables WHERE tablename LIKE 'living_workspace_%'")).rows[0].n >= 4);
   });

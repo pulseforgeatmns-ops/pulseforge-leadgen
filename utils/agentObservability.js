@@ -64,6 +64,20 @@ function buildAlertBody({ agent, clientId, runId, attempts, errorSample, timesta
 }
 
 async function ensureAgentObservabilitySchema() {
+  if (process.env.PF_PREPARED_RUNTIME_SCHEMA === '1') {
+    const ready = require('./preparedRuntimeSchema');
+    await ready.requireColumns(pool, 'agent_run_health', [
+      'id', 'agent', 'client_id', 'run_id', 'attempts', 'successes',
+      'skipped', 'state', 'error_sample', 'created_at',
+    ]);
+    await ready.requireColumns(pool, 'agent_alert_dispatches', [
+      'id', 'agent', 'client_id', 'run_id', 'channel', 'attempts',
+      'sent', 'suppressed', 'failure_reason', 'sent_at', 'created_at',
+    ]);
+    for (const index of ['idx_agent_run_health_agent_client_created',
+      'idx_agent_alert_dispatches_cooldown']) await ready.requireNamedIndex(pool, index);
+    return;
+  }
   await pool.query(`
     CREATE TABLE IF NOT EXISTS agent_run_health (
       id BIGSERIAL PRIMARY KEY,

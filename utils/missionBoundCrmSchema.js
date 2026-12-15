@@ -8,6 +8,11 @@
 let schemaPromise;
 
 function ensureMissionBoundCrmSchema(pool = require('../db')) {
+  if (process.env.PF_PREPARED_RUNTIME_SCHEMA === '1') {
+    const ready = require('./preparedRuntimeSchema');
+    return ready.requireColumns(pool, 'companies', ['google_place_id'])
+      .then(() => ready.requireIndex(pool, 'companies', 'companies_client_google_place_id_idx'));
+  }
   if (!schemaPromise) {
     schemaPromise = pool.query(`
       ALTER TABLE companies
