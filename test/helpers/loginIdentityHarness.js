@@ -30,6 +30,7 @@ function loadAuth(pool) {
     require(id) {
       if (id === 'bcryptjs') return bcrypt;
       if (id === '../db') return pool;
+      if (id === '../utils/runtimeSchema') return require('../../utils/runtimeSchema');
       if (id === '../utils/userRoles') return roles;
       if (id === '../utils/requestIdentity') return identity;
       if (id === '../utils/usersRoleConstraint') return { refreshUsersRoleConstraint: async () => {} };
