@@ -17,6 +17,16 @@ async function openGrant(pool) {
   return (await pool.query("SELECT grant_id,search_fingerprint FROM scout_research_only_grants WHERE tenant_id='10' AND revoked_at IS NULL LIMIT 1")).rows[0] || null;
 }
 
+// Read-only admission hint for the direct Max dispatcher. The research cycle
+// still performs every canonical grant, lease, revision and spend check.
+async function hasResearchOnlyOpportunity(pool, env = process.env) {
+  if (!grants.schedulerEnabled(env)) return false;
+  const recovery = await require('./anchorEmailRecovery').loadRecoveryState(pool, { env });
+  if (recovery.mode !== 'maintenance') return false;
+  const grant = await openGrant(pool);
+  return Boolean(grant) && grant !== 'schema_missing';
+}
+
 async function spendForCycle(pool, claim) {
   const { rows } = await pool.query(`SELECT operation,state,count(*)::int AS attempts,sum(reserved_usd_micros)::int AS micros
     FROM scout_research_google_spend WHERE grant_id=$1 AND cycle_number=$2 GROUP BY operation,state ORDER BY operation,state`,
@@ -181,5 +191,5 @@ async function runResearchOnlyCycleIfGranted({ pool, store, program, governed, c
     prepareRequested: false, preparedAdded: 0, sent: 0 };
 }
 
-module.exports = { RESEARCH_PLAN, runResearchOnlyCycleIfGranted,
+module.exports = { RESEARCH_PLAN, runResearchOnlyCycleIfGranted, hasResearchOnlyOpportunity,
   _test: { readDurableRetainedCount, reconcileDurableYield } };

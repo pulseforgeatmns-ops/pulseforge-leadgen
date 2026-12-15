@@ -76,7 +76,8 @@ const {
   resolveGovernedAuthorizationTenantId,
   resolveReplenishmentTenantContext,
 } = require('./governedOutboundContext');
-const { governedOutboundEnabledForTenant, governedOutboundPreparationEnabledForTenant } = require('./governedOutboundTenant');
+const { governedOutboundEnabledForTenant, governedOutboundPreparationEnabledForTenant,
+  maxControlExecutionEnabledForTenant } = require('./governedOutboundTenant');
 const { isSmallBusinessOwnerSegment } = require('../utils/canonicalBusinessTaxonomy');
 
 function preparationGrantActive(store, program) {
@@ -2255,6 +2256,13 @@ async function runMaxOutboundControlLoop(options = {}) {
     });
     if (research) return research;
   }
+  // The research-only grant above has its own authority and maintenance gate.
+  // No other Tenant 10 control effects may cross the disabled Max clock hold,
+  // including AO refill, when called directly rather than by the clock.
+  if (options.execute !== false && !maxControlExecutionEnabledForTenant(governedContext.tenantId)) {
+    return { halted: 'max_control_execution_disabled', tenantId: governedContext.tenantId,
+      prepareRequested: false, preparedAdded: 0, sent: 0 };
+  }
   if (!program || ['paused', 'revoked'].includes(program.mode)) {
     return { halted: 'no_enabled_program' };
   }
@@ -2408,7 +2416,8 @@ async function runMaxOutboundControlLoop(options = {}) {
 
   const inventoryGrowth = computeCleanInventoryGrowth(inventoryBefore.clean, inventoryAfter.clean);
   let aoRefill = null;
-  if (governed.tenantId === '10' && recoveryState.mode === 'legacy' && options.execute !== false) {
+  if (governed.tenantId === '10' && recoveryState.mode === 'legacy' && options.execute !== false
+    && maxControlExecutionEnabledForTenant(governed.tenantId)) {
     try {
       const refillAoBooks = options.refillAoBooks
         || require('../utils/aoAccountFill').fillActiveAoAccounts;

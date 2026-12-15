@@ -80,6 +80,13 @@ function governedOutboundPreparationEnabledForTenant(tenantId, sendingEnabled = 
     && process.env.ANCHOR_GOVERNED_PREPARATION_ENABLED === 'true');
 }
 
+// The Anchor Max clock flag is an execution hold, not merely a timer setting.
+// Other tenants retain their existing control-loop admission policy.
+function maxControlExecutionEnabledForTenant(tenantId, env = process.env) {
+  const tid = assertGovernedOutboundTenantId(tenantId);
+  return tid !== '10' || env.ANCHOR_MAX_OUTBOUND_CONTROL_ENABLED === 'true';
+}
+
 function governedOutboundSendingDisabledForTenant(tenantId) {
   const tid = assertGovernedOutboundTenantId(tenantId);
   if (tid === '1') return process.env.PULSEFORGE_GOVERNED_OUTBOUND_ENABLED === 'false';
@@ -99,4 +106,5 @@ module.exports = {
   governedOutboundEnabledForTenant,
   governedOutboundSendingDisabledForTenant,
   governedOutboundPreparationEnabledForTenant,
+  maxControlExecutionEnabledForTenant,
 };

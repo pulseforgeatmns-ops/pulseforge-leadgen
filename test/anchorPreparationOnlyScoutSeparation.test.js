@@ -32,6 +32,7 @@ function recordingPool() {
 
 test('tenant 10 preparationOnly does not block Scout when shouldReplenish', async (t) => {
   withEnv(t, {
+    ANCHOR_MAX_OUTBOUND_CONTROL_ENABLED: 'true',
     ANCHOR_RESEARCH_PROVIDERS_PAUSED: null,
     ANCHOR_EMAIL_RECOVERY_MAINTENANCE: null,
     ANCHOR_EMAIL_RECOVERY_MANIFEST_ID: null,

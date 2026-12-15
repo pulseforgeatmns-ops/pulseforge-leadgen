@@ -51,7 +51,8 @@ function classify(result, stage, tenantId) {
   if (!result || typeof result !== 'object') return unknown;
   const safeHolds = new Set(['no_program','no_enabled_program','source_mission_missing','preparation_only_grant',
     'environment_kill_switch','cap_reached','spacing','shadow_mode','anchor_mailbox_missing',
-    'overlap','poll_not_verified_fresh','anchor_recovery_separate_preparation_approval_required']);
+    'overlap','poll_not_verified_fresh','anchor_recovery_separate_preparation_approval_required',
+    'max_control_execution_disabled']);
   if(result.halted) return {status:safeHolds.has(result.halted)?'held':'uncertain',reason:String(result.halted).slice(0,100)};
   if (result.error || result.success === false || ['failed','uncertain'].includes(result.status)) return {status:'uncertain',reason:'handler_failure_without_no_effect_proof'};
   if (result.skipped || ['blocked','held','skipped','requested','started','queued'].includes(result.status)) {
