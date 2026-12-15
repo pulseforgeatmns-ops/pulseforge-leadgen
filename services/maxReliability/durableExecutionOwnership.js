@@ -21,6 +21,7 @@
  */
 const { randomUUID } = require('crypto');
 const { requestFingerprint } = require('./externalActionLedger');
+const { runReadOnly } = require('./objectiveReadOnly');
 const V = require('../../packages/max/objectiveOrchestration/ObjectiveVerification');
 
 const STATES = Object.freeze({
@@ -2516,9 +2517,8 @@ function createDurableExecutionOwnership(pool, options = {}) {
   async function getObjectiveProgress(input = {}) {
     await assertSchema(pool);
     const tenantId = text(input.tenantId, 'tenantId'); const rootTaskId = text(input.rootTaskId, 'rootTaskId');
-    const client = await pool.connect();
-    try {
-      await client.query('BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY');
+    // Reuse the status reader's snapshot when bound to an already checked-out client.
+    return runReadOnly(pool, async (client) => {
       const pre = (await client.query('SELECT * FROM max_durable_execution_tasks WHERE id=$1 AND tenant_id=$2', [rootTaskId, tenantId])).rows[0];
       if (!pre || !isObjectiveRoot(pre)) return null;
       const children = (await client.query('SELECT * FROM max_durable_execution_tasks WHERE tenant_id=$1 AND parent_task_id=$2 ORDER BY id', [tenantId, rootTaskId])).rows;
@@ -2526,7 +2526,7 @@ function createDurableExecutionOwnership(pool, options = {}) {
       const plan = PR.computeProgression(family, { mode: 'full' });
       return { rootTaskId, rootState: pre.state, effectiveStepIds: plan.effectiveStepIds, pendingActions: plan.actions, outcome: plan.outcome,
         steps: PR.effectiveSteps(family).map((t) => ({ taskId: t.id, stepId: t.executionScope.stepId, state: t.state, dependencies: PR.evaluateDependencies(family, t, (x) => x.state, () => false).status })) };
-    } finally { await client.query('ROLLBACK').catch(() => {}); client.release(); }
+    });
   }
 
   /** Frozen public surface. `acceptOn` stays internal: it bypasses the public transaction boundary and must not be reachable by callers. */

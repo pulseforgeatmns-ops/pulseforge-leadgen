@@ -14,6 +14,8 @@ const registry = require('../services/maxReliability/outcomeVerifiers/registry')
 const { createMaxObjectiveDriver } = require('../services/maxReliability/maxObjectiveDriver');
 const { researchExecutors } = require('../services/maxReliability/researchObjectiveExecutors');
 const { createResearchObjectiveRunner, nextUtcDay } = require('../services/maxReliability/researchObjectiveRunner');
+const { runObjectiveRecovery } = require('../services/maxReliability/objectiveRecovery');
+const { objectiveSpend } = require('../services/maxReliability/researchObjectiveBinding');
 const { resolveDeployedRevision } = require('../services/maxReliability/platformRevision');
 // The fixture patches the shared module's export; load a pristine copy so this test exercises the real production authority.
 const authz = (() => { const p = require.resolve('../services/maxReliability/objectiveAdmissionAuthorization'); const kept = require.cache[p]; delete require.cache[p]; const m = require(p); require.cache[p] = kept; return m; })();
@@ -54,11 +56,12 @@ after(async () => {
 });
 beforeEach(() => { process.env.MAX_OBJECTIVE_DRIVER = 'true'; });
 
-const { buildResearchObjectiveContract } = require('../services/maxReliability/researchObjectiveContract');
+const { buildResearchObjectiveContract, matchesResearchAccountingShape } = require('../services/maxReliability/researchObjectiveContract');
 const RC = buildResearchObjectiveContract();
 const contract = () => F.contract({ allowedProviders: ['deterministic_fixture', 'google_places'], budget: { caps: { usd: 10, calls: 400 } }, successPredicates: ['research_candidates_verified_10', 'research_discovery_milestone_recorded_10'],
   verification: { initialPollMs: 5000, maxPollMs: 60_000, maxAttempts: 48, backoffMultiplier: 1, deadlineAt: new Date(Date.now() + 3_600_000 / 2).toISOString() } });
 const rootState = async (o) => (await fx.q('SELECT state FROM max_durable_execution_tasks WHERE id=$1', [o.rootId]))[0].state;
+const statusPlan = (rootTaskId, pool = fx.pool) => runObjectiveRecovery(pool, { tenantId: T, rootTaskId, mode: 'plan' });
 const qualifiedCount = async () => Number((await fx.q(`SELECT count(*) AS n FROM scout_research_candidates WHERE tenant_id='10'`))[0].n);
 
 let cycleSeq = 0;
@@ -141,6 +144,30 @@ test('P6-4 progress is counted once across cycles, UTC days and restarts; the ob
   // Zero outreach/CRM side effects and no dispatch of any kind.
   for (const [table, expected] of [['prospects', 0], ['touchpoints', 0], ['max_external_action_claims', 0]]) assert.equal(Number((await fx.q(`SELECT count(*) AS n FROM ${table}`))[0].n), expected, table);
   assert.equal(await qualifiedCount(), 17, 'every retained row is preserved; only qualification differs');
+
+  const completed = await statusPlan(o.rootId);
+  assert.equal(completed.status.achieved, true);
+  assert.equal(completed.status.budget.usd.available, true);
+  assert.equal(completed.status.budget.usd.used, '0', 'fixture discovery has no Google debits');
+  // A broken accounting read must not take a completed root or its verifier evidence offline.
+  await fx.q('ALTER TABLE scout_research_google_spend RENAME TO unavailable_spend');
+  try {
+    const { status, applied } = await statusPlan(o.rootId);
+    assert.equal(applied, false);
+    assert.equal(status.achieved, true);
+    assert.deepEqual(status.stepStates, completed.status.stepStates);
+    assert.deepEqual(status.predicates.verified, RC.successPredicates);
+    assert.equal(status.predicates.evidence, 'verdict');
+    for (const dimension of ['usd', 'calls']) {
+      const entry = status.budget[dimension];
+      assert.equal(entry.available, false);
+      assert.equal(entry.reason, 'research_ledger_unavailable');
+      assert.equal(entry.used, null);
+      assert.equal(entry.remaining, null);
+    }
+  } finally {
+    await fx.q('ALTER TABLE unavailable_spend RENAME TO scout_research_google_spend');
+  }
 });
 
 test('P6-5 a spent daily ceiling is a DERIVED wait to the next UTC day (no cycle, survives restart); exhausted cycles end the objective as an escalation that keeps progress', async () => {
@@ -365,4 +392,178 @@ test('Max records a blocked Scout task reference on the owning objective once ac
   assert.deepEqual(rows[0].detail, {
     decision: 'research_blocked', researchTaskId: taskId, cycleId, reason, dedupeKey: `research-blocked:${cycleId}`,
   });
+});
+
+test('research status uses the 57 Google debits exactly once, even with linked usage, generic reservations and flags off', async (t) => {
+  const o = await fx.admitted(T, RC);
+  const other = await fx.admitted(T, RC);
+  const owner = await fx.claimRun(T, o.observe);
+  for (const dimension of ['usd', 'calls']) {
+    const reservation = await fx.tasks.reserveObjectiveBudget({ ...owner, dimension, amount: 1 });
+    assert.equal(reservation.reserved, true);
+  }
+  await fx.q(`INSERT INTO scout_research_only_cycles (grant_id,cycle_number,tenant_id,cycle_id,state)
+    VALUES ('status',1,'10',$1,'completed'), ('status',2,'10',$2,'claimed'),
+           ('other',1,'10',$3,'completed'), ('foreign',1,'11',$4,'completed')`,
+  [`obj:${o.rootId}:1`, `obj:${o.rootId}:2`, `obj:${other.rootId}:1`, `obj:${o.rootId}:3`]);
+  // 54 x $0.025 + 3 x $0.05. Only the first 54 have linked shared-meter records.
+  await fx.q(`WITH usage AS (
+    INSERT INTO api_usage_events (tenant_id,provider,reserved_usd)
+      SELECT 10,'google_places',0.025 FROM generate_series(1,54) RETURNING id
+    ) INSERT INTO scout_research_google_spend (tenant_id,grant_id,cycle_number,reserved_usd_micros,state,api_usage_id)
+      SELECT '10','status',1,25000,'ok',id::text FROM usage`);
+  await fx.q(`INSERT INTO scout_research_google_spend (tenant_id,grant_id,cycle_number,reserved_usd_micros,state)
+    VALUES ('10','status',2,50000,'reserved'), ('10','status',2,50000,'uncertain'), ('10','status',1,50000,'error'),
+           ('10','other',1,100000,'ok'), ('11','status',1,100000,'ok'), ('10','foreign',1,100000,'ok')`);
+  for (const flag of ['MAX_OBJECTIVE_DRIVER', 'MAX_DURABLE_TASKS', 'MAX_AUTONOMOUS_OBJECTIVES', 'MAX_OBJECTIVE_VERIFIERS']) {
+    const savedFlag = process.env[flag];
+    process.env[flag] = 'false';
+    t.after(() => {
+      if (savedFlag === undefined) delete process.env[flag];
+      else process.env[flag] = savedFlag;
+    });
+  }
+  const totals = await objectiveSpend(fx.pool, o.rootId);
+  assert.deepEqual(totals, { micros: 1500000, calls: 57, spentUsd: 1.5 });
+  const result = await statusPlan(o.rootId);
+  assert.equal(result.consistent, true);
+  assert.equal(result.applied, false);
+  assert.deepEqual(result.status.budget, {
+    usd: { source: 'scout_research_google_spend', available: true, cap: '10', used: '1.5', remaining: '8.5', overrun: false },
+    calls: { source: 'scout_research_google_spend', available: true, cap: '400', used: '57', remaining: '343', overrun: false },
+  });
+  await assert.rejects(runObjectiveRecovery(fx.pool, { tenantId: '11', rootTaskId: o.rootId }),
+    F.code('recovery_objective_not_found'));
+});
+
+test('mixed-provider research status never substitutes Google debits for generic usage', async () => {
+  const o = await fx.admitted(T, RC);
+  const owner = await fx.claimRun(T, o.observe);
+  const usd = await fx.tasks.reserveObjectiveBudget({ ...owner, dimension: 'usd', amount: 1 });
+  await fx.tasks.settleObjectiveBudget({ ...owner, reservationId: usd.reservationId });
+  await fx.tasks.reserveObjectiveBudget({ ...owner, dimension: 'calls', amount: 2 });
+  const generic = await fx.tasks.getObjectiveBudget({ tenantId: T, rootTaskId: o.rootId });
+  assert.equal(generic.usd.settledMicro, '1000000');
+  assert.equal(generic.calls.reservedMicro, '2000000');
+  await fx.q(`INSERT INTO scout_research_only_cycles (grant_id,cycle_number,tenant_id,cycle_id)
+    VALUES ('mixed',1,'10',$1)`, [`obj:${o.rootId}:1`]);
+  await fx.q(`INSERT INTO scout_research_google_spend (tenant_id,grant_id,cycle_number,reserved_usd_micros)
+    VALUES ('10','mixed',1,25000)`);
+
+  // Simulate a persisted contract from a wider provider registry only in disposable PostgreSQL.
+  const mixed = { ...RC, allowedProviders: [...RC.allowedProviders, 'other_fixture'] };
+  // Today's admission validator already rejects a third provider. Check accounting independently.
+  assert.equal(matchesResearchAccountingShape(RC), true);
+  assert.equal(matchesResearchAccountingShape(mixed), false);
+  await fx.withReplica(client => client.query(`UPDATE max_durable_execution_tasks
+    SET immutable_input=jsonb_set(immutable_input,'{contract}',$1::jsonb) WHERE tenant_id=$2 AND id=$3`,
+    [JSON.stringify(mixed), T, o.rootId]));
+  const { status, applied } = await statusPlan(o.rootId);
+  assert.equal(applied, false);
+  assert.equal(status.steps.total, 3);
+  for (const dimension of ['usd', 'calls']) {
+    assert.deepEqual(status.budget[dimension], {
+      cap: String(RC.budget.caps[dimension]), available: false, reason: 'research_binding_invalid',
+      used: null, remaining: null, overrun: null,
+    });
+  }
+});
+
+test('research accounting requires the exact predicates, Scout alone and both approved providers', async () => {
+  for (const change of [
+    { allowedSpecialists: ['scout', 'sketch'] },
+    { successPredicates: [...RC.successPredicates, 'lead_list_ready'] },
+    { allowedProviders: ['google_places'] },
+    { providerPolicy: { 'scout:acquisition_intelligence': 'deterministic_fixture' } },
+  ]) {
+    const o = await fx.newObjective(T, F.contract({ ...RC, ...change }));
+    const { status } = await statusPlan(o.root.id);
+    assert.equal(status.budget.usd.reason, 'research_binding_invalid', JSON.stringify(change));
+    assert.equal(status.budget.calls.remaining, null);
+  }
+});
+
+test('a Tenant 10 generic objective with the Anchor title keeps its event budget', async () => {
+  const o = await fx.admitted(T, F.contract());
+  await fx.q('UPDATE operator_objectives SET title=$1 WHERE tenant_id=$2 AND id=$3',
+    ['Anchor research: 10 net-new qualified facility prospects', T, o.objective.id]);
+  const owner = await fx.claimRun(T, o.observe);
+  await fx.tasks.reserveObjectiveBudget({ ...owner, dimension: 'calls', amount: 2 });
+  const { status } = await statusPlan(o.rootId);
+  assert.deepEqual(status.budget.calls, { cap: '10', settled: '0', reserved: '2', remaining: '8', overrun: false });
+});
+
+test('research status rejects a malformed debit and an incomplete provider binding', async () => {
+  const o = await fx.admitted(T, RC);
+  await fx.q(`INSERT INTO scout_research_only_cycles (grant_id,cycle_number,tenant_id,cycle_id)
+    VALUES ('malformed',1,'10',$1)`, [`obj:${o.rootId}:1`]);
+  await fx.q(`INSERT INTO scout_research_google_spend (tenant_id,grant_id,cycle_number,reserved_usd_micros)
+    VALUES ('10','malformed',1,10000), ('10','malformed',1,NULL)`);
+  const { status } = await statusPlan(o.rootId);
+  assert.equal(status.budget.usd.reason, 'research_debits_invalid');
+  assert.equal(status.budget.calls.remaining, null);
+  const unbound = await fx.newObjective(T, F.contract({ successPredicates: RC.successPredicates }));
+  const plan = await statusPlan(unbound.root.id);
+  assert.equal(plan.status.budget.usd.reason, 'research_binding_invalid');
+  assert.equal(plan.status.budget.usd.used, null);
+  const noCalls = await fx.newObjective(T, F.contract({ ...RC, budget: { caps: { usd: 10 } } }));
+  const missingCap = await statusPlan(noCalls.root.id);
+  assert.equal(missingCap.status.budget.calls.reason, 'research_caps_invalid');
+  assert.equal(missingCap.status.budget.usd.remaining, null);
+});
+
+test('a disconnected ledger reader preserves the graph and reports unavailable accounting', async (t) => {
+  const o = await fx.admitted(T, RC);
+  const reader = mkPool();
+  const client = await reader.connect();
+  const query = client.query.bind(client);
+  let terminated = false;
+  t.mock.method(client, 'query', async (sql, ...args) => {
+    if (sql.includes('scout_research_google_spend')) {
+      const [result] = await fx.q('SELECT pg_terminate_backend($1, 5000) AS killed', [client.processID]);
+      terminated = result.killed;
+    }
+    return query(sql, ...args);
+  });
+  const { status } = await statusPlan(o.rootId, { connect: async () => client });
+  assert.equal(terminated, true);
+  assert.equal(status.steps.total, 3);
+  assert.equal(status.budget.usd.reason, 'research_ledger_unavailable');
+  assert.equal(status.budget.calls.used, null);
+  assert.equal(reader.totalCount, 0, 'the broken connection is removed');
+});
+
+test('a debit committed during status assembly is visible only in the next read-only snapshot', async (t) => {
+  const o = await fx.admitted(T, F.contract({ ...RC, budget: { caps: { usd: 2.000001, calls: 3 } } }));
+  await fx.q(`INSERT INTO scout_research_only_cycles (grant_id,cycle_number,tenant_id,cycle_id)
+    VALUES ('snapshot',1,'10',$1)`, [`obj:${o.rootId}:1`]);
+  const debit = () => fx.q(`INSERT INTO scout_research_google_spend (tenant_id,grant_id,cycle_number,reserved_usd_micros)
+    VALUES ('10','snapshot',1,1000000)`);
+  await debit();
+  const reader = mkPool();
+  const client = await reader.connect();
+  const query = client.query.bind(client);
+  let inserted = false;
+  t.mock.method(client, 'query', async (sql, ...args) => {
+    if (!inserted && sql.includes('scout_research_google_spend')) {
+      const mode = await query("SELECT current_setting('transaction_read_only') AS access, current_setting('transaction_isolation') AS isolation");
+      assert.deepEqual(mode.rows[0], { access: 'on', isolation: 'repeatable read' });
+      await debit(); // separate PostgreSQL connection, no root update
+      inserted = true;
+    }
+    return query(sql, ...args);
+  });
+  const before = await statusPlan(o.rootId, { connect: async () => client });
+  assert.equal(inserted, true);
+  assert.equal(before.consistent, true);
+  assert.equal(before.status.budget.usd.remaining, '1.000001');
+  assert.equal(before.status.budget.calls.remaining, '2');
+  const after = await statusPlan(o.rootId);
+  assert.equal(after.status.budget.usd.remaining, '0.000001');
+  assert.equal(after.status.budget.calls.remaining, '1');
+  await debit();
+  const over = await statusPlan(o.rootId);
+  assert.equal(over.status.budget.usd.overrun, true);
+  assert.equal(over.status.budget.usd.remaining, '0');
+  assert.equal(over.status.budget.calls.overrun, false);
 });
