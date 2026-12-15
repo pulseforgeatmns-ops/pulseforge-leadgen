@@ -266,6 +266,7 @@ async function write(pool, context, input) {
   let preimageBytes;
   try {
     await client.query('BEGIN');
+    if (context.assertWrite) await context.assertWrite(client);
     const mission = await missionFor(client, context);
     const { tenantId, missionId } = context;
     requiredString(input.physicalId, 'physical_id'); requiredString(input.logicalId, 'logical_id');
