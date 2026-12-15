@@ -95,13 +95,35 @@ function createAuthenticatedGatewayIntegration({ authority, gatewayClient,
       csrfToken,action,request:{method:req.method,origin:req.get('origin'),
         host:req.get('host'),secFetchSite:req.get('sec-fetch-site'),
         contentType:req.get('content-type')?.split(';')[0]}});
-    const envelope = await issuer.issue({sessionHandle:handle,
-      operation:'submitContentReview',requestedScope:event.scope,humanEvent:event});
-    const result = await gatewayClient.execute({envelope,args:{},
-      sessionRef:authority.sessionRefFor(handle)});
+    let envelope;
+    try {
+      envelope = await issuer.issue({sessionHandle:handle,
+        operation:'submitContentReview',requestedScope:event.scope,humanEvent:event});
+    } catch (cause) {
+      await challengeStore.finalize?.(challengeId,'issuer_refused');
+      throw cause;
+    }
+    let result;
+    try {
+      result = await gatewayClient.execute({envelope,args:{},
+        sessionRef:authority.sessionRefFor(handle)});
+    } catch (cause) {
+      await challengeStore.finalize?.(challengeId,'gateway_uncertain');
+      throw cause;
+    }
+    await challengeStore.finalize?.(challengeId,result.ok ? 'gateway_committed'
+      : result.code === 'gateway_unavailable' ? 'gateway_uncertain' : 'gateway_refused');
     await authority.loadIdentity(handle);
     return result;
   }
-  return Object.freeze({perform,issueReviewChallenge,confirmReview});
+  async function invalidateChallenges({req,reason}) {
+    if(!challengeStore.invalidateSession)throw denied('challenge_invalidation_unavailable');
+    const handle=authority.bindRequest(req);
+    const actor=await authority.loadIdentity(handle);
+    return challengeStore.invalidateSession({sessionHash:actor.sessionHash,
+      tenantId:actor.tenantId,actorId:actor.actorId,reason});
+  }
+  return Object.freeze({perform,issueReviewChallenge,confirmReview,
+    invalidateChallenges});
 }
 module.exports = Object.freeze({createAuthenticatedGatewayIntegration,emptyScope});

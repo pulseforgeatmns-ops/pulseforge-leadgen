@@ -63,30 +63,40 @@ function createHumanReviewChallenge({ loadIdentity, resolveReviewScope, store,
     // Atomic take is mandatory: any attempt consumes the control event.
     const record = await store.take(challengeId);
     if (!record) throw denial('review_challenge_unavailable');
-    const now = clock();
-    if (!Number.isSafeInteger(now) || now < record.issuedAt || now >= record.expiresAt)
-      throw denial('review_challenge_expired');
-    if (action !== 'approve_content_review' || request?.method !== 'POST'
-      || request.origin !== canonicalOrigin || request.host !== origin.host
-      || request.secFetchSite === 'cross-site'
-      || request.contentType !== 'application/json'
-      || typeof csrfToken !== 'string' || !/^[a-f0-9]{64}$/.test(csrfToken)
-      || !same(digest(csrfToken), record.csrfDigest))
-      throw denial('review_control_denied');
-    const actor = identity(await loadIdentity(sessionHandle));
-    if (actor.sessionHash !== record.sessionHash
-      || String(actor.actorId) !== record.actorId
-      || String(actor.tenantId) !== record.tenantId || actor.role !== record.role)
-      throw denial('review_identity_changed');
-    const current = binding(await resolveReviewScope({ identity: actor,
-      artifactId: record.scope.artifactId }));
-    if (canonicalJson({ ...current, idempotencyKey: record.scope.idempotencyKey })
-      !== canonicalJson(record.scope)) throw denial('review_binding_changed');
-    const event = Object.freeze({ id: challengeId, sessionHash: record.sessionHash,
-      actorId: record.actorId, tenantId: record.tenantId, role: record.role,
-      scope: record.scope });
-    emitted.add(event);
-    return event;
+    try {
+      const now = clock();
+      if (!Number.isSafeInteger(now) || now < record.issuedAt || now >= record.expiresAt)
+        throw denial('review_challenge_expired');
+      if (action !== 'approve_content_review' || request?.method !== 'POST'
+        || request.origin !== canonicalOrigin || request.host !== origin.host
+        || request.secFetchSite === 'cross-site'
+        || request.contentType !== 'application/json'
+        || typeof csrfToken !== 'string' || !/^[a-f0-9]{64}$/.test(csrfToken)
+        || !same(digest(csrfToken), record.csrfDigest))
+        throw denial('review_control_denied');
+      const actor = identity(await loadIdentity(sessionHandle));
+      if (actor.sessionHash !== record.sessionHash
+        || String(actor.actorId) !== record.actorId
+        || String(actor.tenantId) !== record.tenantId || actor.role !== record.role)
+        throw denial('review_identity_changed');
+      const current = binding(await resolveReviewScope({ identity: actor,
+        artifactId: record.scope.artifactId }));
+      if (canonicalJson({ ...current, idempotencyKey: record.scope.idempotencyKey })
+        !== canonicalJson(record.scope)) throw denial('review_binding_changed');
+      await store.finalize?.(challengeId, 'control_confirmed');
+      const event = Object.freeze({ id: challengeId, sessionHash: record.sessionHash,
+        actorId: record.actorId, tenantId: record.tenantId, role: record.role,
+        scope: record.scope });
+      emitted.add(event);
+      return event;
+    } catch (cause) {
+      const outcome = cause.code === 'review_challenge_expired' ? 'expired'
+        : String(cause.code || '').startsWith('issuer_') ? 'issuer_refused'
+          : 'control_refused';
+      try { await store.finalize?.(challengeId, outcome); }
+      catch { /* a consumed_pending row still cannot be reused */ }
+      throw cause;
+    }
   }
 
   function consumeEvent(event, actor, scope) {
