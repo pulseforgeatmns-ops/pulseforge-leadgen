@@ -163,6 +163,7 @@ test('004S/004T authenticated Express and durable review, disposable PostgreSQL 
   await new Promise(resolve=>gatewayServer.listen(0,'127.0.0.1',resolve));
   const endpoint=`https://127.0.0.1:${gatewayServer.address().port}/v1/governed-draft-operation`;
   const client=createGatewayClient({enabled:true,url:endpoint,
+    allowLoopbackForIsolatedTests:true,
     tls:{key:keys.clientKey,cert:keys.clientCert,ca:keys.ca,servername:'localhost'}});
   let signerAvailable=true;
   const signer={currentKey:async()=>signerAvailable
@@ -688,6 +689,7 @@ test('004S/004T authenticated Express and durable review, disposable PostgreSQL 
       tls:{key:keys.clientKey,cert:keys.clientCert,ca:keys.ca}}),/gateway_configuration_invalid/);
     assert.equal((await createGatewayClient().execute({})).code,'gateway_disabled');
     const badIdentity=createGatewayClient({enabled:true,url:endpoint,
+      allowLoopbackForIsolatedTests:true,
       tls:{key:keys.otherKey,cert:keys.otherCert,ca:keys.ca,servername:'localhost'}});
     const freshManager=await login(2);
     const sid=decodeURIComponent(freshManager.split('=')[1]).slice(2).split('.')[0];
@@ -702,6 +704,7 @@ test('004S/004T authenticated Express and durable review, disposable PostgreSQL 
       Buffer.from(issuerEvidence.DOMAIN+payload),pair.privateKey).toString('base64url')};
     assert.equal((await badIdentity.execute({envelope,args:{},sessionRef:sid})).ok,false);
     const noGateway=createGatewayClient({enabled:true,
+      allowLoopbackForIsolatedTests:true,
       url:'https://127.0.0.1:1/v1/governed-draft-operation',
       tls:{key:keys.clientKey,cert:keys.clientCert,ca:keys.ca,servername:'localhost'}});
     assert.equal((await noGateway.execute({envelope,args:{},sessionRef:sid})).code,
@@ -748,6 +751,7 @@ test('004S/004T authenticated Express and durable review, disposable PostgreSQL 
       canonicalOrigin:'https://pulseforge.example'}),
     /authenticated_gateway_dependencies_required/);
     assert.throws(()=>createGatewayClient({enabled:true,url:endpoint,
+      allowLoopbackForIsolatedTests:true,
       tls:{ca:keys.ca}}),/gateway_configuration_invalid/);
     assert.throws(()=>createGatewayServer({enabled:true,
       tls:{key:keys.serverKey,cert:keys.serverCert,ca:keys.ca},

@@ -17,7 +17,10 @@ async function start({ env = process.env, load = require } = {}) {
   const privateHost = octets && (octets[0] === 127 || octets[0] === 10
     || (octets[0] === 172 && octets[1] >= 16 && octets[1] <= 31)
     || (octets[0] === 192 && octets[1] === 168));
-  if (!(privateHost || host === '::1'
+  const renderPrivateBind = host === '0.0.0.0'
+    && env.RENDER_SERVICE_TYPE === 'pserv'
+    && env.LW_GATEWAY_PRIVATE_SERVICE === 'true';
+  if (!(privateHost || host === '::1' || renderPrivateBind
     || (net.isIP(host) === 6 && /^f[cd]/i.test(host)))
     || !Number.isInteger(port)
     || port < 1 || port > 65535) throw new Error('gateway_bind_not_internal');
@@ -25,15 +28,31 @@ async function start({ env = process.env, load = require } = {}) {
   if (typeof bootstrap.createGatewayDependencies !== 'function')
     throw new Error('gateway_bootstrap_contract_missing');
   const dependencies = await bootstrap.createGatewayDependencies();
-  const server = createGatewayServer({ ...dependencies, enabled: true });
-  await new Promise((resolve, reject) => {
-    server.once('error', reject);
-    server.listen(port, host, resolve);
-  });
-  return server;
+  let cleaned = false;
+  const closePool = async () => {
+    if (cleaned) return;
+    cleaned = true;
+    await dependencies.pool?.end?.();
+  };
+  try {
+    const server = createGatewayServer({ ...dependencies, enabled: true });
+    server.once('close', () => { void closePool().catch(() => {}); });
+    await new Promise((resolve, reject) => {
+      server.once('error', reject);
+      server.listen(port, host, resolve);
+    });
+    return server;
+  } catch (error) {
+    await closePool().catch(() => {});
+    throw error;
+  }
 }
 if (require.main === module) {
-  start().catch(() => {
+  start().then(server => {
+    const shutdown = () => server.close();
+    process.once('SIGTERM', shutdown);
+    process.once('SIGINT', shutdown);
+  }).catch(() => {
     // Startup failure never prints environment variables or credentials.
     process.stderr.write('governed_draft_gateway_startup_refused\n');
     process.exitCode = 1;

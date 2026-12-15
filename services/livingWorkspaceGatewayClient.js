@@ -3,27 +3,34 @@
 // Server-only, inactive mTLS client. Credentials are injected by the caller;
 // no browser bundle, route or application startup imports this module.
 const https = require('node:https');
-const net = require('node:net');
 const { createHash } = require('node:crypto');
 const evidence = require('../packages/living-workspace/GovernedDraftIssuerEvidenceContract');
 
-function privateHost(host) {
-  const octets = net.isIP(host) === 4 ? host.split('.').map(Number) : null;
-  return Boolean((octets && (octets[0] === 127 || octets[0] === 10
-    || (octets[0] === 172 && octets[1] >= 16 && octets[1] <= 31)
-    || (octets[0] === 192 && octets[1] === 168)))
-    || host === '::1' || (net.isIP(host) === 6 && /^f[cd]/i.test(host)));
-}
+// Render's internal service address is a single DNS label with a generated
+// four-character suffix (for example, gateway-ne5j). An exact operator-owned
+// hostname is still required; DNS locality is not an authorization check.
+const renderInternalHost = host => host.length <= 63
+  && /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?-[a-z0-9]{4}$/.test(host);
 function createGatewayClient({ enabled = false, url, tls, timeoutMs = 10000,
-  logger = () => {} } = {}) {
+  expectedGatewayHost, allowLoopbackForIsolatedTests = false,
+  testLookup, logger = () => {} } = {}) {
   if (!enabled) return Object.freeze({ execute: async () =>
     ({ ok:false, code:'gateway_disabled' }) });
   let target;
   try { target = new URL(url); } catch { throw new Error('gateway_configuration_invalid'); }
-  if (target.protocol !== 'https:' || !privateHost(target.hostname)
+  const isolatedTestTransport = process.env.NODE_ENV !== 'production';
+  const loopback = isolatedTestTransport && allowLoopbackForIsolatedTests === true
+    && target.hostname === '127.0.0.1';
+  const renderHost = renderInternalHost(target.hostname)
+    && expectedGatewayHost === target.hostname;
+  if (typeof url !== 'string' || url !== target.href
+    || target.protocol !== 'https:' || !(loopback || renderHost)
+    || !target.port || !/^\d+$/.test(target.port)
     || target.pathname !== '/v1/governed-draft-operation'
     || target.search || target.hash || target.username || target.password
     || !tls?.key || !tls?.cert || !tls?.ca
+    || (renderHost && tls.servername && tls.servername !== target.hostname)
+    || (testLookup && (!isolatedTestTransport || typeof testLookup !== 'function'))
     || !Number.isInteger(timeoutMs) || timeoutMs < 1 || timeoutMs > 10000)
     throw new Error('gateway_configuration_invalid');
   async function execute({ envelope, args = {}, sessionRef } = {}) {
@@ -39,6 +46,7 @@ function createGatewayClient({ enabled = false, url, tls, timeoutMs = 10000,
         const req = https.request(target, { method:'POST', key:tls.key, cert:tls.cert,
           servername:tls.servername || target.hostname,
           ca:tls.ca, rejectUnauthorized:true,
+          ...(testLookup ? {lookup:testLookup} : {}),
           headers:{ 'content-type':'application/json', 'content-length':Buffer.byteLength(body) } }, res => {
           let data='';
           res.on('data',chunk=>{

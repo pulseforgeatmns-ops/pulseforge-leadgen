@@ -9,12 +9,23 @@ successor migration are unapplied to production.
 `node standalone/living-workspace-authorization-gateway/run.js` starts only when
 `LW_GATEWAY_ENABLED=true`, `LW_GATEWAY_BOOTSTRAP_MODULE` names an independently
 provisioned module, and `LW_GATEWAY_BIND_HOST`/`LW_GATEWAY_BIND_PORT` are explicit.
-Wildcard bind addresses are refused. The bootstrap module must export
+Wildcard bind addresses require the 004W private-service guard below. The bootstrap module must export
 `createGatewayDependencies()` returning TLS key/cert/CA, a dedicated gateway
 PostgreSQL pool, pinned client certificate SHA-256 fingerprints, a trusted
 `sessionAuthority`, and an optional redacted logger. It must set bounded pool
 connection timeouts (1–5000 ms; enforced), and obtain secrets outside this repository. No bootstrap
 module or credential is supplied by 004R.
+
+004W permits `LW_GATEWAY_BIND_HOST=0.0.0.0` only when Render supplies
+`RENDER_SERVICE_TYPE=pserv` and the operator explicitly sets
+`LW_GATEWAY_PRIVATE_SERVICE=true`. This permits a Render private service to
+receive traffic on its configured port; it does not make a web service private
+or authorize a caller. Do not set the private-service flag on any public
+service. The gateway client requires an exact configured Render internal DNS
+hostname (such as `gateway-ne5j`) and validates its certificate against that
+same name. Client and server still require mTLS credentials. Loopback client
+destinations are an explicit isolated-test option and are refused with
+`NODE_ENV=production`. No production bootstrap or route is supplied by 004W.
 
 The HTTPS listener requires a CA verified client certificate and a matching
 fingerprint before gateway code touches PostgreSQL. A certificate or header

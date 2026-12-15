@@ -17,11 +17,14 @@ test('004V default-off gateway cannot perform an operation', async () => {
   await assert.rejects(start({env:{}}), /gateway_configuration_incomplete/);
 });
 
-test('004V current entry points reject Render hostname and reachable bind', async () => {
+test('004W Render destination and reachable bind require explicit configuration', async () => {
   const syntheticTls = {key:'synthetic-key',cert:'synthetic-cert',ca:'synthetic-ca'};
   assert.throws(() => createGatewayClient({enabled:true,
-    url:'https://synthetic-private-service:10000/v1/governed-draft-operation',
+    url:'https://gateway-ne5j:10000/v1/governed-draft-operation',
     tls:syntheticTls}), /gateway_configuration_invalid/);
+  assert.ok(createGatewayClient({enabled:true,
+    url:'https://gateway-ne5j:10000/v1/governed-draft-operation',
+    expectedGatewayHost:'gateway-ne5j',tls:syntheticTls}));
   await assert.rejects(start({env:{LW_GATEWAY_ENABLED:'true',
     LW_GATEWAY_BOOTSTRAP_MODULE:'/synthetic/bootstrap.js',
     LW_GATEWAY_BIND_HOST:'0.0.0.0',LW_GATEWAY_BIND_PORT:'10000'},
