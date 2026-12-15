@@ -28,8 +28,7 @@ function reasonOf(row) {
  * @param {object} i
  * @param {{ id:string, state:string, escalationReason?:string, recoveryReason?:string, deadlineAt?:string|null }} i.root
  * @param {{ taskId:string, stepId:string, role:string, state:string, dependencies:string, escalationReason?:string, recoveryReason?:string, cancellationReason?:string }[]} i.steps effective steps only
- * @param {{ caps: Record<string, number|string> }} i.budgetCaps contract caps (decimal numbers) -- as micro strings in `capMicro`
- * @param {Record<string,{capMicro:string, settledMicro:string, reservedMicro:string}>} i.budget
+ * @param {Record<string,{capMicro:string|null, settledMicro?:string, reservedMicro?:string, debitedMicro?:string, unavailableReason?:string}>} i.budget
  * @param {{ halted:boolean, reason:string|null }} i.control
  * @param {{ outcome?:string, predicates?:object[] }|null} i.verdict the verifier step's latest applied verdict detail
  * @param {string[]} i.successPredicates the contract's predicates
@@ -71,9 +70,20 @@ function projectObjectiveStatus(i) {
 
   const budget = {};
   for (const [dimension, b] of Object.entries(i.budget || {})) {
-    const cap = BigInt(b.capMicro); const settled = BigInt(b.settledMicro); const reserved = BigInt(b.reservedMicro);
-    const remaining = cap - settled - reserved;
-    budget[dimension] = { cap: fmt(cap), settled: fmt(settled), reserved: fmt(reserved), remaining: fmt(remaining < 0n ? 0n : remaining), overrun: remaining < 0n };
+    const cap = b.capMicro == null ? null : BigInt(b.capMicro);
+    if (b.unavailableReason) {
+      budget[dimension] = { available: false, reason: b.unavailableReason, cap: cap === null ? null : fmt(cap),
+        used: null, remaining: null, overrun: null };
+      continue;
+    }
+    // Research debits consume the cap even when the provider outcome is uncertain.
+    const research = b.debitedMicro != null;
+    const used = research ? BigInt(b.debitedMicro) : BigInt(b.settledMicro) + BigInt(b.reservedMicro);
+    const usage = research
+      ? { available: true, source: 'scout_research_google_spend', used: fmt(used) }
+      : { settled: fmt(BigInt(b.settledMicro)), reserved: fmt(BigInt(b.reservedMicro)) };
+    const remaining = cap - used;
+    budget[dimension] = { cap: fmt(cap), ...usage, remaining: fmt(remaining < 0n ? 0n : remaining), overrun: remaining < 0n };
   }
 
   const deadlineMs = i.deadlineAt ? Date.parse(i.deadlineAt) : NaN;
