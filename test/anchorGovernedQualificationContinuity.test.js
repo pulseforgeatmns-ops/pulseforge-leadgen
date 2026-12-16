@@ -9,6 +9,25 @@ const { runMaxPrioritization } = require('../packages/max/workspace/MaxPrioritiz
 const { selectRefillEntries } = require('../services/governedOutboundRefill');
 
 const crm = { prospect_id: 'contact-1', company_id: 'company-1', email: 'buyer@example.test' };
+// Exercise the real authority adapter. Only the supplied fixture records are verified.
+function evidenceFixture() {
+  const rows = [];
+  return {
+    bind(candidateId, items) {
+      return items.map(item => {
+        const id = 'source-' + rows.length;
+        rows.push({ id, tenant_id: '10', body: { candidateId, statement: item.statement },
+          metadata: { paigeEvidenceStatus: 'verified', verifiedBy: 'fixture-reviewer',
+            verifiedAt: '2026-10-21T00:00:00Z', sourceSystem: item.source, sourceRecordId: id } });
+        return { ...item, id, candidateId, tenantId: '10' };
+      });
+    },
+    read([tenant, ids]) {
+      return { rows: rows.filter(row => row.tenant_id === tenant && ids.includes(row.id)) };
+    },
+  };
+}
+
 function decisionPool(decision) {
   return { async query(sql) {
     if (sql.includes('to_regclass')) return { rows: [{ t: 'acquisition_candidate_decisions' }] };
@@ -32,7 +51,9 @@ test('current send-capable Anchor program and its child mission require acquisit
 
 test('ordinary governed Max holds office-interiors before Paige receives a ranked target', async () => {
   const persisted = [];
+  const sources = evidenceFixture();
   const pool = { async query(sql, args) {
+    if (sql.includes('FROM knowledge_evidence')) return sources.read(args);
     if (sql.includes('to_regclass')) return { rows: [{ t: 'acquisition_candidate_decisions' }] };
     if (sql.includes('INSERT INTO acquisition_candidate_decisions')) {
       persisted.push({ disposition: args[7], record: JSON.parse(args[8]), candidateId: args[2] });
@@ -46,17 +67,17 @@ test('ordinary governed Max holds office-interiors before Paige receives a ranke
     specialistInput: { structuredMission: { market: { segment: 'facility buyers' } },
       discovery: { rankedProspects: [{ id: 'candidate-1', companyId: 'company-1',
         name: 'Commercial Office Interiors LLC', vertical: 'commercial_office',
-        rationale: 'Office interiors supplier', evidence: [
+        rationale: 'Office interiors supplier', evidence: sources.bind('company-1', [
           { statement: 'Listed as office interiors', source: 'google_places', kind: 'facility_buyer' },
-        ] }] } },
+        ]) }] } },
   });
   assert.equal(result.status, 'SUCCESS');
   assert.equal(result.contributions.rankedTargets.length, 0);
   assert.equal(persisted[0].disposition, 'reject');
-  const evidence = [
+  const evidence = sources.bind('company-2', [
     { statement: 'Signs outsourcing janitorial contracts annually', source: 'public_site', kind: 'outsourcing_signal' },
     { statement: 'Facility operations manager named on leadership page', source: 'public_site', kind: 'facility_operator' },
-  ];
+  ]);
   const qualified = await runMaxPrioritization({
     mission: { id: 'daily-2', tenantId: '10', orchestrationMissionId: 'mission_anchor_trigger_events_d4485c27a777a54f886d' }, pool,
     specialistInput: { structuredMission: { market: { segment: 'facility buyers' } },
@@ -97,7 +118,9 @@ test('identity drift and unsourced pursue decisions fail closed', async () => {
 
 test('missing decision enters canonical CRM qualification and only sourced buyers proceed', async () => {
   const decisions = [];
+  const sources = evidenceFixture();
   const pool = { async query(sql, args) {
+    if (sql.includes('FROM knowledge_evidence')) return sources.read(args);
     if (sql.includes('to_regclass')) return { rows: [{ t: 'acquisition_candidate_decisions' }] };
     if (sql.includes('FROM acquisition_candidate_decisions')) return { rows: decisions.slice(-1) };
     if (sql.includes('INSERT INTO acquisition_candidate_decisions')) {
@@ -118,9 +141,21 @@ test('missing decision enters canonical CRM qualification and only sourced buyer
     { statement: 'Signs outsourcing janitorial contracts annually', source: 'public_site', kind: 'outsourcing_signal' },
     { statement: 'Facility operations manager named on leadership page', source: 'public_site', kind: 'facility_operator' },
   ];
-  const qualified = await canonicalQualificationForCandidate(pool, {
+  const unverified = await canonicalQualificationForCandidate(pool, {
     tenantId: '10', candidateId: 'company-1', crm: { ...crm, company_name: 'Example Facilities',
       acquisition_metadata: { evidence: statements,
+        targetingRationale: `${statements[0].statement} ${statements[1].statement}`,
+        targetingAlignment: { facilityBuyer: true } } },
+  });
+  assert.equal(unverified.ok, false);
+  assert.equal(unverified.decision.disposition, 'defer');
+  assert.ok(unverified.decision.record.disqualifiers.includes('evidence_scope_unverified'));
+
+  // Separate fixture for a candidate with authority. A stored hold is never reopened.
+  decisions.length = 0;
+  const qualified = await canonicalQualificationForCandidate(pool, {
+    tenantId: '10', candidateId: 'company-1', crm: { ...crm, company_name: 'Example Facilities',
+      acquisition_metadata: { evidence: sources.bind('company-1', statements),
         targetingRationale: `${statements[0].statement} ${statements[1].statement}`,
         targetingAlignment: { facilityBuyer: true } } },
   });
