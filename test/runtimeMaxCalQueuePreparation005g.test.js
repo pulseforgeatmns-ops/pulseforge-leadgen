@@ -149,3 +149,79 @@ test('005I legacy autocommit failure stays explicitly partial until inspected an
     assert.equal(receipts.at(-1).outcome, 'prepared');
     assert.equal(receipts.at(-1).committed, undefined);
   });
+
+test('005J email verification backfill rolls back and retries without losing legacy rows',
+  { timeout: 20000 }, async t => {
+    const pg = await startDisposablePostgres('005j-email-backfill-');
+    const owner = new Pool({ connectionString: pg.connectionString });
+    owner.on('error', () => {});
+    t.after(async () => { await owner.end(); await pg.stop(); });
+    const priorRole = process.env.PF_SCHEMA_PREPARATION_EXPECTED_ROLE;
+    const priorMode = process.env.PF_PREPARED_RUNTIME_SCHEMA;
+    process.env.PF_SCHEMA_PREPARATION_EXPECTED_ROLE = 'postgres';
+    process.env.PF_PREPARED_RUNTIME_SCHEMA = '0';
+    t.after(() => {
+      if (priorRole === undefined) delete process.env.PF_SCHEMA_PREPARATION_EXPECTED_ROLE;
+      else process.env.PF_SCHEMA_PREPARATION_EXPECTED_ROLE = priorRole;
+      if (priorMode === undefined) delete process.env.PF_PREPARED_RUNTIME_SCHEMA;
+      else process.env.PF_PREPARED_RUNTIME_SCHEMA = priorMode;
+    });
+    await owner.query(`CREATE TABLE prospects(id uuid PRIMARY KEY);
+      CREATE TABLE verifier_call_log(id bigserial PRIMARY KEY,email text NOT NULL,
+        vendor text NOT NULL,response_payload jsonb,duration_ms integer);
+      INSERT INTO verifier_call_log(email,vendor)
+        VALUES('legacy@synthetic.invalid','synthetic');`);
+    const receipts = [];
+    const args = { pool: owner, ensureUsersTable: async () => {},
+      ensureClientArchitecture: async () => {}, onStep: row => receipts.push(row) };
+    const action = db => require('../utils/emailVerificationSchema')
+      .ensureEmailVerificationColumns(db);
+    await assert.rejects(prepare({ ...args, steps: [[
+      'email_verification', async db => {
+        await action(db);
+        throw new Error('synthetic_after_backfill');
+      }, { transactional: true },
+    ]] }), /synthetic_after_backfill/);
+    assert.equal(receipts.at(-1).rolledBack, true);
+    assert.equal((await owner.query(`SELECT count(*)::int AS n FROM verifier_call_log`)).rows[0].n, 1);
+    assert.equal((await owner.query(`SELECT count(*)::int AS n FROM information_schema.columns
+      WHERE table_name='verifier_call_log' AND column_name='status'`)).rows[0].n, 0);
+    await prepare({ ...args, steps: [['email_verification', action, { transactional: true }]] });
+    assert.equal((await owner.query(`SELECT status FROM verifier_call_log`)).rows[0].status,
+      'unknown');
+    await prepare({ ...args, steps: [['email_verification', action, { transactional: true }]] });
+    assert.equal((await owner.query(`SELECT count(*)::int AS n FROM verifier_call_log`)).rows[0].n, 1);
+    assert.equal(receipts.at(-1).committed, true);
+  });
+
+test('005J Scout staging schema and indexes roll back together before retry',
+  { timeout: 20000 }, async t => {
+    const pg = await startDisposablePostgres('005j-scout-staging-');
+    const owner = new Pool({ connectionString: pg.connectionString });
+    owner.on('error', () => {});
+    t.after(async () => { await owner.end(); await pg.stop(); });
+    const priorRole = process.env.PF_SCHEMA_PREPARATION_EXPECTED_ROLE;
+    process.env.PF_SCHEMA_PREPARATION_EXPECTED_ROLE = 'postgres';
+    t.after(() => {
+      if (priorRole === undefined) delete process.env.PF_SCHEMA_PREPARATION_EXPECTED_ROLE;
+      else process.env.PF_SCHEMA_PREPARATION_EXPECTED_ROLE = priorRole;
+    });
+    const receipts = [];
+    const args = { pool: owner, ensureUsersTable: async () => {},
+      ensureClientArchitecture: async () => {}, onStep: row => receipts.push(row) };
+    const action = db => require('../utils/scoutUnenrichedSchema')
+      .ensureScoutUnenrichedTable(db);
+    await assert.rejects(prepare({ ...args, steps: [[
+      'scout_unenriched', async db => {
+        await action(db);
+        throw new Error('synthetic_after_index');
+      }, { transactional: true },
+    ]] }), /synthetic_after_index/);
+    assert.equal(receipts.at(-1).rolledBack, true);
+    assert.equal((await owner.query(`SELECT to_regclass('public.scout_unenriched') AS name`)).rows[0].name,
+      null);
+    await prepare({ ...args, steps: [['scout_unenriched', action, { transactional: true }]] });
+    assert.equal((await owner.query(`SELECT to_regclass('public.idx_scout_unenriched_domain') AS name`)).rows[0].name,
+      'idx_scout_unenriched_domain');
+    assert.equal(receipts.at(-1).committed, true);
+  });

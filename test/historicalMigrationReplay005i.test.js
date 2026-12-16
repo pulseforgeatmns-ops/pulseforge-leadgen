@@ -19,6 +19,13 @@ test('005I historical chain reports its operator and base-schema blockers withou
     assert.match(migration(names[0]), /\\prompt 'Type COMMIT/);
     assert.match(migration('2026-11-24-levi-scout-cycle-claim-unique.sql'),
       /CREATE UNIQUE INDEX CONCURRENTLY/);
+    const sourceCatalog = JSON.parse(fs.readFileSync(path.join(root,
+      'docs/migration/railway-source-catalog-20261117.json'), 'utf8'));
+    assert.match(sourceCatalog._warning, /METADATA ONLY/);
+    assert.ok(sourceCatalog.objects.some(row => row.schema_name === 'public'
+      && row.table_name === 'pending_comments'));
+    assert.ok(names.slice(0, 4).every(name =>
+      !/CREATE TABLE(?: IF NOT EXISTS)? pending_comments\b/i.test(migration(name))));
     const pg = await startDisposablePostgres('005i-historical-');
     const owner = new Pool({ connectionString: pg.connectionString });
     owner.on('error', () => {});

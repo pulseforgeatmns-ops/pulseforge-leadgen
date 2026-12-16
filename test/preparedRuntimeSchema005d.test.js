@@ -51,7 +51,7 @@ async function publicSchemaShape(db) {
       WHERE n.nspname='public') AS constraints`)).rows[0];
 }
 
-test('005I prepared Express and agent checks with explicit grants and backfill recovery',
+test('005J prepared Express, authorized cron, grant denial and backfill recovery',
   { timeout: 45000 }, async t => {
     assert.equal(fs.existsSync(path.join(root, '.env')), false);
     const pg = await startDisposablePostgres('005d-prepared-');
@@ -148,6 +148,7 @@ test('005I prepared Express and agent checks with explicit grants and backfill r
       .map(line => JSON.parse(line)).filter(row => row.schemaPreparationStep)
       .map(row => row.schemaPreparationStep);
     for (const name of ['agent_actions', 'monitor_state',
+      'email_verification', 'scout_unenriched', 'scout_lock',
       'scout_agent_queue', 'max_cal_queue', 'paige_pending_comments']) {
       assert.equal(receipts.find(row => row.component === name)?.committed, true, name);
     }
@@ -424,12 +425,20 @@ test('005I prepared Express and agent checks with explicit grants and backfill r
           throw new Error('stranded_hold_not_recorded');
       })().then(()=>db.end()).catch(async e=>{process.stderr.write(e.stack||e.message);
         await db.end();process.exitCode=1;});`;
+    await owner.query('REVOKE INSERT ON agent_alert_dispatches FROM lw_005g_runtime');
+    assert.throws(() => execFileSync(process.execPath,
+      ['-e', strandedReport.replaceAll('synthetic-stranded-005i', 'synthetic-denied-005j')],
+      { cwd: root, env: { ...agentEnv, ACTIVE_CLIENT_ID: '901' },
+        encoding: 'utf8', stdio: 'pipe' }), /permission denied for table agent_alert_dispatches/);
+    await owner.query('GRANT INSERT ON agent_alert_dispatches TO lw_005g_runtime');
     assert.doesNotThrow(() => execFileSync(process.execPath, ['-e', strandedReport],
       { cwd: root, env: { ...agentEnv, ACTIVE_CLIENT_ID: '901' },
         encoding: 'utf8', stdio: 'pipe' }));
     assert.equal((await owner.query(`SELECT count(*)::int AS n
       FROM agent_alert_dispatches WHERE run_id='synthetic-stranded-005i'
         AND sent=false`)).rows[0].n, 1);
+    await owner.query(`UPDATE clients SET enabled_agents=ARRAY['analytics']::text[]
+      WHERE id=901`);
     assert.deepEqual(await publicSchemaShape(owner), beforeSchema);
     const port = await freePort();
     const serverEnv = { ...ownerEnv, DATABASE_URL: runtimeUrl,
@@ -440,6 +449,7 @@ test('005I prepared Express and agent checks with explicit grants and backfill r
       SESSION_SECRET: 'synthetic-005d-session',
       ADMIN_EMAIL: 'admin@synthetic.invalid',
       ADMIN_PASSWORD: 'Synthetic-Pass-005d!',
+      CRON_SECRET: 'synthetic-cron-005j',
       STRIPE_WEBHOOK_SECRET: 'whsec_synthetic_005d',
       STRIPE_SECRET_KEY: 'sk_test_synthetic005d' };
     child = spawn(process.execPath, [path.join(root, 'server.js')], { cwd: root,
@@ -455,6 +465,22 @@ test('005I prepared Express and agent checks with explicit grants and backfill r
     assert.equal((await request(port, '/healthz')).status, 200);
     assert.equal((await request(port, '/cron/analytics')).status, 401,
     'legacy cron must refuse a missing secret before agent execution');
+    const priorAnalytics = (await owner.query(`SELECT count(*)::int AS n FROM agent_log
+      WHERE agent_name='analytics' AND action='fetch_metrics' AND client_id=901`)).rows[0].n;
+    const cronAnalytics = await request(port,
+      '/cron/analytics?client_id=901&secret=synthetic-cron-005j');
+    assert.equal(cronAnalytics.status, 200);
+    assert.equal(JSON.parse(cronAnalytics.body).success, true,
+    'authorized synthetic cron must pass tenant dispatch');
+    let cronCompleted = false;
+    for (let attempt = 0; attempt < 40; attempt++) {
+      const count = (await owner.query(`SELECT count(*)::int AS n FROM agent_log
+        WHERE agent_name='analytics' AND action='fetch_metrics' AND client_id=901`)).rows[0].n;
+      if (count > priorAnalytics) { cronCompleted = true; break; }
+      await sleep(100);
+    }
+    assert.equal(cronCompleted, true,
+      'cron success response alone must not be treated as agent completion');
     assert.equal((await request(port, '/login')).status, 200);
     const login = await request(port, '/login', 'POST',
       'email=admin%40synthetic.invalid&password=Synthetic-Pass-005d%21');
@@ -556,7 +582,7 @@ test('005I prepared Express and agent checks with explicit grants and backfill r
       });
       assert.equal(asset.driveFileId, 'synthetic-005g-file');
       assert.equal((await runtime.query('SELECT count(*)::int AS n FROM post_analytics')).rows[0].n, 1);
-      assert.equal((await runtime.query('SELECT count(*)::int AS n FROM content_performance_summary')).rows[0].n, 1);
+      assert.equal((await runtime.query('SELECT count(*)::int AS n FROM content_performance_summary')).rows[0].n, 2);
       await runtime.query(`UPDATE companies SET last_review_check=NOW()
         WHERE client_id=901 AND id='90100000-0000-4000-8000-000000000001'`);
       const setter = await require('../utils/setterVisibility').recomputeSetterVisibility(runtime,
