@@ -382,10 +382,10 @@ async function promoteRecordScoped(record, {
     (enriched.source || []).join('+'), { source_url: enriched.sourceUrl || null,
       verifier: verification.emailVerificationMethod, status: verification.emailStatus,
       resolved_at: new Date().toISOString() });
-  const businessEvidence = String(workingRecord.notes || '').match(/ \| business_evidence: (\{.*\})/);
-  if (businessEvidence) {
-    try { enrichmentProvenance.business = JSON.parse(businessEvidence[1]); } catch (_) {}
-  }
+  // Read the same bounded marker used by the gate. Later note markers
+  // (including pending contact details) are not part of business evidence.
+  const businessEvidence = queueHygiene.parseNotesPayload(workingRecord.notes, 'business_evidence');
+  if (businessEvidence) enrichmentProvenance.business = businessEvidence;
   const babrunResolution = Number(record.client_id) === 13
     ? babrunPromotionContactResolution({ enriched, verification, officialDomain: domain })
     : null;

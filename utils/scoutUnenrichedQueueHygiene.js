@@ -222,13 +222,17 @@ function deferPaidVerificationBeforeBouncer(record = {}) {
     return { reason: 'qualification_rejected', terminalize: true };
   }
 
-  if (evaluation.disposition === 'defer' && !hasSubstantiveBuyerEvidence(evidence)) {
+  // Keep the explicit source/statement requirement and use the canonical
+  // evaluator's deduplicated rows so repeated notes cannot unlock a paid call.
+  const substantive = hasSubstantiveBuyerEvidence(evidence)
+    && hasSubstantiveBuyerEvidence(evaluation.record.evidence);
+  if (evaluation.disposition === 'defer' && !substantive) {
     return { reason: 'qualification_evidence_deferred', terminalize: false };
   }
 
   const procurementMissing = facilityDecision?.procurement?.missingEvidence;
   if (Array.isArray(procurementMissing) && procurementMissing.length
-    && !hasSubstantiveBuyerEvidence(evidence)) {
+    && !substantive) {
     return { reason: 'qualification_evidence_deferred', terminalize: false };
   }
 

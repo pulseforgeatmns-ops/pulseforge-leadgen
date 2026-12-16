@@ -198,3 +198,21 @@ test('extractFacilityBuyerStatements ignores generic marketing without buyer sig
   }], 'example.com');
   assert.equal(statements.length, 0);
 });
+test('a repeated buyer statement stays deferred until independent additional evidence is available', async () => {
+  const { replenishmentPaidVerificationGate } = require('../utils/replenishmentPaidVerification');
+  const first = { source: 'company_website', statement: 'Our facilities team manages distribution operations.' };
+  const duplicate = { source: 'COMPANY_WEBSITE', statement: first.statement.toUpperCase() };
+  const record = { client_id: 10, company: 'Warehouse', domain: 'warehouse.example', vertical: 'managed_facilities',
+    notes: facilityDeferredNotes(' | business_evidence: ' + JSON.stringify({ evidence: [first, duplicate] })) };
+  const gate = row => replenishmentPaidVerificationGate('owner@warehouse.example', { record: row, clientId: 10 });
+  assert.equal(gate(record).reason, 'qualification_evidence_deferred');
+  const fetchPage = async url => ({ ok: true, status: 200, text: '<html><p>Our facilities team manages distribution operations.</p></html>', url });
+  const same = await attemptBuyerEvidenceCompletionBeforeBouncer(null, record, { fetchPage });
+  assert.equal(same.telemetry.researchAttempted, 1);
+  assert.equal(gate(same.record).allowed, false);
+  const more = await attemptBuyerEvidenceCompletionBeforeBouncer(null, same.record, {
+    fetchPage: async url => ({ ok: true, status: 200, text: '<html><p>We publish a janitorial RFP for vendors every year.</p></html>', url }),
+  });
+  assert.equal(more.telemetry.candidatesWithNewEvidence, 1);
+  assert.equal(gate(more.record).allowed, true);
+});
