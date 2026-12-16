@@ -2,7 +2,7 @@
 
 const { test } = require('node:test');
 const assert = require('node:assert/strict');
-const { Pool } = require('pg');
+const { Client, Pool } = require('pg');
 const { startDisposablePostgres } = require('./helpers/disposablePostgres');
 const { prepare, prepareMaxCalQueue } = require('../scripts/prepareRuntimeSchema005d');
 const { createReceiptStore, TABLE, SCHEMA_VERSION, stepDigest,
@@ -13,19 +13,46 @@ test('005G preparation records completed and failed steps without claiming compl
   const prior = process.env.PF_SCHEMA_PREPARATION_EXPECTED_ROLE;
   process.env.PF_SCHEMA_PREPARATION_EXPECTED_ROLE = 'synthetic_owner';
   const receipts = [];
+  const transactions = [];
+  const pool = {
+    async query(sql) {
+      assert.match(sql, /current_user AS role_name/);
+      return { rows: [{ role_name: 'synthetic_owner', can_create: true }] };
+    },
+    async connect() {
+      const trace = [];
+      const client = {
+        async query(sql) { trace.push(sql); },
+        release() { trace.push('release'); },
+      };
+      transactions.push({ client, trace });
+      return client;
+    },
+  };
+  const ownerStep = (index, name) => async (db, options) => {
+    assert.equal(db, transactions[index].client);
+    assert.equal(options.ownerPreparation, true);
+    transactions[index].trace.push(name);
+  };
   try {
     await assert.rejects(prepare({
-      pool: { query: async () => ({ rows: [{ role_name: 'synthetic_owner', can_create: true }] }) },
-      ensureUsersTable: async () => {},
-      ensureClientArchitecture: async () => {},
+      pool,
+      ensureUsersTable: ownerStep(0, 'users'),
+      ensureClientArchitecture: ownerStep(1, 'client_architecture'),
       steps: [['first', async () => {}],
         ['failed', async () => { throw new Error('synthetic_step_failure'); }]],
       onStep: receipt => receipts.push(receipt),
     }), /synthetic_step_failure/);
+    const lock = 'SELECT pg_advisory_xact_lock(20261216, 5)';
+    assert.deepEqual(transactions.map(tx => tx.trace), [
+      ['BEGIN', lock, 'users', 'COMMIT', 'release'],
+      ['BEGIN', lock, 'client_architecture', 'COMMIT', 'release'],
+    ]);
     assert.deepEqual(receipts.map(row => [row.component, row.outcome]), [
       ['users', 'prepared'], ['client_architecture', 'prepared'],
       ['first', 'prepared'], ['failed', 'failed'],
     ]);
+    assert.deepEqual(receipts.map(row => row.committed), [true, true, undefined, undefined]);
     assert.equal(receipts.at(-1).partialApplicationPossible, true);
   } finally {
     if (prior === undefined) delete process.env.PF_SCHEMA_PREPARATION_EXPECTED_ROLE;
@@ -388,19 +415,30 @@ test('005K ambiguous commit leaves its durable committed receipt for recovery in
         else process.env[name] = prior[key];
       }
     });
-    let throwAfterCommit = false;
+    const targetSql = 'CREATE TABLE committed_target(id integer)';
+    let creates = 0;
+    let injections = 0;
     const wrapped = {
       query: (...args) => owner.query(...args),
       async connect() {
         const client = await owner.connect();
+        // Arm only this checkout, after its target DDL has actually succeeded.
+        let targetTransaction = false;
         return {
           async query(sql, ...args) {
             const result = await client.query(sql, ...args);
-            if (typeof sql === 'string' && sql.includes("SET outcome='committed'")) {
-              throwAfterCommit = true;
-            } else if (sql === 'COMMIT' && throwAfterCommit) {
-              throwAfterCommit = false;
-              throw new Error('synthetic_commit_response_lost');
+            if (sql === targetSql) {
+              creates++;
+              targetTransaction = true;
+            } else if (sql === 'ROLLBACK') {
+              targetTransaction = false;
+            } else if (sql === 'COMMIT' && targetTransaction) {
+              targetTransaction = false;
+              assert.equal(result.command, 'COMMIT');
+              if (injections === 0) {
+                injections++;
+                throw new Error('synthetic_commit_response_lost');
+              }
             }
             return result;
           },
@@ -411,16 +449,32 @@ test('005K ambiguous commit leaves its durable committed receipt for recovery in
     const events = [];
     await assert.rejects(prepare({ pool: wrapped, receiptRevision: 'c'.repeat(40),
       ensureUsersTable: async () => {}, ensureClientArchitecture: async () => {},
-      steps: [['ambiguous', db => db.query('CREATE TABLE committed_target(id integer)'),
+      steps: [['ambiguous', db => db.query(targetSql),
         { transactional: true }]], onStep: row => events.push(row) }),
     /synthetic_commit_response_lost/);
-    assert.equal(events.at(-1).component, 'ambiguous');
-    assert.equal(events.at(-1).durableOutcome, 'unknown');
+    assert.equal(creates, 1);
+    assert.equal(injections, 1);
+    assert.deepEqual(events.map(row => [row.component, row.outcome, row.durableOutcome]), [
+      ['users', 'prepared', 'committed'],
+      ['client_architecture', 'prepared', 'committed'],
+      ['ambiguous', 'failed', 'unknown'],
+    ]);
+    assert.equal(events.at(-1).rolledBack, false);
     assert.equal(events.at(-1).partialApplicationPossible, true);
-    assert.equal((await owner.query(`SELECT outcome,committed_at IS NOT NULL AS committed
-      FROM ${TABLE} WHERE component='ambiguous'`)).rows[0].outcome, 'committed');
-    assert.equal((await owner.query(`SELECT to_regclass('public.committed_target') AS name`)).rows[0].name,
-      'committed_target');
+
+    // Inspect the durable result outside the pool that lost the acknowledgement.
+    const observer = new Client({ connectionString: pg.connectionString });
+    await observer.connect();
+    try {
+      const receipts = await observer.query(`SELECT outcome, committed_at IS NOT NULL AS committed,
+        retry_of FROM ${TABLE} WHERE component='ambiguous'`);
+      assert.deepEqual(receipts.rows, [{ outcome: 'committed', committed: true, retry_of: null }]);
+      const targets = await observer.query(`SELECT relname FROM pg_class
+        WHERE relnamespace='public'::regnamespace AND relname='committed_target' AND relkind='r'`);
+      assert.deepEqual(targets.rows, [{ relname: 'committed_target' }]);
+    } finally {
+      await observer.end();
+    }
   });
 
 test('005L Cal disposition backfill and acquisition target DDL recover with durable receipts',
