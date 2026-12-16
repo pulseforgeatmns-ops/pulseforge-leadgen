@@ -37,8 +37,8 @@ async function seed(owner) {
     INSERT INTO anchor_email_recovery_control VALUES(true,true,NULL);
     CREATE FUNCTION anchor_recovery_immutable() RETURNS trigger LANGUAGE plpgsql AS $$
       BEGIN RAISE EXCEPTION 'anchor_recovery_permanent_record'; END $$;
-    CREATE TABLE anchor_email_quarantines(id text, tenant_id text);
-    INSERT INTO anchor_email_quarantines VALUES ('unknown-hold','10'), ('mailbox-hold','10');
+    CREATE TABLE anchor_email_quarantines(id text, tenant_id text, decision_hash text);
+    INSERT INTO anchor_email_quarantines(id,tenant_id) VALUES ('unknown-hold','10'), ('mailbox-hold','10');
     CREATE TABLE emmett_governor_acks(id text PRIMARY KEY, payload jsonb);
     CREATE TABLE admin_only(id serial PRIMARY KEY);
   `);
@@ -227,7 +227,8 @@ test('PostgreSQL 18 restricted application startup, permissions and durable obje
   await require('../utils/businessNameShort').ensureBusinessNameShortColumns(owner);
   await owner.query(`ALTER TABLE companies ADD COLUMN IF NOT EXISTS domain text,
       ADD COLUMN IF NOT EXISTS updated_at timestamptz, ADD COLUMN IF NOT EXISTS created_at timestamptz,
-      ADD COLUMN IF NOT EXISTS industry text, ADD COLUMN IF NOT EXISTS location text;
+      ADD COLUMN IF NOT EXISTS industry text, ADD COLUMN IF NOT EXISTS location text, ADD COLUMN IF NOT EXISTS size text;
+    ALTER TABLE prospects ADD COLUMN IF NOT EXISTS employee_count_estimate integer;
     ALTER TABLE prospects ADD COLUMN IF NOT EXISTS vertical text, ADD COLUMN IF NOT EXISTS discovery_method text, ADD COLUMN IF NOT EXISTS website_url text;
     CREATE UNIQUE INDEX fixture_email_key ON prospects(email);
     ALTER TABLE agent_log ADD COLUMN IF NOT EXISTS error_msg text;
@@ -414,6 +415,15 @@ test('PostgreSQL 18 restricted application startup, permissions and durable obje
         WHERE relnamespace='public'::regnamespace AND relkind='r' AND relname LIKE 'living_workspace_%'
           AND has_any_column_privilege(current_user,oid,'SELECT,INSERT,UPDATE,REFERENCES')`);
       assert.deepEqual(tables.rows,[]);
+      for (const sql of [
+        'SELECT * FROM living_workspace_email_drafts LIMIT 0',
+        'UPDATE living_workspace_email_revisions SET id=id WHERE false',
+        'INSERT INTO living_workspace_email_content_reviews DEFAULT VALUES',
+        'SELECT * FROM living_workspace_gateway_claims LIMIT 0',
+        'DELETE FROM living_workspace_gateway_public_keys WHERE false',
+        'ALTER TABLE living_workspace_email_revisions DISABLE TRIGGER USER',
+        'ALTER TABLE living_workspace_email_drafts OWNER TO pulseforge_runtime',
+      ]) await assert.rejects(runtime.query(sql),{code:'42501'});
       for (const role of ['lw_gateway_runtime','lw_migration_owner','lw_challenge_runtime','lw_gateway_key_admin']) {
         assert.equal((await runtime.query("SELECT pg_has_role(current_user,$1,'MEMBER') AS member",[role])).rows[0].member,false);
       }

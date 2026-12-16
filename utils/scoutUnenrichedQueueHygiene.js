@@ -261,7 +261,8 @@ function buildTerminalPayload(record, reason, extra = {}) {
  * same domain or company name.
  */
 async function terminalizeEnrichmentQueueRow(db, record, reason, extra = {}) {
-  if (!record?.id || !db?.query || !shouldTerminalizeQueueRow(reason)) return false;
+  const promotion = reason === 'canonical_promotion' && extra.prospectId;
+  if (!record?.id || !db?.query || (!promotion && !shouldTerminalizeQueueRow(reason))) return false;
   const payload = buildTerminalPayload(record, reason, extra);
   const notes = appendQueueTerminalNote(record.notes, payload);
   const { rowCount } = await db.query(`
