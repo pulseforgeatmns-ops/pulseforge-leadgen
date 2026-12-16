@@ -19,6 +19,7 @@ const SCHEMA = `
   CREATE TABLE touchpoints (id SERIAL PRIMARY KEY, client_id INTEGER, prospect_id INTEGER, channel TEXT,
     action_type TEXT, created_at TIMESTAMPTZ DEFAULT NOW());
   CREATE TABLE scout_unenriched (id SERIAL PRIMARY KEY, client_id INTEGER, source TEXT,
+    company TEXT, domain TEXT, vertical TEXT, notes TEXT,
     enrichment_attempts INTEGER, last_attempt_at TIMESTAMPTZ);
 `;
 
@@ -71,5 +72,45 @@ test('replenishment reliability against PostgreSQL', { timeout: 60000 }, async t
     assert.equal(report.sections.recoveryControl.unavailable, '42P01');
     assert.equal(report.sections.controlEvents.unavailable, '42P01');
     assert.equal((await pool.query('SELECT count(*)::int AS n FROM agent_actions')).rows[0].n, before);
+  });
+
+  await t.test('Anchor first attempts progress alongside due retries within the existing batch budget', async t => {
+    const agent = require('../scoutUnenrichedEnrichmentAgent');
+    const prior = process.env.ANCHOR_RESEARCH_PROVIDERS_PAUSED;
+    delete process.env.ANCHOR_RESEARCH_PROVIDERS_PAUSED;
+    t.after(() => {
+      if (prior == null) delete process.env.ANCHOR_RESEARCH_PROVIDERS_PAUSED;
+      else process.env.ANCHOR_RESEARCH_PROVIDERS_PAUSED = prior;
+    });
+    await pool.query(`
+      INSERT INTO scout_unenriched (client_id, source, vertical, enrichment_attempts, last_attempt_at, notes)
+      VALUES (10,'governed_research_reconciliation','commercial_office',0,NULL,NULL),
+             (10,'max_buffer_replenishment','commercial_office',0,NULL,'held | queue_terminal: {}'),
+             (10,'max_buffer_replenishment','unsupported',0,NULL,NULL),
+             (10,'max_buffer_replenishment','commercial_office',1,NOW()-INTERVAL '2 days',NULL);
+      INSERT INTO scout_unenriched (client_id, company, vertical, enrichment_attempts, last_attempt_at)
+      SELECT 10, 'retry-'||i, 'commercial_office', 1, NOW()-INTERVAL '8 days'
+      FROM generate_series(1,280) i;
+      INSERT INTO scout_unenriched (client_id, company, source, vertical, enrichment_attempts)
+      SELECT 10, 'new-'||i, 'max_buffer_replenishment', 'commercial_office', 0
+      FROM generate_series(1,18) i;
+      INSERT INTO scout_unenriched (client_id, company, vertical, enrichment_attempts, last_attempt_at)
+      VALUES (13,'other-new','commercial_office',0,NULL),
+             (13,'other-retry','commercial_office',1,NOW()-INTERVAL '8 days')`);
+    const selected = [];
+    const promote = async row => {
+      selected.push(row.company);
+      return { promoted: false, reason: 'email_unresolved' };
+    };
+    const batch = { run: params => agent.run({ ...params, promote }) };
+    const pass = await _test.runEnrichmentBatches(batch, pool, 15, { tenantId: '10' });
+    assert.equal(pass.considered, 15);
+    assert.deepEqual(pass.summaries.map(s => s.considered), [5, 5, 5]);
+    assert.deepEqual(selected.filter(name => name?.startsWith('new-')), ['new-1', 'new-2', 'new-3']);
+    assert.deepEqual(selected.filter(name => name?.startsWith('retry-')),
+      Array.from({ length: 12 }, (_, i) => `retry-${i + 1}`));
+    assert.equal(pass.promoted, 0);
+    await agent.run({ db: pool, client_id: 13, limit: 1, promote });
+    assert.equal(selected.at(-1), 'other-retry');
   });
 });

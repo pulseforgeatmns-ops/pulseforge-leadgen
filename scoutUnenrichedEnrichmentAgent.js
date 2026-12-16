@@ -192,13 +192,21 @@ async function runScoped(params = {}) {
   await ensureScoutUnenrichedTable(db);
   await ensureEmailVerificationColumns(db);
 
+  // Anchor inserts first attempts with a NULL timestamp. PostgreSQL sorts
+  // those behind every dated retry. Move just the first eligible untried
+  // row ahead of the backlog, preserving the order of the remaining slots.
+  const firstAttemptPriority = clientId === ANCHOR_CLIENT_ID ? `
+    CASE WHEN COALESCE(enrichment_attempts, 0) = 0 AND ROW_NUMBER() OVER (
+      PARTITION BY COALESCE(enrichment_attempts, 0) = 0
+      ORDER BY last_attempt_at ASC, id ASC
+    ) = 1 THEN 0 ELSE 1 END,` : '';
   const rows = await db.query(`
     SELECT *
     FROM scout_unenriched
     WHERE client_id = $1
       AND COALESCE(source,'') <> 'governed_research_reconciliation'
       AND (${ENRICHMENT_ELIGIBILITY_SQL}) = 'eligible_now'
-    ORDER BY last_attempt_at ASC, id ASC
+    ORDER BY ${firstAttemptPriority} last_attempt_at ASC, id ASC
     LIMIT $4
   `, [clientId, maxAttempts, retryHours, limit, verticals]);
 
