@@ -114,14 +114,32 @@ function forgetUser(userId) {
   for (const key of verified.keys()) if (key.startsWith(`${userId}:`)) verified.delete(key);
 }
 
+// Optional, default-off 004U observer. Existing session and tenant authority
+// remains the source of truth even when no challenge credential is installed.
+async function invalidateReviewChallengesForSession(req, reason) {
+  const observer = req?.app?.locals?.livingWorkspaceChallengeLifecycle;
+  if (!observer) return { configured: false, count: 0 };
+  if (typeof observer.invalidateRequest !== 'function')
+    throw new Error('review_challenge_lifecycle_unavailable');
+  return { configured: true, count: await observer.invalidateRequest(req, reason) };
+}
+
 // Deletes every stored session of this account (optionally keeping the
 // caller's own, already re-bound session). Call after deactivation, deletion,
 // a password reset, or a role/tenant change.
-async function revokeUserSessions(db, userId, { exceptSid = null } = {}) {
+async function revokeUserSessions(db, userId, { exceptSid = null,
+  challengeLifecycle = null } = {}) {
   forgetUser(userId);
   const { rowCount } = await db.query(`DELETE FROM "session" WHERE sess::jsonb #>> '{user,id}' = $1
     AND ($2::text IS NULL OR sid <> $2)`, [String(userId), exceptSid]);
   forgetUser(userId);
+  if (challengeLifecycle) {
+    if (typeof challengeLifecycle.invalidateActor !== 'function')
+      throw new Error('review_challenge_lifecycle_unavailable');
+    // Session rows have already been removed. An observer outage cannot make
+    // any old challenge usable; report it for a later explicit retry.
+    await challengeLifecycle.invalidateActor(userId);
+  }
   return rowCount;
 }
 
@@ -137,7 +155,9 @@ function accountStillMatches(row, session) {
 function endSession(req, next) {
   // Regenerate (not destroy) so downstream handlers still see an empty session
   // and treat the request as signed out; the old row is deleted from the store.
-  req.session.regenerate(error => next(error));
+  invalidateReviewChallengesForSession(req, 'invalidated_authority')
+    .catch(() => { /* regeneration still revokes the session */ })
+    .finally(() => req.session.regenerate(error => next(error)));
 }
 
 function createSessionAccountGuard({ pool, intervalMs = REVALIDATE_INTERVAL_MS, now = () => Date.now() } = {}) {
@@ -180,5 +200,6 @@ module.exports = {
   applyLoginPersistence,
   createSessionAccountGuard,
   revokeUserSessions,
+  invalidateReviewChallengesForSession,
   forgetUser,
 };

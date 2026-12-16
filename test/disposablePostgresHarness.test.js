@@ -10,6 +10,7 @@ const { promisify } = require('node:util');
 const { Pool } = require('pg');
 const {
   PORT_LOCK_DIRECTORY,
+  processAlive,
   releasePortLock,
   reservePort,
   startDisposablePostgres,
@@ -39,15 +40,6 @@ function tmpEntriesWithPrefix(prefix) {
     }
   }
   return matches;
-}
-
-function processAlive(pid) {
-  try {
-    process.kill(pid, 0);
-    return true;
-  } catch (error) {
-    return error.code === 'EPERM';
-  }
 }
 
 function assertFullyCleaned(instance) {

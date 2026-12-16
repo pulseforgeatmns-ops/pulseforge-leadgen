@@ -8,6 +8,18 @@ const defaultPool = require('../db');
 
 async function ensureOperatorScorecardSchema(pool = defaultPool) {
   if (require('../utils/runtimeSchema').managedSchema()) return;
+  if (process.env.PF_PREPARED_RUNTIME_SCHEMA === '1') {
+    const { requireColumns } = require('../utils/preparedRuntimeSchema');
+    await requireColumns(pool, 'operator_scorecards', [
+      'id', 'tenant_id', 'client_id', 'status', 'version', 'payload',
+      'is_runtime', 'approved_at', 'approved_by', 'created_at', 'updated_at',
+    ]);
+    await requireColumns(pool, 'operator_scorecard_learning', [
+      'id', 'tenant_id', 'client_id', 'scorecard_id', 'metric_key',
+      'action', 'payload', 'created_at',
+    ]);
+    return;
+  }
   await pool.query(`
     CREATE TABLE IF NOT EXISTS operator_scorecards (
       id TEXT PRIMARY KEY,

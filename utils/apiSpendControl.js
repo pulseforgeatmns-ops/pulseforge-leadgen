@@ -35,15 +35,29 @@ function label(value, fallback) {
   const text = String(value || fallback || 'unknown');
   return /^[a-zA-Z0-9_.:/ -]{1,120}$/.test(text) ? text : (fallback || 'unknown');
 }
-async function ensureApiUsageSchema(db = defaultDb()) {
+async function ensureApiUsageSchema(db = defaultDb(), { ownerPreparation = false } = {}) {
   if (require('./runtimeSchema').managedSchema()) return assertApiUsageSchema(db);
   if (isHermeticOfflineDatabaseUrl()) throw offlineApiSpendError();
-  if (!ready.has(db)) {
-    const promise = (async () => {
+  if (process.env.PF_PREPARED_RUNTIME_SCHEMA === '1') {
+    const readySchema = require('./preparedRuntimeSchema');
+    await assertApiUsageSchema(db);
+    await readySchema.requireColumns(db, 'api_spend_policy_changes', [
+      'id', 'provider', 'actor', 'before_policy', 'after_policy', 'created_at',
+    ]);
+    await readySchema.requireConstraint(db, 'api_usage_events', 'api_usage_events_provider_check');
+    await readySchema.requireConstraint(db, 'api_spend_policies', 'api_spend_policies_provider_check');
+    await readySchema.requireIndex(db, 'api_usage_events', 'api_usage_events_provider_time_idx');
+    await readySchema.requireIndex(db, 'api_usage_events', 'api_usage_events_tenant_time_idx');
+    return;
+  }
+  const action = async () => {
       await db.query(readFileSync(path.join(__dirname, '../migrations/2026-10-14-api-usage-control.sql'), 'utf8'));
       await db.query(readFileSync(path.join(__dirname, '../migrations/2026-12-03-bouncer-api-spend.sql'), 'utf8'));
       await db.query(readFileSync(path.join(__dirname, '../migrations/2026-12-09-paige-openai-api-spend.sql'), 'utf8'));
-    })().catch((err) => {
+  };
+  if (ownerPreparation) return action();
+  if (!ready.has(db)) {
+    const promise = action().catch((err) => {
       ready.delete(db);
       throw err;
     });

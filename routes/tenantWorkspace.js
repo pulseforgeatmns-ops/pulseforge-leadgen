@@ -183,6 +183,14 @@ router.post('/api/v1/tenant/activate', requireOperator, async (req, res) => {
     if (!active) {
       return res.status(404).json({ error: 'tenant_not_found', message: 'Client not found' });
     }
+    if (String(req.session?.active_client_id) !== String(clientId)) {
+      try {
+        await require('../utils/sessionLifecycle').invalidateReviewChallengesForSession(
+          req, 'invalidated_tenant');
+      } catch {
+        return res.status(503).json({ error: 'review_challenge_invalidation_unavailable' });
+      }
+    }
     activateTenant(req.session, clientId);
     const snapshot = await getTenantWorkspace({ pool, clientId });
     noStore(res);
