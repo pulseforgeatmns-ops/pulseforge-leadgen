@@ -40,6 +40,18 @@ GRANT INSERT (id, provider, agent_name, tenant_id, mission_id, operation,
   ON api_usage_events TO lw_005g_runtime;
 GRANT UPDATE (status, estimated_usd, usage, http_status, model, finished_at)
   ON api_usage_events TO lw_005g_runtime;
+-- 005V synthetic Places text-search terminal path: recordPlacesRequest inserts
+-- one attribution row after spend settlement. The restricted test demonstrates
+-- denial without the table INSERT and requires only this BIGSERIAL sequence.
+GRANT INSERT (caller, feature, mission_id, mission_stage, tenant_id,
+  execution_id, operator_id, trigger_mode, endpoint, is_autocomplete,
+  is_nearby_search, is_find_place, cost_class, http_status, google_status,
+  latency_ms, hypothesis_id, hypothesis_label, evidence_requirement,
+  investigation_task, provider_id, cache_hit, cache_miss, cache_age,
+  cache_key, cache_strategy, original_query, normalized_query,
+  businesses_returned, businesses_accepted, candidates_created,
+  qualified_candidates) ON places_api_requests TO lw_005g_runtime;
+GRANT USAGE ON SEQUENCE places_api_requests_id_seq TO lw_005g_runtime;
 GRANT SELECT (id, ran_at) ON agent_log TO lw_005g_runtime;
 -- 005M: Max's existing enrichment signal write, after the canonical Max
 -- migration has been applied by the owner. No decision or execution grant.
