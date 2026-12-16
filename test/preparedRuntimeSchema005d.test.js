@@ -156,6 +156,7 @@ test('005J prepared Express, authorized cron, grant denial and backfill recovery
       .map(row => row.schemaPreparationStep);
     for (const name of ['agent_actions', 'monitor_state',
       'call_disposition', 'acquisition_targets', 'business_name_short',
+      'scout_personalization', 'client_playbooks',
       'email_verification', 'scout_unenriched', 'scout_lock',
       'scout_agent_queue', 'max_cal_queue', 'paige_pending_comments']) {
       assert.equal(receipts.find(row => row.component === name)?.committed, true, name);

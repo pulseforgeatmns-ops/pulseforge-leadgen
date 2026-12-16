@@ -34,6 +34,7 @@ test('005M canonical Max signal migration supports restricted write, rollback, a
       REVOKE CREATE ON SCHEMA public FROM PUBLIC;
       GRANT CONNECT ON DATABASE postgres TO lw_005m_max;
       GRANT USAGE ON SCHEMA public TO lw_005m_max;
+      GRANT SELECT (id,client_id) ON prospects TO lw_005m_max;
       GRANT SELECT (id,created_at) ON prospect_signal_events TO lw_005m_max;`);
     runtime = new Pool({ connectionString: pg.connectionString.replace(
       'postgres@', 'lw_005m_max@') });
@@ -42,6 +43,23 @@ test('005M canonical Max signal migration supports restricted write, rollback, a
       company_id: companyId, event_type: 'email_proxy_opened',
       event_timestamp: '2026-12-16T00:00:00.000Z', source: 'synthetic',
       source_record_id: '005m-signal-1', metadata: { provenance: 'live' } };
+    await owner.query(`REVOKE SELECT (id,client_id) ON prospects
+      FROM lw_005m_max`);
+    await assert.rejects(ingestNormalizedSignal(signal, { db: runtime,
+      evaluate: false }), { code: '42501' });
+    await owner.query(`GRANT SELECT (id,client_id) ON prospects
+      TO lw_005m_max`);
+    await owner.query(`INSERT INTO clients(id,name)
+      VALUES(902,'Other synthetic tenant')`);
+    await assert.rejects(ingestNormalizedSignal({ ...signal,
+      client_id: 902, source_record_id: 'cross-tenant' },
+    { db: runtime, evaluate: false }),
+    { code: 'MAX_SIGNAL_PROSPECT_TENANT_MISMATCH' });
+    await assert.rejects(ingestNormalizedSignal({ ...signal,
+      prospect_id: '90100000-0000-4000-8000-000000000099',
+      source_record_id: 'missing-prospect' },
+    { db: runtime, evaluate: false }),
+    { code: 'MAX_SIGNAL_PROSPECT_TENANT_MISMATCH' });
     await assert.rejects(ingestNormalizedSignal(signal, { db: runtime,
       evaluate: false }), { code: '42501' });
     assert.equal((await owner.query(`SELECT count(*)::int AS n
