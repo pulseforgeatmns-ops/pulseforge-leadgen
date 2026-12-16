@@ -500,7 +500,14 @@ test('Scout fixed queue recovery under the production restrictions', {timeout:12
     }
   });
   await t.test('existing weekday tick executes the reviewed ordinary writer cohort through the real queue path',async sub=>{
-    await reset();
+    await reset({admit:false});
+    // Admission and the later promotion are ordered by decided_at. Keep
+    // both on the fixture clock even after the runner passes the test date.
+    sub.mock.timers.enable({apis:['Date'],now:Date.parse(time)-60000});
+    for(const packet of batch) assert.equal((await submit(packet)).applied,true);
+    const plan = await P.inspect(db);
+    assert.equal(plan.eligible,5,JSON.stringify(plan));
+    arm(approved(plan.proposal));
     const shared = require('../db');
     const calls=[];
     const {startAnchorUnenrichedEnrichmentScheduler} = require('../scoutUnenrichedEnrichmentAgent');
@@ -512,7 +519,7 @@ test('Scout fixed queue recovery under the production restrictions', {timeout:12
     timer.mock.restore();initial.mock.restore();
     sub.mock.method(shared,'connect',db.connect);
     sub.mock.method(shared,'query',db.query);
-    sub.mock.timers.enable({apis:['Date'],now:Date.parse(time)});
+    sub.mock.timers.setTime(Date.parse(time));
     await calls[0].fn();
     await calls[0].fn();
     const [score]=await q(QUERIES.queueRecovery,[10,7]);
