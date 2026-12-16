@@ -733,11 +733,15 @@ async function enrichWithHunter(domain) {
     console.warn('[WARN] Hunter key not set — skipping Hunter enrichment');
     return null;
   }
+  const budget = require('./services/anchorTriggerEventResearchBudget').getResearchBudgetScope();
   try {
     assertResearchProviderAllowed('hunter');
-    const res = await axios.get('https://api.hunter.io/v2/domain-search', {
-      params: { domain, api_key: HUNTER_KEY, limit: 10 }, timeout: 8000
-    });
+    const params = { domain, api_key: HUNTER_KEY, limit: 10 };
+    const res = budget
+      ? await require('./utils/hunterSpend').meteredHunterDomainSearch({
+        params, timeout: 8000, tenantId: budget.authorization.tenantId, agentName: 'scout', axiosImpl: axios,
+      })
+      : await axios.get('https://api.hunter.io/v2/domain-search', { params, timeout: 8000 });
     const emails = res.data?.data?.emails || [];
     if (!emails.length) return null;
     const { selectHunterDomainSearchMatch } = require('./utils/contactRoleMatching');
@@ -746,6 +750,8 @@ async function enrichWithHunter(domain) {
       jobTitle: CONFIG.jobTitle,
     });
   } catch (err) {
+    // A denied or ambiguous mission attempt must not trigger another provider.
+    if (budget) throw err;
     rethrowResearchProviderControl(err);
     return null;
   }

@@ -275,3 +275,38 @@ test('failure and retry paths keep attribution and still count against caps and 
   assert.ok(usage.cycleUsd >= 0.025, 'Places attempts counted in the shared ceiling');
   assert.ok(usage.cycleUsd + serpHeadroom <= 0.3 + 1e-9);
 });
+
+test('Scout Hunter contact resolution consumes the mission allowance before HTTP, including after restart', { timeout: 120_000 }, async t => {
+  const pool = await startPg(t, 'scout-hunter-mission-');
+  const { enrichWithHunter } = require('../leadgen');
+  const { withResearchProviderScope } = require('../utils/anchorResearchProviderPause');
+  const mission = 'mission_scout_hunter';
+  const key = process.env.HUNTER_API_KEY;
+  process.env.HUNTER_API_KEY = 'fixture-only';
+  t.after(() => { if (key == null) delete process.env.HUNTER_API_KEY; else process.env.HUNTER_API_KEY = key; });
+  await pool.query(`INSERT INTO api_spend_policies (provider,paused,daily_request_limit,monthly_request_limit,updated_by)
+    VALUES ('hunter',false,10,10,'test') ON CONFLICT (provider) DO UPDATE SET paused=false,daily_request_limit=10,monthly_request_limit=10`);
+  let http = 0;
+  t.mock.method(require('axios'), 'get', async () => {
+    http++;
+    const rows = await usageRows(pool, mission);
+    assert.equal(rows.at(-1)?.status, 'reserved');
+    if (http === 2) throw new Error('ambiguous fixture outcome');
+    return { status: 200, data: { data: { emails: [] } } };
+  });
+  // Fresh admission object on each invocation, with the same persisted cycle.
+  const run = (cycle, hunter) => withResearchProviderScope('10', () => budget.withResearchBudgetScope(
+    admissionFor(pool, mission, cycle, { contactEnrichment: { hunter } }),
+    () => enrichWithHunter('warehouse.example')));
+  const denied = { code: 'anchor_trigger_research_enrichment_not_authorized' };
+  await assert.rejects(run('disabled', 0), denied);
+  assert.equal(http, 0);
+  assert.equal(await run('success', 1), null);
+  await assert.rejects(run('success', 1), denied);
+  await assert.rejects(run('uncertain', 1), /ambiguous fixture outcome/);
+  await assert.rejects(run('uncertain', 1), denied);
+  assert.equal(http, 2);
+  const rows = await usageRows(pool, mission);
+  assert.deepEqual(rows.map(row => [row.provider, row.usage.cycleId, row.status]),
+    [['hunter', 'success', 'ok'], ['hunter', 'uncertain', 'uncertain']]);
+});
