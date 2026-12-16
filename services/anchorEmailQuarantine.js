@@ -110,6 +110,21 @@ async function assertPreContactNotQuarantined(db, { tenantId, candidateId, queue
   if (String(tenantId) !== '10' || !/^[1-9][0-9]*$/.test(String(candidateId || ''))
     || !text(String(queueId || '')) || !text(String(premisesKey || '')))
     fail('anchor_quarantine_candidate_identity_required');
+  return verifyPreContact(db, { candidateId, companyName, companyDomain, website });
+}
+
+// Raw max_buffer_replenishment rows have UUIDs, not reconciliation candidate
+// numbers. Bind the actual queue row before applying the same alias checks.
+async function assertQueueNotQuarantined(db, { tenantId, candidateId, queueId, companyName, companyDomain, website }) {
+  if (tenantId !== '10' || !queueId || queueId !== candidateId) fail('anchor_quarantine_candidate_identity_required');
+  const {rows} = await db.query("SELECT * FROM scout_unenriched WHERE id=$1 AND client_id=10 AND source='max_buffer_replenishment'", [queueId]);
+  if (rows.length !== 1 || rows[0].company !== companyName || rows[0].website_url !== website ||
+    require('../utils/canonicalEmailEligibility').resolveOfficialEnrichmentDomain(rows[0]) !== companyDomain)
+    fail('anchor_quarantine_candidate_identity_required');
+  return verifyPreContact(db, { candidateId, companyName, companyDomain, website });
+}
+
+async function verifyPreContact(db, { candidateId, companyName, companyDomain, website }) {
   const identity = companyIdentity({ name: companyName, domain: companyDomain, website });
   const { rows } = await db.query('SELECT * FROM anchor_email_quarantines WHERE tenant_id=$1 ORDER BY item_id', ['10']);
   if (rows.some(q => !verifiedQuarantine(q))) fail('anchor_quarantine_invalid_record');
@@ -264,6 +279,6 @@ async function applyQuarantine(pool, input) {
   return result?.halted ? { ...result, outcome: 'UNKNOWN', retryAllowed: false, applied: false } : result;
 }
 module.exports = { RECOVERY_LOCK_KEY, DECISION_KEYS, normalizeDecision, decisionHash, validAttemptToken,
-  requireQuarantine, assertNotQuarantined, assertCandidateNotQuarantined, assertPreContactNotQuarantined,
+  requireQuarantine, assertNotQuarantined, assertCandidateNotQuarantined, assertPreContactNotQuarantined, assertQueueNotQuarantined,
   listUnresolved, classifyBlockingRows, inspectQuarantine, applyQuarantine, identityLockKeys,
   companyIdentity, authoritativeDomain };

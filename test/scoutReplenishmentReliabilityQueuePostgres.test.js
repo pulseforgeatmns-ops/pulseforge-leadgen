@@ -1,0 +1,603 @@
+'use strict';
+const guard = require('./helpers/denyExternalProviders.cjs');
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const {startDisposablePostgres} = require('./helpers/disposablePostgres');
+const {createTrackedPostgresPool,closePostgresFixture} = require('./helpers/closePostgresPool');
+const P = require('../services/scoutQueueRecoveryPolicy');
+const recovery = require('../services/scoutQueueRecovery');
+const {assertResearchProviderAllowed} = require('../utils/anchorResearchProviderPause');
+const {hash} = require('../packages/acquisition-mission/DailyOutboundPolicy');
+const {QUERIES} = require('../scripts/anchorScoutScorecard');
+const targeting = require('../config/anchorTriggerEventTargeting');
+const {targetingStrategyHash,resolveTriggerEventTargeting} = require('../packages/acquisition-mission/AnchorTriggerEventTargeting');
+
+const schema = `
+CREATE TABLE clients(id integer,active boolean,service_area text);
+INSERT INTO clients VALUES (10,true,'Manchester, NH');
+CREATE TABLE acquisition_outbound_programs(id text,tenant_id text,mode text,source_mission_id text,policy jsonb,authorized_at timestamptz);
+INSERT INTO acquisition_outbound_programs VALUES ('anchor','10','shadow','m','{}',now());
+CREATE TABLE acquisition_missions(id text,tenant_id text,objective text,target_segment text,status text,payload jsonb);
+CREATE TABLE acquisition_outbound_events(id text primary key,tenant_id text,program_id text,event_type text,payload jsonb,created_at timestamptz default now());
+CREATE TABLE acquisition_outbound_lifecycle(tenant_id text,company_id text,suppressed boolean,state text,email text);
+CREATE TABLE acquisition_outbound_items(tenant_id text,attempted_at timestamptz,id text,email text,company_id text,
+  envelope_id text,prospect_id text,candidate_id text,status text,reason text);
+CREATE TABLE acquisition_outbound_envelopes(id text,tenant_id text,program_id text,mission_id text,revision text);
+CREATE TABLE acquisition_mission_outbound_executions(tenant_id text,status text,mission_id text,payload jsonb,prospect_id text,id text);
+CREATE TABLE anchor_email_quarantines(tenant_id text,item_id text);
+CREATE TABLE anchor_email_recovery_control(singleton boolean,maintenance_armed boolean,manifest jsonb);
+INSERT INTO anchor_email_recovery_control VALUES(true,true,null);
+CREATE TABLE anchor_email_recovery_retirements(id text,tenant_id text,approval_ref text,operator_id text,decision_hash text,evidence jsonb);
+CREATE TABLE scout_unenriched(id uuid primary key default gen_random_uuid(),client_id integer,company text,website_url text,domain text,
+  vertical text,location text,source text,enrichment_attempts integer,last_attempt_at timestamptz,notes text);
+CREATE TABLE companies(id serial primary key, name text,business_name_short text,business_name_short_confidence text,
+  business_name_short_flags text[],domain text,website text,industry text,location text,client_id integer,created_at timestamptz,updated_at timestamptz);
+CREATE TABLE prospects(id serial primary key,company_id int,first_name text,last_name text,email text unique,phone text,status text,source text,
+ icp_score int,notes text,vertical text,client_id integer,service_area_match text,discovery_method text,website_url text,
+ email_verified boolean,email_verification_method text,verified_at timestamptz,do_not_contact boolean,
+ email_status text,verifier_response jsonb,verifier_checked_at timestamptz,enrichment_provenance jsonb,
+ acquisition_metadata jsonb,assigned_ao_id int,last_contacted_at timestamptz,closer_id int,last_reply_at timestamptz,updated_at timestamptz,
+ ao_outreach_review_required boolean default false);
+CREATE TABLE ao_leads(id int,client_id int,business_name text,crm_prospect_id int);
+CREATE TABLE ao_contacts(lead_id int,email text);
+CREATE TABLE ao_prospect_tasks(client_id int,prospect_id int);
+CREATE TABLE touchpoints(client_id int,prospect_id int,action_type text);
+
+CREATE TABLE verifier_call_log(vendor text,email text,status text,response_payload jsonb,duration_ms integer);
+CREATE TABLE anchor_trigger_event_records(tenant_id text,mission_id text,targeting_hash text);
+`;
+
+test('Scout fixed queue recovery under the production restrictions', {timeout:120000}, async t => {
+  const server = await startDisposablePostgres('scout-queue-');
+  assert.equal(new URL(server.connectionString).hostname,'127.0.0.1');
+  const saved = {...process.env};
+  process.env.DATABASE_URL = server.connectionString;
+  t.after(()=>{
+    for (const k of Object.keys(process.env)) if (!(k in saved)) delete process.env[k];
+    Object.assign(process.env,saved);
+  });
+  const pool = createTrackedPostgresPool({connectionString:server.connectionString});
+  t.after(()=>closePostgresFixture(pool,server));
+  const q = async (s,args) => (await pool.query(s,args)).rows;
+  const sql = file => fs.readFileSync(require.resolve('../migrations/'+file),'utf8');
+  await q(schema);
+  const graph=sql('2026-07-26-knowledge-graph-persistent.sql');
+  await q(graph.slice(graph.indexOf('CREATE TABLE IF NOT EXISTS knowledge_evidence'),graph.indexOf('CREATE TABLE IF NOT EXISTS knowledge_claims')));
+  for (const f of ['2026-10-14-api-usage-control.sql','2026-12-03-bouncer-api-spend.sql','2026-12-07-serpapi-api-spend-provider.sql'])
+    await q(sql(f));
+  const decisions = sql('2026-12-02-anchor-acquisition-candidate-decisions.sql');
+  await q(decisions.slice(decisions.indexOf('CREATE TABLE'),decisions.indexOf('COMMIT;')));
+  const retired = {version:1,tenantId:'10',approvalRef:'test',operatorId:'fixture',controlArmed:true,controlManifestNull:true,unresolvedBlocking:0};
+  await q("INSERT INTO anchor_email_recovery_retirements VALUES ($1,'10','test','fixture',$2,$3)",['retirement_'+hash(retired),hash(retired),retired]);
+  const strategy = {specId:targeting.SPEC_ID,version:targeting.TARGETING_VERSION,enabled:true,geography:{cities:[...targeting.SERVICE_CITIES],state:'NH'}};
+  const structuredMission = {immutable:true,targetingStrategy:strategy,geography:{cities:['Manchester']},market:{segment:'managed_facilities'}};
+  const targetingHash = targetingStrategyHash(resolveTriggerEventTargeting({payload:{structuredMission}}));
+  structuredMission.triggerEventResearchBudget = {authorized:true,targetingHash,limits:{cycleUsd:0.4,google_places:{text_search:0,place_details:0},serpQueries:0,contactEnrichment:P.limits}};
+  await q("INSERT INTO acquisition_missions VALUES ('m','10','test','managed_facilities','active',$1)",[{id:'m',tenantId:'10',structuredMission}]);
+  await q("INSERT INTO anchor_trigger_event_records VALUES ('10','m',$1)",[targetingHash]);
+  await q(`INSERT INTO api_spend_policies(provider,paused,daily_request_limit,monthly_request_limit,updated_by)
+    VALUES ('hunter',false,20,200,'test'),('bouncer',false,20,200,'test')
+    ON CONFLICT(provider) DO UPDATE SET paused=false,daily_request_limit=20,monthly_request_limit=200`);
+
+  const env = process.env;
+  Object.assign(env,P.controls,{RENDER_GIT_COMMIT:'a'.repeat(40),HUNTER_API_KEY:'fixture',BOUNCER_API_KEY:'fixture',BOUNCER_ENABLED:'true'});
+  delete env.SCOUT_P0_QUEUE_ENABLED;
+  delete env.SCOUT_P0_QUEUE_AUTHORITY;
+  delete env.ANCHOR_EMAIL_RECOVERY_MANIFEST_ID;
+  delete env.ANCHOR_EMAIL_SCOPED_RESUME_ID;
+  const start = '2026-12-16';
+  let time, a, hunter, bouncer, duringLookup, duringVerify;
+  // Only substitute the wall clock in the isolated client. All locks,
+  // accounting, classification, ownership and writes execute on PostgreSQL.
+  const db = {query:(s,args)=>s.includes('FROM clock_timestamp() t') ?
+    pool.query(s.replace('FROM clock_timestamp() t','FROM (SELECT $1::timestamptz AS t) fixture'),[time]):pool.query(s,args),async connect(){
+    const client = await pool.connect();
+    return {release:x=>client.release(x),query:(s,p)=>s.includes('FROM clock_timestamp() t')
+      ? client.query(s.replace('FROM clock_timestamp() t','FROM (SELECT $1::timestamptz AS t) fixture'),[time])
+      : client.query(s,p)};
+  }};
+  const run = () => recovery.runScheduled(db);
+  const arm = obj => {env.SCOUT_P0_QUEUE_ENABLED='true';env.SCOUT_P0_QUEUE_AUTHORITY=JSON.stringify(obj)};
+  const days = P.dates(start);
+  const quote = {verified:true,maxMicros:200000,reference:'fixture-contract',verifiedAt:'2026-12-01T12:00:00Z',validUntil:'2026-12-24T12:00:00Z'};
+  const crypto = require('node:crypto');
+  const {canonicalJson} = require('../services/scoutCandidateTickets');
+  const {operation,processAdmission} = require('../services/scoutQueueAdmission');
+  const {hash:queueHash} = require('../services/scoutBoundedAcquisitionBudget');
+  const {statementHash} = require('../services/paigeGovernancePolicy');
+  const {persistDiscoveredCompanies} = require('../services/maxOutboundControlLoop');
+  const {GovernedOutboundStore} = require('../services/governedOutboundStore');
+  const B = require('../services/scoutFacilityBuyerEvidenceCompletion');
+  const {privateKey,publicKey} = crypto.generateKeyPairSync('ed25519');
+  env.SCOUT_P0_QUEUE_REVIEWER = JSON.stringify({id:'independent-reviewer',
+    publicKey:publicKey.export({format:'pem',type:'spki'})});
+  const sign = review => crypto.sign(null,Buffer.from(canonicalJson(review)),privateKey).toString('base64');
+  const reviewed = row => {
+    const sourceUrl = 'https://'+row.domain+'/';
+    const statements = [
+      row.company+' operates commercial office facilities in Manchester.',
+      'The facilities director purchases cleaning services for '+row.company+'.',
+    ];
+    const text = '<html><body><p>'+statements.join(' ')+'</p></body></html>';
+    const review = {tenantId:'10',candidateId:row.id,queueHash:queueHash(row),verifiedBy:'independent-reviewer',
+      verifiedAt:'2026-12-16T20:00:00Z',pages:[{sourceSystem:'company_website',sourceRecordId:'snapshot-'+row.id,
+        sourceUrl,snapshotSha256:crypto.createHash('sha256').update(text).digest('hex'),
+        capturedAt:'2026-12-16T19:30:00Z',statements:statements.map(statementHash)}]};
+    return {operation,expiresAt:'2026-12-23T00:00:00Z',review,signature:sign(review),captures:[text]};
+  };
+  const submit = async packet=>{
+    const plan = await processAdmission(db,packet);
+    assert.equal(plan.applied,false);
+    return processAdmission(db,packet,{planHash:plan.planHash,approvalRef:'approval-'+packet.review.candidateId,approvedBy:'operator'});
+  };
+  let batch;
+  const approved = proposal => ({...proposal,release:env.RENDER_GIT_COMMIT,approvalRef:'test-only',start,
+    internalHandoff:true,prices:{hunter:quote,bouncer:quote}});
+  const reset = async ({admit=true,pending=false,count=5}={}) => {
+    time = start+'T22:01:00Z';
+    hunter = bouncer = 0;
+    duringLookup = duringVerify = null;
+    delete env.SCOUT_P0_QUEUE_ENABLED;
+    delete env.SCOUT_P0_QUEUE_AUTHORITY;
+    await q('TRUNCATE acquisition_outbound_events,api_usage_events,knowledge_evidence,scout_unenriched,prospects,companies,acquisition_candidate_decisions,verifier_call_log,ao_leads,acquisition_outbound_lifecycle,anchor_email_quarantines');
+    const companies = Array.from({length:count},(_,i)=>({name:'Plant '+(i+1),domain:'plant'+(i+1)+'.example',
+      website:'https://plant'+(i+1)+'.example/',location:'Manchester, NH',description:'Commercial office building',vertical:'commercial_office'}));
+    const ctx = await P.binding(pool);
+    const acquired = await persistDiscoveredCompanies(pool,new GovernedOutboundStore(pool,'10'),{
+      companies,tenantId:'10',scoutContext:{scope:ctx.scope,source:ctx.source,program:ctx.program,
+        allowedCities:['Manchester'],serviceAreas:['Manchester'],clientId:10}});
+    assert.equal(acquired.inserted,count,JSON.stringify(acquired));
+    batch = [];
+    for(const row of await q('SELECT * FROM scout_unenriched ORDER BY id')){
+      assert.equal(row.source,'max_buffer_replenishment');
+      assert.doesNotMatch(row.notes,/facility_decision/);
+      const text=reviewed(row).captures[0];
+      t.mock.timers.enable({apis:['Date'],now:Date.parse('2026-12-15T15:00:00Z')});
+      let result;
+      try {
+        result=await B.attemptBuyerEvidenceCompletionBeforeBouncer(pool,row,{
+          fetchPage:async url=>({url,ok:true,status:200,text})});
+      } finally {t.mock.timers.reset()}
+      assert.equal(result.deferral,null);
+      let notes=result.notes;
+      if(pending && !batch.length) notes=B.appendPendingContactResolution(notes,{email:'director@'+row.domain,source:['hunter']});
+      const [stored]=await q('UPDATE scout_unenriched SET notes=$1 WHERE id=$2 RETURNING *',[notes,row.id]);
+      batch.push(reviewed(stored));
+    }
+    if(!admit)return;
+    for(const packet of batch) assert.equal((await submit(packet)).applied,true);
+    const plan = await P.inspect(db);
+    assert.equal(plan.eligible,count,JSON.stringify(plan));
+    a = approved(plan.proposal);
+    arm(a);
+  };
+  t.mock.method(require('axios'),'get',async(url,opts)=>{
+    hunter++;
+    assert.equal(url,'https://api.hunter.io/v2/domain-search');
+    assert.equal(opts.maxRedirects,0);
+    assert.equal((await q("SELECT count(*) n FROM api_usage_events WHERE status='reserved' AND provider='hunter'"))[0].n,'1');
+    for(const name of ['google_places','prospeo','bouncer','serpapi']) assert.throws(()=>assertResearchProviderAllowed(name,10));
+    if(duringLookup) await duringLookup();
+    return {status:200,data:{data:{emails:[{position:'Facilities Director',value:'director@'+opts.params.domain}]}}};
+  });
+  t.mock.method(globalThis,'fetch',async(url,opts)=>{
+    bouncer++;
+    assert.equal(new URL(url).hostname,'api.usebouncer.com');
+    assert.equal(opts.redirect,'error');
+    assert.throws(()=>assertResearchProviderAllowed('hunter',10));
+    if(duringVerify) await duringVerify();
+    return {status:200,ok:true,json:async()=>({status:'deliverable'})};
+  });
+  await assert.rejects(run(),{code:'scout_queue_controls'});
+  await reset();
+  await t.test('two workers, one claim, verified promotion and durable internal-only handoff',async()=>{
+    const results = await Promise.all([run(),run()]);
+    assert.deepEqual(results.map(r=>r.status).sort(),['already_claimed','replenished']);
+    assert.deepEqual([hunter,bouncer],[1,1]);
+    assert.equal((await run()).status,'already_claimed');
+    assert.deepEqual((await q('SELECT event_type FROM acquisition_outbound_events ORDER BY 1')).map(r=>r.event_type),
+      ['scout_queue_claim','scout_queue_handoff','scout_queue_outcome','scout_queue_promotion']);
+    assert.equal((await q('SELECT disposition FROM acquisition_candidate_decisions'))[0].disposition,'pursue');
+    assert.equal((await q('SELECT * FROM acquisition_outbound_items')).length,0);
+    assert.equal((await q(QUERIES.replenishmentDaily,[10,7]))[0].new_qualified_inventory,1);
+    const [score] = await q(QUERIES.queueRecovery,[10,7]);
+    assert.equal(score.status,'replenished');
+    assert.equal(score.internal_handoff,true);
+    assert.deepEqual([score.hunter,score.bouncer,score.other_providers,score.held,Number(score.reserved_usd)],[1,1,0,0,0.4]);
+    assert.equal((await q("SELECT count(*) n FROM scout_unenriched WHERE notes LIKE '%queue_terminal:%'"))[0].n,'1');
+  });
+  await t.test('five distinct Eastern business slots, lifetime ceilings and automatic expiration',async()=>{
+    assert.deepEqual(days,['2026-12-16','2026-12-17','2026-12-18','2026-12-21','2026-12-22']);
+    for (const day of days.slice(1)) {
+      time = day+'T22:00:00Z';
+      assert.equal((await run()).status,'replenished');
+    }
+    assert.deepEqual([hunter,bouncer],[5,5]);
+    const [usage] = await q(`SELECT count(distinct usage->>'day')::int AS days,count(distinct usage->>'slot')::int AS candidates,
+      count(*) FILTER (WHERE status='ok')::int AS finished, sum(reserved_usd)=2 AS bounded
+      FROM api_usage_events WHERE tenant_id=10 AND mission_id='m'`);
+    assert.deepEqual(usage,{days:5,candidates:5,finished:10,bounded:true});
+    for(const timestamp of ['2026-12-22T22:15:00Z','2026-12-19T22:00:00Z','2026-12-23T22:01:00Z',
+      '2026-12-16T21:59:59Z']) {
+      time = timestamp;
+      await assert.rejects(run(),{code:'scout_queue_outside_window'});
+    }
+    assert.deepEqual([hunter,bouncer],[5,5]);
+    assert.equal((await q('SELECT * FROM acquisition_outbound_items')).length,0);
+    assert.equal((await q('SELECT * FROM acquisition_mission_outbound_executions')).length,0);
+  });
+  await t.test('two ordinary admissions and three research holds preserve all five observation days',async()=>{
+    await reset({admit:false});
+    const held = batch.slice(2).map(p=>p.review.candidateId);
+    const marker = ' | facility_decision: {"admission":{"status":"eligible_for_research_retention","downstreamAuthorized":false}}';
+    const restricted = await q('UPDATE scout_unenriched SET notes=notes||$1 WHERE id=ANY($2::uuid[]) RETURNING *',[marker,held]);
+    assert.equal(restricted.length,3);
+    for (const row of restricted) await assert.rejects(submit(reviewed(row)),{code:'scout_queue_facility_hold'});
+    for (const packet of batch.slice(0,2)) await submit(packet);
+    const plan = await P.inspect(db);
+    assert.deepEqual([plan.preliminaryPass,plan.eligible,plan.holds.scout_queue_facility_hold],[5,2,3]);
+    assert.equal(plan.proposal.slots.length,2);
+    const subjects = batch.map(p=>P.subjectKey(p.review.candidateId));
+    assert.equal((await P.inspect(db,{subjects:subjects.slice(0,3)})).proposal,null);
+    assert.deepEqual((await P.inspect(db,{subjects:subjects.slice(0,2)})).proposal,plan.proposal);
+    arm(approved(plan.proposal));
+    for(const [i,day] of days.entries()){
+      time=day+'T22:02:00Z';
+      if(i<2) assert.equal((await run()).status,'replenished');
+      else assert.deepEqual((await Promise.all([run(),run()])).map(x=>x.status),['observation_only','observation_only']);
+    }
+    const scores = (await q(QUERIES.queueRecovery,[10,7])).sort((x,y)=>x.day.localeCompare(y.day));
+    assert.deepEqual(scores.map(r=>r.day),days);
+    assert.deepEqual(scores.map(r=>r.status),['replenished','replenished','observation_only','observation_only','observation_only']);
+    assert.ok(scores.slice(0,2).every(r=>r.internal_handoff));
+    assert.ok(scores.slice(2).every(r=>r.reason==='no_scheduled_candidate' && !r.internal_handoff &&
+      !r.hunter && !r.bouncer && !r.other_providers && !Number(r.reserved_usd)));
+    assert.equal((await q(QUERIES.replenishmentDaily,[10,7])).reduce((sum,r)=>sum+r.cycles,0),2);
+    assert.deepEqual([hunter,bouncer],[2,2]);
+    assert.equal((await q("SELECT * FROM acquisition_outbound_events WHERE event_type='scout_queue_claim'")).length,2);
+    assert.equal((await q('SELECT * FROM acquisition_candidate_decisions WHERE candidate_id=ANY($1::text[])',[held])).length,0);
+    assert.deepEqual(await q('SELECT * FROM scout_unenriched WHERE id=ANY($1::uuid[]) ORDER BY id',[held]),
+      restricted.sort((x,y)=>x.id.localeCompare(y.id)));
+    assert.equal((await q('SELECT * FROM acquisition_outbound_items')).length,0);
+    time='2026-12-23T22:00:00Z';
+    await assert.rejects(run(),{code:'scout_queue_outside_window'});
+  });
+  await t.test('choose one to five ordinary rows before approval, never grow or replace an approved cohort',async()=>{
+    await reset({count:6});
+    assert.equal(a.slots.length,5);
+    const subjects = batch.map(p=>P.subjectKey(p.review.candidateId));
+    for(const invalid of [[],subjects,[subjects[0],subjects[0]],['invalid'],['0'.repeat(16)]]){
+      await assert.rejects(P.inspect(db,{subjects:invalid}),{code:'scout_queue_selection'});
+    }
+    for(const n of [1,2,3,4,5]){
+      const plan=await P.inspect(db,{subjects:subjects.slice(-n)});
+      assert.equal(plan.proposal.slots.length,n);
+      assert.equal(plan.eligible,n);
+    }
+    const single = approved((await P.inspect(db,{subjects:subjects.slice(-1)})).proposal);
+    assert.ok(!a.slots.includes(single.slots[0]));
+    for(const slots of [[],[...a.slots,...single.slots],[single.slots[0],single.slots[0]]]){
+      arm({...single,slots});
+      await assert.rejects(run(),{code:'scout_queue_authority'});
+    }
+    arm({...single,slots:[a.slots[0]]});
+    await assert.rejects(run(),{code:'scout_queue_mission_authority'});
+    arm(single);
+    assert.equal((await run()).status,'replenished');
+    assert.deepEqual(await q("SELECT payload->>'queueId' AS id FROM acquisition_outbound_events WHERE event_type='scout_queue_claim'"),
+      [{id:batch[5].review.candidateId}]);
+    time=days[1]+'T22:02:00Z';
+    arm(a);
+    await assert.rejects(run(),{code:'scout_queue_authority_changed'});
+    arm(single);
+    assert.equal((await run()).status,'observation_only');
+    assert.deepEqual([hunter,bouncer],[1,1]);
+  });
+  await t.test('short schedules never backfill a missed day or substitute for a changed slot',async()=>{
+    await reset();
+    const subjects = batch.slice(1,3).map(p=>P.subjectKey(p.review.candidateId));
+    const pair=approved((await P.inspect(db,{subjects})).proposal);
+    arm(pair);
+    await q("UPDATE scout_unenriched SET notes=notes||' changed' WHERE id=$1",[batch[2].review.candidateId]);
+    assert.equal((await P.inspect(db)).proposal.slots.length,4);
+    await assert.rejects(run(),{code:'scout_queue_manifest'});
+    time=days[2]+'T22:02:00Z';
+    assert.equal((await run()).status,'observation_only');
+    arm(a);
+    await assert.rejects(run(),{code:'scout_queue_authority_changed'});
+    assert.deepEqual([hunter,bouncer],[0,0]);
+    await reset();
+    arm(approved((await P.inspect(db,{subjects:batch.slice(0,2).map(p=>P.subjectKey(p.review.candidateId))})).proposal));
+    assert.equal((await run()).status,'replenished');
+    await q("UPDATE scout_unenriched SET notes=notes||' changed' WHERE id=$1",[batch[1].review.candidateId]);
+    time=days[1]+'T22:02:00Z';
+    await assert.rejects(run(),{code:'scout_queue_slot'});
+    assert.deepEqual([hunter,bouncer],[1,1]);
+  });
+  await t.test('all five unverified source records fail closed before creating the manifest',async()=>{
+    await reset();
+    await q('DELETE FROM knowledge_evidence');
+    const report = await P.inspect(db);
+    assert.equal(report.preliminaryPass,5);
+    assert.equal(report.eligible,0);
+    assert.equal(report.proposal,null);
+    assert.equal(report.holds.scout_queue_source_changed,5);
+    await assert.rejects(run(),{code:'scout_queue_manifest'});
+    assert.equal(hunter,0);
+  });
+  await t.test('foreign tenant, missing price, tampered scope, paused policy and no substitutions',async()=>{
+    await reset();
+    for(const patch of [{tenantId:'13'},{internalHandoff:false},{release:'b'.repeat(40)},
+      {slots:Array(5).fill(a.slots[0])},{slots:a.slots.slice().reverse()},{binding:'b'.repeat(64)},
+      {prices:{}},{prices:{hunter:{...quote,verified:false},bouncer:quote}},{prices:{hunter:{...quote,maxMicros:200001},bouncer:quote}},
+      {prices:{hunter:{...quote,validUntil:'2026-12-16T22:00:00Z'},bouncer:quote}},
+      {prices:{hunter:{...quote,reference:''},bouncer:quote}},{missionId:'other'},{extraProvider:'prospeo'}]){
+      arm({...a,...patch}); await assert.rejects(run(),{code:/^scout_queue_/});
+    }
+    arm(a);
+    for(const [name,value] of Object.entries(P.controls)){
+      env[name]='unexpected';
+      await assert.rejects(run(),{code:'scout_queue_controls'});
+      env[name]=value;
+    }
+    await q("UPDATE scout_unenriched SET client_id=13 WHERE company='Plant 1'");
+    await assert.rejects(run(),{code:'scout_queue_manifest'});
+    await q("UPDATE scout_unenriched SET client_id=10,company='Replacement' WHERE client_id=13");
+    await assert.rejects(run(),{code:'scout_queue_manifest'});
+    await q("UPDATE scout_unenriched SET company='Plant 1' WHERE company='Replacement'");
+    await q("INSERT INTO acquisition_outbound_items(tenant_id,status) VALUES('10','uncertain')");
+    await assert.rejects(run(),{code:'scout_queue_containment'});
+    await q("TRUNCATE acquisition_outbound_items");
+    await q("UPDATE api_spend_policies SET paused=true WHERE provider='hunter'");
+    await assert.rejects(run(),{code:'api_provider_paused'});
+    await q("UPDATE api_spend_policies SET paused=false WHERE provider='hunter'");
+    assert.deepEqual([hunter,bouncer],[0,0]);
+    assert.equal((await q('SELECT * FROM api_usage_events')).length,0);
+  });
+  await t.test('no publication, refill, preparation, broad providers or discovery in or outside recovery',async()=>{
+    await reset();
+    const closed = () => {
+      for(const name of ['research','google_places','hunter','bouncer','prospeo','serpapi'])
+        assert.throws(()=>assertResearchProviderAllowed(name,'10'),{code:'anchor_research_provider_paused'});
+    };
+    closed();
+    // No discovery, refill, preparation or send schemas exist in this fixture.
+    // The sole outbound items table is present for the canonical read guard.
+    const routes = require('../services/maxOutboundControlLoop');
+    const trap = () => { throw Error('unrelated execution'); };
+    const hooks = ['runMaxOutboundControlLoop','applyPreparationRefill','persistDiscoveredCompanies']
+      .map(name=>t.mock.method(routes,name,trap));
+    assert.equal((await run()).status,'replenished');
+    for(const hook of hooks){assert.equal(hook.mock.callCount(),0);hook.mock.restore()}
+    closed();
+    assert.equal((await q('SELECT * FROM acquisition_outbound_items')).length,0);
+    assert.deepEqual([hunter,bouncer],[1,1]);
+  });
+  await t.test('uncertain transport persists, including across restart and the next day',async()=>{
+    await reset();
+    duringLookup = async()=>{ throw Error('response lost'); };
+    await assert.rejects(run(),/response lost/);
+    const path = require.resolve('../services/scoutQueueRecovery');
+    delete require.cache[path];
+    const restarted = require(path);
+    assert.equal((await restarted.runScheduled(db)).status,'already_claimed');
+    time = days[1]+'T22:02:00Z';
+    await assert.rejects(restarted.runScheduled(db),{code:'scout_queue_prior_hold'});
+    require.cache[path].exports = recovery;
+    assert.deepEqual(await q('SELECT status,reserved_usd=0.2 AS held FROM api_usage_events'),[{status:'uncertain',held:true}]);
+    assert.deepEqual([hunter,bouncer],[1,0]);
+  });
+  await t.test('crash between claim and receipt cannot be taken over or replayed',async()=>{
+    await reset();
+    duringLookup = async()=>{time = '2026-12-16T22:15:00Z'};
+    await assert.rejects(run(),{code:'scout_queue_outside_window'});
+    assert.deepEqual([hunter,bouncer],[1,0]);
+    await q("DELETE FROM acquisition_outbound_events WHERE event_type='scout_queue_outcome'");
+    assert.equal((await q(QUERIES.queueRecovery,[10,7]))[0].status,'unresolved');
+    time = days[1]+'T22:02:00Z';
+    await assert.rejects(run(),{code:'scout_queue_prior_hold'});
+    assert.deepEqual([hunter,bouncer],[1,0]);
+  });
+  await t.test('ownership, address suppression, quarantine and changed evidence block verification',async()=>{
+    for(const sql of [
+      "INSERT INTO ao_leads SELECT 1,10,company,null FROM scout_unenriched ORDER BY id LIMIT 1",
+      "INSERT INTO acquisition_outbound_lifecycle SELECT '10',null,true,'dnc','director@'||domain FROM scout_unenriched ORDER BY id LIMIT 1",
+      "INSERT INTO anchor_email_quarantines VALUES ('10','unverifiable')",
+      "UPDATE knowledge_evidence SET metadata='{}'",
+      "UPDATE knowledge_evidence SET metadata=jsonb_set(metadata,'{paigeEvidenceStatus}','\"revoked\"')",
+      "UPDATE acquisition_outbound_programs SET policy='{\"changed\":true}'",
+      "UPDATE scout_unenriched SET notes='changed' WHERE id=(SELECT id FROM scout_unenriched ORDER BY id LIMIT 1)",
+      "UPDATE acquisition_outbound_events SET payload=jsonb_set(payload,'{fence}',to_jsonb('lost'::text))"
+    ]){
+      await reset();
+      duringLookup = async()=>{await q(sql)};
+      await assert.rejects(run(),{code:/^scout_queue_/});
+      assert.deepEqual([hunter,bouncer],[1,0]);
+      assert.equal((await q('SELECT * FROM prospects')).length,0);
+      await q("UPDATE acquisition_outbound_programs SET policy='{}'");
+    }
+  });
+  await t.test('unreviewed ordinary rows, forged statements and conflicting authority cannot bootstrap admission',async()=>{
+    await reset({admit:false});
+    const report = await P.inspect(db);
+    assert.equal(report.preliminaryPass,5);
+    assert.equal(report.eligible,0);
+    assert.equal(report.proposal,null);
+    const packet = batch[0], {review} = packet;
+    const fake = crypto.generateKeyPairSync('ed25519');
+    const forged = crypto.sign(null,Buffer.from(canonicalJson(review)),fake.privateKey).toString('base64');
+    const check = async (input,reason)=>assert.rejects(processAdmission(db,input),{code:'scout_queue_'+reason});
+    await check({...packet,signature:forged}, 'review_signature');
+    await check({...packet,review:{...review,verifiedBy:'scout'}},'review_signature');
+    await check({...packet,captures:['fabricated claim']}, 'snapshot');
+    await check({...packet,operation:'outbound'},'operation');
+    await check({...packet,review:{...review,candidateId:batch[1].review.candidateId}},'review_scope');
+    await check({...packet,review:{...review,tenantId:'13'}},'review_scope');
+    await check({...packet,expiresAt:review.verifiedAt},'expiry');
+    const page=review.pages[0];
+    for(const [patch,code] of [[{sourceUrl:'https://other.example/'},'source_domain'],
+      [{statements:[statementHash('generated') ]},'statement'],[{statements:[page.statements[0]]},'insufficient_verified'],
+      [{sourceRecordId:''},'snapshot'],[{statements:[page.statements[0],page.statements[0]]},'statement']]){
+      const invalid={...review,pages:[{...page,...patch}]};
+      await check({...packet,review:invalid,signature:sign(invalid)},code);
+    }
+    const preview=await processAdmission(db,packet);
+    const auth={planHash:preview.planHash,approvalRef:'test',approvedBy:'operator'};
+    await assert.rejects(processAdmission(db,packet,{...auth,approvedBy:review.verifiedBy}),{code:'scout_queue_approval'});
+    await q("UPDATE acquisition_outbound_programs SET policy='{\"version\":2}'");
+    await assert.rejects(processAdmission(db,packet,auth),{code:'scout_queue_approval'});
+    await q("UPDATE acquisition_outbound_programs SET policy='{}'");
+    await q("UPDATE acquisition_missions SET payload=jsonb_set(payload,'{researchOnly}','true')");
+    await check(packet,'mission');
+    await q("UPDATE acquisition_missions SET payload=payload-'researchOnly'");
+    const [r] = await q("UPDATE scout_unenriched SET notes=notes||' | facility_decision: {\"admission\":{\"status\":\"eligible_for_research_retention\",\"downstreamAuthorized\":false}}' WHERE id=$1 RETURNING *",[review.candidateId]);
+    await check(reviewed(r),'facility_hold');
+    const [changed] = await q("UPDATE scout_unenriched SET notes=replace(notes,'{\"statement\":','{\"tenantId\":\"13\",\"statement\":') WHERE id=$1 RETURNING *",[batch[1].review.candidateId]);
+    await check(reviewed(changed),'identity');
+    assert.equal((await q('SELECT * FROM knowledge_evidence')).length,0);
+    assert.equal((await q('SELECT * FROM acquisition_candidate_decisions')).length,0);
+    assert.deepEqual([hunter,bouncer],[0,0]);
+  });
+  await t.test('review is atomically admitted once, expires independently and rejects mutated authority',async()=>{
+    await reset({admit:false});
+    const packet={...batch[0],expiresAt:'2026-12-16T22:03:00Z'};
+    const both=await Promise.allSettled([submit(packet),submit(packet)]);
+    assert.equal(both.filter(x=>x.status==='fulfilled').length,1);
+    assert.equal((await q('SELECT * FROM knowledge_evidence')).length,2);
+    const [decision]=await q('SELECT * FROM acquisition_candidate_decisions');
+    assert.equal(decision.record.policyVersions.scoutQueueAdmission.operation,operation);
+    const [raw]=await q('SELECT * FROM knowledge_evidence LIMIT 1');
+    assert.equal(raw.metadata.sourceRecordId,packet.review.pages[0].sourceRecordId);
+    assert.equal(raw.metadata.verifiedBy,packet.review.verifiedBy);
+    assert.equal(raw.metadata.verifiedAt,packet.review.verifiedAt);
+    assert.equal(raw.metadata.statementHash,statementHash(raw.body.statement));
+    for(const p of batch.slice(1))await submit(p);
+    const plan=await P.inspect(db);
+    assert.equal(plan.eligible,5);
+    arm({...a,...plan.proposal});
+    time=start+'T22:04:00Z';
+    await assert.rejects(run(),{code:'scout_queue_manifest'});
+    assert.equal((await P.inspect(db)).holds.scout_queue_admission,1);
+    time=start+'T22:01:00Z';
+    await q("UPDATE acquisition_candidate_decisions SET record=jsonb_set(record,'{policyVersions,scoutQueueAdmission,operation}','\"discovery\"')");
+    await assert.rejects(run(),{code:'scout_queue_manifest'});
+    assert.deepEqual([hunter,bouncer],[0,0]);
+  });
+  await t.test('revocation between lookup, verification and promotion always stops the next effect',async()=>{
+    for(const stage of ['before','after_lookup','after_verify']){
+      await reset();
+      const revoke=()=>require('../services/acquisitionCandidateDecision').persistDecision(pool,{
+        tenantId:'10',candidateId:batch[0].review.candidateId,disposition:'defer',
+        disqualifiers:['operator_revoked'],missionId:'m',programId:'anchor'});
+      if(stage==='before') await revoke();
+      if(stage==='after_lookup')duringLookup=revoke;
+      if(stage==='after_verify')duringVerify=revoke;
+      await assert.rejects(run(),{code:/^scout_queue_/});
+      assert.deepEqual([hunter,bouncer],[stage==='before'?0:1,stage==='after_verify'?1:0]);
+      assert.equal((await q('SELECT * FROM prospects')).length,0);
+      assert.equal((await q("SELECT * FROM acquisition_outbound_events WHERE event_type='scout_queue_handoff'")).length,0);
+    }
+  });
+  await t.test('existing weekday tick executes the reviewed ordinary writer cohort through the real queue path',async sub=>{
+    await reset();
+    const shared = require('../db');
+    const calls=[];
+    const {startAnchorUnenrichedEnrichmentScheduler} = require('../scoutUnenrichedEnrichmentAgent');
+    const timer=sub.mock.method(globalThis,'setInterval',(fn,period)=>{
+      calls.push({fn,period});return {unref(){}};
+    });
+    const initial=sub.mock.method(globalThis,'setTimeout',()=>({unref(){}}));
+    startAnchorUnenrichedEnrichmentScheduler({queueOnly:true});
+    timer.mock.restore();initial.mock.restore();
+    sub.mock.method(shared,'connect',db.connect);
+    sub.mock.method(shared,'query',db.query);
+    sub.mock.timers.enable({apis:['Date'],now:Date.parse(time)});
+    await calls[0].fn();
+    await calls[0].fn();
+    const [score]=await q(QUERIES.queueRecovery,[10,7]);
+    assert.equal(score?.status,'replenished');
+    assert.equal(score.internal_handoff,true);
+    const [receipt]=await q("SELECT payload FROM acquisition_outbound_events WHERE event_type='scout_queue_handoff'");
+    assert.equal((await q("SELECT * FROM acquisition_candidate_decisions WHERE id=$1 AND record->'policyVersions' ? 'scoutQueueAdmission'",[receipt.payload.admissionId])).length,1);
+    assert.deepEqual([hunter,bouncer],[1,1]);
+    assert.equal((await q('SELECT * FROM acquisition_outbound_items')).length,0);
+  });
+  await t.test('authority expiry and failed handoff roll back the entire promotion',async()=>{
+    await reset();
+    duringVerify = async()=>{time = '2026-12-16T22:15:00Z'};
+    await assert.rejects(run(),{code:'scout_queue_outside_window'});
+    assert.equal((await q('SELECT * FROM prospects')).length,0);
+    await reset();
+    await q("ALTER TABLE acquisition_outbound_events ADD CONSTRAINT stop_handoff CHECK (event_type<>'scout_queue_handoff')");
+    await assert.rejects(run(),{code:'23514'});
+    await q('ALTER TABLE acquisition_outbound_events DROP CONSTRAINT stop_handoff');
+    assert.equal((await q('SELECT * FROM prospects')).length,0);
+    assert.equal((await q('SELECT * FROM acquisition_candidate_decisions WHERE prospect_id IS NOT NULL')).length,0);
+    assert.equal((await q('SELECT * FROM acquisition_candidate_decisions')).length,5);
+    assert.equal((await q('SELECT * FROM companies')).length,0);
+    assert.equal((await q("SELECT * FROM acquisition_outbound_events WHERE event_type='scout_queue_promotion'")).length,0);
+    assert.equal((await q('SELECT * FROM api_usage_events')).length,2);
+    assert.equal((await q(QUERIES.replenishmentDaily,[10,7]))[0].status,'blocked');
+  });
+  await t.test('daily, provider and aggregate caps count every durable reservation',async()=>{
+    for(const [n,provider,day,status] of [[1,'hunter',start,'ok'],[5,'hunter','earlier','ok'],
+      [2,'bouncer',start,'ok'],[10,'bouncer','earlier','ok'],[1,'hunter','earlier','reserved']]){
+      await reset();
+      await q(`INSERT INTO api_usage_events(id,provider,agent_name,tenant_id,mission_id,operation,status,reserved_usd,pricing_basis,usage)
+        SELECT gen_random_uuid(),$2,'fixture',10,'m','test',$3,0.2,'test',$4 FROM generate_series(1,$1::int)`,
+      [n,provider,status,{budgetScope:'scout_p0_queue_v1',day}]);
+      await assert.rejects(run(),{code:n===2||n===10?'scout_queue_spend_limit':'scout_queue_request_limit'});
+      assert.deepEqual([hunter,bouncer],[0,0]);
+    }
+  });
+  await t.test('existing pending contact skips Hunter and mission withdrawal prevents the next dispatch',async()=>{
+    await reset({pending:true});
+    assert.equal((await run()).status,'replenished');
+    assert.deepEqual([hunter,bouncer],[0,1]);
+    await reset();
+    duringLookup = () => q("UPDATE acquisition_missions SET status='cancelled'");
+    await assert.rejects(run(),{code:'scout_queue_mission'});
+    assert.deepEqual([hunter,bouncer],[1,0]);
+    await q("UPDATE acquisition_missions SET status='active'");
+  });
+  await t.test('mission zero caps and trigger deferral hold even with approved prices',async()=>{
+    await reset();
+    await q(`UPDATE acquisition_missions SET payload=jsonb_set(payload,
+      '{structuredMission,triggerEventResearchBudget,limits,contactEnrichment,hunter}','0')`);
+    const {keys} = await P.binding(db);
+    arm({...a,...keys,binding:queueHash([keys.binding,a.slots])});
+    await assert.rejects(run(),{code:'scout_queue_mission_authority'});
+    await q("UPDATE acquisition_missions SET payload=$1",[{id:'m',tenantId:'10',structuredMission}]);
+    await q('TRUNCATE anchor_trigger_event_records');
+    arm(a);
+    await assert.rejects(run(),{code:'scout_queue_mission_authority'});
+    assert.deepEqual([hunter,bouncer],[0,0]);
+  });
+  await t.test('the existing weekday tick selects queue-only work once and never runs the ordinary batch',async sub=>{
+    await reset();
+    const calls = [];
+    const fakeClock = sub.mock.method(globalThis,'setInterval',(fn,period)=>{
+      calls.push({fn,period}); return {unref(){}};
+    });
+    sub.mock.method(globalThis,'setTimeout',()=>({unref(){}}));
+    const tick = sub.mock.method(recovery,'runScheduled',async()=>({status:'already_claimed'}));
+    const {startAnchorUnenrichedEnrichmentScheduler} = require('../scoutUnenrichedEnrichmentAgent');
+    startAnchorUnenrichedEnrichmentScheduler();
+    assert.equal(fakeClock.mock.callCount(),0);
+    startAnchorUnenrichedEnrichmentScheduler({queueOnly:true});
+    assert.equal(calls.length,1);
+    assert.equal(calls[0].period,60000);
+    sub.mock.timers.enable({apis:['Date'],now:Date.parse('2026-12-16T21:59:00Z')});
+    await calls[0].fn();
+    assert.equal(tick.mock.callCount(),0);
+    sub.mock.timers.setTime(Date.parse('2026-12-16T22:01:00Z'));
+    await calls[0].fn();
+    await calls[0].fn();
+    sub.mock.timers.setTime(Date.parse('2026-12-17T22:15:00Z'));
+    await calls[0].fn();
+    assert.equal(tick.mock.callCount(),1);
+    assert.equal(hunter+bouncer,0);
+  });
+  assert.equal(guard.attempts(),0);
+});

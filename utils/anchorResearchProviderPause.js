@@ -32,6 +32,8 @@ function assertResearchProviderAllowed(provider, explicitTenant) {
   if (!tenants.length || tenants.some(value => value === null)) reject('research_provider_tenant_required');
   if (new Set(tenants).size !== 1) reject('research_provider_tenant_mismatch');
   if (tenants[0] === '10'
+    && !(process.env.SCOUT_P0_QUEUE_ENABLED === 'true' &&
+      require('../services/scoutQueueRecovery').allows(provider, tenants[0]))
     && !require('../services/scoutBoundedResearchAuthority').allowsBoundedPlacesResearch(provider, tenants[0])
     && !require('../services/scoutResearchOnlyGrant').allowsResearchOnlyProvider(provider, tenants[0])) {
     reject('anchor_research_provider_paused');
@@ -46,6 +48,12 @@ function withResearchProviderScope(tenantId, fn) {
     return fn();
   });
 }
+// Only a transaction in the private, fenced promotion context can retain
+// a completed queue record. No caller-supplied option can select that path.
+function isQueuePromotion(row,db) {
+  return process.env.SCOUT_P0_QUEUE_ENABLED === 'true' &&
+    require('../services/scoutQueueRecovery').isPromoting(row,db);
+}
 function isResearchProviderControlError(error) { return CONTROL_CODES.has(error?.code); }
 function rethrowResearchProviderControl(error) { if (isResearchProviderControlError(error)) throw error; }
 
@@ -57,5 +65,5 @@ function resolveScopedTenantId(explicitTenant) {
   return null;
 }
 
-module.exports = { armed, hasResearchProviderScope, assertResearchProviderAllowed, assertPilotPaidResearchAllowed, withResearchProviderScope,
+module.exports = { isQueuePromotion, armed, hasResearchProviderScope, assertResearchProviderAllowed, assertPilotPaidResearchAllowed, withResearchProviderScope,
   isResearchProviderControlError, rethrowResearchProviderControl, resolveScopedTenantId };
