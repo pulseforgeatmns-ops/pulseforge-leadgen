@@ -93,15 +93,13 @@ async function main() {
       ensureUsersTable: require('../middleware/auth').ensureUsersTable,
       ensureClientArchitecture: require('../utils/clientContext').ensureClientArchitecture,
       preSteps: [
-        ['agent_actions', async () => {
-          await pool.query(`CREATE TABLE IF NOT EXISTS agent_actions (
+        ['agent_actions', db => db.query(`CREATE TABLE IF NOT EXISTS agent_actions (
             id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
             created_by TEXT DEFAULT 'max', action_type TEXT NOT NULL,
             title TEXT NOT NULL, description TEXT NOT NULL, payload JSONB,
             status TEXT DEFAULT 'pending', executed_at TIMESTAMPTZ,
             result TEXT, created_at TIMESTAMPTZ DEFAULT NOW()
-          )`);
-        }],
+          )`), { transactional: true }],
       ],
       steps: [
         ['call_disposition', require('../calBatchAgent').ensureCallDispositionSchema],
@@ -142,10 +140,10 @@ async function main() {
         ['health', () => require('../utils/healthSchema').ensureHealthSchema()],
         ['linkedin_scout', () => require('../utils/linkedinScoutSchema').ensureLinkedInScoutSchema()],
         ['agent_lessons', () => require('../utils/agentLessons').ensureAgentLessonsSchema()],
-        ['monitor_state', () => pool.query(`CREATE TABLE IF NOT EXISTS monitor_state (
+        ['monitor_state', db => db.query(`CREATE TABLE IF NOT EXISTS monitor_state (
           id BIGSERIAL PRIMARY KEY, snapshot JSONB NOT NULL, digest TEXT,
           alert_level TEXT, checked_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
-        )`)],
+        )`), { transactional: true }],
         ['operator_scorecards', () => require('../services/operatorScorecardPersistence').ensureOperatorScorecardSchema(pool)],
         ['emmett_outbound', () => require('../services/emmettOutboundPersistence').ensureEmmettOutboundSchema(pool)],
         ['command_deck_priority', () => require('../services/commandDeckPriority').ensureTable()],

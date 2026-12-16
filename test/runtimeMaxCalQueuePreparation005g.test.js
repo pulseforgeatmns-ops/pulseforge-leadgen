@@ -114,3 +114,38 @@ test('005H transactional preparation rolls back an interrupted step and records 
       blocker.release();
     }
   });
+
+test('005I legacy autocommit failure stays explicitly partial until inspected and retried',
+  { timeout: 20000 }, async t => {
+    const pg = await startDisposablePostgres('005i-forward-recovery-');
+    const owner = new Pool({ connectionString: pg.connectionString });
+    owner.on('error', () => {});
+    t.after(async () => { await owner.end(); await pg.stop(); });
+    const previous = process.env.PF_SCHEMA_PREPARATION_EXPECTED_ROLE;
+    process.env.PF_SCHEMA_PREPARATION_EXPECTED_ROLE = 'postgres';
+    t.after(() => {
+      if (previous === undefined) delete process.env.PF_SCHEMA_PREPARATION_EXPECTED_ROLE;
+      else process.env.PF_SCHEMA_PREPARATION_EXPECTED_ROLE = previous;
+    });
+    const receipts = [];
+    const options = { pool: owner, ensureUsersTable: async () => {},
+      ensureClientArchitecture: async () => {}, onStep: row => receipts.push(row) };
+    await assert.rejects(prepare({ ...options, steps: [[
+      'legacy_partial', async () => {
+        await owner.query('CREATE TABLE IF NOT EXISTS partial_005i(id integer PRIMARY KEY)');
+        await owner.query('INSERT INTO partial_005i VALUES(1) ON CONFLICT DO NOTHING');
+        throw new Error('synthetic_after_first_commit');
+      },
+    ]] }), /synthetic_after_first_commit/);
+    assert.equal(receipts.at(-1).partialApplicationPossible, true);
+    assert.equal((await owner.query('SELECT count(*)::int AS n FROM partial_005i')).rows[0].n, 1);
+    await prepare({ ...options, steps: [[
+      'legacy_partial', async () => {
+        await owner.query('CREATE TABLE IF NOT EXISTS partial_005i(id integer PRIMARY KEY)');
+        await owner.query('INSERT INTO partial_005i VALUES(1) ON CONFLICT DO NOTHING');
+      },
+    ]] });
+    assert.equal((await owner.query('SELECT count(*)::int AS n FROM partial_005i')).rows[0].n, 1);
+    assert.equal(receipts.at(-1).outcome, 'prepared');
+    assert.equal(receipts.at(-1).committed, undefined);
+  });

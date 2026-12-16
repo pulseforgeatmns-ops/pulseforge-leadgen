@@ -1,0 +1,37 @@
+'use strict';
+
+const { test } = require('node:test');
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const path = require('node:path');
+const { Pool } = require('pg');
+const { startDisposablePostgres } = require('./helpers/disposablePostgres');
+
+const root = path.join(__dirname, '..');
+const migration = name => fs.readFileSync(path.join(root, 'migrations', name), 'utf8');
+
+test('005I historical chain reports its operator and base-schema blockers without replaying past them',
+  { timeout: 20000 }, async t => {
+    const names = fs.readdirSync(path.join(root, 'migrations'))
+      .filter(name => name.endsWith('.sql') && !name.includes('.rollback.')).sort();
+    assert.equal(names.length, 198);
+    assert.equal(names[0], '2026-06-22-closer-status-fix.sql');
+    assert.match(migration(names[0]), /\\prompt 'Type COMMIT/);
+    assert.match(migration('2026-11-24-levi-scout-cycle-claim-unique.sql'),
+      /CREATE UNIQUE INDEX CONCURRENTLY/);
+    const pg = await startDisposablePostgres('005i-historical-');
+    const owner = new Pool({ connectionString: pg.connectionString });
+    owner.on('error', () => {});
+    t.after(async () => { await owner.end(); await pg.stop(); });
+    await owner.query(fs.readFileSync(path.join(root,
+      'test/fixtures/revenueBaseSchema.sql'), 'utf8'));
+    const replayed = ['2026-06-22-scout-skip-log.sql',
+      '2026-06-23-agent-observability.sql'];
+    for (const name of replayed) await owner.query(migration(name));
+    assert.equal((await owner.query(`SELECT to_regclass('public.pending_comments') AS name`)).rows[0].name,
+      null);
+    await assert.rejects(owner.query(migration('2026-06-23-linkedin-slot-test.sql')),
+      { code: '42P01' });
+    assert.equal((await owner.query(`SELECT to_regclass('public.scout_skip_log') AS name`)).rows[0].name,
+      'scout_skip_log');
+  });

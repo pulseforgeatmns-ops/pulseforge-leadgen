@@ -51,7 +51,7 @@ async function publicSchemaShape(db) {
       WHERE n.nspname='public') AS constraints`)).rows[0];
 }
 
-test('005H prepared Express and agent checks with explicit grants and backfill recovery',
+test('005I prepared Express and agent checks with explicit grants and backfill recovery',
   { timeout: 45000 }, async t => {
     assert.equal(fs.existsSync(path.join(root, '.env')), false);
     const pg = await startDisposablePostgres('005d-prepared-');
@@ -100,6 +100,7 @@ test('005H prepared Express and agent checks with explicit grants and backfill r
         client_id INTEGER, buffer_metrics_updated_at TIMESTAMPTZ,
         reach INTEGER DEFAULT 0, impressions INTEGER DEFAULT 0,
         metrics_fetched_at TIMESTAMPTZ, content_type TEXT,
+        platform_post_id TEXT,
         likes INTEGER DEFAULT 0, comments INTEGER DEFAULT 0,
         shares INTEGER DEFAULT 0, clicks INTEGER DEFAULT 0,
         engagement_rate NUMERIC(6,4), post_day_of_week SMALLINT,
@@ -139,9 +140,17 @@ test('005H prepared Express and agent checks with explicit grants and backfill r
       [path.join(root, 'scripts/prepareRuntimeSchema005d.js')],
       { cwd: root, env: { ...ownerEnv, PF_SCHEMA_PREPARATION_EXPECTED_ROLE: 'wrong_owner' },
         encoding: 'utf8', stdio: 'pipe' }), /schema_preparation_role_mismatch/);
-    const prepared = JSON.parse(execFileSync(process.execPath,
+    const preparationOutput = execFileSync(process.execPath,
       [path.join(root, 'scripts/prepareRuntimeSchema005d.js')],
-      { cwd: root, env: ownerEnv, encoding: 'utf8' }).trim().split('\n').at(-1));
+      { cwd: root, env: ownerEnv, encoding: 'utf8' });
+    const prepared = JSON.parse(preparationOutput.trim().split('\n').at(-1));
+    const receipts = preparationOutput.split('\n').filter(line => line.startsWith('{'))
+      .map(line => JSON.parse(line)).filter(row => row.schemaPreparationStep)
+      .map(row => row.schemaPreparationStep);
+    for (const name of ['agent_actions', 'monitor_state',
+      'scout_agent_queue', 'max_cal_queue', 'paige_pending_comments']) {
+      assert.equal(receipts.find(row => row.component === name)?.committed, true, name);
+    }
     assert.equal(prepared.outcome, 'prepared');
     assert.equal((await owner.query(`SELECT count(*)::int AS n FROM prospects p
       JOIN companies c ON c.id=p.company_id AND c.client_id=p.client_id
@@ -382,6 +391,45 @@ test('005H prepared Express and agent checks with explicit grants and backfill r
     assert.doesNotThrow(() => execFileSync(process.execPath, ['-e', agentRun],
       { cwd: root, env: { ...agentEnv, ACTIVE_CLIENT_ID: '901' },
         encoding: 'utf8', stdio: 'pipe' }));
+    await owner.query(`UPDATE post_analytics
+      SET channel='linkedin_page', platform_post_id='synthetic-buffer-post',
+        metrics_fetched_at=NULL
+      WHERE id='90100000-0000-4000-8000-000000000003'`);
+    const stubbedBuffer = `const db=require('./db');
+      const axios=require('axios');
+      axios.post=async url=>{
+        if(url!=='https://api.buffer.com') throw new Error('unexpected_provider_url');
+        return {data:{data:{post:{id:'synthetic-buffer-post',
+          metricsUpdatedAt:'2026-12-16T00:00:00Z',metrics:[
+            {type:'impressions',value:10},{type:'reach',value:8},
+            {type:'reactions',value:2},{type:'comments',value:1}]}}}};
+      };
+      (async()=>{
+        const result=await require('./analyticsAgent').fetchBufferMetrics({
+          postAnalyticsId:'90100000-0000-4000-8000-000000000003'});
+        if(result.successes!==1) throw new Error('stubbed_buffer_update_failed');
+      })().then(()=>db.end()).catch(async e=>{process.stderr.write(e.stack||e.message);
+        await db.end();process.exitCode=1;});`;
+    assert.doesNotThrow(() => execFileSync(process.execPath, ['-e', stubbedBuffer],
+      { cwd: root, env: { ...agentEnv, ACTIVE_CLIENT_ID: '901',
+        BUFFER_ACCESS_TOKEN: 'synthetic-no-network' }, encoding: 'utf8', stdio: 'pipe' }));
+    assert.equal((await owner.query(`SELECT impressions FROM post_analytics
+      WHERE id='90100000-0000-4000-8000-000000000003'`)).rows[0].impressions, 10);
+    const strandedReport = `const db=require('./db');
+      (async()=>{
+        const result=await require('./utils/agentObservability').reportAgentRun({
+          agent:'analytics',clientId:901,runId:'synthetic-stranded-005i',
+          attempts:1,successes:0,skipped:0,errorSample:'synthetic-only'});
+        if(result.state!=='stranded'||result.alert.sent!==false)
+          throw new Error('stranded_hold_not_recorded');
+      })().then(()=>db.end()).catch(async e=>{process.stderr.write(e.stack||e.message);
+        await db.end();process.exitCode=1;});`;
+    assert.doesNotThrow(() => execFileSync(process.execPath, ['-e', strandedReport],
+      { cwd: root, env: { ...agentEnv, ACTIVE_CLIENT_ID: '901' },
+        encoding: 'utf8', stdio: 'pipe' }));
+    assert.equal((await owner.query(`SELECT count(*)::int AS n
+      FROM agent_alert_dispatches WHERE run_id='synthetic-stranded-005i'
+        AND sent=false`)).rows[0].n, 1);
     assert.deepEqual(await publicSchemaShape(owner), beforeSchema);
     const port = await freePort();
     const serverEnv = { ...ownerEnv, DATABASE_URL: runtimeUrl,
@@ -405,6 +453,8 @@ test('005H prepared Express and agent checks with explicit grants and backfill r
       await sleep(250);
     }
     assert.equal((await request(port, '/healthz')).status, 200);
+    assert.equal((await request(port, '/cron/analytics')).status, 401,
+    'legacy cron must refuse a missing secret before agent execution');
     assert.equal((await request(port, '/login')).status, 200);
     const login = await request(port, '/login', 'POST',
       'email=admin%40synthetic.invalid&password=Synthetic-Pass-005d%21');

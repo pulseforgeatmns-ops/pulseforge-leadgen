@@ -17,13 +17,15 @@ GRANT SELECT ON clients, users, "session", companies, prospects,
   acquisition_mission_execution_audit, acquisition_knowledge_objects,
   scout_queue, operator_objectives, paige_social_content_artifacts,
   paige_media_assets, post_analytics, content_performance_summary,
-  tenant_outreach_scheduled_sends, agent_run_health
+  tenant_outreach_scheduled_sends, agent_run_health,
+  agent_alert_dispatches
   TO lw_005g_runtime;
 GRANT INSERT ON users, "session", prospects, missions,
   acquisition_missions, acquisition_mission_execution_audit,
   mission_audit_events, api_spend_policies, api_spend_policy_changes,
   operator_objectives, paige_social_content_artifacts, paige_media_assets,
-  agent_log, agent_run_health, content_performance_summary, scout_queue
+  agent_log, agent_run_health, agent_alert_dispatches,
+  content_performance_summary, scout_queue
   TO lw_005g_runtime;
 GRANT UPDATE ON clients, users, "session", prospects,
   acquisition_knowledge_objects, api_spend_policies,
@@ -33,7 +35,8 @@ GRANT UPDATE ON clients, users, "session", prospects,
   TO lw_005g_runtime;
 GRANT DELETE ON "session" TO lw_005g_runtime;
 GRANT USAGE ON SEQUENCE users_id_seq, api_spend_policy_changes_id_seq,
-  agent_run_health_id_seq, scout_queue_id_seq
+  agent_run_health_id_seq, agent_alert_dispatches_id_seq,
+  scout_queue_id_seq
   TO lw_005g_runtime;
 
 -- No Living Workspace draft, gateway, challenge, signing-key, migration-owner,
