@@ -6,7 +6,7 @@
  */
 require('dotenv').config();
 const pool = require('../db');
-const { withResearchProviderScope } = require('../utils/anchorResearchProviderPause');
+const { withResearchProviderScope, isQueuePromotion } = require('../utils/anchorResearchProviderPause');
 const { companyIdentityNameKey, COMPANY_IDENTITY_NAME_SQL } = require('../utils/companyIdentityName');
 const { normalizeDomain, runEnrichmentChain, resolveEmailVerification } = require('../leadgen');
 const { ensureEmailVerificationColumns } = require('../utils/emailVerificationSchema');
@@ -259,8 +259,7 @@ async function promoteRecordScoped(record, {
 
   const buyerEvidenceCompletion = require('../services/scoutFacilityBuyerEvidenceCompletion');
   let workingRecord = record;
-  const queueOnly = process.env.SCOUT_P0_QUEUE_ENABLED === 'true' &&
-    require('../services/scoutQueueRecovery').isPromoting(record, db);
+  const queueOnly = isQueuePromotion(record,db);
   const pendingContact = buyerEvidenceCompletion.readPendingContactResolution(record.notes);
   let enriched = null;
   if (pendingContact?.email) {

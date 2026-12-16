@@ -48,6 +48,12 @@ function withResearchProviderScope(tenantId, fn) {
     return fn();
   });
 }
+// Only a transaction in the private, fenced promotion context can retain
+// a completed queue record. No caller-supplied option can select that path.
+function isQueuePromotion(row,db) {
+  return process.env.SCOUT_P0_QUEUE_ENABLED === 'true' &&
+    require('../services/scoutQueueRecovery').isPromoting(row,db);
+}
 function isResearchProviderControlError(error) { return CONTROL_CODES.has(error?.code); }
 function rethrowResearchProviderControl(error) { if (isResearchProviderControlError(error)) throw error; }
 
@@ -59,5 +65,5 @@ function resolveScopedTenantId(explicitTenant) {
   return null;
 }
 
-module.exports = { armed, hasResearchProviderScope, assertResearchProviderAllowed, assertPilotPaidResearchAllowed, withResearchProviderScope,
+module.exports = { isQueuePromotion, armed, hasResearchProviderScope, assertResearchProviderAllowed, assertPilotPaidResearchAllowed, withResearchProviderScope,
   isResearchProviderControlError, rethrowResearchProviderControl, resolveScopedTenantId };
