@@ -24,8 +24,10 @@ test('005I historical chain reports its operator and base-schema blockers withou
     assert.match(sourceCatalog._warning, /METADATA ONLY/);
     assert.ok(sourceCatalog.objects.some(row => row.schema_name === 'public'
       && row.table_name === 'pending_comments'));
-    assert.ok(names.slice(0, 4).every(name =>
-      !/CREATE TABLE(?: IF NOT EXISTS)? pending_comments\b/i.test(migration(name))));
+    assert.ok(names.every(name =>
+      !/CREATE\s+TABLE(?:\s+IF\s+NOT\s+EXISTS)?\s+(?:public\.)?"?pending_comments\b/i
+        .test(migration(name))),
+    'no forward migration supplies the historical pending_comments base table');
     const pg = await startDisposablePostgres('005i-historical-');
     const owner = new Pool({ connectionString: pg.connectionString });
     owner.on('error', () => {});

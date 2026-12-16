@@ -135,11 +135,18 @@ test('005J prepared Express, authorized cron, grant denial and backfill recovery
     const ownerEnv = { PATH: process.env.PATH, LD_LIBRARY_PATH: process.env.LD_LIBRARY_PATH,
       DATABASE_URL: pg.connectionString, DATABASE_SSL: 'false', NODE_ENV: 'test',
       PF_SCHEMA_PREPARATION_APPROVED: '1',
-      PF_SCHEMA_PREPARATION_EXPECTED_ROLE: 'postgres' };
+      PF_SCHEMA_PREPARATION_EXPECTED_ROLE: 'postgres',
+      PF_SCHEMA_PREPARATION_SOURCE_REVISION: 'b'.repeat(40) };
     assert.throws(() => execFileSync(process.execPath,
       [path.join(root, 'scripts/prepareRuntimeSchema005d.js')],
       { cwd: root, env: { ...ownerEnv, PF_SCHEMA_PREPARATION_EXPECTED_ROLE: 'wrong_owner' },
         encoding: 'utf8', stdio: 'pipe' }), /schema_preparation_role_mismatch/);
+    assert.throws(() => execFileSync(process.execPath,
+      [path.join(root, 'scripts/prepareRuntimeSchema005d.js')],
+      { cwd: root, env: { ...ownerEnv, PF_SCHEMA_PREPARATION_SOURCE_REVISION: 'invalid' },
+        encoding: 'utf8', stdio: 'pipe' }), /schema_preparation_source_revision_required/);
+    assert.equal((await owner.query(`SELECT to_regclass(
+      'public.runtime_schema_preparation_receipts') AS name`)).rows[0].name, null);
     const preparationOutput = execFileSync(process.execPath,
       [path.join(root, 'scripts/prepareRuntimeSchema005d.js')],
       { cwd: root, env: ownerEnv, encoding: 'utf8' });
@@ -153,6 +160,19 @@ test('005J prepared Express, authorized cron, grant denial and backfill recovery
       assert.equal(receipts.find(row => row.component === name)?.committed, true, name);
     }
     assert.equal(prepared.outcome, 'prepared');
+    assert.match(prepared.receiptRunId, /^[0-9a-f-]{36}$/);
+    const durable = (await owner.query(`SELECT component,outcome,committed_at,
+      migration_owner,source_revision,retry_of,evidence_ref,receipt_id
+      FROM runtime_schema_preparation_receipts ORDER BY started_at`)).rows;
+    assert.equal(durable.length, prepared.components.length);
+    assert.equal(durable.filter(row => row.outcome === 'committed').length,
+      receipts.filter(row => row.committed).length);
+    for (const row of durable) {
+      assert.equal(row.migration_owner, 'postgres');
+      assert.equal(row.source_revision.trim(), 'b'.repeat(40));
+      assert.equal(row.evidence_ref, row.receipt_id);
+      assert.equal(Boolean(row.committed_at), row.outcome === 'committed');
+    }
     assert.equal((await owner.query(`SELECT count(*)::int AS n FROM prospects p
       JOIN companies c ON c.id=p.company_id AND c.client_id=p.client_id
       WHERE p.client_id=901 AND p.email='existing@synthetic.invalid'`)).rows[0].n, 1);
@@ -198,6 +218,9 @@ test('005J prepared Express, authorized cron, grant denial and backfill recovery
       { cwd: root, env: ownerEnv, encoding: 'utf8' }).trim().split('\n').at(-1));
     assert.deepEqual(repeated.components, prepared.components);
     assert.deepEqual(await publicSchemaShape(owner), unchangedShape);
+    assert.equal((await owner.query(`SELECT count(*)::int AS n
+      FROM runtime_schema_preparation_receipts WHERE retry_of IS NOT NULL`)).rows[0].n,
+    prepared.components.length);
     await owner.query(`UPDATE prospects SET vertical='home services'
       WHERE id='90100000-0000-4000-8000-000000000002'`);
     const oldRole = process.env.PF_SCHEMA_PREPARATION_EXPECTED_ROLE;
@@ -307,6 +330,7 @@ test('005J prepared Express, authorized cron, grant denial and backfill recovery
       'DELETE FROM living_workspace_email_content_reviews',
       'SELECT * FROM living_workspace_gateway_claims',
       'SELECT * FROM living_workspace_gateway_public_keys',
+      'SELECT * FROM runtime_schema_preparation_receipts',
       'ALTER TABLE living_workspace_email_revisions ADD COLUMN forbidden_005f text',
       'SET ROLE lw_migration_owner',
       'SET ROLE lw_gateway_runtime',

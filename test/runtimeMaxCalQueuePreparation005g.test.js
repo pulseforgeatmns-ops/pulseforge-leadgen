@@ -5,6 +5,9 @@ const assert = require('node:assert/strict');
 const { Pool } = require('pg');
 const { startDisposablePostgres } = require('./helpers/disposablePostgres');
 const { prepare, prepareMaxCalQueue } = require('../scripts/prepareRuntimeSchema005d');
+const { createReceiptStore, TABLE, SCHEMA_VERSION, stepDigest,
+  errorClassification } =
+  require('../scripts/lib/runtimePreparationReceipts005k');
 
 test('005G preparation records completed and failed steps without claiming completion', async () => {
   const prior = process.env.PF_SCHEMA_PREPARATION_EXPECTED_ROLE;
@@ -224,4 +227,198 @@ test('005J Scout staging schema and indexes roll back together before retry',
     assert.equal((await owner.query(`SELECT to_regclass('public.idx_scout_unenriched_domain') AS name`)).rows[0].name,
       'idx_scout_unenriched_domain');
     assert.equal(receipts.at(-1).committed, true);
+  });
+
+test('005K durable receipts bind committed effects and make retries auditable',
+  { timeout: 20000 }, async t => {
+    const pg = await startDisposablePostgres('005k-receipts-');
+    const owner = new Pool({ connectionString: pg.connectionString });
+    owner.on('error', () => {});
+    t.after(async () => { await owner.end(); await pg.stop(); });
+    const prior = {
+      approved: process.env.PF_SCHEMA_PREPARATION_APPROVED,
+      prepared: process.env.PF_PREPARED_RUNTIME_SCHEMA,
+      expected: process.env.PF_SCHEMA_PREPARATION_EXPECTED_ROLE,
+    };
+    process.env.PF_SCHEMA_PREPARATION_APPROVED = '1';
+    process.env.PF_PREPARED_RUNTIME_SCHEMA = '0';
+    process.env.PF_SCHEMA_PREPARATION_EXPECTED_ROLE = 'postgres';
+    t.after(() => {
+      for (const [key, name] of Object.entries({
+        approved: 'PF_SCHEMA_PREPARATION_APPROVED',
+        prepared: 'PF_PREPARED_RUNTIME_SCHEMA',
+        expected: 'PF_SCHEMA_PREPARATION_EXPECTED_ROLE',
+      })) {
+        if (prior[key] === undefined) delete process.env[name];
+        else process.env[name] = prior[key];
+      }
+    });
+    const revision = 'a'.repeat(40);
+    assert.equal(errorClassification('SECRET_SUPER'), 'unknown');
+    const base = { pool: owner, receiptRevision: revision,
+      ensureUsersTable: async () => {}, ensureClientArchitecture: async () => {} };
+    const receipts = [];
+    await assert.rejects(prepare({ ...base, onStep: row => receipts.push(row),
+      steps: [['target', async db => {
+        await db.query('CREATE TABLE receipt_target(id integer PRIMARY KEY)');
+        throw Object.assign(new Error('synthetic_secret_must_not_persist'), { code: 'P0001' });
+      }, { transactional: true }]] }), /synthetic_secret_must_not_persist/);
+    assert.equal((await owner.query(`SELECT to_regclass('public.receipt_target') AS name`)).rows[0].name,
+      null);
+    let rows = (await owner.query(`SELECT * FROM ${TABLE} WHERE component='target'`)).rows;
+    assert.equal(rows.length, 1);
+    assert.equal(rows[0].outcome, 'failed');
+    assert.equal(rows[0].committed_at, null);
+    assert.equal(rows[0].error_class, 'P0001');
+    assert.equal(rows[0].migration_owner, 'postgres');
+    assert.equal(rows[0].source_revision.trim(), revision);
+    assert.equal(rows[0].schema_version, SCHEMA_VERSION);
+    assert.equal(rows[0].step_digest.trim(), stepDigest(revision, 'target'));
+    assert.equal(rows[0].evidence_ref, rows[0].receipt_id);
+    assert.equal(JSON.stringify(rows).includes('synthetic_secret'), false);
+    await prepare({ ...base, steps: [['target', db =>
+      db.query('CREATE TABLE receipt_target(id integer PRIMARY KEY)'),
+    { transactional: true }]] });
+    rows = (await owner.query(`SELECT * FROM ${TABLE} WHERE component='target'
+      ORDER BY started_at`)).rows;
+    assert.equal(rows.length, 2);
+    assert.equal(rows[1].retry_of, rows[0].receipt_id);
+    assert.equal(rows[1].outcome, 'committed');
+    assert.ok(rows[1].committed_at >= rows[1].started_at);
+    await assert.rejects(owner.query(`UPDATE ${TABLE} SET outcome='failed'
+      WHERE receipt_id=$1`, [rows[1].receipt_id]), { code: '55000' });
+    await assert.rejects(owner.query(`DELETE FROM ${TABLE} WHERE receipt_id=$1`,
+      [rows[1].receipt_id]), { code: '55000' });
+    assert.equal((await owner.query(`SELECT to_regclass('public.receipt_target') AS name`)).rows[0].name,
+      'receipt_target');
+    const interrupted = await createReceiptStore(owner, { role: 'postgres', revision });
+    const strandedId = await interrupted.start('interrupted');
+    assert.equal((await owner.query(`SELECT outcome FROM ${TABLE} WHERE receipt_id=$1`,
+      [strandedId])).rows[0].outcome, 'started');
+    await prepare({ ...base, steps: [['interrupted', db =>
+      db.query('CREATE TABLE receipt_interrupted(id integer PRIMARY KEY)'),
+    { transactional: true }]] });
+    const retried = (await owner.query(`SELECT retry_of,outcome FROM ${TABLE}
+      WHERE component='interrupted' AND outcome='committed'`)).rows[0];
+    assert.equal(retried.retry_of, strandedId);
+    await owner.query('CREATE ROLE receipt_runtime NOLOGIN');
+    const restricted = await owner.connect();
+    try {
+      await restricted.query('SET ROLE receipt_runtime');
+      await assert.rejects(restricted.query(`SELECT * FROM ${TABLE}`), /permission denied/);
+    } finally {
+      await restricted.query('RESET ROLE');
+      restricted.release();
+    }
+  });
+
+test('005K ICP history and Scout expansion roll back full owner phases before retry',
+  { timeout: 20000 }, async t => {
+    const pg = await startDisposablePostgres('005k-earlier-phases-');
+    const owner = new Pool({ connectionString: pg.connectionString });
+    owner.on('error', () => {});
+    t.after(async () => { await owner.end(); await pg.stop(); });
+    const priorRole = process.env.PF_SCHEMA_PREPARATION_EXPECTED_ROLE;
+    process.env.PF_SCHEMA_PREPARATION_EXPECTED_ROLE = 'postgres';
+    t.after(() => {
+      if (priorRole === undefined) delete process.env.PF_SCHEMA_PREPARATION_EXPECTED_ROLE;
+      else process.env.PF_SCHEMA_PREPARATION_EXPECTED_ROLE = priorRole;
+    });
+    await owner.query(`CREATE TABLE clients(id integer PRIMARY KEY);
+      CREATE TABLE prospects(id uuid PRIMARY KEY);
+      INSERT INTO clients(id) VALUES(901);
+      INSERT INTO prospects(id) VALUES('90100000-0000-4000-8000-000000000001');`);
+    const args = { pool: owner, ensureUsersTable: async () => {},
+      ensureClientArchitecture: async () => {} };
+    const phases = [
+      ['icp_score_history', db => require('../utils/icpScoring')
+        .ensureIcpScoreHistoryTable(db), 'icp_score_history',
+      'icp_score_history_created_idx'],
+      ['scout_expansion', db => require('../scoutExpansion')
+        .ensureScoutExpansionTables(db), 'scout_expansion_queue',
+      'idx_scout_expansion_queue_pending'],
+    ];
+    for (const [name, action, table, index] of phases) {
+      await assert.rejects(prepare({ ...args, steps: [[name, async db => {
+        await action(db);
+        throw new Error('synthetic_phase_interruption');
+      }, { transactional: true }]] }), /synthetic_phase_interruption/);
+      assert.equal((await owner.query('SELECT to_regclass($1) AS name',
+        [`public.${table}`])).rows[0].name, null);
+      await prepare({ ...args, steps: [[name, action, { transactional: true }]] });
+      assert.equal((await owner.query('SELECT to_regclass($1) AS name',
+        [`public.${index}`])).rows[0].name, index);
+      await prepare({ ...args, steps: [[name, action, { transactional: true }]] });
+    }
+    const history = await owner.query(`INSERT INTO icp_score_history
+      (prospect_id,old_score,new_score,reason)
+      VALUES ('90100000-0000-4000-8000-000000000001',10,20,'synthetic')
+      RETURNING id`);
+    assert.equal(history.rows[0].id, 1);
+    const expansion = await owner.query(`INSERT INTO scout_expansion_queue
+      (client_id,vertical,location) VALUES(901,'synthetic','Synthetic City')
+      RETURNING id`);
+    assert.equal(expansion.rows[0].id, 1);
+    await assert.rejects(owner.query(`INSERT INTO scout_expansion_queue
+      (client_id,vertical,location) VALUES(902,'synthetic','Synthetic City')`),
+    { code: '23503' });
+  });
+
+test('005K ambiguous commit leaves its durable committed receipt for recovery inspection',
+  { timeout: 20000 }, async t => {
+    const pg = await startDisposablePostgres('005k-commit-ambiguity-');
+    const owner = new Pool({ connectionString: pg.connectionString });
+    owner.on('error', () => {});
+    t.after(async () => { await owner.end(); await pg.stop(); });
+    const prior = {
+      approved: process.env.PF_SCHEMA_PREPARATION_APPROVED,
+      prepared: process.env.PF_PREPARED_RUNTIME_SCHEMA,
+      expected: process.env.PF_SCHEMA_PREPARATION_EXPECTED_ROLE,
+    };
+    process.env.PF_SCHEMA_PREPARATION_APPROVED = '1';
+    process.env.PF_PREPARED_RUNTIME_SCHEMA = '0';
+    process.env.PF_SCHEMA_PREPARATION_EXPECTED_ROLE = 'postgres';
+    t.after(() => {
+      for (const [key, name] of Object.entries({
+        approved: 'PF_SCHEMA_PREPARATION_APPROVED',
+        prepared: 'PF_PREPARED_RUNTIME_SCHEMA',
+        expected: 'PF_SCHEMA_PREPARATION_EXPECTED_ROLE',
+      })) {
+        if (prior[key] === undefined) delete process.env[name];
+        else process.env[name] = prior[key];
+      }
+    });
+    let throwAfterCommit = false;
+    const wrapped = {
+      query: (...args) => owner.query(...args),
+      async connect() {
+        const client = await owner.connect();
+        return {
+          async query(sql, ...args) {
+            const result = await client.query(sql, ...args);
+            if (typeof sql === 'string' && sql.includes("SET outcome='committed'")) {
+              throwAfterCommit = true;
+            } else if (sql === 'COMMIT' && throwAfterCommit) {
+              throwAfterCommit = false;
+              throw new Error('synthetic_commit_response_lost');
+            }
+            return result;
+          },
+          release: () => client.release(),
+        };
+      },
+    };
+    const events = [];
+    await assert.rejects(prepare({ pool: wrapped, receiptRevision: 'c'.repeat(40),
+      ensureUsersTable: async () => {}, ensureClientArchitecture: async () => {},
+      steps: [['ambiguous', db => db.query('CREATE TABLE committed_target(id integer)'),
+        { transactional: true }]], onStep: row => events.push(row) }),
+    /synthetic_commit_response_lost/);
+    assert.equal(events.at(-1).component, 'ambiguous');
+    assert.equal(events.at(-1).durableOutcome, 'unknown');
+    assert.equal(events.at(-1).partialApplicationPossible, true);
+    assert.equal((await owner.query(`SELECT outcome,committed_at IS NOT NULL AS committed
+      FROM ${TABLE} WHERE component='ambiguous'`)).rows[0].outcome, 'committed');
+    assert.equal((await owner.query(`SELECT to_regclass('public.committed_target') AS name`)).rows[0].name,
+      'committed_target');
   });

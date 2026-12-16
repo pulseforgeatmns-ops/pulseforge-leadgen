@@ -3,7 +3,7 @@
 // Explicit, migration-owner-side preparation for the auth and tenant paths
 // converted in 005D. This is not called by server.js or a request handler.
 async function prepare({ pool, ensureUsersTable, ensureClientArchitecture,
-  preSteps = [], steps = [], onStep = () => {} }) {
+  preSteps = [], steps = [], onStep = () => {}, receiptRevision = null }) {
   const { rows: [identity] } = await pool.query(`
     SELECT current_user AS role_name,
       has_schema_privilege(current_user, 'public', 'CREATE') AS can_create
@@ -13,6 +13,10 @@ async function prepare({ pool, ensureUsersTable, ensureClientArchitecture,
       || identity.role_name !== process.env.PF_SCHEMA_PREPARATION_EXPECTED_ROLE) {
     throw new Error('schema_preparation_role_mismatch');
   }
+  const receipts = receiptRevision
+    ? await require('./lib/runtimePreparationReceipts005k').createReceiptStore(pool,
+      { role: identity.role_name, revision: receiptRevision })
+    : null;
   const components = [];
   for (const [name, action, options = {}] of [
     ['users', ensureUsersTable],
@@ -22,7 +26,10 @@ async function prepare({ pool, ensureUsersTable, ensureClientArchitecture,
   ]) {
     let client;
     let transactionOpen = false;
+    let commitAttempted = false;
+    let receiptId;
     try {
+      if (receipts) receiptId = await receipts.start(name);
       if (options.transactional) {
         client = await pool.connect();
         await client.query('BEGIN');
@@ -32,17 +39,37 @@ async function prepare({ pool, ensureUsersTable, ensureClientArchitecture,
       if (options.transactional) await action(client);
       else await action();
       if (transactionOpen) {
+        if (receipts) await receipts.committed(receiptId, client);
+        commitAttempted = true;
         await client.query('COMMIT');
         transactionOpen = false;
+      } else if (receipts) {
+        // An autocommit helper can have partially applied earlier statements.
+        // Its completion is not an atomic success receipt.
+        await receipts.conclude(receiptId, 'recovery_required');
       }
     } catch (error) {
       let rolledBack = false;
       if (transactionOpen) {
-        try { await client.query('ROLLBACK'); rolledBack = true; } catch { /* unknown commit state */ }
+        try {
+          await client.query('ROLLBACK');
+          rolledBack = !commitAttempted;
+        } catch { /* unknown commit state */ }
+      }
+      const errorClass = require('./lib/runtimePreparationReceipts005k')
+        .errorClassification(error.code);
+      let durableOutcome = 'unknown';
+      if (receipts && receiptId) {
+        durableOutcome = options.transactional && rolledBack
+          ? 'failed' : 'recovery_required';
+        await receipts.conclude(receiptId, durableOutcome, errorClass)
+          .catch(() => { durableOutcome = 'unknown'; });
       }
       onStep({ component: name, outcome: 'failed',
-        sqlstate: error.code || 'unknown',
-        partialApplicationPossible: !options.transactional || !rolledBack,
+        sqlstate: errorClass,
+        partialApplicationPossible: Boolean(!receipts || receiptId)
+          && (!options.transactional || !rolledBack),
+        ...(receipts ? { durableOutcome } : {}),
         ...(options.transactional ? { rolledBack } : {}) });
       throw error;
     } finally {
@@ -50,9 +77,12 @@ async function prepare({ pool, ensureUsersTable, ensureClientArchitecture,
     }
     components.push(name);
     onStep({ component: name, outcome: 'prepared',
-      ...(options.transactional ? { committed: true } : {}) });
+      ...(options.transactional ? { committed: true } : {}),
+      ...(receiptId ? { evidenceRef: receiptId,
+        durableOutcome: options.transactional ? 'committed' : 'recovery_required' } : {}) });
   }
-  return { role: identity.role_name, components };
+  return { role: identity.role_name, components,
+    ...(receipts ? { receiptRunId: receipts.runId } : {}) };
 }
 
 async function prepareMaxCalQueue(pool) {
@@ -90,6 +120,10 @@ async function main() {
   try {
     const result = await prepare({
       pool,
+      receiptRevision: process.env.PF_SCHEMA_PREPARATION_SOURCE_REVISION
+        || process.env.RENDER_GIT_COMMIT
+        || require('node:child_process').execFileSync('git', ['rev-parse', 'HEAD'],
+          { cwd: require('node:path').resolve(__dirname, '..'), encoding: 'utf8' }).trim(),
       ensureUsersTable: require('../middleware/auth').ensureUsersTable,
       ensureClientArchitecture: require('../utils/clientContext').ensureClientArchitecture,
       preSteps: [
@@ -110,9 +144,11 @@ async function main() {
           { transactional: true }],
         ['scout_lock', db => require('../utils/scoutLock').ensureScoutLockTable(db),
           { transactional: true }],
-        ['icp_score_history', require('../utils/icpScoring').ensureIcpScoreHistoryTable],
+        ['icp_score_history', db => require('../utils/icpScoring').ensureIcpScoreHistoryTable(db),
+          { transactional: true }],
         ['lifecycle', () => require('../utils/lifecycleSchema').ensureLifecycleSchema(pool)],
-        ['scout_expansion', require('../scoutExpansion').ensureScoutExpansionTables],
+        ['scout_expansion', db => require('../scoutExpansion').ensureScoutExpansionTables(db),
+          { transactional: true }],
         ['places_attribution', require('../utils/placesCostAttribution').ensurePlacesAttributionSchema],
         ['signal_v1', () => require('../packages/signal-v1').ensureSignalSchema(pool)],
         ['mira', require('../utils/miraSchema').ensureMiraSchema],

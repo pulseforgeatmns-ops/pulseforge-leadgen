@@ -45,18 +45,18 @@ const { isPhase3dSetterSchemaPresent } = require('./callDispositions');
 // Idempotent. Wired into server.js startup alongside the other ensure* helpers,
 // and called lazily on the first recalc as a safety net.
 let _historyTableReady = false;
-async function ensureIcpScoreHistoryTable() {
+async function ensureIcpScoreHistoryTable(db = sharedPool) {
   if (process.env.PF_PREPARED_RUNTIME_SCHEMA === '1') {
     const ready = require('./preparedRuntimeSchema');
-    await ready.requireColumns(sharedPool, 'icp_score_history', [
+    await ready.requireColumns(db, 'icp_score_history', [
       'id', 'prospect_id', 'old_score', 'new_score', 'reason', 'created_at',
     ]);
-    await ready.requireIndex(sharedPool, 'icp_score_history', 'icp_score_history_prospect_idx');
-    await ready.requireIndex(sharedPool, 'icp_score_history', 'icp_score_history_created_idx');
+    await ready.requireIndex(db, 'icp_score_history', 'icp_score_history_prospect_idx');
+    await ready.requireIndex(db, 'icp_score_history', 'icp_score_history_created_idx');
     _historyTableReady = true;
     return;
   }
-  await sharedPool.query(`
+  await db.query(`
     CREATE TABLE IF NOT EXISTS icp_score_history (
       id SERIAL PRIMARY KEY,
       prospect_id UUID REFERENCES prospects(id),
@@ -66,11 +66,11 @@ async function ensureIcpScoreHistoryTable() {
       created_at TIMESTAMP DEFAULT NOW()
     )
   `);
-  await sharedPool.query(`
+  await db.query(`
     CREATE INDEX IF NOT EXISTS icp_score_history_prospect_idx
       ON icp_score_history (prospect_id, created_at DESC)
   `);
-  await sharedPool.query(`
+  await db.query(`
     CREATE INDEX IF NOT EXISTS icp_score_history_created_idx
       ON icp_score_history (created_at DESC)
   `);
