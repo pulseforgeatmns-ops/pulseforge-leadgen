@@ -77,8 +77,9 @@ const QUERIES = {
   // A claim without an outcome is unresolved and must never be reissued.
   queueRecovery: `
     SELECT c.payload->>'day' AS day, c.payload->>'release' AS release,
-      COALESCE(o.payload->'replenishment'->>'status','unresolved') AS status,
-      o.payload->>'reason' AS reason, h.id IS NOT NULL AS internal_handoff,
+      CASE WHEN c.event_type='scout_queue_observation' THEN 'observation_only'
+        ELSE COALESCE(o.payload->'replenishment'->>'status','unresolved') END AS status,
+      COALESCE(o.payload->>'reason',c.payload->>'reason') AS reason, h.id IS NOT NULL AS internal_handoff,
       u.hunter, u.bouncer, u.other_providers, u.held, u.reserved_usd
     FROM acquisition_outbound_events c
     LEFT JOIN acquisition_outbound_events o ON o.tenant_id=c.tenant_id
@@ -94,7 +95,7 @@ const QUERIES = {
       FROM api_usage_events WHERE tenant_id=$1 AND usage->>'budgetScope'='scout_p0_queue_v1'
         AND usage->>'cycleId'=c.payload->>'fence'
     ) u
-    WHERE c.tenant_id='10' AND $1::int=10 AND c.event_type='scout_queue_claim'
+    WHERE c.tenant_id='10' AND $1::int=10 AND c.event_type IN ('scout_queue_claim','scout_queue_observation')
       AND c.created_at > NOW() - ($2::int * INTERVAL '1 day') ORDER BY c.created_at DESC`,
   // P0: the approved targeting Scout is actually executing
   sourceMission: `

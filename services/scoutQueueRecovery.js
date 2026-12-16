@@ -46,10 +46,11 @@ async function event(db, claim, type, data = {}) {
   requireGate(result.rowCount === 1,'receipt');
 }
 async function history(db) {
-  const {rows} = await db.query(`SELECT c.payload AS claim, o.payload AS outcome
+  const {rows} = await db.query(`SELECT c.payload AS claim, o.payload AS outcome,
+      c.event_type='scout_queue_observation' AS observation
     FROM acquisition_outbound_events c LEFT JOIN acquisition_outbound_events o
     ON o.tenant_id=c.tenant_id AND o.event_type='scout_queue_outcome' AND o.payload->>'fence'=c.payload->>'fence'
-    WHERE c.tenant_id='10' AND c.event_type='scout_queue_claim' ORDER BY c.created_at`);
+    WHERE c.tenant_id='10' AND c.event_type IN ('scout_queue_claim','scout_queue_observation') ORDER BY c.created_at`);
   return rows;
 }
 async function claimDay(pool,a) {
@@ -57,13 +58,21 @@ async function claimDay(pool,a) {
     const w = await P.windowAt(db,a);
     const prior = await history(db);
     requireGate(prior.every(r => r.claim.authority === a.id), 'authority_changed');
-    if (prior.some(r => r.claim.day === w.day)) return null;
-    requireGate(prior.length < 5 && prior.every(r => r.outcome && !r.outcome.halted &&
-      r.claim.slot !== w.slot && r.claim.day < w.day), 'prior_hold');
+    const today = prior.find(r => r.claim.day === w.day);
+    if (today) return today.observation ? {status:'observation_only'} : null;
+    requireGate(prior.length < 5 && prior.every(r => r.claim.day < w.day &&
+      (r.observation ? w.slot === null : r.outcome && !r.outcome.halted && r.claim.slot !== w.slot)), 'prior_hold');
     const ctx = await P.authorize(db,a);
+    // An unassigned weekday is still observed, never a catch-up or a
+    // replenishment cycle. Keep the authority fence even if a day was missed.
+    if (w.slot === null) {
+      await event(db,{...w,authority:a.id,programId:a.programId,missionId:a.missionId,release:a.release},
+        'observation',{reason:'no_scheduled_candidate'});
+      return {status:'observation_only'};
+    }
     if (!prior.length) {
-      const {proposal} = await P.inspect(db);
-      requireGate(proposal && hash(proposal.slots) === hash(a.slots),'manifest');
+      const {proposal} = await P.inspect(db,{approved:a.slots});
+      requireGate(proposal && proposal.binding === a.binding && hash(proposal.slots) === hash(a.slots),'manifest');
     }
     requireGate(process.env.BOUNCER_ENABLED === 'true' && process.env.BOUNCER_API_KEY?.trim(),'bouncer_unavailable');
     const match = (await P.candidates(db,ctx)).find(x => x.key === w.slot);
@@ -250,6 +259,7 @@ async function runScheduled(pool) {
   const a = P.authority();
   const claim = await claimDay(pool,a);
   if (!claim) return {status:'already_claimed'};
+  if (claim.status === 'observation_only') return claim;
   try {
     const contact = await contactFor(pool,a,claim);
     const verification = contact && await verify(pool,a,claim,contact);

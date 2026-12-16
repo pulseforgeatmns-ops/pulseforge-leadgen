@@ -2,6 +2,7 @@
 
 // The proposed window is fixed. No flags, prices or candidate identifiers are
 // inferred from a cron payload, and a plan returned by inspect() has no authority.
+const { createHash } = require('node:crypto');
 const { hash, error } = require('./scoutBoundedAcquisitionBudget');
 const { GovernedOutboundStore, ownershipNameKey } = require('./governedOutboundStore');
 const { classifyInventoryOwnership, OWNERSHIP_KINDS } = require('./outboundInventory');
@@ -21,7 +22,10 @@ const controls = Object.freeze({
   ANCHOR_GOVERNED_OUTBOUND_SCHEDULER_ENABLED: 'false', GOVERNED_OUTBOUND_EXECUTION_CLOCK_ENABLED: 'false',
 });
 const limits = Object.freeze({ hunter: 1, prospeo: 0, bouncer: 1 });
+const subjectKey = id => createHash('sha256').update(id).digest('hex').slice(0,16);
 const digest = x => typeof x === 'string' && /^[a-f0-9]{64}$/.test(x);
+const validSelection = (items, valid) => Array.isArray(items) && items.length >= 1 && items.length <= 5 &&
+  items.every(valid) && new Set(items).size === items.length;
 const ref = x => typeof x === 'string' && x.trim().length > 0;
 function requireGate(ok, code) {
   if (!ok) throw error('scout_queue_' + code);
@@ -48,8 +52,7 @@ function authority(env = process.env) {
   requireGate(exact(a,'tenantId release programId missionId binding start slots approvalRef internalHandoff prices') &&
     a.tenantId === '10' && a.release === env.RENDER_GIT_COMMIT && /^[0-9a-f]{40}$/.test(a.release) &&
     ref(a.programId) && ref(a.missionId) && digest(a.binding) && ref(a.approvalRef) &&
-    a.internalHandoff === true && Array.isArray(a.slots) && a.slots.length === 5 &&
-    a.slots.every(digest) && new Set(a.slots).size === 5, 'authority');
+    a.internalHandoff === true && validSelection(a.slots,digest), 'authority');
   requireGate(exact(a.prices,'hunter bouncer'), 'prices');
   for (const quote of Object.values(a.prices)) {
     requireGate(exact(quote,'maxMicros reference verified verifiedAt validUntil') && quote.verified === true && ref(quote.reference) &&
@@ -70,7 +73,7 @@ async function windowAt(db, a) {
   for (const quote of Object.values(a.prices)) {
     requireGate(Date.parse(quote.verifiedAt) <= +r.instant && +r.instant < Date.parse(quote.validUntil), 'quote_expired');
   }
-  return { index, day, slot: a.slots[index] };
+  return { index, day, slot: a.slots[index] ?? null };
 }
 
 async function binding(db) {
@@ -100,6 +103,11 @@ async function binding(db) {
       program.authorized_at, program.authorized_by, source, cfg]) };
   return { store, program, source, cfg, verticals, mission, keys, scope };
 }
+// The activation binding additionally commits to the ordered selection.
+// Per-candidate admission continues to bind the underlying mission policy.
+function cohortKeys(keys, slots) {
+  return {...keys,binding:hash([keys.binding,slots])};
+}
 async function authorize(db, a) {
   requireGate(authority().id === a.id, 'changed');
   const state = await require('./anchorEmailRecovery').loadRecoveryState(db);
@@ -109,7 +117,7 @@ async function authorize(db, a) {
   const ctx = await binding(db);
   const m = ctx.mission;
   const raw = ctx.source.payload.structuredMission.triggerEventResearchBudget;
-  requireGate(Object.entries(ctx.keys).every(([k,v]) => a[k] === v) && m.ok &&
+  requireGate(Object.entries(cohortKeys(ctx.keys,a.slots)).every(([k,v]) => a[k] === v) && m.ok &&
     raw.targetingHash === m.targetingHash && exact(raw.limits?.contactEnrichment, 'hunter prospeo bouncer') &&
     Object.entries(limits).every(([k,v]) => raw.limits.contactEnrichment[k] === v) &&
     Number.isFinite(raw.limits.cycleUsd) && m.limits.cycleUsd > 0 &&
@@ -176,11 +184,24 @@ async function evaluate(db, ctx, row, evidence, contact) {
   return { domain, evaluation };
 }
 
-async function inspect(db) {
+// Subject keys select a pre-approval proposal only. At execution the only
+// acceptable inputs are the ordered, complete row + admission digests.
+async function inspect(db, {subjects, approved} = {}) {
   const ctx = await binding(db);
+  let rows = await candidates(db,ctx);
+  if (subjects !== undefined) {
+    requireGate(!approved && validSelection(subjects,x=>typeof x==='string' && /^[a-f0-9]{16}$/.test(x)), 'selection');
+    rows = rows.filter(({row})=>subjects.includes(subjectKey(row.id)));
+    requireGate(rows.length === subjects.length &&
+      new Set(rows.map(({row})=>subjectKey(row.id))).size === subjects.length, 'selection');
+  }
+  if (approved !== undefined) {
+    requireGate(validSelection(approved,digest),'manifest');
+    rows = rows.filter(({key})=>approved.includes(key));
+  }
   const slots = [], holds = {}, seen = new Set();
   let preliminaryPass = 0;
-  for (const {row,key} of await candidates(db,ctx)) {
+  for (const {row,key} of rows) {
     try {
       preliminary(row,ctx);
       preliminaryPass++;
@@ -196,9 +217,12 @@ async function inspect(db) {
       if (e.code !== 'scout_queue_preliminary') holds[e.code] = (holds[e.code] || 0) + 1;
     }
   }
-  // Revalidate the current five as a unit. A newly eligible replacement
-  // cannot take a vanished approved slot at claim time.
-  const ready = preliminaryPass === 5 && slots.length === 5;
-  return { preliminaryPass, eligible:slots.length, holds, proposal:ready ? {...ctx.keys,slots} : null };
+  // A requested set is all-or-nothing. Only an unscoped preview can offer
+  // the first five eligible rows, in stable queue order.
+  const ready = slots.length > 0 && (!subjects || slots.length === subjects.length) &&
+    (!approved || hash(slots) === hash(approved));
+  const selected = slots.slice(0,5);
+  const proposal = ready ? {...cohortKeys(ctx.keys,selected),slots:selected} : null;
+  return { preliminaryPass, eligible:slots.length, holds, proposal };
 }
-module.exports = { controls, limits, requireGate, authority, windowAt, authorize, binding, candidates, preliminary, evaluate, qualify, inspect, dates };
+module.exports = { controls, limits, requireGate, authority, windowAt, authorize, binding, candidates, preliminary, evaluate, qualify, inspect, dates, subjectKey };

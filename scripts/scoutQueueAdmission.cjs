@@ -3,11 +3,9 @@
 // Operator-only. No HTTP handler. Source captures arrive on stdin. Neither a
 // verifier key nor operator authority may be supplied by the capture bundle.
 const fs = require('node:fs');
-const { createHash } = require('node:crypto');
 const { hash, transaction } = require('../services/scoutBoundedAcquisitionBudget');
 const P = require('../services/scoutQueueRecoveryPolicy');
 const { operation, processAdmission } = require('../services/scoutQueueAdmission');
-const shortKey = id=>createHash('sha256').update(id).digest('hex').slice(0,16);
 
 async function main(pool, args) {
   const [mode,key] = args;
@@ -21,7 +19,7 @@ async function main(pool, args) {
     if(!r.ok) throw Error('database');
     if(mode!=='--subject')return null;
     const ctx=await P.binding(db);
-    const matches=(await P.candidates(db,ctx)).filter(({row})=>shortKey(row.id)===key);
+    const matches=(await P.candidates(db,ctx)).filter(({row})=>P.subjectKey(row.id)===key);
     if(args.length!==2 || matches.length!==1) throw Error('candidate');
     const {row}=matches[0];
     P.preliminary(row,ctx);
