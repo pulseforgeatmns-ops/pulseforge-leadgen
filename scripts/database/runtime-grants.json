@@ -18,6 +18,7 @@
     "signal_operator_receipts",
     "sketch_cer_admission_events",
     "sketch_objective_window_events",
+    "verifier_call_log",
     "website_opportunity_events"
   ],
   "INSERT,UPDATE": [
@@ -35,6 +36,7 @@
     "canonical_registry_artifacts",
     "content_outcomes",
     "email_event_stats",
+    "emmett_warmup_config",
     "excluded_domains",
     "excluded_email_patterns",
     "excluded_tlds",
@@ -97,7 +99,6 @@
     "decision_shadow_events",
     "decision_shadow_evidence",
     "emmett_outbound_learning",
-    "emmett_warmup_config",
     "excluded_prospect_log",
     "icp_score_history",
     "ideas",
@@ -120,6 +121,7 @@
     "max_spreadsheet_contacts",
     "max_spreadsheet_effects",
     "max_spreadsheet_relationships",
+    "max_spreadsheet_suppressions",
     "mira_corrections",
     "mission_audit_events",
     "monitor_state",
@@ -263,6 +265,7 @@
     "enrichment_manual_queue",
     "governed_outbound_stage_runs",
     "governed_outbound_stage_schedule",
+    "knowledge_claims",
     "knowledge_evidence",
     "knowledge_flight_stages",
     "knowledge_nodes",
@@ -314,6 +317,7 @@
     "scout_historical_facility_recovery_items",
     "scout_intelligence_memory",
     "scout_query_checkpoints",
+    "scout_queue",
     "scout_research_candidates",
     "scout_research_google_spend",
     "scout_research_only_cycles",
@@ -363,7 +367,6 @@
     "tenant_outreach_threads",
     "tenant_sending_identities",
     "touchpoints",
-    "verifier_call_log",
     "walkthrough_notification_claims",
     "warm_signal_events",
     "warm_signal_state",
@@ -377,7 +380,6 @@
     "max_conversation_context",
     "max_request_receipts",
     "scout_query_pages",
-    "scout_queue",
     "session",
     "signal_market_outcomes",
     "users"
@@ -386,5 +388,17 @@
     "acquisition_outbound_lifecycle",
     "max_attention_heartbeats",
     "signal_distribution_request_budget"
-  ]
+  ],
+  "columns": {
+    "acquisition_outbound_lifecycle": {
+      "INSERT": [
+        "tenant_id",
+        "email",
+        "prospect_id",
+        "company_id",
+        "state",
+        "next_action"
+      ]
+    }
+  }
 }

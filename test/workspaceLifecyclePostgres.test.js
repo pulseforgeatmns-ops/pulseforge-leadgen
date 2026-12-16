@@ -57,6 +57,7 @@ const BASE_SCHEMA = `
     service_area_match TEXT,
     city TEXT,
     do_not_contact BOOLEAN DEFAULT false,
+    ao_call_suppressed BOOLEAN NOT NULL DEFAULT false,
     -- Phase 3D columns: production received these via the controlled
     -- 2026-07-19 setter-pilot migration; the runtime reconciler refuses to
     -- soft-create them from a blank schema, so the fixture provides them.

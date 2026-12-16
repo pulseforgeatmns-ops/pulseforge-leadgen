@@ -176,7 +176,11 @@ class PostgresSpreadsheetProposalStore {
       for(const id of callTargets) await connection.query('SELECT pg_advisory_xact_lock(hashtextextended($1, 0))',[`max:call:${this.clientId}:${id}`]);
       // Writers outside this importer also acquire row-exclusive table locks. This protects
       // the snapshot check against all concurrent CRM writes, not only cooperative imports.
-      await connection.query(`LOCK TABLE users, prospects, companies, ao_leads, ao_contacts, ao_follow_up_tasks, ao_prospect_activity, touchpoints, ao_prospect_tasks, max_ao_follow_up_tasks, tenant_outreach_suppressions, prospect_notes, prospect_lifecycle_events, ${TABLES.join(', ')} IN SHARE ROW EXCLUSIVE MODE`);
+      if (require('../../../utils/runtimeSchema').managedSchema()) {
+        await connection.query('SELECT public.pf_runtime_lock_spreadsheet()');
+      } else {
+        await connection.query(`LOCK TABLE users, prospects, companies, ao_leads, ao_contacts, ao_follow_up_tasks, ao_prospect_activity, touchpoints, ao_prospect_tasks, max_ao_follow_up_tasks, tenant_outreach_suppressions, prospect_notes, prospect_lifecycle_events, ${TABLES.join(', ')} IN SHARE ROW EXCLUSIVE MODE`);
+      }
       const authorized=await connection.query(`SELECT id,client_id,role,active FROM users WHERE id=ANY($1::integer[])`,[[Number(actorId),Number(approvedBy),Number(this.aoId)]]);
       const user=id=>authorized.rows.find(u=>String(u.id)===String(id));
       const approver=user(approvedBy), actor=user(actorId), ao=user(this.aoId);

@@ -254,7 +254,10 @@ function createPostgresRegistrationStore(pool) {
 }
 
 async function ensureRegistrationSchema(pool = defaultPool) {
-  if (require('../utils/runtimeSchema').managedSchema()) return;
+  if (require('../utils/runtimeSchema').managedSchema()) {
+    await pool.query('UPDATE users SET email_verified = TRUE WHERE email_verified IS NULL');
+    return;
+  }
   await ensureTenantWorkspaceSchema(pool);
   await pool.query(`ALTER TABLE users ADD COLUMN IF NOT EXISTS phone TEXT`);
   await pool.query(`ALTER TABLE users ADD COLUMN IF NOT EXISTS email_verified BOOLEAN`);

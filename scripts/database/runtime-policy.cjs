@@ -2,9 +2,13 @@
 
 // Reviewed object names only. Do not infer access from table prefixes or grant
 // on all tables, future objects, extension members or administrative routines.
-const grants = require('./runtime-grants.json');
+const { columns: columnGrants, ...grants } = require('./runtime-grants.json');
+const { inspectOperations, spreadsheetTables } = require('./runtime-operations.cjs');
 const ROLE = 'pulseforge_runtime';
-const required = [
+const required = [...new Set([
+  ...spreadsheetTables, 'max_spreadsheet_proposals', 'max_spreadsheet_effects', 'max_spreadsheet_commit_requests',
+  'daily_anchors', 'ao_max_sessions', 'max_conversation_memory', 'scout_queue', 'knowledge_claims', 'knowledge_nodes', 'knowledge_edges',
+  'knowledge_evidence', 'knowledge_sync_ledger', 'knowledge_outbox', 'knowledge_flight_stages', 'verifier_call_log',
   'users', 'session', 'clients', 'prospects', 'agent_actions', 'capture_inbox',
   'operator_objectives', 'max_durable_execution_tasks', 'max_durable_execution_task_events',
   'max_durable_execution_task_dependencies', 'max_external_action_claims',
@@ -15,7 +19,7 @@ const required = [
   'places_api_requests', 'api_spend_policies', 'api_spend_policy_changes', 'scout_lock', 'scout_unenriched', 'cal_queue',
   'ao_leads', 'ao_contacts', 'ao_prospect_activity', 'commissions', 'signal_tokens',
   'account_verification_tokens', 'tenant_workspaces',
-];
+])];
 // PostgreSQL row locks need UPDATE on at least one column. Dependencies
 // stay immutable under the original BEFORE UPDATE trigger.
 const lockColumns = {
@@ -24,7 +28,6 @@ const lockColumns = {
   anchor_email_recovery_control: 'singleton',
   anchor_email_recovery_retirements: 'tenant_id',
   max_durable_execution_task_dependencies: 'task_id',
-  ao_prospect_activity: 'id',
   canonical_interpretation_batches: 'created_at',
   scout_candidate_memberships: 'created_at',
   scout_query_coverage_allocations: 'created_at',
@@ -52,6 +55,22 @@ const routines = [
   'max_p005_effective_task_id(text,uuid)',
   'acquisition_outbound_suppress(text,text,text,text,text,text,jsonb)',
 ];
+// Same prerequisites during owner planning and restricted startup. Never
+// execute application routines or inspect user data while deriving the plan.
+const prerequisites = {
+  users: 'id role email_verified last_login_at password_change_required',
+  session: 'sid sess expire',
+  prospects: 'source setter_status setter_updated_at ao_call_suppressed',
+  activity_log: 'client_id',
+  daily_anchors: 'client_id',
+  ao_max_sessions: 'status completed',
+  max_conversation_memory: 'id client_id conversation_id actor_id actor_role entity_type entity_id semantic_type payload source_input_id source_situation_model_id record_fingerprint confidence occurred_at created_at last_referenced_at expires_at superseded_at',
+  scout_queue: 'id client_id vertical location threshold updated_at parked_at',
+  knowledge_claims: 'tenant_id id created_at updated_at metadata body',
+  knowledge_evidence: 'tenant_id id created_at updated_at metadata body',
+  knowledge_edges: 'tenant_id id type from_id to_id',
+  max_spreadsheet_suppressions: 'id client_id prospect_id contact_id channel data',
+};
 const permissions = new Map();
 for (const [rights, relations] of Object.entries(grants)) {
   for (const name of relations) {
@@ -64,6 +83,8 @@ for (const [rights, relations] of Object.entries(grants)) {
 }
 
 async function assertRole(db, { connected = false } = {}) {
+  const { approved, missing } = await inspectOperations(db, ROLE);
+  if (missing.length && connected) throw Error('Missing required runtime operations');
   const { rows: [role] } = await db.query(`
     SELECT r.rolname = current_user AND r.rolname = session_user AS active,
       shobj_description(r.oid,'pg_authid') IS DISTINCT FROM 'Pulseforge runtime for database ' || d.oid::text
@@ -83,11 +104,11 @@ async function assertRole(db, { connected = false } = {}) {
       OR EXISTS (SELECT FROM pg_namespace n WHERE n.nspname !~ '^pg_'
         AND has_schema_privilege(r.oid,n.oid,'CREATE')) AS elevated,
       EXISTS (SELECT FROM pg_proc p JOIN pg_namespace n ON n.oid=p.pronamespace
-        WHERE p.prosecdef AND n.nspname !~ '^(pg_|information_schema$)'
+        WHERE p.prosecdef AND NOT p.oid=ANY($2::oid[]) AND n.nspname !~ '^(pg_|information_schema$)'
           AND has_schema_privilege(r.oid,n.oid,'USAGE')
           AND has_function_privilege(r.oid,p.oid,'EXECUTE')) AS privileged_function
     FROM pg_roles r JOIN pg_database d ON d.datname=current_database()
-    WHERE r.rolname=$1`, [ROLE]);
+    WHERE r.rolname=$1`, [ROLE,approved]);
   if (!role || (connected && !role.active) || role.elevated || role.privileged_function) {
     throw Error('Runtime login missing, mismatched or privileged');
   }
@@ -95,14 +116,22 @@ async function assertRole(db, { connected = false } = {}) {
 
 // Inspect effective privileges (including PUBLIC), never just ACL entries.
 // Identity/serial sequences are scoped to listed INSERT targets via dependencies.
-async function inventory(db) {
+async function inventory(db, findings = null) {
+  // Dry runs accumulate every finding even before the schema is ready.
+  // Boot and provisioning must fail at the first unmet prerequisite.
+  function block(message) {
+    if (!findings) throw Error(message);
+    findings.push(message);
+  }
   const { rows } = await db.query(`
     SELECT c.relname AS name,c.relkind AS kind, c.relrowsecurity AS rls, parent.relname AS parent,
       CASE WHEN c.relkind='S' THEN
         ARRAY(SELECT x FROM unnest(ARRAY['USAGE','SELECT','UPDATE']) x
-          WHERE has_sequence_privilege(r.oid,c.oid,x))
+          WHERE coalesce(has_sequence_privilege(r.oid,c.oid,x),
+            EXISTS(SELECT FROM aclexplode(c.relacl) a WHERE a.grantee=0 AND a.privilege_type=x)))
       ELSE ARRAY(SELECT x FROM unnest(ARRAY['SELECT','INSERT','UPDATE','DELETE','TRUNCATE','REFERENCES','TRIGGER','MAINTAIN']) x
-          WHERE has_table_privilege(r.oid,c.oid,x)) END AS rights,
+          WHERE coalesce(has_table_privilege(r.oid,c.oid,x),
+            EXISTS(SELECT FROM aclexplode(c.relacl) a WHERE a.grantee=0 AND a.privilege_type=x))) END AS rights,
       ARRAY(SELECT a.attname || ':' || z.privilege_type FROM pg_attribute a
         CROSS JOIN LATERAL aclexplode(a.attacl) z
         WHERE a.attrelid=c.oid AND a.attnum>0 AND NOT a.attisdropped AND z.grantee IN (0,r.oid)
@@ -117,25 +146,38 @@ async function inventory(db) {
     WHERE c.relnamespace='public'::regnamespace AND c.relkind IN ('r','p','v','m','f','S')
     ORDER BY c.relname`, [ROLE]);
   const missing = required.filter(n => !rows.some(r => r.name === n && ['r','p'].includes(r.kind)));
-  if (missing.length) throw Error('Missing required relations: ' + missing.join(', '));
+  if (missing.length) block('Missing required relations: ' + missing.join(', '));
   const { rowCount } = await db.query(`
     SELECT FROM pg_constraint c JOIN pg_attribute a ON a.attrelid=c.conrelid
-    WHERE c.conrelid='public.anchor_email_recovery_control'::regclass
+    WHERE c.conrelid=to_regclass('public.anchor_email_recovery_control')
       AND c.contype='c' AND c.convalidated AND c.conenforced
       AND a.attname='singleton' AND a.attnotnull AND a.atttypid='boolean'::regtype
       AND pg_get_expr(c.conbin,c.conrelid)='singleton'`);
-  if (!rowCount) throw Error('Recovery singleton must be constrained before permitting row locks');
+  if (!rowCount) block('Recovery singleton must be constrained before permitting row locks');
   // Reject missing or disabled BEFORE UPDATE guards before allowing key locks.
   const guards = await db.query(`
     SELECT FROM pg_trigger t WHERE t.tgenabled IN ('O','A')
       AND (t.tgtype & 18)=18 AND t.tgqual IS NULL AND cardinality(t.tgattr)=0 AND (
-        (t.tgrelid='public.anchor_email_recovery_retirements'::regclass
+        (t.tgrelid=to_regclass('public.anchor_email_recovery_retirements')
          AND t.tgname='anchor_retirement_permanent'
-         AND t.tgfoid='public.anchor_recovery_immutable()'::regprocedure)
-        OR (t.tgrelid='public.max_durable_execution_task_dependencies'::regclass
+         AND t.tgfoid=to_regprocedure('public.anchor_recovery_immutable()'))
+        OR (t.tgrelid=to_regclass('public.max_durable_execution_task_dependencies')
          AND t.tgname='max_durable_execution_task_dependencies_no_update'
-         AND t.tgfoid='public.max_durable_execution_task_dependency_immutable()'::regprocedure))`);
-  if (guards.rowCount !== 2) throw Error('Required immutable row guards unavailable');
+         AND t.tgfoid=to_regprocedure('public.max_durable_execution_task_dependency_immutable()')))`);
+  if (guards.rowCount !== 2) block('Required immutable row guards unavailable');
+  const { rows: [verifier] } = await db.query(`SELECT attnotnull FROM pg_attribute
+    WHERE attrelid=to_regclass('public.verifier_call_log') AND attname='status' AND NOT attisdropped`);
+  if (!verifier?.attnotnull) block('Verifier status requires owner backfill and NOT NULL');
+  const { rows: lockColumnsPresent } = await db.query(`
+    SELECT c.relname,a.attname FROM pg_class c JOIN pg_attribute a ON a.attrelid=c.oid
+    WHERE c.relnamespace='public'::regnamespace AND a.attnum>0 AND NOT a.attisdropped
+      AND c.relname=ANY($1::text[])`, [[...Object.keys(lockColumns),...Object.keys(conflictKeys),...Object.keys(columnGrants),...Object.keys(prerequisites)]]);
+  const namesPresent = new Set(lockColumnsPresent.map(a => a.relname+'.'+a.attname));
+  for (const [table, columns] of Object.entries(prerequisites)) {
+    if (missing.includes(table)) continue;
+    const absent = columns.split(' ').filter(n => !namesPresent.has(table+'.'+n));
+    if (absent.length) block('Missing columns on '+table+': '+absent.join(', '));
+  }
   const changes = [];
   for (const row of rows) {
     const sequence = row.kind === 'S';
@@ -146,24 +188,40 @@ async function inventory(db) {
     const keys = Object.hasOwn(conflictKeys, row.name) ? conflictKeys[row.name] : [];
     const columns = new Set(keys.map(k => k + ':SELECT'));
     if (lock) columns.add(lock + ':UPDATE');
-    if (row.columns.some(k => !columns.has(k))) throw Error('Unexpected column privilege on ' + row.name);
+    const scoped = Object.hasOwn(columnGrants,row.name) ? columnGrants[row.name] : {};
+    for (const [right, names] of Object.entries(scoped)) {
+      if (!['UPDATE','INSERT'].includes(right) || !names.every(n=>/^[a-z_][a-z_0-9]*$/.test(n))) {
+        block('Invalid column privilege');
+      }
+      for (const n of names) columns.add(n+':'+right);
+    }
+    for (const k of columns) {
+      if (!namesPresent.has(row.name+'.'+k.split(':')[0])) block('Missing grant column on '+row.name);
+    }
+    if (row.columns.some(k => !columns.has(k))) block('Unexpected column privilege on ' + row.name);
     if (row.can_grant || row.column_grant || row.rights.some(p => !expected.includes(p))) {
-      throw Error('Unexpected existing privilege on public.' + row.name);
+      block('Unexpected existing privilege on public.' + row.name);
     }
     const add = expected.filter(p => !row.rights.includes(p));
     if (lock && !row.columns.includes(lock + ':UPDATE')) add.push('UPDATE (' + lock + ')');
     const missingKeys = keys.filter(k => !row.columns.includes(k + ':SELECT'));
     if (missingKeys.length) add.push('SELECT (' + missingKeys.join(', ') + ')');
+    for (const [right, names] of Object.entries(scoped)) {
+      const absent = names.filter(n=>!row.columns.includes(n+':'+right));
+      if (absent.length) add.push(right+' ('+absent.join(', ')+')');
+    }
     if (add.length) changes.push({ name: row.name, type: sequence ? 'SEQUENCE' : 'TABLE', rights: add });
   }
   for (const name of routines) {
     const { rows: [fn] } = await db.query(`
-      SELECT p.prosecdef, has_function_privilege(r.oid,p.oid,'EXECUTE') AS allowed
+      SELECT p.prosecdef, coalesce(has_function_privilege(r.oid,p.oid,'EXECUTE'),
+        EXISTS(SELECT FROM aclexplode(coalesce(p.proacl,acldefault('f',p.proowner))) a
+          WHERE a.grantee=0 AND a.privilege_type='EXECUTE')) AS allowed
       FROM pg_proc p LEFT JOIN pg_roles r ON r.rolname=$1
       WHERE p.oid=to_regprocedure($2)`, [ROLE, 'public.' + name]);
-    if (!fn && name.startsWith('max_')) throw Error('Missing Max effective-task resolver');
-    if (fn?.prosecdef) throw Error('Expected invoker routine: ' + name);
-    if (fn && !fn.allowed) changes.push({ type: 'FUNCTION', name, rights: ['EXECUTE'] });
+    if (!fn && name.startsWith('max_')) block('Missing Max effective-task resolver');
+    if (fn?.prosecdef) block('Expected invoker routine: ' + name);
+    if (fn && !fn.prosecdef && !fn.allowed) changes.push({ type: 'FUNCTION', name, rights: ['EXECUTE'] });
   }
   const installed = new Set(rows.filter(r => r.kind !== 'S').map(r => r.name));
   return {
@@ -171,7 +229,7 @@ async function inventory(db) {
     changes,
     rowSecurity: rows.filter(r => r.rls && permissions.has(r.name)).map(r => r.name),
     unmapped: [...installed].filter(name => !permissions.has(name)),
-    optionalAbsent: [...permissions.keys()].filter(name => !installed.has(name)),
+    optionalAbsent: [...permissions.keys()].filter(name => !installed.has(name) && !required.includes(name)),
   };
 }
 
@@ -211,11 +269,13 @@ async function verifyRuntime(pool, env = process.env) {
     const portal = require('../../utils/anchorPortalSchema').createPortalSchema(pool);
     await portal.verifyAnchorPortalUpgrade(db);
     await require('../../utils/apiSpendControl').assertApiUsageSchema(db);
-    await db.query('SELECT id,role,email_verified,last_login_at,password_change_required FROM public.users LIMIT 0');
-    await db.query('SELECT sid,sess,expire FROM public.session LIMIT 0');
+    for (const [table, columns] of Object.entries(prerequisites)) {
+      // Constant, reviewed table and column names only.
+      await db.query(`SELECT ${columns.split(' ').join(',')} FROM public.${table} LIMIT 0`);
+    }
     return { ...identity, objects };
   } finally {
     try { await db.query('ROLLBACK'); } finally { db.release(); }
   }
 }
-module.exports = { ROLE, assertRole, inventory, verify, verifyRuntime };
+module.exports = { ROLE, required, permissions, assertRole, inventory, verify, verifyRuntime };

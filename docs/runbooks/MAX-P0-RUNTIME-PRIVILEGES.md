@@ -16,11 +16,53 @@ The operator's 2026-12-15 23:15:13 UTC inspection of `8b9527c1dfaaa8923fc995b456
 |---|---|
 | Existing database owner | Retain in the operator vault for migrations, independently approved restore or rollback, schema initialization, data maintenance and privilege reconciliation. No owner URL, alternate owner credential, operator service file or mounted administrator secret in the restricted container. |
 | Application | `db.js`, HTTP and session store, Max ownership and independent reader pools use the service's single restricted `DATABASE_URL`. Use `PF_DB_RUNTIME_ROLE=pulseforge_runtime` with the supplied Docker CMD. Direct `node server.js` fails when that setting is present without the pool check. Keep dedicated Signal routing and existing tenant and provider controls unchanged. If a dedicated Signal URL exists, confirm it is independent and restricted. |
-| Setup | [Offline initializer](../../scripts/database/initialize.cjs) calls the normal boot helpers for users, clients, agent actions, portal, registration, Emmett, AO, CRM, closer, Scout, ICP, verification, calls, Mira, lifecycle, API spend, Places and shared Signal. It never starts the API. Helpers can backfill, seed or change constraints and are not one atomic migration. Base tables including session and application-specific migrations remain prerequisites. |
+| Setup | [Offline initializer](../../scripts/database/initialize.cjs) calls the normal boot helpers for users, clients, agent actions, portal, registration, Emmett, AO, CRM, closer, Scout, ICP, verification, calls, Mira, lifecycle, setter, API spend, Places, shared Signal, Max attention, decision, ingestion, memory and voice, Scout queue, tenant mailbox and the persistent graph and dual-write schema. It never starts the API. Helpers can backfill, seed or change constraints and are not one atomic migration. Base tables including session and application-specific migrations remain prerequisites. |
 | Startup and lazy schemas | [Pool check](../../utils/runtimeSchema.js) switches the existing ensure functions to externally managed schema only after verification. Portal and spend paths check their schemas. Optional features no longer create missing tables in restricted mode. Review feature-specific migrations, including Max memory, attention and decision paths, acquisition, CRM, tenant mailboxes, knowledge, publishing, Signal and website opportunities before cutover. No catch-all migration, SQL filtering or fallback to privileged connections. |
-| Durable and tenant data | [Manifest](../../scripts/database/runtime-grants.json) lists exact per-relation DML for 372 possible public relations. [Policy](../../scripts/database/runtime-policy.cjs) specifies required relations, row-lock columns, conflict key reads, sequences and routines. Only installed names receive access. No grants on future tables, ownership transfer, TRUNCATE, TRIGGER, REFERENCES or MAINTAIN. Tenant predicates and RLS remain in force. This is a shared application login and does not create per-tenant database roles. |
-| Sequences and functions | USAGE on owned serial or identity sequences for insert targets. Direct EXECUTE for installed invoker functions `max_p005_effective_task_id(text,uuid)` (required) and `acquisition_outbound_suppress(text,text,text,text,text,text,jsonb)` (optional). No new definer functions. Existing triggers continue to run. No automatic changes to PUBLIC or default ACLs. |
+| Durable and tenant data | [Manifest](../../scripts/database/runtime-grants.json) lists exact per-relation DML for 374 possible public relations. [Policy](../../scripts/database/runtime-policy.cjs) specifies required relations, row-lock columns, conflict key reads, sequences and routines. Only installed names receive access. No grants on future tables, ownership transfer, TRUNCATE, TRIGGER, REFERENCES or MAINTAIN. Tenant predicates and RLS remain in force. This is a shared application login and does not create per-tenant database roles. |
+| Sequences and functions | USAGE on owned serial or identity sequences for insert targets. Direct EXECUTE for installed invoker functions `max_p005_effective_task_id(text,uuid)` (required) and `acquisition_outbound_suppress(text,text,text,text,text,text,jsonb)` (optional). The four bounded operations below are the only permitted owner-executed helpers. Existing triggers continue to run. No shared PUBLIC or default ACL edits. |
 | Locks and keys | PostgreSQL requires a column UPDATE right for locking reads and SELECT on explicit conflict keys. The policy scopes these separately. The recovery singleton is constrained to true. The retirement and dependency keys require enabled immutable triggers. Manifest, latch and decision contents cannot be edited. Keep destructive maintenance such as AMO reset and cleanup under the operator path. |
+
+## Restricted operations
+
+[All 95 original guards](../audits/MAX-P0-RUNTIME-COMPATIBILITY.md) and [the fixed operations](../../scripts/database/runtime-operations.cjs) are part of the review. The application still uses the existing tenant, approval, conflict and evidence checks. Schema setup and one-time data migrations remain offline. Review the following before authorizing provisioning.
+
+* The existing governed suppression invoker receives only `INSERT (tenant_id, email, prospect_id, company_id, state, next_action)` through the caller on `acquisition_outbound_lifecycle` in addition to its established read and update rights. Spreadsheet suppressions receive SELECT and INSERT. `knowledge_claims` receives SELECT, INSERT and UPDATE.
+* `pf_runtime_lock_spreadsheet()` takes the original ordered 16-table SHARE ROW EXCLUSIVE lock through the caller's transaction. There is no caller-controlled SQL, lock mode or relation. None of the six append-only targets receive column or table UPDATE for this lock.
+* `pf_runtime_finish_merge(text,text,text)` requires distinct evidence IDs in one tenant, a survivor written by this transaction, merge provenance and transferred ABOUT links. It deletes only the secondary and its incident edges. The application locks both rows in ID order and commits or rolls back the complete merge. No direct evidence or claim DELETE.
+* `pf_runtime_deduplicate_scout()` removes only later rows in an existing normalized client, vertical and location group. Runtime refresh still updates names and thresholds. `pf_runtime_backfill_activity_client()` can only assign client 1 to legacy NULL activity rows. There is no direct Scout queue DELETE or general activity UPDATE. Emmett warmup seeding and the verifier status repair preceding NOT NULL remain owner-only.
+* Only `--apply` can install these four SQL SECURITY DEFINER signatures as the existing database owner. The transaction revokes their default PUBLIC EXECUTE before commit and grants EXECUTE only to the restricted login. No replacement of pre-existing definitions. Both provisioning and boot validate the exact bodies, signature, owner, language, result, pinned `pg_catalog, pg_temp` path and access. Stop for unexpected definitions, PUBLIC access, unreviewed triggers, policies, rules or object ownership. The fixed operations do not authorize granting the owner role to the service.
+
+## Current handoff · one read-only production inspection
+
+Use an isolated, trusted checkout of the corrected PR commit with locked packages installed before injecting credentials. Run inside the existing approved operator network with vault-injected owner `DATABASE_URL` for `pulseforge_production` and the normal TLS policy. Use no dotenv file, Render service environment, app secret, alternate connection or owner credential in the web service. Never type the URL into the command. Set `REVIEW_SHA` to the full reviewed commit from the PR handoff. Verify a clean checkout. The report is private and the summary contains only approved table names and counts. The commands below perform one database inspection. Summary generation reads only the local file.
+
+```sh
+(
+  set -eu
+  umask 077
+  test "$(git rev-parse HEAD)" = "${REVIEW_SHA:?set reviewed PR SHA}"
+  test -z "$(git status --porcelain)"
+  test ! -e .env
+  test -n "${DATABASE_URL:-}"
+  test -z "${PF_DB_RUNTIME_ROLE:-}${RENDER_SERVICE_ID:-}"
+  report=$(mktemp "${TMPDIR:-/tmp}/max-runtime.XXXXXXXX")
+  rc=0
+  PF_DISABLE_BACKGROUND_WORKERS=1 DOTENV_CONFIG_QUIET=true \
+    PGOPTIONS='-c default_transaction_read_only=on -c statement_timeout=15000 -c lock_timeout=3000' \
+    node scripts/database/runtime-role.cjs --plan pulseforge_production > "$report" || rc=$?
+  printf 'review_sha=%s plan_exit=%s\n' "$REVIEW_SHA" "$rc"
+  case "$rc" in 0|2) ;; *) exit "$rc" ;; esac
+  node scripts/database/runtime-summary.cjs < "$report"
+  printf 'Private report retained at %s\n' "$report" >&2
+  exit "$rc"
+)
+```
+
+The owner plan uses one REPEATABLE READ READ ONLY transaction and always rolls it back. Exit 0 indicates no automated blocker. Exit 2 retains findings, including missing prerequisites. Exit 1 or invalid output means incomplete inspection. Stop in either nonzero case. Do not rerun the defective planner. No schema initialization, login, grant, worker or delivery is authorized by the inspection.
+
+**Return only** the reviewed SHA, exit code and redacted JSON, plus a sanitized disposition of each finding. Review `blockers`, `missingRequired`, `operationsToInstall`, `changes`, `unmapped`, `optionalAbsent` and `rowSecurity` locally. Confirm columns and types against the installed features, sequence ownership, function signatures, trigger coverage, effective defaults, membership and RLS dependencies. Supply mapped object and column names, missing rights and non-sensitive finding categories. Use counts and a local disposition for unrelated objects, accounts and databases. Withhold the private path, raw ACLs, catalog, database names other than the target, role names, URLs, row data, function bodies, secrets and policy expressions. Retain the file under the existing evidence procedure. Missing planned operations and grant deltas are expected before provisioning. A previously missing `max_conversation_memory` requires review of `2026-10-06-max-conversation-memory.sql` under separate schema authorization. Do not activate interpretation shadow to fill a catalog gap.
+
+**Shared cluster exposure.** Review `XMMGm1sf5Y3iMqS1YGxwsB` established PUBLIC CONNECT and TEMP on the production database and PUBLIC CONNECT on six other connectable databases while the runtime role was absent. Connection rights alone do not prove table access. The corrected plan considers grantee zero, including implicit database, schema and routine defaults and explicit default ACLs, even when no login exists. It reports cross-database rights from shared catalogs. It cannot inspect the contents of another database. Account for all reachable databases with the responsible owners. Document necessary access or enforce appropriate login scope through existing approved provider controls or separately reviewed targeted ACL changes that preserve legitimate clients. A direct role REVOKE cannot override PUBLIC. Do not revoke shared rights wholesale. Unexplained access keeps the transition blocked.
 
 ## Before any transition
 
@@ -31,14 +73,11 @@ The operator's 2026-12-15 23:15:13 UTC inspection of `8b9527c1dfaaa8923fc995b456
 
 ### Owner plan and provisioning after approval
 
-Run commands separately and stop on errors. Compare the plan to the reviewed dependency inventory. A new role's first plan cannot measure all effective permissions until the role exists.
+Only after separate approval, use the same verified owner environment and the reviewed read-only results above. Run each command separately. Stop on any error. Keep `PF_DISABLE_BACKGROUND_WORKERS=1` for the offline process. Keep the read-only PGOPTIONS scoped to the inspection command. An absent role has no actual memberships to inspect until provisioning. Existing memberships and effective rights must also pass the restricted preflight.
 
 ```sh
 export PF_DISABLE_BACKGROUND_WORKERS=1
-node scripts/database/runtime-role.cjs --plan pulseforge_production
 ```
-
-Review `changes`, `unmapped`, `optionalAbsent` and `rowSecurity`. Unmapped relations receive no grant. Missing optional objects are acceptable only for paths that do not need them. Check especially for migrations previously created lazily. Pre-existing role identity conflicts or unexpected PUBLIC rights require separate review. Never broaden rights just to make the preflight pass.
 
 **Conditional owner operation only.** Skip this on an already prepared database. If the separately approved schema plan specifically requires boot helpers, run the following in the maintenance window after reviewing their data effects. Existing migration scripts still use the owner's original connection and mode with the runtime setting absent. The initializer does not replace those scripts. If a helper fails, stop and review the last completed step and any committed effects before proceeding.
 
@@ -47,7 +86,7 @@ node scripts/database/runtime-role.cjs --initialize pulseforge_production
 node scripts/database/runtime-role.cjs --plan pulseforge_production
 ```
 
-**After confirming the exact reviewed plan**, provision without a login password. Do not run concurrently with migrations. The grant transaction checks the owner and target, creates a database-marked NOLOGIN role on first use and verifies access before commit. A failed grant transaction rolls back. It never rotates a password, removes existing grants or modifies the owner. Re-planning must show zero changes.
+**After confirming the exact reviewed plan**, provision without a login password. Do not run concurrently with migrations. The grant transaction checks the owner and target, creates a database-marked NOLOGIN role on first use, installs only the reviewed fixed operations and verifies access before commit. A failed grant transaction rolls back. It never rotates a password, removes pre-existing grants or modifies the owner. Re-planning must show zero changes, missing operations or blockers.
 
 ```sh
 node scripts/database/runtime-role.cjs --apply pulseforge_production

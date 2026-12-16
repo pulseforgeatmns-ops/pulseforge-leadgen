@@ -10,12 +10,10 @@ const {
   TRIGGER_MODES,
   withPlacesContext,
 } = require('../utils/placesCostAttribution');
-const { ensureCloserSchema } = require('../utils/closerSchema');
-const { ensureSetterVisibilitySchema, setSetterVisibility } = require('../utils/setterVisibility');
+const { setSetterVisibility } = require('../utils/setterVisibility');
 const { normalizeClientId } = require('../utils/clientContext');
 const {
   DISPOSITION_SET,
-  ensureCallDispositionSchema,
   resolveCallbackAt,
 } = require('../utils/callDispositions');
 const { assertRevenueFlag, loadRevenueFlags } = require('../utils/revenueFlags');
@@ -35,7 +33,6 @@ const {
 } = require('../utils/anchorPhoneSetter');
 const { featuresFromFlag } = require('../utils/pipelineExperience');
 const { SETTER_QUEUE_DISPLAY_THRESHOLD, SETTER_VISIBILITY_THRESHOLD } = require('../utils/qualificationThreshold');
-const { ensureLifecycleSchema } = require('../utils/lifecycleSchema');
 const {
   dispositionStageEffects,
   scheduleProspectCallback,
@@ -101,49 +98,8 @@ function requireManagerWrite(req, res, next) {
   });
 }
 
-async function ensureSetterSchema() {
-  if (require('../utils/runtimeSchema').managedSchema()) return;
-  await ensureCloserSchema();
-  await ensureSetterVisibilitySchema(pool);
-  await ensureCallDispositionSchema(pool);
-  await ensureLifecycleSchema(pool);
-  await pool.query(`
-    ALTER TABLE prospects
-    ADD COLUMN IF NOT EXISTS notes TEXT,
-    ADD COLUMN IF NOT EXISTS callback_at TIMESTAMPTZ,
-    ADD COLUMN IF NOT EXISTS is_hot BOOLEAN DEFAULT false,
-    ADD COLUMN IF NOT EXISTS enrichment_attempted BOOLEAN DEFAULT false,
-    ADD COLUMN IF NOT EXISTS assigned_setter_id INTEGER REFERENCES users(id),
-    ADD COLUMN IF NOT EXISTS setter_status TEXT DEFAULT 'new',
-    ADD COLUMN IF NOT EXISTS setter_visible BOOLEAN DEFAULT false,
-    ADD COLUMN IF NOT EXISTS setter_updated_at TIMESTAMPTZ DEFAULT NOW()
-  `);
-  await pool.query(`
-    UPDATE prospects
-    SET setter_status = COALESCE(setter_status, 'new'),
-        setter_updated_at = COALESCE(setter_updated_at, NOW())
-    WHERE source = 'scout'
-      AND (setter_status IS NULL OR setter_updated_at IS NULL)
-  `);
-  await pool.query(`
-    CREATE TABLE IF NOT EXISTS activity_log (
-      id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
-      lead_id UUID REFERENCES prospects(id) ON DELETE CASCADE,
-      action_type TEXT NOT NULL,
-      notes TEXT,
-      setter_id TEXT,
-      client_id INTEGER NOT NULL,
-      created_at TIMESTAMPTZ DEFAULT NOW()
-    )
-  `);
-  await pool.query(`
-    ALTER TABLE activity_log
-    ADD COLUMN IF NOT EXISTS client_id INTEGER
-  `);
-  await pool.query(`
-    ALTER TABLE activity_log
-    ALTER COLUMN client_id DROP DEFAULT
-  `);
+function ensureSetterSchema() {
+  return require('../utils/setterSchema').ensureSetterSchema(pool);
 }
 
 function scoreBand(score) {

@@ -12,6 +12,7 @@ const { startDisposablePostgres } = require('./helpers/disposablePostgres');
 const { ROLE, verifyRuntime } = require('../scripts/database/runtime-policy.cjs');
 const { provision } = require('../scripts/database/runtime-role.cjs');
 const root = path.resolve(__dirname, '..');
+const compatibility = require('./helpers/runtimeCompatibility.cjs');
 const fixturePassword = randomBytes(18).toString('hex');
 
 async function seed(owner) {
@@ -83,7 +84,7 @@ async function start(config) {
     async stop() {
       child.kill('SIGTERM');
       await exited;
-      assert.doesNotMatch(logs,/unexpected external|permission denied|startup blocked|init error|startup.*failed|worker started|correction error/i);
+      assert.doesNotMatch(logs,/unexpected external|permission denied|startup blocked|init error|startup.*failed|setter schema error|worker started|correction error/i);
     }
   };
 }
@@ -190,13 +191,36 @@ test('PostgreSQL 18 restricted application startup, permissions and durable obje
   runtime = new Pool({connectionString:url.href});
   assert.equal(Number(pg.serverMajor),18);
   await seed(owner);
+  await compatibility.prerequisites(owner);
+  await t.test('offline plan keeps PUBLIC findings without a runtime role or initialized memory',()=>{
+    const plan=spawnSync(process.execPath,['scripts/database/runtime-role.cjs','--plan','runtime_fixture'],
+      {cwd:root,env:{...env(ownerUrl),PGOPTIONS:'-c default_transaction_read_only=on'},encoding:'utf8',timeout:15000});
+    assert.equal(plan.status,2,plan.stderr);
+    const summary=spawnSync(process.execPath,['scripts/database/runtime-summary.cjs'],
+      {cwd:root,env:{PATH:process.env.PATH},input:plan.stdout,encoding:'utf8',timeout:10000});
+    assert.equal(summary.status,0);
+    assert.doesNotMatch(summary.stdout,/fixture_owner|admin_only|postgresql:|postgres:|example\.invalid/);
+    const clean=JSON.parse(summary.stdout);
+    assert.ok(clean.publicGrants['otherDatabase.CONNECT']>0);
+    assert.ok(clean.missingRequired.includes('max_conversation_memory'));
+    assert.equal(clean.planSha256.length,64);
+    const report=JSON.parse(plan.stdout);
+    assert.equal(report.applied,false);
+    assert.equal(report.catalog.identity.read_only,'on');
+    assert.equal(report.catalog.identity.role_exists,false);
+    assert.ok(report.missingRequired.includes('max_conversation_memory'));
+    assert.ok(report.catalog.access.some(a=>a.kind==='otherDatabase'&&a.rights.includes('CONNECT')));
+    assert.ok(report.blockers.some(b=>b.includes('Verifier status')));
+  });
   initialize(ownerUrl);
   await owner.query('REVOKE EXECUTE ON FUNCTION max_p005_effective_task_id(text,uuid) FROM PUBLIC');
   const db = await owner.connect();
   try {
     await assert.rejects(provision(db,'wrong_target',true), /Wrong target/);
+    await t.test('prospective role and PUBLIC privileges across catalogs',()=>compatibility.publicChecks(db));
     const plan=await provision(db,'runtime_fixture');
     assert.equal(plan.create,ROLE);
+    assert.deepEqual(plan.blockers,[]);
     assert.ok(plan.changes.some(x=>x.type==='FUNCTION'));
     assert.equal((await db.query('SELECT FROM pg_roles WHERE rolname=$1',[ROLE])).rowCount,0);
     await provision(db,'runtime_fixture',true);
@@ -218,6 +242,12 @@ test('PostgreSQL 18 restricted application startup, permissions and durable obje
     await owner.query('ALTER TABLE anchor_email_recovery_retirements ENABLE TRIGGER anchor_retirement_permanent');
     await owner.query('CREATE ROLE restricted_fixture_group; GRANT restricted_fixture_group TO pulseforge_runtime');
     await assert.rejects(verifyRuntime(runtime,config),/privileged/);
+    const inspector=await owner.connect();
+    try {
+      const report=await provision(inspector,'runtime_fixture');
+      assert.ok(report.catalog.memberships.some(m=>m.granted_role==='restricted_fixture_group'));
+      assert.ok(report.blockers.some(x=>x.includes('privileged')));
+    } finally { inspector.release(); }
     await owner.query('REVOKE restricted_fixture_group FROM pulseforge_runtime');
     await owner.query('GRANT TRUNCATE ON users TO pulseforge_runtime');
     await assert.rejects(verifyRuntime(runtime,config),/Unexpected existing privilege/);
@@ -250,7 +280,21 @@ test('PostgreSQL 18 restricted application startup, permissions and durable obje
     assert.equal(bad.status,1);
     assert.deepEqual(JSON.parse(bad.stdout).drift,['MAX_DURABLE_TASKS']);
   });
+  await owner.query(`UPDATE users SET email_verified=NULL WHERE id=73;
+    INSERT INTO users(id,name,email,role,client_id,password_hash,active,email_verified)
+    VALUES (74,'unverified','unverified@example.invalid','ao',10,'fixture',false,false);
+    UPDATE clients SET name='' WHERE id=1;
+    INSERT INTO prospects(source,client_id,status,setter_updated_at,setter_status)
+      VALUES('scout',10,'cold',NULL,NULL);
+    INSERT INTO activity_log(client_id) VALUES(NULL)`);
   await t.test('real server login and restart',()=>loginAcrossRestart(config));
+  await t.test('runtime startup keeps client, activity and account backfills',async()=>{
+    assert.equal((await owner.query("SELECT setter_status FROM prospects WHERE source='scout'")).rows[0].setter_status,'new');
+    assert.ok((await owner.query('SELECT name FROM clients WHERE id=1')).rows[0].name);
+    assert.equal((await owner.query('SELECT client_id FROM activity_log ORDER BY id LIMIT 1')).rows[0].client_id,1);
+    assert.deepEqual((await owner.query('SELECT email_verified FROM users WHERE id IN (73,74) ORDER BY id')).rows,
+      [{email_verified:true},{email_verified:false}]);
+  });
   await t.test('runtime writes and reads normal application rows without touching unrelated clients',async()=>{
     // Authorized policy upserts need INSERT even when the provider already exists.
     await runtime.query(`INSERT INTO api_spend_policies(provider, paused, updated_by) VALUES ('google_places',true,'operator')
@@ -308,6 +352,11 @@ test('PostgreSQL 18 restricted application startup, permissions and durable obje
     await verifyRuntime(runtime,config);
     assert.deepEqual(await state(),before);
   });
+  await require('../utils/runtimeSchema').prepareRuntime(runtime);
+  await t.test('lazy memory, queue and registration maintenance under restricted credentials',()=>compatibility.maintenance(owner,runtime));
+  await t.test('scoped governed suppression and tenant boundary',()=>compatibility.suppression(owner,runtime));
+  await t.test('spreadsheet permissions, concurrent replay, stale conflict and rollback',()=>compatibility.spreadsheet(owner,runtime));
+  await t.test('claim reads, transactional evidence merge, tenant isolation and rollback',()=>compatibility.graph(owner,runtime));
   await t.test('rollback disables new runtime connections after drain and preserves owner access', async()=>{
     const before=await owner.query('SELECT count(*) n FROM max_durable_execution_task_events');
     await runtime.end();

@@ -16,7 +16,10 @@ function isApiRequest(req) {
 }
 
 async function ensureUsersTable() {
-  if (require('../utils/runtimeSchema').managedSchema()) return;
+  if (require('../utils/runtimeSchema').managedSchema()) {
+    await pool.query('UPDATE users SET email_verified = TRUE WHERE email_verified IS NULL');
+    return;
+  }
   await pool.query(`
     CREATE TABLE IF NOT EXISTS users (
       id SERIAL PRIMARY KEY,

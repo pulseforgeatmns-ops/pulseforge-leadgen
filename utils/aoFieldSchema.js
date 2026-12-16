@@ -42,8 +42,16 @@ const ROUTE_START_POINT_TYPES = ['current_location', 'anchor_office', 'custom'];
 const ROUTE_STATUSES = ['active', 'completed', 'cancelled'];
 const ROUTE_STOP_STATUSES = ['pending', 'done', 'skipped', 'moved_later'];
 
+async function normalizeAoSessions(pool) {
+  await pool.query(`
+    UPDATE ao_max_sessions
+    SET status = CASE WHEN completed = true THEN 'done' ELSE 'active' END
+    WHERE status = 'active' AND completed = true
+  `);
+}
+
 async function ensureAoFieldSchemaOnce() {
-  if (require('./runtimeSchema').managedSchema()) return;
+  if (require('./runtimeSchema').managedSchema()) return normalizeAoSessions(pool);
   await ensureClientArchitecture();
   await ensureUsersTable();
 
@@ -329,11 +337,7 @@ async function ensureAoFieldSchemaOnce() {
       ADD COLUMN IF NOT EXISTS mission_id TEXT
   `);
 
-  await pool.query(`
-    UPDATE ao_max_sessions
-    SET status = CASE WHEN completed = true THEN 'done' ELSE 'active' END
-    WHERE status = 'active' AND completed = true
-  `);
+  await normalizeAoSessions(pool);
 
   await pool.query(`
     ALTER TABLE ao_max_sessions DROP CONSTRAINT IF EXISTS ao_max_sessions_status_check
