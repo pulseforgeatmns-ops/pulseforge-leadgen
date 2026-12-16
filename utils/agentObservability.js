@@ -190,11 +190,11 @@ async function recordAlertDispatch({
   return result.rows[0];
 }
 
-async function sendOpsAlertEmail(subject, body) {
+async function sendOpsAlertEmail(subject, body, recipient = process.env.OPS_ALERT_EMAIL) {
   if (!process.env.BREVO_API_KEY) {
     return { success: false, error: 'BREVO_API_KEY not configured' };
   }
-  if (!process.env.OPS_ALERT_EMAIL) {
+  if (!recipient) {
     return { success: false, error: 'OPS_ALERT_EMAIL not configured' };
   }
 
@@ -203,7 +203,7 @@ async function sendOpsAlertEmail(subject, body) {
       name: process.env.OPS_ALERT_FROM_NAME || 'Pulseforge Observability',
       email: process.env.OPS_ALERT_FROM_EMAIL || process.env.FROM_EMAIL || 'jacob@gopulseforge.com',
     },
-    to: [{ email: process.env.OPS_ALERT_EMAIL, name: process.env.OPS_ALERT_NAME || 'Pulseforge Ops' }],
+    to: [{ email: recipient, name: process.env.OPS_ALERT_NAME || 'Pulseforge Ops' }],
     subject,
     textContent: body,
     htmlContent: `<html><body style="font-family:Arial,sans-serif;font-size:15px;line-height:1.5;white-space:pre-wrap;">${escapeHtml(body)}</body></html>`,
@@ -240,7 +240,8 @@ async function dispatchAlert({ agent, clientId, runId, attempts, errorSample }, 
   const normalizedAttempts = normalizeCount(attempts, 'attempts');
   const normalizedErrorSample = normalizeErrorSample(errorSample);
 
-  await ensureAgentObservabilitySchema();
+  // Explicit operational email uses the installed dispatch ledger.
+  if (!options.email) await ensureAgentObservabilitySchema();
 
   const lastAlert = await getLastSentAlert(normalizedAgent, clientId);
   if (lastAlert) {
@@ -259,7 +260,7 @@ async function dispatchAlert({ agent, clientId, runId, attempts, errorSample }, 
   }
 
   const timestamp = new Date().toISOString();
-  const body = buildAlertBody({
+  const body = options.email?.body ?? buildAlertBody({
     agent: normalizedAgent,
     clientId,
     runId,
@@ -267,10 +268,10 @@ async function dispatchAlert({ agent, clientId, runId, attempts, errorSample }, 
     errorSample: normalizedErrorSample,
     timestamp,
   });
-  const subject = `[Pulseforge] ${normalizedAgent} stranded for client ${clientId ?? 'none'}`;
+  const subject = options.email?.subject ?? `[Pulseforge] ${normalizedAgent} stranded for client ${clientId ?? 'none'}`;
 
-  if (normalizedAgent === 'sam') {
-    const emailResult = await sendOpsAlertEmail(subject, body);
+  if (normalizedAgent === 'sam' || options.email) {
+    const emailResult = await sendOpsAlertEmail(subject, body, options.email?.to);
     await recordAlertDispatch({
       agent: normalizedAgent,
       clientId,
@@ -279,7 +280,8 @@ async function dispatchAlert({ agent, clientId, runId, attempts, errorSample }, 
       attempts: normalizedAttempts,
       errorSample: normalizedErrorSample,
       sent: emailResult.success,
-      failureReason: emailResult.success ? null : formatErrorSample(emailResult.error),
+      failureReason: emailResult.success ? null
+        : options.email ? 'ops_email_delivery_failed' : formatErrorSample(emailResult.error),
     });
     return { sent: emailResult.success, channel: 'email', result: emailResult };
   }

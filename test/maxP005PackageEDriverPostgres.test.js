@@ -132,7 +132,9 @@ test('E-4 bounded retry: a step that keeps failing transiently is escalated when
   const o = await fx.admitted('14', F.contract());
   const budget = Number((await fx.q('SELECT retry_budget FROM max_durable_execution_tasks WHERE id=$1', [o.observe]))[0].retry_budget);
   const calls = { n: 0 };
-  const d = await driverFor(scoutExecutors({ discover: async () => { calls.n += 1; throw transient('provider_unavailable'); } }));
+  const alerts = [];
+  const d = await driverFor(scoutExecutors({ discover: async () => { calls.n += 1; throw transient('provider_unavailable'); } }),
+    { deps: { onAlert: alert => alerts.push(alert) } });
   for (let i = 0; i < budget + 3 && !(await terminal(o)); i += 1) {
     await d.tick();
     await fx.withReplica((c) => c.query("UPDATE max_durable_execution_tasks SET lease_expires_at = now() - interval '1 second' WHERE id=$1 AND state IN ('claimed','running')", [o.observe]));
@@ -141,6 +143,8 @@ test('E-4 bounded retry: a step that keeps failing transiently is escalated when
   assert.equal(await fx.state(o.observe), 'escalated');
   assert.equal(calls.n, budget + 1, 'the original attempt plus exactly the budgeted retries');
   assert.equal((await fx.q('SELECT escalation_reason FROM max_durable_execution_tasks WHERE id=$1', [o.observe]))[0].escalation_reason, 'retry_budget_exhausted');
+  assert.ok(alerts.some(a => a.type === 'objective_lease_lost' && a.taskId === o.observe));
+  assert.ok(alerts.some(a => a.type === 'objective_requires_intervention' && a.taskId === o.observe));
   // a definitive (non-transient) failure is never retried
   const o2 = await fx.admitted('14', F.contract()); const c2 = { n: 0 };
   const d2 = await driverFor({ scout: { observe: async () => { c2.n += 1; throw new Error('boom'); } } });

@@ -81,8 +81,11 @@ test('F-2 budget: reservation precedes a chargeable step, settlement converts it
   assert.deepEqual(await budgetOf(o), { calls: { settledMicro: '2000000', reservedMicro: '0' } }, 'exactly one settlement, nothing left reserved');
   // over the step's share: escalated before the executor runs
   const calls = { n: 0 }; const o2 = await fx.admitted('41', F.contract({ budget: { caps: { calls: 10 } } }));
-  await (await driverFor(scoutExecutors({ discover: provider('41', 'too-big.test', calls), budget: { calls: 5 } }))).tick();
+  const alerts = [];
+  await (await driverFor(scoutExecutors({ discover: provider('41', 'too-big.test', calls), budget: { calls: 5 } }),
+    { deps: { onAlert: alert => alerts.push(alert) } })).tick();
   assert.deepEqual(await escalationOf(o2.observe), { state: 'escalated', escalation_reason: 'budget_exhausted' }); assert.equal(calls.n, 0);
+  assert.ok(alerts.some(a => a.type === 'objective_budget_rejected' && a.taskId === o2.observe));
   // unknown dimension is refused, never an unmetered call
   const o3 = await fx.admitted('41', F.contract({ budget: { caps: { calls: 10 } } })); const owner = await fx.claimRun('41', o3.observe);
   await assert.rejects(fx.tasks.reserveObjectiveBudget({ ...owner, dimension: 'usd', amount: 1 }), F.code('objective_budget_dimension_unknown'));

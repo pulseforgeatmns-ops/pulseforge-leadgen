@@ -5,6 +5,7 @@
 // the final authority over dispatch and spending.
 const { createMaxObjectiveDriver } = require('./maxObjectiveDriver');
 const { createResearchObjectiveRunner } = require('./researchObjectiveRunner');
+const { createAlertSink } = require('./researchObjectiveAlerts');
 const { researchExecutors } = require('./researchObjectiveExecutors');
 const { validateOpenGrantBindings } = require('../scoutResearchOnlyGrant');
 const { authorizeObjectiveAdmission } = require('./objectiveAdmissionAuthorization');
@@ -35,8 +36,9 @@ async function executeResearchNow({ pool, verificationReaderPool, tenantId, root
   try { approvedContext = await resolveResearchObjectiveContext(pool, { env }); }
   catch (err) { return fail(err.code || 'research_context_invalid'); }
   if (approvedContext.grantId !== binding.grantId) return fail('research_grant_changed');
-  const runner = createResearchObjectiveRunner({ pool, runCycle, env });
-  const driver = createMaxObjectiveDriver({ pool, verificationReaderPool, env, executors: researchExecutors(),
+  const alert = createAlertSink({ env });
+  const runner = createResearchObjectiveRunner({ pool, runCycle, alert, env });
+  const driver = createMaxObjectiveDriver({ pool, verificationReaderPool, env, executors: researchExecutors(), onAlert: alert,
     advance: { run: runner.advance, nextAt: runner.nextAt }, options: { tenantIds: ['10'], concurrency: 1, perTenantMax: 1, maxTasksPerTick: 2 } });
   const cycleId = cycleIdFor(rootTaskId, expectedCycleNumber);
   const authorize = async (root) => {
@@ -105,6 +107,7 @@ async function executeResearchNow({ pool, verificationReaderPool, tenantId, root
   };
   try { return await driver.executeNow({ tenantId: '10', rootTaskId, authorize, finalize }); }
   catch (err) { return fail(err.code || 'execute_now_failed'); }
+  finally { await alert.flush(); }
 }
 
 module.exports = { executeResearchNow };
