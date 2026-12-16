@@ -958,3 +958,8 @@ require('./atlasMissionReviewAcceptance')({
   getFixture: () => ({reader, admin, objective, scope, store}),
   organicFixture, earnedFixture, input, execute, grant, invoke, write, evidence, guard,
 });
+
+require('./atlasMeasurementReviewAcceptance')({
+  getFixture: () => ({ reader, admin, objective, scope, store }),
+  organicFixture, qualify, write, evidence, guard,
+});

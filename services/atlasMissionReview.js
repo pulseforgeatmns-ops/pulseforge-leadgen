@@ -8,6 +8,7 @@ const { authorizeActor, createAtlasServerBinding, loadSession } = require('./atl
 const { resolveActiveTenantId } = require('../packages/max/workspace/TenantContextResolver');
 const { createAtlasReadOnlyPilot } = require('./atlasReadOnlyPilot');
 const { createAdapter } = require('./atlasWorkspaceAdapter');
+const { projectMeasurements } = require('./atlasMeasurementReview');
 const { recover } = require('./atlasInternalCollaboration');
 const { validateDispositions } = require('./atlasOrganicCollaboration');
 
@@ -22,7 +23,7 @@ function identity(ref) {
   return { tenantId, missionId, physicalId, logicalId, artifactType, version, digest };
 }
 
-function createMissionReview({ reader, resolveSelection, runMaxDecision }) {
+function createMissionReview({ reader, resolveSelection, runMaxDecision, resolveMeasurement }) {
   const pilot = createAtlasReadOnlyPilot(reader);
   const server = createAtlasServerBinding({ pool: reader, decisionPool: Object.freeze({}) });
 
@@ -143,39 +144,49 @@ function createMissionReview({ reader, resolveSelection, runMaxDecision }) {
           });
         }
       }
-      // Use Stage C's narrow metric projection. Free-text reasons and nested source records stay server-side.
-      for (const group of ['visibility', 'outcomes']) {
-        model.groups[group] = await Promise.all(
-          model.groups[group].map(async (item) => {
-            const summary = await inspect(item.ref.physicalId);
-            check(equal(summary.ref, identity(item.ref)));
-            const base = {
-              specialist: item.specialist,
-              createdAt: item.createdAt,
-              ref: item.ref,
-              period: { start: item.period.start, end: item.period.end },
-            };
-            const metric = (key) => ({ ...summary[key], unit: item[key].unit });
-            return group === 'visibility'
-              ? {
-                  ...base,
-                  queryOrCluster: 'Recorded scope',
-                  clicks: metric('clicks'),
-                  impressions: metric('impressions'),
-                  position: metric('position'),
-                  ctr: metric('ctr'),
-                }
-              : {
-                  ...base,
-                  kind: item.kind,
-                  sessions: metric('sessions'),
-                  qualifiedActivity: metric('qualifiedActivity'),
-                  conversions: [],
-                  commercialOutcomes: [],
-                  limitations: ['Additional commercial details restricted'],
-                };
-          }),
-        );
+      // The Stage F resolver is server-only. Never downgrade a failed source
+      // check to the legacy Stage C summary.
+      if (resolveMeasurement) {
+        await projectMeasurements({ groups: model.groups, exact, read, inspect, resolveMeasurement,
+          actorId: String(actor.id), objectiveRef });
+      } else {
+        // Older Stage E selections may contain narrow, unstamped Stage C
+        // metrics only. Full observations need the offline source resolver.
+        check(!model.groups.verifications.length);
+        for (const group of ['visibility', 'outcomes']) {
+          model.groups[group] = await Promise.all(
+            model.groups[group].map(async (item) => {
+              check(!(await exact(item.ref.physicalId)).content.payload.suppliedSnapshotDigest);
+              const summary = await inspect(item.ref.physicalId);
+              check(equal(summary.ref, identity(item.ref)));
+              const base = {
+                specialist: item.specialist,
+                createdAt: item.createdAt,
+                ref: item.ref,
+                period: { start: item.period.start, end: item.period.end },
+              };
+              const metric = (key) => ({ ...summary[key], unit: item[key].unit });
+              return group === 'visibility'
+                ? {
+                    ...base,
+                    queryOrCluster: 'Recorded scope',
+                    clicks: metric('clicks'),
+                    impressions: metric('impressions'),
+                    position: metric('position'),
+                    ctr: metric('ctr'),
+                  }
+                : {
+                    ...base,
+                    kind: item.kind,
+                    sessions: metric('sessions'),
+                    qualifiedActivity: metric('qualifiedActivity'),
+                    conversions: [],
+                    commercialOutcomes: [],
+                    limitations: ['Additional commercial details restricted'],
+                  };
+            }),
+          );
+        }
       }
       model.history = [];
       model.mission.lastDurableEventId = null;
@@ -275,8 +286,8 @@ function createMissionReview({ reader, resolveSelection, runMaxDecision }) {
       check(equal(session, await loadSession(reader, sessionId)));
       return { model, actorId: String(actor.id), cache };
     }
-    async function load() {
-      check(!closed);
+    async function load(...args) {
+      check(!closed && args.length === 0);
       pending = null;
       const current = ++generation;
       try {

@@ -233,25 +233,71 @@
           }catch{announce('Decision outcome unconfirmed. Reopen the mission to inspect the recorded status before retrying.');}
         });});
   }
+  function recordDetails(body,row){
+    if(!row.snapshotDigest)return;
+    line(body,'Selected version',refText(row.ref));
+    line(body,'Subject',refText(row.subjectRef));
+    line(body,'Source reference',row.sourceId);
+    line(body,'Source snapshot',row.snapshotDigest);
+    line(body,'Observed',row.observedAt);
+    line(body,'Recorded',row.recordedAt);
+    if(row.period)line(body,'Measurement window',`${row.period.start} to ${row.period.end} · ${row.period.timezone}`);
+    if(!row.support.length)add(body,'p','Supporting evidence unavailable.');
+    for(const e of row.support)line(body,`Evidence ${e.evidenceId}`,
+      `${status(e.classification)} · ${status(e.checkProvenance)} · observed ${e.observedAt} · recorded ${e.recordedAt}`);
+    if(row.comparison){
+      const c=row.comparison;
+      if(typeof c==='string')add(body,'p',c);
+      else line(body,`Change in ${c.metric}`,`${c.delta>0?'+':''}${c.delta} from ${refText(c.prior)}`);
+    }
+    line(body,'Limitations',row.limitations.join('; ')||'None recorded');
+  }
+  function metricLine(body,name,value){
+    line(body,name,metric(value));
+    if(value?.evidenceIds?.length)line(body,'Supporting evidence',value.evidenceIds.join(', '));
+  }
   function renderMeasurement(root,model){const panel=section(root,'Verification, outcomes and learning');const g=model.groups;
-    for(const v of g.verifications)summary(panel,`${v.kind} check · ${v.observedAt}`,body=>{
+    add(panel,'h3','Atlas · SEO verification');
+    add(panel,'p','Dated observations only. The latest selected record may be historical.');
+    if(!g.verifications.length)add(panel,'p','Page and link verification unavailable for this view.');
+    for(const v of g.verifications)summary(panel,`${v.history||'Dated'} · ${v.kind} check · ${v.observedAt}`,body=>{
       add(body,'h3','Dated verification');line(body,'Reported claim',refText(v.reportedClaimRef));
-      line(body,'Requested URL',v.requestedUrl);line(body,'Resolved URL',v.resolvedUrl);
-      line(body,'Canonical',v.canonical);line(body,'Actual target',v.targetUrl);
-      line(body,'Link context',v.context);line(body,'Attributes',v.relAttributes?.join(', '));
-      for(const [name,check] of Object.entries(v.checks))if(check){line(body,status(name),
-        `${status(check.verdict)} · ${status(check.checkProvenance)} · ${check.checkedAt||'not checked'}`);}
-      line(body,'Contradictions',v.contradictions.join('; ')||'None recorded');
-      line(body,'Version',refText(v.ref));});
-    for(const v of g.visibility)summary(panel,`Search visibility · ${v.queryOrCluster} · ${v.period.end}`,body=>{
+      line(body,'Requested URL',v.requestedUrl);line(body,'Observed page',v.resolvedUrl);
+      if(v.kind==='organic')line(body,'Canonical',v.canonical);
+      else {
+        line(body,'Source publication',v.publication);line(body,'Intended target',v.intendedTarget);
+        line(body,'Actual target',v.targetUrl);line(body,'Link rel',v.relAttributes?.join(', ')||'Unknown');
+      }
+      for(const [name,check] of Object.entries(v.checks))if(check){
+        line(body,({linkPresence:'Placement',targetCheck:'Target match',sourceCheck:'Source page',
+          canonicalCheck:'Canonical match'})[name]||status(name),
+          `${status(check.verdict)} · ${status(check.checkProvenance)} · ${check.checkedAt||'not checked'}`);
+        if(check.evidenceIds?.length)line(body,'Supporting evidence',check.evidenceIds.join(', '));
+      }
+      line(body,'Contradictions',v.contradictions.map(status).join('; ')||'None recorded');
+      if(!v.snapshotDigest)line(body,'Version',refText(v.ref));
+      recordDetails(body,v);});
+    if(!g.visibility.length)add(panel,'p','Search visibility unavailable for this view.');
+    for(const v of g.visibility)summary(panel,`${v.history||'Dated'} · Search visibility · ${v.queryOrCluster} · ${v.period.end}`,body=>{
       add(body,'h3','Dated search observation');line(body,'Scope',`${v.geography||'Unknown'} · ${v.device||'Unknown'}`);
-      for(const key of ['position','impressions','clicks','ctr'])line(body,status(key),metric(v[key]));});
-    for(const o of g.outcomes)summary(panel,`Rex ${o.kind} outcome · ${o.period.end}`,body=>{
-      add(body,'h3','Dated Rex measurement');line(body,'Sessions',metric(o.sessions));
-      line(body,'Qualified activity',metric(o.qualifiedActivity));
-      for(const c of o.conversions)line(body,`Conversion ${c.definitionId}`,metric(c.count));
-      for(const c of o.commercialOutcomes)line(body,`Commercial ${c.kind}`,metric(c.value));
-      line(body,'Limitations',o.limitations.join('; ')||'None recorded');});
+      for(const key of ['position','impressions','clicks','ctr'])metricLine(body,status(key),v[key]);
+      recordDetails(body,v);});
+    add(panel,'h3','Rex · Commercial measurements');
+    if(!g.outcomes.length)add(panel,'p','Traffic and conversions unavailable for this view.');
+    for(const o of g.outcomes)summary(panel,`${o.history||'Dated'} · Rex ${o.kind} outcome · ${o.period.end}`,body=>{
+      add(body,'h3','Dated Rex measurement');metricLine(body,'Sessions',o.sessions);
+      metricLine(body,'Qualified activity',o.qualifiedActivity);
+      if(o.completeness)line(body,'Coverage',status(o.completeness));
+      if(!o.conversions.length)add(body,'p','Conversion measurements unavailable.');
+      if(!o.commercialOutcomes.length)add(body,'p','Commercial outcomes unavailable.');
+      for(const c of [...o.conversions,...o.commercialOutcomes]){
+        metricLine(body,c.count?`Conversion ${c.definitionId}`:`Commercial ${c.kind}`,c.count||c.value);
+        line(body,'Attribution method',status(c.attributionMethod));
+        if(c.confirmationId)line(body,'Confirmation evidence',c.confirmationId);
+        if(c.limitations?.length)line(body,'Attribution limitations',c.limitations.join('; '));
+      }
+      if(!o.snapshotDigest)line(body,'Limitations',o.limitations.join('; ')||'None recorded');
+      recordDetails(body,o);});
     for(const l of g.learnings)summary(panel,`Advisory learning · ${status(l.level)}`,body=>{
       add(body,'h3','Evidence-backed recommendation');line(body,'Statement',l.statement);
       line(body,'Confidence',l.confidence);line(body,'Alternative explanations',l.alternativeExplanations.join('; '));
