@@ -20,6 +20,8 @@ GRANT SELECT ON clients, users, "session", companies, prospects,
   tenant_outreach_scheduled_sends, agent_run_health,
   agent_alert_dispatches
   TO lw_005g_runtime;
+-- 005L Hunter stub acceptance: only the named reservation/settlement columns
+-- and agent_log RETURNING columns are granted. No provider access is granted.
 GRANT INSERT ON users, "session", prospects, missions,
   acquisition_missions, acquisition_mission_execution_audit,
   mission_audit_events, api_spend_policies, api_spend_policy_changes,
@@ -33,6 +35,12 @@ GRANT UPDATE ON clients, users, "session", prospects,
   companies, paige_media_assets, post_analytics,
   content_performance_summary
   TO lw_005g_runtime;
+GRANT INSERT (id, provider, agent_name, tenant_id, mission_id, operation,
+  requested_model, model, status, reserved_usd, pricing_basis, usage)
+  ON api_usage_events TO lw_005g_runtime;
+GRANT UPDATE (status, estimated_usd, usage, http_status, model, finished_at)
+  ON api_usage_events TO lw_005g_runtime;
+GRANT SELECT (id, ran_at) ON agent_log TO lw_005g_runtime;
 GRANT DELETE ON "session" TO lw_005g_runtime;
 GRANT USAGE ON SEQUENCE users_id_seq, api_spend_policy_changes_id_seq,
   agent_run_health_id_seq, agent_alert_dispatches_id_seq,

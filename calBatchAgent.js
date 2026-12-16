@@ -222,16 +222,16 @@ async function createBlandBatch(callData) {
   });
 }
 
-async function ensureCallDispositionSchema() {
+async function ensureCallDispositionSchema(schemaDb = pool) {
   if (process.env.PF_PREPARED_RUNTIME_SCHEMA === '1') {
-    await require('./utils/preparedRuntimeSchema').requireColumns(pool, 'cal_queue', [
+    await require('./utils/preparedRuntimeSchema').requireColumns(schemaDb, 'cal_queue', [
       'id', 'prospect_id', 'client_id', 'priority', 'reason', 'created_at',
       'status', 'disposition', 'disposition_notes', 'called_at',
     ]);
-    await ensureStructuredDispositionSchema(pool);
+    await ensureStructuredDispositionSchema(schemaDb);
     return;
   }
-  await pool.query(`
+  await schemaDb.query(`
     CREATE TABLE IF NOT EXISTS cal_queue (
       id SERIAL PRIMARY KEY,
       prospect_id UUID NOT NULL,
@@ -242,12 +242,12 @@ async function ensureCallDispositionSchema() {
       status TEXT NOT NULL DEFAULT 'pending'
     )
   `);
-  await pool.query(`
+  await schemaDb.query(`
     ALTER TABLE cal_queue ADD COLUMN IF NOT EXISTS disposition TEXT;
     ALTER TABLE cal_queue ADD COLUMN IF NOT EXISTS disposition_notes TEXT;
     ALTER TABLE cal_queue ADD COLUMN IF NOT EXISTS called_at TIMESTAMP;
   `);
-  await ensureStructuredDispositionSchema(pool);
+  await ensureStructuredDispositionSchema(schemaDb);
 }
 
 async function logBatchTouchpoints(formattedProspects, batchResponse) {

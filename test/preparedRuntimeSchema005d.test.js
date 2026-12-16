@@ -155,6 +155,7 @@ test('005J prepared Express, authorized cron, grant denial and backfill recovery
       .map(line => JSON.parse(line)).filter(row => row.schemaPreparationStep)
       .map(row => row.schemaPreparationStep);
     for (const name of ['agent_actions', 'monitor_state',
+      'call_disposition', 'acquisition_targets',
       'email_verification', 'scout_unenriched', 'scout_lock',
       'scout_agent_queue', 'max_cal_queue', 'paige_pending_comments']) {
       assert.equal(receipts.find(row => row.component === name)?.committed, true, name);
@@ -339,6 +340,129 @@ test('005J prepared Express, authorized cron, grant denial and backfill recovery
     ]) {
       await assert.rejects(runtime.query(statement), { code: '42501' }, statement);
     }
+    await owner.query(`INSERT INTO api_spend_policies
+      (provider,daily_request_limit,monthly_request_limit,paused,updated_by)
+      VALUES('hunter',4,4,false,'operator')`);
+    const priorHunterPreparedMode = process.env.PF_PREPARED_RUNTIME_SCHEMA;
+    process.env.PF_PREPARED_RUNTIME_SCHEMA = '1';
+    try {
+      const spendControl = require('../utils/apiSpendControl');
+      const { meteredHunterDomainSearch } = require('../utils/hunterSpend');
+      let syntheticTransportCalls = 0;
+      const transport = { get: async (url) => {
+        assert.equal(url, 'https://api.hunter.io/v2/domain-search');
+        syntheticTransportCalls += 1;
+        return { status: 200, data: { data: { emails: [] } } };
+      } };
+      const spend = {
+        reserveApiCall: meta => spendControl.reserveApiCall(meta, { db: runtime }),
+        settleApiCall: (id, outcome) => spendControl.settleApiCall(id, outcome,
+          { db: runtime }),
+      };
+      const callHunter = () => meteredHunterDomainSearch({
+        params: { domain: 'synthetic.invalid' }, tenantId: 901,
+        agentName: 'scout_enrichment', axiosImpl: transport, spend,
+      });
+      await owner.query(`REVOKE INSERT (id, provider, agent_name, tenant_id,
+        mission_id, operation, requested_model, model, status, reserved_usd,
+        pricing_basis, usage) ON api_usage_events FROM lw_005g_runtime`);
+      await owner.query(`REVOKE UPDATE (status, estimated_usd, usage, http_status,
+        model, finished_at) ON api_usage_events FROM lw_005g_runtime`);
+      await assert.rejects(callHunter(), { code: '42501' });
+      assert.equal(syntheticTransportCalls, 0,
+        'reservation privilege denial must precede synthetic provider transport');
+      await owner.query(`GRANT INSERT (id, provider, agent_name, tenant_id,
+        mission_id, operation, requested_model, model, status, reserved_usd,
+        pricing_basis, usage) ON api_usage_events TO lw_005g_runtime`);
+      await callHunter();
+      assert.equal(syntheticTransportCalls, 1);
+      const reserved = (await runtime.query(`SELECT id,status FROM api_usage_events
+        WHERE provider='hunter' ORDER BY created_at LIMIT 1`)).rows[0];
+      assert.equal(reserved.status, 'reserved',
+        'transport result cannot hide denied settlement UPDATE');
+      await assert.rejects(spendControl.settleApiCall(reserved.id, { status: 'ok' },
+        { db: runtime }), { code: '42501' });
+      await owner.query(`GRANT UPDATE (status, estimated_usd, usage, http_status,
+        model, finished_at) ON api_usage_events TO lw_005g_runtime`);
+      assert.equal(await spendControl.settleApiCall(reserved.id, { status: 'ok',
+        httpStatus: 200 }, { db: runtime }), true);
+      await callHunter();
+      assert.equal(syntheticTransportCalls, 2);
+      assert.equal((await runtime.query(`SELECT count(*)::int AS n
+        FROM api_usage_events WHERE provider='hunter' AND status='ok'`)).rows[0].n,
+      2);
+      await assert.rejects(runtime.query(`UPDATE api_usage_events
+        SET operation='forbidden' WHERE provider='hunter'`), { code: '42501' });
+      await owner.query(`UPDATE api_spend_policies SET paused=true
+        WHERE provider='hunter'`);
+      await assert.rejects(callHunter(), /api_provider_paused/);
+      assert.equal(syntheticTransportCalls, 2,
+        'paused provider must refuse before synthetic transport');
+      await owner.query(`UPDATE api_spend_policies SET paused=false
+        WHERE provider='hunter'`);
+    } finally {
+      if (priorHunterPreparedMode === undefined) delete process.env.PF_PREPARED_RUNTIME_SCHEMA;
+      else process.env.PF_PREPARED_RUNTIME_SCHEMA = priorHunterPreparedMode;
+    }
+    await owner.query(`ALTER TABLE prospects
+      ADD COLUMN IF NOT EXISTS created_at TIMESTAMPTZ DEFAULT NOW();
+      ALTER TABLE prospects
+        ADD COLUMN IF NOT EXISTS updated_at TIMESTAMPTZ DEFAULT NOW();
+      INSERT INTO companies
+      (id,client_id,name,domain)
+      VALUES('10000000-0000-4000-8000-000000000001',1,
+        'Synthetic Hunter company','synthetic.invalid');
+      INSERT INTO prospects
+      (id,client_id,company_id,first_name,status,source,vertical,created_at)
+      VALUES('10000000-0000-4000-8000-000000000002',1,
+        '10000000-0000-4000-8000-000000000001','Synthetic','cold',
+        'synthetic','unknown',NOW());`);
+    await owner.query(`REVOKE SELECT (id, ran_at) ON agent_log
+      FROM lw_005g_runtime`);
+    await assert.rejects(runtime.query(`INSERT INTO agent_log
+      (agent_name,action,status,client_id)
+      VALUES('enrich_prospects','enrichment_attempt','synthetic',1)
+      RETURNING id,ran_at`), { code: '42501' });
+    await owner.query(`GRANT SELECT (id, ran_at) ON agent_log
+      TO lw_005g_runtime`);
+    await assert.rejects(runtime.query('SELECT * FROM agent_log LIMIT 1'),
+      { code: '42501' });
+    const hunterAgent = `
+      const axios = require('axios');
+      let calls = 0;
+      axios.get = async url => {
+        if (url !== 'https://api.hunter.io/v2/domain-search')
+          throw new Error('unexpected_external_request');
+        calls++;
+        return { status: 200, data: { data: { emails: [{
+          value: 'person@synthetic.invalid', type: 'personal', confidence: 99,
+        }] } } };
+      };
+      const db = require('./db');
+      require('./enrichProspects').run({ client_id: 1 }).then(async result => {
+        if (result.attempted !== 1 || result.updated !== 1 || calls !== 1)
+          throw new Error('synthetic_enrichment_not_completed:' + JSON.stringify({ result, calls }));
+        await db.end();
+      }).catch(async error => {
+        process.stderr.write(error.stack || error.message);
+        await db.end(); process.exitCode = 1;
+      });`;
+    assert.doesNotThrow(() => execFileSync(process.execPath,
+      ['--require', './test/helpers/denyWebsiteEvidenceNetwork.cjs',
+        '-e', hunterAgent],
+      { cwd: root, env: { ...ownerEnv, DATABASE_URL: runtimeUrl,
+        PF_SCHEMA_PREPARATION_APPROVED: '0', PF_PREPARED_RUNTIME_SCHEMA: '1',
+        HUNTER_API_KEY: 'synthetic-hunter-key',
+        ANCHOR_RESEARCH_PROVIDERS_PAUSED: 'false' },
+      encoding: 'utf8', stdio: 'pipe' }));
+    const hunterRow = (await owner.query(`SELECT email FROM prospects
+      WHERE id='10000000-0000-4000-8000-000000000002'`)).rows[0];
+    assert.equal(hunterRow.email, 'person@synthetic.invalid');
+    assert.equal((await owner.query(`SELECT count(*)::int AS n FROM agent_log
+      WHERE agent_name='enrich_prospects' AND action='enrichment_attempt'
+        AND client_id=1`)).rows[0].n, 1);
+    assert.equal((await owner.query(`SELECT count(*)::int AS n FROM api_usage_events
+      WHERE provider='hunter' AND status='ok'`)).rows[0].n, 3);
     const agentSchemaCheck = `
       const db = require('./db');
       (async () => {

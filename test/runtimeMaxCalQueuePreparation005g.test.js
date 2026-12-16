@@ -422,3 +422,93 @@ test('005K ambiguous commit leaves its durable committed receipt for recovery in
     assert.equal((await owner.query(`SELECT to_regclass('public.committed_target') AS name`)).rows[0].name,
       'committed_target');
   });
+
+test('005L Cal disposition backfill and acquisition target DDL recover with durable receipts',
+  { timeout: 25000 }, async t => {
+    const pg = await startDisposablePostgres('005l-early-owner-');
+    const owner = new Pool({ connectionString: pg.connectionString });
+    owner.on('error', () => {});
+    t.after(async () => { await owner.end(); await pg.stop(); });
+    const prior = {
+      approved: process.env.PF_SCHEMA_PREPARATION_APPROVED,
+      prepared: process.env.PF_PREPARED_RUNTIME_SCHEMA,
+      expected: process.env.PF_SCHEMA_PREPARATION_EXPECTED_ROLE,
+    };
+    process.env.PF_SCHEMA_PREPARATION_APPROVED = '1';
+    process.env.PF_PREPARED_RUNTIME_SCHEMA = '0';
+    process.env.PF_SCHEMA_PREPARATION_EXPECTED_ROLE = 'postgres';
+    t.after(() => {
+      for (const [key, name] of Object.entries({
+        approved: 'PF_SCHEMA_PREPARATION_APPROVED',
+        prepared: 'PF_PREPARED_RUNTIME_SCHEMA',
+        expected: 'PF_SCHEMA_PREPARATION_EXPECTED_ROLE',
+      })) {
+        if (prior[key] === undefined) delete process.env[name];
+        else process.env[name] = prior[key];
+      }
+    });
+    await owner.query(`CREATE TABLE prospects(id UUID PRIMARY KEY);
+      CREATE TABLE clients(id INTEGER PRIMARY KEY);
+      CREATE TABLE call_dispositions(
+        id SERIAL PRIMARY KEY, prospect_id UUID REFERENCES prospects(id),
+        client_id INTEGER, call_duration_seconds INTEGER, disposition TEXT,
+        notes TEXT, cal_queue_id INTEGER, source TEXT,
+        created_at TIMESTAMPTZ DEFAULT NOW());
+      INSERT INTO prospects(id) VALUES('90100000-0000-4000-8000-000000000001');
+      INSERT INTO clients(id) VALUES(901);
+      INSERT INTO call_dispositions(prospect_id,client_id,source)
+        VALUES('90100000-0000-4000-8000-000000000001',901,NULL);`);
+    require('../utils/callDispositions').resetPhase3dSchemaCache();
+    const args = { pool: owner, receiptRevision: 'd'.repeat(40),
+      ensureUsersTable: async () => {}, ensureClientArchitecture: async () => {} };
+    const phases = [
+      ['call_disposition', db => require('../calBatchAgent')
+        .ensureCallDispositionSchema(db), 'cal_queue',
+      'call_dispositions_client_created_idx'],
+      ['acquisition_targets', db => require('../utils/acquisitionTargetsSchema')
+        .ensureAcquisitionTargetsSchema(db), 'acquisition_targets',
+      'idx_acquisition_targets_city'],
+    ];
+    for (const [name, action, table, index] of phases) {
+      const events = [];
+      await assert.rejects(prepare({ ...args, onStep: row => events.push(row),
+        steps: [[name, async db => {
+          await action(db);
+          throw new Error('synthetic_after_phase');
+        }, { transactional: true }]] }), /synthetic_after_phase/);
+      assert.equal(events.at(-1).rolledBack, true);
+      assert.equal((await owner.query('SELECT to_regclass($1) AS name',
+        [`public.${table}`])).rows[0].name, null);
+      const failed = (await owner.query(`SELECT outcome,committed_at,retry_of
+        FROM ${TABLE} WHERE component=$1 ORDER BY started_at DESC LIMIT 1`,
+      [name])).rows[0];
+      assert.equal(failed.outcome, 'failed');
+      assert.equal(failed.committed_at, null);
+      await prepare({ ...args, steps: [[name, action, { transactional: true }]] });
+      const completed = (await owner.query(`SELECT outcome,committed_at,retry_of
+        FROM ${TABLE} WHERE component=$1 ORDER BY started_at DESC LIMIT 1`,
+      [name])).rows[0];
+      assert.equal(completed.outcome, 'committed');
+      assert.ok(completed.committed_at);
+      assert.ok(completed.retry_of);
+      assert.equal((await owner.query('SELECT to_regclass($1) AS name',
+        [`public.${index}`])).rows[0].name, index);
+      await prepare({ ...args, steps: [[name, action, { transactional: true }]] });
+    }
+    assert.equal((await owner.query(`SELECT id,source FROM call_dispositions`)).rows[0].source,
+      'cal');
+    assert.equal((await owner.query(`SELECT count(*)::int AS n FROM call_dispositions`)).rows[0].n,
+      1);
+    const next = await owner.query(`INSERT INTO call_dispositions
+      (prospect_id,client_id) VALUES('90100000-0000-4000-8000-000000000001',901)
+      RETURNING id,source`);
+    assert.equal(next.rows[0].id, 2);
+    assert.equal(next.rows[0].source, 'cal');
+    const target = await owner.query(`INSERT INTO acquisition_targets
+      (business_name,google_place_id) VALUES('Synthetic','synthetic-place')
+      RETURNING id`);
+    assert.ok(target.rows[0].id);
+    await assert.rejects(owner.query(`INSERT INTO acquisition_targets
+      (business_name,google_place_id) VALUES('Duplicate','synthetic-place')`),
+    { code: '23505' });
+  });
