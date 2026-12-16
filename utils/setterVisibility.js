@@ -62,16 +62,18 @@ function computeSetterVisible(row, { reason, stageStatus } = {}) {
   return Boolean(row?.setter_visible);
 }
 
-async function ensureSetterVisibilitySchema(db) {
+async function ensureSetterVisibilitySchema(db, { ownerPreparation = false } = {}) {
   if (process.env.PF_PREPARED_RUNTIME_SCHEMA === '1') {
     return require('./preparedRuntimeSchema').requireColumns(db, 'prospects',
       ['setter_visibility_reason']);
   }
-  if (!visibilitySchemaReady) {
-    visibilitySchemaReady = db.query(`
+  const action = () => db.query(`
       ALTER TABLE prospects
       ADD COLUMN IF NOT EXISTS setter_visibility_reason TEXT
-    `).catch(err => {
+    `);
+  if (ownerPreparation) return action();
+  if (!visibilitySchemaReady) {
+    visibilitySchemaReady = action().catch(err => {
       visibilitySchemaReady = null;
       throw err;
     });

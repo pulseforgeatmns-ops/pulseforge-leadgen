@@ -16,20 +16,19 @@ const ACTIVE_GUARDRAILS_SQL = `
       created_at DESC
 `;
 
-function ensureAgentLessonsSchema() {
-  if (!schemaPromise) {
-    schemaPromise = (async () => {
+function ensureAgentLessonsSchema(db = pool, { ownerPreparation = false } = {}) {
+  const action = async () => {
       if (process.env.PF_PREPARED_RUNTIME_SCHEMA === '1') {
         const ready = require('./preparedRuntimeSchema');
-        await ready.requireColumns(pool, 'agent_lessons', [
+        await ready.requireColumns(db, 'agent_lessons', [
           'id', 'agent', 'client_id', 'created_at', 'window_start', 'window_end',
           'category', 'lesson', 'guardrail_text', 'severity', 'status',
         ]);
-        await ready.requireIndex(pool, 'agent_lessons', 'idx_agent_lessons_active');
-        await ready.requireIndex(pool, 'agent_lessons', 'idx_agent_lessons_dedupe_scope');
+        await ready.requireIndex(db, 'agent_lessons', 'idx_agent_lessons_active');
+        await ready.requireIndex(db, 'agent_lessons', 'idx_agent_lessons_dedupe_scope');
         return;
       }
-      await pool.query(`
+      await db.query(`
         CREATE TABLE IF NOT EXISTS agent_lessons (
           id               SERIAL PRIMARY KEY,
           agent            TEXT NOT NULL,
@@ -48,24 +47,27 @@ function ensureAgentLessonsSchema() {
           confirmed_at     TIMESTAMPTZ
         )
       `);
-      await pool.query(`
+      await db.query(`
         CREATE INDEX IF NOT EXISTS idx_agent_lessons_active
           ON agent_lessons (agent, status)
       `);
-      await pool.query(`
+      await db.query(`
         CREATE UNIQUE INDEX IF NOT EXISTS idx_agent_lessons_dedupe
           ON agent_lessons (agent, client_id, guardrail_text)
       `);
-      await pool.query(`
+      await db.query(`
         ALTER TABLE agent_lessons
           ALTER COLUMN client_id DROP NOT NULL
       `);
-      await pool.query('DROP INDEX IF EXISTS idx_agent_lessons_dedupe');
-      await pool.query(`
+      await db.query('DROP INDEX IF EXISTS idx_agent_lessons_dedupe');
+      await db.query(`
         CREATE UNIQUE INDEX IF NOT EXISTS idx_agent_lessons_dedupe_scope
           ON agent_lessons (agent, COALESCE(client_id, -1), guardrail_text)
       `);
-    })().catch(err => {
+  };
+  if (ownerPreparation) return action();
+  if (!schemaPromise) {
+    schemaPromise = action().catch(err => {
       schemaPromise = null;
       throw err;
     });

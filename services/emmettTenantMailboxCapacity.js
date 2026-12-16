@@ -133,9 +133,8 @@ async function applyCapacitySchema(query) {
   `);
 }
 
-function ensureCapacitySchema(pool = defaultPool) {
-  if (!schemaPromise) {
-    const action = process.env.PF_PREPARED_RUNTIME_SCHEMA === '1'
+function ensureCapacitySchema(pool = defaultPool, { ownerPreparation = false } = {}) {
+  const action = process.env.PF_PREPARED_RUNTIME_SCHEMA === '1'
       ? async () => {
         const ready = require('../utils/preparedRuntimeSchema');
         await ready.requireColumns(pool, 'emmett_tenant_mailbox_capacity_envelopes',
@@ -151,6 +150,8 @@ function ensureCapacitySchema(pool = defaultPool) {
           'emmett_tmb_capacity_reservations_schedule_idx');
       }
       : () => applyCapacitySchema(pool.query.bind(pool));
+  if (ownerPreparation) return action();
+  if (!schemaPromise) {
     schemaPromise = action().catch((err) => {
       schemaPromise = null;
       throw err;

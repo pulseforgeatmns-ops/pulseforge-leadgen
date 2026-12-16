@@ -10,19 +10,19 @@ const VALID_STATES = new Set(['monitored', 'normal', 'elevated', 'urgent']);
 
 let ensured = false;
 
-async function ensureTable() {
-  if (ensured) return;
+async function ensureTable(db = pool, { ownerPreparation = false } = {}) {
+  if (ensured && !ownerPreparation) return;
   if (process.env.PF_PREPARED_RUNTIME_SCHEMA === '1') {
-    await require('../utils/preparedRuntimeSchema').requireColumns(pool,
+    await require('../utils/preparedRuntimeSchema').requireColumns(db,
       'command_deck_domain_priority', [
         'tenant_id', 'domain_id', 'priority_state', 'previous_state',
         'transition_reason', 'evidence_refs', 'changed_at', 'reviewed_at',
         'updated_at',
       ]);
-    ensured = true;
+    if (!ownerPreparation) ensured = true;
     return;
   }
-  await pool.query(`
+  await db.query(`
     CREATE TABLE IF NOT EXISTS command_deck_domain_priority (
       tenant_id TEXT NOT NULL,
       domain_id TEXT NOT NULL,
@@ -36,7 +36,7 @@ async function ensureTable() {
       PRIMARY KEY (tenant_id, domain_id)
     )
   `);
-  ensured = true;
+  if (!ownerPreparation) ensured = true;
 }
 
 function normalizeState(value) {
