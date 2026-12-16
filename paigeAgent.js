@@ -2873,6 +2873,7 @@ async function saveToPendingApprovals(company, content, contentType, channel, me
 // Idempotent startup migration for the LinkedIn v2 output columns. Follows the
 // codebase convention of ADD COLUMN IF NOT EXISTS at run time.
 async function ensurePendingCommentsLinkedInColumns() {
+  if (require('./utils/runtimeSchema').managedSchema()) return;
   try {
     await pool.query(`
       ALTER TABLE pending_comments

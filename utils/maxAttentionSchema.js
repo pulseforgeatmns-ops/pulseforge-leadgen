@@ -10,6 +10,7 @@ const { ensureMaxDecisionExecutionSchema } = require('./maxDecisionExecutionSche
 const schemaInitPromises = new WeakMap();
 
 async function ensureMaxAttentionSchemaOnce(db) {
+  if (require('./runtimeSchema').managedSchema()) return;
   if (db === pool) {
     await ensureClientArchitecture();
     await ensureUsersTable();

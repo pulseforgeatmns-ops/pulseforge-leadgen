@@ -26,6 +26,7 @@ function resetLifecycleSchemaCache() {
 }
 
 async function applyLifecycleSchema(db) {
+  if (require('./runtimeSchema').managedSchema()) return;
   await db.query(`
     CREATE TABLE IF NOT EXISTS prospect_lifecycle_events (
       id UUID PRIMARY KEY DEFAULT gen_random_uuid(),

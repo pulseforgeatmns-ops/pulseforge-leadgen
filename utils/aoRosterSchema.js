@@ -11,6 +11,7 @@ const AO_OPERATIONAL_STATUSES = Object.freeze(['active', 'paused', 'inactive']);
 const AO_REVIEW_BUCKETS = Object.freeze(['needs_reassignment', 'transferred_from_inactive_ao']);
 
 async function ensureAoRosterSchemaOnce(db) {
+  if (require('./runtimeSchema').managedSchema()) return;
   if (db === pool) {
     await ensureUsersTable();
   }

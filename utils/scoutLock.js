@@ -8,6 +8,7 @@ const WAIT_MAX_MS = 5 * 60 * 1000;
 const LOCK_TTL_MS = 2 * 60 * 60 * 1000; // 2 hours
 
 async function ensureScoutLockTable() {
+  if (require('./runtimeSchema').managedSchema()) return;
   await pool.query(`
     CREATE TABLE IF NOT EXISTS scout_lock (
       lock_key TEXT PRIMARY KEY,

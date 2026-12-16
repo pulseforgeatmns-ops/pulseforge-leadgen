@@ -169,7 +169,18 @@ function mapRow(row) {
   });
 }
 
+async function normalizeLegacyPublications(db) {
+  await db.query(`
+    UPDATE paige_social_content_artifacts
+       SET approval_state = 'APPROVED',
+           publish_state = 'PUBLISHED',
+           published_at = COALESCE(published_at, updated_at)
+     WHERE approval_state = 'PUBLISHED';
+  `);
+}
+
 async function ensureSocialContentArtifactsTable(db) {
+  if (require('../../../utils/runtimeSchema').managedSchema()) return normalizeLegacyPublications(db);
   await db.query(`
     CREATE TABLE IF NOT EXISTS paige_social_content_artifacts (
       id UUID PRIMARY KEY,
@@ -209,13 +220,7 @@ async function ensureSocialContentArtifactsTable(db) {
       ADD COLUMN IF NOT EXISTS published_at TIMESTAMPTZ;
   `);
 
-  await db.query(`
-    UPDATE paige_social_content_artifacts
-       SET approval_state = 'APPROVED',
-           publish_state = 'PUBLISHED',
-           published_at = COALESCE(published_at, updated_at)
-     WHERE approval_state = 'PUBLISHED';
-  `);
+  await normalizeLegacyPublications(db);
 
   await db.query(`
     CREATE INDEX IF NOT EXISTS paige_social_content_artifacts_tenant_client_idx

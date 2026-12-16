@@ -364,6 +364,7 @@ function buildAttributionRow(record = {}, ctx = {}) {
 }
 
 async function ensurePlacesAttributionSchema(db = pool) {
+  if (require('./runtimeSchema').managedSchema()) return;
   const cached = schemaCacheFor(db);
   if (cached) return cached;
 

@@ -64,6 +64,7 @@ function buildAlertBody({ agent, clientId, runId, attempts, errorSample, timesta
 }
 
 async function ensureAgentObservabilitySchema() {
+  if (require('./runtimeSchema').managedSchema()) return;
   await pool.query(`
     CREATE TABLE IF NOT EXISTS agent_run_health (
       id BIGSERIAL PRIMARY KEY,

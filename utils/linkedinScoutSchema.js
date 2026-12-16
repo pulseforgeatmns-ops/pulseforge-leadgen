@@ -1,6 +1,7 @@
 const pool = require('../db');
 
 async function ensureLinkedInScoutSchema() {
+  if (require('./runtimeSchema').managedSchema()) return;
   await pool.query(`
     ALTER TABLE prospects
       ADD COLUMN IF NOT EXISTS linkedin_headline TEXT,

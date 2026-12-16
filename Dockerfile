@@ -27,4 +27,4 @@ COPY --chown=pptruser:pptruser . .
 
 EXPOSE 3000
 
-CMD ["sh", "-c", "if [ \"$PF_MIGRATION_RECEIVER\" = \"1\" ]; then exec python3 scripts/migration/restoreFinalRender.py; elif [ \"$PF_MIGRATION_STAGING\" = \"1\" ]; then node --test test/migrationSplitManifest.test.js test/signalDatabaseRouting.test.js test/migrationDatabaseTarget.test.js test/maxAnchorOperationalInspectionIntent.test.js test/restoreGatewayNov21Contract.test.js && exec node migrationStagingServer.js; else exec node server.js; fi"]
+CMD ["sh", "-c", "if [ -n \"$PF_DB_RUNTIME_ROLE\" ]; then exec node scripts/database/start-runtime.cjs; elif [ \"$PF_MIGRATION_RECEIVER\" = \"1\" ]; then exec python3 scripts/migration/restoreFinalRender.py; elif [ \"$PF_MIGRATION_STAGING\" = \"1\" ]; then node --test test/migrationSplitManifest.test.js test/signalDatabaseRouting.test.js test/migrationDatabaseTarget.test.js test/maxAnchorOperationalInspectionIntent.test.js test/restoreGatewayNov21Contract.test.js && exec node migrationStagingServer.js; else exec node server.js; fi"]

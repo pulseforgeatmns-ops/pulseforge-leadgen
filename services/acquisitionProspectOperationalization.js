@@ -222,6 +222,7 @@ function projectionRowFromDb(row = {}) {
 }
 
 async function ensureOperationalizationSchema(pool = defaultPool()) {
+  if (require('../utils/runtimeSchema').managedSchema()) return;
   await pool.query(`
     CREATE EXTENSION IF NOT EXISTS pgcrypto;
 

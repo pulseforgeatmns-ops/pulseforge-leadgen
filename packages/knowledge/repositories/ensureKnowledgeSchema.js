@@ -11,6 +11,7 @@ const path = require('path');
  * @param {{ sqlPath?: string }} [options]
  */
 async function ensureKnowledgeSchema(pool, options = {}) {
+  if (require('../../../utils/runtimeSchema').managedSchema()) return;
   if (!pool || typeof pool.query !== 'function') {
     throw new Error('ensureKnowledgeSchema requires a pg pool');
   }

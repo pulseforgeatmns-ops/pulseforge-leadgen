@@ -1,6 +1,7 @@
 const pool = require('../db');
 
 async function ensureScoutUnenrichedTable(db = pool) {
+  if (require('./runtimeSchema').managedSchema()) return;
   await db.query(`
     CREATE TABLE IF NOT EXISTS scout_unenriched (
       id UUID PRIMARY KEY DEFAULT gen_random_uuid(),

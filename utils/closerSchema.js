@@ -3,6 +3,7 @@ const { ensureClientArchitecture } = require('./clientContext');
 const { refreshUsersRoleConstraint } = require('./usersRoleConstraint');
 
 async function ensureCloserSchema() {
+  if (require('./runtimeSchema').managedSchema()) return;
   await ensureClientArchitecture();
   await refreshUsersRoleConstraint(pool);
   await pool.query(`

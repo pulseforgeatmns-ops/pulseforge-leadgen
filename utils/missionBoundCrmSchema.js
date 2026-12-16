@@ -8,6 +8,7 @@
 let schemaPromise;
 
 function ensureMissionBoundCrmSchema(pool = require('../db')) {
+  if (require('./runtimeSchema').managedSchema()) return Promise.resolve();
   if (!schemaPromise) {
     schemaPromise = pool.query(`
       ALTER TABLE companies

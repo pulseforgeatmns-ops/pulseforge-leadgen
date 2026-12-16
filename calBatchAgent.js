@@ -223,6 +223,7 @@ async function createBlandBatch(callData) {
 }
 
 async function ensureCallDispositionSchema() {
+  if (require('./utils/runtimeSchema').managedSchema()) return;
   await pool.query(`
     CREATE TABLE IF NOT EXISTS cal_queue (
       id SERIAL PRIMARY KEY,

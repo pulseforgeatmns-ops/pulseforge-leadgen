@@ -8,6 +8,7 @@ const {
 } = require('../utils/studioSubstralAssessmentWorkflow');
 
 async function ensureStudioSubstralSchema(pool) {
+  if (require('../utils/runtimeSchema').managedSchema()) return;
   const migrationPath = path.join(
     __dirname,
     '../migrations/2026-09-30-studio-substral-pf-001.sql'

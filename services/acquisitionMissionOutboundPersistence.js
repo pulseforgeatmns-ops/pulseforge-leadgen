@@ -87,6 +87,7 @@ function providerEventFromRow(row) {
 }
 
 async function ensureOutboundExecutionSchema(pool = defaultPool()) {
+  if (require('../utils/runtimeSchema').managedSchema()) return;
   await pool.query(`
     CREATE TABLE IF NOT EXISTS acquisition_mission_outbound_executions (
       id TEXT PRIMARY KEY,

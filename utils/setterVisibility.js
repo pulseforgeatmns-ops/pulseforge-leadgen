@@ -63,6 +63,7 @@ function computeSetterVisible(row, { reason, stageStatus } = {}) {
 }
 
 async function ensureSetterVisibilitySchema(db) {
+  if (require('./runtimeSchema').managedSchema()) return;
   if (!visibilitySchemaReady) {
     visibilitySchemaReady = db.query(`
       ALTER TABLE prospects

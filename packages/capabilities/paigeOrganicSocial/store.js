@@ -76,6 +76,7 @@ function normalizeSignal(row) {
 }
 
 async function ensureOrganicSocialSchema(db) {
+  if (require('../../../utils/runtimeSchema').managedSchema()) return;
   await db.query('CREATE EXTENSION IF NOT EXISTS pgcrypto');
   await db.query(`
     CREATE TABLE IF NOT EXISTS paige_media_assets (

@@ -8,6 +8,7 @@ const { ensureClientArchitecture } = require('./clientContext');
 const schemaInitPromises = new WeakMap();
 
 async function ensureMaxConversationMemorySchemaOnce(db) {
+  if (require('./runtimeSchema').managedSchema()) return;
   if (db === pool) {
     await ensureClientArchitecture();
   }

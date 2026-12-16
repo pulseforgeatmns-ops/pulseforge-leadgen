@@ -211,6 +211,7 @@ async function reconcilePhase3dSetterSchema(db) {
 }
 
 async function ensureCallDispositionSchema(db) {
+  if (require('./runtimeSchema').managedSchema()) return { phase3d: await isPhase3dSetterSchemaPresent(db) };
   await ensureLegacyCallDispositionSchema(db);
   // Gate 1 / controlled migration: never soft-create Phase 3D from an absent schema.
   // After the approved migration lands, reconcile remaining IF NOT EXISTS objects only.

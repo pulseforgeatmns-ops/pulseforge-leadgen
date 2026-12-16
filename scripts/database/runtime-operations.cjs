@@ -1,0 +1,90 @@
+'use strict';
+
+// Only the offline database owner installs these fixed SQL operations. No
+// identifiers, query text, role or search path can be supplied by the caller.
+const { deduplicate } = require('../../utils/scoutQueueSchema');
+const spreadsheetTables = [
+  'users','prospects','companies','ao_leads','ao_contacts','ao_follow_up_tasks',
+  'ao_prospect_activity','touchpoints','ao_prospect_tasks','max_ao_follow_up_tasks',
+  'tenant_outreach_suppressions','prospect_notes','prospect_lifecycle_events',
+  'max_spreadsheet_contacts','max_spreadsheet_suppressions','max_spreadsheet_relationships',
+];
+
+const operations = [
+  {
+    signature: 'pf_runtime_lock_spreadsheet()', result: 'void',
+    // Same statement, order and mode as the original importer. Locks remain
+    // held by the calling transaction through verification and COMMIT.
+    body: 'LOCK TABLE ' + spreadsheetTables.map(n => 'public.' + n).join(', ') + ' IN SHARE ROW EXCLUSIVE MODE',
+  }, {
+    signature: 'pf_runtime_backfill_activity_client()', result: 'void',
+    body: 'UPDATE public.activity_log SET client_id=1 WHERE client_id IS NULL',
+  }, {
+    signature: 'pf_runtime_deduplicate_scout()', result: 'void',
+    body: deduplicate.trim(),
+  }, {
+    signature: 'pf_runtime_finish_merge(text,text,text)', result: 'boolean',
+    // A surviving record in this transaction must name the secondary as
+    // its last merge and already have every subject link. No general DELETE.
+    body: `WITH removed AS (
+      DELETE FROM public.knowledge_evidence AS s
+      USING public.knowledge_evidence AS p
+      WHERE p.tenant_id=$1 AND s.tenant_id=$1 AND p.id=$2 AND s.id=$3 AND $2<>$3
+        AND p.xmin=pg_current_xact_id()::xid
+        AND jsonb_typeof(p.body #> '{payload,mergedFrom}')='array'
+        AND (p.body #> '{payload,mergedFrom}') ->> -1 = $3
+        AND p.metadata->>'mergedAt' IS NOT NULL
+        AND NOT EXISTS (
+          SELECT FROM public.knowledge_edges src
+          WHERE src.tenant_id=$1 AND src.from_id=$3 AND src.type='ABOUT'
+            AND NOT EXISTS (SELECT FROM public.knowledge_edges dst
+              WHERE dst.tenant_id=$1 AND dst.from_id=$2 AND dst.to_id=src.to_id AND dst.type='ABOUT'))
+      RETURNING s.tenant_id, s.id
+    ), cleaned AS (
+      DELETE FROM public.knowledge_edges e USING removed r
+      WHERE e.tenant_id=r.tenant_id AND (e.from_id=r.id OR e.to_id=r.id)
+    ) SELECT EXISTS (SELECT FROM removed)`,
+  },
+];
+
+async function inspectOperations(db, role) {
+  const missing = [], approved = [];
+  const guarded = ['knowledge_evidence', 'knowledge_edges', 'scout_queue', 'activity_log'];
+  const { rows: unsafe } = await db.query(`SELECT relname FROM pg_class
+    WHERE relnamespace='public'::regnamespace AND relname=ANY($1::text[])
+      AND (relkind<>'r' OR relrowsecurity OR relforcerowsecurity OR relhassubclass OR relhasrules
+        OR relowner<>(SELECT datdba FROM pg_database WHERE datname=current_database()))`,[guarded]);
+  if (unsafe.length) throw Error('Owner operation requires owner-controlled ordinary tables without RLS, inheritance or rules');
+  for (const op of operations) {
+    const { rows: [fn] } = await db.query(`
+      SELECT p.oid, p.prosecdef AND p.proowner=d.datdba AND p.prokind='f'
+        AND p.prolang=(SELECT oid FROM pg_language WHERE lanname='sql')
+        AND p.prorettype=$2::regtype AND NOT p.proretset AND p.provolatile='v'
+        AND p.proconfig=ARRAY['search_path=pg_catalog, pg_temp']
+        AND NOT p.proisstrict AND p.proparallel='u' AND p.prosqlbody IS NULL AND p.prosrc=$3 AND p.pronargdefaults=0
+        AND NOT EXISTS (SELECT FROM aclexplode(coalesce(p.proacl,acldefault('f',p.proowner))) x
+          WHERE x.grantee<>p.proowner AND (x.grantee IS DISTINCT FROM r.oid OR x.is_grantable))
+        AND has_function_privilege(r.oid,p.oid,'EXECUTE') AS valid
+      FROM pg_proc p JOIN pg_database d ON d.datname=current_database()
+      LEFT JOIN pg_roles r ON r.rolname=$4
+      WHERE p.oid=to_regprocedure($1)`, ['public.'+op.signature, op.result, op.body, role]);
+    if (!fn) missing.push(op.signature);
+    else if (!fn.valid) throw Error('Untrusted runtime operation: ' + op.signature);
+    else approved.push(fn.oid);
+  }
+  return { missing, approved };
+}
+
+async function installOperations(db, role) {
+  const { missing } = await inspectOperations(db, role);
+  for (const {signature, result, body} of operations) {
+    if (!missing.includes(signature)) continue;
+    // Called inside the grant transaction. No replacement of existing
+    // functions and no externally visible PUBLIC execution interval.
+    await db.query(`CREATE FUNCTION public.${signature} RETURNS ${result}
+      LANGUAGE sql SECURITY DEFINER SET search_path=pg_catalog, pg_temp AS $op$${body}$op$;
+      REVOKE ALL ON FUNCTION public.${signature} FROM PUBLIC;
+      GRANT EXECUTE ON FUNCTION public.${signature} TO ${require('pg').escapeIdentifier(role)}`);
+  }
+}
+module.exports = { inspectOperations, installOperations, spreadsheetTables };

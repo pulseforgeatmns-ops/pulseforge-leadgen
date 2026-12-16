@@ -6,6 +6,7 @@ const BREAKER_429_DURATION_MS = 60 * 60 * 1000; // 1 hour
 let breakerOpenUntil = 0;
 
 async function ensureUsageTable() {
+  if (require('./runtimeSchema').managedSchema()) return;
   await pool.query(`
     CREATE TABLE IF NOT EXISTS api_usage (
       api TEXT NOT NULL,

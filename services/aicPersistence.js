@@ -9,6 +9,7 @@
 const defaultPool = require('../db');
 
 async function ensureAicPersistenceSchema(pool = defaultPool) {
+  if (require('../utils/runtimeSchema').managedSchema()) return;
   await pool.query(`
     CREATE TABLE IF NOT EXISTS aic_workspaces (
       id TEXT PRIMARY KEY,

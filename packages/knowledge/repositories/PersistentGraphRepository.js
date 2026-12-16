@@ -100,13 +100,45 @@ class PersistentGraphRepository {
     return deserializeNode(normalizeRow(result.rows[0], existing.type));
   }
 
+  async withEvidenceMerge(tenantId, primaryId, secondaryId, merge) {
+    if (!require('../../../utils/runtimeSchema').managedSchema()) return merge(this);
+    // The survivor, rewritten subject edges and removal must commit together.
+    // Take both evidence rows in stable order, including for opposite merges.
+    const client = await this.pool.connect();
+    let discard = false;
+    try {
+      await client.query('BEGIN');
+      await client.query(`SELECT id FROM public.knowledge_evidence
+        WHERE tenant_id=$1 AND id=ANY($2::text[]) ORDER BY id FOR UPDATE`,
+      [String(tenantId), [primaryId, secondaryId]]);
+      const tx = new PersistentGraphRepository(client);
+      tx.mergePair = { tenantId, primaryId, secondaryId };
+      const result = await merge(tx);
+      await client.query('COMMIT');
+      return result;
+    } catch (err) {
+      try { await client.query('ROLLBACK'); } catch { discard = true; }
+      throw err;
+    } finally { client.release(discard); }
+  }
+
   async deleteNode(tenantId, nodeId) {
     const existing = await this._getNode(tenantId, nodeId);
     if (!existing) return false;
     const table = tableForType(existing.type);
+    if (this.mergePair) {
+      const pair = this.mergePair;
+      if (table !== 'knowledge_evidence' || tenantId !== pair.tenantId || nodeId !== pair.secondaryId) {
+        throw Error('Unexpected evidence merge target');
+      }
+      const { rows } = await this.pool.query(
+        'SELECT public.pf_runtime_finish_merge($1,$2,$3) AS removed',
+        [String(tenantId), pair.primaryId, nodeId]);
+      if (!rows[0].removed) throw Error('Evidence merge was not verified');
+      return true; // The guarded operation also removed the incident edges.
+    }
     await this.pool.query(`DELETE FROM ${table} WHERE tenant_id = $1 AND id = $2`, [
-      String(tenantId),
-      nodeId,
+      String(tenantId), nodeId,
     ]);
     await this.pool.query(
       `DELETE FROM knowledge_edges

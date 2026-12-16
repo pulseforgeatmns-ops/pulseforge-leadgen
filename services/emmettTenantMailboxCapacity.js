@@ -73,6 +73,7 @@ function normalizeEnvelope(row) {
 }
 
 async function applyCapacitySchema(query) {
+  if (require('../utils/runtimeSchema').managedSchema()) return;
   await query(`
     CREATE TABLE IF NOT EXISTS emmett_tenant_mailbox_capacity_envelopes (
       id TEXT PRIMARY KEY,

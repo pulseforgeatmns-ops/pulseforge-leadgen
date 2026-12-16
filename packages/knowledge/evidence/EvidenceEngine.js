@@ -112,6 +112,15 @@ class EvidenceEngine {
    * @param {string} secondaryId
    */
   async mergeEvidence(tenantId, primaryId, secondaryId) {
+    if (primaryId === secondaryId) throw new Error('mergeEvidence requires distinct evidence');
+    if (this.repository.withEvidenceMerge) {
+      return this.repository.withEvidenceMerge(tenantId, primaryId, secondaryId,
+        repo => new EvidenceEngine(repo)._mergeEvidence(tenantId, primaryId, secondaryId));
+    }
+    return this._mergeEvidence(tenantId, primaryId, secondaryId);
+  }
+
+  async _mergeEvidence(tenantId, primaryId, secondaryId) {
     const nodes = await this.repository.find(tenantId, { ids: [primaryId, secondaryId] });
     const byId = new Map(nodes.map((n) => [n.id, n]));
     const primary = byId.get(primaryId);

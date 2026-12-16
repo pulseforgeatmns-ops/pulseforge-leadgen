@@ -11,6 +11,7 @@ const { ensureAoRosterSchema } = require('./aoRosterSchema');
 const schemaInitPromises = new WeakMap();
 
 async function ensureAoCrmSchemaOnce(db) {
+  if (require('./runtimeSchema').managedSchema()) return;
   if (db === pool) {
     await ensureClientArchitecture();
     await ensureUsersTable();

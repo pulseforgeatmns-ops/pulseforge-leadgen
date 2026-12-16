@@ -26,6 +26,7 @@ const fs       = require('fs');
 const session  = require('express-session');
 const pgSession = require('connect-pg-simple')(session);
 const pool     = require('./db');
+if (process.env.PF_DB_RUNTIME_ROLE) require('./utils/runtimeSchema').assertReady(pool);
 const { createObjectCsvWriter } = require('csv-writer');
 const { bcrypt, getUserCount, initAuth, requireAuth, requireRole } = require('./middleware/auth');
 const sessionLifecycle = require('./utils/sessionLifecycle');
@@ -1030,26 +1031,11 @@ function extractDomain(url) {
 function delay(ms) { return new Promise(r => setTimeout(r, ms)); }
 
 // ── START ─────────────────────────────────────────────────────────────
-async function ensureAgentActionsTable() {
-  await pool.query(`
-    CREATE TABLE IF NOT EXISTS agent_actions (
-      id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
-      created_by TEXT DEFAULT 'max',
-      action_type TEXT NOT NULL,
-      title TEXT NOT NULL,
-      description TEXT NOT NULL,
-      payload JSONB,
-      status TEXT DEFAULT 'pending',
-      executed_at TIMESTAMPTZ,
-      result TEXT,
-      created_at TIMESTAMPTZ DEFAULT NOW()
-    )
-  `);
-}
+const { ensureAgentActionsTable } = require('./utils/agentActionsSchema');
 
 try {
   app.listen(PORT, '0.0.0.0', async () => {
-    await ensureAgentActionsTable().catch(e => console.error('[startup] agent_actions table error:', e.message));
+    await ensureAgentActionsTable(pool).catch(e => console.error('[startup] agent_actions table error:', e.message));
     await applyLaEndeavorsWorkspaceCorrection(pool)
       .then(result => {
         if (result && result.changed) {
@@ -1091,4 +1077,3 @@ try {
   console.error('LISTEN FAILED:', err);
   throw err;
 }
-

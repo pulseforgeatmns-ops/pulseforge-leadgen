@@ -1,6 +1,11 @@
 const pool = require('../db');
 
+async function backfillAnchorClient(pool) {
+  await pool.query(`UPDATE daily_anchors SET client_id = 1 WHERE client_id IS NULL`);
+}
+
 async function ensureMiraSchema() {
+  if (require('./runtimeSchema').managedSchema()) return backfillAnchorClient(pool);
   await pool.query(`
     CREATE TABLE IF NOT EXISTS capture_inbox (
       id              BIGSERIAL PRIMARY KEY,
@@ -169,7 +174,7 @@ async function ensureMiraSchema() {
     )
   `);
   await pool.query(`ALTER TABLE daily_anchors ADD COLUMN IF NOT EXISTS client_id INT`);
-  await pool.query(`UPDATE daily_anchors SET client_id = 1 WHERE client_id IS NULL`);
+  await backfillAnchorClient(pool);
   await pool.query(`ALTER TABLE daily_anchors ALTER COLUMN client_id SET DEFAULT 1`);
   await pool.query(`ALTER TABLE daily_anchors ALTER COLUMN client_id SET NOT NULL`);
   await pool.query(`ALTER TABLE daily_anchors DROP CONSTRAINT IF EXISTS daily_anchors_anchor_date_key`);

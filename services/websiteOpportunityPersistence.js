@@ -4,6 +4,7 @@ const fs = require('fs');
 const path = require('path');
 
 async function ensureWebsiteOpportunitySchema(pool) {
+  if (require('../utils/runtimeSchema').managedSchema()) return;
   const migrationPath = path.join(
     __dirname,
     '../migrations/2026-09-24-spec-web-001-website-opportunity.sql'

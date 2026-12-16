@@ -262,6 +262,7 @@ function iso(v) {
 }
 
 async function ensureClientPlaybookSchema(pool) {
+  if (require('../../../utils/runtimeSchema').managedSchema()) return;
   await pool.query(ENSURE_SQL);
 }
 

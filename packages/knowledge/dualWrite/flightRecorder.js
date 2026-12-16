@@ -12,6 +12,7 @@ const { FLIGHT_STAGES, FLIGHT_STAGE_ORDER } = require('./operationalEvents');
  * @param {{ sqlPath?: string }} [options]
  */
 async function ensureDualWriteSchema(pool, options = {}) {
+  if (require('../../../utils/runtimeSchema').managedSchema()) return;
   if (!pool || typeof pool.query !== 'function') {
     throw new Error('ensureDualWriteSchema requires a pg pool');
   }

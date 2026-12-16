@@ -11,6 +11,7 @@ const VALID_STATES = new Set(['monitored', 'normal', 'elevated', 'urgent']);
 let ensured = false;
 
 async function ensureTable() {
+  if (require('../utils/runtimeSchema').managedSchema()) return;
   if (ensured) return;
   await pool.query(`
     CREATE TABLE IF NOT EXISTS command_deck_domain_priority (

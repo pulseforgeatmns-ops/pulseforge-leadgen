@@ -56,6 +56,7 @@ async function refreshUsersRoleConstraintOnClient(client) {
 }
 
 async function refreshUsersRoleConstraint(pool) {
+  if (require('./runtimeSchema').managedSchema()) return;
   return withSchemaTransaction(pool, refreshUsersRoleConstraintOnClient);
 }
 

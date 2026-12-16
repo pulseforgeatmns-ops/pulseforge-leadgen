@@ -80,6 +80,7 @@ async function tableColumns(tableName) {
 }
 
 function ensureProspectSetterAssignmentSchema() {
+  if (require('../utils/runtimeSchema').managedSchema()) return Promise.resolve();
   if (!prospectSetterAssignmentSchemaPromise) {
     prospectSetterAssignmentSchemaPromise = pool.query(`
       ALTER TABLE prospects
@@ -93,6 +94,7 @@ function ensureProspectSetterAssignmentSchema() {
 }
 
 function ensureAgentLogStatusSchema() {
+  if (require('../utils/runtimeSchema').managedSchema()) return Promise.resolve();
   if (!agentLogStatusSchemaPromise) {
     agentLogStatusSchemaPromise = pool.query(`
       ALTER TABLE agent_log
@@ -108,6 +110,7 @@ function ensureAgentLogStatusSchema() {
 }
 
 function ensureLinkedInSlotTestSchema() {
+  if (require('../utils/runtimeSchema').managedSchema()) return Promise.resolve();
   if (!linkedinSlotTestSchemaPromise) {
     linkedinSlotTestSchemaPromise = (async () => {
       await pool.query(`

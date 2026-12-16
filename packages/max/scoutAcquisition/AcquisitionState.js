@@ -173,6 +173,7 @@ function createPostgresAcquisitionState(pool) {
   const db = pool || require('../../../db');
   let ensured = false;
   async function ensureTable() {
+    if (require('../../../utils/runtimeSchema').managedSchema()) return;
     if (ensured) return;
     await db.query(`
       CREATE TABLE IF NOT EXISTS acquisition_intelligence_state (

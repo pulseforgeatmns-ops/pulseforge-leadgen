@@ -7,6 +7,7 @@
 const { UNAVAILABLE_REASON } = require('./types');
 
 async function ensureAdAccountsSchema(pool) {
+  if (require('../../utils/runtimeSchema').managedSchema()) return;
   if (!pool || typeof pool.query !== 'function') return;
   await pool.query(`
     CREATE TABLE IF NOT EXISTS ad_accounts (

@@ -56,6 +56,7 @@ const BASE_SCHEMA = `
     service_area_match TEXT,
     city TEXT,
     do_not_contact BOOLEAN DEFAULT false,
+    ao_call_suppressed BOOLEAN NOT NULL DEFAULT false,
     is_synthetic BOOLEAN NOT NULL DEFAULT false,
     synthetic_label TEXT,
     callback_completed_at TIMESTAMPTZ,

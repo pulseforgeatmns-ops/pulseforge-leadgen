@@ -117,17 +117,18 @@ function ensureClientArchitecture() {
 }
 
 async function ensureClientArchitectureOnce() {
-  await pool.query(`
+  const managed = require('./runtimeSchema').managedSchema();
+  if (!managed) await pool.query(`
     CREATE TABLE IF NOT EXISTS clients (
       id serial primary key
     )
   `);
 
-  for (const [column, type] of CLIENT_COLUMNS) {
+  if (!managed) for (const [column, type] of CLIENT_COLUMNS) {
     await pool.query(`ALTER TABLE clients ADD COLUMN IF NOT EXISTS ${column} ${type}`);
   }
 
-  await ensureCanonicalVerticalConstraint(pool);
+  if (!managed) await ensureCanonicalVerticalConstraint(pool);
 
   await pool.query(`
     UPDATE clients
@@ -140,9 +141,9 @@ async function ensureClientArchitectureOnce() {
     WHERE slug IS NULL OR slug = ''
   `);
   await pool.query(`UPDATE clients SET active = true WHERE active IS NULL`);
-  await pool.query(`ALTER TABLE clients ALTER COLUMN name SET NOT NULL`);
-  await pool.query(`ALTER TABLE clients ALTER COLUMN slug SET NOT NULL`);
-  await pool.query(`
+  if (!managed) await pool.query(`ALTER TABLE clients ALTER COLUMN name SET NOT NULL`);
+  if (!managed) await pool.query(`ALTER TABLE clients ALTER COLUMN slug SET NOT NULL`);
+  if (!managed) await pool.query(`
     DO $$
     BEGIN
       IF NOT EXISTS (
@@ -333,7 +334,8 @@ async function ensureClientArchitectureOnce() {
     WHERE id = 11
   `);
 
-  await pool.query(`SELECT setval(pg_get_serial_sequence('clients', 'id'), GREATEST((SELECT MAX(id) FROM clients), 1))`);
+  // Only the offline owner may repair the sequence after seeding explicit IDs.
+  if (!managed) await pool.query(`SELECT setval(pg_get_serial_sequence('clients', 'id'), GREATEST((SELECT MAX(id) FROM clients), 1))`);
 
   // SPEC-WEB-001 — Maynard Web tenant (slug-resolved; no fixed id)
   await pool.query(`
@@ -424,8 +426,12 @@ async function ensureClientArchitectureOnce() {
   // config-management surface; sender settings are managed in the database.
 
   for (const table of CLIENT_SCOPED_TABLES) {
-    await pool.query(`ALTER TABLE ${table} ADD COLUMN IF NOT EXISTS client_id integer REFERENCES clients(id) DEFAULT 1`);
-    await pool.query(`UPDATE ${table} SET client_id = 1 WHERE client_id IS NULL`);
+    if (!managed) await pool.query(`ALTER TABLE ${table} ADD COLUMN IF NOT EXISTS client_id integer REFERENCES clients(id) DEFAULT 1`);
+    if (managed && table === 'activity_log') {
+      await pool.query('SELECT public.pf_runtime_backfill_activity_client()');
+    } else {
+      await pool.query(`UPDATE ${table} SET client_id = 1 WHERE client_id IS NULL`);
+    }
   }
 
   await ensureProspectStatusConstraint();
@@ -445,6 +451,7 @@ async function ensureProspectStatusConstraint() {
     [PROSPECT_STATUSES]
   );
 
+  if (require('./runtimeSchema').managedSchema()) return;
   // Idempotent constraint creation. The previous DROP-then-ADD pattern crashed
   // on Railway when multiple instances booted in parallel: instance B could
   // recreate the constraint between instance A's DROP and ADD, and A's ADD

@@ -1051,6 +1051,7 @@ class PostgresTenantMailboxStore {
 }
 
 async function ensureTenantMailboxSchema(pool = defaultPool) {
+  if (require('../utils/runtimeSchema').managedSchema()) return;
   await pool.query(`
     CREATE TABLE IF NOT EXISTS tenant_mailbox_integrations (
       id TEXT PRIMARY KEY,

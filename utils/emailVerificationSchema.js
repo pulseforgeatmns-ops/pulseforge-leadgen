@@ -1,6 +1,7 @@
 const pool = require('../db');
 
 async function ensureEmailVerificationColumns(db = pool) {
+  if (require('./runtimeSchema').managedSchema()) return;
   await db.query(`
     ALTER TABLE prospects ADD COLUMN IF NOT EXISTS email_verified BOOLEAN DEFAULT false;
     ALTER TABLE prospects ADD COLUMN IF NOT EXISTS email_verification_method TEXT;

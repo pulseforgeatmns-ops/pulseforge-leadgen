@@ -41,6 +41,7 @@ CREATE INDEX IF NOT EXISTS idx_cog_domain_results_domain ON cog_domain_results (
 `;
 
 async function ensureCogSchema(pool) {
+  if (require('./runtimeSchema').managedSchema()) return;
   await pool.query(COG_RESULTS_DDL);
 }
 

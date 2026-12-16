@@ -32,7 +32,29 @@ function ownsPersistenceTransaction(opts = {}) {
   return opts.inTransaction !== true;
 }
 
+async function backfillKnowledgeState(pool) {
+  await pool.query(`
+    UPDATE acquisition_knowledge_objects
+    SET epistemic_state = CASE
+      WHEN epistemic_kind IN ('observed_fact', 'operator_preference', 'stakeholder_preference', 'canonical_truth') THEN 'OBSERVED'
+      WHEN epistemic_kind IN ('hypothesis', 'validated_finding') THEN 'INFERRED'
+      ELSE 'UNKNOWN'
+    END
+    WHERE epistemic_state IS NULL OR btrim(epistemic_state) = ''
+  `);
+  await pool.query(`
+    UPDATE acquisition_knowledge_objects
+    SET validation_state = CASE
+      WHEN lifecycle_state = 'STAKEHOLDER_VALIDATED' THEN 'STAKEHOLDER_VALIDATED'
+      WHEN lifecycle_state IN ('MARKET_VALIDATED', 'CANONICAL') THEN 'MARKET_VALIDATED'
+      ELSE 'UNVALIDATED'
+    END
+    WHERE validation_state IS NULL OR btrim(validation_state) = ''
+  `);
+}
+
 async function ensureAcquisitionKnowledgeSchema(pool = defaultPool()) {
+  if (require('../utils/runtimeSchema').managedSchema()) return backfillKnowledgeState(pool);
   await pool.query(`
     CREATE TABLE IF NOT EXISTS acquisition_knowledge_objects (
       id TEXT PRIMARY KEY,
@@ -71,24 +93,7 @@ async function ensureAcquisitionKnowledgeSchema(pool = defaultPool()) {
   await pool.query(`ALTER TABLE acquisition_knowledge_objects ADD COLUMN IF NOT EXISTS validation_state TEXT`);
   await pool.query(`ALTER TABLE acquisition_knowledge_objects ADD COLUMN IF NOT EXISTS derivation JSONB`);
   await pool.query(`ALTER TABLE acquisition_knowledge_objects ADD COLUMN IF NOT EXISTS relationships JSONB NOT NULL DEFAULT '[]'::jsonb`);
-  await pool.query(`
-    UPDATE acquisition_knowledge_objects
-    SET epistemic_state = CASE
-      WHEN epistemic_kind IN ('observed_fact', 'operator_preference', 'stakeholder_preference', 'canonical_truth') THEN 'OBSERVED'
-      WHEN epistemic_kind IN ('hypothesis', 'validated_finding') THEN 'INFERRED'
-      ELSE 'UNKNOWN'
-    END
-    WHERE epistemic_state IS NULL OR btrim(epistemic_state) = ''
-  `);
-  await pool.query(`
-    UPDATE acquisition_knowledge_objects
-    SET validation_state = CASE
-      WHEN lifecycle_state = 'STAKEHOLDER_VALIDATED' THEN 'STAKEHOLDER_VALIDATED'
-      WHEN lifecycle_state IN ('MARKET_VALIDATED', 'CANONICAL') THEN 'MARKET_VALIDATED'
-      ELSE 'UNVALIDATED'
-    END
-    WHERE validation_state IS NULL OR btrim(validation_state) = ''
-  `);
+  await backfillKnowledgeState(pool);
   await pool.query(`
     ALTER TABLE acquisition_knowledge_objects
       ALTER COLUMN epistemic_state SET DEFAULT 'UNKNOWN',

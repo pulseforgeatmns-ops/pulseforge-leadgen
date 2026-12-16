@@ -77,6 +77,7 @@ function MISSION_FINGERPRINT_SQL(col) {
 }
 
 async function ensureAcquisitionMissionSchema(pool = defaultPool()) {
+  if (require('../utils/runtimeSchema').managedSchema()) return;
   await pool.query(`
     CREATE TABLE IF NOT EXISTS acquisition_missions (
       id TEXT PRIMARY KEY,
@@ -168,6 +169,7 @@ async function ensureAcquisitionMissionSchema(pool = defaultPool()) {
 }
 
 async function ensureObserveReactionSchema(pool = defaultPool()) {
+  if (require('../utils/runtimeSchema').managedSchema()) return;
   await pool.query(`
     CREATE TABLE IF NOT EXISTS acquisition_mission_observe_reactions (
       id TEXT PRIMARY KEY,
@@ -255,6 +257,7 @@ async function ensureObserveReactionSchema(pool = defaultPool()) {
 }
 
 async function ensureOutcomeLearningSchema(pool = defaultPool()) {
+  if (require('../utils/runtimeSchema').managedSchema()) return;
   await pool.query(`
     CREATE TABLE IF NOT EXISTS acquisition_mission_predictions (
       id TEXT PRIMARY KEY,
@@ -943,6 +946,7 @@ async function persistOutcomeLearning(row, pool = defaultPool()) {
 }
 
 async function ensureExecutionAuditSchema(pool = defaultPool()) {
+  if (require('../utils/runtimeSchema').managedSchema()) return;
   await pool.query(`
     CREATE TABLE IF NOT EXISTS acquisition_mission_execution_audit (
       id TEXT PRIMARY KEY,

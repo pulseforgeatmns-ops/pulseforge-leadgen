@@ -3,6 +3,7 @@ const pool = require('../db');
 let schemaPromise;
 
 function ensureTieredEnrichmentSchema() {
+  if (require('./runtimeSchema').managedSchema()) return Promise.resolve();
   if (!schemaPromise) {
     schemaPromise = (async () => {
       await pool.query(`

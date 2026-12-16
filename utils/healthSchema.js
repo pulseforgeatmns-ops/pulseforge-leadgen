@@ -1,6 +1,7 @@
 const pool = require('../db');
 
 async function ensureHealthSchema() {
+  if (require('./runtimeSchema').managedSchema()) return;
   await pool.query(`
     CREATE TABLE IF NOT EXISTS daily_health_log (
       log_date DATE PRIMARY KEY,
