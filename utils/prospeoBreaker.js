@@ -5,12 +5,12 @@ const BREAKER_429_DURATION_MS = 60 * 60 * 1000; // 1 hour
 
 let breakerOpenUntil = 0;
 
-async function ensureUsageTable() {
+async function ensureUsageTable(schemaDb = pool) {
   if (process.env.PF_PREPARED_RUNTIME_SCHEMA === '1') {
-    return require('./preparedRuntimeSchema').requireColumns(pool, 'api_usage',
+    return require('./preparedRuntimeSchema').requireColumns(schemaDb, 'api_usage',
       ['api', 'day', 'count']);
   }
-  await pool.query(`
+  await schemaDb.query(`
     CREATE TABLE IF NOT EXISTS api_usage (
       api TEXT NOT NULL,
       day DATE NOT NULL,

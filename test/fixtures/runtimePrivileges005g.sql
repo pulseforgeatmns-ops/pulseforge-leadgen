@@ -47,6 +47,10 @@ GRANT INSERT (id, client_id, prospect_id, company_id, event_type,
   event_timestamp, source, source_record_id, metadata)
   ON prospect_signal_events TO lw_005g_runtime;
 GRANT SELECT (id, created_at) ON prospect_signal_events TO lw_005g_runtime;
+-- 005O Prospeo quota ledger: check, insert, and conflict increment only.
+GRANT SELECT (api, day, count) ON api_usage TO lw_005g_runtime;
+GRANT INSERT (api, day, count) ON api_usage TO lw_005g_runtime;
+GRANT UPDATE (count) ON api_usage TO lw_005g_runtime;
 GRANT DELETE ON "session" TO lw_005g_runtime;
 GRANT USAGE ON SEQUENCE users_id_seq, api_spend_policy_changes_id_seq,
   agent_run_health_id_seq, agent_alert_dispatches_id_seq,
