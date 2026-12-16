@@ -585,10 +585,13 @@ app.post('/login', async (req, res) => {
   res.redirect('/login?error=1');
 });
 
-app.get('/logout', (req, res) => {
+app.get('/logout', async (req, res) => {
   // Deleting the store row ends remembered and ordinary sessions alike.
   const done = () => { res.clearCookie('connect.sid', { path: '/', httpOnly: true, sameSite: 'lax' }); res.redirect('/login'); };
   if (!req.session) return done();
+  try {
+    await sessionLifecycle.invalidateReviewChallengesForSession(req, 'invalidated_session');
+  } catch { /* Destroying the session still makes its challenges unusable. */ }
   req.session.destroy(() => done());
 });
 
@@ -1031,7 +1034,16 @@ function extractDomain(url) {
 function delay(ms) { return new Promise(r => setTimeout(r, ms)); }
 
 // ── START ─────────────────────────────────────────────────────────────
-const { ensureAgentActionsTable } = require('./utils/agentActionsSchema');
+async function ensureAgentActionsTable() {
+  if (process.env.PF_PREPARED_RUNTIME_SCHEMA === '1') {
+    await require('./utils/preparedRuntimeSchema').requireColumns(pool, 'agent_actions', [
+      'id', 'created_by', 'action_type', 'title', 'description', 'payload',
+      'status', 'executed_at', 'result', 'created_at',
+    ]);
+    return;
+  }
+  return require('./utils/agentActionsSchema').ensureAgentActionsTable(pool);
+}
 
 try {
   app.listen(PORT, '0.0.0.0', async () => {

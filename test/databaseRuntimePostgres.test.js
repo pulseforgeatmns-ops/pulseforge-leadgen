@@ -37,8 +37,8 @@ async function seed(owner) {
     INSERT INTO anchor_email_recovery_control VALUES(true,true,NULL);
     CREATE FUNCTION anchor_recovery_immutable() RETURNS trigger LANGUAGE plpgsql AS $$
       BEGIN RAISE EXCEPTION 'anchor_recovery_permanent_record'; END $$;
-    CREATE TABLE anchor_email_quarantines(id text, tenant_id text);
-    INSERT INTO anchor_email_quarantines VALUES ('unknown-hold','10'), ('mailbox-hold','10');
+    CREATE TABLE anchor_email_quarantines(id text, tenant_id text, decision_hash text);
+    INSERT INTO anchor_email_quarantines(id,tenant_id) VALUES ('unknown-hold','10'), ('mailbox-hold','10');
     CREATE TABLE emmett_governor_acks(id text PRIMARY KEY, payload jsonb);
     CREATE TABLE admin_only(id serial PRIMARY KEY);
   `);
@@ -213,6 +213,30 @@ test('PostgreSQL 18 restricted application startup, permissions and durable obje
     assert.ok(report.blockers.some(b=>b.includes('Verifier status')));
   });
   initialize(ownerUrl);
+  for (const name of ['state-ingestion', 'decision-execution']) {
+    await owner.query(F.MIG('2026-10-05-max-reliability-' + name + '.sql'));
+  }
+  const previousEnv = { ...process.env };
+  t.after(() => { process.env = previousEnv; });
+  process.env = { ...env(url.href), PROSPEO_ENABLED:'true', PROSPEO_API_KEY:'synthetic', HUNTER_API_KEY:'synthetic' };
+  await require('../utils/prospeoBreaker').ensureUsageTable(owner);
+  await require('../services/acquisitionMissionPersistence').ensureAcquisitionMissionSchema(owner);
+  const events = F.MIG('2026-07-15-max-prospect-orchestration-v1.sql');
+  await owner.query(events.slice(events.indexOf('ALTER TABLE clients'),events.indexOf('ALTER TABLE prospects')));
+  await owner.query(events.slice(events.indexOf('CREATE TABLE IF NOT EXISTS prospect_signal_events'),events.indexOf('CREATE TABLE IF NOT EXISTS max_decisions')));
+  await require('../utils/businessNameShort').ensureBusinessNameShortColumns(owner);
+  await owner.query(`ALTER TABLE companies ADD COLUMN IF NOT EXISTS domain text,
+      ADD COLUMN IF NOT EXISTS updated_at timestamptz, ADD COLUMN IF NOT EXISTS created_at timestamptz,
+      ADD COLUMN IF NOT EXISTS industry text, ADD COLUMN IF NOT EXISTS location text, ADD COLUMN IF NOT EXISTS size text;
+    ALTER TABLE prospects ADD COLUMN IF NOT EXISTS employee_count_estimate integer;
+    ALTER TABLE prospects ADD COLUMN IF NOT EXISTS vertical text, ADD COLUMN IF NOT EXISTS discovery_method text, ADD COLUMN IF NOT EXISTS website_url text;
+    CREATE UNIQUE INDEX fixture_email_key ON prospects(email);
+    ALTER TABLE agent_log ADD COLUMN IF NOT EXISTS error_msg text;
+    ALTER TABLE prospects ADD COLUMN IF NOT EXISTS updated_at timestamptz;
+    ALTER TABLE agent_log ADD COLUMN IF NOT EXISTS prospect_id uuid, ADD COLUMN IF NOT EXISTS agent_name text,
+      ADD COLUMN IF NOT EXISTS action text, ADD COLUMN IF NOT EXISTS payload jsonb,
+      ADD COLUMN IF NOT EXISTS status text, ADD COLUMN IF NOT EXISTS ran_at timestamptz`);
+  await require('../utils/tieredEnrichmentSchema').ensureTieredEnrichmentSchema(owner, {ownerPreparation:true});
   await owner.query('REVOKE EXECUTE ON FUNCTION max_p005_effective_task_id(text,uuid) FROM PUBLIC');
   const db = await owner.connect();
   try {
@@ -229,9 +253,7 @@ test('PostgreSQL 18 restricted application startup, permissions and durable obje
     assert.deepEqual((await provision(db,'runtime_fixture',true)).changes,[]);
   } finally { db.release(); }
   const config = {...env(url.href), PF_DB_RUNTIME_ROLE:ROLE};
-  const previousEnv = { ...process.env };
-  t.after(() => { process.env = previousEnv; });
-  process.env = { ...config };
+  process.env = { ...process.env, ...config };
   await verifyRuntime(runtime, config);
   await assert.rejects(verifyRuntime(owner,config));
   await assert.rejects(verifyRuntime(runtime,{...config,ADMIN_DATABASE_URL:'reject'}));
@@ -357,6 +379,62 @@ test('PostgreSQL 18 restricted application startup, permissions and durable obje
   await t.test('scoped governed suppression and tenant boundary',()=>compatibility.suppression(owner,runtime));
   await t.test('spreadsheet permissions, concurrent replay, stale conflict and rollback',()=>compatibility.spreadsheet(owner,runtime));
   await t.test('claim reads, transactional evidence merge, tenant isolation and rollback',()=>compatibility.graph(owner,runtime));
+  await t.test('005W release runtime remains isolated after four protected migrations', async () => {
+    const admin = new URL(pg.connectionString);
+    admin.pathname = '/runtime_fixture';
+    const schema = new Pool({connectionString:admin.href});
+    try {
+      await schema.query(F.MIG('2026-12-14-living-workspace-governed-drafts.sql'));
+      await schema.query(`CREATE ROLE lw_migration_owner NOLOGIN;
+        CREATE ROLE lw_gateway_runtime LOGIN;
+        CREATE ROLE lw_app_runtime LOGIN;
+        CREATE ROLE lw_gateway_key_admin LOGIN;
+        CREATE ROLE lw_challenge_runtime LOGIN;
+        GRANT lw_migration_owner TO postgres;
+        GRANT CREATE ON SCHEMA public TO lw_migration_owner;
+        GRANT SELECT ON clients,users,companies,prospects,acquisition_missions
+          TO lw_migration_owner WITH GRANT OPTION;
+        GRANT UPDATE ON companies,prospects,"session" TO lw_migration_owner;
+        GRANT SELECT ON "session" TO lw_migration_owner;
+        ALTER TABLE living_workspace_email_drafts OWNER TO lw_migration_owner;
+        ALTER TABLE living_workspace_email_revisions OWNER TO lw_migration_owner;
+        ALTER TABLE living_workspace_email_content_reviews OWNER TO lw_migration_owner;
+        ALTER TABLE living_workspace_email_audit OWNER TO lw_migration_owner;`);
+      for (const name of ['2026-12-15-living-workspace-gateway-authority.sql',
+        '2026-12-16-living-workspace-gateway-session-snapshot.sql',
+        '2026-12-17-living-workspace-review-challenges.sql']) {
+        const client = await schema.connect();
+        try {
+          await client.query('SET ROLE lw_migration_owner');
+          await client.query(F.MIG(name));
+          await client.query('RESET ROLE');
+        } finally { client.release(); }
+      }
+      await verifyRuntime(runtime,config);
+      const tables = await runtime.query(`SELECT relname FROM pg_class
+        WHERE relnamespace='public'::regnamespace AND relkind='r' AND relname LIKE 'living_workspace_%'
+          AND has_any_column_privilege(current_user,oid,'SELECT,INSERT,UPDATE,REFERENCES')`);
+      assert.deepEqual(tables.rows,[]);
+      for (const sql of [
+        'SELECT * FROM living_workspace_email_drafts LIMIT 0',
+        'UPDATE living_workspace_email_revisions SET id=id WHERE false',
+        'INSERT INTO living_workspace_email_content_reviews DEFAULT VALUES',
+        'SELECT * FROM living_workspace_gateway_claims LIMIT 0',
+        'DELETE FROM living_workspace_gateway_public_keys WHERE false',
+        'ALTER TABLE living_workspace_email_revisions DISABLE TRIGGER USER',
+        'ALTER TABLE living_workspace_email_drafts OWNER TO pulseforge_runtime',
+      ]) await assert.rejects(runtime.query(sql),{code:'42501'});
+      for (const role of ['lw_gateway_runtime','lw_migration_owner','lw_challenge_runtime','lw_gateway_key_admin']) {
+        assert.equal((await runtime.query("SELECT pg_has_role(current_user,$1,'MEMBER') AS member",[role])).rows[0].member,false);
+      }
+    } finally { await schema.end(); }
+  });
+  const checks = require('./helpers/runtimeAuthority005w');
+  await t.test('005W restricted Max action and receipt', async () => {
+    const app = await start(config);
+    try { await checks.max(app, owner, fixturePassword); } finally { await app.stop(); }
+  });
+  await checks.providers(t, owner, runtime);
   await t.test('rollback disables new runtime connections after drain and preserves owner access', async()=>{
     const before=await owner.query('SELECT count(*) n FROM max_durable_execution_task_events');
     await runtime.end();

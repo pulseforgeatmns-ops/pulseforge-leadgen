@@ -2,7 +2,7 @@ const bcrypt = require('bcryptjs');
 const pool = require('../db');
 
 const { USER_ROLES: ROLES, ROLE_CHECK } = require('../utils/userRoles');
-const { refreshUsersRoleConstraint } = require('../utils/usersRoleConstraint');
+const { refreshUsersRoleConstraint, refreshUsersRoleConstraintOnClient } = require('../utils/usersRoleConstraint');
 const { bindRequestIdentity } = require('../utils/requestIdentity');
 let initPromise;
 
@@ -15,12 +15,28 @@ function isApiRequest(req) {
   );
 }
 
-async function ensureUsersTable() {
+async function ensureUsersTable(db = pool, { ownerPreparation = false } = {}) {
   if (require('../utils/runtimeSchema').managedSchema()) {
     await pool.query('UPDATE users SET email_verified = TRUE WHERE email_verified IS NULL');
     return;
   }
-  await pool.query(`
+  // Load this opt-in boundary only on the prepared-schema path so the
+  // release-default auth dependency surface stays byte-for-byte compatible.
+  const preparedSchema = process.env.PF_PREPARED_RUNTIME_SCHEMA === '1'
+    ? require('../utils/preparedRuntimeSchema') : null;
+  if (preparedSchema) {
+    await preparedSchema.requireColumns(db, 'users', [
+      'id', 'name', 'email', 'password_hash', 'role', 'client_id', 'active',
+      'created_at', 'last_login_at', 'phone', 'email_verified',
+      'email_verified_at', 'password_change_required',
+    ]);
+    await preparedSchema.requireConstraint(db, 'users', 'users_role_check');
+    // Legacy accounts and a newly bootstrapped admin retain the original
+    // reconciliation behavior without granting schema ownership to runtime.
+    await db.query('UPDATE users SET email_verified = TRUE WHERE email_verified IS NULL');
+    return;
+  }
+  await db.query(`
     CREATE TABLE IF NOT EXISTS users (
       id SERIAL PRIMARY KEY,
       name TEXT NOT NULL,
@@ -33,13 +49,14 @@ async function ensureUsersTable() {
       last_login_at TIMESTAMPTZ
     )
   `);
-  await pool.query('ALTER TABLE users ADD COLUMN IF NOT EXISTS client_id INTEGER');
-  await pool.query('ALTER TABLE users ADD COLUMN IF NOT EXISTS phone TEXT');
-  await pool.query('ALTER TABLE users ADD COLUMN IF NOT EXISTS email_verified BOOLEAN');
-  await pool.query('ALTER TABLE users ADD COLUMN IF NOT EXISTS email_verified_at TIMESTAMPTZ');
-  await pool.query('ALTER TABLE users ADD COLUMN IF NOT EXISTS password_change_required BOOLEAN NOT NULL DEFAULT FALSE');
-  await pool.query('UPDATE users SET email_verified = TRUE WHERE email_verified IS NULL');
-  await refreshUsersRoleConstraint(pool);
+  await db.query('ALTER TABLE users ADD COLUMN IF NOT EXISTS client_id INTEGER');
+  await db.query('ALTER TABLE users ADD COLUMN IF NOT EXISTS phone TEXT');
+  await db.query('ALTER TABLE users ADD COLUMN IF NOT EXISTS email_verified BOOLEAN');
+  await db.query('ALTER TABLE users ADD COLUMN IF NOT EXISTS email_verified_at TIMESTAMPTZ');
+  await db.query('ALTER TABLE users ADD COLUMN IF NOT EXISTS password_change_required BOOLEAN NOT NULL DEFAULT FALSE');
+  await db.query('UPDATE users SET email_verified = TRUE WHERE email_verified IS NULL');
+  if (ownerPreparation) await refreshUsersRoleConstraintOnClient(db);
+  else await refreshUsersRoleConstraint(db);
 }
 
 async function getUserCount() {
@@ -53,8 +70,8 @@ async function initializeAuth() {
   if (count === 0 && process.env.ADMIN_EMAIL && process.env.ADMIN_PASSWORD) {
     const hash = await bcrypt.hash(process.env.ADMIN_PASSWORD, 12);
     await pool.query(`
-      INSERT INTO users (name, email, password_hash, role, active)
-      VALUES ($1, $2, $3, 'admin', true)
+      INSERT INTO users (name, email, password_hash, role, active, email_verified)
+      VALUES ($1, $2, $3, 'admin', true, true)
       ON CONFLICT (email) DO NOTHING
     `, [
       process.env.ADMIN_NAME || 'Pulseforge Admin',
