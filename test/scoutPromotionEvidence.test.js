@@ -99,7 +99,7 @@ for (const tenantId of [10, 13, 17]) test(`actual promotion persists classificat
     },
   };
   vm.runInNewContext(`${mergeBuyerEvidenceTelemetrySource}${promoteBody}; this.promote = promoteRecord;`, context);
-  let metadata;
+  let metadata, provenance;
   const record = {
     id: 1,
     client_id: tenantId,
@@ -113,16 +113,20 @@ for (const tenantId of [10, 13, 17]) test(`actual promotion persists classificat
       + ' | business_evidence: {"evidence":['
       + '{"kind":"facility_buyer","source":"website","statement":"manages multiple commercial facilities"},'
       + '{"kind":"contract_renewal","source":"website","statement":"outsources facility cleaning contracts"}'
-      + ']}';
+      + ']} | buyer_evidence_completion: {"attempts":1} | pending_contact_resolution: {"source":"old"}';
   }
   const result = await context.promote(record, {
     db: { query: async (sql, params) => {
       if (/FROM acquisition_outbound_programs/.test(sql)) return { rows: [] };
-      if (/INSERT INTO prospects/.test(sql)) { metadata = JSON.parse(params[16]); return { rows: [{ id: 'prospect-fixture' }] }; }
+      if (/INSERT INTO prospects/.test(sql)) { provenance = JSON.parse(params[15]); metadata = JSON.parse(params[16]); return { rows: [{ id: 'prospect-fixture' }] }; }
       assert.match(sql, /DELETE FROM scout_unenriched/); return { rows: [] };
     } }, enrich: async () => owner, verify: async () => verification, loadClientConfig: async () => ({}),
   });
   assert.equal(result.promoted, true);
+  if (tenantId === 10) {
+    assert.deepEqual(provenance.business, queueHygieneForPromotion.parseNotesPayload(record.notes, 'business_evidence'));
+    assert.equal(provenance.business.evidence.length, 2);
+  }
   if (tenantId === 13) assert.equal(metadata.contactResolution.finalState, 'VERIFIED_FOUNDER_EMAIL');
   else assert.deepEqual(metadata, {});
 });

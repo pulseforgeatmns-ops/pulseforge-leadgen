@@ -15,7 +15,6 @@ const {
   deferPaidVerificationBeforeBouncer,
 } = require('../utils/scoutUnenrichedQueueHygiene');
 const {
-  hasSubstantiveBuyerEvidence,
   isSourcedBuyerEvidence,
   evaluateFacilityBuyerCandidate,
 } = require('./acquisitionFacilityBuyerQualification');
@@ -353,15 +352,8 @@ async function attemptBuyerEvidenceCompletionBeforeBouncer(db, record, {
   let notes = String(record.notes || '');
   const completionState = parseCompletionState(notes);
 
-  if (hasSubstantiveBuyerEvidence(extractQualificationEvidenceFromNotes(notes))) {
-    telemetry.durableEvidenceReused += 1;
-    bumpReason(telemetry, 'durable_evidence_reused');
-    const deferral = evaluateRecordQualification({ ...record, notes });
-    telemetry.qualificationReevaluated += 1;
-    if (!deferral) telemetry.qualificationPassed += 1;
-    return { record: { ...record, notes }, notes, deferral, telemetry };
-  }
-
+  // The initial gate already reused sufficient evidence. Rechecking raw
+  // length here would strand a row containing duplicate statements.
   if (completionState.crawlComplete && !shouldAttemptResearch(completionState)) {
     telemetry.durableEvidenceReused += 1;
     bumpReason(telemetry, 'research_paths_exhausted');
