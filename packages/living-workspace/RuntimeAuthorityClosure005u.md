@@ -115,3 +115,32 @@ The seven SPEC-071 failures and previously reported SPEC-118, AMO, Scout, missio
 The owner tests use synthetic rows and no-CREATE runtime roles. The protected Living Workspace gateway, issuer, durable challenges, immutable draft revisions, approved 004G policy and interim no-automatic-deletion policy were not modified. Prior isolated gateway tests passed in the focused regression set; production credential custody and migration remain unverified. No schema preparation occurs from the new owner code on normal disabled startup.
 
 **Owner preparation: bounded repository PASS (57/57). Overall 005U repository: NO-GO** because provider terminal SQL, authenticated restricted-role Max decision/audit acceptance and historical replay remain blocked. **Production: NO-GO.** Production role transition, infrastructure, migrations, release validation and P0 clearance are separate, unauthorized gates.
+
+## Changed-file inventory
+
+- `middleware/auth.js`
+- `packages/living-workspace/RuntimeAuthorityClosure005u.md`
+- `routes/api.js`
+- `routes/setter.js`
+- `scripts/lib/ownerMigrationSql005u.js`
+- `scripts/prepareRuntimeSchema005d.js`
+- `test/runtimeAnchorPortalRecovery005u.test.js`
+- `test/runtimeAoFieldRecovery005u.test.js`
+- `test/runtimeAoRoutingCrmRecovery005u.test.js`
+- `test/runtimeClientArchitectureRecovery005u.test.js`
+- `test/runtimeCloserRecovery005u.test.js`
+- `test/runtimeMaxDecisionGrant005u.test.js`
+- `test/runtimeSetterApiRecovery005u.test.js`
+- `test/runtimeSignalMaxCommunicationRecovery005u.test.js`
+- `test/runtimeUsersRecovery005u.test.js`
+- `utils/aoCommunicationIdentitySchema.js`
+- `utils/aoCrmSchema.js`
+- `utils/aoDispositionSchema.js`
+- `utils/aoFieldSchema.js`
+- `utils/aoProspectRoutingSchema.js`
+- `utils/aoRosterSchema.js`
+- `utils/clientContext.js`
+- `utils/closerSchema.js`
+- `utils/maxAttentionSchema.js`
+- `utils/maxDecisionExecutionSchema.js`
+- `utils/maxStateIngestionSchema.js`
