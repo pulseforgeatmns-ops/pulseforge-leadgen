@@ -11,7 +11,8 @@
 
 let lifecycleSchemaPromise = null;
 
-async function ensureLifecycleSchema(db) {
+async function ensureLifecycleSchema(db, { ownerPreparation = false } = {}) {
+  if (ownerPreparation) return applyLifecycleSchema(db);
   if (!lifecycleSchemaPromise) {
     lifecycleSchemaPromise = applyLifecycleSchema(db).catch(err => {
       lifecycleSchemaPromise = null;

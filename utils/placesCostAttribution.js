@@ -363,8 +363,8 @@ function buildAttributionRow(record = {}, ctx = {}) {
   };
 }
 
-async function ensurePlacesAttributionSchema(db = pool) {
-  const cached = schemaCacheFor(db);
+async function ensurePlacesAttributionSchema(db = pool, { ownerPreparation = false } = {}) {
+  const cached = ownerPreparation ? null : schemaCacheFor(db);
   if (cached) return cached;
 
   const ready = (async () => {
@@ -428,7 +428,7 @@ async function ensurePlacesAttributionSchema(db = pool) {
     `);
   })();
 
-  setSchemaCache(db, ready);
+  if (!ownerPreparation) setSchemaCache(db, ready);
   return ready;
 }
 

@@ -2,27 +2,26 @@ const pool = require('../db');
 
 let schemaPromise;
 
-function ensureTieredEnrichmentSchema() {
-  if (!schemaPromise) {
-    schemaPromise = (async () => {
+function ensureTieredEnrichmentSchema(db = pool, { ownerPreparation = false } = {}) {
+  const action = async () => {
       if (process.env.PF_PREPARED_RUNTIME_SCHEMA === '1') {
         const { requireColumns, requireConstraint, requireIndex } = require('./preparedRuntimeSchema');
-        await requireColumns(pool, 'prospects', ['practice_area', 'firm_size',
+        await requireColumns(db, 'prospects', ['practice_area', 'firm_size',
           'enrichment_status', 'enrichment_resolved_tier', 'enrichment_provenance',
           'enrichment_checked_at']);
-        await requireColumns(pool, 'companies', ['practice_area', 'firm_size', 'enrichment_provenance']);
-        await requireColumns(pool, 'enrichment_manual_queue', [
+        await requireColumns(db, 'companies', ['practice_area', 'firm_size', 'enrichment_provenance']);
+        await requireColumns(db, 'enrichment_manual_queue', [
           'id', 'client_id', 'prospect_id', 'company_name', 'website',
           'missing_fields', 'candidate_names', 'candidate_emails', 'partial_data',
           'status', 'last_attempted_at', 'resolved_at', 'created_at', 'updated_at',
         ]);
-        await requireConstraint(pool, 'enrichment_manual_queue',
+        await requireConstraint(db, 'enrichment_manual_queue',
           'enrichment_manual_queue_client_id_prospect_id_key');
-        await requireIndex(pool, 'enrichment_manual_queue',
+        await requireIndex(db, 'enrichment_manual_queue',
           'enrichment_manual_queue_client_status_idx');
         return;
       }
-      await pool.query(`
+      await db.query(`
         ALTER TABLE prospects
           ADD COLUMN IF NOT EXISTS practice_area TEXT,
           ADD COLUMN IF NOT EXISTS firm_size TEXT,
@@ -70,7 +69,10 @@ function ensureTieredEnrichmentSchema() {
         CREATE INDEX IF NOT EXISTS enrichment_manual_queue_client_status_idx
           ON enrichment_manual_queue (client_id, status);
       `);
-    })().catch(err => {
+  };
+  if (ownerPreparation) return action();
+  if (!schemaPromise) {
+    schemaPromise = action().catch(err => {
       schemaPromise = null;
       throw err;
     });

@@ -71,10 +71,9 @@ function normalizeDate(value) {
   return Number.isNaN(date.getTime()) ? null : date;
 }
 
-async function ensureOpenSignalSchema(pool) {
-  if (schemaReady) return;
-  if (!schemaReadyPromise) {
-    schemaReadyPromise = (async () => {
+async function ensureOpenSignalSchema(pool, { ownerPreparation = false } = {}) {
+  if (schemaReady && !ownerPreparation) return;
+  const action = async () => {
       if (process.env.PF_PREPARED_RUNTIME_SCHEMA === '1') {
         const ready = require('./preparedRuntimeSchema');
         await ready.requireColumns(pool, 'email_events', [
@@ -87,7 +86,7 @@ async function ensureOpenSignalSchema(pool) {
           JOIN pg_namespace n ON n.oid=t.typnamespace
           WHERE n.nspname='public' AND t.typname='open_source' AND t.typtype='e'`);
         if (!rows.length) throw new Error('prepared_schema_missing: open_source');
-        schemaReady = true;
+        if (!ownerPreparation) schemaReady = true;
         return;
       }
       await pool.query(`
@@ -116,8 +115,11 @@ async function ensureOpenSignalSchema(pool) {
           ON email_events (client_id, prospect_id, brevo_message_id, event_type, event_at)
           WHERE brevo_message_id IS NOT NULL
       `);
-      schemaReady = true;
-    })().catch(err => {
+      if (!ownerPreparation) schemaReady = true;
+  };
+  if (ownerPreparation) return action();
+  if (!schemaReadyPromise) {
+    schemaReadyPromise = action().catch(err => {
       schemaReadyPromise = null;
       throw err;
     });
