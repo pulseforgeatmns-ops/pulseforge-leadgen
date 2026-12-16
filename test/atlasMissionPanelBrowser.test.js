@@ -57,7 +57,8 @@ async function mount(page,data){await page.setContent('<!doctype html><html lang
     window.effects={provider:0,publisher:0,queue:0,send:0,spend:0};
     window.fetch=()=>{window.effects.provider++;throw Error('denied external I/O');};
     const view=window.AtlasMissionPanel.mount(document.querySelector('#workspacePanel'),{
-      load:async()=>m,onDecision:async(d)=>{window.decisions.push(d);return {ok:true};}});
+      load:async()=>m,onDecision:async(d)=>{window.decisions.push(d);return {ref:{...d.packageRef,artifactType:'max.approval_decision'},
+      packageRef:d.packageRef,decision:d.decision,execution:'unverified'};}});
     await view.ready;},data);}
 test('keyboard and narrow-screen mission review preserves status language and focus',async()=>{
   const b=await browser();try{const page=await b.newPage();await page.setViewport({width:390,height:844});
@@ -126,3 +127,73 @@ test('sequential version review and approval-only confirmation have no external 
     assert.deepEqual(await page.evaluate(()=>window.effects),
       {provider:0,publisher:0,queue:0,send:0,spend:0});assert.equal(requests,0);
   }finally{await b.close();}});
+
+test('embedded mission preserves Max context, handles late reads and clears on tenant change',async()=>{
+ const b=await browser();
+ try{
+ const page=await b.newPage();
+ await page.setContent('<section id="workspacePanel" data-component="missionWorkspace"><h2>Max objective</h2></section>');
+ await page.addScriptTag({path:path.join(root,'public/shared/atlas-mission-panel.js')});
+ const result=await page.evaluate(async data=>{
+  const host=document.querySelector('#workspacePanel');
+  let finish,closed=0;
+  const attach=(missionId,load)=>AtlasMissionPanel.attach(host,{tenantId:'t1',missionId,load,onClose:()=>closed++});
+  const first=attach('m1',()=>new Promise(resolve=>{finish=resolve;}));
+  await Promise.resolve();
+  const second=attach('m2',async()=>JSON.parse(JSON.stringify(data).replaceAll('m1','m2').replace('Grow organic demand','Second mission')));
+  await second.ready;
+  finish(data);await first.ready.catch(()=>{});
+  const text=host.innerText;
+  document.dispatchEvent(new CustomEvent('pulseforge:tenant-changed'));
+  const cleared=host.innerText;
+  const mismatch=attach('m2',async()=>data);
+  await mismatch.ready.catch(()=>{});
+  return {text,cleared,closed,mismatch:host.innerText};
+ },model());
+ assert.match(result.text,/Second mission/);
+ assert.doesNotMatch(result.text,/Grow organic demand/);
+ assert.equal(result.closed,2);
+ assert.equal(result.cleared.trim(),'Max objective');
+ assert.match(result.mismatch,/unavailable/);
+ assert.doesNotMatch(result.mismatch,/Grow organic demand/);
+ }finally{await b.close();}
+});
+test('cancel and unconfirmed decision never display success or allow blind retry',async()=>{
+ const b=await browser();
+ try{
+ const page=await b.newPage();
+ await page.setContent('<section id="workspacePanel" data-component="missionWorkspace"></section>');
+ await page.addScriptTag({path:path.join(root,'public/shared/atlas-mission-panel.js')});
+ const result=await page.evaluate(async data=>{
+ const host=document.querySelector('#workspacePanel');
+ let calls=0;
+ await AtlasMissionPanel.attach(host,{...data.mission,load:async()=>data,onDecision:async()=>{calls++;return {ok:true};}}).ready;
+ const button=[...host.querySelectorAll('button')].find(x=>x.textContent.startsWith('Approve article'));
+ window.confirm=()=>false;button.click();const cancelled=calls;
+ window.confirm=()=>true;button.click();await new Promise(r=>setTimeout(r,0));
+ return {cancelled,calls,disabled:button.disabled,text:host.querySelector('[role=status]').textContent};
+ },model({canApprove:true}));
+ assert.deepEqual([result.cancelled,result.calls,result.disabled],[0,1,true]);
+ assert.match(result.text,/outcome unconfirmed/);
+ assert.doesNotMatch(result.text,/Approved/);
+ }finally{await b.close();}
+});
+test('exact review dispositions, evidence and invalidated package remain distinct on narrow screens',async()=>{
+ const b=await browser();
+ try{
+ const page=await b.newPage();await page.setViewport({width:320,height:760});
+ const m=model();const r=m.groups.reviews[0];
+ r.findings=[{id:'F',severity:'blocking',reason:'Unsupported claim',remedy:'Verify it',component:'title',evidence:[]}];
+ m.groups.dispositions=[{reviewRef:ref('atlas.seo_review','unrelated'),items:[{findingId:'F',reviewedDraftRef:r.draftRef,rationale:'wrong draft'}]},
+ {reviewRef:r.ref,items:[{findingId:'F',reviewedDraftRef:r.draftRef,decision:'declined',rationale:'Requires evidence',decidedAt:'2026-12-11'}]}];
+ m.packages[0].approvalStatus='invalidated';m.packages[0].blockers=['Blocking finding remains'];
+ m.opportunities[0].evidence=['observed','inferred','unknown'].map(classification=>({claim:'Claim',classification,
+ source:'fixture://page',observedAt:'2026-12-10',artifactRef:m.opportunities[0].ref}));
+ m.groups.opportunities=m.opportunities;
+ await mount(page,m);await page.evaluate(()=>document.querySelectorAll('details').forEach(x=>x.open=true));
+ const text=await page.evaluate(()=>document.body.innerText);
+ for(const value of ['observed','inferred','unknown','fixture://page','2026-12-10','Requires evidence','blocking','invalidated','Blocking finding remains'])assert(text.includes(value),value);
+ assert.doesNotMatch(text,/wrong draft/);
+ assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth>innerWidth),false);
+ }finally{await b.close();}
+});

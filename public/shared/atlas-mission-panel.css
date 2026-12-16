@@ -21,3 +21,8 @@
   .atlas-mission button, .atlas-mission select { display: block; width: 100%; margin: .45rem 0; }
   .atlas-mission .atlas-article { max-height: 32rem; }
 }
+.atlas-mission { min-width: 0; overflow-wrap: anywhere; }
+.atlas-mission details, .atlas-mission button, .atlas-mission select { box-sizing: border-box; }
+.atlas-mission [role="status"] { padding: .5rem 0; }
+.atlas-mission summary { padding: .35rem 0; }
+.atlas-mission button { min-height: 2.75rem; white-space: normal; }

@@ -7,6 +7,8 @@
   function add(parent,tag,text,attrs){const el=node(tag,text,attrs);parent.append(el);return el;}
   function line(parent,label,value){const p=add(parent,'p');add(p,'strong',`${label}: `);
     p.append(document.createTextNode(value==null||value===''?'Unknown':String(value)));return p;}
+  function sameVersion(a,b){return !!a&&!!b&&['tenantId','missionId','physicalId','logicalId','version','artifactType','digest']
+    .every(key=>a[key]===b[key]);}
   function refText(ref){return ref?.restricted?'Protected record':ref
     ?`${ref.artifactType} v${ref.version} · ${ref.digest}`:'No record';}
   function summary(parent,title,build){const details=add(parent,'details');const trigger=add(details,'summary',title);
@@ -34,22 +36,20 @@
       if(Array.isArray(row.sourceRefs))out.push(...row.sourceRefs);}
     return out;}
   function renderOpportunities(root,model){const panel=section(root,'SEO opportunities');
-    const awaiting=x=>x.decision==='qualified'&&/awaiting_operator_approval|awaiting_review/.test(x.missionStage);
-    const working=x=>x.decision==='qualified'&&/delegated|in_progress|draft|review_requested/.test(x.missionStage);
-    const groups=[['Awaiting operator review',awaiting],['Current specialist work',working],
-      ['Qualified',x=>x.decision==='qualified'&&!awaiting(x)&&!working(x)],
+    // A mission stage alone cannot establish activity on an individual opportunity.
+    const groups=[['Qualified',x=>x.decision==='qualified'],
       ['Needs review',x=>x.decision==='needs_review'],
       ['Rejected history',x=>x.decision==='rejected']];
-    if(!model.opportunities.length)add(panel,'p','No Atlas opportunity artifact is recorded.');
+    if(!model.opportunities.length)add(panel,'p','No Atlas opportunity is available in this view.');
     for(const [label,predicate] of groups){const rows=model.opportunities.filter(predicate);
       if(!rows.length)continue;add(panel,'h3',label);
       for(const o of rows)summary(panel,`${o.title} · ${status(o.decision)} · ${o.category}`,body=>{
         add(body,'h3',o.title);line(body,'Business objective',model.mission.objective);
         line(body,'Site or publication',o.siteOrPublication);line(body,'Destination',o.destination);
-        line(body,'Priority',o.priority||'Not assigned');line(body,'Evidence reliability',o.evidenceReliability);
+        line(body,'Priority',o.priority??'Not assigned');line(body,'Evidence reliability',o.evidenceReliability);
         line(body,'Commercial relevance',o.commercialRelevance);
-        line(body,'Current durable stage',status(o.missionStage));
-        line(body,'Latest evidence date',o.latestEvidenceAt);line(body,'Blocking reason',o.blockingReason);
+        line(body,'Mission stage',status(o.missionStage));
+        line(body,'Latest evidence date',o.latestEvidenceAt);if(o.blockingReason)line(body,'Blocking reason',o.blockingReason);
         line(body,'Next permitted action',o.nextAction);line(body,'Reason codes',o.reasonCodes.join(', '));
         line(body,'Unknowns',o.unknowns.join('; ')||'None recorded');
         line(body,'Artifact version',refText(o.ref));evidenceList(body,o.evidence);});}
@@ -99,12 +99,19 @@
             const passage=Array.from(target.querySelectorAll('[data-passage-anchor]'))
               .find(el=>el.getAttribute('data-passage-anchor')===f.passageAnchor)
               ||target.querySelector('article');passage?.focus();});}
-        const disposition=g.dispositions.flatMap(x=>x.items||[]).find(x=>x.findingId===f.id);
-        line(p,'Paige disposition',disposition?`${status(disposition.decision)} · ${disposition.rationale}`:'Unresolved');
+        const disposition=g.dispositions.filter(x=>sameVersion(x.reviewRef,r.ref))
+          .flatMap(x=>x.items||[]).find(x=>x.findingId===f.id&&sameVersion(x.reviewedDraftRef,r.draftRef));
+        line(p,'Paige disposition',disposition?`${status(disposition.decision)} · ${disposition.rationale} · Paige · ${disposition.decidedAt}`:'Unresolved');
         evidenceList(p,f.evidence);}
       if(!r.findings.length)add(body,'p','No findings recorded for this reviewed version.');});
     if(!g.briefs.length&&!g.drafts.length&&!g.reviews.length)add(panel,'p','No organic collaboration artifact is recorded.');
-    renderCompare(panel,g.drafts,g.reviews,model.packages);
+    const families=new Map();
+    for(const draft of g.drafts){
+      if(!families.has(draft.ref.logicalId))families.set(draft.ref.logicalId,[]);
+      families.get(draft.ref.logicalId).push(draft);
+    }
+    for(const versions of families.values())
+      renderCompare(panel,versions.sort((a,b)=>a.ref.version-b.ref.version),g.reviews,model.packages);
   }
   function renderCompare(panel,drafts,reviews,packages){if(drafts.length<2)return;
     const box=add(panel,'div');add(box,'h3','Article version comparison');
@@ -123,10 +130,10 @@
       line(display,'Headings',shown.headings.map(x=>x.text).join(' / '));
       add(display,'article',shown.body,{'class':'atlas-article'});
       line(display,'Internal links',shown.internalLinks.map(x=>x.href).join(', ')||'None');
-      const carry=packages.some(p=>p.packageType==='publication'&&p.applicable
-        &&p.bindings.some(r=>r.role==='article'&&r.physicalId===shown.ref.physicalId)
+      const carry=packages.some(p=>p.packageType==='publication'&&p.applicable&&p.reviewBasis==='cosmetic carry-forward'
+        &&p.bindings.some(r=>r.role==='article'&&sameVersion(r,shown.ref))
         &&p.bindings.some(r=>r.role==='review_applicability'));
-      line(display,'Review applicability',reviews.some(r=>r.draftRef.physicalId===shown.ref.physicalId)
+      line(display,'Review applicability',reviews.some(r=>sameVersion(r.draftRef,shown.ref))
         ?'Direct Atlas review recorded':carry?'Validated Max carry-forward bound in current package'
           :'Fresh Atlas review required unless Max records valid carry-forward');
       const changed=[];
@@ -165,21 +172,25 @@
     for(const c of g.contributions)summary(panel,`Paige contribution · ${c.kind}`,body=>{
       add(body,'h3','Editorial contribution');line(body,'Reader value',c.readerValue);
       add(body,'article',c.content,{'class':'atlas-article'});line(body,'Version',refText(c.ref));});
+    for(const item of g.preparations||[])summary(panel,`Emmett preparation · ${status(item.status)}`,body=>{
+      line(body,'Recorded',item.createdAt);line(body,'Version',refText(item.ref));
+      add(body,'p','Historical preparation only. No permission to queue or send.');});
     for(const a of g.assessments)summary(panel,`Emmett assessment · ${status(a.governorObservation)}`,body=>{
       add(body,'h3','Dated preparation assessment');line(body,'Observed at',a.assessedAt);
       line(body,'Infrastructure',a.infrastructure);line(body,'Capacity',a.capacity);
       line(body,'Pacing',a.pacing);line(body,'Restrictions',a.restrictions.join('; ')||'None recorded');
       line(body,'Blocked reasons',a.blockingReasons.join('; ')||'None recorded');
       line(body,'Send permission','This assessment is not future send authorization.');});
-    if(!g.qualifications.length&&!g.contacts.length&&!g.pitches.length&&!g.assessments.length)
+    if(!g.qualifications.length&&!g.contacts.length&&!g.pitches.length&&!g.assessments.length&&!g.preparations?.length)
       add(panel,'p','No earned-link collaboration artifact is recorded.');
   }
   function renderApprovals(root,model,onDecision,announce){const panel=section(root,'Exact approval packages');
     if(!model.packages.length)add(panel,'p','No sealed approval package is recorded.');
     for(const p of model.packages)summary(panel,`${p.packageType} package · ${status(p.approvalStatus)}`,body=>{
       add(body,'h3',`Exact ${p.packageType} review`);line(body,'Package digest',p.digest);
-      line(body,'Status',status(p.approvalStatus));
-      line(body,'Approval event',p.approvalEventId||'No decision recorded');
+      const currentStatus=line(body,'Status',status(p.approvalStatus));
+      if(p.approvalEventId)line(body,'Approval event',p.approvalEventId);
+      if(p.reviewBasis)line(body,'Review basis',status(p.reviewBasis));
       line(body,'Blockers',p.blockers.join('; ')||'None recorded');
       if(p.packageType==='publication'){
         line(body,'Article',p.title);line(body,'Metadata',JSON.stringify(p.metadata));
@@ -198,39 +209,95 @@
       line(body,'Bound versions',p.bindings.map(refText).join(' | '));
       if(!p.reviewContentPresent)line(body,'Review blocker','Bound work product unavailable in this authorized view');
       add(body,'p',p.consequence);
+      if(!p.canDecide){add(body,'p','Inspection only. No decision authority for this package.');return;}
       const approve=add(body,'button',p.consequence,{'type':'button'});approve.disabled=!p.approvalReady;
       const decline=add(body,'button','Decline exact package',{'type':'button'});
       decline.disabled=!p.canDecline;
       for(const [button,decision] of [[approve,'approved_for_internal_handoff'],[decline,'declined']])
         button.addEventListener('click',async()=>{
-          if(!global.confirm(`${p.consequence} Exact package ${p.digest}. Continue?`))return;
-          approve.disabled=true;decline.disabled=true;announce('Recording decision…');
-          try{await onDecision({packageRef:p.ref,expectedDigest:p.digest,decision});
-            announce(decision==='declined'?'Decision recorded: declined.':
-              'Approved for internal handoff. No publication or outreach has occurred.');}
-          catch{announce('Decision was not recorded. Inspect package status and retry only after review.');
-            approve.disabled=!p.approvalReady;decline.disabled=!p.canDecline;}
+          if(!root.isConnected||!global.confirm(`${decision==='declined'?'Decline this package?':p.consequence} ${p.title||p.publicationUrl} · ${p.path||p.targetUrl} · ${p.digest}. Continue?`))return;
+          for(const control of panel.querySelectorAll('button'))control.disabled=true;
+          announce('Recording decision…');
+          try{
+            const saved=await onDecision({packageRef:p.ref,expectedDigest:p.digest,decision,
+              confirmed:true,confirmation:model.confirmation});
+            if(!root.isConnected)return;
+            if(!sameVersion(saved?.packageRef,p.ref)||saved.decision!==decision||p.digest!==p.ref.digest
+              ||saved.ref?.artifactType!=='max.approval_decision'||saved.ref.tenantId!==p.ref.tenantId
+              ||saved.ref.missionId!==p.ref.missionId||!saved.ref.digest||saved.execution!=='unverified')throw Error();
+            const label=decision==='declined'?'Declined':'Approved for internal handoff';
+            body.closest('details').querySelector('summary').textContent=`${p.packageType} package · ${label}`;
+            currentStatus.lastChild.textContent=label;
+            line(body,'Recorded decision',refText(saved.ref));
+            announce(`${label}. No publication or outreach has occurred. Reopen the mission before another decision.`);
+          }catch{announce('Decision outcome unconfirmed. Reopen the mission to inspect the recorded status before retrying.');}
         });});
   }
+  function recordDetails(body,row){
+    if(!row.snapshotDigest)return;
+    line(body,'Selected version',refText(row.ref));
+    line(body,'Subject',refText(row.subjectRef));
+    line(body,'Source reference',row.sourceId);
+    line(body,'Source snapshot',row.snapshotDigest);
+    line(body,'Observed',row.observedAt);
+    line(body,'Recorded',row.recordedAt);
+    if(row.period)line(body,'Measurement window',`${row.period.start} to ${row.period.end} · ${row.period.timezone}`);
+    if(!row.support.length)add(body,'p','Supporting evidence unavailable.');
+    for(const e of row.support)line(body,`Evidence ${e.evidenceId}`,
+      `${status(e.classification)} · ${status(e.checkProvenance)} · observed ${e.observedAt} · recorded ${e.recordedAt}`);
+    if(row.comparison){
+      const c=row.comparison;
+      if(typeof c==='string')add(body,'p',c);
+      else line(body,`Change in ${c.metric}`,`${c.delta>0?'+':''}${c.delta} from ${refText(c.prior)}`);
+    }
+    line(body,'Limitations',row.limitations.join('; ')||'None recorded');
+  }
+  function metricLine(body,name,value){
+    line(body,name,metric(value));
+    if(value?.evidenceIds?.length)line(body,'Supporting evidence',value.evidenceIds.join(', '));
+  }
   function renderMeasurement(root,model){const panel=section(root,'Verification, outcomes and learning');const g=model.groups;
-    for(const v of g.verifications)summary(panel,`${v.kind} check · ${v.observedAt}`,body=>{
+    add(panel,'h3','Atlas · SEO verification');
+    add(panel,'p','Dated observations only. The latest selected record may be historical.');
+    if(!g.verifications.length)add(panel,'p','Page and link verification unavailable for this view.');
+    for(const v of g.verifications)summary(panel,`${v.history||'Dated'} · ${v.kind} check · ${v.observedAt}`,body=>{
       add(body,'h3','Dated verification');line(body,'Reported claim',refText(v.reportedClaimRef));
-      line(body,'Requested URL',v.requestedUrl);line(body,'Resolved URL',v.resolvedUrl);
-      line(body,'Canonical',v.canonical);line(body,'Actual target',v.targetUrl);
-      line(body,'Link context',v.context);line(body,'Attributes',v.relAttributes?.join(', '));
-      for(const [name,check] of Object.entries(v.checks))if(check){line(body,status(name),
-        `${status(check.verdict)} · ${status(check.checkProvenance)} · ${check.checkedAt||'not checked'}`);}
-      line(body,'Contradictions',v.contradictions.join('; ')||'None recorded');
-      line(body,'Version',refText(v.ref));});
-    for(const v of g.visibility)summary(panel,`Search visibility · ${v.queryOrCluster} · ${v.period.end}`,body=>{
+      line(body,'Requested URL',v.requestedUrl);line(body,'Observed page',v.resolvedUrl);
+      if(v.kind==='organic')line(body,'Canonical',v.canonical);
+      else {
+        line(body,'Source publication',v.publication);line(body,'Intended target',v.intendedTarget);
+        line(body,'Actual target',v.targetUrl);line(body,'Link rel',v.relAttributes?.join(', ')||'Unknown');
+      }
+      for(const [name,check] of Object.entries(v.checks))if(check){
+        line(body,({linkPresence:'Placement',targetCheck:'Target match',sourceCheck:'Source page',
+          canonicalCheck:'Canonical match'})[name]||status(name),
+          `${status(check.verdict)} · ${status(check.checkProvenance)} · ${check.checkedAt||'not checked'}`);
+        if(check.evidenceIds?.length)line(body,'Supporting evidence',check.evidenceIds.join(', '));
+      }
+      line(body,'Contradictions',v.contradictions.map(status).join('; ')||'None recorded');
+      if(!v.snapshotDigest)line(body,'Version',refText(v.ref));
+      recordDetails(body,v);});
+    if(!g.visibility.length)add(panel,'p','Search visibility unavailable for this view.');
+    for(const v of g.visibility)summary(panel,`${v.history||'Dated'} · Search visibility · ${v.queryOrCluster} · ${v.period.end}`,body=>{
       add(body,'h3','Dated search observation');line(body,'Scope',`${v.geography||'Unknown'} · ${v.device||'Unknown'}`);
-      for(const key of ['position','impressions','clicks','ctr'])line(body,status(key),metric(v[key]));});
-    for(const o of g.outcomes)summary(panel,`Rex ${o.kind} outcome · ${o.period.end}`,body=>{
-      add(body,'h3','Dated Rex measurement');line(body,'Sessions',metric(o.sessions));
-      line(body,'Qualified activity',metric(o.qualifiedActivity));
-      for(const c of o.conversions)line(body,`Conversion ${c.definitionId}`,metric(c.count));
-      for(const c of o.commercialOutcomes)line(body,`Commercial ${c.kind}`,metric(c.value));
-      line(body,'Limitations',o.limitations.join('; ')||'None recorded');});
+      for(const key of ['position','impressions','clicks','ctr'])metricLine(body,status(key),v[key]);
+      recordDetails(body,v);});
+    add(panel,'h3','Rex · Commercial measurements');
+    if(!g.outcomes.length)add(panel,'p','Traffic and conversions unavailable for this view.');
+    for(const o of g.outcomes)summary(panel,`${o.history||'Dated'} · Rex ${o.kind} outcome · ${o.period.end}`,body=>{
+      add(body,'h3','Dated Rex measurement');metricLine(body,'Sessions',o.sessions);
+      metricLine(body,'Qualified activity',o.qualifiedActivity);
+      if(o.completeness)line(body,'Coverage',status(o.completeness));
+      if(!o.conversions.length)add(body,'p','Conversion measurements unavailable.');
+      if(!o.commercialOutcomes.length)add(body,'p','Commercial outcomes unavailable.');
+      for(const c of [...o.conversions,...o.commercialOutcomes]){
+        metricLine(body,c.count?`Conversion ${c.definitionId}`:`Commercial ${c.kind}`,c.count||c.value);
+        line(body,'Attribution method',status(c.attributionMethod));
+        if(c.confirmationId)line(body,'Confirmation evidence',c.confirmationId);
+        if(c.limitations?.length)line(body,'Attribution limitations',c.limitations.join('; '));
+      }
+      if(!o.snapshotDigest)line(body,'Limitations',o.limitations.join('; ')||'None recorded');
+      recordDetails(body,o);});
     for(const l of g.learnings)summary(panel,`Advisory learning · ${status(l.level)}`,body=>{
       add(body,'h3','Evidence-backed recommendation');line(body,'Statement',l.statement);
       line(body,'Confidence',l.confidence);line(body,'Alternative explanations',l.alternativeExplanations.join('; '));
@@ -254,8 +321,24 @@
     const ready=Promise.resolve().then(load).then(model=>{root.replaceChildren();root.append(live);
       announce('Atlas mission review loaded.');
       const header=section(root,'Max mission · Atlas contributions');
+      if(model.inspections){
+        for(const item of model.inspections){
+          line(header,'Package inspection',item.applicable?'Applicable':status(item.reason));
+          if(item.packageRef)line(header,'Exact version',refText(item.packageRef));
+        }
+        add(header,'p','Package inspection only. Execution is unverified.');
+        return model;
+      }
       line(header,'Business objective',model.mission.objective);line(header,'Durable state',status(model.mission.stage));
-      line(header,'Last durable event',model.mission.lastDurableEventId||'None recorded');
+      line(header,'Last visible event',model.mission.lastDurableEventId||'No event visible');
+      if(model.contributors?.length){
+        summary(header,'Recorded specialist contributions',body=>{
+          add(body,'h3','Historical contributions');
+          add(body,'p','These records do not establish current activity.');
+          for(const item of model.contributors)line(body,item.actor,
+            `${status(item.type)} ${item.version?'v'+item.version:''} · ${item.at||'Date unknown'}`);
+        });
+      }
       renderOpportunities(root,model);const evidence=section(root,'Evidence inspector');
       evidenceList(evidence,getEvidence(model));renderOrganic(root,model);renderEarned(root,model);
       renderApprovals(root,model,onDecision,announce);renderMeasurement(root,model);
@@ -264,5 +347,37 @@
       announce('Atlas review unavailable. No decision was recorded.');throw Error('atlas_review_unavailable');});
     return {ready,announce};
   }
-  global.AtlasMissionPanel={mount};
+  // The offline host owns mission selection. Its existing workspace content stays mounted.
+  const active=new WeakMap();
+  function attach(host,{tenantId,missionId,load,onDecision,onClose}){
+    if(!host?.matches('#workspacePanel[data-component="missionWorkspace"]')||!tenantId||!missionId)
+      throw Error('atlas_mission_host_required');
+    active.get(host)?.();
+    const root=add(host,'div',null,{'aria-label':'Atlas mission review','role':'region'});
+    const current=()=>active.get(host)===close&&root.isConnected;
+    function close(){
+      if(active.get(host)!==close)return;
+      active.delete(host);root.remove();
+      document.removeEventListener('pulseforge:tenant-changed',close);
+      onClose?.();
+    }
+    active.set(host,close);
+    document.addEventListener('pulseforge:tenant-changed',close);
+    const view=mount(root,{load:async()=>{
+      const result=await load();
+      if(!current()||result.mission.tenantId!==tenantId||result.mission.missionId!==missionId
+        ||[...Object.values(result.groups||{}).flat(),...result.packages||[],...result.inspections||[]]
+          .some(item=>{const ref=item.ref||item.packageRef;return ref&&(ref.tenantId!==tenantId||ref.missionId!==missionId);}))
+        throw Error('atlas_mission_changed');
+      return result;
+    },onDecision:async command=>{
+      if(!current()||command.packageRef.tenantId!==tenantId||command.packageRef.missionId!==missionId)
+        throw Error('atlas_mission_changed');
+      const result=await onDecision(command);
+      if(!current())throw Error('atlas_mission_changed');
+      return result;
+    }});
+    return {ready:view.ready,close};
+  }
+  global.AtlasMissionPanel={mount,attach};
 })(typeof window!=='undefined'?window:globalThis);
