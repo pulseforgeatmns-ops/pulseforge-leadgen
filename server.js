@@ -109,6 +109,7 @@ require('./utils/apiSpendControl').ensureApiUsageSchema().catch(() => console.wa
 ensureSignalSchema(pool).catch(err => console.error('[signal-v1] schema init error:', err.message));
 if (process.env.PF_DISABLE_BACKGROUND_WORKERS === '1') {
   console.log('[startup] background workers disabled for Render API cutover');
+  if (process.env.SCOUT_P0_QUEUE_ENABLED === 'true') startAnchorUnenrichedEnrichmentScheduler({ queueOnly: true });
 } else {
   require('./services/signalV1ShadowScheduler').startSignalV1ShadowScheduler();
   require('./services/signalOperator/optionalController').startOptionalPilotController();

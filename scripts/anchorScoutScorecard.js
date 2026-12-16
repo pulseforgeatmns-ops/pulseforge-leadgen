@@ -12,6 +12,7 @@
 
 const CLIENT_ID = 10;
 const CONTROL_FLAGS = [
+  'SCOUT_P0_QUEUE_ENABLED',
   'ANCHOR_RESEARCH_PROVIDERS_PAUSED',
   'ANCHOR_EMAIL_RECOVERY_MAINTENANCE',
   'ANCHOR_GOVERNED_OUTBOUND_ENABLED',
@@ -70,9 +71,31 @@ const QUERIES = {
            sum(COALESCE((payload->'replenishment'->>'newQueueAdmissions')::int, 0))::int AS new_queue_admissions,
            count(*) FILTER (WHERE payload->>'scoutSearchGenerationExhausted' = 'true')::int AS exhausted_generations
       FROM acquisition_outbound_events
-     WHERE tenant_id = '10' AND event_type = 'max_outbound_control' AND $1::int = 10
+     WHERE tenant_id = '10' AND event_type IN ('max_outbound_control', 'scout_queue_outcome') AND $1::int = 10
        AND created_at > NOW() - ($2::int * INTERVAL '1 day')
      GROUP BY 1, 2, 3 ORDER BY 1 DESC, 4 DESC`,
+  // A claim without an outcome is unresolved and must never be reissued.
+  queueRecovery: `
+    SELECT c.payload->>'day' AS day, c.payload->>'release' AS release,
+      COALESCE(o.payload->'replenishment'->>'status','unresolved') AS status,
+      o.payload->>'reason' AS reason, h.id IS NOT NULL AS internal_handoff,
+      u.hunter, u.bouncer, u.other_providers, u.held, u.reserved_usd
+    FROM acquisition_outbound_events c
+    LEFT JOIN acquisition_outbound_events o ON o.tenant_id=c.tenant_id
+      AND o.event_type='scout_queue_outcome' AND o.payload->>'fence'=c.payload->>'fence'
+    LEFT JOIN acquisition_outbound_events h ON h.tenant_id=c.tenant_id
+      AND h.event_type='scout_queue_handoff' AND h.payload->>'fence'=c.payload->>'fence'
+    CROSS JOIN LATERAL (
+      SELECT count(*) FILTER (WHERE provider='hunter')::int AS hunter,
+        count(*) FILTER (WHERE provider='bouncer')::int AS bouncer,
+        count(*) FILTER (WHERE provider NOT IN ('hunter','bouncer'))::int AS other_providers,
+        count(*) FILTER (WHERE status IN ('reserved','uncertain'))::int AS held,
+        COALESCE(sum(reserved_usd),0) AS reserved_usd
+      FROM api_usage_events WHERE tenant_id=$1 AND usage->>'budgetScope'='scout_p0_queue_v1'
+        AND usage->>'cycleId'=c.payload->>'fence'
+    ) u
+    WHERE c.tenant_id='10' AND $1::int=10 AND c.event_type='scout_queue_claim'
+      AND c.created_at > NOW() - ($2::int * INTERVAL '1 day') ORDER BY c.created_at DESC`,
   // P0: the approved targeting Scout is actually executing
   sourceMission: `
     SELECT m.id, m.payload->'structuredMission'->'market'->'eligibleSubsegments' AS eligible_subsegments,
@@ -139,7 +162,7 @@ async function collectScorecard(pool, { days = 7, env = process.env } = {}) {
   const client = await pool.connect();
   const report = { tenant: CLIENT_ID, windowDays: days, generatedAt: new Date().toISOString(),
     flags: Object.fromEntries(CONTROL_FLAGS.map(name => [name, env[name] ?? null])),
-    revision: env.RAILWAY_GIT_COMMIT_SHA || null, sections: {} };
+    revision: env.RENDER_GIT_COMMIT || env.RAILWAY_GIT_COMMIT_SHA || null, sections: {} };
   try {
     await client.query('BEGIN READ ONLY');
     await client.query("SET LOCAL statement_timeout = '15s'");

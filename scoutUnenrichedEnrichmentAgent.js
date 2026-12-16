@@ -296,15 +296,24 @@ async function runScoped(params = {}) {
   return summary;
 }
 
-function startAnchorUnenrichedEnrichmentScheduler() {
+function startAnchorUnenrichedEnrichmentScheduler({ queueOnly = false } = {}) {
+  if (!queueOnly && process.env.SCOUT_P0_QUEUE_ENABLED === 'true') return;
   let lastRunDate = null;
   let running = false;
   const tick = () => {
-    const local = easternParts();
-    if (!scheduledWindowOpen() || running || lastRunDate === local.date) return;
+    const now = new Date();
+    const local = easternParts(now);
+    if (!scheduledWindowOpen(now) || running || lastRunDate === local.date) return;
+    if (queueOnly && (local.hour !== SCHEDULED_HOUR_ET || now.getUTCMinutes() >= 15)) return;
     running = true;
     lastRunDate = local.date;
-    return run({ client_id: ANCHOR_CLIENT_ID, trigger: 'weekday_scheduler' }).catch(error => {
+    const job = queueOnly ? require('./services/scoutQueueRecovery').runScheduled(pool)
+      : run({ client_id: ANCHOR_CLIENT_ID, trigger: 'weekday_scheduler' });
+    return job.catch(error => {
+      if (queueOnly) {
+        console.error('[scout_queue] scheduled recovery held', error.code?.startsWith('scout_queue_') ? error.code : 'failed');
+        return;
+      }
       // A control rejection may retry after unpausing in the same daily window.
       // Ordinary failures retain the existing once-per-day scheduling behavior.
       if (isResearchProviderControlError(error)) lastRunDate = null;
@@ -312,7 +321,7 @@ function startAnchorUnenrichedEnrichmentScheduler() {
     }).finally(() => { running = false; });
   };
   setTimeout(tick, 30_000).unref();
-  setInterval(tick, 60 * 60 * 1000).unref();
+  setInterval(tick, queueOnly ? 60 * 1000 : 60 * 60 * 1000).unref();
 }
 
 module.exports = {

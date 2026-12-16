@@ -32,6 +32,8 @@ function assertResearchProviderAllowed(provider, explicitTenant) {
   if (!tenants.length || tenants.some(value => value === null)) reject('research_provider_tenant_required');
   if (new Set(tenants).size !== 1) reject('research_provider_tenant_mismatch');
   if (tenants[0] === '10'
+    && !(process.env.SCOUT_P0_QUEUE_ENABLED === 'true' &&
+      require('../services/scoutQueueRecovery').allows(provider, tenants[0]))
     && !require('../services/scoutBoundedResearchAuthority').allowsBoundedPlacesResearch(provider, tenants[0])
     && !require('../services/scoutResearchOnlyGrant').allowsResearchOnlyProvider(provider, tenants[0])) {
     reject('anchor_research_provider_paused');

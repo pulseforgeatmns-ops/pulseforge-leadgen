@@ -259,12 +259,15 @@ async function promoteRecordScoped(record, {
 
   const buyerEvidenceCompletion = require('../services/scoutFacilityBuyerEvidenceCompletion');
   let workingRecord = record;
+  const queueOnly = process.env.SCOUT_P0_QUEUE_ENABLED === 'true' &&
+    require('../services/scoutQueueRecovery').isPromoting(record, db);
   const pendingContact = buyerEvidenceCompletion.readPendingContactResolution(record.notes);
   let enriched = null;
   if (pendingContact?.email) {
     enriched = pendingContact;
   } else {
-    console.log(`[promoteUnenriched] Re-enriching ${record.company || domain} (${domain})...`);
+    if (!queueOnly)
+      console.log(`[promoteUnenriched] Re-enriching ${record.company || domain} (${domain})...`);
     enriched = await enrich(
       domain,
       contactResolutionIntent.jobTitle,
@@ -317,6 +320,7 @@ async function promoteRecordScoped(record, {
   let verificationDeferral = queueHygiene.deferPaidVerificationBeforeBouncer(workingRecord);
   if (verificationDeferral && !verificationDeferral.terminalize
     && verificationDeferral.reason === 'qualification_evidence_deferred') {
+    if (queueOnly) throw Error('queue_qualification_changed');
     const completion = await buyerEvidenceCompletion.attemptBuyerEvidenceCompletionBeforeBouncer(db, workingRecord, {
       admissionContext: promotionAdmissionContext(clientConfig, missionPayload),
       clientId: record.client_id,
@@ -445,6 +449,7 @@ async function promoteRecordScoped(record, {
   ]);
 
   if (!insert.rows.length) {
+    if (queueOnly) throw Object.assign(Error('scout_queue_conflict'), {code:'scout_queue_conflict'});
     const existing = await db.query(
       `SELECT id, company_id, client_id, do_not_contact, email_verified, email_status, enrichment_provenance,
          (to_jsonb(prospects)->>'ao_outreach_review_required')::boolean AS ao_outreach_review_required
@@ -521,8 +526,14 @@ async function promoteRecordScoped(record, {
     };
   }
 
-  await db.query('DELETE FROM scout_unenriched WHERE id = $1', [record.id]);
-  console.log(`[promoteUnenriched] Promoted prospect ${insert.rows[0].id} (${enriched.email})`);
+  if (queueOnly) {
+    const marker = queueHygiene.appendQueueTerminalNote(workingRecord.notes, {
+      version:'queue-terminal-v1', reason:'promoted', prospectId:insert.rows[0].id,
+    });
+    const result = await db.query("UPDATE scout_unenriched SET notes=$2, last_attempt_at=NOW(), enrichment_attempts=COALESCE(enrichment_attempts,0)+1 WHERE client_id=10 AND id=$1 AND source='max_buffer_replenishment'", [record.id,marker]);
+    if (result.rowCount !== 1) throw Error('queue_contact_lost');
+  } else await db.query('DELETE FROM scout_unenriched WHERE id = $1', [record.id]);
+  if (!queueOnly) console.log(`[promoteUnenriched] Promoted prospect ${insert.rows[0].id} (${enriched.email})`);
   return {
     promoted: true,
     recovered: false,

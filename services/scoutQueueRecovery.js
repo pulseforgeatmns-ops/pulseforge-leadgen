@@ -1,0 +1,269 @@
+'use strict';
+
+// One non-renewable window. The append-only event ledger is the fence. A
+// missing outcome (including process death) freezes subsequent slots. There
+// is deliberately no takeover, retry, replacement or "clear pending" path.
+const { randomUUID } = require('node:crypto');
+const { AsyncLocalStorage } = require('node:async_hooks');
+const { hash, transaction } = require('./scoutBoundedAcquisitionBudget');
+const P = require('./scoutQueueRecoveryPolicy');
+const { requireGate } = P;
+const { withResearchBudgetScope } = require('./anchorTriggerEventResearchBudget');
+const { reserveApiCall } = require('../utils/apiSpendControl');
+const { assertResearchProviderAllowed } = require('../utils/anchorResearchProviderPause');
+const { readPendingContactResolution } = require('./scoutFacilityBuyerEvidenceCompletion');
+const scope = new AsyncLocalStorage();
+const budgetScope = 'scout_p0_queue_v1';
+const lock = 'scout:10:queue-only:v1';
+
+function allows(provider,tenant) {
+  const s = scope.getStore();
+  return tenant === '10' && s?.open === true && provider === s.provider && P.authority().id === s.authority;
+}
+function isPromoting(row,db) {
+  const s = scope.getStore();
+  return allows('research','10') && s.db === db && s.row === row;
+}
+async function inside(s,fn) {
+  s.open = true;
+  try { return await scope.run(s,fn); }
+  finally { s.open = false; }
+}
+
+async function locked(pool,fn) {
+  return transaction(pool,async db => {
+    await db.query('SELECT pg_advisory_xact_lock(hashtextextended($1,0))',[lock]);
+    await db.query('SELECT pg_advisory_xact_lock_shared(hashtextextended($1,0))',
+      [require('./anchorEmailQuarantine').RECOVERY_LOCK_KEY]);
+    return fn(db);
+  });
+}
+
+async function event(db, claim, type, data = {}) {
+  const payload = { ...claim, ...data };
+  const result = await db.query(`INSERT INTO acquisition_outbound_events(id,tenant_id,program_id,event_type,payload)
+    VALUES($1,'10',$2,$3,$4) RETURNING id`, [hash([lock,type,claim.day]), claim.programId, 'scout_queue_'+type, payload]);
+  requireGate(result.rowCount === 1,'receipt');
+}
+async function history(db) {
+  const {rows} = await db.query(`SELECT c.payload AS claim, o.payload AS outcome
+    FROM acquisition_outbound_events c LEFT JOIN acquisition_outbound_events o
+    ON o.tenant_id=c.tenant_id AND o.event_type='scout_queue_outcome' AND o.payload->>'fence'=c.payload->>'fence'
+    WHERE c.tenant_id='10' AND c.event_type='scout_queue_claim' ORDER BY c.created_at`);
+  return rows;
+}
+async function claimDay(pool,a) {
+  return locked(pool,async db => {
+    const w = await P.windowAt(db,a);
+    const prior = await history(db);
+    requireGate(prior.every(r => r.claim.authority === a.id), 'authority_changed');
+    if (prior.some(r => r.claim.day === w.day)) return null;
+    requireGate(prior.length < 5 && prior.every(r => r.outcome && !r.outcome.halted &&
+      r.claim.slot !== w.slot && r.claim.day < w.day), 'prior_hold');
+    const ctx = await P.authorize(db,a);
+    if (!prior.length) {
+      const {proposal} = await P.inspect(db);
+      requireGate(proposal && hash(proposal.slots) === hash(a.slots),'manifest');
+    }
+    requireGate(process.env.BOUNCER_ENABLED === 'true' && process.env.BOUNCER_API_KEY?.trim(),'bouncer_unavailable');
+    const match = (await P.candidates(db,ctx)).find(x => x.key === w.slot);
+    requireGate(match,'slot');
+    const claim = { ...w, authority:a.id, programId:a.programId, missionId:a.missionId,
+      release:a.release, fence:randomUUID(), queueId:match.row.id };
+    await P.windowAt(db,a);
+    await event(db,claim,'claim');
+    return claim;
+  });
+}
+
+async function fence(db,a,claim) {
+  const w = await P.windowAt(db,a);
+  requireGate(w.day === claim.day && w.slot === claim.slot && P.authority().id === a.id,'expired');
+  const rows = await history(db);
+  requireGate(rows.length && rows.every(r => r.claim.authority === a.id &&
+    (r.claim.fence === claim.fence ? !r.outcome && hash(r.claim) === hash(claim) :
+      r.outcome && !r.outcome.halted)) && rows.at(-1).claim.fence === claim.fence,'fence');
+}
+async function refresh(db,a,claim,contact) {
+  const ctx = await P.authorize(db,a);
+  const [match] = await P.candidates(db,ctx,claim.queueId);
+  requireGate(match && match.key === claim.slot,'candidate_changed');
+  const details = await P.qualify(db,ctx,match.row,contact);
+  await fence(db,a,claim);
+  return { ctx, row:match.row, ...details };
+}
+
+// Count every durable request, including a reserved or uncertain one. Use the
+// upper bound, never a floating point sum of the eventual provider charges.
+async function reserve(db, a, claim, contact, meta, provider) {
+  const {ctx,row} = await refresh(db,a,claim,contact);
+  requireGate(provider !== 'hunter' || !readPendingContactResolution(row.notes),'retained_contact');
+  requireGate(meta.provider === provider && String(meta.tenantId) === '10' &&
+    meta.operation === ({hunter:'domain_search',bouncer:'email.verify'})[provider] &&
+    P.limits[provider] === 1 && (provider === 'hunter' ? !contact : !!contact?.email),'provider');
+  assertResearchProviderAllowed(provider,'10');
+  const micros = a.prices[provider].maxMicros;
+  const { rows:[r] } = await db.query(`SELECT
+      count(*) FILTER (WHERE provider=$1) AS total,
+      count(*) FILTER (WHERE provider=$1 AND usage->>'day'=$2) AS today,
+      count(*) FILTER (WHERE status <> 'ok' OR reserved_usd IS NULL OR reserved_usd<=0
+        OR reserved_usd>0.20 OR (usage->>'day') IS NULL) AS blocked,
+      coalesce(sum(reserved_usd)*1000000,0) AS spent,
+      coalesce(sum(reserved_usd) FILTER (WHERE usage->>'day'=$2)*1000000,0) AS daily
+    FROM api_usage_events WHERE tenant_id=10 AND usage->>'budgetScope'=$3`,[provider,claim.day,budgetScope]);
+  requireGate(Number(r.blocked) === 0 && Number(r.total) < 5 && Number(r.today) === 0,'request_limit');
+  const dayLimit = Math.min(400000,Math.floor(ctx.mission.limits.cycleUsd * 1000000));
+  requireGate(Number(r.spent)+micros <= 2000000 && Number(r.daily)+micros <= dayLimit,'spend_limit');
+  const usage = { budgetScope,cycleId:claim.fence,targetingHash:ctx.mission.targetingHash,
+    day:claim.day,slot:claim.slot,authority:a.id,priceReference:a.prices[provider].reference };
+  const id = await reserveApiCall({...meta, missionId:a.missionId, usage, estimatedUsd:micros/1000000,
+    requireRequestLimits:true, pricingBasis:'verified_request_upper_bound'}, {client:db,existingSchemaOnly:true});
+  await fence(db,a,claim);
+  return {id,usage};
+}
+
+// Only the two concrete metered transports below can enter this scope.
+// The native spend helpers tolerate settlement failures. Require a confirmed
+// durable settlement here before dispatching another step or promoting.
+async function paid(pool,a,claim,provider,contact,send) {
+  let reservation;
+  const meter = {
+    authorization:{tenantId:'10',limits:{contactEnrichment:P.limits}},
+    isContactEnrichmentBlocked: name => name !== provider,
+    async admitAndReserve(meta) {
+      requireGate(!reservation,'retry');
+      reservation = await locked(pool, db => reserve(db,a,claim,contact,meta,provider));
+      // The reservation commits before any transport. Recheck after waiting
+      // on the provider policy lock, without leaving an open transaction.
+      await locked(pool,async db => {
+        await refresh(db,a,claim,contact);
+        const {rowCount} = await db.query(`SELECT id FROM api_usage_events u
+          JOIN api_spend_policies p USING(provider)
+          WHERE u.id=$1 AND u.status='reserved' AND u.tenant_id=10 AND u.provider=$2
+            AND p.paused=false AND u.usage->>'cycleId'=$3`,[reservation.id,provider,claim.fence]);
+        requireGate(rowCount === 1,'reservation');
+        await fence(db,a,claim);
+      });
+      return reservation.id;
+    },
+    pool,
+    ownsReservation: id => reservation != null && id === reservation.id,
+    scopedOutcome(id,outcome) {
+      requireGate(id === reservation?.id,'reservation');
+      return {...outcome,usage:reservation.usage};
+    },
+  };
+  const result = await inside({provider,authority:a.id}, () => withResearchBudgetScope(meter,send));
+  const settled = await pool.query(`SELECT id FROM api_usage_events
+    WHERE id=$1 AND tenant_id=10 AND provider=$2 AND status='ok' AND usage->>'cycleId'=$3`,
+    [reservation?.id,provider,claim.fence]);
+  requireGate(settled.rowCount === 1,'unsettled');
+  return result;
+}
+
+async function contactFor(pool,a,claim) {
+  const { row, domain } = await locked(pool,db => refresh(db,a,claim));
+  const retained = readPendingContactResolution(row.notes);
+  if (retained) return retained;
+  const api_key = process.env.HUNTER_API_KEY;
+  requireGate(api_key?.trim(),'hunter_unavailable');
+  const response = await paid(pool,a,claim,'hunter',null,() =>
+    require('../utils/hunterSpend').meteredHunterDomainSearch({
+      params:{domain,api_key,limit:10}, timeout:8000, tenantId:'10',agentName:'scout',
+      axiosImpl: {get:(url,opts) => require('axios').get(url,{...opts,maxRedirects:0})},
+    }));
+  const emails = response?.data?.data?.emails;
+  requireGate(Array.isArray(emails),'hunter_response');
+  const selected = require('../utils/contactRoleMatching').selectHunterDomainSearchMatch(emails,{
+    titleIncludes:require('../utils/scoutContactResolutionIntent').FACILITY_BUYER_ROLE_TERMS, jobTitle:'facilities',
+  });
+  return selected && { ...selected, source:['hunter'] };
+}
+
+async function verify(pool,a,claim,contact) {
+  const apiKey = process.env.BOUNCER_API_KEY;
+  requireGate(process.env.BOUNCER_ENABLED === 'true' && apiKey?.trim(),'bouncer_unavailable');
+  const start = Date.now();
+  const {raw} = await paid(pool,a,claim,'bouncer',contact,() =>
+    require('../utils/bouncerSpend').meteredBouncerEmailVerify({
+      tenantId:'10',email:contact.email,apiKey,signal:AbortSignal.timeout(5000),
+      fetchImpl:(url,opts) => fetch(url,{...opts,redirect:'error'}),
+    }));
+  const result = require('../utils/emailVerifier').mapBouncerResponse(raw);
+  await pool.query(`INSERT INTO verifier_call_log(vendor,email,status,response_payload,duration_ms)
+    VALUES('bouncer',$1,$2,$3,$4)`,[contact.email,result.status,raw,Date.now()-start]);
+  requireGate(result.status !== 'unknown','verification_unknown');
+  if (!result.valid) return null;
+  return {emailVerified:true,emailVerificationMethod:'bouncer',emailStatus:result.status,
+    verifiedAt:new Date(),verifierCheckedAt:new Date(),doNotContact:false,verifierResponse:raw};
+}
+
+async function outcome(db,claim,reason,halted = false,receipts = {}) {
+  const n = reason === 'verified_internal_handoff' ? 1 : 0;
+  const status = halted ? 'blocked' : n ? 'replenished' : 'zero_yield';
+  await event(db,claim,'outcome',{reason,halted,...receipts,netCleanInventoryDelta:n,newPromotions:n,
+    replenishment:{status,reason,newQualifiedInventory:n,newQueueAdmissions:0}});
+  return {status,reason};
+}
+
+async function promote(db,a,claim,contact,verification) {
+  const {ctx,row,evaluation} = await refresh(db,a,claim,contact);
+  const control = require('./maxOutboundControlLoop');
+  const inventory = () => control.loadCleanInventory(db,ctx.store,ctx.source,10,ctx.program.policy);
+  const before = await inventory();
+  await fence(db,a,claim);
+  // A query-only adapter keeps canonical company creation and all subsequent
+  // writes on this exact transaction. No nested pool checkout or contact chain.
+  const tx = {query:db.query.bind(db)};
+  const result = await inside({provider:'research',authority:a.id,db:tx,row}, () =>
+    require('../scripts/promoteUnenriched').promoteRecord(row,{db:tx,loadClientConfig:async()=>ctx.cfg,
+      enrich:async()=>contact,verify:async email=>{
+        requireGate(email === contact.email,'address_changed');
+        return verification;
+      }}));
+  requireGate(result.promoted && !result.recovered && result.emailVerified,'promotion');
+  const prospectId = String(result.prospectId);
+  const crm = (await db.query('SELECT * FROM prospects WHERE client_id=10 AND id=$1',[prospectId])).rows[0];
+  requireGate(crm && crm.email === contact.email,'recipient');
+  await require('../utils/anchorOutreachReview').assertAnchorOutreachReviewCleared(db,prospectId,10,{lock:true});
+  const ids = {tenantId:'10',candidateId:String(row.id),prospectId,companyId:String(crm.company_id),
+    missionId:a.missionId,programId:a.programId};
+  const decision = await require('./acquisitionCandidateDecision').persistDecision(db,{
+    ...ids, disposition:evaluation.disposition, ...evaluation.record,
+  });
+  const canonical = await require('./acquisitionFacilityBuyerQualification').canonicalQualificationForCandidate(db,{...ids,crm});
+  requireGate(decision.persisted && canonical.ok && canonical.decision.id === decision.id,'decision');
+  const after = await inventory();
+  requireGate(after.clean.length === before.clean.length+1 &&
+    after.clean.some(x=>x.prospectId === prospectId),'not_clean');
+  const receipts = {prospectId,companyId:ids.companyId,decisionId:decision.id};
+  await event(db,claim,'promotion',receipts);
+  await event(db,claim,'handoff',{...receipts,destination:'clean_inventory',approvalRef:a.approvalRef});
+  await P.authorize(db,a);
+  await fence(db,a,claim);
+  return outcome(db,claim,'verified_internal_handoff',false,receipts);
+}
+
+async function runScheduled(pool) {
+  const a = P.authority();
+  const claim = await claimDay(pool,a);
+  if (!claim) return {status:'already_claimed'};
+  try {
+    const contact = await contactFor(pool,a,claim);
+    const verification = contact && await verify(pool,a,claim,contact);
+    return await locked(pool,async db => {
+      if (verification) return promote(db,a,claim,contact,verification);
+      await refresh(db,a,claim,contact);
+      return outcome(db,claim,contact ? 'email_not_verified' : 'email_unresolved');
+    });
+  } catch (err) {
+    const reason = err.code?.startsWith('scout_queue_') ? err.code : 'execution_failed';
+    // Expiry permits a stop receipt only. Never retry an uncertain commit.
+    if (err.code !== 'bounded_commit_uncertain') await locked(pool,async db => {
+      const owned = (await history(db)).find(r => r.claim.fence === claim.fence);
+      if (owned && !owned.outcome) await outcome(db,claim,reason,true);
+    });
+    throw err;
+  }
+}
+module.exports = { runScheduled, allows, isPromoting };
