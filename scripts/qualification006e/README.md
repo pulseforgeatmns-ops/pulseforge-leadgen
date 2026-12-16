@@ -25,3 +25,52 @@ Expect a final matching-rounds PASS. Any failed assertion, cancellation, skip, t
 ## Separate local policy comparison
 
 Use detached clean R and C1 checkouts, the same Node and PostgreSQL toolchain, the workflow Chrome setup (including CHROMIUM_PATH), and the same lockfile install. Run each include row of .github/workflows/full-regression.yml separately with its job and row environment, including the Native Anchor approval tablet step before anchor-outbound. Run amo-ratchet with its own environment and no database URL. Preserve the reviewed baseline. Report the raw AMO results independently. For the preparation check on C1 run `NODE_ENV=test node --test --test-reporter=tap --test-concurrency=1 test/runtime*005*.test.js`. Match the phase list in packages/living-workspace/RuntimeAuthorityClosure005w.md under Owner recovery by original phase. Neither a passing cutover nor a ratchet pass grants release authority.
+
+## Preparation coverage
+
+The 57 phases below are a coverage map, not 57 additional test executions. All 21 mapped files are identical on X and C1 and are selected by the 70-test glob above.
+
+| File under test/ | Preparation phases |
+|---|---|
+| `runtimeUsersRecovery005u.test.js` | `users` |
+| `runtimeClientArchitectureRecovery005u.test.js` | `client_architecture` |
+| `runtimeCloserRecovery005u.test.js` | `closer` |
+| `runtimeLifecyclePlacesOpenRecovery005t.test.js` | `lifecycle`, `places_attribution`, `open_signal` |
+| `runtimeSignalMaxCommunicationRecovery005u.test.js` | `signal_v1`, `ao_communication_identity`, `max_state_ingestion`, `max_decision_execution`, `max_attention` |
+| `runtimeMiraTieredRecovery005t.test.js` | `mira`, `tiered_enrichment` |
+| `runtimeRemainingStoreRecovery005s.test.js` | `emmett_autosend`, `scout_memory`, `acquisition_intelligence` |
+| `runtimeAoFieldRecovery005u.test.js` | `ao_field` |
+| `runtimeAoRoutingCrmRecovery005u.test.js` | `ao_prospect_routing`, `ao_crm` |
+| `runtimeOwnerRecovery005q.test.js` | `tenant_mailbox`, `linkedin_scout`, `agent_observability`, `organic_social`, `tenant_outreach_scheduler` |
+| `runtimeAnchorPortalRecovery005u.test.js` | `anchor_portal` |
+| `runtimeTenantRegistrationRecovery005q.test.js` | `tenant_workspace`, `registration` |
+| `runtimeCachedOwnerRecovery005r.test.js` | `setter_visibility`, `command_deck_priority`, `mission_bound_crm`, `email_event_identity` |
+| `runtimeSetterApiRecovery005u.test.js` | `setter`, `api_routes` |
+| `runtimeApiUsageRecovery005s.test.js` | `api_usage` |
+| `runtimeMissionOwnerRecovery005s.test.js` | `mission_engine`, `acquisition_mission`, `acquisition_knowledge`, `acquisition_execution_audit`, `acquisition_outbound_persistence`, `acquisition_prospect_operationalization` |
+| `runtimeOwnerRecovery005p.test.js` | `health`, `operator_scorecards`, `emmett_outbound`, `social_content` |
+| `runtimeCachedOwnerComplexRecovery005r.test.js` | `agent_lessons`, `tenant_mailbox_capacity` |
+| `runtimeOwnerRecovery005o.test.js` | `aic`, `cog`, `prepared_cadence`, `scout_skip_log`, `prospeo_usage`, `discovery_profiles`, `penny_ad_accounts`, `website_opportunities` |
+| `runtimeRemainingOwnerPreparation005n.test.js` | `scout_personalization`, `client_playbooks` |
+| `runtimeStudioRecovery005r.test.js` | `studio_substral` |
+
+## Supplementary comparisons
+
+Use NODE_ENV=test with the same local toolchain, synthetic-only test environment, browser location and no database credentials. Run the following commands on detached clean checkouts. The file lists use Bash brace expansion. Do not add counts across commands that overlap.
+
+```bash
+# R and C1
+npm run test:scout-owner-evidence
+# Raw AMO diagnostic. Continue through the expected individual nonzero exits.
+for file in packages/acquisition-mission/tests/*.test.js test/acquisitionMission.test.js; do
+  NODE_OPTIONS='--require ./test/helpers/denyWebsiteEvidenceNetwork.cjs' node --test --test-reporter=tap "$file" || echo "Failed file $file"
+done
+# R, F, X and C1
+node --test --test-reporter=tap --test-concurrency=1 test/{scoutPromotionEvidence,scoutReplenishmentReliabilityPostgres,scoutUnenrichedEnrichmentAgent,scoutFacilityBuyerEvidenceCompletion,anchorGovernedQualificationContinuity,anchorTriggerEventPlacesAttributionPostgres,hunterSpendControl,commandDeckOperatorBrief,livingCommandDeck,databaseRuntimePostgres}.test.js
+node --test --test-reporter=tap --test-concurrency=1 test/{scoutDurableCleanInventory,scoutReplenishmentReliability,scoutUnenrichedQueueHygiene,scoutQueueAccountingPostgres,scoutFacilityBuyerContactResolution,promoteUnenrichedMissionGeography,scoutRecoveryDiscovery}.test.js
+# X and C1 only
+node --test --test-reporter=tap --test-concurrency=1 test/{hunterSearch005x,hunterSpendPostgres005m,scoutRestricted005x,prospeoRuntimeGrant005o,maxOperationalAuthorization,maxDecisionReceiptTruth,preparedRuntimeSchema005d,livingWorkspacePresentationBrowser,livingWorkspaceProjection,livingWorkspaceMaxNavigation,livingWorkspaceAuthenticatedGatewayPg18,livingWorkspaceProtectedGatewayPg18,livingWorkspaceProductionShapedPg18,livingWorkspaceGovernedDraftContract,livingWorkspaceGovernedDraftPostgres}.test.js
+node --test --test-reporter=tap --test-concurrency=1 test/{livingWorkspaceGovernedDraftPg18Privileges,livingWorkspaceIssuerPg18Compatibility,scoutPromotionCohort,scoutPromotionRetention}.test.js
+```
+
+For standalone policy runs use exactly the jobs and environment in each target workflow. Keep the Scout owner and raw AMO diagnostics separate from the CI verdict. The six Hunter tests gated out of the common command run inside the disposable Hunter wrapper in run.sh. For F the original common fixture must still flag the missing decision_hash column.

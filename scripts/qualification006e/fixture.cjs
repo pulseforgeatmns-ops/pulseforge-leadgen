@@ -180,5 +180,9 @@ async function probe({ owner, runtime, ownerUrl, url, pg, config, loginAcrossRes
   } finally {
     c.release();
     await pool.end();
+    // The Max probe can also load the application singleton. The shortened
+    // fixture may finish before pg's idle timer, so drain it before pg.stop().
+    const cached = require.cache[require.resolve('../db')];
+    if (cached && !cached.exports.ending) await cached.exports.end();
   }
 }
