@@ -2373,23 +2373,23 @@ async function runCopyReviewTrigger() {
 // All actions log to agent_log and return counts that feed the digest's
 // "Actions executed" section.
 
-async function ensureCalQueueTable() {
+async function ensureCalQueueTable(db = pool) {
   if (process.env.PF_PREPARED_RUNTIME_SCHEMA === '1') {
     const ready = require('./utils/preparedRuntimeSchema');
-    await ready.requireColumns(pool, 'cal_queue', [
+    await ready.requireColumns(db, 'cal_queue', [
       'id', 'prospect_id', 'client_id', 'priority', 'reason', 'created_at',
       'status', 'disposition', 'disposition_notes', 'called_at',
     ]);
-    const { rows } = await pool.query(`SELECT a.atttypid='uuid'::regtype AS uuid
+    const { rows } = await db.query(`SELECT a.atttypid='uuid'::regtype AS uuid
       FROM pg_attribute a WHERE a.attrelid='public.cal_queue'::regclass
         AND a.attname='prospect_id' AND NOT a.attisdropped`);
     if (!rows[0]?.uuid) throw new Error('prepared_schema_missing: cal_queue.prospect_id.uuid');
-    await ready.requireIndex(pool, 'cal_queue', 'cal_queue_pending_idx');
-    await ready.requireColumns(pool, 'call_dispositions', [
+    await ready.requireIndex(db, 'cal_queue', 'cal_queue_pending_idx');
+    await ready.requireColumns(db, 'call_dispositions', [
       'id', 'prospect_id', 'client_id', 'call_duration_seconds',
       'disposition', 'notes', 'cal_queue_id', 'created_at',
     ]);
-    await ready.requireIndex(pool, 'call_dispositions',
+    await ready.requireIndex(db, 'call_dispositions',
       'call_dispositions_client_created_idx');
     return;
   }
@@ -2400,7 +2400,7 @@ async function ensureCalQueueTable() {
   // "operator does not exist: integer = uuid". Drop the table if the old
   // schema still exists — cal_queue is short-lived working state, no rows
   // ever landed under the broken type, so there is nothing to migrate.
-  await pool.query(`
+  await db.query(`
     DO $$
     BEGIN
       IF EXISTS (
@@ -2413,7 +2413,7 @@ async function ensureCalQueueTable() {
       END IF;
     END$$;
   `);
-  await pool.query(`
+  await db.query(`
     CREATE TABLE IF NOT EXISTS cal_queue (
       id SERIAL PRIMARY KEY,
       prospect_id UUID NOT NULL,
@@ -2424,16 +2424,16 @@ async function ensureCalQueueTable() {
       status TEXT NOT NULL DEFAULT 'pending'
     )
   `);
-  await pool.query(`
+  await db.query(`
     ALTER TABLE cal_queue ADD COLUMN IF NOT EXISTS disposition TEXT;
     ALTER TABLE cal_queue ADD COLUMN IF NOT EXISTS disposition_notes TEXT;
     ALTER TABLE cal_queue ADD COLUMN IF NOT EXISTS called_at TIMESTAMP;
   `);
-  await pool.query(`
+  await db.query(`
     CREATE INDEX IF NOT EXISTS cal_queue_pending_idx
       ON cal_queue (client_id, status, priority, created_at)
   `);
-  await pool.query(`
+  await db.query(`
     CREATE TABLE IF NOT EXISTS call_dispositions (
       id SERIAL PRIMARY KEY,
       prospect_id UUID REFERENCES prospects(id),
@@ -2445,7 +2445,7 @@ async function ensureCalQueueTable() {
       created_at TIMESTAMP DEFAULT NOW()
     )
   `);
-  await pool.query(`
+  await db.query(`
     CREATE INDEX IF NOT EXISTS call_dispositions_client_created_idx
       ON call_dispositions (client_id, created_at DESC)
   `);

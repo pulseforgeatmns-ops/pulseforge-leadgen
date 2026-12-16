@@ -14,21 +14,43 @@ async function prepare({ pool, ensureUsersTable, ensureClientArchitecture,
     throw new Error('schema_preparation_role_mismatch');
   }
   const components = [];
-  for (const [name, action] of [
+  for (const [name, action, options = {}] of [
     ['users', ensureUsersTable],
     ...preSteps,
     ['client_architecture', ensureClientArchitecture],
     ...steps,
   ]) {
+    let client;
+    let transactionOpen = false;
     try {
-      await action();
-      components.push(name);
-      onStep({ component: name, outcome: 'prepared' });
+      if (options.transactional) {
+        client = await pool.connect();
+        await client.query('BEGIN');
+        transactionOpen = true;
+        await client.query('SELECT pg_advisory_xact_lock(20261216, 5)');
+      }
+      if (options.transactional) await action(client);
+      else await action();
+      if (transactionOpen) {
+        await client.query('COMMIT');
+        transactionOpen = false;
+      }
     } catch (error) {
+      let rolledBack = false;
+      if (transactionOpen) {
+        try { await client.query('ROLLBACK'); rolledBack = true; } catch { /* unknown commit state */ }
+      }
       onStep({ component: name, outcome: 'failed',
-        sqlstate: error.code || 'unknown', partialApplicationPossible: true });
+        sqlstate: error.code || 'unknown',
+        partialApplicationPossible: !options.transactional || !rolledBack,
+        ...(options.transactional ? { rolledBack } : {}) });
       throw error;
+    } finally {
+      client?.release();
     }
+    components.push(name);
+    onStep({ component: name, outcome: 'prepared',
+      ...(options.transactional ? { committed: true } : {}) });
   }
   return { role: identity.role_name, components };
 }
@@ -53,7 +75,7 @@ async function prepareMaxCalQueue(pool) {
       throw new Error('schema_preparation_populated_legacy_cal_queue');
     }
   }
-  await require('../maxAgent').ensureCalQueueTable();
+  await require('../maxAgent').ensureCalQueueTable(pool);
 }
 
 async function main() {
@@ -149,15 +171,19 @@ async function main() {
         ['studio_substral', () => require('../utils/studioSubstralScoutSchema').ensureStudioSubstralScoutSchema(pool)],
         ['tenant_mailbox_capacity', () => require('../services/emmettTenantMailboxCapacity').ensureCapacitySchema(pool)],
         ['tenant_outreach_scheduler', () => require('../services/tenantOutreachScheduler').ensureSchedulerSchema(pool.query.bind(pool))],
-        ['pending_comment_publish', () => pool.query(`ALTER TABLE pending_comments
-          ADD COLUMN IF NOT EXISTS posted_at TIMESTAMPTZ`)],
-        ['scout_agent_queue', () => require('../leadgen').prepareRuntimeSchema(pool)],
-        ['max_cal_queue', () => prepareMaxCalQueue(pool)],
-        ['paige_pending_comments', () => require('../paigeAgent').ensurePendingCommentsLinkedInColumns()],
-        ['analytics_agent', () => require('../analyticsAgent').ensureSchema()],
-        ['vera_last_review', () => pool.query(`ALTER TABLE companies
-          ADD COLUMN IF NOT EXISTS last_review_check TIMESTAMPTZ`)],
-        ['setter_handoff', () => require('../setterHandoffAgent').ensureSetterQueueColumns()],
+        ['pending_comment_publish', db => db.query(`ALTER TABLE pending_comments
+          ADD COLUMN IF NOT EXISTS posted_at TIMESTAMPTZ`), { transactional: true }],
+        ['scout_agent_queue', db => require('../leadgen').prepareRuntimeSchema(db),
+          { transactional: true }],
+        ['max_cal_queue', db => prepareMaxCalQueue(db), { transactional: true }],
+        ['paige_pending_comments', db => require('../paigeAgent').ensurePendingCommentsLinkedInColumns(db),
+          { transactional: true }],
+        ['analytics_agent', db => require('../analyticsAgent').ensureSchema(db),
+          { transactional: true }],
+        ['vera_last_review', db => db.query(`ALTER TABLE companies
+          ADD COLUMN IF NOT EXISTS last_review_check TIMESTAMPTZ`), { transactional: true }],
+        ['setter_handoff', db => require('../setterHandoffAgent').ensureSetterQueueColumns(db),
+          { transactional: true }],
       ],
       onStep: entry => process.stdout.write(JSON.stringify({ schemaPreparationStep: entry }) + '\n'),
     });

@@ -3765,6 +3765,7 @@ module.exports = {
     pickNextQueueItem,
     reconcileScoutQueueForClient,
     refreshQueueCounts,
+    upsertQueueItem,
     getPlannedLocations,
     isQueueLocationValidForPlan,
     classifyPlacesB2B,

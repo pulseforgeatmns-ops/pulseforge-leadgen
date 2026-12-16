@@ -10,6 +10,7 @@ const { spawn, execFileSync } = require('node:child_process');
 const { Pool } = require('pg');
 const { startDisposablePostgres } = require('./helpers/disposablePostgres');
 const { requireColumns } = require('../utils/preparedRuntimeSchema');
+const { prepare } = require('../scripts/prepareRuntimeSchema005d');
 
 const root = path.join(__dirname, '..');
 const sleep = ms => new Promise(resolve => setTimeout(resolve, ms));
@@ -50,7 +51,7 @@ async function publicSchemaShape(db) {
       WHERE n.nspname='public') AS constraints`)).rows[0];
 }
 
-test('005G prepared Express startup and operational checks with explicit grants',
+test('005H prepared Express and agent checks with explicit grants and backfill recovery',
   { timeout: 45000 }, async t => {
     assert.equal(fs.existsSync(path.join(root, '.env')), false);
     const pg = await startDisposablePostgres('005d-prepared-');
@@ -97,11 +98,17 @@ test('005G prepared Express startup and operational checks with explicit grants'
         pending_id INTEGER, company_id UUID, channel TEXT,
         published_at TIMESTAMPTZ DEFAULT NOW(),
         client_id INTEGER, buffer_metrics_updated_at TIMESTAMPTZ,
-        reach INTEGER DEFAULT 0, impressions INTEGER DEFAULT 0
+        reach INTEGER DEFAULT 0, impressions INTEGER DEFAULT 0,
+        metrics_fetched_at TIMESTAMPTZ, content_type TEXT,
+        likes INTEGER DEFAULT 0, comments INTEGER DEFAULT 0,
+        shares INTEGER DEFAULT 0, clicks INTEGER DEFAULT 0,
+        engagement_rate NUMERIC(6,4), post_day_of_week SMALLINT,
+        post_hour SMALLINT
       );
       INSERT INTO pending_comments(id) VALUES (901);
-      INSERT INTO post_analytics(id,client_id,channel)
-        VALUES ('90100000-0000-4000-8000-000000000003',901,'synthetic');
+      INSERT INTO post_analytics(id,company_id,client_id,channel,content_type)
+        VALUES ('90100000-0000-4000-8000-000000000003',
+          '90100000-0000-4000-8000-000000000001',901,'google_business','post');
       CREATE TABLE activity_log (
         id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
         lead_id UUID REFERENCES prospects(id) ON DELETE CASCADE,
@@ -114,6 +121,8 @@ test('005G prepared Express startup and operational checks with explicit grants'
         client_id INTEGER, prospect_id UUID, event_at TIMESTAMPTZ,
         event_type TEXT, brevo_message_id TEXT
       );
+      ALTER TABLE agent_log ADD COLUMN action TEXT;
+      ALTER TABLE agent_log ADD COLUMN payload JSONB;
       INSERT INTO clients(id,name) VALUES (901,'Synthetic existing tenant');
       INSERT INTO companies(id,client_id,name) VALUES
         ('90100000-0000-4000-8000-000000000001',901,'Synthetic existing company');
@@ -173,6 +182,39 @@ test('005G prepared Express startup and operational checks with explicit grants'
       'scout_agent_queue', 'max_cal_queue', 'paige_pending_comments',
       'analytics_agent', 'vera_last_review', 'setter_handoff',
     ]);
+    const unchangedShape = await publicSchemaShape(owner);
+    const repeated = JSON.parse(execFileSync(process.execPath,
+      [path.join(root, 'scripts/prepareRuntimeSchema005d.js')],
+      { cwd: root, env: ownerEnv, encoding: 'utf8' }).trim().split('\n').at(-1));
+    assert.deepEqual(repeated.components, prepared.components);
+    assert.deepEqual(await publicSchemaShape(owner), unchangedShape);
+    await owner.query(`UPDATE prospects SET vertical='home services'
+      WHERE id='90100000-0000-4000-8000-000000000002'`);
+    const oldRole = process.env.PF_SCHEMA_PREPARATION_EXPECTED_ROLE;
+    process.env.PF_SCHEMA_PREPARATION_EXPECTED_ROLE = 'postgres';
+    try {
+      const opts = { pool: owner, ensureUsersTable: async () => {},
+        ensureClientArchitecture: async () => {} };
+      await assert.rejects(prepare({ ...opts, steps: [[
+        'scout_backfill_interrupted', async db => {
+          await require('../leadgen').prepareRuntimeSchema(db);
+          throw new Error('synthetic_backfill_interruption');
+        }, { transactional: true },
+      ]] }), /synthetic_backfill_interruption/);
+      assert.equal((await owner.query(`SELECT vertical FROM prospects
+        WHERE id='90100000-0000-4000-8000-000000000002'`)).rows[0].vertical,
+      'home services');
+      await prepare({ ...opts, steps: [[
+        'scout_backfill_recovered', db => require('../leadgen').prepareRuntimeSchema(db),
+        { transactional: true },
+      ]] });
+      assert.equal((await owner.query(`SELECT vertical FROM prospects
+        WHERE id='90100000-0000-4000-8000-000000000002'`)).rows[0].vertical,
+      'home_services');
+    } finally {
+      if (oldRole === undefined) delete process.env.PF_SCHEMA_PREPARATION_EXPECTED_ROLE;
+      else process.env.PF_SCHEMA_PREPARATION_EXPECTED_ROLE = oldRole;
+    }
     // Install the accepted protected schema in this same disposable database.
     // The ordinary API role is created only after the gateway grants are set.
     const migration = name => fs.readFileSync(path.join(root, 'migrations', name), 'utf8');
@@ -251,11 +293,15 @@ test('005G prepared Express startup and operational checks with explicit grants'
       'SELECT * FROM living_workspace_email_drafts',
       'INSERT INTO living_workspace_email_revisions (tenant_id) VALUES (1)',
       'INSERT INTO living_workspace_email_content_reviews (tenant_id) VALUES (1)',
+      'UPDATE living_workspace_email_revisions SET content_digest=NULL',
+      'DELETE FROM living_workspace_email_content_reviews',
       'SELECT * FROM living_workspace_gateway_claims',
       'SELECT * FROM living_workspace_gateway_public_keys',
       'ALTER TABLE living_workspace_email_revisions ADD COLUMN forbidden_005f text',
       'SET ROLE lw_migration_owner',
       'SET ROLE lw_gateway_runtime',
+      'SET ROLE lw_challenge_runtime',
+      'SET ROLE lw_gateway_key_admin',
     ]) {
       await assert.rejects(runtime.query(statement), { code: '42501' }, statement);
     }
@@ -308,10 +354,34 @@ test('005G prepared Express startup and operational checks with explicit grants'
       encoding: 'utf8', stdio: 'pipe' }));
     assert.doesNotThrow(() => execFileSync(process.execPath,
       ['-e', `const db=require('./db');
-        require('./leadgen')._test.refreshQueueCounts(901)
+        (async()=>{
+          const scout=require('./leadgen')._test;
+          const row={clientId:901,industry:'synthetic',vertical:'synthetic',
+            location:'Another Synthetic City',count:0,threshold:40,saturated:false};
+          await scout.upsertQueueItem(row);
+          await scout.upsertQueueItem({...row,count:1});
+          await scout.refreshQueueCounts(901);
+        })()
           .then(()=>db.end()).catch(async e=>{process.stderr.write(e.message);
             await db.end();process.exitCode=1;});`],
       { cwd: root, env: agentEnv, encoding: 'utf8', stdio: 'pipe' }));
+    assert.equal((await owner.query(`SELECT count(*)::int AS n FROM scout_queue
+      WHERE client_id=901 AND vertical='synthetic'
+        AND location='Another Synthetic City' AND threshold=40`)).rows[0].n, 1);
+    const agentRun = `const db=require('./db');
+      (async()=>{
+        const setter=await require('./setterHandoffAgent').run({client_id:901});
+        if(setter.evaluated<1) throw new Error('setter_not_evaluated');
+        const analytics=await require('./analyticsAgent').run();
+        if(analytics.failed) throw new Error('analytics_failed');
+        const repeatedAnalytics=await require('./analyticsAgent').run();
+        if(repeatedAnalytics.failed) throw new Error('analytics_retry_failed');
+        await require('./veraAgent').run();
+      })().then(()=>db.end()).catch(async e=>{process.stderr.write(e.stack||e.message);
+        await db.end();process.exitCode=1;});`;
+    assert.doesNotThrow(() => execFileSync(process.execPath, ['-e', agentRun],
+      { cwd: root, env: { ...agentEnv, ACTIVE_CLIENT_ID: '901' },
+        encoding: 'utf8', stdio: 'pipe' }));
     assert.deepEqual(await publicSchemaShape(owner), beforeSchema);
     const port = await freePort();
     const serverEnv = { ...ownerEnv, DATABASE_URL: runtimeUrl,
@@ -436,7 +506,7 @@ test('005G prepared Express startup and operational checks with explicit grants'
       });
       assert.equal(asset.driveFileId, 'synthetic-005g-file');
       assert.equal((await runtime.query('SELECT count(*)::int AS n FROM post_analytics')).rows[0].n, 1);
-      assert.equal((await runtime.query('SELECT count(*)::int AS n FROM content_performance_summary')).rows[0].n, 0);
+      assert.equal((await runtime.query('SELECT count(*)::int AS n FROM content_performance_summary')).rows[0].n, 1);
       await runtime.query(`UPDATE companies SET last_review_check=NOW()
         WHERE client_id=901 AND id='90100000-0000-4000-8000-000000000001'`);
       const setter = await require('../utils/setterVisibility').recomputeSetterVisibility(runtime,
@@ -487,4 +557,13 @@ test('005G prepared Express startup and operational checks with explicit grants'
     assert.equal(JSON.parse(continued.body).active_client_id, Number(nextTenant.id));
     assert.deepEqual(await publicSchemaShape(owner), beforeSchema,
     'prepared runtime and restart must not create schema objects');
+    for (const [table, sequence] of [
+      ['users', 'users_id_seq'],
+      ['scout_queue', 'scout_queue_id_seq'],
+      ['agent_run_health', 'agent_run_health_id_seq'],
+    ]) {
+      const last = Number((await owner.query(`SELECT last_value FROM ${sequence}`)).rows[0].last_value);
+      const max = Number((await owner.query(`SELECT coalesce(max(id),0) AS max_id FROM ${table}`)).rows[0].max_id);
+      assert.ok(last >= max, `${sequence} must not lag ${table}`);
+    }
   });
