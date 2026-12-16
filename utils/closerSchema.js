@@ -1,24 +1,25 @@
 const pool = require('../db');
 const { ensureClientArchitecture } = require('./clientContext');
-const { refreshUsersRoleConstraint } = require('./usersRoleConstraint');
+const { refreshUsersRoleConstraint, refreshUsersRoleConstraintOnClient } = require('./usersRoleConstraint');
 
-async function ensureCloserSchema() {
+async function ensureCloserSchema(db = pool, { ownerPreparation = false } = {}) {
   if (process.env.PF_PREPARED_RUNTIME_SCHEMA === '1') {
     const ready = require('./preparedRuntimeSchema');
-    await ensureClientArchitecture();
-    await ready.requireColumns(pool, 'prospects', [
+    if (db === pool && !ownerPreparation) await ensureClientArchitecture();
+    await ready.requireColumns(db, 'prospects', [
       'closer_id', 'booked_at', 'closed_at', 'mrr_value', 'close_notes', 'closer_status',
     ]);
-    await ready.requireColumns(pool, 'commissions', [
+    await ready.requireColumns(db, 'commissions', [
       'id', 'closer_id', 'prospect_id', 'client_id', 'mrr_amount',
       'commission_rate', 'commission_amt', 'status', 'closed_at',
       'paid_at', 'notes', 'created_at',
     ]);
     return;
   }
-  await ensureClientArchitecture();
-  await refreshUsersRoleConstraint(pool);
-  await pool.query(`
+  if (db === pool && !ownerPreparation) await ensureClientArchitecture();
+  if (ownerPreparation) await refreshUsersRoleConstraintOnClient(db);
+  else await refreshUsersRoleConstraint(db);
+  await db.query(`
     ALTER TABLE prospects
     ADD COLUMN IF NOT EXISTS closer_id INTEGER REFERENCES users(id),
     ADD COLUMN IF NOT EXISTS booked_at TIMESTAMPTZ,
@@ -27,7 +28,7 @@ async function ensureCloserSchema() {
     ADD COLUMN IF NOT EXISTS close_notes TEXT,
     ADD COLUMN IF NOT EXISTS closer_status TEXT
   `);
-  await pool.query(`
+  await db.query(`
     CREATE TABLE IF NOT EXISTS commissions (
       id SERIAL PRIMARY KEY,
       closer_id INTEGER REFERENCES users(id),

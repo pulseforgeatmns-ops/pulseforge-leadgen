@@ -8,7 +8,7 @@ const { ensureUsersTable } = require('../middleware/auth');
 
 const schemaInitPromises = new WeakMap();
 
-async function ensureMaxStateIngestionSchemaOnce(db) {
+async function ensureMaxStateIngestionSchemaOnce(db, { ownerPreparation = false } = {}) {
   if (process.env.PF_PREPARED_RUNTIME_SCHEMA === '1') {
     const ready = require('./preparedRuntimeSchema');
     for (const table of ['max_operational_ingestions', 'max_evidence_artifacts',
@@ -33,10 +33,13 @@ async function ensureMaxStateIngestionSchemaOnce(db) {
     path.join(__dirname, '..', 'migrations', '2026-10-05-max-reliability-state-ingestion.sql'),
     'utf8'
   );
-  await db.query(migration);
+  await db.query(ownerPreparation
+    ? require('../scripts/lib/ownerMigrationSql005u').inOwnerTransaction(migration)
+    : migration);
 }
 
-async function ensureMaxStateIngestionSchema(db = pool) {
+async function ensureMaxStateIngestionSchema(db = pool, options = {}) {
+  if (options.ownerPreparation) return ensureMaxStateIngestionSchemaOnce(db, options);
   if (!schemaInitPromises.has(db)) {
     const promise = ensureMaxStateIngestionSchemaOnce(db).catch(err => {
       schemaInitPromises.delete(db);

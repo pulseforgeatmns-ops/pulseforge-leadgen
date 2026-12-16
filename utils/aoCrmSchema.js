@@ -10,7 +10,7 @@ const { ensureAoRosterSchema } = require('./aoRosterSchema');
 
 const schemaInitPromises = new WeakMap();
 
-async function ensureAoCrmSchemaOnce(db) {
+async function ensureAoCrmSchemaOnce(db, { ownerPreparation = false } = {}) {
   if (process.env.PF_PREPARED_RUNTIME_SCHEMA === '1') {
     const ready = require('./preparedRuntimeSchema');
     if (db === pool) {
@@ -48,38 +48,42 @@ async function ensureAoCrmSchemaOnce(db) {
     path.join(__dirname, '..', 'migrations', '2026-09-28-ao-crm-001.sql'),
     'utf8'
   );
-  await db.query(migration);
+  const ownerSql = sql => ownerPreparation
+    ? require('../scripts/lib/ownerMigrationSql005u').inOwnerTransaction(sql)
+    : sql;
+  await db.query(ownerSql(migration));
   const followupMigration = fs.readFileSync(
     path.join(__dirname, '..', 'migrations', '2026-09-29-ao-followup-001.sql'),
     'utf8'
   );
-  await db.query(followupMigration);
+  await db.query(ownerSql(followupMigration));
   const workflowMigration = fs.readFileSync(
     path.join(__dirname, '..', 'migrations', '2026-09-30-ao-workflow-002-flags.sql'),
     'utf8'
   );
-  await db.query(workflowMigration);
+  await db.query(ownerSql(workflowMigration));
   const flagInboxMigration = fs.readFileSync(
     path.join(__dirname, '..', 'migrations', '2026-10-06-ao-flag-inbox-001.sql'),
     'utf8'
   );
-  await db.query(flagInboxMigration);
+  await db.query(ownerSql(flagInboxMigration));
   const conversationFlagMigration = fs.readFileSync(
     path.join(__dirname, '..', 'migrations', '2026-10-06-ao-flag-inbox-002-conversation.sql'),
     'utf8'
   );
-  await db.query(conversationFlagMigration);
-  await ensureAoRosterSchema(db);
+  await db.query(ownerSql(conversationFlagMigration));
+  await ensureAoRosterSchema(db, { ownerPreparation });
   // Spreadsheet review reads these tables before it can create a proposal.
   // Provision them with the other CRM migrations, never during ingestion.
   const spreadsheetMigration = fs.readFileSync(
     path.join(__dirname, '..', 'migrations', '2026-10-07-max-spreadsheet-reliability.sql'),
     'utf8'
   );
-  await db.query(spreadsheetMigration);
+  await db.query(ownerSql(spreadsheetMigration));
 }
 
-async function ensureAoCrmSchema(db = pool) {
+async function ensureAoCrmSchema(db = pool, options = {}) {
+  if (options.ownerPreparation) return ensureAoCrmSchemaOnce(db, options);
   if (!schemaInitPromises.has(db)) {
     const promise = ensureAoCrmSchemaOnce(db).catch(err => {
       schemaInitPromises.delete(db);

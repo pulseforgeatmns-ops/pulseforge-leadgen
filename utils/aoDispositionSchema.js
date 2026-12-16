@@ -8,7 +8,7 @@ const { ensureUsersTable } = require('../middleware/auth');
 
 const schemaInitPromises = new WeakMap();
 
-async function ensureAoDispositionSchemaOnce(db) {
+async function ensureAoDispositionSchemaOnce(db, { ownerPreparation = false } = {}) {
   if (process.env.PF_PREPARED_RUNTIME_SCHEMA === '1') {
     const ready = require('./preparedRuntimeSchema');
     for (const table of ['prospects', 'ao_leads']) {
@@ -30,10 +30,13 @@ async function ensureAoDispositionSchemaOnce(db) {
     path.join(__dirname, '..', 'migrations', '2026-10-05-ao-queue-dead-001.sql'),
     'utf8'
   );
-  await db.query(migration);
+  await db.query(ownerPreparation
+    ? require('../scripts/lib/ownerMigrationSql005u').inOwnerTransaction(migration)
+    : migration);
 }
 
-async function ensureAoDispositionSchema(db = pool) {
+async function ensureAoDispositionSchema(db = pool, options = {}) {
+  if (options.ownerPreparation) return ensureAoDispositionSchemaOnce(db, options);
   if (!schemaInitPromises.has(db)) {
     const promise = ensureAoDispositionSchemaOnce(db).catch(err => {
       schemaInitPromises.delete(db);

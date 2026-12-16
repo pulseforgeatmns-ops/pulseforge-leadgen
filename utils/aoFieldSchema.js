@@ -42,13 +42,13 @@ const ROUTE_START_POINT_TYPES = ['current_location', 'anchor_office', 'custom'];
 const ROUTE_STATUSES = ['active', 'completed', 'cancelled'];
 const ROUTE_STOP_STATUSES = ['pending', 'done', 'skipped', 'moved_later'];
 
-async function ensureAoFieldSchemaOnce() {
+async function ensureAoFieldSchemaOnce(db, { ownerPreparation = false } = {}) {
   if (process.env.PF_PREPARED_RUNTIME_SCHEMA === '1') {
     const ready = require('./preparedRuntimeSchema');
-    await ensureClientArchitecture();
-    await ensureUsersTable();
-    await require('./aoRosterSchema').ensureAoRosterSchema(pool);
-    await ready.requireColumns(pool, 'users', [
+    if (db === pool && !ownerPreparation) await ensureClientArchitecture();
+    if (db === pool && !ownerPreparation) await ensureUsersTable();
+    await require('./aoRosterSchema').ensureAoRosterSchema(db, { ownerPreparation });
+    await ready.requireColumns(db, 'users', [
       'phone', 'territory', 'manager_id', 'daily_goal', 'weekly_goal',
     ]);
     for (const table of [
@@ -56,12 +56,12 @@ async function ensureAoFieldSchemaOnce() {
       'ao_max_sessions', 'ao_routes', 'ao_route_stops',
       'ao_max_conversation_reports', 'ao_routing_issue_flags',
       'ao_prospect_updates',
-    ]) await ready.requireColumns(pool, table, ['id']);
-    await ready.requireColumns(pool, 'ao_leads', [
+    ]) await ready.requireColumns(db, table, ['id']);
+    await ready.requireColumns(db, 'ao_leads', [
       'probe_answers', 'campaign_name', 'crm_prospect_id', 'status',
       'interest_level',
     ]);
-    await ready.requireColumns(pool, 'ao_max_sessions', ['status']);
+    await ready.requireColumns(db, 'ao_max_sessions', ['status']);
     for (const index of [
       'idx_ao_max_reports_client_created', 'idx_ao_max_reports_session',
       'idx_ao_routing_flags_tenant_created', 'idx_ao_max_sessions_owner_status',
@@ -70,13 +70,13 @@ async function ensureAoFieldSchemaOnce() {
       'idx_ao_leads_next_follow_up', 'idx_ao_tasks_owner_due',
       'idx_ao_escalations_status', 'idx_ao_leads_campaign',
       'idx_ao_routes_owner_active', 'idx_ao_route_stops_route_seq',
-    ]) await ready.requireNamedIndex(pool, index);
+    ]) await ready.requireNamedIndex(db, index);
     return;
   }
-  await ensureClientArchitecture();
-  await ensureUsersTable();
+  if (db === pool && !ownerPreparation) await ensureClientArchitecture();
+  if (db === pool && !ownerPreparation) await ensureUsersTable();
 
-  await pool.query(`
+  await db.query(`
     ALTER TABLE users
     ADD COLUMN IF NOT EXISTS phone TEXT,
     ADD COLUMN IF NOT EXISTS territory TEXT,
@@ -86,9 +86,9 @@ async function ensureAoFieldSchemaOnce() {
   `);
 
   const { ensureAoRosterSchema } = require('./aoRosterSchema');
-  await ensureAoRosterSchema(pool);
+  await ensureAoRosterSchema(db, { ownerPreparation });
 
-  await pool.query(`
+  await db.query(`
     CREATE TABLE IF NOT EXISTS ao_leads (
       id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
       client_id INTEGER NOT NULL REFERENCES clients(id),
@@ -115,7 +115,7 @@ async function ensureAoFieldSchemaOnce() {
     )
   `);
 
-  await pool.query(`
+  await db.query(`
     CREATE TABLE IF NOT EXISTS ao_contacts (
       id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
       lead_id UUID NOT NULL REFERENCES ao_leads(id) ON DELETE CASCADE,
@@ -129,7 +129,7 @@ async function ensureAoFieldSchemaOnce() {
     )
   `);
 
-  await pool.query(`
+  await db.query(`
     CREATE TABLE IF NOT EXISTS ao_follow_up_tasks (
       id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
       lead_id UUID NOT NULL REFERENCES ao_leads(id) ON DELETE CASCADE,
@@ -149,7 +149,7 @@ async function ensureAoFieldSchemaOnce() {
     )
   `);
 
-  await pool.query(`
+  await db.query(`
     CREATE TABLE IF NOT EXISTS ao_escalations (
       id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
       lead_id UUID NOT NULL REFERENCES ao_leads(id) ON DELETE CASCADE,
@@ -165,7 +165,7 @@ async function ensureAoFieldSchemaOnce() {
     )
   `);
 
-  await pool.query(`
+  await db.query(`
     CREATE TABLE IF NOT EXISTS ao_max_sessions (
       id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
       ao_owner_id INTEGER NOT NULL REFERENCES users(id),
@@ -180,17 +180,17 @@ async function ensureAoFieldSchemaOnce() {
     )
   `);
 
-  await pool.query(`
+  await db.query(`
     ALTER TABLE ao_leads ADD COLUMN IF NOT EXISTS probe_answers JSONB
   `);
-  await pool.query(`
+  await db.query(`
     ALTER TABLE ao_leads ADD COLUMN IF NOT EXISTS campaign_name TEXT
   `);
   // prospects.id is UUID — INTEGER FK fails at deploy with "cannot be implemented".
-  await pool.query(`
+  await db.query(`
     ALTER TABLE ao_leads ADD COLUMN IF NOT EXISTS crm_prospect_id UUID
   `);
-  await pool.query(`
+  await db.query(`
     DO $$
     BEGIN
       IF EXISTS (
@@ -206,7 +206,7 @@ async function ensureAoFieldSchemaOnce() {
       END IF;
     END $$;
   `);
-  await pool.query(`
+  await db.query(`
     DO $$
     BEGIN
       IF NOT EXISTS (
@@ -222,52 +222,52 @@ async function ensureAoFieldSchemaOnce() {
     END $$;
   `);
 
-  await pool.query(`
+  await db.query(`
     ALTER TABLE ao_leads DROP CONSTRAINT IF EXISTS ao_leads_status_check
   `);
-  await pool.query(`
+  await db.query(`
     ALTER TABLE ao_leads ADD CONSTRAINT ao_leads_status_check
       CHECK (status IN (${LEAD_STATUSES.map(s => `'${s}'`).join(', ')}))
   `);
 
-  await pool.query(`ALTER TABLE ao_leads ALTER COLUMN interest_level DROP NOT NULL`);
-  await pool.query(`ALTER TABLE ao_leads ALTER COLUMN interest_level DROP DEFAULT`);
-  await pool.query(`
+  await db.query(`ALTER TABLE ao_leads ALTER COLUMN interest_level DROP NOT NULL`);
+  await db.query(`ALTER TABLE ao_leads ALTER COLUMN interest_level DROP DEFAULT`);
+  await db.query(`
     ALTER TABLE ao_leads DROP CONSTRAINT IF EXISTS ao_leads_interest_level_check
   `);
-  await pool.query(`
+  await db.query(`
     ALTER TABLE ao_leads ADD CONSTRAINT ao_leads_interest_level_check
       CHECK (interest_level IS NULL OR interest_level IN ('low', 'medium', 'high'))
   `);
 
-  await pool.query(`
+  await db.query(`
     ALTER TABLE ao_escalations DROP CONSTRAINT IF EXISTS ao_escalations_status_check
   `);
-  await pool.query(`
+  await db.query(`
     ALTER TABLE ao_escalations ADD CONSTRAINT ao_escalations_status_check
       CHECK (status IN (${ESCALATION_STATUSES.map(s => `'${s}'`).join(', ')}))
   `);
 
-  await pool.query(`
+  await db.query(`
     ALTER TABLE ao_follow_up_tasks DROP CONSTRAINT IF EXISTS ao_follow_up_tasks_priority_check
   `);
-  await pool.query(`
+  await db.query(`
     ALTER TABLE ao_follow_up_tasks ADD CONSTRAINT ao_follow_up_tasks_priority_check
       CHECK (priority IN ('normal', 'high', 'warm'))
   `);
 
-  await pool.query(`
+  await db.query(`
     ALTER TABLE ao_max_sessions DROP CONSTRAINT IF EXISTS ao_max_sessions_mode_check
   `);
-  await pool.query(`
+  await db.query(`
     ALTER TABLE ao_max_sessions ADD CONSTRAINT ao_max_sessions_mode_check
       CHECK (mode IN (${MAX_MODES.map(m => `'${m}'`).join(', ')}))
   `);
-  await pool.query(`
+  await db.query(`
     ALTER TABLE ao_escalations ADD COLUMN IF NOT EXISTS probe_answers JSONB
   `);
 
-  await pool.query(`
+  await db.query(`
     CREATE TABLE IF NOT EXISTS ao_routes (
       id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
       client_id INTEGER NOT NULL REFERENCES clients(id),
@@ -287,7 +287,7 @@ async function ensureAoFieldSchemaOnce() {
     )
   `);
 
-  await pool.query(`
+  await db.query(`
     CREATE TABLE IF NOT EXISTS ao_route_stops (
       id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
       route_id UUID NOT NULL REFERENCES ao_routes(id) ON DELETE CASCADE,
@@ -304,7 +304,7 @@ async function ensureAoFieldSchemaOnce() {
     )
   `);
 
-  await pool.query(`
+  await db.query(`
     CREATE TABLE IF NOT EXISTS ao_max_conversation_reports (
       id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
       client_id INTEGER NOT NULL REFERENCES clients(id),
@@ -320,14 +320,14 @@ async function ensureAoFieldSchemaOnce() {
     )
   `);
 
-  await pool.query(`
+  await db.query(`
     CREATE INDEX IF NOT EXISTS idx_ao_max_reports_client_created
       ON ao_max_conversation_reports(client_id, created_at DESC);
     CREATE INDEX IF NOT EXISTS idx_ao_max_reports_session
       ON ao_max_conversation_reports(session_id);
   `);
 
-  await pool.query(`
+  await db.query(`
     CREATE TABLE IF NOT EXISTS ao_routing_issue_flags (
       id TEXT PRIMARY KEY,
       tenant_id TEXT NOT NULL,
@@ -347,7 +347,7 @@ async function ensureAoFieldSchemaOnce() {
     )
   `);
 
-  await pool.query(`
+  await db.query(`
     ALTER TABLE ao_max_sessions
       ADD COLUMN IF NOT EXISTS status TEXT NOT NULL DEFAULT 'active',
       ADD COLUMN IF NOT EXISTS closed_at TIMESTAMPTZ,
@@ -358,31 +358,31 @@ async function ensureAoFieldSchemaOnce() {
       ADD COLUMN IF NOT EXISTS mission_id TEXT
   `);
 
-  await pool.query(`
+  await db.query(`
     UPDATE ao_max_sessions
     SET status = CASE WHEN completed = true THEN 'done' ELSE 'active' END
     WHERE status = 'active' AND completed = true
   `);
 
-  await pool.query(`
+  await db.query(`
     ALTER TABLE ao_max_sessions DROP CONSTRAINT IF EXISTS ao_max_sessions_status_check
   `);
-  await pool.query(`
+  await db.query(`
     ALTER TABLE ao_max_sessions ADD CONSTRAINT ao_max_sessions_status_check
       CHECK (status IN (${CONVERSATION_STATUSES.map(s => `'${s}'`).join(', ')}))
   `);
 
-  await pool.query(`
+  await db.query(`
     CREATE INDEX IF NOT EXISTS idx_ao_routing_flags_tenant_created
       ON ao_routing_issue_flags (tenant_id, created_at DESC)
   `);
-  await pool.query(`
+  await db.query(`
     CREATE INDEX IF NOT EXISTS idx_ao_max_sessions_owner_status
       ON ao_max_sessions (ao_owner_id, client_id, status, updated_at DESC)
       WHERE mode = 'conversation'
   `);
 
-  await pool.query(`
+  await db.query(`
     CREATE TABLE IF NOT EXISTS ao_prospect_updates (
       id TEXT PRIMARY KEY,
       tenant_id TEXT NOT NULL,
@@ -402,16 +402,16 @@ async function ensureAoFieldSchemaOnce() {
     )
   `);
 
-  await pool.query(`
+  await db.query(`
     CREATE INDEX IF NOT EXISTS idx_ao_prospect_updates_tenant_ao_created
       ON ao_prospect_updates (tenant_id, ao_user_id, created_at DESC)
   `);
-  await pool.query(`
+  await db.query(`
     CREATE INDEX IF NOT EXISTS idx_ao_prospect_updates_prospect_created
       ON ao_prospect_updates (prospect_id, created_at DESC)
   `);
 
-  await pool.query(`
+  await db.query(`
     CREATE INDEX IF NOT EXISTS idx_ao_leads_owner ON ao_leads(ao_owner_id, client_id);
     CREATE INDEX IF NOT EXISTS idx_ao_leads_next_follow_up ON ao_leads(next_follow_up_date);
     CREATE INDEX IF NOT EXISTS idx_ao_tasks_owner_due ON ao_follow_up_tasks(ao_owner_id, due_date, status);
@@ -426,9 +426,10 @@ async function ensureAoFieldSchemaOnce() {
   `);
 }
 
-async function ensureAoFieldSchema() {
+async function ensureAoFieldSchema(db = pool, options = {}) {
+  if (options.ownerPreparation) return ensureAoFieldSchemaOnce(db, options);
   if (!schemaInitPromise) {
-    schemaInitPromise = ensureAoFieldSchemaOnce().catch(err => {
+    schemaInitPromise = ensureAoFieldSchemaOnce(db).catch(err => {
       schemaInitPromise = null;
       throw err;
     });

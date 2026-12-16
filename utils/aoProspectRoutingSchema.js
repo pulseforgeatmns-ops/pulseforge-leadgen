@@ -10,7 +10,7 @@ const { ensureAoDispositionSchema } = require('./aoDispositionSchema');
 
 const schemaInitPromises = new WeakMap();
 
-async function ensureAoProspectRoutingSchemaOnce(db) {
+async function ensureAoProspectRoutingSchemaOnce(db, { ownerPreparation = false } = {}) {
   if (process.env.PF_PREPARED_RUNTIME_SCHEMA === '1') {
     const ready = require('./preparedRuntimeSchema');
     if (db === pool) {
@@ -41,12 +41,15 @@ async function ensureAoProspectRoutingSchemaOnce(db) {
     path.join(__dirname, '..', 'migrations', '2026-09-22-ao-prospect-routing.sql'),
     'utf8'
   );
-  await db.query(migration);
-  await ensureAoRosterSchema(db);
-  await ensureAoDispositionSchema(db);
+  await db.query(ownerPreparation
+    ? require('../scripts/lib/ownerMigrationSql005u').inOwnerTransaction(migration)
+    : migration);
+  await ensureAoRosterSchema(db, { ownerPreparation });
+  await ensureAoDispositionSchema(db, { ownerPreparation });
 }
 
-async function ensureAoProspectRoutingSchema(db = pool) {
+async function ensureAoProspectRoutingSchema(db = pool, options = {}) {
+  if (options.ownerPreparation) return ensureAoProspectRoutingSchemaOnce(db, options);
   if (!schemaInitPromises.has(db)) {
     const promise = ensureAoProspectRoutingSchemaOnce(db).catch(err => {
       schemaInitPromises.delete(db);

@@ -5,7 +5,7 @@ const path = require('node:path');
 
 const schemaInitPromises = new WeakMap();
 
-async function ensureAoCommunicationIdentitySchemaOnce(db) {
+async function ensureAoCommunicationIdentitySchemaOnce(db, { ownerPreparation = false } = {}) {
   if (process.env.PF_PREPARED_RUNTIME_SCHEMA === '1') {
     const ready = require('./preparedRuntimeSchema');
     await ready.requireColumns(db, 'ao_communication_identities', [
@@ -25,10 +25,13 @@ async function ensureAoCommunicationIdentitySchemaOnce(db) {
     path.join(__dirname, '..', 'migrations', '2026-10-06-ao-mailbox-001.sql'),
     'utf8'
   );
-  await db.query(migration);
+  await db.query(ownerPreparation
+    ? require('../scripts/lib/ownerMigrationSql005u').inOwnerTransaction(migration)
+    : migration);
 }
 
-async function ensureAoCommunicationIdentitySchema(db) {
+async function ensureAoCommunicationIdentitySchema(db, options = {}) {
+  if (options.ownerPreparation) return ensureAoCommunicationIdentitySchemaOnce(db, options);
   if (!schemaInitPromises.has(db)) {
     const promise = ensureAoCommunicationIdentitySchemaOnce(db).catch(err => {
       schemaInitPromises.delete(db);

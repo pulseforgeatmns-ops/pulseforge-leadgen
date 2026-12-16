@@ -9,7 +9,7 @@ const { ensureMaxStateIngestionSchema } = require('./maxStateIngestionSchema');
 
 const schemaInitPromises = new WeakMap();
 
-async function ensureMaxDecisionExecutionSchemaOnce(db) {
+async function ensureMaxDecisionExecutionSchemaOnce(db, { ownerPreparation = false } = {}) {
   if (process.env.PF_PREPARED_RUNTIME_SCHEMA === '1') {
     const ready = require('./preparedRuntimeSchema');
     await ensureMaxStateIngestionSchema(db);
@@ -32,10 +32,13 @@ async function ensureMaxDecisionExecutionSchemaOnce(db) {
     path.join(__dirname, '..', 'migrations', '2026-10-05-max-reliability-decision-execution.sql'),
     'utf8'
   );
-  await db.query(migration);
+  await db.query(ownerPreparation
+    ? require('../scripts/lib/ownerMigrationSql005u').inOwnerTransaction(migration)
+    : migration);
 }
 
-async function ensureMaxDecisionExecutionSchema(db = pool) {
+async function ensureMaxDecisionExecutionSchema(db = pool, options = {}) {
+  if (options.ownerPreparation) return ensureMaxDecisionExecutionSchemaOnce(db, options);
   if (!schemaInitPromises.has(db)) {
     const promise = ensureMaxDecisionExecutionSchemaOnce(db).catch(err => {
       schemaInitPromises.delete(db);

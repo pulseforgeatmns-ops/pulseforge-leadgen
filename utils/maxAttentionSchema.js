@@ -9,7 +9,7 @@ const { ensureMaxDecisionExecutionSchema } = require('./maxDecisionExecutionSche
 
 const schemaInitPromises = new WeakMap();
 
-async function ensureMaxAttentionSchemaOnce(db) {
+async function ensureMaxAttentionSchemaOnce(db, { ownerPreparation = false } = {}) {
   if (process.env.PF_PREPARED_RUNTIME_SCHEMA === '1') {
     const ready = require('./preparedRuntimeSchema');
     await ensureMaxDecisionExecutionSchema(db);
@@ -25,15 +25,18 @@ async function ensureMaxAttentionSchemaOnce(db) {
     await ensureClientArchitecture();
     await ensureUsersTable();
   }
-  await ensureMaxDecisionExecutionSchema(db);
+  await ensureMaxDecisionExecutionSchema(db, { ownerPreparation });
   const migration = fs.readFileSync(
     path.join(__dirname, '..', 'migrations', '2026-10-05-max-reliability-attention.sql'),
     'utf8'
   );
-  await db.query(migration);
+  await db.query(ownerPreparation
+    ? require('../scripts/lib/ownerMigrationSql005u').inOwnerTransaction(migration)
+    : migration);
 }
 
-async function ensureMaxAttentionSchema(db = pool) {
+async function ensureMaxAttentionSchema(db = pool, options = {}) {
+  if (options.ownerPreparation) return ensureMaxAttentionSchemaOnce(db, options);
   if (!schemaInitPromises.has(db)) {
     const promise = ensureMaxAttentionSchemaOnce(db).catch(err => {
       schemaInitPromises.delete(db);

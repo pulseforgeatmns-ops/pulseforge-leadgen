@@ -101,28 +101,30 @@ function requireManagerWrite(req, res, next) {
   });
 }
 
-async function ensureSetterSchema() {
-  await ensureCloserSchema();
-  await ensureSetterVisibilitySchema(pool);
-  await ensureCallDispositionSchema(pool);
-  await ensureLifecycleSchema(pool);
+async function ensureSetterSchema(db = pool, { ownerPreparation = false } = {}) {
+  if (!ownerPreparation && db === pool) {
+    await ensureCloserSchema();
+    await ensureSetterVisibilitySchema(db);
+  }
+  await ensureCallDispositionSchema(db);
+  if (!ownerPreparation && db === pool) await ensureLifecycleSchema(db);
   if (process.env.PF_PREPARED_RUNTIME_SCHEMA === '1') {
     const { requireColumns } = require('../utils/preparedRuntimeSchema');
-    await requireColumns(pool, 'prospects', [
+    await requireColumns(db, 'prospects', [
       'notes', 'callback_at', 'is_hot', 'enrichment_attempted',
       'assigned_setter_id', 'setter_status', 'setter_visible', 'setter_updated_at',
     ]);
-    await requireColumns(pool, 'activity_log', [
+    await requireColumns(db, 'activity_log', [
       'id', 'lead_id', 'action_type', 'notes', 'setter_id', 'client_id', 'created_at',
     ]);
-    await pool.query(`UPDATE prospects
+    await db.query(`UPDATE prospects
       SET setter_status = COALESCE(setter_status, 'new'),
         setter_updated_at = COALESCE(setter_updated_at, NOW())
       WHERE source = 'scout'
         AND (setter_status IS NULL OR setter_updated_at IS NULL)`);
     return;
   }
-  await pool.query(`
+  await db.query(`
     ALTER TABLE prospects
     ADD COLUMN IF NOT EXISTS notes TEXT,
     ADD COLUMN IF NOT EXISTS callback_at TIMESTAMPTZ,
@@ -133,14 +135,14 @@ async function ensureSetterSchema() {
     ADD COLUMN IF NOT EXISTS setter_visible BOOLEAN DEFAULT false,
     ADD COLUMN IF NOT EXISTS setter_updated_at TIMESTAMPTZ DEFAULT NOW()
   `);
-  await pool.query(`
+  await db.query(`
     UPDATE prospects
     SET setter_status = COALESCE(setter_status, 'new'),
         setter_updated_at = COALESCE(setter_updated_at, NOW())
     WHERE source = 'scout'
       AND (setter_status IS NULL OR setter_updated_at IS NULL)
   `);
-  await pool.query(`
+  await db.query(`
     CREATE TABLE IF NOT EXISTS activity_log (
       id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
       lead_id UUID REFERENCES prospects(id) ON DELETE CASCADE,
@@ -151,11 +153,11 @@ async function ensureSetterSchema() {
       created_at TIMESTAMPTZ DEFAULT NOW()
     )
   `);
-  await pool.query(`
+  await db.query(`
     ALTER TABLE activity_log
     ADD COLUMN IF NOT EXISTS client_id INTEGER
   `);
-  await pool.query(`
+  await db.query(`
     ALTER TABLE activity_log
     ALTER COLUMN client_id DROP DEFAULT
   `);
