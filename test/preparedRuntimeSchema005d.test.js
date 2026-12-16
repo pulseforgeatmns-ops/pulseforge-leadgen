@@ -155,7 +155,7 @@ test('005J prepared Express, authorized cron, grant denial and backfill recovery
       .map(line => JSON.parse(line)).filter(row => row.schemaPreparationStep)
       .map(row => row.schemaPreparationStep);
     for (const name of ['agent_actions', 'monitor_state',
-      'call_disposition', 'acquisition_targets',
+      'call_disposition', 'acquisition_targets', 'business_name_short',
       'email_verification', 'scout_unenriched', 'scout_lock',
       'scout_agent_queue', 'max_cal_queue', 'paige_pending_comments']) {
       assert.equal(receipts.find(row => row.component === name)?.committed, true, name);
@@ -249,6 +249,10 @@ test('005J prepared Express, authorized cron, grant denial and backfill recovery
       if (oldRole === undefined) delete process.env.PF_SCHEMA_PREPARATION_EXPECTED_ROLE;
       else process.env.PF_SCHEMA_PREPARATION_EXPECTED_ROLE = oldRole;
     }
+    // Apply the authoritative Max signal definition as an owner migration,
+    // before restricted runtime credentials are introduced.
+    await owner.query(fs.readFileSync(path.join(root,
+      'migrations/2026-07-15-max-prospect-orchestration-v1.sql'), 'utf8'));
     // Install the accepted protected schema in this same disposable database.
     // The ordinary API role is created only after the gateway grants are set.
     const migration = name => fs.readFileSync(path.join(root, 'migrations', name), 'utf8');
@@ -463,6 +467,10 @@ test('005J prepared Express, authorized cron, grant denial and backfill recovery
         AND client_id=1`)).rows[0].n, 1);
     assert.equal((await owner.query(`SELECT count(*)::int AS n FROM api_usage_events
       WHERE provider='hunter' AND status='ok'`)).rows[0].n, 3);
+    assert.equal((await owner.query(`SELECT count(*)::int AS n
+      FROM prospect_signal_events WHERE client_id=1
+        AND prospect_id='10000000-0000-4000-8000-000000000002'
+        AND source='enrichment'`)).rows[0].n, 1);
     const agentSchemaCheck = `
       const db = require('./db');
       (async () => {

@@ -512,3 +512,67 @@ test('005L Cal disposition backfill and acquisition target DDL recover with dura
       (business_name,google_place_id) VALUES('Duplicate','synthetic-place')`),
     { code: '23505' });
   });
+
+test('005M business-name columns roll back and retry with durable receipts',
+  { timeout: 20000 }, async t => {
+    const pg = await startDisposablePostgres('005m-business-name-');
+    const owner = new Pool({ connectionString: pg.connectionString });
+    owner.on('error', () => {});
+    t.after(async () => { await owner.end(); await pg.stop(); });
+    const previous = {
+      approved: process.env.PF_SCHEMA_PREPARATION_APPROVED,
+      prepared: process.env.PF_PREPARED_RUNTIME_SCHEMA,
+      role: process.env.PF_SCHEMA_PREPARATION_EXPECTED_ROLE,
+    };
+    process.env.PF_SCHEMA_PREPARATION_APPROVED = '1';
+    process.env.PF_PREPARED_RUNTIME_SCHEMA = '0';
+    process.env.PF_SCHEMA_PREPARATION_EXPECTED_ROLE = 'postgres';
+    t.after(() => {
+      for (const [key, variable] of Object.entries({
+        approved: 'PF_SCHEMA_PREPARATION_APPROVED',
+        prepared: 'PF_PREPARED_RUNTIME_SCHEMA',
+        role: 'PF_SCHEMA_PREPARATION_EXPECTED_ROLE',
+      })) {
+        if (previous[key] === undefined) delete process.env[variable];
+        else process.env[variable] = previous[key];
+      }
+    });
+    await owner.query(`CREATE TABLE companies(id UUID PRIMARY KEY, name TEXT);
+      INSERT INTO companies VALUES('90100000-0000-4000-8000-000000000001',
+        'Synthetic LLC')`);
+    const action = db => require('../utils/businessNameShort')
+      .ensureBusinessNameShortColumns(db);
+    const args = { pool: owner, receiptRevision: 'e'.repeat(40),
+      ensureUsersTable: async () => {}, ensureClientArchitecture: async () => {} };
+    await assert.rejects(prepare({ ...args, steps: [[
+      'business_name_short', async db => {
+        await action(db);
+        throw new Error('synthetic_business_name_interruption');
+      }, { transactional: true },
+    ]] }), /synthetic_business_name_interruption/);
+    const columnCount = async () => (await owner.query(`SELECT count(*)::int AS n
+      FROM information_schema.columns WHERE table_name='companies'
+        AND column_name LIKE 'business_name_short%'`)).rows[0].n;
+    assert.equal(await columnCount(), 0);
+    const failed = (await owner.query(`SELECT outcome,committed_at FROM ${TABLE}
+      WHERE component='business_name_short' ORDER BY started_at DESC LIMIT 1`)).rows[0];
+    assert.equal(failed.outcome, 'failed');
+    assert.equal(failed.committed_at, null);
+    await prepare({ ...args, steps: [[
+      'business_name_short', action, { transactional: true },
+    ]] });
+    assert.equal(await columnCount(), 3);
+    await prepare({ ...args, steps: [[
+      'business_name_short', action, { transactional: true },
+    ]] });
+    assert.equal(await columnCount(), 3);
+    const receipts = (await owner.query(`SELECT outcome,committed_at,retry_of
+      FROM ${TABLE} WHERE component='business_name_short' ORDER BY started_at`)).rows;
+    assert.deepEqual(receipts.map(row => row.outcome),
+      ['failed', 'committed', 'committed']);
+    assert.ok(receipts[1].committed_at && receipts[1].retry_of);
+    assert.equal((await owner.query(`SELECT count(*)::int AS n FROM companies`)).rows[0].n, 1);
+    process.env.PF_PREPARED_RUNTIME_SCHEMA = '1';
+    await action(owner);
+    assert.equal(await columnCount(), 3);
+  });

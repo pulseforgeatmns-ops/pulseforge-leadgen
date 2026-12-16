@@ -41,6 +41,12 @@ GRANT INSERT (id, provider, agent_name, tenant_id, mission_id, operation,
 GRANT UPDATE (status, estimated_usd, usage, http_status, model, finished_at)
   ON api_usage_events TO lw_005g_runtime;
 GRANT SELECT (id, ran_at) ON agent_log TO lw_005g_runtime;
+-- 005M: Max's existing enrichment signal write, after the canonical Max
+-- migration has been applied by the owner. No decision or execution grant.
+GRANT INSERT (id, client_id, prospect_id, company_id, event_type,
+  event_timestamp, source, source_record_id, metadata)
+  ON prospect_signal_events TO lw_005g_runtime;
+GRANT SELECT (id, created_at) ON prospect_signal_events TO lw_005g_runtime;
 GRANT DELETE ON "session" TO lw_005g_runtime;
 GRANT USAGE ON SEQUENCE users_id_seq, api_spend_policy_changes_id_seq,
   agent_run_health_id_seq, agent_alert_dispatches_id_seq,
