@@ -12,6 +12,10 @@ cd /app && DOTENV_CONFIG_QUIET=true node scripts/scoutQueueRecoveryPlan.cjs
 
 It reports counts, hold reasons and a non-executable proposal only if all five preliminary passes independently qualify. On December 16 at 19:41:39 UTC, five passed preliminary qualification and all five lacked source scope. No manifest was approved. Retain their original identities privately. Do not relabel or manufacture evidence. Resolve only against the existing tenant and candidate-bound source records, buyer evidence, admission, ownership and suppression policy. An incomplete cohort, unverified identity or changed scope must remain held. Never substitute another candidate.
 
+## Source review and admission
+
+Follow the [independent source and admission procedure](SCOUT-P0-queue-admission.md) before proposing activation. The December 16 follow-up confirmed that three original rows have research-only decisions. The present five-slot schedule is blocked. Queue notes cannot supply downstream permission. Each slot pins the exact queue snapshot and the durable admission record.
+
 ## Separate activation decision
 
 Use the existing approved immutable mission process. The shadow program must point to the approved Tenant 10 source. Bind its exact validated targeting hash. In `structuredMission.triggerEventResearchBudget`, require `authorized=true`, `limits.contactEnrichment={hunter:1,prospeo:0,bouncer:1}`, `limits.cycleUsd=0.40`, `limits.google_places={text_search:0,place_details:0}`, and `limits.serpQueries=0`. Preserve existing deferral rules. If the prior-cycle condition is unmet, stop. No discovery to satisfy it. The mission's current zero contact limits authorize no execution. Never edit the approved source in place.

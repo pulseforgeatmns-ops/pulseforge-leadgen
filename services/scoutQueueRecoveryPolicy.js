@@ -84,6 +84,10 @@ async function binding(db) {
   const cfg = (await db.query('SELECT service_area FROM clients WHERE id=10 AND active IS TRUE')).rows[0];
   requireGate(source && source.payload?.id === source.id && String(source?.payload?.tenantId) === '10' &&
     source.payload.structuredMission?.immutable === true && !source.payload.planCancelled &&
+    !source.payload.researchOnly && !source.payload.structuredMission.researchOnly &&
+    !source.payload.revokedAt && !source.payload.structuredMission.revokedAt &&
+    !source.payload.structuredMission.triggerEventResearchBudget?.revokedAt &&
+    !/^mission_anchor_facility_research_/.test(source.id) &&
     !/cancel|revok|paused|expired/i.test([source.status,source.payload.status].join(' ')) &&
     program.policy && cfg, 'mission');
   const scope = control.sourceScope(source);
@@ -120,7 +124,11 @@ async function candidates(db, ctx, lockId = null) {
   const rows = (await db.query("SELECT * FROM scout_unenriched WHERE client_id=10 AND source='max_buffer_replenishment' AND (" +
     eligibility + ")='eligible_now' " + (lockId ? 'AND id=$2 FOR UPDATE' : 'ORDER BY id'),
   lockId ? [ctx.verticals,lockId] : [ctx.verticals])).rows;
-  return rows.map(row => ({row, key:hash(row)}));
+  const result = await db.query(`SELECT candidate_id, record_hash FROM acquisition_candidate_decisions
+    WHERE tenant_id='10' AND candidate_id=ANY($1::text[]) AND disposition='pursue'
+      AND record->'policyVersions' ? 'scoutQueueAdmission'`,[rows.map(x=>x.id)]);
+  const admissions = new Map(result.rows.map(x=>[x.candidate_id,x.record_hash]));
+  return rows.map(row => ({row,key:hash([hash(row),admissions.get(row.id) || null])}));
 }
 
 function preliminary(row, ctx) {
@@ -135,19 +143,21 @@ function preliminary(row, ctx) {
 }
 
 async function qualify(db, ctx, row, contact) {
-  const { domain, evidence, area } = preliminary(row,ctx);
+  preliminary(row,ctx);
+  const admission = await require('./scoutQueueAdmission').readCurrent(db,ctx,row);
+  const result = await evaluate(db,ctx,row,admission.evidence,contact);
+  return {...result,slot:admission.slot,admissionId:admission.id};
+}
+async function evaluate(db, ctx, row, evidence, contact) {
+  const {domain,area} = preliminary(row,ctx);
   const id = String(row.id);
-  const decision = H.parseNotesPayload(row.notes,'facility_decision');
   const authority = await loadPaigeEvidenceAuthority(db,{tenantId:'10',candidateId:id,row:{evidence}});
   const scoped = require('./paigeGovernancePolicy').checkScopedEvidence({candidateId:id,evidence},
     {tenantId:'10',candidateId:id,...authority});
   requireGate(scoped.ok,scoped.code);
-  requireGate(decision?.admission?.status === 'admitted' && decision.admission.downstreamAuthorized === true &&
-    !['str_manager','realtor'].includes(row.vertical) && !require('./maxOutboundControlLoop').missionCandidateReason({
+  requireGate(!['str_manager','realtor'].includes(row.vertical) && !require('./maxOutboundControlLoop').missionCandidateReason({
       ...row, company_name:row.company, company_location:row.location, service_area_match:area,
     },ctx.scope,'10'), 'admission');
-  const prior = await require('./acquisitionCandidateDecision').latestDecision(db,{tenantId:'10',candidateId:id});
-  requireGate(!prior || (prior.disposition === 'pursue' && !prior.prospect_id && !prior.company_id), 'prior_decision');
   const { rationale } = facilityBuyerRationaleFromRecord({ evidence });
   const evaluation = Q.evaluateFacilityBuyerCandidate({candidateId:id,name:row.company,vertical:row.vertical,
     targetingAlignment:{facilityBuyer:true}, rationale, evidence}, {tenantId:'10', ...authority});
@@ -175,7 +185,8 @@ async function inspect(db) {
       preliminary(row,ctx);
       preliminaryPass++;
       const contact = require('./scoutFacilityBuyerEvidenceCompletion').readPendingContactResolution(row.notes);
-      const { domain } = await qualify(db,ctx,row,contact);
+      const { domain, slot } = await qualify(db,ctx,row,contact);
+      requireGate(slot === key, 'candidate_changed');
       const name = ownershipNameKey(row.company);
       requireGate(!seen.has(name) && !seen.has(domain), 'duplicate');
       seen.add(name); seen.add(domain);
@@ -190,4 +201,4 @@ async function inspect(db) {
   const ready = preliminaryPass === 5 && slots.length === 5;
   return { preliminaryPass, eligible:slots.length, holds, proposal:ready ? {...ctx.keys,slots} : null };
 }
-module.exports = { controls, limits, requireGate, authority, windowAt, authorize, candidates, qualify, inspect, dates };
+module.exports = { controls, limits, requireGate, authority, windowAt, authorize, binding, candidates, preliminary, evaluate, qualify, inspect, dates };

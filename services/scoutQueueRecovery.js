@@ -89,6 +89,7 @@ async function refresh(db,a,claim,contact) {
   const [match] = await P.candidates(db,ctx,claim.queueId);
   requireGate(match && match.key === claim.slot,'candidate_changed');
   const details = await P.qualify(db,ctx,match.row,contact);
+  requireGate(details.slot === claim.slot,'admission_changed');
   await fence(db,a,claim);
   return { ctx, row:match.row, ...details };
 }
@@ -207,7 +208,7 @@ async function outcome(db,claim,reason,halted = false,receipts = {}) {
 }
 
 async function promote(db,a,claim,contact,verification) {
-  const {ctx,row,evaluation} = await refresh(db,a,claim,contact);
+  const {ctx,row,evaluation,admissionId} = await refresh(db,a,claim,contact);
   const control = require('./maxOutboundControlLoop');
   const inventory = () => control.loadCleanInventory(db,ctx.store,ctx.source,10,ctx.program.policy);
   const before = await inventory();
@@ -236,10 +237,11 @@ async function promote(db,a,claim,contact,verification) {
   const after = await inventory();
   requireGate(after.clean.length === before.clean.length+1 &&
     after.clean.some(x=>x.prospectId === prospectId),'not_clean');
-  const receipts = {prospectId,companyId:ids.companyId,decisionId:decision.id};
+  const receipts = {prospectId,companyId:ids.companyId,decisionId:decision.id,admissionId};
   await event(db,claim,'promotion',receipts);
   await event(db,claim,'handoff',{...receipts,destination:'clean_inventory',approvalRef:a.approvalRef});
-  await P.authorize(db,a);
+  const last = await require('./scoutQueueAdmission').readCurrent(db,await P.authorize(db,a),row,decision.id);
+  requireGate(last.slot===claim.slot && last.id===admissionId,'admission_changed');
   await fence(db,a,claim);
   return outcome(db,claim,'verified_internal_handoff',false,receipts);
 }
