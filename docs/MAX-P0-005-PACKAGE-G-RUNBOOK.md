@@ -72,7 +72,7 @@ with no trusted authorizer it returns `objective_admission_unauthorized` (produc
 
 | Prerequisite | Why it is P0-006 |
 | --- | --- |
-| Observability/alerts for driver, lease loss, verification latency, budget rejection, interventions | §7 only. The driver emits `onAlert` and durable `objective_driver_decision` events; no sink, dashboard or paging exists. |
+| Observability/alerts for driver, lease loss, verification latency, budget rejection, interventions | §7. The Max worker uses the existing operational email dispatcher and its dispatch ledger. See the configuration and proof below. |
 | Documented and **enforced** concurrency/capacity limit | §7 only. Today a driver option set (`maxTasksPerTick`, `perTenantMax`, `concurrency`, `tenantIds`), not a platform limit. |
 | Production configuration inventory; approved non-Anthropic provider, meter and budget policy | §7. |
 | Production verdict registry, trusted authorizer, failure classifier, correction authorizer (all default-deny today) | §7; each needs a separately reviewed entry. |
@@ -81,6 +81,18 @@ with no trusted authorizer it returns `objective_admission_unauthorized` (produc
 | Migration serialization and worker quiescence (section 7 below) | Operational procedure of a deployment. |
 | Fail-closed readiness for the root-uniqueness index in the deployment procedure | Report exists (`packageA`); gating the deploy on it is P0-006. |
 | External claim correlation for any external action class | **Stage-5 prerequisite** (section 8). |
+
+Set `MAX_OPS_ALERT_EMAIL` to the approved monitored inbox. The existing
+`BREVO_API_KEY` and approved sender supply delivery. Max keeps the dedicated
+recipient separate from other agents' destinations. It logs and routes driver
+failures, lease loss, verification delay under the existing policy, budget
+rejection, and required intervention. The dispatcher records its outcomes and
+applies its existing cooldown per tenant and category.
+
+Before activation, retain the isolated five-category routing results and proof
+that one authorized synthetic message reached the monitored inbox and was
+acknowledged. The synthetic message requires no objective, grant, worker
+activation, or customer contact.
 
 ## 6. Activation stages: entry and exit evidence, rollback, handoff
 

@@ -20,7 +20,7 @@ function startResearchObjectiveWorker({ pool, env = process.env, log = console, 
   const { researchExecutors } = require('./researchObjectiveExecutors');
   const { createResearchObjectiveRunner } = require('./researchObjectiveRunner');
   const { createAlertSink } = require('./researchObjectiveAlerts');
-  const alert = createAlertSink();
+  const alert = createAlertSink({ env, log });
   const readerPool = deps.readerPool || new (require('pg').Pool)({ connectionString: env.DATABASE_URL, max: 2 });
   const runner = createResearchObjectiveRunner({ pool, alert, env });
   const driver = createMaxObjectiveDriver({ pool, verificationReaderPool: readerPool, executors: researchExecutors(), onAlert: alert,
@@ -28,7 +28,10 @@ function startResearchObjectiveWorker({ pool, env = process.env, log = console, 
     options: { tenantIds: ['10'], concurrency: 1, perTenantMax: 1, maxTasksPerTick: 2, idleMs: IDLE_MS } });
   if (!driver.enabled()) return { started: false, reason: 'objective_driver_flags_off', driver };
   driver.start().then(() => log.log('[research-objective] worker stopped'))
-    .catch((e) => log.error('[research-objective] worker failed:', String((e && e.code) || (e && e.message) || e).slice(0, 80)));
+    .catch((error) => {
+      alert({ type: 'objective_driver_failed', tenantId: '10', code: error?.code });
+      log.error('[research-objective] worker failed');
+    });
   const stop = () => driver.stop();
   process.once('SIGTERM', stop);
   return { started: true, driver, stop };

@@ -144,8 +144,14 @@ async function main() {
       const driver = createMaxObjectiveDriver({ pool, verificationReaderPool: readerPool, executors: researchExecutors(), onAlert: alert,
         advance: { run: runner.advance, nextAt: runner.nextAt }, options: { tenantIds: ['10'], concurrency: 1, perTenantMax: 1, maxTasksPerTick: 2 } });
       process.on('SIGINT', () => driver.stop()); process.on('SIGTERM', () => driver.stop());
-      const out = has('--tick') ? await driver.tick() : await driver.start();
-      console.log(JSON.stringify(out)); await readerPool.end(); return;
+      try {
+        const out = has('--tick') ? await driver.tick() : await driver.start();
+        console.log(JSON.stringify(out));
+      } finally {
+        await alert.flush();
+        await readerPool.end();
+      }
+      return;
     }
     console.log(JSON.stringify(report, null, 2)); if (!report.ok) process.exitCode = 3;
   } finally { if (pool.end && process.env.PF_CLI_OWN_POOL) await pool.end(); }

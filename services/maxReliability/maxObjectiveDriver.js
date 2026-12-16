@@ -57,6 +57,13 @@ function createMaxObjectiveDriver(deps = {}) {
   const tasks = deps.tasks || createDurableExecutionOwnership(pool, { verificationReaderPool, ...(deps.storeOptions || {}) });
   const executors = deps.executors || {};
   const onAlert = typeof deps.onAlert === 'function' ? deps.onAlert : () => {};
+  function emitAlert(type, { tenantId, id: rootTaskId } = {}, taskId, reason) {
+    try { onAlert({ type, tenantId, rootTaskId, taskId, reason }); } catch { /* Alerts never affect execution. */ }
+  }
+  function recordEscalation(summary, root, taskId, reason) {
+    summary.escalated.push({ taskId, reason });
+    emitAlert('objective_requires_intervention', root, taskId, reason);
+  }
   // MAX-P0-006: an optional per-objective advance hook ({ run, nextAt }). It runs only for an un-halted objective, once per tick, and its
   // failure never breaks the tick. It owns its own due time; the driver only offers that time to nextWakeAt (no polling is introduced).
   const advancer = deps.advance && typeof deps.advance.run === 'function' ? deps.advance : null;
@@ -84,7 +91,14 @@ function createMaxObjectiveDriver(deps = {}) {
     if (tickEventFailures === 1) { try { onAlert({ type: 'objective_driver_event_persist_failed', tenantId, rootTaskId: String(taskId), event, code: stats.lastEventFailure.code }); } catch { /* sink must not break the driver */ } }
     return null;
   });
-  const decide = (root, taskId, decision, detail = {}) => note(root.tenantId, taskId, 'objective_driver_decision', { decision, ...detail });
+  const decide = async (root, taskId, decision, detail = {}) => {
+    const result = await note(root.tenantId, taskId, 'objective_driver_decision', { decision, ...detail });
+    if (decision === 'budget_exhausted') {
+      emitAlert('objective_budget_rejected', root, detail.taskId, decision);
+      emitAlert('objective_requires_intervention', root, detail.taskId, decision);
+    }
+    return result;
+  };
 
   // Operator scoping to named tenants. FAIL CLOSED: a supplied scope that is not a non-empty array of valid ids is refused, never read as "all tenants".
   let scope = null;
@@ -117,12 +131,31 @@ function createMaxObjectiveDriver(deps = {}) {
 
   async function recover(tenantId, summary) {
     const recovered = await tasks.recoverExpired({ tenantId, limit: 20, actor: 'max-objective-driver' });
+    const objectiveIds = recovered.filter(t => t.executionScope?.kind === 'objective_orchestration').map(t => t.id);
+    const leaseLosses = new Set();
+    if (objectiveIds.length) {
+      try {
+        const { rows } = await pool.query(`SELECT DISTINCT ON (e.task_id) e.task_id::text AS task_id, e.event
+          FROM max_durable_execution_task_events e
+          WHERE e.tenant_id=$1 AND e.task_id=ANY($2::uuid[]) AND e.event IN ('lease_expired','deadline_expired')
+          ORDER BY e.task_id, e.id DESC`, [tenantId, objectiveIds]);
+        for (const row of rows) if (row.event === 'lease_expired') leaseLosses.add(row.task_id);
+      } catch {
+        emitAlert('objective_driver_failed', { tenantId }, undefined, 'lease_event_read_failed');
+      }
+    }
     const roots = new Map(); // per-tick cache: root -> { halted, contract }
     const rootCtx = async (rootId) => {
       if (!roots.has(rootId)) { const root = { tenantId, id: String(rootId) }; roots.set(rootId, { halted: await isHalted(root), contract: await contractOf(root) }); }
       return roots.get(rootId);
     };
     for (const t of recovered) {
+      const reason = t.recoveryReason || t.recovery_reason;
+      const root = { tenantId, id: t.parentTaskId || t.id };
+      if (t.executionScope?.kind === 'objective_orchestration') {
+        if (leaseLosses.has(String(t.id)) || reason === 'lease_expired') emitAlert('objective_lease_lost', root, t.id, 'lease_expired');
+        if (reason === 'verification_deadline_exceeded') emitAlert('objective_verification_delayed', root, t.id, reason);
+      }
       if (t.state === 'recovery_required' && t.executionScope && t.executionScope.kind === 'objective_orchestration') {
         try {
           const rc = await rootCtx(t.parentTaskId);
@@ -131,15 +164,17 @@ function createMaxObjectiveDriver(deps = {}) {
           const g = evaluateDispatch({ contract: rc.contract, task: t, executor: executorFor(t) || {}, retry: true });
           if (!g.allowed) {
             await tasks.escalateObjectiveTask({ tenantId, taskId: t.id, reason: g.reason === 'retry_not_permitted' ? 'retry_not_permitted' : 'governance_denied', detail: { why: g.reason } });
-            summary.escalated.push({ taskId: t.id, reason: g.reason }); await note(tenantId, t.parentTaskId, 'objective_driver_decision', { decision: 'retry_denied', taskId: t.id, reason: g.reason }); continue;
+            recordEscalation(summary, root, t.id, g.reason); await note(tenantId, t.parentTaskId, 'objective_driver_decision', { decision: 'retry_denied', taskId: t.id, reason: g.reason }); continue;
           }
           const re = await tasks.revalidateDependencies({ tenantId, taskId: t.id, dependencyRefs: t.dependencyRefs || t.dependency_refs || [], actor: 'max-objective-driver' });
           summary.recovered.push({ taskId: t.id, to: re.state });
           await note(tenantId, t.parentTaskId, 'objective_driver_decision', { decision: 'recovered', taskId: t.id, reason: t.recoveryReason || t.recovery_reason, to: re.state });
         } catch (err) { if (HALT_CODES.has(err && err.code)) throw err; summary.recovered.push({ taskId: t.id, error: err.code || 'revalidate_failed' }); }
       } else if (t.state === 'escalated') {
-        summary.escalated.push({ taskId: t.id, reason: t.escalationReason || t.escalation_reason });
-        if (t.parentTaskId) await note(tenantId, t.parentTaskId, 'objective_driver_decision', { decision: 'escalated', taskId: t.id, reason: t.escalationReason || t.escalation_reason });
+        const escalationReason = t.escalationReason || t.escalation_reason;
+        if (t.executionScope?.kind === 'objective_orchestration') recordEscalation(summary, root, t.id, escalationReason);
+        else summary.escalated.push({ taskId: t.id, reason: escalationReason });
+        if (t.parentTaskId) await note(tenantId, t.parentTaskId, 'objective_driver_decision', { decision: 'escalated', taskId: t.id, reason: escalationReason });
       }
     }
   }
@@ -244,12 +279,16 @@ function createMaxObjectiveDriver(deps = {}) {
           if (code === 'objective_verifier_stale') {
             if (refreshes >= o.maxRefreshesPerTask) { // refreshes are exhausted for this task: stop, escalate (bounded), never loop
               await tasks.escalateObjectiveTask({ tenantId: root.tenantId, taskId, reason: 'verifier_refresh_exhausted' });
-              await decide(root, root.id, 'verifier_refresh_exhausted', { taskId }); summary.escalated.push({ taskId, reason: 'verifier_refresh_exhausted' }); break;
+              await decide(root, root.id, 'verifier_refresh_exhausted', { taskId }); recordEscalation(summary, root, taskId, 'verifier_refresh_exhausted'); break;
             }
             refreshes += 1;
             const rf = await tasks.refreshVerifierReport({ tenantId: root.tenantId, rootTaskId: root.id, taskId, refreshKey: `drv-refresh:${taskId}:${await attemptCount(root, taskId)}` });
             await decide(root, root.id, 'verifier_report_refreshed', { taskId, refreshes, refreshed: rf.refreshed === true });
-            if (rf.refreshed === false && (rf.exhausted || rf.noWindow || rf.deadlineExceeded)) { summary.escalated.push({ taskId, reason: rf.exhausted ? 'verification_attempts_exhausted' : rf.noWindow ? 'verification_no_window' : 'deadline_exceeded' }); break; } // the store already escalated it
+            if (rf.refreshed === false && (rf.exhausted || rf.noWindow || rf.deadlineExceeded)) {
+              if (rf.deadlineExceeded || rf.noWindow) emitAlert('objective_verification_delayed', root, taskId, 'verification_deadline_exceeded');
+              recordEscalation(summary, root, taskId, rf.exhausted ? 'verification_attempts_exhausted' : rf.noWindow ? 'verification_no_window' : 'deadline_exceeded');
+              break; // the store already escalated it
+            }
             continue;
           }
           if (code === 'objective_verifier_predecessor_unverified') { summary.waiting.push({ taskId, reason: 'predecessor_unverified' }); break; }
@@ -259,14 +298,17 @@ function createMaxObjectiveDriver(deps = {}) {
           await decide(root, root.id, 'verification_refused', { taskId, reason: String(code || 'error').slice(0, 80) });
           const refused = Number((await pool.query(`SELECT count(*)::int AS n FROM max_durable_execution_task_events WHERE tenant_id=$1 AND task_id=$2 AND event='objective_driver_decision'
              AND detail->>'decision'='verification_refused' AND detail->>'taskId'=$3`, [root.tenantId, root.id, taskId])).rows[0].n);
-          if (refused >= o.maxRefusals) { await tasks.escalateObjectiveTask({ tenantId: root.tenantId, taskId, reason: 'verification_refused_exhausted', detail: { refusals: refused } }); summary.escalated.push({ taskId, reason: 'verification_refused_exhausted' }); }
+          if (refused >= o.maxRefusals) { await tasks.escalateObjectiveTask({ tenantId: root.tenantId, taskId, reason: 'verification_refused_exhausted', detail: { refusals: refused } }); recordEscalation(summary, root, taskId, 'verification_refused_exhausted'); }
           else summary.waiting.push({ taskId, reason: String(code || 'error') });
           break;
         }
         readerFailures = 0;
+        if (res.deadlineExceeded || res.noWindow || res.reasonCode === 'source_timeout') {
+          emitAlert('objective_verification_delayed', root, taskId, res.reasonCode === 'source_timeout' ? 'source_timeout' : 'verification_deadline_exceeded');
+        }
         if (res.applied) { summary.verified.push({ taskId, outcome: res.outcome }); await decide(root, root.id, 'verdict_applied', { taskId, outcome: res.outcome }); }
         else if (res.notDue) summary.waiting.push({ taskId, reason: 'not_due', nextCheckAt: res.nextCheckAt });
-        else if (res.exhausted || res.noWindow || res.deadlineExceeded) { summary.escalated.push({ taskId, reason: res.exhausted ? 'verification_attempts_exhausted' : res.noWindow ? 'verification_no_window' : 'deadline_exceeded' }); await decide(root, root.id, 'verification_exhausted', { taskId, outcome: res.outcome }); }
+        else if (res.exhausted || res.noWindow || res.deadlineExceeded) { recordEscalation(summary, root, taskId, res.exhausted ? 'verification_attempts_exhausted' : res.noWindow ? 'verification_no_window' : 'deadline_exceeded'); await decide(root, root.id, 'verification_exhausted', { taskId, outcome: res.outcome }); }
         else summary.waiting.push({ taskId, reason: res.reasonCode || res.outcome, nextCheckAt: res.nextCheckAt || null });
         break;
       }
@@ -279,9 +321,10 @@ function createMaxObjectiveDriver(deps = {}) {
         escalate: async (reason, detail) => {
           for (const taskId of await children(root, ['awaiting_verification'])) {
             await tasks.escalateObjectiveTask({ tenantId: root.tenantId, taskId, reason, detail: detail || {} });
-            summary.escalated.push({ taskId, reason });
+            recordEscalation(summary, root, taskId, reason);
           }
         } });
+      if (res?.reason === 'daily_budget_wait') emitAlert('objective_budget_rejected', root, undefined, 'daily_budget_wait');
       const disposition = res?.disposition;
       const status = disposition?.replenishment?.status;
       if (['blocked', 'replenished', 'zero_yield'].includes(status) && disposition.objective?.rootTaskId === root.id
@@ -296,7 +339,10 @@ function createMaxObjectiveDriver(deps = {}) {
       if (res && (res.ran || res.terminal)) await decide(root, root.id, 'research_advanced', { ran: res.ran === true, terminal: res.terminal === true, reason: String(res.reason || '').slice(0, 60), ...(res.accounting ? { accounting: res.accounting } : {}) });
       return res;
     } catch (err) {
-      if (executeNow) throw err;
+      if (executeNow) {
+        emitAlert('objective_advance_failed', root, undefined, err?.code);
+        throw err;
+      }
       if (HALT_CODES.has(err && err.code) || (err && err.code) === 'durable_task_fenced') throw err;
       try { onAlert({ type: 'objective_advance_failed', tenantId: root.tenantId, rootTaskId: root.id, code: String((err && err.code) || 'error').slice(0, 60) }); } catch { /* sink must not break the driver */ }
     }
@@ -304,7 +350,11 @@ function createMaxObjectiveDriver(deps = {}) {
 
   async function serveObjective(root, budget, summary, deadline) {
     const progressed = await tasks.progressObjective({ tenantId: root.tenantId, rootTaskId: root.id });
-    if (progressed.terminal) { summary.terminal.push({ rootTaskId: root.id, state: progressed.rootState }); return; }
+    if (progressed.terminal) {
+      summary.terminal.push({ rootTaskId: root.id, state: progressed.rootState });
+      if (progressed.rootState === 'escalated') emitAlert('objective_requires_intervention', root, root.id, 'root_escalated');
+      return;
+    }
     const rootTask = await tasks.get({ tenantId: root.tenantId, taskId: root.id });
     const contract = rootTask.immutableInput.contract;
     await tasks.reconcileObjectiveBudget({ tenantId: root.tenantId, rootTaskId: root.id }); // settle/release reservations whose owner is gone (crash recovery)
@@ -318,7 +368,7 @@ function createMaxObjectiveDriver(deps = {}) {
       const g = evaluateDispatch({ contract, task, executor: executorFor(task), retry: Number(task.recoveryAttempts || task.recovery_attempts || 0) > 0 });
       if (!g.allowed) { // denied BEFORE the claim: nothing runs, the step is escalated once (never re-evaluated every tick)
         await tasks.escalateObjectiveTask({ tenantId: root.tenantId, taskId, reason: g.reason === 'retry_not_permitted' ? 'retry_not_permitted' : 'governance_denied', detail: { why: g.reason } });
-        await decide(root, root.id, 'dispatch_denied', { taskId, reason: g.reason }); summary.escalated.push({ taskId, reason: g.reason }); continue;
+        await decide(root, root.id, 'dispatch_denied', { taskId, reason: g.reason }); recordEscalation(summary, root, taskId, g.reason); continue;
       }
       const claimed = await tasks.claimTask({ tenantId: root.tenantId, taskId, ownerToken, leaseMs: o.leaseMs });
       if (!claimed) continue; // not eligible (dependencies unmet, mission busy, deadline passed)
@@ -337,7 +387,15 @@ function createMaxObjectiveDriver(deps = {}) {
     try {
       for (let i = 0; i < claimedNow.length; i += o.concurrency) {
         const results = await Promise.all(claimedNow.slice(i, i + o.concurrency).map(({ task, claimed }) => execute(root, task, claimed, contract, pre)));
-        results.forEach((r, k) => { const id = claimedNow[i + k].task.id; if (r.reported) summary.reported.push(id); else if (r.failed) summary.failed.push(id); else summary.abandoned.push({ taskId: id, why: r.abandoned }); });
+        results.forEach((r, k) => {
+          const id = claimedNow[i + k].task.id;
+          if (r.reported) summary.reported.push(id);
+          else if (r.failed) summary.failed.push(id);
+          else {
+            summary.abandoned.push({ taskId: id, why: r.abandoned });
+            if (r.abandoned === 'fenced') emitAlert('objective_lease_lost', root, id, 'durable_task_fenced');
+          }
+        });
       }
     } finally { if (waitHb) clearInterval(waitHb); }
     if (advancer && !halted) await runAdvance(root, summary);
@@ -367,6 +425,7 @@ function createMaxObjectiveDriver(deps = {}) {
       summary.claimed = summary.reported.length + summary.failed.length + summary.abandoned.length; summary.eventFailures = tickEventFailures;
     } catch (err) {
       const code = err && err.code;
+      emitAlert('objective_driver_failed', undefined, undefined, code);
       if (HALT_CODES.has(code) || code === 'durable_task_fenced') summary.halted = String(code); // schema/policy/fence failure: stop, never press on
       else throw err;
     }
@@ -455,7 +514,10 @@ function createMaxObjectiveDriver(deps = {}) {
     while (!stopped) {
       const out = await tick();
       if (out && out.halted) return out;
-      const at = await nextWakeAt().catch(() => null);
+      const at = await nextWakeAt().catch(() => {
+        emitAlert('objective_driver_failed', undefined, undefined, 'next_wake_read_failed');
+        return null;
+      });
       const wait = Math.min(o.idleMs, Math.max(250, at ? Date.parse(at) - Date.now() : o.idleMs));
       await sleep(Math.max(wait, Date.now() < readerBlockedUntil ? readerBlockedUntil - Date.now() : 0));
     }

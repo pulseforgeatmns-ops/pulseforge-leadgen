@@ -1,3 +1,7 @@
+## Unreleased — Max operational alerts
+
+- Route driver failures, lease loss, verification delays, budget rejections, and required interventions through the existing ops email dispatcher. Max uses a dedicated monitored recipient configured by `MAX_OPS_ALERT_EMAIL`. The change preserves execution controls and the dispatch cooldown. [MAX-P0-005 spec](docs/MAX-P0-005-AUTONOMOUS-ORCHESTRATION-SPEC.md) · [Operator runbook](docs/MAX-P0-005-PACKAGE-G-RUNBOOK.md)
+
 ## Unreleased — AUDIT-062 offline observation safety (2026-10-24)
 
 ## 2026-10-25 — Signal trading dashboard V1 (in progress)
