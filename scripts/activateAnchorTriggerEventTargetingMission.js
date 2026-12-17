@@ -87,18 +87,7 @@ async function admit(db = pool, build = triggerEventSuccessorMission) {
   }
   const mission = build((await db.query('SELECT * FROM acquisition_missions WHERE tenant_id=$1 AND id=$2',
     [TENANT_ID, review.currentMissionId])).rows[0]);
-  await db.query(`INSERT INTO acquisition_missions (
-      id,tenant_id,client_id,stage,status,objective,target_segment,campaign,title,priority,
-      confidence,owner,created_by,orchestration_mission_id,payload,created_at,updated_at
-    ) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15::jsonb,$16,$17)
-    ON CONFLICT (id) DO NOTHING`, [
-    mission.id, TENANT_ID, mission.clientId, mission.stage,
-    mission.status, mission.objective, mission.targetSegment,
-    mission.campaign, mission.title, mission.priority,
-    mission.confidence, mission.owner, mission.createdBy,
-    mission.orchestrationMissionId, JSON.stringify(mission),
-    mission.createdAt, mission.updatedAt,
-  ]);
+  await require('../services/insertAnchorMission')(db,mission);
   const row = (await db.query('SELECT id FROM acquisition_missions WHERE tenant_id=$1 AND id=$2', [TENANT_ID, mission.id])).rows[0];
   return {
     admitted: Boolean(row),

@@ -28,6 +28,45 @@ test('Scout research approval and Remember me (synthetic Tenant 10)', { timeout:
   const envBefore = closedEnv();
   const queueBefore = await count('SELECT count(*)::int n FROM scout_unenriched');
 
+  await t.test('only the single Tenant 10 manager may step up for inventory, never research or user management', async t=>{
+    const env='MAX_OBJECTIVE_AUTHORITY_USER_IDS', before=process.env[env];
+    process.env[env]='33';
+    t.after(async()=>{
+      if(before===undefined)delete process.env[env];else process.env[env]=before;
+      await pool.query('DELETE FROM users WHERE id=$1',[33]);
+    });
+    const email='scout-inventory@example.test';
+    await pool.query(`INSERT INTO users(id,client_id,role,active,name,email,password_hash)
+      SELECT 33,10,'manager',true,'Queue operator',$1,password_hash FROM users WHERE id='71'`,[email]);
+    const {cookie}=await h.loginAs({email});
+    const page='/scout/queue-admission', api='/api/v1/scout/queue-admission/';
+    const read = path=>http(path,{cookie});
+    const step = (purpose='scout_queue_admission',headers) => http(api+'confirm',{cookie,headers,method:'POST',
+      body:{password:h.fixturePassword,purpose,planHash:'a'.repeat(64)}});
+    const result=await read(page);
+    assert.equal(result.status,200);
+    assert.match(result.text,/BGB Warehousing/);
+    assert.doesNotMatch(result.text,/missionForm|grantForm/);
+    assert.equal((await read(page+'/assets/controller.js')).status,200);
+    assert.equal((await read(CONTEXT)).status,403);
+    assert.equal((await read('/api/users')).status,403);
+    assert.equal((await step('scout_research_approval')).status,403);
+    assert.equal((await step(undefined,{origin:'https://example.test'})).status,403);
+    assert.equal((await step()).status,200);
+    const fresh=require('../utils/freshConfirmation');
+    const binding={userId:'33',sessionId:h.sidOf(cookie),purpose:'scout_queue_admission'};
+    assert.equal(await fresh.consume(pool,{...binding,planHash:'b'.repeat(64)}),false);
+    assert.equal(await fresh.consume(pool,{...binding,planHash:'a'.repeat(64)}),true);
+    assert.equal(await fresh.consume(pool,{...binding,planHash:'a'.repeat(64)}),false);
+    for(const list of ['','71','33,71']){
+      process.env[env]=list;
+      assert.equal((await step()).status,403);
+    }
+    process.env[env]='33';
+    await pool.query('UPDATE users SET client_id=1 WHERE id=$1',[33]);
+    assert.equal((await step()).status,403);
+  });
+
   await t.test('signed-out, AO and wrong-tenant admin cannot use approvals', async () => {
     const page = await http(PAGE);
     assert.equal(page.status, 302); assert.equal(page.headers.get('location'), '/login');

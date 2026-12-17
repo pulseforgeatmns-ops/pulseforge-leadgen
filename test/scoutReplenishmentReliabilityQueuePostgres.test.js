@@ -628,5 +628,63 @@ test('Scout fixed queue recovery under the production restrictions', {timeout:12
     assert.equal(tick.mock.callCount(),1);
     assert.equal(hunter+bouncer,0);
   });
+  await t.test('approved manager preview, venue hold, exact warehouse approval and plan binding',async sub=>{
+    await reset({admit:false,count:2});
+    await q(`UPDATE acquisition_missions SET payload=jsonb_set(payload,
+      '{structuredMission,market,eligibleSubsegments}','["managed_facilities","restaurant_foh"]') WHERE id='m'`);
+    const original = P.binding;
+    // The transition and its durable witness have their own PostgreSQL suite.
+    sub.mock.method(P,'binding',async client=>({...await original(client),predecessorCycle:true}));
+    const review=require('../services/scoutQueueReview');
+    const specs=require('../config/scoutQueueReview.json');
+    const rows=await q("SELECT * FROM scout_unenriched ORDER BY id");
+    const keys=rows.map(x=>P.subjectKey(x.id));
+    const captures=new Map();
+    for (const [i,item] of rows.entries()) {
+      const [row]=await q('UPDATE scout_unenriched SET vertical=$2 WHERE id=$1 RETURNING *',
+        [item.id,i?'restaurant':'warehouse']);
+      const packet=reviewed(row);
+      const {pages,verifiedAt,queueHash}=packet.review;
+      specs[keys[i]]={pages,verifiedAt,queueHash,classification:i?'entertainment_venue':'warehouse'};
+      captures.set(pages[0].sourceUrl,packet.captures[0]);
+    }
+    sub.mock.method(globalThis,'fetch',async (url,opts)=>{
+      assert.equal(opts.redirect,'error');
+      assert.ok(captures.has(url));
+      return new Response(captures.get(url));
+    });
+    const actor={role:'manager',id:'33',sessionId:crypto.randomUUID()};
+    await q("INSERT INTO users VALUES(33,10,true,'manager')");
+    env.MAX_OBJECTIVE_AUTHORITY_USER_IDS='33';
+    sub.after(async()=>{
+      env.MAX_OBJECTIVE_AUTHORITY_USER_IDS='71';
+      keys.forEach(key=>delete specs[key]);
+      await q('DELETE FROM users WHERE id=33');
+    });
+    await assert.rejects(review.preview(db,'other',actor),{code:'scout_queue_selection'});
+    const axe=await review.preview(db,keys[1],actor);
+    assert.ok(axe.plan.hold);
+    assert.equal(axe.packet,null);
+    const packet=reviewed((await q("SELECT * FROM scout_unenriched WHERE vertical='restaurant'"))[0]);
+    const {planHash}=await processAdmission(db,packet);
+    async function submitOnce(packet,planHash){
+      const marker={...fresh.marker('33','scout_queue_admission'),planHash};
+      await q(`INSERT INTO "session" VALUES($1,now()+interval '1 hour',$2)
+        ON CONFLICT(sid) DO UPDATE SET sess=EXCLUDED.sess`,[actor.sessionId,{freshConfirmation:marker}]);
+      return processAdmission(db,packet,{planHash},actor);
+    }
+    await assert.rejects(submitOnce(packet,planHash),{code:'scout_queue_business_classification'});
+    const bgb=await review.preview(db,keys[0],actor);
+    assert.equal(bgb.plan.hold,null);
+    assert.equal((await q('SELECT * FROM knowledge_evidence')).length,0);
+    assert.equal((await submitOnce(bgb.packet,bgb.plan.planHash)).applied,true);
+    const plan=await P.inspect(db,{subjects:[keys[0]]});
+    assert.equal(plan.eligible,1);
+    assert.equal(plan.proposal.slots.length,1);
+    assert.equal((await P.inspect(db,{subjects:keys})).proposal,null);
+    assert.equal(hunter+bouncer,0);
+    await q('UPDATE users SET active=false WHERE id=33');
+    assert.equal((await P.inspect(db,{subjects:[keys[0]]})).proposal,null);
+  });
   assert.equal(guard.attempts(),0);
 });

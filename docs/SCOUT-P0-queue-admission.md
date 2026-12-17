@@ -6,9 +6,19 @@ Ordinary Tenant 10 replenishment writes discovery provenance and may retain busi
 
 The restricted importer only accepts pre-existing first-party statements from an ordinary queue row. It uses the existing candidate decisions and knowledge tables. Research retention, a facility decision marker, conflicting identities and historical decisions block this path. No override converts a research row into an ordinary opportunity. New ordinary rows may use the same review after they have sufficient retained source evidence. The five-day recovery has its own immutable activation controls.
 
-Jacob is the sole approval authority. The application replays the original source captures and checks the exact statement selection. Scout cannot grant admission. Only Jacob's authenticated Tenant 10 admin session with a one-use password confirmation can authorize a candidate. Schedule approval remains separate.
+Jacob is the sole approval authority. The application replays the original source captures and checks the exact statement selection. Scout cannot grant admission. For the pinned shadow successor, Jacob uses the single allowlisted account 33 as an active Tenant 10 manager with a one-use password confirmation. His role and the operator allowlist stay unchanged. Schedule approval remains separate.
 
-## Source replay and operator admission
+## Approved shadow successor
+
+Keep recovery disabled, its authority absent and all existing pause and containment controls in place. On the protected release verify the restricted runtime first. Use `node scripts/scoutQueueSuccessor.cjs plan "$sha"` before `node scripts/scoutQueueSuccessor.cjs apply "$sha" 55f15a20605fa158d2c8c7740b67a81f335ee183671180588ec4c56dc891b456` in the Render operator Shell. Apply is for the one reviewed, consumed, paused canary only. It retires the program, inserts the immutable mission, creates a zero-send shadow and appends the transition receipts in one transaction. A failed check rolls back. For an unknown commit, inspect the current program and transition receipt before doing anything else. Never reactivate the spent canary.
+
+Deferral stays enabled. A prior cycle is proven by an original, non-invalidated duplicate observation and its independently keyed completed control event under the approved parent and targeting. Neither the duplicate nor any research-only record becomes inventory. Admission and execution recheck the bound records and exact predecessor. No other path inherits this exception.
+
+Sign in directly at `/scout/queue-admission` with Anchor Cleaning selected. Preview both original captures. Source replay requires the pinned statements and exact original page bytes. An altered source stops review. The entertainment venue is review-only because its restaurant queue label is incompatible with the reviewed business classification. Only a matching warehouse preview can proceed, after inspecting the statements and password-confirming its exact plan. The approval is internal inventory only. If the response is uncertain, inspect the decision before any further action.
+
+Use `node scripts/scoutQueueRecoveryPlan.cjs --select 54c984ddc08490e9` to obtain the exact ordered binding after admission. No substitutions. Keep the switch off until Jacob independently approves the release, mission, binding, slots, costs and five-day window. If the window is missed, renew the pricing and time bounds first.
+
+## Original administrator workflow for other missions
 
 1. Keep recovery off on the protected production release. Resolve the private subject with `node scripts/scoutQueueAdmission.cjs --subject <16-hex-row-key>`. Check the returned queue hash, tenant, mission and policy binding. Keep identifiers and captures private.
 2. Retain the exact original HTTPS page as decoded UTF-8 HTML with its real source-record ID and capture time. Check organization, premises and attribution in context. Never infer purchasing authority from facility size, marketing, navigation or incidental mentions.

@@ -434,4 +434,4 @@ function assertCommand(current,program,item,command,exact) {
   windowCheck(current.policy,new Date(),true);
 }
 
-module.exports={run,assertCommand,assertSnapshot,consume,windowCheck,checkRequest};
+module.exports={containment,receipt,run,assertCommand,assertSnapshot,consume,windowCheck,checkRequest};

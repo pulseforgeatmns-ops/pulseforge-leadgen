@@ -42,11 +42,14 @@ function validateReview(row, review, now) {
     Array.isArray(review.pages) && review.pages.length > 0, 'review_scope');
 }
 
-async function operator(db,id) {
-  need(operatorAllowlist()?.size===1 && operatorAllowlist().has(id) &&
-    (await authorizeObjectiveAdmission(db,{id},'10')).authorized &&
-    (await db.query("SELECT id FROM users WHERE id=$1 AND active AND role='admin' AND client_id=10",[id])).rowCount===1,
-    'operator');
+async function operator(db,id,role) {
+  const allowed = operatorAllowlist();
+  need(allowed?.size===1 && allowed.has(id) &&
+    (await authorizeObjectiveAdmission(db,{id},'10')).authorized,'operator');
+  const {rows:[user]} = await db.query('SELECT role FROM users WHERE id=$1 AND active AND client_id=10',[id]);
+  need(user && (!role || role===user.role) && (user.role==='admin' ||
+    (id==='33' && user.role==='manager')), 'operator');
+  return user.role;
 }
 
 function receipt(a,decisionId) {
@@ -128,7 +131,11 @@ async function readCurrent(db,ctx,row,promotionId=null) {
     !d.company_id && !d.prospect_id && d.mission_id===ctx.keys.missionId && d.program_id===ctx.keys.programId &&
     r.missionId===d.mission_id && r.programId===d.program_id && decisions.recordHash(r)===d.record_hash,'decision');
   requireCurrent(a,ctx,row,await clock(db));
-  await operator(db,a.approvedBy);
+  if (ctx.predecessorCycle) {
+    need(a.approvedBy==='33','operator');
+    require('./scoutQueueReview').assertAdmissible(row,a.review,a.expiresAt);
+  }
+  await operator(db,a.approvedBy,ctx.predecessorCycle?'manager':undefined);
   const audit = await db.query(`SELECT payload FROM acquisition_outbound_events
     WHERE id=$1 AND tenant_id='10' AND program_id=$2 AND event_type='scout_admission_approved'`,
     [a.approvalRef,a.programId]);
@@ -158,8 +165,8 @@ async function readCurrent(db,ctx,row,promotionId=null) {
 async function processAdmission(pool, packet, approval=null, actor=null) {
   const P = require('./scoutQueueRecoveryPolicy');
   if (approval) {
-    need(exact(approval,'planHash') && actor?.role==='admin','approval');
-    await operator(pool,actor.id);
+    need(exact(approval,'planHash') && ['admin','manager'].includes(actor?.role),'approval');
+    await operator(pool,actor.id,actor.role);
     need(await fresh.consume(pool,{sessionId:actor.sessionId,userId:actor.id,
       purpose:'scout_queue_admission',planHash:approval.planHash}),'confirmation');
   }
@@ -170,6 +177,7 @@ async function processAdmission(pool, packet, approval=null, actor=null) {
     need(exact(packet,'review captures expiresAt operation') && packet.operation===operation,'operation');
     const {review,captures,expiresAt} = packet;
     const ctx = await P.binding(db);
+    if (actor?.role==='manager') need(ctx.predecessorCycle && actor.id==='33','operator');
     const row = (await P.candidates(db,ctx,approval ? review.candidateId : null))
       .find(x=>x.row.id===review.candidateId)?.row;
     need(row,'candidate');
@@ -185,6 +193,11 @@ async function processAdmission(pool, packet, approval=null, actor=null) {
       sources:records.map(({body,metadata})=>({...body,...metadata})),applied:false,planHash:hash(plan),candidateHash:hash(row.id),evidenceCount:records.length,
       operation,release:plan.release,expiresAt,reviewHash:hash(review)};
     if (!approval) return summary;
+    if (ctx.predecessorCycle) {
+      need(actor.id==='33' && actor.role==='manager' && !Object.hasOwn(process.env,'SCOUT_P0_QUEUE_AUTHORITY'),'operator');
+      require('./scoutQueueReview').assertAdmissible(row,review,expiresAt);
+      await operator(db,actor.id,actor.role);
+    }
     need(approval.planHash===summary.planHash,'approval');
     const approvedAt = new Date(now).toISOString(), approvedBy = actor.id;
     const admission = {...plan,planHash:summary.planHash,approvedBy,approvedAt,
@@ -208,4 +221,4 @@ async function processAdmission(pool, packet, approval=null, actor=null) {
   });
 }
 
-module.exports = {processAdmission,readCurrent,operation};
+module.exports = {processAdmission,readCurrent,operation,operator};

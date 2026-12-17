@@ -51,6 +51,7 @@ function service({
     if (!actor?.id || !['admin', 'manager'].includes(actor.role)) fail('operator_required');
     const p = policy({ ...input, tenantId: String(input.tenantId || resolvedTenantId) }, now());
     const source = await adapters.loadMission(p.sourceMissionId);
+    if (source?.mission?.scoutQueueOnly) fail('scout_queue_only');
     if (!source?.mission?.structuredMission?.immutable || String(source.mission.tenantId) !== p.tenantId
       || source.mission.planCancelled || /cancel/i.test(String(source.mission.status || ''))) fail('approved_source_mission_required');
     if (require('./governedOutboundTenant').createGovernedOutboundTenantContext(p.tenantId).usesTenantMailboxTransport
@@ -65,6 +66,7 @@ function service({
     return store.createProgram(p, scopeHash, String(actor.id));
   }
   async function validateProgram(program, sending = false, exactAction = null) {
+    if (program?.policy?.scoutQueueOnly) fail('scout_queue_only');
     if (program?.policy?.exactCanary && !exactAction) fail('exact_manual_only');
     if (exactAction && (resolvedTenantId !== '10' || !program?.policy?.exactCanary)) fail('exact_scope');
     if (!program || ['paused', 'revoked'].includes(program.mode)) fail('program_disabled');
@@ -261,6 +263,7 @@ function service({
     return store.status();
   }
   async function prepare(program, source, day, recovery = null, exactSnapshot = null) {
+    if (program?.policy?.scoutQueueOnly || source?.mission?.scoutQueueOnly) fail('scout_queue_only');
     if (Boolean(exactSnapshot) !== Boolean(program.policy.exactCanary)) fail('exact_scope');
     await assertLegacyPreparation(pool, { tenantId: resolvedTenantId, program, operation: 'reuse_existing_artifacts' }, { now: now() });
     // The initial envelope must obey the same live planning authority as refills.

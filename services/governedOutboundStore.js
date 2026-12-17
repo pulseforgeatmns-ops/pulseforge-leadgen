@@ -61,6 +61,7 @@ class GovernedOutboundStore {
   }
   async migrateProgramPolicy(program, nextPolicy, actor, authorization = {}) {
     if (!program?.id) fail('program_not_found');
+    if (program.policy?.scoutQueueOnly || nextPolicy?.scoutQueueOnly) fail('scout_queue_only');
     const policyHash = hash(nextPolicy);
     const row = await this.one(`UPDATE acquisition_outbound_programs
       SET policy=$2, policy_hash=$3, authorized_by=$4, authorized_at=now()
@@ -78,6 +79,7 @@ class GovernedOutboundStore {
     return row;
   }
   async mode(program, mode, actor) {
+    if (program.policy?.scoutQueueOnly && mode === 'active') fail('scout_queue_only');
     if (!['shadow', 'active', 'paused', 'revoked'].includes(mode)) fail('invalid_mode');
     const db = await this.pool.connect();
     try {

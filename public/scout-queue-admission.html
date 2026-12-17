@@ -1,0 +1,44 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="referrer" content="same-origin">
+  <title>Scout inventory admission · Pulseforge</title>
+  <link rel="icon" href="data:,">
+  <link rel="stylesheet" href="/scout/queue-admission/assets/tokens.css">
+  <link rel="stylesheet" href="/scout/queue-admission/assets/style.css">
+  <script src="/scout/queue-admission/assets/controller.js" defer></script>
+</head>
+<body>
+<main>
+  <header><span class="eyebrow">Anchor Cleaning · Tenant 10</span></header>
+  <h1>Scout inventory admission</h1>
+  <p class="lead">Check the original sources and the mission before admitting a candidate. Each approval requires your password and applies to internal inventory only.</p>
+  <aside class="boundary">Recovery remains off. This review cannot buy contacts, prepare outreach or send a message.</aside>
+  <section class="card">
+    <label>Candidate <select id="queueSubject">
+      <option value="54c984ddc08490e9">BGB Warehousing · Warehouse</option>
+      <option value="b1a63beec020c8d4">The Rugged Axe · Entertainment venue</option>
+    </select></label>
+    <button type="button" id="queuePreview">Preview candidate</button>
+    <p class="blocked" id="queueHold" role="status"></p>
+    <pre id="queueResult" aria-live="polite"></pre>
+    <button type="button" id="queueApprove" hidden>Review admission</button>
+  </section>
+</main>
+<dialog id="confirmDialog" aria-labelledby="confirmTitle" aria-describedby="confirmDescription">
+  <form id="confirmForm" method="dialog">
+    <h2 id="confirmTitle"></h2>
+    <p id="confirmDescription"></p>
+    <dl id="confirmFacts" class="facts"></dl>
+    <div id="confirmPasswordArea">
+      <input type="text" name="username" id="confirmUsername" autocomplete="username" hidden>
+      <label>Your password — required for each approval<input id="confirmPassword" type="password" autocomplete="current-password" maxlength="1024"></label>
+    </div>
+    <p id="confirmError" class="blocked" role="alert"></p>
+    <div class="actions"><button id="confirmSubmit" class="primary" type="submit" value="confirm">Confirm</button><button id="confirmCancel" type="button">Cancel</button></div>
+  </form>
+</dialog>
+</body>
+</html>
