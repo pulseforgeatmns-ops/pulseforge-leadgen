@@ -539,11 +539,49 @@ test('Scout fixed queue recovery under the production restrictions', {timeout:12
     const initial=sub.mock.method(globalThis,'setTimeout',()=>({unref(){}}));
     startAnchorUnenrichedEnrichmentScheduler({queueOnly:true});
     timer.mock.restore();initial.mock.restore();
-    sub.mock.method(shared,'connect',db.connect);
+    const promotions = require('../scripts/promoteUnenriched');
+    const promote = promotions.promoteRecord;
+    const {isQueuePromotion} = require('../utils/anchorResearchProviderPause');
+    const transactions = [];
+    let active = false, boundCalls = 0;
+    const checkout = async () => {
+      assert.equal(active,false,'promotion must not check out another client');
+      const client = await db.connect();
+      const statements = [];
+      transactions.push(statements);
+      return {...client,query(sql,args) {
+        statements.push(sql.trim());
+        return client.query(sql,args);
+      }};
+    };
+    sub.mock.method(promotions,'promoteRecord', async (row,opts) => {
+      active = true;
+      try {
+        assert.equal(isQueuePromotion(row,opts.db),true);
+        for (const [source,adapter] of [[{...row},opts.db],[row,{query:opts.db.query}]]) {
+          assert.equal(isQueuePromotion(source,adapter),false);
+          await assert.rejects(promote(source,{...opts,db:adapter,queueOnly:true,pinned:true,inTransaction:true}),
+            /promotion_requires_pinned_pool/);
+        }
+        boundCalls++;
+        return await promote(row,opts);
+      } finally { active = false; }
+    });
+    sub.mock.method(shared,'connect',checkout);
+
     sub.mock.method(shared,'query',db.query);
     sub.mock.timers.setTime(Date.parse(time));
     await calls[0].fn();
     await calls[0].fn();
+    assert.equal(boundCalls,1);
+    const writes = transactions.filter(sql=>sql.some(s=>/^INSERT INTO prospects/i.test(s)));
+    assert.equal(writes.length,1);
+    const [sql] = writes;
+    assert.deepEqual(sql.filter(s=>/^(BEGIN|ROLLBACK|COMMIT)/i.test(s)),['BEGIN','COMMIT']);
+    assert.equal(sql.at(-1),'COMMIT');
+    assert.equal(sql.filter(s=>/^UPDATE scout_unenriched/i.test(s)).length,1);
+    assert.ok(sql.some(s=>/^INSERT INTO acquisition_candidate_decisions/i.test(s)));
+    assert.equal(sql.some(s=>/^(DELETE|ALTER|CREATE|GRANT)/i.test(s)),false);
     const [score]=await q(QUERIES.queueRecovery,[10,7]);
     assert.equal(score?.status,'replenished');
     assert.equal(score.internal_handoff,true);
@@ -568,6 +606,36 @@ test('Scout fixed queue recovery under the production restrictions', {timeout:12
     assert.equal((await q("SELECT * FROM acquisition_outbound_events WHERE event_type='scout_queue_promotion'")).length,0);
     assert.equal((await q('SELECT * FROM api_usage_events')).length,2);
     assert.equal((await q(QUERIES.replenishmentDaily,[10,7]))[0].status,'blocked');
+  });
+  await t.test('terminal failure and final evidence revocation roll back only the promotion transaction',async()=>{
+    for (const terminal of [true,false]) {
+      await reset();
+      const before = await q('SELECT * FROM scout_unenriched ORDER BY id');
+      if (terminal) {
+        await q("ALTER TABLE scout_unenriched ADD CONSTRAINT refuse_terminal CHECK(notes NOT LIKE '%queue_terminal:%')");
+      } else {
+        await q(`CREATE FUNCTION invalidate_source() RETURNS trigger LANGUAGE plpgsql AS $$
+          BEGIN UPDATE knowledge_evidence SET metadata='{}'; RETURN NEW; END $$;
+          CREATE TRIGGER revoke_after_handoff AFTER INSERT ON acquisition_outbound_events
+          FOR EACH ROW WHEN (NEW.event_type='scout_queue_handoff') EXECUTE FUNCTION invalidate_source()`);
+      }
+      try {
+        await assert.rejects(run(), {code:terminal ? '23514' : /scout_queue_.*source_changed/});
+      } finally {
+        await q(terminal ? 'ALTER TABLE scout_unenriched DROP CONSTRAINT refuse_terminal' :
+          'DROP TRIGGER revoke_after_handoff ON acquisition_outbound_events; DROP FUNCTION invalidate_source()');
+      }
+      assert.deepEqual(await q('SELECT * FROM scout_unenriched ORDER BY id'),before);
+      for (const table of ['companies','prospects','acquisition_outbound_items']) {
+        assert.deepEqual(await q('SELECT * FROM '+table),[]);
+      }
+      assert.deepEqual(await q('SELECT * FROM acquisition_candidate_decisions WHERE prospect_id IS NOT NULL'),[]);
+      assert.deepEqual(await q("SELECT * FROM acquisition_outbound_events WHERE event_type IN ('scout_queue_handoff','scout_queue_promotion')"),[]);
+      assert.equal((await q("SELECT * FROM api_usage_events WHERE status='ok'")).length,2);
+      assert.deepEqual(await run(),{status:'already_claimed'});
+      assert.equal((await q('SELECT * FROM api_usage_events')).length,2);
+      assert.deepEqual([hunter,bouncer],[1,1]);
+    }
   });
   await t.test('daily, provider and aggregate caps count every durable reservation',async()=>{
     for(const [n,provider,day,status] of [[1,'hunter',start,'ok'],[5,'hunter','earlier','ok'],

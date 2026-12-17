@@ -56,7 +56,17 @@ class PostgresDiscoveryProfileStore {
 
   async ensureSchema() {
     if (this._ensured) return;
-    await this._pool.query(ENSURE_SQL);
+    if (process.env.PF_PREPARED_RUNTIME_SCHEMA === '1') {
+      const ready = require('../../../utils/preparedRuntimeSchema');
+      await ready.requireColumns(this._pool, 'discovery_profiles', [
+        'id', 'version', 'name', 'tenant_id', 'client_ids', 'status',
+        'created_at', 'updated_at',
+      ]);
+      for (const index of ['discovery_profiles_name_idx',
+        'discovery_profiles_status_idx', 'discovery_profiles_tenant_idx']) {
+        await ready.requireNamedIndex(this._pool, index);
+      }
+    } else await this._pool.query(ENSURE_SQL);
     this._ensured = true;
   }
 

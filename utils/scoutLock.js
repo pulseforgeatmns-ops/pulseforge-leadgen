@@ -7,9 +7,16 @@ const POLL_MS = 5000;
 const WAIT_MAX_MS = 5 * 60 * 1000;
 const LOCK_TTL_MS = 2 * 60 * 60 * 1000; // 2 hours
 
-async function ensureScoutLockTable() {
+async function ensureScoutLockTable(db = pool) {
   if (require('./runtimeSchema').managedSchema()) return;
-  await pool.query(`
+  if (process.env.PF_PREPARED_RUNTIME_SCHEMA === '1') {
+    await require('./preparedRuntimeSchema').requireColumns(db, 'scout_lock', [
+      'lock_key', 'holder_id', 'client_id', 'industry', 'vertical',
+      'location', 'acquired_at', 'expires_at',
+    ]);
+    return;
+  }
+  await db.query(`
     CREATE TABLE IF NOT EXISTS scout_lock (
       lock_key TEXT PRIMARY KEY,
       holder_id TEXT NOT NULL,
@@ -21,7 +28,7 @@ async function ensureScoutLockTable() {
       expires_at TIMESTAMPTZ
     )
   `);
-  await pool.query(`
+  await db.query(`
     ALTER TABLE scout_lock
     ADD COLUMN IF NOT EXISTS expires_at TIMESTAMPTZ
   `);

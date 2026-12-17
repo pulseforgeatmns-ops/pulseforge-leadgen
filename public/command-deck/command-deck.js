@@ -4994,8 +4994,13 @@
   }
 
   function renderSpatialOverview(model) {
-    if (!window.SpatialDeck || !model.spatialOverview) return false;
-    const rendered = window.SpatialDeck.render(model.spatialOverview);
+    if (!window.SpatialDeck) return false;
+    const domainRendered = model.spatialOverview ? window.SpatialDeck.render(model.spatialOverview) : false;
+    const canonicalRendered = model.livingWorkspace ? window.SpatialDeck.renderCanonical(model.livingWorkspace, {
+      operatorId: window.PulseforgeShell?.context?.user?.id ?? null,
+      activeTenant: activeDeckTenantId(),
+    }) : false;
+    const rendered = domainRendered || canonicalRendered;
     if (!rendered) return false;
 
     document.body.classList.add('cd-living-deck');
@@ -5200,8 +5205,12 @@
       const payload = await apiRequest(
         `/api/v1/intelligence/live?${qs.toString()}`
       );
-      if (generation !== deckLoadGeneration || requestTenant !== activeDeckTenantId()
-        || (payload.deck && !deckMatchesActiveTenant(payload.deck))) return;
+      if (!window.PulseforgeDeckResponseGuard.accepts({
+        generation, currentGeneration: deckLoadGeneration, requestTenant,
+        activeTenant: activeDeckTenantId(),
+        modelTenant: payload.deck ? tenantIdFromModel(payload.deck) : requestTenant,
+        projectionTenant: payload.deck?.livingWorkspace?.tenantId,
+      })) return;
       if (payload.cursor) liveCursor = payload.cursor;
 
       if (payload.notifications && payload.notifications.length) {
@@ -5222,6 +5231,10 @@
         // snapshot, with its original timestamp, only within the same tenant.
         if (!next.livingBrief && currentModel?.livingBrief && String(tenantIdFromModel(next)) === String(currentModel.livingBrief.clientId)) {
           next.livingBrief = currentModel.livingBrief;
+        }
+        if (!next.livingWorkspace && currentModel?.livingWorkspace
+          && String(tenantIdFromModel(next)) === String(currentModel.livingWorkspace.tenantId)) {
+          next.livingWorkspace = currentModel.livingWorkspace;
         }
         if (next.live && next.live.cursor) liveCursor = next.live.cursor;
         writeCache(next);
@@ -5268,9 +5281,7 @@
     hideError();
     window.LivingCommand?.render(model);
     const operatorMode = Boolean(model.operatorBrief);
-    const spatialMode = model.spatialOverview && window.SpatialDeck
-      ? window.SpatialDeck.render(model.spatialOverview)
-      : false;
+    const spatialMode = renderSpatialOverview(model);
     if (!operatorMode && !spatialMode) {
       renderMorningBrief(model);
       renderHighestLeverage(model);
@@ -5279,8 +5290,6 @@
       appendEvolutionFootnotes(model);
     } else if (operatorMode) {
       renderOperations(model, { secondary: true });
-    } else if (spatialMode && model.spatialOverview) {
-      window.SpatialDeck.render(model.spatialOverview);
     }
 
     [els.spatialDeck, els.morning, els.hla, els.todayChanges, els.needsJake, els.mikeNext, els.commandRail, els.aoDrillDown, els.operations, els.jake, els.mike, els.actionCards, els.secondary, els.queue].forEach((el) => {
@@ -5303,13 +5312,18 @@
 
   async function loadDeck(options = {}) {
     const generation = ++deckLoadGeneration;
+    const requestTenant = activeDeckTenantId();
     currentModel = null;
     setStatus(options.force ? 'Retrying…' : 'Assembling today’s briefing…');
     hideError();
     clearSections();
     try {
       const model = await fetchCommandDeck();
-      if (generation !== deckLoadGeneration || !deckMatchesActiveTenant(model)) return;
+      if (!window.PulseforgeDeckResponseGuard.accepts({
+        generation, currentGeneration: deckLoadGeneration, requestTenant,
+        activeTenant: activeDeckTenantId(), modelTenant: tenantIdFromModel(model),
+        projectionTenant: model.livingWorkspace?.tenantId,
+      })) return;
       writeCache(model);
       renderModel(model);
     } catch (err) {
@@ -5492,6 +5506,7 @@
   function invalidateWorkspaceForTenantChange() {
     deckLoadGeneration += 1;
     liveCursor = '';
+    window.SpatialDeck?.resetCanonical();
     clearSections();
     currentModel = null;
     workspaceSessionId = null;
@@ -5513,7 +5528,15 @@
     }
   }
 
-  document.addEventListener('pulseforge:shell-ready', applyClientCommandDeckPresentation);
+  document.addEventListener('pulseforge:shell-ready', () => {
+    applyClientCommandDeckPresentation();
+    if (currentModel?.livingWorkspace && deckMatchesActiveTenant(currentModel)) {
+      window.SpatialDeck?.renderCanonical(currentModel.livingWorkspace, {
+        operatorId: window.PulseforgeShell?.context?.user?.id ?? null,
+        activeTenant: activeDeckTenantId(),
+      });
+    }
+  });
   document.addEventListener('pulseforge:living-ask', event => {
     if (!currentModel) return;
     openWorkspaceFromAction({ page: 'command-deck', context: 'daily_brief', prompt: String(event.detail?.prompt || '') });

@@ -180,7 +180,8 @@ test('promoteRecord preserves owner enrichment for tenant 10 without facility mi
 
 test('promotion path still routes through verification and governed contact gates', () => {
   const source = fs.readFileSync(path.join(__dirname, '../scripts/promoteUnenriched.js'), 'utf8');
-  assert.match(source, /const verification = await verify\(/);
+  assert.match(source, /const verification = prior \? [^;]*: await verify\(/);
+  assert.match(source, /isCanonicallyOutboundEligible\(row\)/);
   assert.match(source, /governedContactEligibility/);
   assert.match(source, /GovernedOutboundStore/);
   assert.doesNotMatch(source, /bypassVerification|skipVerification/i);

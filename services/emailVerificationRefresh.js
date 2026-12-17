@@ -47,7 +47,7 @@ async function refreshEmailVerificationIfStale(pool, crm = {}, opts = {}) {
         email_verification_provider: 'bouncer',
         bouncer_verified_at: verifiedAt,
       };
-      await pool.query(
+      const update = await pool.query(
         `UPDATE prospects SET email_verified = true, email_status = $2, email_verification_method = $3,
           verified_at = $4::timestamptz, verifier_checked_at = $4::timestamptz,
           acquisition_metadata = COALESCE(acquisition_metadata, '{}'::jsonb) || $6::jsonb
@@ -61,6 +61,9 @@ async function refreshEmailVerificationIfStale(pool, crm = {}, opts = {}) {
           JSON.stringify(bouncerMeta),
         ],
       );
+      if (update.rowCount !== 1) {
+        return { refreshed: false, accepted: false, freshness, reason: 'verification_update_not_applied' };
+      }
       const updatedCrm = {
         ...crm,
         email_verified: true,
