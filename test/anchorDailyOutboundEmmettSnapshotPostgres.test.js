@@ -4,7 +4,7 @@ const assert = require('node:assert/strict');
 const network = require('./helpers/denyExternalProviders.cjs');
 const { startDisposablePostgres } = require('./helpers/disposablePostgres');
 const { createTrackedPostgresPool, closePostgresFixture } = require('./helpers/closePostgresPool');
-const { buildInboxSnapshot } = require('../services/emmettOutboundSnapshot');
+const { buildInboxSnapshot, messageLifecycle } = require('../services/emmettOutboundSnapshot');
 
 test('Emmett seven-day Brevo lifecycle counts', async t => {
   const server = await startDisposablePostgres('emmett-metrics-');
@@ -44,13 +44,19 @@ test('Emmett seven-day Brevo lifecycle counts', async t => {
     assert.equal(early.recentSends, 1);
     assert.equal(early.lifecycle.providerAccepted, 0);
     await add('sent','deferred','deferred','blocked','blocked','soft_bounce','soft_bounce',
-      'hard_bounce','hard_bounce','spam','complaint','open','opened','reply','replied');
+      'hard_bounce','hard_bounce','spam','complaint','open','opened','reply','replied','click','clicked','clicked');
     const s = await snapshot();
     assert.deepEqual(s.lifecycle, {
       uniqueSends: 1, providerAccepted: 1, delivered: 1, deferred: 1, softBounces: 1,
-      hardBounces: 1, blocked: 1, complaints: 1, uniqueOpens: 1, uniqueReplies: 1,
+      hardBounces: 1, blocked: 1, complaints: 1, uniqueOpens: 1, uniqueClicks: 1, uniqueReplies: 1,
       missingProviderIdEvents: 0, missingRecipientEvents: 0,
     });
+    const receipt = await messageLifecycle(pool,10,'A@example.test','A');
+    for (const key of ['sends','accepted','delivered','bounces','opens','clicks']) assert.equal(receipt[key],1);
+    assert.equal((await messageLifecycle(pool,11,'a@example.test','A')).sends,0);
+    assert.equal((await messageLifecycle(pool,10,'b@example.test','A')).clicks,0);
+    assert.equal((await messageLifecycle(pool,10,'a@example.test','B')).opens,0);
+    await assert.rejects(messageLifecycle(pool,10,'a@example.test',''));
     for (const rate of [s.openRate,s.replyRate,s.bounceRate,s.complaintRate]) assert.equal(rate, 1);
   });
 

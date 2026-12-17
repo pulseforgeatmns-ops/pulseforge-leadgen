@@ -82,6 +82,10 @@ async function sendEmail(input = {}) {
     if (!identity.prospectId || !identity.clientId) throw Object.assign(new Error('CRM identity is required before outreach'), { code: 'outreach_identity_required' });
     const pool = identity.pool || require('../../../db');
     return await withEmailAuthorization(pool, [{ prospectId: identity.prospectId, clientId: identity.clientId }], async () => {
+      // Waiting for CRM authorization can cross the one-use deadline.
+      if (input.exactExpiresAt !== undefined && !(Date.now() < Date.parse(input.exactExpiresAt))) {
+        throw Object.assign(Error('Expired exact send'), { code: 'exact_send_expired' });
+      }
       failureStage = 'provider_request';
       providerBoundaryCrossed = true;
       if (input.providerBoundary && typeof input.providerBoundary.markCrossed === 'function') {
@@ -90,6 +94,7 @@ async function sendEmail(input = {}) {
       const res = await axios.post('https://api.brevo.com/v3/smtp/email', payload, {
         headers: { 'api-key': apiKey, 'Content-Type': 'application/json' },
         timeout: 15000,
+        ...(input.exactExpiresAt !== undefined ? { maxRedirects: 0 } : {}),
       });
 
       const messageId =

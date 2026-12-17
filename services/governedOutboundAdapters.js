@@ -486,6 +486,16 @@ function adapters(pool, dependencies = {}) {
     tenantId,
     clientId,
     loadMission, contact, infrastructure, prepare, prepared, liveGate, validateTenant: tenant, sendFor,
+    // Route the replacement through the same durable revision handler. The
+    // callback runs the governed Paige evidence pipeline, never a generator.
+    reviseExact: async (snapshot, program, scope, runPaige) => {
+      if (tenantId !== '10' || snapshot.mission.id !== scope.missionId) fail('exact_revision_scope');
+      const runtime = await runtimeFor();
+      return route(runtime, snapshot.mission.id, program, amo.EXECUTION_INTENTS.REVISE_PREPARED_OUTREACH, {
+        runPaige, infrastructureSnapshot: (await infrastructure(program)).snapshot,
+        runEmmett: dependencies.runEmmett, durableTaskKey: 'emmett-exact-revision:' + hash(scope),
+      });
+    },
     complete: async envelope => {
       const runtime = await runtimeFor();
       const engine = runtime.engine();

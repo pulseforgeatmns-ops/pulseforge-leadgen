@@ -94,6 +94,9 @@ async function applyAnchorGovernedPaigeComposition(executionInput, payload, opts
     || executionInput.specialistInput?.program
     || mission.program
     || {};
+  if (opts.exact && (!requireGovernedPaigeComposition(mission, program)
+      || payload.variants?.length !== 1 || opts.exact.scope.missionId !== mission.id
+      || String(mission.tenantId) !== '10')) throw Error('exact_mission_binding');
   if (!requireGovernedPaigeComposition(mission, program)) {
     return { payload, blocked: false };
   }
@@ -156,7 +159,9 @@ async function applyAnchorGovernedPaigeComposition(executionInput, payload, opts
         })(),
       },
     });
-    const result = await materializeGovernedVariant(variant, composeContext, {
+    const result = opts.exact
+      ? require('./paigeExactCopy').materializeExact(opts.exact, variant, composeContext, crm, qualification)
+      : await materializeGovernedVariant(variant, composeContext, {
       ...opts,
       deps: opts.deps || executionInput.deps,
       env: opts.env || executionInput.env || process.env,
@@ -170,7 +175,7 @@ async function applyAnchorGovernedPaigeComposition(executionInput, payload, opts
       subject: result.message.subject,
       body: result.message.body,
       cta: variant.cta || 'Would you be open to a quick conversation?',
-      governedPaige: {
+      governedPaige: result.provenance || {
         model: result.model,
         attempt: result.attempt,
         composer: 'anchor_governed_paige_v1',

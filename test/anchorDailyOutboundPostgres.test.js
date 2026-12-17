@@ -432,6 +432,18 @@ test('governed daily outbound on disposable PostgreSQL', { skip: process.env.ANC
     assert.equal((await pool.query('SELECT count(*)::int AS n FROM agent_actions')).rows[0].n, 1);
     assert.equal((await pool.query('SELECT suppressed FROM acquisition_outbound_lifecycle')).rows[0].suppressed, true);
   });
+  await t.test('an unsubscribe reply after the single-use pause suppresses immediately even with classification offline', async () => {
+    await reset();
+    await svc.setMode(program.id, 'paused', null, actor);
+    const integration = { tenantId: '10', id: 'mailbox' };
+    const raw = { messageId: '<one-use-reply>', from: contacts.get('c0').email, body: 'unsubscribe.' };
+    await captureRaw(pool, integration, raw);
+    await captureRaw(pool, integration, raw);
+    const held = await pool.query("SELECT suppressed FROM acquisition_outbound_lifecycle WHERE tenant_id='10' AND email=$1", [raw.from]);
+    assert.deepEqual(held.rows, [{ suppressed: true }]);
+    assert.equal((await pool.query("SELECT id FROM acquisition_outbound_replies WHERE tenant_id='10'")).rowCount, 1);
+    assert.equal(calls, 0);
+  });
   await t.test('legacy mailbox scheduler cannot bypass an existing program', async () => {
     await reset();
     const { sendTenantEmail, PostgresTenantMailboxStore } = require('../services/tenantMailbox');
