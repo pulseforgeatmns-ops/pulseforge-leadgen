@@ -1,0 +1,72 @@
+{
+  "54c984ddc08490e9": {
+    "queueHash": "181ebb89c08c0b3ff1aaf678da0be094d4b32c3abd97ecd8323cf4b5dfa98589",
+    "classification": "warehouse",
+    "name": "BGB Warehousing",
+    "pages": [
+      {
+        "sourceUrl": "https://bgbwarehousing.com/",
+        "snapshotSha256": "3518e1bdeb4fbac8c356325d94c1f7e360af7ad604dfe7f4e60bb6914c547d52",
+        "statements": [
+          "b06433b342b035add8c30af423887e331953be025547f47d58176e42bada3536",
+          "4574bf27c4d4e8cc04e2f99e13c4838fdd1912942760d27ce333874efc43e424",
+          "765de7da48f1f384096cb4564315c31f79a7ce0d43133132bd62fe76240b76d1"
+        ],
+        "sourceRecordId": "scout_capture_0821b679-3199-4999-825f-ae224c93b5f2",
+        "capturedAt": "2026-12-17T17:54:19.034Z",
+        "sourceSystem": "company_website"
+      },
+      {
+        "sourceUrl": "https://bgbwarehousing.com/company.htm",
+        "snapshotSha256": "3a289f7e1fab41f2eacfca045d432b1de6aa8c562e82f737a808cb576fc5819a",
+        "statements": [
+          "3e1f1e3b05f0b04389fbc168d861d826aeac4d38dac68f0d3f42d6d5532fdc0a",
+          "a3d42a0e7439e67ca87455309985229bb3d43b348be86002b7529dc1133ba8d9"
+        ],
+        "sourceRecordId": "scout_capture_ed099396-0d6b-4e77-a89b-5ee03512fba6",
+        "capturedAt": "2026-12-17T17:54:19.501Z",
+        "sourceSystem": "company_website"
+      },
+      {
+        "sourceUrl": "https://bgbwarehousing.com/facility.htm",
+        "snapshotSha256": "4807e4189e30f27c4fe64a3ffee97b2f50e5c1d4e6c38bffbbbe1402f6087148",
+        "statements": [
+          "f5b9c063cf63e5cd17d3b3337ae0c36f14f11faebce80ab01b506dea839c77c0"
+        ],
+        "sourceRecordId": "scout_capture_0d532b09-fbcb-4d18-8f42-6d1eacd151b1",
+        "capturedAt": "2026-12-17T17:54:20.005Z",
+        "sourceSystem": "company_website"
+      }
+    ],
+    "verifiedAt": "2026-12-17T17:56:20.413Z"
+  },
+  "b1a63beec020c8d4": {
+    "queueHash": "d90e128debf348c9212ccbec4074da12b8a73fa74b61cc3de4eedcb6c0f734a1",
+    "classification": "entertainment_venue",
+    "name": "The Rugged Axe",
+    "pages": [
+      {
+        "sourceUrl": "https://theruggedaxe.com/",
+        "snapshotSha256": "0cc01434edfb79530300628a1994aa8ec200ed612a069538f334e15347ee7a9a",
+        "statements": [
+          "1b71f77f942fdb7a85ffdd59d4be34857acf6d5d9b9038ec06f1cc0d966faf5f"
+        ],
+        "sourceRecordId": "scout_capture_ddc670bc-3cca-4ca2-928b-78f3dcc5ba69",
+        "capturedAt": "2026-12-17T17:54:20.638Z",
+        "sourceSystem": "company_website"
+      },
+      {
+        "sourceUrl": "https://theruggedaxe.com/about",
+        "snapshotSha256": "504b65d0ba3ca995a1076cc9b8c1b9aaccfe2b6bd70e05cdd3d9a68c52595578",
+        "statements": [
+          "1767e85b141d8f2f8b41c4c9d28d1ab3ce227450c1936b6724c2c1f1d793f918",
+          "2bf7d8d41e040af2cdf43bf786263f7bec78d761baab753d4b378d539bb00165"
+        ],
+        "sourceRecordId": "scout_capture_c8de407f-355f-41cd-9588-93b235a037ef",
+        "capturedAt": "2026-12-17T17:54:33.017Z",
+        "sourceSystem": "company_website"
+      }
+    ],
+    "verifiedAt": "2026-12-17T17:56:20.413Z"
+  }
+}

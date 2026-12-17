@@ -592,19 +592,27 @@
   }
 
   document.addEventListener('DOMContentLoaded', () => {
-    const endpoint = '/api/v1/admin/scout-research-approval/queue-admission/';
-    const input = $('queuePacket'), result = $('queueResult'), approve = $('queueApprove');
+    const scoped = $('queueSubject');
+    const endpoint = scoped ? '/api/v1/scout/queue-admission/' : '/api/v1/admin/scout-research-approval/queue-admission/';
+    const input = scoped || $('queuePacket'), result = $('queueResult'), approve = $('queueApprove');
     const preview = $('queuePreview');
     let pending;
-    input.onchange = () => { pending = null; approve.hidden = true; result.textContent = ''; };
+    input.onchange = () => { if (scoped) $('queueHold').textContent = ''; pending = null; approve.hidden = true; result.textContent = ''; };
     preview.onclick = async () => {
       input.onchange();
-      if (!input.files[0]) { result.textContent = 'Select a capture packet.'; return; }
+      if (!scoped && !input.files[0]) { result.textContent = 'Select a capture packet.'; return; }
       input.disabled = preview.disabled = true;
       try {
-        const packet = JSON.parse(await input.files[0].text());
-        const plan = await call(endpoint + 'preview', {packet});
+        let packet,plan;
+        if (scoped) {
+          ({packet,plan} = await call(endpoint+'preview',{key:input.value}));
+          $('queueHold').textContent=plan.hold || '';
+        } else {
+          packet=JSON.parse(await input.files[0].text());
+          plan=await call(endpoint+'preview',{packet});
+        }
         result.textContent = JSON.stringify(plan, null, 2);
+        if (!packet || plan.hold) return;
         pending = {packet, planHash:plan.planHash};
         approve.hidden = false;
       } catch (error) { result.textContent = error.data?.error || 'Cannot preview this packet.'; }
@@ -621,13 +629,14 @@
       pending = null;
       approve.hidden = input.disabled = preview.disabled = true;
       try {
-        await call(CONFIRM,{purpose:'scout_queue_admission',planHash:proposal.planHash,password:answer.password});
+        await call(scoped ? endpoint+'confirm' : CONFIRM,{purpose:'scout_queue_admission',planHash:proposal.planHash,password:answer.password});
         const saved = await call(endpoint + 'approve',proposal);
         result.textContent = 'Admission recorded. Decision ' + saved.decisionId;
       } catch (error) {
         result.textContent = (error.data?.error || 'Admission unconfirmed') + '. Check decision history before any further action.';
       } finally { input.disabled = preview.disabled = false; }
     };
+    if (scoped) return;
     $('grantExpires').value = defaultExpiry();
     $('missionForm').addEventListener('submit', previewMission);
     $('grantForm').addEventListener('submit', previewGrant);

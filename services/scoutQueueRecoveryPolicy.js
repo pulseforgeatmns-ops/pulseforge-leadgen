@@ -98,10 +98,11 @@ async function binding(db) {
   const verticals = segments.some(x => x === 'managed_facilities' || V.MISSION_SCOPED_FACILITIES_VERTICALS.includes(x))
     ? V.missionCompatibleVerticals({ missionSegments: segments }) : V.ENRICHABLE_SCOUT_VERTICALS;
   const mission = budget.resolveTriggerEventResearchBudgetAuthorization(source, { tenantId: '10' });
+  const predecessorCycle = await require('./scoutQueueSuccessor').continuity(db,program,source);
   const keys = { tenantId:'10', programId:program.id, missionId:source.id,
     binding:hash([program.id, program.policy, program.policy_hash, program.scope_hash,
       program.authorized_at, program.authorized_by, source, cfg]) };
-  return { store, program, source, cfg, verticals, mission, keys, scope };
+  return { store, program, source, cfg, verticals, mission, keys, scope, predecessorCycle };
 }
 // The activation binding additionally commits to the ordered selection.
 // Per-candidate admission continues to bind the underlying mission policy.
@@ -116,6 +117,10 @@ async function authorize(db, a) {
   requireGate(uncertainty?.blocking_uncertain === 0, 'containment');
   const ctx = await binding(db);
   const m = ctx.mission;
+  if (ctx.predecessorCycle) {
+    requireGate(a.slots.length===1 && a.prices.hunter.maxMicros===24500 &&
+      a.prices.bouncer.maxMicros===7000, 'reviewed_limits');
+  }
   const raw = ctx.source.payload.structuredMission.triggerEventResearchBudget;
   requireGate(Object.entries(cohortKeys(ctx.keys,a.slots)).every(([k,v]) => a[k] === v) && m.ok &&
     raw.targetingHash === m.targetingHash && exact(raw.limits?.contactEnrichment, 'hunter prospeo bouncer') &&
@@ -123,7 +128,7 @@ async function authorize(db, a) {
     Number.isFinite(raw.limits.cycleUsd) && m.limits.cycleUsd > 0 &&
     raw.limits.google_places?.text_search === 0 && raw.limits.google_places.place_details === 0 &&
     raw.limits.serpQueries === 0 &&
-    !await budget.shouldDeferContactEnrichment(db, m), 'mission_authority');
+    (ctx.predecessorCycle || !await budget.shouldDeferContactEnrichment(db, m)), 'mission_authority');
   return ctx;
 }
 
