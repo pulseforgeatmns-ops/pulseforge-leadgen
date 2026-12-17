@@ -203,6 +203,22 @@ function createPostgresIntelligenceStore(pool) {
   async function ensureTables() {
     if (require('../../../utils/runtimeSchema').managedSchema()) return;
     if (ensured) return;
+    if (process.env.PF_PREPARED_RUNTIME_SCHEMA === '1') {
+      const ready = require('../../../utils/preparedRuntimeSchema');
+      await ready.requireColumns(db, 'scout_intelligence_memory', [
+        'id', 'tenant_id', 'memory_type', 'entity_key', 'payload',
+        'confidence', 'status', 'created_at', 'updated_at',
+      ]);
+      await ready.requireColumns(db, 'scout_intelligence_memory_edges', [
+        'tenant_id', 'from_id', 'to_id', 'relation', 'created_at',
+      ]);
+      for (const index of ['scout_intelligence_memory_tenant_type_idx',
+        'scout_intelligence_memory_tenant_market_idx']) {
+        await ready.requireNamedIndex(db, index);
+      }
+      ensured = true;
+      return;
+    }
     await db.query(`
       CREATE TABLE IF NOT EXISTS scout_intelligence_memory (
         id TEXT PRIMARY KEY,
@@ -306,6 +322,8 @@ function createPostgresIntelligenceStore(pool) {
 
   return {
     kind: 'postgres',
+
+    async ensureSchema() { await ensureTables(); },
 
     async query(tenantId, filters = {}) {
       await ensureTables();

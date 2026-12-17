@@ -455,7 +455,8 @@ router.patch('/api/users/:id', ...adminOnly, async (req, res) => {
     const sessions = require('../utils/sessionLifecycle');
     const updated = rows[0];
     if (updated.active !== existing.active || updated.role !== existing.role
-      || String(updated.client_id ?? '') !== String(existing.client_id ?? '')) await sessions.revokeUserSessions(pool, updated.id);
+      || String(updated.client_id ?? '') !== String(existing.client_id ?? '')) await sessions.revokeUserSessions(
+        pool, updated.id, { challengeLifecycle: req.app?.locals?.livingWorkspaceChallengeLifecycle });
     else sessions.forgetUser(updated.id);
     res.json(publicUser(updated));
   } catch (err) {
@@ -478,7 +479,8 @@ router.post('/api/users/:id/reset-password', ...adminOnly, async (req, res) => {
   );
   if (!rowCount) return res.status(404).json({ error: 'User not found' });
   // A reset password ends every existing session of the account.
-  await require('../utils/sessionLifecycle').revokeUserSessions(pool, req.params.id);
+  await require('../utils/sessionLifecycle').revokeUserSessions(pool, req.params.id,
+    { challengeLifecycle: req.app?.locals?.livingWorkspaceChallengeLifecycle });
   res.json({ success: true });
 });
 
@@ -486,7 +488,8 @@ router.delete('/api/users/:id', ...adminOnly, async (req, res) => {
   await initAuth();
   const { rowCount } = await pool.query('DELETE FROM users WHERE id = $1', [req.params.id]);
   if (!rowCount) return res.status(404).json({ error: 'User not found' });
-  await require('../utils/sessionLifecycle').revokeUserSessions(pool, req.params.id);
+  await require('../utils/sessionLifecycle').revokeUserSessions(pool, req.params.id,
+    { challengeLifecycle: req.app?.locals?.livingWorkspaceChallengeLifecycle });
   res.json({ success: true });
 });
 

@@ -436,6 +436,19 @@ async function getPublishedAimForTenant({ pool, store, clientId, aimLookup }) {
 
 async function ensureTenantWorkspaceSchema(pool = defaultPool) {
   if (require('../utils/runtimeSchema').managedSchema()) return;
+  if (process.env.PF_PREPARED_RUNTIME_SCHEMA === '1') {
+    const { requireColumns, requireConstraint } = require('../utils/preparedRuntimeSchema');
+    await requireConstraint(pool, 'clients', 'clients_vertical_canonical_chk');
+    await requireColumns(pool, 'clients', [
+      'primary_contact', 'industry', 'country', 'timezone', 'logo_url', 'notes', 'team_size',
+    ]);
+    await requireColumns(pool, 'tenant_workspaces', [
+      'client_id', 'tenant_key', 'knowledge_namespace', 'mission_namespace',
+      'prospect_namespace', 'outcome_namespace', 'aim_namespace', 'origin',
+      'lifecycle', 'campaign_namespace', 'memory_namespace',
+    ]);
+    return;
+  }
   await ensureCanonicalVerticalConstraint(pool);
   await pool.query(`ALTER TABLE clients ADD COLUMN IF NOT EXISTS primary_contact TEXT`);
   await pool.query(`ALTER TABLE clients ADD COLUMN IF NOT EXISTS industry TEXT`);
