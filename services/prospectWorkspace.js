@@ -523,6 +523,23 @@ async function getProspectWorkspace({
   };
 }
 
+// Command Deck projection uses this bounded identity slice. The full workspace
+// reader calls ensureLifecycleSchema and may read external spreadsheet evidence.
+// Keep this query local to the canonical prospect owner and strictly read-only.
+async function listProspectIdentitiesForProjection({ pool = defaultPool, clientId, limit = 25 } = {}) {
+  const result = await pool.query(`
+    SELECT p.id, p.client_id, p.company_id, p.status, p.setter_status,
+           p.first_name, p.last_name, p.created_at,
+           c.id AS related_company_id, c.client_id AS related_company_client_id
+    FROM prospects p
+    LEFT JOIN companies c ON c.id = p.company_id
+    WHERE p.client_id = $1
+    ORDER BY p.created_at DESC, p.id
+    LIMIT $2
+  `, [clientId, limit]);
+  return result.rows;
+}
+
 async function addProspectNote({
   pool = defaultPool,
   clientId,
@@ -563,6 +580,7 @@ module.exports = {
   SETTER_NOTES_MARKER,
   addProspectNote,
   getProspectWorkspace,
+  listProspectIdentitiesForProjection,
   resolveCallback,
   verticalLabel,
 };

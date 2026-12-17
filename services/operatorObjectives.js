@@ -546,6 +546,16 @@ async function getActiveObjectives(filter = {}, opts = {}) {
   return rows.map(toPublicObjective);
 }
 
+// Bounded read of existing strategic states for the Command Deck projection.
+// Unlike getActiveObjectives this retains paused/completed/cancelled semantics.
+async function listObjectivesForProjection({ tenantId, clientId, includeOperator = true, limit = 25, pool } = {}) {
+  const db = pool || require('../db');
+  const result = await db.query(`SELECT * FROM operator_objectives
+    WHERE tenant_id = $1 AND (($4::boolean AND scope = 'operator') OR (scope = 'client' AND client_id = $2))
+    ORDER BY updated_at DESC, id LIMIT $3`, [String(tenantId), Number(clientId), limit, includeOperator]);
+  return result.rows.map(mapRow);
+}
+
 /**
  * @param {string} id
  * @param {object} [opts]
@@ -1199,6 +1209,7 @@ async function ensurePublicMaxLaunchObjective(opts = {}) {
 }
 
 module.exports = {
+  listObjectivesForProjection,
   SCOPES,
   STATUSES,
   RESOLUTION,

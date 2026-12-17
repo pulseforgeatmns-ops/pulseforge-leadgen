@@ -134,9 +134,26 @@ async function applyCapacitySchema(query) {
   `);
 }
 
-function ensureCapacitySchema(pool = defaultPool) {
+function ensureCapacitySchema(pool = defaultPool, { ownerPreparation = false } = {}) {
+  const action = process.env.PF_PREPARED_RUNTIME_SCHEMA === '1'
+      ? async () => {
+        const ready = require('../utils/preparedRuntimeSchema');
+        await ready.requireColumns(pool, 'emmett_tenant_mailbox_capacity_envelopes',
+          ['id', 'tenant_id', 'mailbox_integration_id', 'sending_identity_id',
+            'local_date', 'valid_until', 'remaining_capacity', 'payload']);
+        await ready.requireColumns(pool, 'emmett_tenant_mailbox_capacity_reservations',
+          ['id', 'envelope_id', 'tenant_id', 'schedule_id', 'status']);
+        for (const name of ['emmett_tmb_capacity_envelopes_identity_date_idx',
+          'emmett_tmb_capacity_envelopes_valid_idx']) {
+          await ready.requireIndex(pool, 'emmett_tenant_mailbox_capacity_envelopes', name);
+        }
+        await ready.requireIndex(pool, 'emmett_tenant_mailbox_capacity_reservations',
+          'emmett_tmb_capacity_reservations_schedule_idx');
+      }
+      : () => applyCapacitySchema(pool.query.bind(pool));
+  if (ownerPreparation) return action();
   if (!schemaPromise) {
-    schemaPromise = applyCapacitySchema(pool.query.bind(pool)).catch((err) => {
+    schemaPromise = action().catch((err) => {
       schemaPromise = null;
       throw err;
     });

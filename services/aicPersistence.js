@@ -10,6 +10,18 @@ const defaultPool = require('../db');
 
 async function ensureAicPersistenceSchema(pool = defaultPool) {
   if (require('../utils/runtimeSchema').managedSchema()) return;
+  if (process.env.PF_PREPARED_RUNTIME_SCHEMA === '1') {
+    const { requireColumns } = require('../utils/preparedRuntimeSchema');
+    await requireColumns(pool, 'aic_workspaces', [
+      'id', 'client_key', 'client_id', 'status', 'version', 'aim_id',
+      'payload', 'approved_at', 'published_at', 'created_at', 'updated_at',
+    ]);
+    await requireColumns(pool, 'aim_models', [
+      'id', 'client_key', 'client_id', 'version', 'status', 'mission',
+      'icp', 'payload', 'created_at', 'updated_at',
+    ]);
+    return;
+  }
   await pool.query(`
     CREATE TABLE IF NOT EXISTS aic_workspaces (
       id TEXT PRIMARY KEY,
