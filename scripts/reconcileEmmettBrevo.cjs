@@ -31,6 +31,18 @@ async function probe(token, request = fetch) {
   return checks;
 }
 
+// Date.parse alone rolls invalid days into the next month. Check the
+// provider's local calendar before applying the supplied UTC offset.
+function validTimestamp(value) {
+  if (typeof value !== 'string') return false;
+  const parts = /^(\d{4})-(\d{2})-(\d{2})T([01]\d|2[0-3]):[0-5]\d:[0-5]\d(?:\.\d+)?(?:Z|[+-](?:[01]\d|2[0-3]):[0-5]\d)$/.exec(value);
+  if (!parts) return false;
+  const year = Number(parts[1]), month = Number(parts[2]), day = Number(parts[3]);
+  const leap = year % 4 === 0 && (year % 100 !== 0 || year % 400 === 0);
+  const days = [0,31,leap ? 29 : 28,31,30,31,30,31,31,30,31,30,31];
+  return year > 0 && day >= 1 && day <= days[month] && Number.isFinite(Date.parse(value));
+}
+
 function selectHistory(events, sent) {
   need(Array.isArray(events) && events.length < 100, 'incomplete_history');
   const found = new Map();
@@ -39,8 +51,7 @@ function selectHistory(events, sent) {
         String(event.email || '').trim().toLowerCase() !== sent.email) continue;
     if (!['requests','sent','request','delivered'].includes(event.event)) continue;
     const type = event.event === 'delivered' ? 'delivered' : 'sent';
-    need(!event.ts && typeof event.date === 'string' && /(?:Z|[+-]\d\d:\d\d)$/.test(event.date) &&
-      Number.isFinite(Date.parse(event.date)), 'provider_timestamp');
+    need(!event.ts && validTimestamp(event.date), 'provider_timestamp');
     need((!event.from || event.from.trim().toLowerCase() === sent.sender) &&
       (!event.subject || event.subject === sent.subject) &&
       !event.templateId && !event.campaignId && !event.template_id && !event.campaign_id,
