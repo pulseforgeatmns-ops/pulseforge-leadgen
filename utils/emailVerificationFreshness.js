@@ -5,7 +5,7 @@ const BOUNCER_OK_STATUSES = new Set(['valid', 'deliverable', 'verified']);
 
 function parseInstant(value) {
   if (!value) return null;
-  const ts = Date.parse(value);
+  const ts = value instanceof Date ? value.getTime() : Date.parse(value);
   return Number.isFinite(ts) ? ts : null;
 }
 
@@ -23,7 +23,8 @@ function hasExplicitBouncerProvenance(crm = {}) {
 
 function evaluateEmailVerificationFreshness(crm = {}, { now = Date.now(), maxAgeDays = DEFAULT_MAX_AGE_DAYS } = {}) {
   const status = String(crm.email_status || crm.email_verified_status || '').toLowerCase();
-  const verifiedAt = parseInstant(crm.email_verified_at || crm.verification_checked_at || crm.bouncer_verified_at);
+  const verifiedAt = parseInstant(crm.email_verified_at || crm.verification_checked_at || crm.bouncer_verified_at
+    || crm.verified_at || crm.verifier_checked_at);
   const mxOnly = status === 'mx' || crm.email_verified_mx_only === true
     || String(crm.email_verification_method || '').toLowerCase() === 'mx_only';
 
