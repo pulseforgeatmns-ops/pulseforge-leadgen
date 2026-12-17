@@ -83,7 +83,7 @@ const BREVO_EVENT_MAP = {
   reply: 'replied',
 };
 
-// These lifecycle states can occur at most once for a Brevo message. The live
+// These lifecycle states can occur at most once per tenant, Brevo message and recipient. The live
 // webhook and the history API use different raw names (for example `request`
 // versus `requests`) and can timestamp the same event one second apart, so the
 // message id + canonical type is the stable cross-source identity.
@@ -445,7 +445,7 @@ async function insertBrevoEvent(rawPayload = {}, dbPool = pool) {
     tenantDomain,
   });
   const domain = senderIdentity.eventDomain;
-  const id = eventId(payload, type, recipient, messageId);
+  let id = eventId(payload, type, recipient, messageId);
   const sequence = textValue(metadataValue(payload, 'sequence') || sendPayload.sequence || tags[0]);
   const step = parseStep(metadataValue(payload, 'step') || sendPayload.step || tags.find(tag => /^step_/i.test(String(tag))));
   const occurredAt = eventAt(payload);
@@ -461,7 +461,7 @@ async function insertBrevoEvent(rawPayload = {}, dbPool = pool) {
     sendMatch,
   });
 
-  const insert = await dbPool.query(`
+  const writeEvent = eventKey => dbPool.query(`
     INSERT INTO email_events (
       event_id,
       prospect_id,
@@ -494,6 +494,8 @@ async function insertBrevoEvent(rawPayload = {}, dbPool = pool) {
           SELECT 1
           FROM email_events existing
           WHERE existing.brevo_message_id = $10
+            AND existing.client_id IS NOT DISTINCT FROM $3
+            AND lower(btrim(existing.recipient_email)) = $5
             AND existing.event_type = $6
         )
       )
@@ -501,12 +503,13 @@ async function insertBrevoEvent(rawPayload = {}, dbPool = pool) {
         SELECT 1
         FROM email_events existing
         WHERE existing.event_type = $6
+          AND existing.client_id IS NOT DISTINCT FROM $3
+          AND lower(btrim(existing.recipient_email)) = $5
           AND existing.raw_payload = $11::jsonb
       )
     )
     ON CONFLICT (event_id) DO UPDATE
-      SET event_type = EXCLUDED.event_type,
-          open_source = CASE
+      SET open_source = CASE
             WHEN EXCLUDED.open_source = 'unknown'::open_source THEN email_events.open_source
             ELSE EXCLUDED.open_source
           END,
@@ -516,14 +519,17 @@ async function insertBrevoEvent(rawPayload = {}, dbPool = pool) {
           ip_address = COALESCE(EXCLUDED.ip_address, email_events.ip_address),
           sender_identity_status = COALESCE(EXCLUDED.sender_identity_status, email_events.sender_identity_status),
           sender_identity_reason = COALESCE(EXCLUDED.sender_identity_reason, email_events.sender_identity_reason)
-      WHERE email_events.event_type IS DISTINCT FROM EXCLUDED.event_type
-        OR email_events.open_source IS DISTINCT FROM EXCLUDED.open_source
-        OR email_events.user_agent IS DISTINCT FROM EXCLUDED.user_agent
-        OR email_events.ip_address IS DISTINCT FROM EXCLUDED.ip_address
-        OR email_events.sender_identity_status IS DISTINCT FROM EXCLUDED.sender_identity_status
+      WHERE email_events.client_id IS NOT DISTINCT FROM EXCLUDED.client_id
+        AND lower(btrim(email_events.recipient_email)) = EXCLUDED.recipient_email
+        AND email_events.brevo_message_id IS NOT DISTINCT FROM EXCLUDED.brevo_message_id
+        AND email_events.event_type = EXCLUDED.event_type
+        AND (email_events.open_source IS DISTINCT FROM EXCLUDED.open_source
+          OR email_events.user_agent IS DISTINCT FROM EXCLUDED.user_agent
+          OR email_events.ip_address IS DISTINCT FROM EXCLUDED.ip_address
+          OR email_events.sender_identity_status IS DISTINCT FROM EXCLUDED.sender_identity_status)
     RETURNING id, open_source::text AS open_source, open_source_reason, (xmax = 0) AS inserted
   `, [
-    id,
+    eventKey,
     prospect?.id || null,
     finalClientId,
     domain,
@@ -543,6 +549,22 @@ async function insertBrevoEvent(rawPayload = {}, dbPool = pool) {
     senderIdentity.status,
     senderIdentity.reason,
   ]);
+
+  let insert = await writeEvent(id);
+  // event_id is globally unique. Preserve historical IDs on replay, but never
+  // overwrite another recipient, tenant, message or lifecycle state on collision.
+  if (insert.rowCount === 0) {
+    const collision = await dbPool.query(`
+      SELECT 1 FROM email_events WHERE event_id = $1
+        AND (client_id IS DISTINCT FROM $2 OR lower(btrim(recipient_email)) IS DISTINCT FROM $3
+          OR brevo_message_id IS DISTINCT FROM $4 OR event_type IS DISTINCT FROM $5)
+    `, [id, finalClientId, recipient, messageId, type]);
+    if (collision.rowCount) {
+      id = crypto.createHash('sha256')
+        .update(JSON.stringify([id, finalClientId, recipient, messageId, type])).digest('hex');
+      insert = await writeEvent(id);
+    }
+  }
 
   const inserted = insert.rows[0]?.inserted === true;
   const updated = insert.rowCount > 0 && !inserted;
