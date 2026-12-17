@@ -32,7 +32,8 @@ const draft = require('../packages/living-workspace/GovernedDraftContract');
 const { findValidExecutionApproval } = require('../packages/acquisition-mission/ExecutionApproval');
 
 const root = path.join(__dirname, '..');
-const content = {
+const qualifyExact = process.env.PF_006J_ROUND === '1';
+const content = qualifyExact ? require('./helpers/exact006j.cjs').content : {
   subject: 'Operator introduction',
   greeting: 'Hello Mara,',
   bodyBlocks: [{ id: 'one', text: 'An exact authored paragraph.' }],
@@ -507,7 +508,10 @@ async function scenario(t, mode) {
       'do_not_contact',
     ])
       assert.equal(row[field], original[field]);
-    await reviews.refresh(next);
+    const reviewed = await reviews.refresh(next);
+    if (qualifyExact) {
+      await require('./helpers/exact006j.cjs').exercise(t, { reviewed, ids, subject, verification: receipts[1].payload });
+    }
   } else {
     assert.deepEqual(after, before);
     assert.deepEqual(next, prior);
@@ -768,6 +772,7 @@ async function prepareReviews({ base, manager, send, readyDraft }, read, good) {
     assert.equal(findValidExecutionApproval([{ kind: 'content_review', payload: receipt }], 'm10'), null);
     assert.equal((await confirm(token)).ok, false);
     assert.equal((await op(d, 'getReadiness')).readiness.state, 'content_review_approved');
+    return receipt;
   };
   const pending = await readyDraft(manager, 'pending');
   const reviewed = await readyDraft(manager, 'reviewed');
@@ -784,6 +789,7 @@ async function prepareReviews({ base, manager, send, readyDraft }, read, good) {
     async refresh(next) {
       assert.equal((await confirm(outstanding)).ok, false);
       assert.deepEqual(await history(), original);
+      let currentReview;
       for (const d of [pending, reviewed]) {
         const current = await op(d, 'getReadiness');
         assert.deepEqual(current.readiness.blockers, ['recipient_evidence_changed_revision_required']);
@@ -800,7 +806,7 @@ async function prepareReviews({ base, manager, send, readyDraft }, read, good) {
         assert.equal(revision.contentDigest, d.revision.contentDigest);
         assert.equal(revision.recipientEvidence.evidenceVersion, next.evidenceVersion);
         assert.equal((await op(d, 'getReadiness')).readiness.state, 'ready_for_content_review');
-        await approve({ ...d, revision });
+        currentReview = { revision, receipt: await approve({ ...d, revision }) };
       }
       const rows = await history();
       assert.equal(rows.length, 3);
@@ -808,6 +814,7 @@ async function prepareReviews({ base, manager, send, readyDraft }, read, good) {
         rows.filter((row) => row.bytes === original[0].bytes),
         original,
       );
+      return currentReview;
     },
   };
 }

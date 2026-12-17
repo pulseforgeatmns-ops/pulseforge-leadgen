@@ -4,7 +4,7 @@ const test = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const {startDisposablePostgres} = require('./helpers/disposablePostgres');
-const {createTrackedPostgresPool,closePostgresFixture} = require('./helpers/closePostgresPool');
+const {createTrackedPostgresPool,closePostgresPool,closePostgresFixture} = require('./helpers/closePostgresPool');
 const P = require('../services/scoutQueueRecoveryPolicy');
 const recovery = require('../services/scoutQueueRecovery');
 const {assertResearchProviderAllowed} = require('../utils/anchorResearchProviderPause');
@@ -60,7 +60,16 @@ test('Scout fixed queue recovery under the production restrictions', {timeout:12
     for (const k of Object.keys(process.env)) if (!(k in saved)) delete process.env[k];
     Object.assign(process.env,saved);
   });
-  const pool = createTrackedPostgresPool({connectionString:server.connectionString});
+  // Only inside the fresh loopback cluster. Exercise the actual database-name guard.
+  const local = new URL(server.connectionString);
+  if (process.env.PF_006J_ROUND === '1') {
+    const bootstrap = createTrackedPostgresPool({connectionString:local.href});
+    try {
+      await bootstrap.query('CREATE DATABASE pulseforge_production');
+      local.pathname='/pulseforge_production';
+    } finally { await closePostgresPool(bootstrap); }
+  }
+  const pool = createTrackedPostgresPool({connectionString:local.href});
   t.after(()=>closePostgresFixture(pool,server));
   const q = async (s,args) => (await pool.query(s,args)).rows;
   const sql = file => fs.readFileSync(require.resolve('../migrations/'+file),'utf8');
@@ -694,6 +703,11 @@ test('Scout fixed queue recovery under the production restrictions', {timeout:12
     sub.mock.timers.setTime(Date.parse('2026-12-17T22:15:00Z'));
     await calls[0].fn();
     assert.equal(tick.mock.callCount(),1);
+    assert.equal(hunter+bouncer,0);
+  });
+  if (process.env.PF_006J_ROUND === '1') await t.test('006J single operator HTTP admission', async sub=>{
+    await reset({admit:false,count:2});
+    await require('./helpers/admission006j.cjs')(sub,{q,local,batch,time});
     assert.equal(hunter+bouncer,0);
   });
   assert.equal(guard.attempts(),0);
