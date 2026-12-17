@@ -55,6 +55,37 @@ async function backfillKnowledgeState(pool) {
 
 async function ensureAcquisitionKnowledgeSchema(pool = defaultPool()) {
   if (require('../utils/runtimeSchema').managedSchema()) return backfillKnowledgeState(pool);
+  if (process.env.PF_PREPARED_RUNTIME_SCHEMA === '1') {
+    const ready = require('../utils/preparedRuntimeSchema');
+    await ready.requireColumns(pool, 'acquisition_knowledge_objects', [
+      'id', 'external_key', 'tenant_id', 'client_id', 'mission_id', 'scope',
+      'object_type', 'title', 'content', 'epistemic_state', 'validation_state',
+      'epistemic_kind', 'lifecycle_state', 'status', 'derivation',
+      'relationships', 'version', 'created_at', 'updated_at',
+    ]);
+    await ready.requireNotNull(pool, 'acquisition_knowledge_objects', 'epistemic_state');
+    await ready.requireNotNull(pool, 'acquisition_knowledge_objects', 'validation_state');
+    await ready.requireColumns(pool, 'acquisition_knowledge_revisions',
+      ['id', 'knowledge_id', 'tenant_id', 'version', 'operation', 'payload', 'created_at']);
+    await ready.requireColumns(pool, 'acquisition_knowledge_decisions',
+      ['id', 'tenant_id', 'recommendation', 'knowledge_refs', 'explanation']);
+    for (const index of ['acquisition_knowledge_objects_tenant_idx',
+      'acquisition_knowledge_objects_mission_idx', 'acquisition_knowledge_objects_tags_idx']) {
+      await ready.requireNamedIndex(pool, index);
+    }
+    // The original ensure also normalizes legacy rows each time it runs.
+    await pool.query(`UPDATE acquisition_knowledge_objects SET epistemic_state = CASE
+      WHEN epistemic_kind IN ('observed_fact','operator_preference','stakeholder_preference','canonical_truth') THEN 'OBSERVED'
+      WHEN epistemic_kind IN ('hypothesis','validated_finding') THEN 'INFERRED'
+      ELSE 'UNKNOWN' END
+      WHERE epistemic_state IS NULL OR btrim(epistemic_state) = ''`);
+    await pool.query(`UPDATE acquisition_knowledge_objects SET validation_state = CASE
+      WHEN lifecycle_state = 'STAKEHOLDER_VALIDATED' THEN 'STAKEHOLDER_VALIDATED'
+      WHEN lifecycle_state IN ('MARKET_VALIDATED','CANONICAL') THEN 'MARKET_VALIDATED'
+      ELSE 'UNVALIDATED' END
+      WHERE validation_state IS NULL OR btrim(validation_state) = ''`);
+    return;
+  }
   await pool.query(`
     CREATE TABLE IF NOT EXISTS acquisition_knowledge_objects (
       id TEXT PRIMARY KEY,
