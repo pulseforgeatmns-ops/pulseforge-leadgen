@@ -54,21 +54,27 @@ async function findUnenrichedRecord({ domain, company }) {
   return null;
 }
 
-async function findOrCreateCompanyForClient({ name, domain, websiteUrl, vertical, location, clientId }, db = pool, inTransaction = false) {
+async function findOrCreateCompanyForClient(input, db = pool, inTransaction = false) {
   // Pool-level DDL must commit before checkout/BEGIN (also safe with pool max=1).
-  // The recursive transaction-client call only reads the now-visible columns.
-  if (!inTransaction) await ensureBusinessNameShortColumns(db);
+  // A caller-owned client must prepare on that same client. A rollback can
+  // undo the columns, so no successful check is cached across transactions.
+  await ensureBusinessNameShortColumns(db);
   // Serialize canonical company creation across concurrent replenishment runs.
   if (!inTransaction && typeof db.connect === 'function') {
     const client = await db.connect();
     try {
       await client.query('BEGIN');
-      const id = await findOrCreateCompanyForClient({ name, domain, websiteUrl, vertical, location, clientId }, client, true);
+      const id = await writeCompany(input, client);
       await client.query('COMMIT');
       return id;
     } catch (error) { await client.query('ROLLBACK'); throw error; }
     finally { client.release(); }
   }
+  return writeCompany(input, db);
+}
+
+// Private to paths that have already performed mode-aware preparation.
+async function writeCompany({ name, domain, websiteUrl, vertical, location, clientId }, db) {
   const canonicalDomain = require('../utils/marketCompanyResolve').normalizeDomain(domain || websiteUrl);
   for (const key of [`domain:${canonicalDomain}`, `name:${companyIdentityNameKey(name)}`].sort()) {
     await db.query('SELECT pg_advisory_xact_lock(hashtext($1))', [`scout-company:${clientId}:${key}`]);
@@ -516,14 +522,14 @@ async function promoteRecordScoped(record, {
       return {promoted:false,recovered:true,prospectId:prior.id,emailResolved:true,emailVerified:true,
         reason:'existing_canonical_recovered'};
     }
-    const companyId = await findOrCreateCompanyForClient({
+    const companyId = await writeCompany({
       name: record.company || domain,
       domain,
       websiteUrl: record.website_url,
       vertical: record.vertical,
       location: record.location,
       clientId: record.client_id,
-    }, db, true);
+    }, db);
     if (!companyId) throw new Error('Unable to create company row');
 
     expectedCompany = companyId;

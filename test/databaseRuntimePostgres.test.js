@@ -374,7 +374,50 @@ test('PostgreSQL 18 restricted application startup, permissions and durable obje
     await verifyRuntime(runtime,config);
     assert.deepEqual(await state(),before);
   });
+  async function restrictedCompany(mode) {
+    const { findOrCreateCompanyForClient } = require('../scripts/promoteUnenriched');
+    const input = { name: 'Fixture ' + mode, domain: mode + '.example', clientId: 10 };
+    const client = await runtime.connect();
+    const statements = [];
+    const query = client.query;
+    client.query = function(sql, ...args) {
+      statements.push(sql);
+      return query.call(this, sql, ...args);
+    };
+    try {
+      assert.equal((await client.query('SELECT current_user')).rows[0].current_user, ROLE);
+      for (const ready of [true, false]) {
+        if (!ready) await owner.query('ALTER TABLE companies RENAME business_name_short TO missing_short');
+        try {
+          await client.query('BEGIN');
+          const create = () => findOrCreateCompanyForClient(input, client, true);
+          if (ready) assert.ok(await create());
+          else if (mode === 'prepared') await assert.rejects(create(), /prepared_schema_missing: companies.business_name_short/);
+          else await assert.rejects(create(), {code:'42703'});
+        } finally {
+          await client.query('ROLLBACK');
+          if (!ready) await owner.query('ALTER TABLE companies RENAME missing_short TO business_name_short');
+        }
+        assert.equal((await owner.query('SELECT id FROM companies WHERE domain=$1',[input.domain])).rowCount,0);
+      }
+      assert.equal(statements.some(sql => /\b(ALTER|CREATE|DROP|GRANT|SET ROLE)\b/i.test(sql)),false);
+    } finally {
+      client.query = query;
+      client.release();
+    }
+    await verifyRuntime(runtime,config);
+  }
+  await t.test('prepared explicit promotion uses only restricted DML and catalog reads', async () => {
+    const prior = process.env.PF_PREPARED_RUNTIME_SCHEMA;
+    process.env.PF_PREPARED_RUNTIME_SCHEMA = '1';
+    try { await restrictedCompany('prepared'); }
+    finally {
+      if (prior === undefined) delete process.env.PF_PREPARED_RUNTIME_SCHEMA;
+      else process.env.PF_PREPARED_RUNTIME_SCHEMA = prior;
+    }
+  });
   await require('../utils/runtimeSchema').prepareRuntime(runtime);
+  await t.test('verified managed promotion refuses incomplete columns without DDL', () => restrictedCompany('managed'));
   await t.test('lazy memory, queue and registration maintenance under restricted credentials',()=>compatibility.maintenance(owner,runtime));
   await t.test('scoped governed suppression and tenant boundary',()=>compatibility.suppression(owner,runtime));
   await t.test('spreadsheet permissions, concurrent replay, stale conflict and rollback',()=>compatibility.spreadsheet(owner,runtime));

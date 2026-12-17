@@ -90,7 +90,7 @@ for (const tenantId of [10, 13, 17]) test(`actual promotion persists classificat
     normalizeVertical: value => value,
     pool: null,
     ensureBusinessNameShortColumns: async () => {},
-    findOrCreateCompanyForClient: async () => 'company-fixture',
+    writeCompany: async () => 'company-fixture',
     console: { log() {} },
     require(module) {
       if (module === '../services/governedOutboundStore') return { GovernedOutboundStore: class {
