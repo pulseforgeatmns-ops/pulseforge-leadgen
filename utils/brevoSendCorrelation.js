@@ -6,6 +6,7 @@
 
 const pool = require('../db');
 const {
+  executionRecordFromRow,
   findOutboundExecutionByProviderMessageId,
   findOutboundExecutionByMissionBinding,
 } = require('../services/acquisitionMissionOutboundPersistence');
@@ -233,7 +234,44 @@ function legacySendMatchFromCorrelation(correlation = {}) {
   return null;
 }
 
+// A provider callback must identify one actual send. Never attach an unknown
+// message to the most recent send for the same address or trust an inbound tenant.
+async function matchWebhookSend({ messageId, email, clientId, tags }, db) {
+  const key = String(messageId || '').trim().replace(/^<([^<>]+)>$/, '$1');
+  if (!key || /[<>\s]/.test(key) || !email) return null;
+  const ids = [key, '<' + key + '>'];
+  const { rows } = await db.query(
+    'SELECT e.*, i.prospect_id AS crm_id FROM acquisition_mission_outbound_executions e ' +
+    'LEFT JOIN acquisition_outbound_items i ON i.tenant_id=e.tenant_id ' +
+    'AND i.candidate_id=e.prospect_id AND i.provider_message_id=e.provider_message_id ' +
+    "AND lower(btrim(i.email))=$2 AND i.status='sent' " +
+    "WHERE e.provider_message_id=ANY($1::text[]) AND e.provider='brevo' AND e.status='sent'",
+    [ids, email]);
+  if (rows.length) {
+    const matches = rows.filter(row =>
+      (!clientId || String(clientId) === row.tenant_id) &&
+      String(row.payload?.email || '').trim().toLowerCase() === email);
+    if (matches.length !== 1) return null;
+    const row = matches[0];
+    const record = executionRecordFromRow(row);
+    if (tags.some(tag => tagsContradictRecord(parseBrevoTags([tag]), record))) return null;
+    return { ...correlationFromExecutionRecord(record), crmId: row.crm_id || null,
+      sentSubject: row.payload?.subject };
+  }
+
+  // Pre-mission sends still have a durable message ID in the Emmett ledger.
+  const legacy = await db.query(
+    "SELECT al.payload, al.client_id, al.prospect_id, al.ran_at FROM agent_log al " +
+    "JOIN prospects p ON p.id=al.prospect_id AND p.client_id=al.client_id " +
+    "WHERE al.agent_name='emmett' AND al.action='email_sent' " +
+    "AND al.payload->>'message_id'=ANY($1::text[]) AND lower(btrim(p.email))=$2 " +
+    "AND ($3::int IS NULL OR al.client_id=$3) LIMIT 2", [ids, email, clientId]);
+  if (legacy.rows.length !== 1) return null;
+  return { ...correlationFromLegacySend(legacy.rows[0]), crmId: legacy.rows[0].prospect_id };
+}
+
 module.exports = {
+  matchWebhookSend,
   CORRELATION_SOURCES,
   parseBrevoTags,
   tagsContradictRecord,

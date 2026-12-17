@@ -1,6 +1,6 @@
 const express = require('express');
 const axios = require('axios');
-const crypto = require('crypto');
+const { requireBrevoWebhookAuth } = require('../utils/brevoWebhookAuth');
 const router = express.Router();
 const pool = require('../db');
 const {
@@ -11,9 +11,7 @@ const {
   recalcICPAfterEmailEvent,
 } = require('../rileyAgent');
 const {
-  insertBrevoEvent,
-  internalEventType,
-  recipientEmail,
+  persistBrevoWebhook,
 } = require('../utils/brevoEvents');
 const { OPEN_SOURCE, isOpenOrClickEventType } = require('../utils/openSignalGate');
 const { safeIngestBrevoSignal } = require('../utils/maxSignalIngestion');
@@ -537,42 +535,6 @@ async function checkAndUpdateWarmStatus(prospectId, email, clientId) {
   }
 }
 
-function getBrevoSignature(req) {
-  return req.get('x-brevo-signature') ||
-    req.get('x-sib-signature') ||
-    req.get('x-sendinblue-signature') ||
-    req.get('x-mailin-signature') ||
-    '';
-}
-
-function safeCompare(a, b) {
-  const left = Buffer.from(String(a || ''));
-  const right = Buffer.from(String(b || ''));
-  return left.length === right.length && crypto.timingSafeEqual(left, right);
-}
-
-function verifyBrevoSignature(req) {
-  const secret = process.env.BREVO_WEBHOOK_SECRET;
-  const signature = getBrevoSignature(req);
-  if (!secret || !signature) return false;
-
-  const rawBody = Buffer.isBuffer(req.rawBody)
-    ? req.rawBody
-    : Buffer.from(JSON.stringify(req.body || {}));
-  const hex = crypto.createHmac('sha256', secret).update(rawBody).digest('hex');
-  const base64 = crypto.createHmac('sha256', secret).update(rawBody).digest('base64');
-  const candidates = String(signature)
-    .split(',')
-    .map(part => part.trim().split('=').pop())
-    .filter(Boolean);
-
-  return candidates.some(candidate =>
-    safeCompare(candidate, hex) ||
-    safeCompare(candidate, `sha256=${hex}`) ||
-    safeCompare(candidate, base64)
-  );
-}
-
 function actionTypeForEmailEvent(eventType) {
   return {
     opened: 'email_opened',
@@ -766,18 +728,31 @@ async function processBrevoEventSideEffects(result, payload) {
   }
 }
 
-function acceptBrevoWebhook(req, res) {
+async function acceptBrevoWebhook(req, res) {
   const payload = req.body || {};
-  const eventType = internalEventType(payload);
-  const email = recipientEmail(payload);
-  res.status(200).json({ ok: true });
+  let result;
+  try {
+    result = await persistBrevoWebhook(payload);
+  } catch {
+    console.error('[Brevo] Webhook persistence failed');
+    return res.status(503).json({ error: 'Webhook unavailable' });
+  }
+  if (result.skipped) {
+    console.warn('[Brevo] Skipped uncorrelated webhook');
+    return res.status(202).json({ skipped: true });
+  }
+  res.status(200).json({ ok: true, duplicate: !!result.duplicate });
+  if (!result.inserted) return;
 
   setImmediate(async () => {
     try {
-      const result = await insertBrevoEvent(payload);
-      if (result.skipped) {
-        console.warn(`[Brevo] Skipped webhook event: ${result.reason || 'unknown'}`);
-        return;
+      if (result.mission_provider_event?.event) {
+        try {
+          await require('../services/acquisitionMissionProviderObservation')
+            .consumeMissionProviderEvent(result.mission_provider_event, pool);
+        } catch {
+          console.error('[Brevo] Mission observation failed');
+        }
       }
       if (result.sender_identity_status === 'mismatch') {
         console.warn(`[Brevo] Quarantined foreign-domain event for client_id=${result.client_id} event_domain=${result.event_sending_domain} tenant_domain=${result.tenant_sending_domain}`);
@@ -789,25 +764,16 @@ function acceptBrevoWebhook(req, res) {
         const { ingestBrevoResult } = require('../services/emmettOutbound');
         await ingestBrevoResult(result);
       } catch (learnErr) {
-        console.error('[Brevo] SPEC-117 outcome routing failed:', learnErr.message);
+        console.error('[Brevo] SPEC-117 outcome routing failed');
       }
-      console.log(`[Brevo] Received ${eventType || result.event_type} for ${email || result.recipient_email}`);
+      console.log('[Brevo] Received', result.event_type);
     } catch (err) {
-      console.error('[Brevo] Webhook persistence error:', err.message);
+      console.error('[Brevo] Webhook processing failed');
     }
   });
 }
 
-function handleSignedBrevoWebhook(req, res) {
-  if (!verifyBrevoSignature(req)) {
-    return res.status(401).json({ error: 'Invalid Brevo webhook signature' });
-  }
-
-  return acceptBrevoWebhook(req, res);
-}
-
-router.post('/api/webhooks/brevo', handleSignedBrevoWebhook);
-router.post('/webhooks/brevo', acceptBrevoWebhook);
+router.post(['/api/webhooks/brevo', '/webhooks/brevo'], requireBrevoWebhookAuth, acceptBrevoWebhook);
 
 router.post('/webhooks/bland', async (req, res) => {
   res.sendStatus(200);
