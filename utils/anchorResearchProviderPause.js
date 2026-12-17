@@ -24,7 +24,7 @@ function assertPilotPaidResearchAllowed(provider, explicitTenant) {
   const denied = pilotPolicy.anyTenantDenies(scoped, pilotPolicy.CAPABILITY.PAID_RESEARCH, { provider });
   if (denied) throw pilotPolicy.denialError(denied, { provider });
 }
-function assertResearchProviderAllowed(provider, explicitTenant) {
+function assertResearchProviderAllowed(provider, explicitTenant, receipt) {
   assertPilotPaidResearchAllowed(provider, explicitTenant);
   if (!armed()) return;
   const values = [...(authority.getStore()?.tenants || []), ...(explicitTenant == null ? [] : [explicitTenant])];
@@ -32,6 +32,9 @@ function assertResearchProviderAllowed(provider, explicitTenant) {
   if (!tenants.length || tenants.some(value => value === null)) reject('research_provider_tenant_required');
   if (new Set(tenants).size !== 1) reject('research_provider_tenant_mismatch');
   if (tenants[0] === '10'
+    // Only a private, single-use capability from the operator process can admit this
+    // Bouncer reservation. Ordinary calls, including 'research', remain paused.
+    && !(provider === 'bouncer' && receipt && require('../scripts/emmettOneVerification.cjs').consume(receipt))
     && !(process.env.SCOUT_P0_QUEUE_ENABLED === 'true' &&
       require('../services/scoutQueueRecovery').allows(provider, tenants[0]))
     && !require('../services/scoutBoundedResearchAuthority').allowsBoundedPlacesResearch(provider, tenants[0])
