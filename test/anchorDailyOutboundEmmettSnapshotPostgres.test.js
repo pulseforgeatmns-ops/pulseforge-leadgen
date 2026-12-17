@@ -16,7 +16,7 @@ test('Emmett seven-day Brevo lifecycle counts', async t => {
     CREATE TABLE agent_log(client_id int, agent_name text, action text, ran_at timestamptz);
     CREATE TABLE email_events(id bigserial PRIMARY KEY, client_id int, brevo_message_id text,
       recipient_email text, event_type text, event_at timestamptz DEFAULT now(),
-      sender_identity_status text DEFAULT 'match');
+      sender_identity_status text DEFAULT 'match', raw_payload jsonb);
   `);
   const snapshot = (id = 10) => buildInboxSnapshot(id, { pool, strictReadOnly: true, skipEnsure: true });
   const add = (...events) => pool.query(`INSERT INTO email_events
@@ -89,6 +89,8 @@ test('Emmett seven-day Brevo lifecycle counts', async t => {
     assert.equal(s.lifecycle.missingRecipientEvents, 1);
     assert.equal(s.lifecycle.delivered, 0);
     assert.equal(s.governorEmergency, true);
+    const { evaluateGovernor } = require('../packages/emmett-outbound');
+    assert.equal(evaluateGovernor(s, { score: 95 }, { recommended: 5 }).halt, true);
   });
   await t.test('Brevo webhook singleton checks are scoped to the tenant and recipient', async () => {
     // Use the production event mapper and INSERT. No mission, sender or learning side effects.
@@ -97,7 +99,7 @@ test('Emmett seven-day Brevo lifecycle counts', async t => {
       CREATE TYPE open_source AS ENUM ('unknown','human','proxy');
       ALTER TABLE email_events ADD event_id text UNIQUE, ADD prospect_id text,
         ADD sending_domain text, ADD subject_line text, ADD sequence text, ADD step int,
-        ADD raw_payload jsonb, ADD open_source open_source, ADD open_source_reason text,
+        ADD open_source open_source, ADD open_source_reason text,
         ADD open_source_classified_at timestamptz, ADD user_agent text, ADD ip_address text,
         ADD sender_identity_reason text`);
     const db = {
@@ -121,6 +123,24 @@ test('Emmett seven-day Brevo lifecycle counts', async t => {
     assert.equal(lifecycle.delivered, 2);
     assert.equal(lifecycle.providerAccepted, 1);
     assert.equal((await snapshot(11)).lifecycle.delivered, 1);
+    // Distinct events with blank message IDs must not become one singleton.
+    // Webhook UUIDs identify events, not the original outbound message.
+    for (const uuid of ['callback-a', 'callback-b']) {
+      const evt = { event: 'request', email: 'a@example.test', client_id: 10,
+        uuid, messageId: '  ', date: new Date().toISOString() };
+      assert.equal((await insertBrevoEvent(evt, db)).inserted, true);
+      assert.equal((await insertBrevoEvent(evt, db)).duplicate, true);
+    }
+    await insertBrevoEvent({ event: 'delivered', email: 'a@example.test', client_id: 10,
+      uuid: 'callback-c', date: new Date().toISOString() }, db);
+    const after = await snapshot();
+    assert.equal(after.lifecycle.missingProviderIdEvents, 3);
+    assert.equal(after.lifecycle.uniqueSends, 2);
+    await pool.query(`INSERT INTO email_events(client_id,brevo_message_id,recipient_email,event_type,raw_payload)
+      VALUES (10,'old-event-id','a@example.test','sent','{"uuid":"old-event-id"}')`);
+    const historical = await snapshot();
+    assert.equal(historical.lifecycle.missingProviderIdEvents, 4);
+    assert.equal(historical.lifecycle.uniqueSends, 2);
   });
   assert.equal(network.attempts(), 0);
 });

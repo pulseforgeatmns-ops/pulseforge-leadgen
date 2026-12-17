@@ -42,7 +42,7 @@ async function setup(pool) {
     ALTER TABLE prospects ADD COLUMN vertical text,ADD COLUMN service_area_match text;
     ALTER TABLE clients ADD COLUMN created_at timestamptz,ADD COLUMN warmup_start_date timestamptz;
     CREATE TABLE email_events(client_id integer,event_type text,event_at timestamptz,sender_identity_status text,
-      brevo_message_id text,recipient_email text);
+      brevo_message_id text,recipient_email text,raw_payload jsonb);
     CREATE TABLE agent_log(client_id integer,agent_name text,action text,ran_at timestamptz);
     CREATE TABLE acquisition_outbound_inbox_health(tenant_id text,integration_id text,last_success_at timestamptz);
     UPDATE prospects SET vertical='property_management',service_area_match='United States';

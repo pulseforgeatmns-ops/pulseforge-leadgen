@@ -121,7 +121,14 @@ async function buildInboxSnapshot(clientId, opts = {}) {
     pool,
     `WITH recent AS (
        SELECT client_id, event_type,
-              NULLIF(btrim(regexp_replace(btrim(brevo_message_id), '^<([^<>]*)>$', '\\1')), '') AS message,
+              -- Older webhook rows sometimes used the callback UUID as the message ID.
+              CASE WHEN brevo_message_id = raw_payload->>'uuid'
+                    AND brevo_message_id NOT IN (coalesce(raw_payload->>'messageId',''),
+                        coalesce(raw_payload->>'message_id',''),coalesce(raw_payload->>'message-id',''),
+                        coalesce(raw_payload->>'Message-ID',''))
+                   THEN NULL
+                   ELSE NULLIF(btrim(regexp_replace(btrim(brevo_message_id), '^<([^<>]*)>$', '\\1')), '')
+              END AS message,
               NULLIF(lower(btrim(recipient_email)), '') AS recipient
          FROM email_events
         WHERE client_id = $1
@@ -287,7 +294,7 @@ async function buildInboxSnapshot(clientId, opts = {}) {
       missingRecipientEvents: Number(stats.missing_recipient || 0),
     },
     // Never turn an unmeasurable adverse signal into a clean zero rate.
-    governorEmergency: stats.unresolved_risk === true ||
+    governorEmergency: !events.rows.length || stats.unresolved_risk === true ||
       (sends === 0 && (stats.complaints > 0 || stats.bounces > 0)),
     operatorOverride: opts.operatorOverride || null,
     replyByWeekday: opts.replyByWeekday || {},

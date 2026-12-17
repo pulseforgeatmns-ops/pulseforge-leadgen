@@ -113,13 +113,13 @@ function normalizeEmail(value) {
 }
 
 function brevoMessageId(payload = {}) {
-  return payload.messageId ||
-    payload.message_id ||
-    payload['message-id'] ||
-    payload['Message-ID'] ||
-    payload['messageId'] ||
-    payload.uuid ||
-    null;
+  // uuid is retained in the raw payload and event identity. Different
+  // callbacks can have different UUIDs for the same outbound message.
+  for (const key of ['messageId', 'message_id', 'message-id', 'Message-ID']) {
+    const value = payload[key];
+    if (typeof value === 'string' && value.trim() && !/^<\s*>$/.test(value.trim())) return value.trim();
+  }
+  return null;
 }
 
 function textValue(value) {

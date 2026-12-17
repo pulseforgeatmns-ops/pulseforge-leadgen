@@ -1,3 +1,7 @@
+## Unreleased — Emmett delivery reporting
+
+- [SPEC-117](docs/specs/SPEC-117_Emmett_Outbound_Infrastructure_Intelligence.md) counts a provider message once per tenant and recipient in the seven-day inbox snapshot. Acceptance and delivery remain separate. Repeated callbacks no longer inflate lifecycle counts. Events missing a usable message ID or recipient appear separately.
+
 ## Unreleased — Max operational alerts
 
 - Route driver failures, lease loss, verification delays, budget rejections, and required interventions through the existing ops email dispatcher. Max uses a dedicated monitored recipient configured by `MAX_OPS_ALERT_EMAIL`. The change preserves execution controls and the dispatch cooldown. [MAX-P0-005 spec](docs/MAX-P0-005-AUTONOMOUS-ORCHESTRATION-SPEC.md) · [Operator runbook](docs/MAX-P0-005-PACKAGE-G-RUNBOOK.md)
