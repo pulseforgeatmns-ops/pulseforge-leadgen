@@ -9,6 +9,7 @@ const {
 } = require('./openSignalGate');
 const {
   correlateBrevoSend,
+  matchWebhookSend,
   isCanonicalCorrelation,
   legacySendMatchFromCorrelation,
   findLegacyAgentLogSend,
@@ -391,7 +392,7 @@ async function logBrevoEvent({ eventId, eventType, email, prospectId, clientId, 
   ]);
 }
 
-async function insertBrevoEvent(rawPayload = {}, dbPool = pool) {
+async function insertBrevoEvent(rawPayload = {}, dbPool = pool, { webhook = false } = {}) {
   await ensureOpenSignalSchema(dbPool);
   await ensureOutboundExecutionSchema(dbPool);
   await ensureSenderIdentityEventSchema(dbPool);
@@ -402,21 +403,39 @@ async function insertBrevoEvent(rawPayload = {}, dbPool = pool) {
     return { inserted: false, skipped: true, reason: 'missing_email_or_event_type' };
   }
 
-  const messageId = brevoMessageId(payload);
-  const payloadClientId = Number(
+  let messageId = brevoMessageId(payload);
+  let payloadClientId = Number(
     metadataValue(payload, 'client_id') ||
     payload.clientId ||
     payload.client_id
   ) || null;
-  const subject = textValue(payload.subject || metadataValue(payload, 'subject'));
+  let subject = textValue(payload.subject || metadataValue(payload, 'subject'));
   const tags = Array.isArray(payload.tags) ? payload.tags : [];
-  const correlation = await correlateBrevoSend({
+  if (webhook) {
+    const tenantFields = [payload, payload.metadata, payload.params].flatMap(x =>
+      [x?.clientId, x?.client_id, x?.tenant_id, x?.tenantId]).filter(v => v != null);
+    if (tenantFields.length) payloadClientId = Number(tenantFields[0]);
+    const identifiers = ['messageId','message_id','message-id','Message-ID']
+      .map(k => payload[k]).filter(v => v != null);
+    if (tenantFields.some(v => !['number','string'].includes(typeof v) ||
+        !/^[1-9][0-9]*$/.test(String(v)) || !Number.isSafeInteger(Number(v)) || Number(v) !== payloadClientId) ||
+        identifiers.some(v => typeof v !== 'string' || v.trim() !== messageId)) {
+      return { skipped:true, reason:'conflicting_identity' };
+    }
+  }
+  const correlate = webhook ? matchWebhookSend : correlateBrevoSend;
+  const correlation = await correlate({
     messageId,
     email: recipient,
     clientId: payloadClientId,
     subject,
     tags,
   }, dbPool);
+  if (!correlation) return { skipped:true, reason:'unmatched_send' };
+  if (webhook) {
+    messageId = correlation.providerMessageId;
+    subject = correlation.sentSubject || subject;
+  }
   const sendMatch = legacySendMatchFromCorrelation(correlation);
   const sendPayload = parseJsonMaybe(sendMatch?.payload);
   const clientId = Number(
@@ -424,7 +443,19 @@ async function insertBrevoEvent(rawPayload = {}, dbPool = pool) {
     || sendMatch?.client_id
     || payloadClientId
   ) || null;
-  const prospect = await resolveProspect(recipient, clientId, sendMatch, dbPool);
+  // AMO uses the candidate key as prospect_id. Only the tenant-bound CRM
+  // row can supply the prospect FK for email_events and suppression handling.
+  let prospect;
+  if (webhook) {
+    const matches = await dbPool.query(
+      'SELECT id, client_id, email, vertical FROM prospects WHERE client_id=$1 ' +
+      'AND lower(btrim(email))=$2 AND ($3::text IS NULL OR id::text=$3) LIMIT 2',
+      [clientId, recipient, correlation.crmId]);
+    if (matches.rows.length !== 1) return { skipped:true, reason:'unbound_recipient' };
+    prospect = matches.rows[0];
+  } else {
+    prospect = await resolveProspect(recipient, clientId, sendMatch, dbPool);
+  }
   if (correlation.failed && messageId) {
     await logCorrelationFailure({
       providerMessageId: messageId,
@@ -446,6 +477,13 @@ async function insertBrevoEvent(rawPayload = {}, dbPool = pool) {
   });
   const domain = senderIdentity.eventDomain;
   let id = eventId(payload, type, recipient, messageId);
+  if (webhook) {
+    // Race-safe across workers, even if history uses a different event UUID.
+    // Preserve distinct engagement observations and their raw provider payloads.
+    const identity = [finalClientId, recipient, messageId, type];
+    if (!SINGLETON_MESSAGE_EVENT_TYPES.has(type)) identity.push(id);
+    id = crypto.createHash('sha256').update(JSON.stringify(identity)).digest('hex');
+  }
   const sequence = textValue(metadataValue(payload, 'sequence') || sendPayload.sequence || tags[0]);
   const step = parseStep(metadataValue(payload, 'step') || sendPayload.step || tags.find(tag => /^step_/i.test(String(tag))));
   const occurredAt = eventAt(payload);
@@ -613,6 +651,10 @@ async function insertBrevoEvent(rawPayload = {}, dbPool = pool) {
     });
   }
 
+  if (webhook && !inserted) {
+    return { inserted:false, duplicate:true, updated, event_type:type };
+  }
+
   await logBrevoEvent({
     eventId: id,
     eventType: type,
@@ -634,11 +676,12 @@ async function insertBrevoEvent(rawPayload = {}, dbPool = pool) {
         eventId: id,
         occurredAt,
       }, dbPool);
-      if (missionProviderEvent && missionProviderEvent.event) {
+      if (!webhook && missionProviderEvent && missionProviderEvent.event) {
         missionProviderObservation = await consumeMissionProviderEvent(missionProviderEvent, dbPool);
       }
     } catch (err) {
-      console.error('[Brevo] mission provider event/observation failed:', err.message);
+      if (webhook) throw err;
+      console.error('[Brevo] mission provider event/observation failed');
     }
   }
 
@@ -669,7 +712,26 @@ async function insertBrevoEvent(rawPayload = {}, dbPool = pool) {
   };
 }
 
+// Commit the event and canonical execution link together before acknowledging
+// delivery. Observation and learning run only after durable receipt.
+async function persistBrevoWebhook(payload, db = pool) {
+  const client = await db.connect();
+  try {
+    await client.query('BEGIN');
+    const result = await insertBrevoEvent(payload, client, { webhook:true });
+    const committed = await client.query('COMMIT');
+    if (committed.command !== 'COMMIT') throw Error('Webhook transaction aborted');
+    return result;
+  } catch (error) {
+    await client.query('ROLLBACK');
+    throw error;
+  } finally {
+    client.release();
+  }
+}
+
 module.exports = {
+  persistBrevoWebhook,
   BREVO_EVENT_MAP,
   brevoMessageId,
   eventAt,
