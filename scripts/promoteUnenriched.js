@@ -234,7 +234,8 @@ async function priorPromotion(db, record, lock = false) {
 
 async function promoteRecord(record, options = {}) {
   const db = options.db || pool;
-  // Query-only adapters may perform admission checks, never CRM commits.
+  // Never accept a caller-supplied pinned flag. The scheduled exception is
+  // bound to both the original row and adapter in the private recovery scope.
   if (!record.id && require('../utils/canonicalEmailEligibility').resolveOfficialEnrichmentDomain(record))
     return refused('source_unavailable');
   if (typeof db.connect !== 'function' || !record.id) return withResearchProviderScope(record.client_id,
@@ -477,16 +478,24 @@ async function promoteRecordScoped(record, {
   });
   if (contactReason) return { promoted: false, recovered: false, emailResolved: true,
     emailVerified: verification.emailVerified === true, reason: contactReason };
-  if (!pinned) throw Error('promotion_requires_pinned_pool');
-  await ensureBusinessNameShortColumns(db);
+  if (!pinned && !queueOnly) throw Error('promotion_requires_pinned_pool');
+  // The scheduled path already owns a fenced transaction and a prepared
+  // schema. Its final authority check, decision and handoff must precede commit.
+  if (queueOnly) {
+    await require('../utils/preparedRuntimeSchema').requireColumns(db, 'companies', [
+      'business_name_short', 'business_name_short_confidence', 'business_name_short_flags',
+    ]);
+  } else {
+    await ensureBusinessNameShortColumns(db);
+    await db.query('BEGIN');
+  }
   let expectedCompany;
-  await db.query('BEGIN');
   try {
     const locked = await sourceRow(db,workingRecord,true);
     if (!locked) throw Error('promotion_source_changed');
     const result = await persist();
     if (!result.promoted && !result.recovered) {
-      await db.query('ROLLBACK');
+      if (!queueOnly) await db.query('ROLLBACK');
       return result;
     }
     const bound = await db.query(`SELECT p.id FROM prospects p JOIN companies c
@@ -496,10 +505,10 @@ async function promoteRecordScoped(record, {
       [result.prospectId,record.client_id,enriched.email,expectedCompany]);
     if (bound.rowCount !== 1 || !await queueHygiene.terminalizeEnrichmentQueueRow(
       db,locked,'canonical_promotion',{prospectId:result.prospectId})) throw Error('promotion_completion_failed');
-    await db.query('COMMIT');
+    if (!queueOnly) await db.query('COMMIT');
     return result;
   } catch (err) {
-    await db.query('ROLLBACK');
+    if (!queueOnly) await db.query('ROLLBACK');
     throw err;
   }
 
