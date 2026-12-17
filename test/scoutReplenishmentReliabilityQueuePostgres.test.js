@@ -628,27 +628,46 @@ test('Scout fixed queue recovery under the production restrictions', {timeout:12
     assert.equal(tick.mock.callCount(),1);
     assert.equal(hunter+bouncer,0);
   });
-  await t.test('approved manager preview, venue hold, exact warehouse approval and plan binding',async sub=>{
-    await reset({admit:false,count:2});
+  await t.test('manager preview, venue hold, warehouse alone or warehouse then reviewed manufacturer',async sub=>{
+    await reset({admit:false,count:3});
     await q(`UPDATE acquisition_missions SET payload=jsonb_set(payload,
       '{structuredMission,market,eligibleSubsegments}','["managed_facilities","restaurant_foh"]') WHERE id='m'`);
-    const original = P.binding;
     // The transition and its durable witness have their own PostgreSQL suite.
-    sub.mock.method(P,'binding',async client=>({...await original(client),predecessorCycle:true}));
+    sub.mock.method(require('../services/scoutQueueSuccessor'),'continuity',async()=>true);
     const review=require('../services/scoutQueueReview');
     const specs=require('../config/scoutQueueReview.json');
-    const rows=await q("SELECT * FROM scout_unenriched ORDER BY id");
+    // Choose the warehouse last in natural order so UUID order cannot swap the days.
+    const rows=await q("SELECT * FROM scout_unenriched ORDER BY id DESC");
     const keys=rows.map(x=>P.subjectKey(x.id));
     const captures=new Map();
-    for (const [i,item] of rows.entries()) {
+    for (const [i,item] of rows.slice(0,2).entries()) {
       const [row]=await q('UPDATE scout_unenriched SET vertical=$2 WHERE id=$1 RETURNING *',
         [item.id,i?'restaurant':'warehouse']);
       const packet=reviewed(row);
       const {pages,verifiedAt,queueHash}=packet.review;
-      specs[keys[i]]={pages,verifiedAt,queueHash,classification:i?'entertainment_venue':'warehouse'};
+      specs[keys[i]]={pages,verifiedAt,queueHash,cohortDay:i?null:1,classification:i?'entertainment_venue':'warehouse'};
       captures.set(pages[0].sourceUrl,packet.captures[0]);
     }
-    sub.mock.method(globalThis,'fetch',async (url,opts)=>{
+    const [plant]=await q("UPDATE scout_unenriched SET vertical='manufacturer',notes=$1 WHERE id=$2 RETURNING *",[
+      'ordinary | business_evidence: '+JSON.stringify({source:'company_website',
+        quote:'We offer CNC machining, EDM, assembly and special processes for jobs ranging from prototype to high-volume production.',
+        observed_at:'2026-12-15T01:00:00Z'}),rows[2].id]);
+    const H=require('../utils/scoutUnenrichedQueueHygiene');
+    assert.equal(H.deferPaidVerificationBeforeBouncer(plant).reason,'qualification_evidence_deferred');
+    const statement='Our company operates a manufacturing facility in Manchester.';
+    const urls=['https://'+plant.domain+'/','https://'+plant.domain+'/about.htm'];
+    const pages=[H.extractQualificationEvidenceFromNotes(plant.notes)[0].statement,statement].map((s,i)=>{
+      const text='<html><body><p>'+s+'</p><a data-cfemail="abcd"></a></body></html>';
+      captures.set(urls[i],text.replace('abcd','1234'));
+      return {sourceUrl:urls[i],sourceSystem:'company_website',sourceRecordId:'plant-'+i,
+        capturedAt:'2026-12-16T19:30:00Z',snapshotSha256:crypto.createHash('sha256').update(text).digest('hex'),
+        statements:[statementHash(s)]};
+    });
+    specs[keys[2]]={cohortDay:2,classification:'manufacturer',queueHash:queueHash(plant),
+      pages,verifiedAt:'2026-12-16T20:00:00Z',archiveFields:[['abcd'],['abcd']],
+      supplement:{statement,source:'company_website',kind:'facility_operator',source_url:urls[1],
+        sourceRecordId:pages[1].sourceRecordId,observed_at:pages[1].capturedAt}};
+    const sourceFetch=sub.mock.method(globalThis,'fetch',async (url,opts)=>{
       assert.equal(opts.redirect,'error');
       assert.ok(captures.has(url));
       return new Response(captures.get(url));
@@ -683,8 +702,50 @@ test('Scout fixed queue recovery under the production restrictions', {timeout:12
     assert.equal(plan.proposal.slots.length,1);
     assert.equal((await P.inspect(db,{subjects:keys})).proposal,null);
     assert.equal(hunter+bouncer,0);
+    const raw=captures.get(urls[1]);
+    captures.set(urls[1],raw.replace('Manchester','Albany'));
+    await assert.rejects(review.preview(db,keys[2],actor),{code:'scout_queue_source_changed'});
+    captures.set(urls[1],raw);
+    const preview=await review.preview(db,keys[2],actor);
+    assert.equal(preview.plan.evidenceCount,2);
+    assert.equal(preview.plan.sources[0].observedAt,'2026-12-15T01:00:00Z');
+    assert.equal(preview.plan.sources[1].statement,statement);
+    const bad=structuredClone(preview.packet);
+    bad.captures[1]=raw;
+    await assert.rejects(submitOnce(bad,preview.plan.planHash),{code:'scout_queue_snapshot'});
+    assert.equal((await q('SELECT count(*)::int n FROM knowledge_evidence'))[0].n,2);
+    assert.equal((await submitOnce(preview.packet,preview.plan.planHash)).applied,true);
+    assert.deepEqual((await q('SELECT * FROM scout_unenriched WHERE id=$1',[plant.id]))[0],plant);
+    assert.equal((await P.inspect(db,{subjects:[keys[2]]})).proposal,null);
+    assert.equal((await P.inspect(db,{subjects:[keys[2],keys[0]]})).proposal,null);
+    const checked=await P.inspect(db,{subjects:[keys[0],keys[2]]});
+    assert.deepEqual(checked.holds,{});
+    const pair=checked.proposal;
+    assert.equal(pair.slots[0],plan.proposal.slots[0]);
+    assert.equal(pair.slots.length,2);
+    assert.equal((await P.inspect(db,{approved:pair.slots.slice().reverse()})).proposal,null);
+    assert.deepEqual((await P.inspect(db,{subjects:[keys[0]]})).proposal,plan.proposal);
     await q('UPDATE users SET active=false WHERE id=33');
     assert.equal((await P.inspect(db,{subjects:[keys[0]]})).proposal,null);
+    await q('UPDATE users SET active=true WHERE id=33');
+    sourceFetch.mock.restore();
+    arm(approved(pair));
+    await assert.rejects(run(),{code:'scout_queue_reviewed_limits'});
+    const auth=approved(pair);
+    auth.prices={hunter:{...quote,maxMicros:24500},bouncer:{...quote,maxMicros:7000}};
+    const reversed=pair.slots.slice().reverse();
+    arm({...auth,slots:reversed,binding:queueHash([preview.plan.binding,reversed])});
+    await assert.rejects(run(),{code:'scout_queue_manifest'});
+    arm(auth);
+    assert.deepEqual([hunter,bouncer],[0,0]);
+    assert.equal((await run()).status,'replenished');
+    time=days[1]+'T22:01:00Z';
+    assert.deepEqual((await Promise.all([run(),run()])).map(x=>x.status).sort(),['already_claimed','replenished']);
+    assert.deepEqual([hunter,bouncer],[2,2]);
+    const [cost]=await q("SELECT sum(reserved_usd)*1000000 AS micros FROM api_usage_events");
+    assert.equal(Number(cost.micros),63000);
+    assert.equal((await q("SELECT * FROM acquisition_outbound_events WHERE event_type='scout_queue_handoff'")).length,2);
+    assert.equal((await q('SELECT * FROM acquisition_outbound_items')).length,0);
   });
   assert.equal(guard.attempts(),0);
 });

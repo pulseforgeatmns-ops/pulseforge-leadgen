@@ -123,7 +123,8 @@ async function reserve(db, a, claim, contact, meta, provider) {
     FROM api_usage_events WHERE tenant_id=10 AND usage->>'budgetScope'=$3`,[provider,claim.day,budgetScope]);
   requireGate(Number(r.blocked) === 0 && Number(r.total) < 5 && Number(r.today) === 0,'request_limit');
   const dayLimit = Math.min(400000,Math.floor(ctx.mission.limits.cycleUsd * 1000000));
-  requireGate(Number(r.spent)+micros <= 2000000 && Number(r.daily)+micros <= dayLimit,'spend_limit');
+  const aggregateLimit = ctx.predecessorCycle ? a.slots.length * 400000 : 2000000;
+  requireGate(Number(r.spent)+micros <= aggregateLimit && Number(r.daily)+micros <= dayLimit,'spend_limit');
   const usage = { budgetScope,cycleId:claim.fence,targetingHash:ctx.mission.targetingHash,
     day:claim.day,slot:claim.slot,authority:a.id,priceReference:a.prices[provider].reference };
   const id = await reserveApiCall({...meta, missionId:a.missionId, usage, estimatedUsd:micros/1000000,
@@ -217,7 +218,7 @@ async function outcome(db,claim,reason,halted = false,receipts = {}) {
 }
 
 async function promote(db,a,claim,contact,verification) {
-  const {ctx,row,evaluation,admissionId} = await refresh(db,a,claim,contact);
+  const {ctx,row,evaluation,admissionId,qualificationRow} = await refresh(db,a,claim,contact);
   const control = require('./maxOutboundControlLoop');
   const inventory = () => control.loadCleanInventory(db,ctx.store,ctx.source,10,ctx.program.policy);
   const before = await inventory();
@@ -225,8 +226,8 @@ async function promote(db,a,claim,contact,verification) {
   // A query-only adapter keeps canonical company creation and all subsequent
   // writes on this exact transaction. No nested pool checkout or contact chain.
   const tx = {query:db.query.bind(db)};
-  const result = await inside({provider:'research',authority:a.id,db:tx,row}, () =>
-    require('../scripts/promoteUnenriched').promoteRecord(row,{db:tx,loadClientConfig:async()=>ctx.cfg,
+  const result = await inside({provider:'research',authority:a.id,db:tx,row:qualificationRow}, () =>
+    require('../scripts/promoteUnenriched').promoteRecord(qualificationRow,{db:tx,loadClientConfig:async()=>ctx.cfg,
       enrich:async()=>contact,verify:async email=>{
         requireGate(email === contact.email,'address_changed');
         return verification;
