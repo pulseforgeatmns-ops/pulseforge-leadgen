@@ -83,7 +83,7 @@ JS
       sed '/"\$c0"/{s/\${rev\[C\]}/$c1/g;s/\${rev\[R\]}/1bdf7a90f58d85391d47ff5752bcd66cb0a4bc66/g;}'
 
   } > "$dir/profile.sh"
-  sed -i '/local expected=1/a\    if [[ $1 == ../scout-http.cjs ]]; then expected=24; fi' "$dir/profile.sh"
+  sed -i '/local expected=1/a\    if [[ $1 == ../scout-http.cjs ]]; then expected=24; elif [[ $1 == test/qualification006jPostgres.test.js ]]; then expected=2; fi' "$dir/profile.sh"
   grep -q '^cmp ' "$dir/profile.sh"
   # Independent shared-CRM database in each round. The same durable claim
   # must survive three fresh service processes using the checked-out builds.
