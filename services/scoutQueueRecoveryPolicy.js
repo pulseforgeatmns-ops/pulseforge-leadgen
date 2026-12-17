@@ -118,7 +118,7 @@ async function authorize(db, a) {
   const ctx = await binding(db);
   const m = ctx.mission;
   if (ctx.predecessorCycle) {
-    requireGate(a.slots.length===1 && a.prices.hunter.maxMicros===24500 &&
+    requireGate(a.slots.length<=2 && a.prices.hunter.maxMicros===24500 &&
       a.prices.bouncer.maxMicros===7000, 'reviewed_limits');
   }
   const raw = ctx.source.payload.structuredMission.triggerEventResearchBudget;
@@ -145,6 +145,7 @@ async function candidates(db, ctx, lockId = null) {
 }
 
 function preliminary(row, ctx) {
+  row = require('./scoutQueueReview').qualificationRow(row,ctx);
   const domain = resolveOfficialEnrichmentDomain(row);
   const area = require('../scripts/promoteUnenriched').promotionServiceAreaMatch(row,ctx.cfg,ctx.source.payload);
   requireGate(domain && !H.permanentMissionMismatch(row,ctx.cfg,ctx.source.payload) && area !== null &&
@@ -152,7 +153,7 @@ function preliminary(row, ctx) {
   const evidence = H.extractQualificationEvidenceFromNotes(row.notes);
   requireGate(Q.hasSubstantiveBuyerEvidence(evidence) &&
     Q.hasSubstantiveBuyerEvidence(Q.normalizedEvidenceRows({ evidence })), 'preliminary');
-  return { domain, evidence, area };
+  return { domain, evidence, area, qualificationRow:row };
 }
 
 async function qualify(db, ctx, row, contact) {
@@ -162,7 +163,7 @@ async function qualify(db, ctx, row, contact) {
   return {...result,slot:admission.slot,admissionId:admission.id};
 }
 async function evaluate(db, ctx, row, evidence, contact) {
-  const {domain,area} = preliminary(row,ctx);
+  const {domain,area,qualificationRow} = preliminary(row,ctx);
   const id = String(row.id);
   const authority = await loadPaigeEvidenceAuthority(db,{tenantId:'10',candidateId:id,row:{evidence}});
   const scoped = require('./paigeGovernancePolicy').checkScopedEvidence({candidateId:id,evidence},
@@ -183,10 +184,10 @@ async function evaluate(db, ctx, row, evidence, contact) {
   if (contact) {
     requireGate(contact.email && isObservedEmailProvenance(contact.source?.join('+')) &&
       !companyRecipientReason(entry) && require('../utils/replenishmentPaidVerification')
-        .replenishmentPaidVerificationGate(contact.email,{ clientId:10,scoutUnenrichedRecord:row }).allowed &&
+        .replenishmentPaidVerificationGate(contact.email,{ clientId:10,scoutUnenrichedRecord:qualificationRow }).allowed &&
       !await ctx.store.suppression(entry), 'contact');
   }
-  return { domain, evaluation };
+  return { domain, evaluation, qualificationRow };
 }
 
 // Subject keys select a pre-approval proposal only. At execution the only
@@ -204,7 +205,12 @@ async function inspect(db, {subjects, approved} = {}) {
     requireGate(validSelection(approved,digest),'manifest');
     rows = rows.filter(({key})=>approved.includes(key));
   }
-  const slots = [], holds = {}, seen = new Set();
+  const day = ctx.predecessorCycle ? require('./scoutQueueReview').cohortDay : null;
+  if (day) {
+    const rank = x => day(x.row) ?? 3;
+    rows.sort((a,b)=>rank(a)-rank(b));
+  }
+  const slots = [], selectedRows = [], holds = {}, seen = new Set();
   let preliminaryPass = 0;
   for (const {row,key} of rows) {
     try {
@@ -217,14 +223,17 @@ async function inspect(db, {subjects, approved} = {}) {
       requireGate(!seen.has(name) && !seen.has(domain), 'duplicate');
       seen.add(name); seen.add(domain);
       slots.push(key);
+      selectedRows.push(row);
     } catch (e) {
       if (!e.code?.startsWith('scout_queue_')) throw e;
       if (e.code !== 'scout_queue_preliminary') holds[e.code] = (holds[e.code] || 0) + 1;
     }
   }
-  // A requested set is all-or-nothing. Only an unscoped preview can offer
-  // the first five eligible rows, in stable queue order.
-  const ready = slots.length > 0 && (!subjects || slots.length === subjects.length) &&
+  // Selected rows are all-or-nothing. On the reviewed successor even an
+  // unscoped preview must start with day one and preserve the reviewed order.
+  const ordered = !day || selectedRows.every((row,i)=>
+    day(row)===i+1 && (!subjects || subjects[i]===subjectKey(row.id)));
+  const ready = ordered && slots.length > 0 && (!subjects || slots.length === subjects.length) &&
     (!approved || hash(slots) === hash(approved));
   const selected = slots.slice(0,5);
   const proposal = ready ? {...cohortKeys(ctx.keys,selected),slots:selected} : null;

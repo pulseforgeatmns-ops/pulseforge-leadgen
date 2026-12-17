@@ -183,8 +183,8 @@ async function processAdmission(pool, packet, approval=null, actor=null) {
     need(row,'candidate');
     const now = await clock(db);
     validateReview(row,review,now);
-    P.preliminary(row,ctx);
-    const {records,evidence} = materialize(row,review,captures);
+    const {qualificationRow} = P.preliminary(row,ctx);
+    const {records,evidence} = materialize(qualificationRow,review,captures);
     const plan = {...ctx.keys,candidateId:row.id,queueHash:hash(row),release:process.env.RENDER_GIT_COMMIT,
       operation,expiresAt,review,evidenceHash:hash(records)};
     need(instant(expiresAt)>now && /^[0-9a-f]{40}$/.test(plan.release),'expiry');

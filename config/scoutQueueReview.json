@@ -1,5 +1,6 @@
 {
   "54c984ddc08490e9": {
+    "cohortDay": 1,
     "queueHash": "181ebb89c08c0b3ff1aaf678da0be094d4b32c3abd97ecd8323cf4b5dfa98589",
     "classification": "warehouse",
     "name": "BGB Warehousing",
@@ -68,5 +69,55 @@
       }
     ],
     "verifiedAt": "2026-12-17T17:56:20.413Z"
+  },
+  "af6db2eeb3c56133": {
+    "cohortDay": 2,
+    "queueHash": "6282b33bb91fa99836a1ae97974a25a6c5a590655129660c0f631007bf45df97",
+    "classification": "manufacturer",
+    "name": "TEMCO Tool",
+    "pages": [
+      {
+        "sourceUrl": "https://temcotool.com/",
+        "sourceRecordId": "capture_27954e0e-6d24-4cec-9d08-fdac96cfc4fe",
+        "sourceSystem": "company_website",
+        "snapshotSha256": "36b969d95719833c610afbe56d4c5c23609350dcda05e0f80f626b96e48cd033",
+        "capturedAt": "2026-12-17T19:48:31.208Z",
+        "statements": [
+          "4e8a2c597845a2927dcd5ea22a43782bc40ca0a30ba239c7df1751ec0c80bb89"
+        ]
+      },
+      {
+        "sourceUrl": "https://temcotool.com/about.htm",
+        "sourceRecordId": "capture_6ddd7505-d35a-4198-b1de-5968166b517c",
+        "sourceSystem": "company_website",
+        "snapshotSha256": "f04ed3227d392fb884eb14d181cc1643c26c2a3b27bdb6965cf1b4c1eb6cb82a",
+        "capturedAt": "2026-12-17T19:49:16.209Z",
+        "statements": [
+          "eeb2b5f8252ee6c76d4eb5152d7423ba2cbf564f1d79453f7d63886b7051f248"
+        ]
+      }
+    ],
+    "verifiedAt": "2026-12-17T19:52:07.001Z",
+    "archiveFields": [
+      [
+        "295a48454c5a695d4c444a465d464645074a4644",
+        "b2",
+        "4132202d24320135242c222e352e2e2d6f222e2c",
+        "64170508011724100109070b100b0b084a070b09"
+      ],
+      [
+        "ea998b868f99aa9e8f8789859e858586c4898587",
+        "74",
+        "1665777a73655662737b75796279797a3875797b"
+      ]
+    ],
+    "supplement": {
+      "source": "company_website",
+      "source_url": "https://temcotool.com/about.htm",
+      "sourceRecordId": "capture_6ddd7505-d35a-4198-b1de-5968166b517c",
+      "observed_at": "2026-12-17T19:49:16.209Z",
+      "statement": "As an ISO 9001:2015 and AS9100D registered and certified manufacturer, TEMCO&#8482; houses it’s operations in a 50,000 square foot, climate controlled facility.",
+      "kind": "facility_operator"
+    }
   }
 }
