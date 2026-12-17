@@ -64,12 +64,14 @@ function service({
     if (input.reviewHash !== reviewHash) return { reviewRequired: true, reviewHash, policy: p, scopeHash };
     return store.createProgram(p, scopeHash, String(actor.id));
   }
-  async function validateProgram(program, sending = false) {
+  async function validateProgram(program, sending = false, exactAction = null) {
+    if (program?.policy?.exactCanary && !exactAction) fail('exact_manual_only');
+    if (exactAction && (resolvedTenantId !== '10' || !program?.policy?.exactCanary)) fail('exact_scope');
     if (!program || ['paused', 'revoked'].includes(program.mode)) fail('program_disabled');
     if (sending && program.policy.preparationOnly) fail('preparation_only_grant');
     if (hash(program.policy) !== program.policy_hash) fail('policy_changed');
     const reason = windowReason(program.policy, now(), sending);
-    if (reason) fail(reason);
+    if (reason && !(reason === 'not_started' && exactAction === 'prepare' && !sending)) fail(reason);
     const source = await adapters.loadMission(program.source_mission_id);
     if (!source?.mission || source.mission.planCancelled || /cancel/i.test(source.mission.status)
       || hash(missionScope(source.mission)) !== program.scope_hash) fail('source_scope_changed');
@@ -146,6 +148,7 @@ function service({
     if (!actor?.id || !['admin', 'manager'].includes(actor.role)) fail('operator_required');
     const program = await store.program();
     if (!program) fail('program_not_found');
+    if (program.policy.exactCanary) fail('exact_manual_only');
     const applyAttempt = input.reviewHash != null && String(input.reviewHash).length > 0;
     if (applyAttempt && !input.authorizationInstant) fail('policy_review_stale');
     const authorizationNow = applyAttempt
@@ -244,6 +247,7 @@ function service({
     const program = await store.program();
     if (program?.id !== id) fail('program_not_found');
     if (mode === 'active') {
+      if (program.policy.exactCanary) fail('exact_manual_only');
       if (program.policy.preparationOnly) fail('preparation_only_grant');
       if (reviewHash !== program.policy_hash) fail('policy_review_required');
       if (resolvedTenantId === '1') {
@@ -256,7 +260,8 @@ function service({
     await store.mode(program, mode, String(actor.id));
     return store.status();
   }
-  async function prepare(program, source, day, recovery = null) {
+  async function prepare(program, source, day, recovery = null, exactSnapshot = null) {
+    if (Boolean(exactSnapshot) !== Boolean(program.policy.exactCanary)) fail('exact_scope');
     await assertLegacyPreparation(pool, { tenantId: resolvedTenantId, program, operation: 'reuse_existing_artifacts' }, { now: now() });
     // The initial envelope must obey the same live planning authority as refills.
     // Reviewed artifacts can outlive a mailbox/governor change; never commit them
@@ -272,7 +277,7 @@ function service({
       planningCapacity = Math.floor(planningCapacity);
       if (planningCapacity === 0) fail('emmett_capacity_exhausted');
     }
-    const snapshot = await adapters.prepare(program, source, day, store, recovery);
+    const snapshot = exactSnapshot || await adapters.prepare(program, source, day, store, recovery);
     if (snapshot.mission.stage !== 'ready') fail('daily_mission_not_ready');
     const prepared = await adapters.prepared(snapshot, program);
     const preparationBudget = program.policy.preparationOnly ? await store.preparationCounts(program, day) : null;
@@ -330,7 +335,7 @@ function service({
       }
       if (!gateReason && anchorGates) {
         let verification = evaluateEmailVerificationFreshness(crm, { now: +now() });
-        if (!verification.eligible && ['verification_stale', 'verification_timestamp_missing', 'bouncer_provenance_missing'].includes(verification.code)) {
+        if (!exactSnapshot && !verification.eligible && ['verification_stale', 'verification_timestamp_missing', 'bouncer_provenance_missing'].includes(verification.code)) {
           const refresh = await refreshEmailVerificationIfStale(pool, crm, { tenantId: resolvedTenantId, now: +now() });
           if (refresh.refreshed && refresh.accepted) {
             crm = {
@@ -383,6 +388,9 @@ function service({
     }
     await store.event('batch_eligibility', [program.id, day, prepared.revision, hash({ selected: selected.map(x => x.candidateId), excluded })], { programId: program.id, selected: selected.length,
       selectedCandidates: selected.map(row => ({ candidateId: row.candidateId, prospectId: row.prospectId, companyId: row.companyId })), excluded });
+    if (exactSnapshot && (prepared.candidates.length !== 1 || prepared.capacity < 1 || selected.length !== 1)) {
+      fail(excluded[0]?.reason || 'exact_one_required');
+    }
     if (!selected.length) fail('verified_inventory_shortfall');
     if (recovery || program.policy.preparationOnly) {
       const current = await store.program();
@@ -390,7 +398,7 @@ function service({
         || current.policy_hash !== program.policy_hash || clock(now()).day !== day) fail('replenishment_grant_changed');
       await validateProgram(current);
     }
-    return store.freeze(program, day, snapshot.mission.id, prepared.revision, selected, { requireShadow: Boolean(recovery || program.policy.preparationOnly), now: now() });
+    return store.freeze(program, day, snapshot.mission.id, prepared.revision, selected, { requireShadow: Boolean(exactSnapshot || recovery || program.policy.preparationOnly), now: now() });
   }
   async function initializePreparation(input, actor) {
     await assertLegacyPreparation(pool, { tenantId: resolvedTenantId });
@@ -503,6 +511,7 @@ function service({
     });
   }
   async function bindApproval(program, envelope) {
+    const approvalDay = program.policy.exactCanary?.day || clock(now()).day;
     const approvalGate = await assertLegacyPreparation(pool, { tenantId: resolvedTenantId, program, operation: 'approve_canonical_envelope' }, { now: now() });
     if (hash(envelope.manifest) !== envelope.manifest_hash) fail('manifest_changed');
     const safeApprovalOptions = approvalGate.resumeGrant ? { preinitializedSchema: true } : {};
@@ -510,7 +519,7 @@ function service({
     const prepared = await adapters.prepared(snapshot, program, safeApprovalOptions);
     if (prepared.revision !== envelope.revision) fail('artifacts_changed');
     const binding = { id: envelope.id, programId: program.id, policyHash: program.policy_hash,
-      manifestHash: envelope.manifest_hash, localDay: clock(now()).day,
+      manifestHash: envelope.manifest_hash, localDay: approvalDay,
       candidateIds: envelope.manifest.map(x => x.candidateId) };
     const reserved = await require('./anchorEmailRecoveryIntegration').reserveScopedPreparation(pool, { tenantId: resolvedTenantId, program, operation: 'approve_canonical_envelope', entries: envelope.manifest, key: [envelope.id, envelope.manifest_hash, envelope.revision] }, { now: now() });
     if (reserved.resumeGrant) {
@@ -535,13 +544,16 @@ function service({
         if (changed.rows.length !== 1) fail('anchor_scoped_resume_envelope_changed');
         await store.event('envelope_authorized', envelope.id, { envelopeId: envelope.id, approvalId: approval.id }, db);
         await db.query('COMMIT'); begun = false;
-        return store.envelope(clock(now()).day, null, { activeOnly: true });
+        return store.envelope(approvalDay, null, { activeOnly: true });
       } finally { if (begun) await db.query('ROLLBACK'); db.release(); }
     }
     const approval = await adapters.approve(snapshot, program, binding);
+    if (program.policy.exactCanary && (!approval?.id || approval.payload?.approved !== true
+        || String(approval.payload.approvedBy) !== String(program.authorized_by)
+        || approval.payload.preparedArtifactRevision !== envelope.revision)) fail('exact_approval_binding');
     if (hash(approval?.payload?.dailyEnvelope) !== hash(binding)) fail('approval_binding_mismatch');
     await store.approve(envelope, approval.id);
-    return store.envelope(clock(now()).day, null, { activeOnly: true });
+    return store.envelope(approvalDay, null, { activeOnly: true });
   }
   async function finishPreProviderAttempt(item, envelope, error, tracker) {
     const reason = terminalPreProviderReason(error);
@@ -554,7 +566,13 @@ function service({
     await store.finish(item, 'failed', reason);
   }
 
-  async function dispatch(program, envelope, item) {
+  async function dispatch(program, envelope, item, exact = null) {
+    // No environment change and no capability propagates to tick, refill or cron.
+    function enabledForCommand(current, command) {
+      if (!exact) return !current?.policy?.exactCanary && isEnabled();
+      require('./emmettExactCanary').assertCommand(current, program, item, command, exact);
+      return true;
+    }
     let called = false;
     let claimed = false;
     let acceptedMessageId = null;
@@ -562,8 +580,8 @@ function service({
     const beforeAttempt = async command => {
       if (claimed || called) fail('provider_call_budget_exceeded');
       const current = await store.program();
-      if (current?.id !== program.id || current.mode !== 'active' || !isEnabled()) fail('kill_switch');
-      await validateProgram(current, true);
+      if (current?.id !== program.id || current.mode !== 'active' || !enabledForCommand(current, command)) fail('kill_switch');
+      await validateProgram(current, true, exact ? 'dispatch' : null);
       const liveEnvelope = await store.envelope(clock(now()).day, null, { activeOnly: true });
       if (liveEnvelope?.id !== envelope.id || liveEnvelope.status !== 'authorized'
         || liveEnvelope.approval_id !== envelope.approval_id || hash(liveEnvelope.manifest) !== envelope.manifest_hash) fail('envelope_invalid');
@@ -579,7 +597,11 @@ function service({
       if (prepared.revision !== envelope.revision) fail('artifacts_changed');
       const selected = prepared.candidates.find(x => x.candidateId === item.candidate_id);
       const refillBound = !selected && item.snapshot?.refill === true && item.snapshot.message;
-      if (selected && hash(selected.message) !== hash(item.snapshot.message)) fail('copy_changed');
+      // The freeze adds qualification metadata to the message. Compare
+      // the actual Paige fields too, then verify the record again below.
+      const comparable = exact && selected ? { ...selected.message, qualificationDisposition:'pursue',
+        qualificationRecordHash:exact.scope.decisionHash } : selected?.message;
+      if (selected && hash(comparable) !== hash(item.snapshot.message)) fail('copy_changed');
       if (!selected && !refillBound) fail('copy_changed');
       const queueItem = selected?.item || item.snapshot;
       const message = selected?.message || item.snapshot.message;
@@ -611,14 +633,18 @@ function service({
       const finalProgram = await store.program();
       const finalItem = (await store.items(envelope.id)).find(x => x.id === item.id);
       const stop = await store.one('SELECT 1 FROM acquisition_outbound_lifecycle WHERE tenant_id=$1 AND suppressed AND (email=$2 OR company_id=$3) LIMIT 1', [resolvedTenantId, item.email, item.company_id]);
-      if (!isEnabled() || finalProgram?.mode !== 'active' || finalItem?.status !== 'attempted'
+      if (!enabledForCommand(finalProgram, command) || finalProgram?.mode !== 'active' || finalItem?.status !== 'attempted'
+        || (exact && (hash(finalItem.snapshot) !== hash(item.snapshot) || finalItem.email !== item.email
+          || finalItem.prospect_id !== item.prospect_id || finalItem.company_id !== item.company_id
+          || finalItem.candidate_id !== item.candidate_id))
         || stop || windowReason(program.policy, now(), true)) {
         await store.finish(item, 'suppressed', 'pre_provider_stop');
         fail('pre_provider_stop');
       }
       try {
         markLeafProviderSend(sendFn, providerBoundary);
-        const result = await sendFn({ ...command, providerBoundary });
+        const result = await sendFn({ ...command, providerBoundary,
+          ...(exact ? { exactExpiresAt: program.policy.expiresAt } : {}) });
         if (sendFn.isInstrumentedBrevoTransport === true && finalItem.attempt_token) {
           await store.event('provider_boundary_observed', [item.id, finalItem.attempt_token], {
             programId: program.id, itemId: item.id, envelopeId: envelope.id,
@@ -679,6 +705,8 @@ function service({
           });
         } else if (providerBoundaryWasCrossed(e, providerBoundary) || providerBoundary.crossed) {
           await store.finish(item, 'uncertain', 'provider_or_persistence_error');
+        } else if (!called && exact) {
+          await store.finish(item, 'failed', 'single_use_pre_provider_stop');
         } else if (!called) {
           await store.releaseUnsent(item, e.code || 'pre_provider_persist_failed');
         } else if (isPreProviderOutboundFailure(e, providerBoundary)) {
@@ -986,6 +1014,10 @@ function service({
     return store.lock(async () => {
       const item = await store.one('SELECT * FROM acquisition_outbound_items WHERE id=$1', [itemId]);
       if (!item || !['attempted', 'uncertain'].includes(item.status)) fail('item_not_uncertain');
+      if (resolvedTenantId === '10' && outcome === 'not_accepted' && await store.one(
+        "SELECT 1 FROM acquisition_outbound_events WHERE tenant_id='10' AND item_id=$1 AND event_type='emmett_exact_consumed'", [item.id])) {
+        fail('exact_replay_prohibited');
+      }
       if (outcome === 'accepted') {
         const envelope = await store.one('SELECT * FROM acquisition_outbound_envelopes WHERE id=$1', [item.envelope_id]);
         await pool.query(`UPDATE acquisition_mission_outbound_executions SET status='sent',provider_message_id=$3,
@@ -1006,6 +1038,8 @@ function service({
     });
   }
   return {
+    exactCanary: (mode, request, confirm) => require('./emmettExactCanary').run(
+      { store, adapters, prepare, bindApproval, dispatch, validateProgram }, mode, request, confirm),
     authorize,
     bindRecoveryApproval: (input, actor) => require('./anchorEmailRecoveryApproval').bindRecoveryApproval(pool, input, actor, adapters, { now }),
     migrateOperatorDelegatedCapacity,

@@ -119,52 +119,7 @@ async function buildInboxSnapshot(clientId, opts = {}) {
   // remain visible as raw counts, never as inferred message identities.
   const events = await querySafe(
     pool,
-    `WITH recent AS (
-       SELECT client_id, event_type,
-              -- Older webhook rows sometimes used the callback UUID as the message ID.
-              CASE WHEN brevo_message_id = raw_payload->>'uuid'
-                    AND brevo_message_id NOT IN (coalesce(raw_payload->>'messageId',''),
-                        coalesce(raw_payload->>'message_id',''),coalesce(raw_payload->>'message-id',''),
-                        coalesce(raw_payload->>'Message-ID',''))
-                   THEN NULL
-                   ELSE NULLIF(btrim(regexp_replace(btrim(brevo_message_id), '^<([^<>]*)>$', '\\1')), '')
-              END AS message,
-              NULLIF(lower(btrim(recipient_email)), '') AS recipient
-         FROM email_events
-        WHERE client_id = $1
-          AND event_at >= NOW() - INTERVAL '7 days'
-          AND COALESCE(sender_identity_status, 'match') <> 'mismatch'
-     ), messages AS (
-       SELECT client_id, message, recipient,
-              bool_or(event_type = 'sent') AS accepted,
-              bool_or(event_type = 'delivered') AS delivered,
-              bool_or(event_type = 'deferred') AS deferred,
-              bool_or(event_type = 'hard_bounce') AS hard_bounce,
-              bool_or(event_type = 'soft_bounce') AS soft_bounce,
-              bool_or(event_type = 'blocked') AS blocked,
-              bool_or(event_type IN ('opened','open')) AS opened,
-              bool_or(event_type IN ('replied','reply')) AS replied,
-              bool_or(event_type IN ('spam','complaint')) AS complaint
-         FROM recent
-        WHERE message IS NOT NULL AND recipient IS NOT NULL
-        GROUP BY client_id, message, recipient
-     )
-     SELECT count(*) FILTER (WHERE accepted OR delivered)::int AS sends,
-            count(*) FILTER (WHERE accepted)::int AS accepted,
-            count(*) FILTER (WHERE delivered)::int AS delivered,
-            count(*) FILTER (WHERE deferred)::int AS deferred,
-            count(*) FILTER (WHERE hard_bounce)::int AS hard_bounces,
-            count(*) FILTER (WHERE soft_bounce)::int AS soft_bounces,
-            count(*) FILTER (WHERE blocked)::int AS blocked,
-            count(*) FILTER (WHERE hard_bounce OR soft_bounce OR blocked)::int AS bounces,
-            count(*) FILTER (WHERE opened)::int AS opens,
-            count(*) FILTER (WHERE replied)::int AS replies,
-            count(*) FILTER (WHERE complaint)::int AS complaints,
-            (SELECT count(*)::int FROM recent WHERE message IS NULL) AS missing_id,
-            (SELECT count(*)::int FROM recent WHERE recipient IS NULL) AS missing_recipient,
-            EXISTS (SELECT 1 FROM recent WHERE (message IS NULL OR recipient IS NULL)
-              AND event_type IN ('spam','complaint','hard_bounce','soft_bounce','blocked')) AS unresolved_risk
-       FROM messages`,
+    lifecycleSql(),
     [clientId],
     { rows: [] }
   );
@@ -289,6 +244,7 @@ async function buildInboxSnapshot(clientId, opts = {}) {
       blocked: Number(stats.blocked || 0),
       complaints: Number(stats.complaints || 0),
       uniqueOpens: Number(stats.opens || 0),
+      uniqueClicks: Number(stats.clicks || 0),
       uniqueReplies: Number(stats.replies || 0),
       missingProviderIdEvents: Number(stats.missing_id || 0),
       missingRecipientEvents: Number(stats.missing_recipient || 0),
@@ -341,7 +297,73 @@ async function loadQueueProspects(clientId, pool, limit = 80) {
   }));
 }
 
+// Receipts use exactly the snapshot's message identity and lifecycle flags.
+// A missing provider ID cannot establish delivery, even to a unique recipient.
+function lifecycleSql(oneMessage = false) {
+  return `WITH recent AS (
+       SELECT client_id, event_type,
+              -- Older webhook rows sometimes used the callback UUID as the message ID.
+              CASE WHEN brevo_message_id = raw_payload->>'uuid'
+                    AND brevo_message_id NOT IN (coalesce(raw_payload->>'messageId',''),
+                        coalesce(raw_payload->>'message_id',''),coalesce(raw_payload->>'message-id',''),
+                        coalesce(raw_payload->>'Message-ID',''))
+                   THEN NULL
+                   ELSE NULLIF(btrim(regexp_replace(btrim(brevo_message_id), '^<([^<>]*)>$', '\\1')), '')
+              END AS message,
+              NULLIF(lower(btrim(recipient_email)), '') AS recipient
+         FROM email_events
+        WHERE client_id = $1
+          ${oneMessage ? 'AND lower(btrim(recipient_email)) = $2' : "AND event_at >= NOW() - INTERVAL '7 days'"}
+          AND COALESCE(sender_identity_status, 'match') <> 'mismatch'
+     ), messages AS (
+       SELECT client_id, message, recipient,
+              bool_or(event_type = 'sent') AS accepted,
+              bool_or(event_type = 'delivered') AS delivered,
+              bool_or(event_type = 'deferred') AS deferred,
+              bool_or(event_type = 'hard_bounce') AS hard_bounce,
+              bool_or(event_type = 'soft_bounce') AS soft_bounce,
+              bool_or(event_type = 'blocked') AS blocked,
+              bool_or(event_type IN ('opened','open')) AS opened,
+              bool_or(event_type IN ('clicked','click','clicks')) AS clicked,
+              bool_or(event_type IN ('replied','reply')) AS replied,
+              bool_or(event_type IN ('spam','complaint')) AS complaint
+         FROM recent
+        WHERE message IS NOT NULL AND recipient IS NOT NULL
+          ${oneMessage ? 'AND message = $3' : ''}
+        GROUP BY client_id, message, recipient
+     )
+     SELECT count(*) FILTER (WHERE accepted OR delivered)::int AS sends,
+            count(*) FILTER (WHERE accepted)::int AS accepted,
+            count(*) FILTER (WHERE delivered)::int AS delivered,
+            count(*) FILTER (WHERE deferred)::int AS deferred,
+            count(*) FILTER (WHERE hard_bounce)::int AS hard_bounces,
+            count(*) FILTER (WHERE soft_bounce)::int AS soft_bounces,
+            count(*) FILTER (WHERE blocked)::int AS blocked,
+            count(*) FILTER (WHERE hard_bounce OR soft_bounce OR blocked)::int AS bounces,
+            count(*) FILTER (WHERE opened)::int AS opens,
+            count(*) FILTER (WHERE clicked)::int AS clicks,
+            count(*) FILTER (WHERE replied)::int AS replies,
+            count(*) FILTER (WHERE complaint)::int AS complaints,
+            (SELECT count(*)::int FROM recent WHERE message IS NULL) AS missing_id,
+            (SELECT count(*)::int FROM recent WHERE recipient IS NULL) AS missing_recipient,
+            EXISTS (SELECT 1 FROM recent WHERE (message IS NULL OR recipient IS NULL)
+              AND event_type IN ('spam','complaint','hard_bounce','soft_bounce','blocked')) AS unresolved_risk
+       FROM messages`;
+}
+
+async function messageLifecycle(db, clientId, email, providerId) {
+  const message = String(providerId || '').trim().replace(/^<([^<>]*)>$/, '$1').trim();
+  const recipient = String(email || '').trim().toLowerCase();
+  if (!message || !recipient || !clientId) throw Error('Missing message identity');
+  const { rows: [row] } = await db.query(lifecycleSql(true), [clientId, recipient, message]);
+  const { sends, accepted, delivered, deferred, soft_bounces, hard_bounces, blocked,
+    complaints, bounces, opens, clicks, replies } = row;
+  return { sends, accepted, delivered, deferred, soft_bounces, hard_bounces, blocked,
+    complaints, bounces, opens, clicks, replies };
+}
+
 module.exports = {
+  messageLifecycle,
   buildInboxSnapshot,
   loadQueueProspects,
   resolveInboxAge,
