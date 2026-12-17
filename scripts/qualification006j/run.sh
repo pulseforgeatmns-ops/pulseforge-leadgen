@@ -31,7 +31,7 @@ mapfile -t delta < <(git diff --name-only "$base" "$r")
 for file in "${delta[@]}"; do
   [[ "$file" == "$queue" ]] || git diff --exit-code "$r" "$candidate" -- "$file"
 done
-git diff --exit-code "$merge" "$candidate" -- . ':!scripts/qualification006j' ':!test/helpers/admission006j.cjs' ':!test/helpers/exact006j.cjs' ':!test/qualification006iPostgres.test.js' ':!test/qualification006jPostgres.test.js' ":!$queue"
+git diff --exit-code "$merge" "$candidate" -- . ':!scripts/qualification006j' ':!test/helpers/admission006j.cjs' ':!test/helpers/exact006j.cjs' ':!test/qualification006gPostgres.test.js' ':!test/qualification006iPostgres.test.js' ':!test/qualification006jPostgres.test.js' ":!$queue"
 [[ "$(git show -s --format=%P "$merge")" == "$r $six" ]]
 git merge-base --is-ancestor "$merge" "$candidate"
 [[ "$(git show -s --format=%P "$f")" == 1bdf7a90f58d85391d47ff5752bcd66cb0a4bc66 ]]

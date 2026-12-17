@@ -92,7 +92,7 @@ test('006G restricted Brevo lifecycle, source preservation, operational limits a
   const s = await snapshot();
   assert.equal((await owner.query('SELECT id FROM email_events')).rowCount,29);
   assert.deepEqual(s.lifecycle,{uniqueSends:3,providerAccepted:2,delivered:3,deferred:1,blocked:1,
-    hardBounces:1,softBounces:1,uniqueOpens:1,uniqueReplies:1,complaints:1,
+    hardBounces:1,softBounces:1,uniqueOpens:1,uniqueClicks:0,uniqueReplies:1,complaints:1,
     missingProviderIdEvents:2,missingRecipientEvents:1});
   for(const rate of [s.openRate,s.replyRate,s.bounceRate,s.complaintRate]) assert.equal(rate,1/3);
 });
