@@ -1,7 +1,6 @@
 'use strict';
 
-// Operator-only. No HTTP handler. Source captures arrive on stdin. Neither a
-// verifier key nor operator authority may be supplied by the capture bundle.
+// Read-only subject lookup and preview. Approval requires an authenticated session.
 const fs = require('node:fs');
 const { hash, transaction } = require('../services/scoutBoundedAcquisitionBudget');
 const P = require('../services/scoutQueueRecoveryPolicy');
@@ -27,11 +26,9 @@ async function main(pool, args) {
       release:process.env.RENDER_GIT_COMMIT};
   });
   if(result)return result;
-  if(args.length!==1 || !['--plan','--apply'].includes(mode))throw Error('mode');
+  if(args.length!==1 || mode!=='--plan')throw Error('mode');
   const packet=JSON.parse(fs.readFileSync(0,'utf8'));
-  const approval=mode==='--apply' ? JSON.parse(process.env.SCOUT_P0_QUEUE_ADMISSION) : null;
-  if(mode==='--apply' && !approval)throw Error('approval');
-  return processAdmission(pool,packet,approval);
+  return processAdmission(pool,packet);
 }
 if(require.main===module) {
   const pool=require('../db');

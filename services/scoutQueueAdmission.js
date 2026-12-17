@@ -1,9 +1,11 @@
 'use strict';
 
-// Only independently reviewed, first-party organization pages are importable.
-// No HTTP transport, signing key, queue mutation, or authority from queue notes.
-const { createHash, createPublicKey, verify } = require('node:crypto');
-const { canonicalJson } = require('./scoutCandidateTickets');
+// Replay original captures against the retained observations. Only a separate
+// password-confirmed operator session can admit those records.
+const { createHash } = require('node:crypto');
+const fresh = require('../utils/freshConfirmation');
+const { operatorAllowlist, authorizeObjectiveAdmission } = require('./maxReliability/objectiveAdmissionAuthorization');
+const verifier = 'scout_source_replay_v1';
 const { hash, error, transaction } = require('./scoutBoundedAcquisitionBudget');
 const { statementHash } = require('./paigeGovernancePolicy');
 const { extractFacilityBuyerStatements } = require('./scoutFacilityBuyerEvidenceCompletion');
@@ -32,25 +34,26 @@ function ordinary(row) {
   need(!/facility_decision\s*:/i.test(row.notes || ''), 'facility_hold');
 }
 
-function validateReview(row, review, signature, now) {
+function validateReview(row, review, now) {
   ordinary(row);
-  need(exact(review,'tenantId candidateId queueHash verifiedAt verifiedBy pages') &&
+  need(exact(review,'tenantId candidateId queueHash verifiedAt pages') &&
     review.tenantId === '10' && review.candidateId === row.id && review.queueHash === hash(row) &&
-    ref(review.verifiedBy) && instant(review.verifiedAt) <= now &&
+    instant(review.verifiedAt) <= now &&
     Array.isArray(review.pages) && review.pages.length > 0, 'review_scope');
-  let valid = false;
-  try {
-    const root = JSON.parse(process.env.SCOUT_P0_QUEUE_REVIEWER);
-    need(typeof root.publicKey === 'string' && root.publicKey.startsWith('-----BEGIN PUBLIC KEY-----'), 'review_key');
-    const key = createPublicKey(root.publicKey);
-    valid = root.id === review.verifiedBy && key.asymmetricKeyType === 'ed25519' &&
-      typeof signature === 'string' && verify(null, Buffer.from(canonicalJson(review)), key, Buffer.from(signature,'base64'));
-  } catch { /* no configured reviewer or invalid signature */ }
-  need(valid, 'review_signature');
 }
 
-// Reproduce the observed statement with Scout's actual extractors. The reviewer
-// selects the statement hashes. A capture alone never confers verified status.
+async function operator(db,id) {
+  need(operatorAllowlist()?.size===1 && operatorAllowlist().has(id) &&
+    (await authorizeObjectiveAdmission(db,{id},'10')).authorized &&
+    (await db.query("SELECT id FROM users WHERE id=$1 AND active AND role='admin' AND client_id=10",[id])).rowCount===1,
+    'operator');
+}
+
+function receipt(a,decisionId) {
+  const {review,...fields}=a;
+  return {...fields,decisionId,reviewHash:hash(review)};
+}
+
 function materialize(row, review, captures) {
   const domain = resolveOfficialEnrichmentDomain(row);
   const notes = H.extractQualificationEvidenceFromNotes(row.notes);
@@ -90,7 +93,7 @@ function materialize(row, review, captures) {
         [x.candidateId,x.candidate_id,x.provenance?.candidateId].every(v=>v == null || v === row.id), 'identity');
       const body = {tenantId:'10',candidateId:row.id,statement:x.statement,source:p.sourceSystem,
         sourceUrl:p.sourceUrl,observedAt,kind:fact?.kind || 'website_observation'};
-      const metadata = {paigeEvidenceStatus:'verified',verifiedBy:review.verifiedBy,verifiedAt:review.verifiedAt,
+      const metadata = {paigeEvidenceStatus:'verified',verifiedBy:verifier,verifiedAt:review.verifiedAt,
         sourceSystem:p.sourceSystem,sourceRecordId:p.sourceRecordId,capturedAt:p.capturedAt,
         snapshotSha256:p.snapshotSha256,statementHash:sha,reviewHash:hash(review)};
       records.push({id,body,metadata});
@@ -106,10 +109,10 @@ function requireCurrent(a, ctx, row, now) {
     /^[a-f0-9]{40}$/.test(a.release) && Object.entries(ctx.keys).every(([k,v])=>a[k]===v) &&
     a.candidateId === row.id && a.queueHash === hash(row) &&
     instant(a.expiresAt)>now && ref(a.approvalRef) && ref(a.approvedBy), 'admission');
-  need(exact(a,'tenantId programId missionId binding candidateId queueHash release operation expiresAt review signature evidenceHash approvalRef approvedBy planHash'),'admission');
-  const {approvalRef,approvedBy,planHash,...plan} = a;
-  need(planHash===hash(plan) && approvedBy!==a.review?.verifiedBy, 'approval');
-  validateReview(row,a.review,a.signature,now);
+  need(exact(a,'tenantId programId missionId binding candidateId queueHash release operation expiresAt review approvedAt evidenceHash approvalRef approvedBy planHash'),'admission');
+  const {approvalRef,approvedBy,approvedAt,planHash,...plan} = a;
+  need(planHash===hash(plan) && instant(approvedAt)<=now && approvalRef===hash([planHash,approvedBy,approvedAt]), 'approval');
+  validateReview(row,a.review,instant(approvedAt));
 }
 
 async function readCurrent(db,ctx,row,promotionId=null) {
@@ -125,12 +128,17 @@ async function readCurrent(db,ctx,row,promotionId=null) {
     !d.company_id && !d.prospect_id && d.mission_id===ctx.keys.missionId && d.program_id===ctx.keys.programId &&
     r.missionId===d.mission_id && r.programId===d.program_id && decisions.recordHash(r)===d.record_hash,'decision');
   requireCurrent(a,ctx,row,await clock(db));
+  await operator(db,a.approvedBy);
+  const audit = await db.query(`SELECT payload FROM acquisition_outbound_events
+    WHERE id=$1 AND tenant_id='10' AND program_id=$2 AND event_type='scout_admission_approved'`,
+    [a.approvalRef,a.programId]);
+  need(audit.rowCount===1 && hash(audit.rows[0].payload)===hash(receipt(a,d.id)),'approval');
   const ids = r.evidence.map(x=>x.id);
   const {rows:records} = await db.query(`SELECT id,body,metadata FROM knowledge_evidence
     WHERE tenant_id='10' AND id=ANY($1::text[]) ORDER BY array_position($1::text[],id)`,[ids]);
   need(records.length===ids.length && hash(records)===a.evidenceHash &&
     hash(Q.normalizedEvidenceRows({evidence:records.map(({id,body})=>({id,...body}))}))===hash(r.evidence), 'source_changed');
-  // Re-bind the persisted records to the signed selection, even if someone
+  // Re-bind the persisted records to the approved selection, even if someone
   // changed both the stored metadata and the copy on a decision.
   const selected = a.review.pages.flatMap(page=>page.statements.map(sha=>({page,sha})));
   need(selected.length===records.length && records.every(({id,body,metadata},i)=>{
@@ -138,7 +146,7 @@ async function readCurrent(db,ctx,row,promotionId=null) {
     return body.tenantId==='10' && body.candidateId===row.id && body.source===page.sourceSystem &&
       body.sourceUrl===page.sourceUrl && statementHash(body.statement)===sha &&
       metadata.statementHash===sha && metadata.reviewHash===hash(a.review) &&
-      metadata.paigeEvidenceStatus==='verified' && metadata.verifiedBy===a.review.verifiedBy &&
+      metadata.paigeEvidenceStatus==='verified' && metadata.verifiedBy===verifier &&
       metadata.verifiedAt===a.review.verifiedAt && metadata.sourceRecordId===page.sourceRecordId &&
       metadata.snapshotSha256===page.snapshotSha256 && metadata.sourceSystem===page.sourceSystem &&
       metadata.capturedAt===page.capturedAt &&
@@ -147,33 +155,40 @@ async function readCurrent(db,ctx,row,promotionId=null) {
   return {id:d.id,evidence:r.evidence,slot:hash([hash(row),d.record_hash])};
 }
 
-// Only the offline operator entry point calls this. Preview never writes. The
-// separate operator approval pins the exact review, policy, operation and expiry.
-async function processAdmission(pool, packet, approval=null) {
+async function processAdmission(pool, packet, approval=null, actor=null) {
   const P = require('./scoutQueueRecoveryPolicy');
+  if (approval) {
+    need(exact(approval,'planHash') && actor?.role==='admin','approval');
+    await operator(pool,actor.id);
+    need(await fresh.consume(pool,{sessionId:actor.sessionId,userId:actor.id,
+      purpose:'scout_queue_admission',planHash:approval.planHash}),'confirmation');
+  }
   return transaction(pool, async db=>{
     if (!approval) await db.query('SET TRANSACTION READ ONLY');
     else await db.query("SELECT pg_advisory_xact_lock(hashtextextended('scout:10:queue-only:v1',0))");
     need(process.env.SCOUT_P0_QUEUE_ENABLED !== 'true','active');
-    need(exact(packet,'review signature captures expiresAt operation') && packet.operation===operation,'operation');
-    const {review,signature,captures,expiresAt} = packet;
+    need(exact(packet,'review captures expiresAt operation') && packet.operation===operation,'operation');
+    const {review,captures,expiresAt} = packet;
     const ctx = await P.binding(db);
     const row = (await P.candidates(db,ctx,approval ? review.candidateId : null))
       .find(x=>x.row.id===review.candidateId)?.row;
     need(row,'candidate');
     const now = await clock(db);
-    validateReview(row,review,signature,now);
+    validateReview(row,review,now);
     P.preliminary(row,ctx);
     const {records,evidence} = materialize(row,review,captures);
     const plan = {...ctx.keys,candidateId:row.id,queueHash:hash(row),release:process.env.RENDER_GIT_COMMIT,
-      operation,expiresAt,review,signature,evidenceHash:hash(records)};
+      operation,expiresAt,review,evidenceHash:hash(records)};
     need(instant(expiresAt)>now && /^[0-9a-f]{40}$/.test(plan.release),'expiry');
     need(!await decisions.latestDecision(db,{tenantId:'10',candidateId:row.id}), 'admission_conflict');
-    const summary = {applied:false,planHash:hash(plan),candidateHash:hash(row.id),evidenceCount:records.length,
-      operation,release:plan.release,binding:plan.binding,expiresAt,reviewHash:hash(review)};
+    const summary = {...ctx.keys,candidateId:row.id,evidenceHash:plan.evidenceHash,
+      sources:records.map(({body,metadata})=>({...body,...metadata})),applied:false,planHash:hash(plan),candidateHash:hash(row.id),evidenceCount:records.length,
+      operation,release:plan.release,expiresAt,reviewHash:hash(review)};
     if (!approval) return summary;
-    need(exact(approval,'planHash approvalRef approvedBy') && approval.planHash===summary.planHash,'approval');
-    const admission = {...plan,...approval};
+    need(approval.planHash===summary.planHash,'approval');
+    const approvedAt = new Date(now).toISOString(), approvedBy = actor.id;
+    const admission = {...plan,planHash:summary.planHash,approvedBy,approvedAt,
+      approvalRef:hash([summary.planHash,approvedBy,approvedAt])};
     requireCurrent(admission,ctx,row,now);
     for (const {id,body,metadata} of records) {
       await db.query(`INSERT INTO knowledge_evidence(tenant_id,id,body,metadata,created_at,updated_at)
@@ -185,6 +200,9 @@ async function processAdmission(pool, packet, approval=null) {
       missionId:plan.missionId,programId:plan.programId,disposition:evaluation.disposition,
       policyVersions:{scoutQueueAdmission:admission}});
     need(decision.persisted,'decision');
+    await db.query(`INSERT INTO acquisition_outbound_events(id,tenant_id,program_id,event_type,payload)
+      VALUES($1,'10',$2,'scout_admission_approved',$3)`,
+      [admission.approvalRef,plan.programId,receipt(admission,decision.id)]);
     await readCurrent(db,await P.binding(db),row);
     return {...summary,applied:true,decisionId:decision.id};
   });

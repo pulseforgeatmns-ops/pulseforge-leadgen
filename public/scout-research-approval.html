@@ -91,6 +91,14 @@
       <button id="installGrant" class="primary" type="button" disabled>Install grant…</button>
     </div>
   </section>
+  <section class="card" aria-labelledby="queueHeading">
+    <h2 id="queueHeading">Tenant 10 inventory admission</h2>
+    <p>Compare each extracted statement with the original page and confirm facility fit. Admission creates a permanent decision. Scheduling, spending and outreach stay disabled.</p>
+    <label>Original capture packet <input id="queuePacket" type="file" accept=".json"></label>
+    <button type="button" id="queuePreview">Preview candidate</button>
+    <pre id="queueResult" aria-live="polite"></pre>
+    <button type="button" id="queueApprove" hidden>Review admission</button>
+  </section>
 </main>
 
 <dialog id="confirmDialog" aria-labelledby="confirmTitle" aria-describedby="confirmDescription">

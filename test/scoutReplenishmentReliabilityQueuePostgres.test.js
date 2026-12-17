@@ -14,6 +14,9 @@ const targeting = require('../config/anchorTriggerEventTargeting');
 const {targetingStrategyHash,resolveTriggerEventTargeting} = require('../packages/acquisition-mission/AnchorTriggerEventTargeting');
 
 const schema = `
+CREATE TABLE users(id int primary key,client_id int,active boolean,role text);
+INSERT INTO users VALUES (71,10,true,'admin');
+CREATE TABLE "session"(sid text primary key,expire timestamptz,sess json);
 CREATE TABLE clients(id integer,active boolean,service_area text);
 INSERT INTO clients VALUES (10,true,'Manchester, NH');
 CREATE TABLE acquisition_outbound_programs(id text,tenant_id text,mode text,source_mission_id text,policy jsonb,authorized_at timestamptz);
@@ -102,17 +105,20 @@ test('Scout fixed queue recovery under the production restrictions', {timeout:12
   const days = P.dates(start);
   const quote = {verified:true,maxMicros:200000,reference:'fixture-contract',verifiedAt:'2026-12-01T12:00:00Z',validUntil:'2026-12-24T12:00:00Z'};
   const crypto = require('node:crypto');
-  const {canonicalJson} = require('../services/scoutCandidateTickets');
+  const fresh = require('../utils/freshConfirmation');
   const {operation,processAdmission} = require('../services/scoutQueueAdmission');
   const {hash:queueHash} = require('../services/scoutBoundedAcquisitionBudget');
   const {statementHash} = require('../services/paigeGovernancePolicy');
   const {persistDiscoveredCompanies} = require('../services/maxOutboundControlLoop');
   const {GovernedOutboundStore} = require('../services/governedOutboundStore');
   const B = require('../services/scoutFacilityBuyerEvidenceCompletion');
-  const {privateKey,publicKey} = crypto.generateKeyPairSync('ed25519');
-  env.SCOUT_P0_QUEUE_REVIEWER = JSON.stringify({id:'independent-reviewer',
-    publicKey:publicKey.export({format:'pem',type:'spki'})});
-  const sign = review => crypto.sign(null,Buffer.from(canonicalJson(review)),privateKey).toString('base64');
+  env.MAX_OBJECTIVE_AUTHORITY_USER_IDS='71';
+  async function confirmed(planHash) {
+    const actor={id:'71',role:'admin',sessionId:crypto.randomUUID()};
+    const freshConfirmation={...fresh.marker(actor.id,'scout_queue_admission'),planHash};
+    await q(`INSERT INTO "session" VALUES($1,now()+interval '1 hour',$2)`,[actor.sessionId,{freshConfirmation}]);
+    return actor;
+  }
   const reviewed = row => {
     const sourceUrl = 'https://'+row.domain+'/';
     const statements = [
@@ -120,16 +126,16 @@ test('Scout fixed queue recovery under the production restrictions', {timeout:12
       'The facilities director purchases cleaning services for '+row.company+'.',
     ];
     const text = '<html><body><p>'+statements.join(' ')+'</p></body></html>';
-    const review = {tenantId:'10',candidateId:row.id,queueHash:queueHash(row),verifiedBy:'independent-reviewer',
+    const review = {tenantId:'10',candidateId:row.id,queueHash:queueHash(row),
       verifiedAt:'2026-12-16T20:00:00Z',pages:[{sourceSystem:'company_website',sourceRecordId:'snapshot-'+row.id,
         sourceUrl,snapshotSha256:crypto.createHash('sha256').update(text).digest('hex'),
         capturedAt:'2026-12-16T19:30:00Z',statements:statements.map(statementHash)}]};
-    return {operation,expiresAt:'2026-12-23T00:00:00Z',review,signature:sign(review),captures:[text]};
+    return {operation,expiresAt:'2026-12-23T00:00:00Z',review,captures:[text]};
   };
   const submit = async packet=>{
     const plan = await processAdmission(db,packet);
     assert.equal(plan.applied,false);
-    return processAdmission(db,packet,{planHash:plan.planHash,approvalRef:'approval-'+packet.review.candidateId,approvedBy:'operator'});
+    return processAdmission(db,packet,{planHash:plan.planHash},await confirmed(plan.planHash));
   };
   let batch;
   const approved = proposal => ({...proposal,release:env.RENDER_GIT_COMMIT,approvalRef:'test-only',start,
@@ -196,7 +202,7 @@ test('Scout fixed queue recovery under the production restrictions', {timeout:12
     assert.deepEqual(results.map(r=>r.status).sort(),['already_claimed','replenished']);
     assert.deepEqual([hunter,bouncer],[1,1]);
     assert.equal((await run()).status,'already_claimed');
-    assert.deepEqual((await q('SELECT event_type FROM acquisition_outbound_events ORDER BY 1')).map(r=>r.event_type),
+    assert.deepEqual((await q("SELECT event_type FROM acquisition_outbound_events WHERE event_type LIKE 'scout_queue_%' ORDER BY 1")).map(r=>r.event_type),
       ['scout_queue_claim','scout_queue_handoff','scout_queue_outcome','scout_queue_promotion']);
     assert.equal((await q('SELECT disposition FROM acquisition_candidate_decisions'))[0].disposition,'pursue');
     assert.equal((await q('SELECT * FROM acquisition_outbound_items')).length,0);
@@ -425,11 +431,9 @@ test('Scout fixed queue recovery under the production restrictions', {timeout:12
     assert.equal(report.eligible,0);
     assert.equal(report.proposal,null);
     const packet = batch[0], {review} = packet;
-    const fake = crypto.generateKeyPairSync('ed25519');
-    const forged = crypto.sign(null,Buffer.from(canonicalJson(review)),fake.privateKey).toString('base64');
     const check = async (input,reason)=>assert.rejects(processAdmission(db,input),{code:'scout_queue_'+reason});
-    await check({...packet,signature:forged}, 'review_signature');
-    await check({...packet,review:{...review,verifiedBy:'scout'}},'review_signature');
+    await check({...packet,approvedBy:'71'}, 'operation');
+    await check({...packet,review:{...review,verifiedBy:'scout'}},'review_scope');
     await check({...packet,captures:['fabricated claim']}, 'snapshot');
     await check({...packet,operation:'outbound'},'operation');
     await check({...packet,review:{...review,candidateId:batch[1].review.candidateId}},'review_scope');
@@ -440,13 +444,17 @@ test('Scout fixed queue recovery under the production restrictions', {timeout:12
       [{statements:[statementHash('generated') ]},'statement'],[{statements:[page.statements[0]]},'insufficient_verified'],
       [{sourceRecordId:''},'snapshot'],[{statements:[page.statements[0],page.statements[0]]},'statement']]){
       const invalid={...review,pages:[{...page,...patch}]};
-      await check({...packet,review:invalid,signature:sign(invalid)},code);
+      await check({...packet,review:invalid},code);
     }
     const preview=await processAdmission(db,packet);
-    const auth={planHash:preview.planHash,approvalRef:'test',approvedBy:'operator'};
-    await assert.rejects(processAdmission(db,packet,{...auth,approvedBy:review.verifiedBy}),{code:'scout_queue_approval'});
-    await q("UPDATE acquisition_outbound_programs SET policy='{\"version\":2}'");
+    const auth={planHash:preview.planHash};
     await assert.rejects(processAdmission(db,packet,auth),{code:'scout_queue_approval'});
+    const actor=await confirmed(auth.planHash);
+    await assert.rejects(processAdmission(db,packet,{planHash:'f'.repeat(64)},actor),{code:'scout_queue_confirmation'});
+    await assert.rejects(processAdmission(db,packet,auth,{...actor,id:'72'}),{code:'scout_queue_operator'});
+    await q("UPDATE acquisition_outbound_programs SET policy='{\"version\":2}'");
+    await assert.rejects(processAdmission(db,packet,auth,actor),{code:'scout_queue_approval'});
+    await assert.rejects(processAdmission(db,packet,auth,actor),{code:'scout_queue_confirmation'});
     await q("UPDATE acquisition_outbound_programs SET policy='{}'");
     await q("UPDATE acquisition_missions SET payload=jsonb_set(payload,'{researchOnly}','true')");
     await check(packet,'mission');
@@ -469,7 +477,12 @@ test('Scout fixed queue recovery under the production restrictions', {timeout:12
     assert.equal(decision.record.policyVersions.scoutQueueAdmission.operation,operation);
     const [raw]=await q('SELECT * FROM knowledge_evidence LIMIT 1');
     assert.equal(raw.metadata.sourceRecordId,packet.review.pages[0].sourceRecordId);
-    assert.equal(raw.metadata.verifiedBy,packet.review.verifiedBy);
+    assert.equal(raw.metadata.verifiedBy,'scout_source_replay_v1');
+    const receipts=await q("SELECT payload FROM acquisition_outbound_events WHERE event_type='scout_admission_approved'");
+    assert.equal(receipts.length,1);
+    assert.equal(receipts[0].payload.approvedBy,'71');
+    assert.equal(receipts[0].payload.decisionId,decision.id);
+    assert.equal(receipts[0].payload.evidenceHash,decision.record.policyVersions.scoutQueueAdmission.evidenceHash);
     assert.equal(raw.metadata.verifiedAt,packet.review.verifiedAt);
     assert.equal(raw.metadata.statementHash,statementHash(raw.body.statement));
     for(const p of batch.slice(1))await submit(p);
@@ -482,6 +495,15 @@ test('Scout fixed queue recovery under the production restrictions', {timeout:12
     time=start+'T22:01:00Z';
     await q("UPDATE acquisition_candidate_decisions SET record=jsonb_set(record,'{policyVersions,scoutQueueAdmission,operation}','\"discovery\"')");
     await assert.rejects(run(),{code:'scout_queue_manifest'});
+    assert.deepEqual([hunter,bouncer],[0,0]);
+  });
+  await t.test('missing operator authority or changed receipt invalidates admission',async()=>{
+    await reset();
+    await q("UPDATE users SET active=false");
+    assert.equal((await P.inspect(db)).eligible,0);
+    await q("UPDATE users SET active=true");
+    await q("UPDATE acquisition_outbound_events SET payload=payload-'approvedAt' WHERE event_type='scout_admission_approved'");
+    assert.equal((await P.inspect(db)).eligible,0);
     assert.deepEqual([hunter,bouncer],[0,0]);
   });
   await t.test('revocation between lookup, verification and promotion always stops the next effect',async()=>{

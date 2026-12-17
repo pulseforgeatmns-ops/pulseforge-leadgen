@@ -271,6 +271,18 @@ test('Scout research approval and Remember me (synthetic Tenant 10)', { timeout:
     assert.equal(revoked.status, 200);
   });
 
+  await t.test('admission needs a password confirmation for one exact preview', async () => {
+    const { cookie } = await h.loginAs(ADMIN);
+    const purpose = 'scout_queue_admission', planHash = 'a'.repeat(64);
+    const body = { purpose, password:h.fixturePassword };
+    assert.equal((await http(CONFIRM, {method:'POST',cookie,body})).status,400);
+    assert.equal((await http(CONFIRM, {method:'POST',cookie,body:{...body,planHash}})).status,200);
+    const use = digest => fresh.consume(pool,{sessionId:h.sidOf(cookie),userId:ADMIN.id,purpose,planHash:digest});
+    assert.equal(await use('b'.repeat(64)),false);
+    assert.equal(await use(planHash),true);
+    assert.equal(await use(planHash),false);
+  });
+
   await t.test('password confirmation is single-use, expires at exactly two minutes and dies with logout or re-login', async () => {
     assert.equal(fresh.VALID_MS, 120000);
     const x = await h.loginAs(ADMIN);

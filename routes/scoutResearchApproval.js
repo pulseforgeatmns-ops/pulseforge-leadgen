@@ -1,6 +1,6 @@
 'use strict';
 
-// Admin-only, display-only shell for the SPEC-SCOUT-P0-003 research mission and
+// Admin-only shell for the SPEC-SCOUT-P0-003 research mission and
 // research-only grant. The existing POST /api/v1/tenant-outreach/anchor-program
 // research-mission/* and research-only-grant/* endpoints remain the sole
 // authority; this router serves the page, a non-secret identity summary, and the
@@ -51,6 +51,30 @@ function createScoutResearchApprovalRouter({ pool, env = process.env } = {}) {
       rememberedSession: Boolean(req.session?.remembered), freshConfirmationSeconds: fresh.VALID_MS / 1000 });
   });
 
+  // This separate action can only append evidence and a candidate decision.
+  router.post('/api/v1/admin/scout-research-approval/queue-admission/:mode', ...adminOnly,
+    express.json({ limit: '5mb', strict: true }), async (req, res) => {
+      guard(res);
+      const approve = req.params.mode === 'approve';
+      if (!sameOrigin(req, env) || (!approve && req.params.mode !== 'preview') ||
+          Object.keys(req.body || {}).sort().join(',') !== (approve ? 'packet,planHash' : 'packet'))
+        return res.status(403).json({error:'scout_queue_request'});
+      try {
+        const actor = require('../services/anchorCrmPreparationAction').actorFromRequest(req);
+        if (approve) req.session = null; // never save a consumed confirmation back
+        const { controls } = require('../services/scoutQueueRecoveryPolicy');
+        if (process.env.RENDER_SERVICE_ID !== 'srv-dbtgtp3bc2fs73f5ukr0' ||
+            !Object.entries(controls).every(([k,v])=>process.env[k]===v) ||
+            !(await db().query("SELECT current_database()='pulseforge_production' AND current_user='pulseforge_runtime' ok")).rows[0].ok)
+          return res.status(403).json({error:'scout_queue_scope'});
+        const { processAdmission } = require('../services/scoutQueueAdmission');
+        return res.json(await processAdmission(db(),req.body.packet,approve ? {planHash:req.body.planHash} : null,actor));
+      } catch (e) {
+        const error = /^scout_queue_[a-z_]+$/.test(e.code) ? e.code : 'admission_failed';
+        return res.status(409).json({error});
+      }
+    });
+
   // Password step-up. Required by the research install endpoints for every
   // session, remembered or not. Never echoes the password or any token.
   router.post(CONFIRM_PATH, express.json({ limit: '4kb', strict: true }), ...adminOnly, async (req, res) => {
@@ -59,6 +83,9 @@ function createScoutResearchApprovalRouter({ pool, env = process.env } = {}) {
     const user = req.session?.user;
     const purpose = req.body?.purpose, password = req.body?.password;
     if (!user?.id || !fresh.PURPOSES.includes(purpose) || typeof password !== 'string' || !password || password.length > 1024)
+      return res.status(400).json({ error: 'fresh_confirmation_invalid' });
+    if (purpose === 'scout_queue_admission' &&
+        (typeof req.body.planHash !== 'string' || !/^[a-f0-9]{64}$/.test(req.body.planHash)))
       return res.status(400).json({ error: 'fresh_confirmation_invalid' });
     const locked = fresh.lockedUntil(user.id);
     if (locked) return res.status(429).json({ error: 'fresh_confirmation_locked', retryAfterSeconds: Math.ceil((locked - Date.now()) / 1000) });
@@ -71,6 +98,7 @@ function createScoutResearchApprovalRouter({ pool, env = process.env } = {}) {
     if (!ok) { fresh.recordFailure(user.id); return res.status(401).json({ error: 'fresh_confirmation_rejected' }); }
     fresh.clearFailures(user.id);
     req.session.freshConfirmation = fresh.marker(user.id, purpose);
+    if (purpose === 'scout_queue_admission') req.session.freshConfirmation.planHash = req.body.planHash;
     try { await new Promise((resolve, reject) => req.session.save(error => error ? reject(error) : resolve())); }
     catch { return res.status(503).json({ error: 'fresh_confirmation_unavailable' }); }
     return res.json({ confirmed: true, purpose, validForSeconds: fresh.VALID_MS / 1000, singleUse: true });
