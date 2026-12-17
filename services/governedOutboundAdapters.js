@@ -206,7 +206,10 @@ function adapters(pool, dependencies = {}) {
     const programTotals = await pool.query(`SELECT count(*)::int AS total
       FROM acquisition_outbound_items i
       JOIN acquisition_outbound_envelopes e ON e.id=i.envelope_id
-      WHERE e.program_id=$1 AND i.attempted_at IS NOT NULL`, [program.id]).catch(() => ({ rows: [{ total: 0 }] }));
+      WHERE e.program_id=$1 AND i.attempted_at IS NOT NULL`, [program.id]).catch(error => {
+      if (program.policy.exactCanary) throw error;
+      return { rows: [{ total: 0 }] };
+    });
 
     const grantWindow = {
       startHour: program.policy.startHour ?? 9,
@@ -488,11 +491,26 @@ function adapters(pool, dependencies = {}) {
     loadMission, contact, infrastructure, prepare, prepared, liveGate, validateTenant: tenant, sendFor,
     // Route the replacement through the same durable revision handler. The
     // callback runs the governed Paige evidence pipeline, never a generator.
-    reviseExact: async (snapshot, program, scope, runPaige) => {
-      if (tenantId !== '10' || snapshot.mission.id !== scope.missionId) fail('exact_revision_scope');
+    reviseExact: async (snapshot, program, scope, runPaige, { p, reviewHash } = {}) => {
+      if (tenantId !== '10' || scope.tenantId !== tenantId || snapshot.mission.id !== scope.missionId
+        || program.tenant_id !== tenantId || program.mode !== 'shadow' || program.id !== scope.predecessor
+        || program.policy_hash !== scope.policyHash || hash(program.policy) !== scope.policyHash
+        || String(program.authorized_by) !== String(scope.operatorId)
+        || p?.tenantId !== tenantId || p.dailyCap !== 1 || p.totalCap !== 1
+        || p.exactCanary?.binding !== hash(scope) || p.exactCanary.approval !== scope.approval
+        || hash({ scope, policy:p, scopeHash:program.scope_hash }) !== reviewHash) fail('exact_revision_scope');
+      // The predecessor must be expired. Plan against the reviewed window and
+      // the same attempt ledger that stageProgram will bind after revision.
+      const { outboundProgramId } = require('./governedOutboundStore');
+      const planning = {
+        id: outboundProgramId(p, program.scope_hash, String(scope.operatorId)),
+        tenant_id: tenantId, policy: p,
+      };
+      const { snapshot: infrastructureSnapshot } = await infrastructure(planning);
       const runtime = await runtimeFor();
+      if (!runtime.engine().get(scope.missionId, tenantId)) fail('exact_revision_mission_unavailable');
       return route(runtime, snapshot.mission.id, program, amo.EXECUTION_INTENTS.REVISE_PREPARED_OUTREACH, {
-        runPaige, infrastructureSnapshot: (await infrastructure(program)).snapshot,
+        runPaige, infrastructureSnapshot,
         runEmmett: dependencies.runEmmett, durableTaskKey: 'emmett-exact-revision:' + hash(scope),
       });
     },
