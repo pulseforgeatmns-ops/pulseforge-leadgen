@@ -223,6 +223,25 @@ function projectionRowFromDb(row = {}) {
 
 async function ensureOperationalizationSchema(pool = defaultPool()) {
   if (require('../utils/runtimeSchema').managedSchema()) return;
+  if (process.env.PF_PREPARED_RUNTIME_SCHEMA === '1') {
+    const ready = require('../utils/preparedRuntimeSchema');
+    await ready.requireColumns(pool, 'prospects', [
+      'acquisition_knowledge_object_id', 'acquisition_projection_id',
+      'acquisition_source', 'acquisition_metadata',
+    ]);
+    await ready.requireColumns(pool, 'companies', [
+      'industry', 'location', 'website', 'acquisition_metadata',
+    ]);
+    await ready.requireColumns(pool, 'acquisition_prospect_projections', [
+      'id', 'tenant_id', 'client_id', 'acquisition_knowledge_object_id',
+      'prospect_id', 'company_id', 'provenance', 'epistemic_state',
+      'validation_state', 'status',
+    ]);
+    for (const index of ['acquisition_prospect_projections_tenant_status_idx',
+      'acquisition_prospect_projections_prospect_idx',
+      'prospects_ak_object_tenant_idx']) await ready.requireNamedIndex(pool, index);
+    return;
+  }
   await pool.query(`
     CREATE EXTENSION IF NOT EXISTS pgcrypto;
 
