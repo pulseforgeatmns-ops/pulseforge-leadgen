@@ -1,3 +1,7 @@
+## Unreleased — Emmett contact verification
+
+- [SPEC-117](docs/specs/SPEC-117_Emmett_Outbound_Infrastructure_Intelligence.md) adds [one governed Bouncer verification](docs/engineering/EMMETT-P0-CONTACT-VERIFICATION.md) for an approved, qualified Tenant 10 CRM contact. Scout stays paused. A durable claim prevents a second request after a crash, timeout or approval change.
+
 ## Unreleased — Emmett delivery reporting
 
 - [SPEC-117](docs/specs/SPEC-117_Emmett_Outbound_Infrastructure_Intelligence.md) counts a provider message once per tenant and recipient in the seven-day inbox snapshot. Acceptance and delivery remain separate. Repeated callbacks no longer inflate lifecycle counts. Events missing a usable message ID or recipient appear separately.
