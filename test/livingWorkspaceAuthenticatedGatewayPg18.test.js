@@ -312,6 +312,67 @@ test('004S/004T authenticated Express and durable review, disposable PostgreSQL 
       challengeId:challenge.body.challengeId,csrfToken:challenge.body.csrfToken,
       action:'approve_content_review'},manager)).body.ok,false);
   });
+  await t.test('006G canonical evidence changes invalidate confirmation and prior review without delivery',async()=>{
+    await admin.query('CREATE TABLE email_events(id bigint GENERATED ALWAYS AS IDENTITY)');
+    const {artifactId,revision}=await readyDraft(manager,'evidence-change');
+    const operation=async(name,extra={})=>(await send(manager,name,emptyScope({artifactId,...extra}))).body;
+    const challenge=async()=>(await post(base,'/isolated-lw/review-challenge',{artifactId},manager)).body;
+    const confirm=async({challengeId,csrfToken})=>(await post(base,'/isolated-lw/review-confirm',
+      {challengeId,csrfToken,action:'approve_content_review'},manager)).body;
+    const history=async()=>(await admin.query(`SELECT * FROM living_workspace_email_content_reviews
+      WHERE artifact_id=$1`,[artifactId])).rows;
+    const crm=async()=>(await admin.query('SELECT xmin::text,* FROM prospects ORDER BY id')).rows;
+    const change=async address=>admin.query(`UPDATE prospects SET email=$1,
+      acquisition_metadata=jsonb_set(acquisition_metadata,'{contactResolution,bestEmail}',to_jsonb($1::text))
+      WHERE id=$2`,[address,GOOD]);
+    const refresh=async (previous,key)=>{
+      const before=await crm();
+      const current=await readCanonicalCrmEvidence({db:admin,tenantId:'10',recipientRef:GOOD});
+      const result=await operation('refreshRecipientEvidence',{revisionId:previous.id,recipientRef:GOOD,
+        recipientEvidenceVersion:current.evidenceVersion,recipientEvidenceDigest:evidenceDigest(current),
+        idempotencyKey:key});
+      assert.equal(result.ok,true);
+      assert.deepEqual(await crm(),before);
+      const next=(await operation('getDraft')).revision;
+      assert.notEqual(next.id,previous.id);
+      assert.equal(next.contentDigest,previous.contentDigest);
+      assert.equal((await operation('getReadiness')).readiness.state,'ready_for_content_review');
+      return next;
+    };
+    const review=async revision=>{
+      const fresh=await challenge();
+      const {receipt}=await confirm(fresh);
+      assert.equal(receipt.revisionId,revision.id);
+      assert.equal(receipt.sendAuthority,false);
+      assert.equal(receipt.authorityScope,'content_review_only');
+      assert.equal(findValidExecutionApproval([{kind:'content_review',payload:receipt}],'m10'),null);
+      assert.equal((await confirm(fresh)).ok,false);
+      assert.equal((await operation('getReadiness')).readiness.state,'content_review_approved');
+    };
+    try {
+      const stale=await challenge();
+      assert.ok(stale.challengeId);
+      await change('changed@northgatebakery.com');
+      assert.equal((await confirm(stale)).ok,false);
+      assert.equal((await history()).length,0);
+      const second=await refresh(revision,'first-evidence-change');
+      await review(second);
+      const first=await history();
+      assert.equal(first.length,1);
+      await change('updated@northgatebakery.com');
+      assert.deepEqual((await operation('getReadiness')).readiness.blockers,
+        ['recipient_evidence_changed_revision_required']);
+      assert.equal((await challenge()).ok,false);
+      const third=await refresh(second,'second-evidence-change');
+      assert.deepEqual(await history(),first);
+      await review(third);
+      const both=await history();
+      assert.equal(both.length,2);
+      assert.deepEqual(both.filter(r=>r.revision_id===second.id),first);
+      assert.equal((await admin.query('SELECT id FROM email_events')).rowCount,0);
+    } finally {await change('mara@northgatebakery.com');}
+  });
+
   await t.test('concurrent confirmations commit one review and retain one-use history',async()=>{
     const fresh=await readyDraft(manager,'concurrent-review');
     const challenge=await post(base,'/isolated-lw/review-challenge',
