@@ -114,20 +114,59 @@ async function buildInboxSnapshot(clientId, opts = {}) {
   );
   const client = clientRes.rows[0] || { id: clientId };
 
+  // One Brevo request can have several recipients and many webhook rows.
+  // Keep lifecycle flags independent of arrival order. Unattributed events
+  // remain visible as raw counts, never as inferred message identities.
   const events = await querySafe(
     pool,
-    `SELECT
-        COUNT(*) FILTER (WHERE event_type IN ('sent','delivered'))::int AS sends,
-        COUNT(*) FILTER (WHERE event_type IN ('hard_bounce','soft_bounce','blocked'))::int AS bounces,
-        COUNT(*) FILTER (WHERE event_type IN ('opened','open'))::int AS opens,
-        COUNT(*) FILTER (WHERE event_type IN ('replied','reply'))::int AS replies,
-        COUNT(*) FILTER (WHERE event_type IN ('spam','complaint'))::int AS complaints
-      FROM email_events
-      WHERE client_id = $1
-        AND event_at >= NOW() - INTERVAL '7 days'
-        AND COALESCE(sender_identity_status, 'match') <> 'mismatch'`,
+    `WITH recent AS (
+       SELECT client_id, event_type,
+              -- Older webhook rows sometimes used the callback UUID as the message ID.
+              CASE WHEN brevo_message_id = raw_payload->>'uuid'
+                    AND brevo_message_id NOT IN (coalesce(raw_payload->>'messageId',''),
+                        coalesce(raw_payload->>'message_id',''),coalesce(raw_payload->>'message-id',''),
+                        coalesce(raw_payload->>'Message-ID',''))
+                   THEN NULL
+                   ELSE NULLIF(btrim(regexp_replace(btrim(brevo_message_id), '^<([^<>]*)>$', '\\1')), '')
+              END AS message,
+              NULLIF(lower(btrim(recipient_email)), '') AS recipient
+         FROM email_events
+        WHERE client_id = $1
+          AND event_at >= NOW() - INTERVAL '7 days'
+          AND COALESCE(sender_identity_status, 'match') <> 'mismatch'
+     ), messages AS (
+       SELECT client_id, message, recipient,
+              bool_or(event_type = 'sent') AS accepted,
+              bool_or(event_type = 'delivered') AS delivered,
+              bool_or(event_type = 'deferred') AS deferred,
+              bool_or(event_type = 'hard_bounce') AS hard_bounce,
+              bool_or(event_type = 'soft_bounce') AS soft_bounce,
+              bool_or(event_type = 'blocked') AS blocked,
+              bool_or(event_type IN ('opened','open')) AS opened,
+              bool_or(event_type IN ('replied','reply')) AS replied,
+              bool_or(event_type IN ('spam','complaint')) AS complaint
+         FROM recent
+        WHERE message IS NOT NULL AND recipient IS NOT NULL
+        GROUP BY client_id, message, recipient
+     )
+     SELECT count(*) FILTER (WHERE accepted OR delivered)::int AS sends,
+            count(*) FILTER (WHERE accepted)::int AS accepted,
+            count(*) FILTER (WHERE delivered)::int AS delivered,
+            count(*) FILTER (WHERE deferred)::int AS deferred,
+            count(*) FILTER (WHERE hard_bounce)::int AS hard_bounces,
+            count(*) FILTER (WHERE soft_bounce)::int AS soft_bounces,
+            count(*) FILTER (WHERE blocked)::int AS blocked,
+            count(*) FILTER (WHERE hard_bounce OR soft_bounce OR blocked)::int AS bounces,
+            count(*) FILTER (WHERE opened)::int AS opens,
+            count(*) FILTER (WHERE replied)::int AS replies,
+            count(*) FILTER (WHERE complaint)::int AS complaints,
+            (SELECT count(*)::int FROM recent WHERE message IS NULL) AS missing_id,
+            (SELECT count(*)::int FROM recent WHERE recipient IS NULL) AS missing_recipient,
+            EXISTS (SELECT 1 FROM recent WHERE (message IS NULL OR recipient IS NULL)
+              AND event_type IN ('spam','complaint','hard_bounce','soft_bounce','blocked')) AS unresolved_risk
+       FROM messages`,
     [clientId],
-    { rows: [{ sends: 0, bounces: 0, opens: 0, replies: 0, complaints: 0 }] }
+    { rows: [] }
   );
   const stats = events.rows[0] || {};
 
@@ -240,6 +279,23 @@ async function buildInboxSnapshot(clientId, opts = {}) {
     sentYesterday: Number(yesterdayRes.rows[0]?.sent_yesterday || 0),
     historicalDailyAvg: Number(avgRes.rows[0]?.historical_daily_avg || 0),
     recentSends: sends,
+    lifecycle: {
+      uniqueSends: sends,
+      providerAccepted: Number(stats.accepted || 0),
+      delivered: Number(stats.delivered || 0),
+      deferred: Number(stats.deferred || 0),
+      softBounces: Number(stats.soft_bounces || 0),
+      hardBounces: Number(stats.hard_bounces || 0),
+      blocked: Number(stats.blocked || 0),
+      complaints: Number(stats.complaints || 0),
+      uniqueOpens: Number(stats.opens || 0),
+      uniqueReplies: Number(stats.replies || 0),
+      missingProviderIdEvents: Number(stats.missing_id || 0),
+      missingRecipientEvents: Number(stats.missing_recipient || 0),
+    },
+    // Never turn an unmeasurable adverse signal into a clean zero rate.
+    governorEmergency: !events.rows.length || stats.unresolved_risk === true ||
+      (sends === 0 && (stats.complaints > 0 || stats.bounces > 0)),
     operatorOverride: opts.operatorOverride || null,
     replyByWeekday: opts.replyByWeekday || {},
   };
