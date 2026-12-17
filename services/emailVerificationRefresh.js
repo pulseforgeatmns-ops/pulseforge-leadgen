@@ -38,6 +38,10 @@ async function refreshEmailVerificationIfStale(pool, crm = {}, opts = {}) {
       if (!result?.valid) {
         return { refreshed: true, accepted: false, freshness, verifier: result };
       }
+      const vendor = String(result.vendor || result.method || '').toLowerCase();
+      if (!vendor.includes('bouncer')) {
+        return { refreshed: true, accepted: false, freshness, verifier: result, reason: 'non_bouncer_verifier' };
+      }
       const verifiedAt = new Date().toISOString();
       const bouncerMeta = {
         email_verification_provider: 'bouncer',
@@ -45,7 +49,7 @@ async function refreshEmailVerificationIfStale(pool, crm = {}, opts = {}) {
       };
       await pool.query(
         `UPDATE prospects SET email_verified = true, email_status = $2, email_verification_method = $3,
-          email_verified_at = $4::timestamptz, verifier_checked_at = $4::timestamptz,
+          verified_at = $4::timestamptz, verifier_checked_at = $4::timestamptz,
           acquisition_metadata = COALESCE(acquisition_metadata, '{}'::jsonb) || $6::jsonb
          WHERE id = $1 AND client_id = $5`,
         [
@@ -57,16 +61,14 @@ async function refreshEmailVerificationIfStale(pool, crm = {}, opts = {}) {
           JSON.stringify(bouncerMeta),
         ],
       );
-      const vendor = String(result.vendor || result.method || '').toLowerCase();
-      if (!vendor.includes('bouncer')) {
-        return { refreshed: true, accepted: false, freshness, verifier: result, reason: 'non_bouncer_verifier' };
-      }
       const updatedCrm = {
         ...crm,
         email_verified: true,
         email_status: result.status || 'valid',
         email_verification_provider: 'bouncer',
         email_verification_method: 'bouncer',
+        verified_at: verifiedAt,
+        verifier_checked_at: verifiedAt,
         email_verified_at: verifiedAt,
       };
       return {
