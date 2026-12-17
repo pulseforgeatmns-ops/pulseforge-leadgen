@@ -344,7 +344,7 @@ async function run(deps,mode,input,confirm) {
           const s={mission,contributions:opts.contributions};
           need(amo.computePreparedArtifactRevision(mission.id,s.contributions)===scope.priorRevision,'prior_changed');
           return reviewedVariants(s,current,scope,request.copy,crm,db);
-        });
+        },{p,reviewHash});
       }
       const revised=await adapters.loadMission(scope.missionId,{preinitializedSchema:true});
       const revision=assertRevision(revised,scope);

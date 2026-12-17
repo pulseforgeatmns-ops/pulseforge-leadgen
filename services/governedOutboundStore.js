@@ -22,6 +22,10 @@ function ownershipDomain(value) {
   catch { return null; }
 }
 
+function outboundProgramId(policy, scopeHash, actor) {
+  return `outbound_${hash([policy, scopeHash, actor]).slice(0, 24)}`;
+}
+
 class GovernedOutboundStore {
   constructor(pool, tenantId) {
     this.pool = pool;
@@ -47,7 +51,7 @@ class GovernedOutboundStore {
     return this.one('SELECT * FROM acquisition_outbound_programs WHERE tenant_id=$1 AND mode<>\'revoked\' ORDER BY authorized_at DESC LIMIT 1', [this.tenantId]);
   }
   async createProgram(p, scopeHash, actor) {
-    const id = `outbound_${hash([p, scopeHash, actor]).slice(0, 24)}`;
+    const id = outboundProgramId(p, scopeHash, actor);
     const row = await this.one(`INSERT INTO acquisition_outbound_programs
       (id,tenant_id,source_mission_id,policy,policy_hash,scope_hash,authorized_by)
       VALUES($1,$2,$3,$4,$5,$6,$7) ON CONFLICT(id) DO UPDATE SET id=EXCLUDED.id RETURNING *`,
@@ -533,4 +537,4 @@ class GovernedOutboundStore {
     return { tenantId: this.tenantId, program, envelopes, events, inboxHealth, replyBacklog };
   }
 }
-module.exports = { GovernedOutboundStore, ownershipNameKey, ownershipDomain };
+module.exports = { GovernedOutboundStore, outboundProgramId, ownershipNameKey, ownershipDomain };

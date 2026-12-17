@@ -16,6 +16,13 @@ async function main() {
   const {rows:[r]}=await pool.query("SELECT current_database()='pulseforge_production' AND current_user='pulseforge_runtime' AND session_user=current_user AS ok");
   if (!r.ok) throw Error('scope');
   const request=mode==='receipt' ? null : JSON.parse(readFileSync(0,'utf8'));
+  // Mission hydration needs the verified pool in this CLI process. A
+  // standalone check-runtime process cannot initialize the local module.
+  if (mode==='prepare' || mode==='execute') {
+    const schema=require('../utils/runtimeSchema');
+    await schema.prepareRuntime(pool);
+    schema.assertReady(pool);
+  }
   const result=await productionService(pool,{tenantId:'10'}).exactCanary(mode,request,confirmation);
   console.log(JSON.stringify(result));
   if (result?.halted || (mode==='execute' && !result?.accepted)) process.exitCode=1;
