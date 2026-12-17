@@ -14,7 +14,7 @@ The read-only planner counts independent passes after deduplication, reports hol
 
 ## Source review and admission
 
-First establish the final immutable mission and policy described below. Follow the [independent source and admission procedure](SCOUT-P0-queue-admission.md) on existing Tenant 10 inventory with the queue switch off. Each row must pass the existing source, targeting, qualification, ownership and suppression checks. The admission binds the mission, policy, evidence and protected release. Queue notes and public text matches alone confer no authority.
+First establish the final immutable mission and policy described below. Follow the [source replay and operator admission procedure](SCOUT-P0-queue-admission.md) on existing Tenant 10 inventory with the queue switch off. Each row must pass the existing source, targeting, qualification, ownership and suppression checks. The admission binds the mission, policy, evidence and protected release. Queue notes and public text matches alone confer no authority.
 
 Before approval, use `--select` with one to five distinct, privately reviewed 16-hex subject keys to request an exact set. For example, this read-only preview selects a single ordinary warehouse row. It will not yield a proposal without its valid admission.
 
@@ -22,7 +22,7 @@ Before approval, use `--select` with one to five distinct, privately reviewed 16
 cd /app && DOTENV_CONFIG_QUIET=true node scripts/scoutQueueRecoveryPlan.cjs --select 54c984ddc08490e9
 ```
 
-Each key must resolve uniquely. Requested sets are all-or-nothing. Confirm the canonical queue order and archive the exact proposal with the independent approval. Each slot pins a queue snapshot and a durable admission. The activation binding includes the ordered slot list as well as the mission binding. Use the new planner's binding, never an old preview or the per-row subject binding. The scheduler rechecks the approved set at the first claim. It cannot fill vacancies from the rest of the inventory or adopt newly eligible candidates. Never edit an approved set.
+Each key must resolve uniquely. Requested sets are all-or-nothing. Confirm the canonical queue order and archive the exact proposal with Jacob’s separate execution approval. Each slot pins a queue snapshot and a durable admission. The activation binding includes the ordered slot list as well as the mission binding. Use the new planner's binding, never an old preview or the per-row subject binding. The scheduler rechecks the approved set at the first claim. It cannot fill vacancies from the rest of the inventory or adopt newly eligible candidates. Never edit an approved set.
 
 ## Separate activation decision
 

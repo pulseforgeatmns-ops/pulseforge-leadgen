@@ -592,6 +592,42 @@
   }
 
   document.addEventListener('DOMContentLoaded', () => {
+    const endpoint = '/api/v1/admin/scout-research-approval/queue-admission/';
+    const input = $('queuePacket'), result = $('queueResult'), approve = $('queueApprove');
+    const preview = $('queuePreview');
+    let pending;
+    input.onchange = () => { pending = null; approve.hidden = true; result.textContent = ''; };
+    preview.onclick = async () => {
+      input.onchange();
+      if (!input.files[0]) { result.textContent = 'Select a capture packet.'; return; }
+      input.disabled = preview.disabled = true;
+      try {
+        const packet = JSON.parse(await input.files[0].text());
+        const plan = await call(endpoint + 'preview', {packet});
+        result.textContent = JSON.stringify(plan, null, 2);
+        pending = {packet, planHash:plan.planHash};
+        approve.hidden = false;
+      } catch (error) { result.textContent = error.data?.error || 'Cannot preview this packet.'; }
+      finally { input.disabled = preview.disabled = false; }
+    };
+    approve.onclick = async () => {
+      const proposal = pending;
+      if (!proposal) return;
+      const answer = await confirmDialog({title:'Admit this candidate?', action:'Approve admission', password:true,
+        description:'I checked the original sources. I authorize admission for internal inventory only. Execution requires separate approval.',
+        pairs:[['Candidate',proposal.packet.review.candidateId,true],['Plan',proposal.planHash,true],
+          ['Expires',proposal.packet.expiresAt]]});
+      if (!answer) return;
+      pending = null;
+      approve.hidden = input.disabled = preview.disabled = true;
+      try {
+        await call(CONFIRM,{purpose:'scout_queue_admission',planHash:proposal.planHash,password:answer.password});
+        const saved = await call(endpoint + 'approve',proposal);
+        result.textContent = 'Admission recorded. Decision ' + saved.decisionId;
+      } catch (error) {
+        result.textContent = (error.data?.error || 'Admission unconfirmed') + '. Check decision history before any further action.';
+      } finally { input.disabled = preview.disabled = false; }
+    };
     $('grantExpires').value = defaultExpiry();
     $('missionForm').addEventListener('submit', previewMission);
     $('grantForm').addEventListener('submit', previewGrant);
