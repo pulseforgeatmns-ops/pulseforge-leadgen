@@ -54,3 +54,14 @@ test('refresh writes production columns only for a valid Bouncer result', async 
   assert.match(writes[0].sql, /\bverified_at = \$4::timestamptz, verifier_checked_at = \$4::timestamptz/);
   assert.equal(writes[0].args[3], result.freshness.verifiedAt);
 });
+
+test('mission-bound CRM lookup projects both physical timestamps', async () => {
+  const source = require('node:fs').readFileSync(require.resolve('../packages/max/workspace/MissionBoundCrmResolver'), 'utf8');
+  const mod = { exports: {} };
+  require('node:vm').runInNewContext(source, { module: mod, require: () => ({}) });
+  let query;
+  const pool = { query: async sql => { query = sql; return { rows: [] }; } };
+  await mod.exports.loadBestCrmProspectForMissionBoundKey({ clientId: 10, missionBoundKey: 'example', pool });
+  assert.match(query, /to_jsonb\(p\)->>'verified_at' AS verified_at/);
+  assert.match(query, /to_jsonb\(p\)->>'verifier_checked_at' AS verifier_checked_at/);
+});
