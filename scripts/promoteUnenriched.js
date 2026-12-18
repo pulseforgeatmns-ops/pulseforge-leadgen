@@ -234,6 +234,10 @@ async function priorPromotion(db, record, lock = false) {
 
 async function promoteRecord(record, options = {}) {
   const db = options.db || pool;
+  if (isQueuePromotion(record,db) &&
+      Object.keys(options).some(k => !['db','loadClientConfig','enrich','verify'].includes(k))) {
+    throw Error('queue_promotion_override');
+  }
   // Never accept a caller-supplied pinned flag. The scheduled exception is
   // bound to both the original row and adapter in the private recovery scope.
   if (!record.id && require('../utils/canonicalEmailEligibility').resolveOfficialEnrichmentDomain(record))
@@ -323,7 +327,9 @@ async function promoteRecordScoped(record, {
     });
   }
 
+  const queueOnly = isQueuePromotion(record,db);
   if (Number(record.client_id) === 10 && queueHygiene.hasGeographyReconsiderationPending(record)) {
+    if (queueOnly) throw Error('queue_geography_pending');
     const consumed = await queueHygiene.consumeGeographyReconsideration(db, record);
     if (consumed) {
       record.notes = queueHygiene.appendGeographyReconsiderationConsumed(record.notes);
@@ -331,8 +337,11 @@ async function promoteRecordScoped(record, {
   }
 
   const buyerEvidenceCompletion = require('../services/scoutFacilityBuyerEvidenceCompletion');
-  let workingRecord = record;
-  const queueOnly = isQueuePromotion(record,db);
+  // The supplement is evidence for qualification and CRM only. The source
+  // lock and terminal marker must always use the unchanged admission row.
+  let workingRecord = queueOnly
+    ? require('../services/scoutQueueRecovery').promotionEvidence(record,db)
+    : record;
   const pendingContact = buyerEvidenceCompletion.readPendingContactResolution(record.notes);
   let enriched = null;
   const prior = pinned ? await priorPromotion(db,record) : null;
@@ -491,7 +500,7 @@ async function promoteRecordScoped(record, {
   }
   let expectedCompany;
   try {
-    const locked = await sourceRow(db,workingRecord,true);
+    const locked = await sourceRow(db,queueOnly ? record : workingRecord,true);
     if (!locked) throw Error('promotion_source_changed');
     const result = await persist();
     if (!result.promoted && !result.recovered) {
