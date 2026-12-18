@@ -14,6 +14,28 @@ async function history(db,store,mode) {
   need(r.programMode===mode && r.authority==='consumed' && r.attempts===1 &&
     r.canonicalSends===1 && r.accepted && r.events?.delivered===1 &&
     r.executionId==='amo_send_2c89d45b-755a-4212-b359-45ee4365b67e','canary');
+  return r;
+}
+
+// Mailbox counts alone do not identify a delivered execution. Use the same
+// transaction as the witness and keep the exact link stable across retirement.
+async function delivery(db,source,r) {
+  need(r.retryAllowed===false && r.approvalId && r.revision &&
+    typeof r.brevoMessageId==='string' && r.brevoMessageId.trim(), 'canary');
+  const {rows}=await db.query(`SELECT p.id
+    FROM acquisition_mission_outbound_executions a
+    JOIN acquisition_mission_provider_events p
+      ON p.execution_record_id=a.id AND p.tenant_id=a.tenant_id
+      AND p.mission_id=a.mission_id AND p.prospect_id=a.prospect_id
+      AND p.prepared_artifact_revision=a.prepared_artifact_revision
+      AND p.provider=a.provider AND p.provider_message_id=a.provider_message_id
+    WHERE a.id=$1 AND a.tenant_id='10' AND a.mission_id=$2
+      AND a.prepared_artifact_revision=$3 AND a.provider='brevo'
+      AND a.provider_message_id=$4 AND a.execution_approval_contribution_id=$5
+      AND a.status='sent' AND p.event_type='delivered'`,
+    [r.executionId,source.id,r.revision,r.brevoMessageId,r.approvalId]);
+  need(rows.length===1,'canary');
+  return rows[0].id;
 }
 
 async function transition(db,apply) {
@@ -23,11 +45,12 @@ async function transition(db,apply) {
     await db.query("SELECT pg_advisory_xact_lock(hashtextextended('anchor-email-recovery:10',0))");
   }
   const store = new GovernedOutboundStore(db,'10');
-  await history(db,store,'paused');
+  const original=await history(db,store,'paused');
   await require('../services/scoutQueueAdmission').operator(db,S.actor,'manager');
   const {source,prior} = await S.prepare(db,apply);
   need(prior.mode==='paused' && (await store.program())?.id===prior.id,'program');
   const proof = await S.witness(db);
+  const link=await delivery(db,source,original);
   const {mission,policy,scopeHash,receipt} = S.build(source,proof,new Date().toISOString());
   const {rows:[{clear}]} = await db.query(`SELECT
     NOT EXISTS (SELECT 1 FROM acquisition_outbound_items i
@@ -54,7 +77,10 @@ async function transition(db,apply) {
   await store.event(S.event,S.digest,receipt);
   const ctx = await P.binding(db);
   need(ctx.predecessorCycle && ctx.program.id===successor.id,'continuity');
-  await history(db,store,'revoked');
+  const current=await history(db,store,'revoked');
+  need(current.approvalId===original.approvalId && current.revision===original.revision &&
+    current.brevoMessageId===original.brevoMessageId &&
+    await delivery(db,source,current)===link,'canary');
   return {...plan,mode:successor.mode,historyPreserved:true,binding:ctx.keys.binding};
 }
 
