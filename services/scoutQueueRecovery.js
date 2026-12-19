@@ -7,6 +7,7 @@ const { randomUUID } = require('node:crypto');
 const { AsyncLocalStorage } = require('node:async_hooks');
 const { hash, transaction } = require('./scoutBoundedAcquisitionBudget');
 const P = require('./scoutQueueRecoveryPolicy');
+const { resolveFacilityBuyerContacts } = require('../utils/contactRoleMatching');
 const { requireGate } = P;
 const { withResearchBudgetScope } = require('./anchorTriggerEventResearchBudget');
 const { reserveApiCall } = require('../utils/apiSpendControl');
@@ -172,12 +173,16 @@ async function paid(pool,a,claim,provider,contact,send) {
   return result;
 }
 
-async function contactFor(pool,a,claim) {
+async function contactFor(pool,a,claim,resolution) {
   const { row, domain } = await locked(pool,db => refresh(db,a,claim));
   const retained = readPendingContactResolution(row.notes);
-  if (retained) return retained;
+  if (retained) {
+    resolution.source = 'retained';
+    return retained;
+  }
   const api_key = process.env.HUNTER_API_KEY;
   requireGate(api_key?.trim(),'hunter_unavailable');
+  resolution.source = 'hunter';
   const response = await paid(pool,a,claim,'hunter',null,() =>
     require('../utils/hunterSpend').meteredHunterDomainSearch({
       params:{domain,api_key,limit:10}, timeout:8000, tenantId:'10',agentName:'scout',
@@ -185,39 +190,50 @@ async function contactFor(pool,a,claim) {
     }));
   const emails = response?.data?.data?.emails;
   requireGate(Array.isArray(emails),'hunter_response');
-  const selected = require('../utils/contactRoleMatching').selectHunterDomainSearchMatch(emails,{
-    titleIncludes:require('../utils/scoutContactResolutionIntent').FACILITY_BUYER_ROLE_TERMS, jobTitle:'facilities',
-  });
+  const {selected,stats} = resolveFacilityBuyerContacts(emails,{domain,vertical:row.vertical});
+  resolution.hunter = stats;
   return selected && { ...selected, source:['hunter'] };
 }
 
-async function verify(pool,a,claim,contact) {
+async function verify(pool,a,claim,contact,resolution) {
   const apiKey = process.env.BOUNCER_API_KEY;
   requireGate(process.env.BOUNCER_ENABLED === 'true' && apiKey?.trim(),'bouncer_unavailable');
   const start = Date.now();
   const {raw} = await paid(pool,a,claim,'bouncer',contact,() =>
     require('../utils/bouncerSpend').meteredBouncerEmailVerify({
       tenantId:'10',email:contact.email,apiKey,signal:AbortSignal.timeout(5000),
-      fetchImpl:(url,opts) => fetch(url,{...opts,redirect:'error'}),
+      fetchImpl:(url,opts) => {
+        resolution.verification = 'unconfirmed';
+        return fetch(url,{...opts,redirect:'error'});
+      },
     }));
   const result = require('../utils/emailVerifier').mapBouncerResponse(raw);
+  // Retain only the address-bound verifier proof, never arbitrary response fields.
+  const proof = {status:result.status === 'unknown' ? 'unknown' : String(raw.status).trim().toLowerCase()};
+  if (raw?.email != null) {
+    requireGate(typeof raw.email === 'string' && raw.email.trim().toLowerCase() === contact.email.trim().toLowerCase(),
+      'verification_recipient');
+    proof.email = raw.email.trim().toLowerCase();
+  }
+  if (result.status === 'catchall') proof.reason = result.reason;
+  resolution.verification = result.status;
   await pool.query(`INSERT INTO verifier_call_log(vendor,email,status,response_payload,duration_ms)
-    VALUES('bouncer',$1,$2,$3,$4)`,[contact.email,result.status,raw,Date.now()-start]);
+    VALUES('bouncer',$1,$2,$3,$4)`,[contact.email,result.status,proof,Date.now()-start]);
   requireGate(result.status !== 'unknown','verification_unknown');
   if (!result.valid) return null;
   return {emailVerified:true,emailVerificationMethod:'bouncer',emailStatus:result.status,
-    verifiedAt:new Date(),verifierCheckedAt:new Date(),doNotContact:false,verifierResponse:raw};
+    verifiedAt:new Date(),verifierCheckedAt:new Date(),doNotContact:false,verifierResponse:proof};
 }
 
-async function outcome(db,claim,reason,halted = false,receipts = {}) {
+async function outcome(db,claim,contactResolution,reason,halted = false,receipts = {}) {
   const n = reason === 'verified_internal_handoff' ? 1 : 0;
   const status = halted ? 'blocked' : n ? 'replenished' : 'zero_yield';
-  await event(db,claim,'outcome',{reason,halted,...receipts,netCleanInventoryDelta:n,newPromotions:n,
+  await event(db,claim,'outcome',{reason,halted,contactResolution,...receipts,netCleanInventoryDelta:n,newPromotions:n,
     replenishment:{status,reason,newQualifiedInventory:n,newQueueAdmissions:0}});
   return {status,reason};
 }
 
-async function promote(db,a,claim,contact,verification) {
+async function promote(db,a,claim,contact,verification,resolution) {
   const {ctx,row,evaluation,admissionId,qualificationRow} = await refresh(db,a,claim,contact);
   const control = require('./maxOutboundControlLoop');
   const inventory = () => control.loadCleanInventory(db,ctx.store,ctx.source,10,ctx.program.policy);
@@ -253,7 +269,7 @@ async function promote(db,a,claim,contact,verification) {
   const last = await require('./scoutQueueAdmission').readCurrent(db,await P.authorize(db,a),row,decision.id);
   requireGate(last.slot===claim.slot && last.id===admissionId,'admission_changed');
   await fence(db,a,claim);
-  return outcome(db,claim,'verified_internal_handoff',false,receipts);
+  return outcome(db,claim,resolution,'verified_internal_handoff',false,receipts);
 }
 
 async function runScheduled(pool) {
@@ -261,20 +277,23 @@ async function runScheduled(pool) {
   const claim = await claimDay(pool,a);
   if (!claim) return {status:'already_claimed'};
   if (claim.status === 'observation_only') return claim;
+  // Keep diagnostics outside the immutable claim. A missing response is
+  // distinct from a successful lookup that returned zero contacts.
+  const resolution = {source:null,hunter:null,verification:'not_attempted'};
   try {
-    const contact = await contactFor(pool,a,claim);
-    const verification = contact && await verify(pool,a,claim,contact);
+    const contact = await contactFor(pool,a,claim,resolution);
+    const verification = contact && await verify(pool,a,claim,contact,resolution);
     return await locked(pool,async db => {
-      if (verification) return promote(db,a,claim,contact,verification);
+      if (verification) return promote(db,a,claim,contact,verification,resolution);
       await refresh(db,a,claim,contact);
-      return outcome(db,claim,contact ? 'email_not_verified' : 'email_unresolved');
+      return outcome(db,claim,resolution,contact ? 'email_not_verified' : 'email_unresolved');
     });
   } catch (err) {
     const reason = err.code?.startsWith('scout_queue_') ? err.code : 'execution_failed';
     // Expiry permits a stop receipt only. Never retry an uncertain commit.
     if (err.code !== 'bounded_commit_uncertain') await locked(pool,async db => {
       const owned = (await history(db)).find(r => r.claim.fence === claim.fence);
-      if (owned && !owned.outcome) await outcome(db,claim,reason,true);
+      if (owned && !owned.outcome) await outcome(db,claim,resolution,reason,true);
     });
     throw err;
   }
