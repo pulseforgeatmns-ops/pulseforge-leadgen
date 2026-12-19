@@ -164,18 +164,18 @@ async function scope(db,packet,manager,lock) {
     await db.query('SELECT pg_advisory_xact_lock(hashtextextended($1,0))',[W.lock]);
     await db.query("SELECT pg_advisory_xact_lock(hashtextextended('anchor-email-recovery:10',0))");
     await db.query("SELECT id FROM users WHERE id=$1 AND client_id=10 FOR SHARE",[actor]);
-    await db.query("SELECT id FROM acquisition_outbound_programs WHERE tenant_id='10' AND mode='shadow' FOR UPDATE");
-    await db.query("SELECT id FROM acquisition_missions WHERE tenant_id='10' AND id IN (SELECT source_mission_id FROM acquisition_outbound_programs WHERE tenant_id='10' AND mode='shadow') FOR SHARE");
+    await db.query("SELECT id FROM acquisition_outbound_programs WHERE tenant_id='10' AND mode IN ('shadow','paused') FOR UPDATE");
+    await db.query("SELECT id FROM acquisition_missions WHERE tenant_id='10' AND id IN (SELECT source_mission_id FROM acquisition_outbound_programs WHERE tenant_id='10' AND mode IN ('shadow','paused')) FOR SHARE");
   }
   await admission.operator(db,actor,'manager');
   await require('./emmettExactCanary').containment(db);
   const {rows:[{instant}]}=await db.query('SELECT t AS instant FROM clock_timestamp() t');
   validatePacket(packet,instant);
-  const ctx=await P.binding(db);
+  const ctx=await P.binding(db,packet.previousAuthority);
   need(ctx.predecessorCycle && ctx.mission.ok && ctx.mission.targetingHash===targetingHash &&
     ctx.source.payload.scoutQueueOnly && ctx.source.payload.outboundEligible===false,'mission');
   const closed=await W.closeProof(db,ctx.program,packet.previousAuthority);
-  need(+instant>=Date.parse(closed.expiresAt),'window_overlap');
+  need(+instant>=Date.parse(closed.closedAt || closed.expiresAt),'window_overlap');
   const company={...packet.company,website:'https://'+packet.company.domain+'/'};
   const facility=require('../utils/anchorFacilityResearch').evaluateFacilityResearch(company,{
     missionCities:ctx.scope.cities,missionSegments:ctx.scope.eligibleSubsegments.length?

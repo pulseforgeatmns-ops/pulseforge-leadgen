@@ -55,7 +55,10 @@ test('Scout fixed queue recovery under the production restrictions', {timeout:12
 test('Ordinary intake through restricted runtime, production queue writer and five-slot successor',
   {timeout:120000},t=>fixture(t,true));
 
-async function fixture(t,intakeOnly) {
+test('Explicit bootstrap closure and five-day successor through the restricted queue writer',
+  {timeout:120000},t=>fixture(t,true,true));
+
+async function fixture(t,intakeOnly,early=false) {
   const server = await startDisposablePostgres('scout-queue-');
   assert.equal(new URL(server.connectionString).hostname,'127.0.0.1');
   const saved = {...process.env};
@@ -103,7 +106,7 @@ async function fixture(t,intakeOnly) {
   delete env.SCOUT_P0_QUEUE_AUTHORITY;
   delete env.ANCHOR_EMAIL_RECOVERY_MANIFEST_ID;
   delete env.ANCHOR_EMAIL_SCOPED_RESUME_ID;
-  const start = '2026-12-16';
+  const start = early ? '2026-12-17' : '2026-12-16';
   let time, a, hunter, bouncer, duringLookup, duringVerify, hunterRows, verifierReply;
   // Only substitute the wall clock in the isolated client. All locks,
   // accounting, classification, ownership and writes execute on PostgreSQL.
@@ -214,7 +217,7 @@ async function fixture(t,intakeOnly) {
   });
   await assert.rejects(run(),{code:'scout_queue_controls'});
   if(intakeOnly) {
-    await t.test('two prior reservations, five new premises, two retained contacts',sealed);
+    await t.test(early?'preserved zero yields, two promotions and one verification rejection':'two prior reservations, five new premises, two retained contacts',sealed);
     assert.equal(guard.attempts(),0);
     return;
   }
@@ -991,6 +994,161 @@ async function fixture(t,intakeOnly) {
     await assert.rejects(cliRun('plan-window',input),{code:'scout_queue_incomplete_window'});
     arm(bootstrap);
     if(intakeOnly){dayAt(days[1]);assert.equal((await run()).reason,'email_unresolved')}
+    if(early) return exerciseClosure();
+    async function exerciseClosure() {
+      // Different binaries for the original claims and this disabled deployment.
+      const held={previousAuthority:source};
+      const preview=()=>cliRun('plan-close',held);
+      const close=d=>cliRun('apply-close',held,d);
+      await assert.rejects(preview(),{code:'scout_queue_controls'});
+      off();
+      env.RENDER_GIT_COMMIT='b'.repeat(40);
+      dayAt(days[1],'22:14');
+      await assert.rejects(preview(),{code:'scout_queue_closure_time'});
+      dayAt(days[2],'22:00');
+      await assert.rejects(preview(),{code:'scout_queue_closure_time'});
+      dayAt('2026-12-20','16:00');
+      await assert.rejects(cliRun('plan-close',{previousAuthority:'f'.repeat(64)}),{code:'scout_queue_prior_receipt'});
+      await assert.rejects(cliRun('plan-close',{...held,assigned:1}),{code:'scout_queue_closure_scope'});
+      const original=await q('SELECT * FROM acquisition_outbound_events ORDER BY id');
+      const charges=await q('SELECT * FROM api_usage_events ORDER BY id');
+      const [missing]=await q("DELETE FROM acquisition_outbound_events WHERE event_type='scout_queue_outcome' AND payload->>'index'='1' RETURNING *");
+      await assert.rejects(preview(),{code:'scout_queue_prior_hold'});
+      await q("INSERT INTO acquisition_outbound_events SELECT (jsonb_populate_record(null::acquisition_outbound_events,$1)).*",[missing]);
+      const outcome=original.find(x=>x.event_type==='scout_queue_outcome');
+      const later=original.find(x=>x.event_type==='scout_queue_claim' && x.payload.index===1);
+      const restore=async row=>q('UPDATE acquisition_outbound_events SET payload=$1 WHERE id=$2',[row.payload,row.id]);
+      await q("UPDATE acquisition_outbound_events SET payload=payload||'{\"halted\":true}' WHERE id=$1",[outcome.id]);
+      await assert.rejects(preview(),{code:'scout_queue_prior_hold'});
+      await restore(outcome);
+      await q("UPDATE acquisition_outbound_events SET payload=payload||'{\"slot\":null}' WHERE id=$1",[later.id]);
+      await assert.rejects(preview(),{code:/^scout_queue_prior_/});
+      await restore(later);
+      await q("UPDATE api_usage_events SET status='uncertain'");
+      await assert.rejects(preview(),{code:'scout_queue_prior_debit'});
+      await q("UPDATE api_usage_events SET status='ok'");
+      const before=await preview();
+      assert.equal(before.applied,false);
+      assert.equal(before.completed,false);
+      assert.deepEqual(before.observedDays,days.slice(0,2));
+      assert.deepEqual(before.unobservedDays,days.slice(2));
+      await assert.rejects(close('0'.repeat(64)),{code:'scout_queue_proposal'});
+      const attempts=await Promise.allSettled([close(before.digest),close(before.digest)]);
+      assert.equal(attempts.filter(r=>r.status==='fulfilled').length,1);
+      const result=attempts.find(r=>r.status==='fulfilled').value;
+      assert.equal(result.mode,'paused');
+      assert.equal(result.executionAuthorized,false);
+      await assert.rejects(close(before.digest),{code:'scout_queue_program'});
+      assert.deepEqual(await q('SELECT * FROM acquisition_outbound_events WHERE id=ANY($1) ORDER BY id',
+        [original.map(e=>e.id)]),original);
+      assert.deepEqual(await q('SELECT * FROM api_usage_events ORDER BY id'),charges);
+      assert.equal((await q(QUERIES.queueRecovery,[10,30])).length,2);
+      const [report]=await q(QUERIES.queueClosures,[10,30]);
+      assert.equal(report.status,'abbreviated');
+      assert.deepEqual(report.unobserved_days,days.slice(2));
+      const [seal]=await q("SELECT * FROM acquisition_outbound_events WHERE event_type='scout_queue_abbreviated'");
+      await q("UPDATE acquisition_outbound_events SET payload=payload||'{\"completed\":true}' WHERE id=$1",[seal.id]);
+      await assert.rejects(P.binding(db,source),{code:'scout_queue_closure'});
+      await restore(seal);
+      dayAt(days[2]);
+      env.RENDER_GIT_COMMIT=bootstrap.release;
+      arm(bootstrap);
+      await assert.rejects(run(),{code:'scout_queue_program'});
+      off();
+      env.RENDER_GIT_COMMIT='b'.repeat(40);
+      dayAt('2026-12-20','16:01');
+      env.SCOUT_ANCHOR_FACILITY_RECOVERY_ENABLED='true';
+      env.EMMETT_AUTOSEND_ENABLED='false';
+      const ordinary=require('./helpers/scoutOrdinaryIntake.cjs');
+      const intake=require('../services/maxOutboundControlLoop').intakeOrdinaryCandidate;
+      const reviews=[];
+      for(const n of [3,4,5]){
+        const packet=ordinary.synthetic(n,source,html);
+        const {planHash}=await intake(db,packet,null,manager);
+        const marker={...fresh.marker(actor,'scout_queue_intake'),planHash};
+        await q(`INSERT INTO "session" VALUES($1,now()+interval '1 hour',$2)
+          ON CONFLICT(sid) DO UPDATE SET sess=EXCLUDED.sess`,[manager.sessionId,{freshConfirmation:marker}]);
+        const receipt=await intake(db,packet,{planHash},manager);
+        reviews.push(receipt.review);
+      }
+      const next={...held,start:'2026-12-21',reviews};
+      const manifest=await cliRun('plan-window',next);
+      assert.deepEqual(manifest.requested,{hunter:3,bouncer:3,maxMicros:94500});
+      assert.deepEqual(manifest.days,['2026-12-21','2026-12-22','2026-12-23','2026-12-24','2026-12-25']);
+      assert.equal(manifest.expiresAt,'2026-12-25T22:15:00.000Z');
+      const applied=await cliRun('apply-window',next,manifest.digest);
+      sub.mock.timers.enable({apis:['Date'],now:Date.parse(time)});
+      const shared=require('../db');
+      const callbacks=[];
+      const timer=sub.mock.method(globalThis,'setInterval',(fn,ms)=>{
+        callbacks.push({fn,ms});return {unref(){}};
+      });
+      const initial=sub.mock.method(globalThis,'setTimeout',()=>({unref(){}}));
+      require('../scoutUnenrichedEnrichmentAgent').startAnchorUnenrichedEnrichmentScheduler({queueOnly:true});
+      timer.mock.restore();initial.mock.restore();
+      sub.mock.method(shared,'connect',db.connect);
+      sub.mock.method(shared,'query',db.query);
+      assert.deepEqual(callbacks.map(c=>c.ms),[60000]);
+      const tick=()=>{
+        sub.mock.timers.setTime(Date.parse(time));
+        return callbacks[0].fn();
+      };
+      assert.equal(applied.mode,'shadow');
+      await assert.rejects(preview(),{code:'scout_queue_closure_scope'});
+      const keys=manifest.orderedSubjects;
+      for(const k of keys){
+        const shown=await review.preview(db,k,manager);
+        await enter(shown.packet,shown.plan.planHash);
+      }
+      const proposal=(await P.inspect(db,{subjects:keys})).proposal;
+      assert.equal(proposal.slots.length,3);
+      assert.equal((await P.inspect(db,{subjects:keys.slice().reverse()})).proposal,null);
+      const auth=grant(proposal,next.start);
+      dayAt(next.start);
+      arm(bootstrap);
+      env.RENDER_GIT_COMMIT=bootstrap.release;
+      await assert.rejects(run(),{code:'scout_queue_window'});
+      env.RENDER_GIT_COMMIT=auth.release;
+      arm(auth);
+      hunterRows=null;
+      assert.deepEqual((await Promise.all([tick(),run()])).map(x=>x.status).sort(),['already_claimed','replenished']);
+      delete require.cache[require.resolve('../services/scoutQueueRecovery')];
+      assert.equal((await require('../services/scoutQueueRecovery').runScheduled(db)).status,'already_claimed');
+      require.cache[require.resolve('../services/scoutQueueRecovery')].exports=recovery;
+      dayAt(manifest.days[1]);
+      verifierReply={status:'undeliverable'};
+      assert.equal((await tick()).reason,'email_not_verified');
+      dayAt(manifest.days[2]);
+      verifierReply={status:'deliverable'};
+      assert.equal((await tick()).status,'replenished');
+      for(const day of manifest.days.slice(3)){
+        dayAt(day);
+        assert.equal((await tick()).status,'observation_only');
+      }
+      dayAt(manifest.days.at(-1),'22:15');
+      await assert.rejects(run(),{code:'scout_queue_outside_window'});
+      off();
+      const scores=(await q(QUERIES.queueRecovery,[10,30])).filter(x=>x.release===auth.release).sort((x,y)=>x.day.localeCompare(y.day));
+      assert.deepEqual(scores.map(x=>x.status),['replenished','zero_yield','replenished','observation_only','observation_only']);
+      assert.deepEqual(scores.map(x=>x.internal_handoff),[true,false,true,false,false]);
+      assert.deepEqual(scores.map(x=>x.hunter),[1,1,1,0,0]);
+      assert.deepEqual(scores.map(x=>x.bouncer),[1,1,1,0,0]);
+      assert.deepEqual(scores.map(x=>x.contact_resolution?.verification),['valid','invalid','valid',undefined,undefined]);
+      assert.equal(scores.reduce((sum,x)=>sum+x.other_providers+x.held,0),0);
+      assert.deepEqual([hunter,bouncer],[5,3]);
+      assert.deepEqual(await W.headroom(db),{hunter:0,bouncer:2,reservedMicros:143500,remainingMicros:1856500,blocked:0});
+      assert.equal((await q(QUERIES.replenishmentDaily,[10,30])).reduce((n,r)=>n+r.new_qualified_inventory,0),2);
+      assert.equal((await q('SELECT * FROM prospects')).length,2);
+      assert.equal((await q('SELECT * FROM acquisition_outbound_items')).length,0);
+      assert.equal((await q("SELECT * FROM acquisition_outbound_events WHERE event_type='scout_queue_observation'")).length,2);
+      const successor=(await P.binding(db)).program;
+      assert.equal(successor.policy.scoutWindow.history[0].abbreviated,true);
+      await q("UPDATE acquisition_outbound_events SET payload=payload||'{\"completed\":true}' WHERE id=$1",[seal.id]);
+      await assert.rejects(P.binding(db),{code:'scout_queue_closure'});
+      await restore(seal);
+      await W.closeProof(db,successor,queueHash(auth));
+      return;
+    }
     for(const day of days.slice(subjects.length)){dayAt(day);assert.equal((await run()).status,'observation_only')}
     off();
     const plan=x=>cliRun('plan-window',x);

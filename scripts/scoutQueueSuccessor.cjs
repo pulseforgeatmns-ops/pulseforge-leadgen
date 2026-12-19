@@ -17,7 +17,7 @@ async function history(db,store,mode) {
     r.executionId==='amo_send_2c89d45b-755a-4212-b359-45ee4365b67e','canary');
 }
 
-async function transition(db,apply,input,approvedDigest) {
+async function transition(db,apply,input,approvedDigest,closing) {
   if (!apply) await db.query('SET TRANSACTION ISOLATION LEVEL REPEATABLE READ READ ONLY');
   else {
     await db.query("SELECT pg_advisory_xact_lock(hashtextextended('scout:10:queue-only:v1',0))");
@@ -29,12 +29,16 @@ async function transition(db,apply,input,approvedDigest) {
   let prior,source,next,proof,summary;
   const {rows:[{instant}]}=await db.query('SELECT t AS instant FROM clock_timestamp() t');
   if (input) {
+    if(closing) {
+      const ctx=await P.binding(db);
+      return W.closeBootstrap(db,ctx,input,instant,approvedDigest);
+    }
     need(Array.isArray(input.reviews) && input.reviews.every(r=>r?.key),'manifest');
-    const ctx=await P.binding(db);
+    const ctx=await P.binding(db,input.previousAuthority);
     prior=ctx.program;
     source=ctx.source;
     if (apply) {
-      need((await db.query("SELECT id FROM acquisition_outbound_programs WHERE tenant_id='10' AND id=$1 AND mode='shadow' FOR UPDATE",[prior.id])).rowCount===1,'program');
+      need((await db.query("SELECT id FROM acquisition_outbound_programs WHERE tenant_id='10' AND id=$1 AND mode=$2 FOR UPDATE",[prior.id,prior.mode])).rowCount===1,'program');
       await db.query("SELECT id FROM scout_unenriched WHERE client_id=10 AND id::text=ANY($1::text[]) ORDER BY id FOR UPDATE",
         [(await P.candidates(db,ctx)).filter(x=>input.reviews?.some(y=>y.key===P.subjectKey(x.row.id))).map(x=>x.row.id)]);
     }
@@ -70,8 +74,10 @@ async function transition(db,apply,input,approvedDigest) {
   need((await db.query(`UPDATE acquisition_outbound_programs SET mode='revoked'
     WHERE id=$1 AND tenant_id='10' AND mode=$4 AND policy_hash=$2 AND scope_hash=$3`,
   [prior.id,prior.policy_hash,prior.scope_hash,prior.mode])).rowCount===1,'retire');
+  const reason=!input ? 'consumed_exact_successor' :
+    (prior.mode==='paused' ? 'scout_abbreviated_successor' : 'scout_window_closed');
   await store.event('program_mode_changed',[prior.id,digest],{
-    programId:prior.id,mode:'revoked',actor:S.actor,reason:input?'scout_window_closed':'consumed_exact_successor'});
+    programId:prior.id,mode:'revoked',actor:S.actor,reason});
   const successor = await store.createProgram(policy,scopeHash,S.actor);
   need(successor.id===receipt.programId && successor.mode==='shadow','shadow');
   await store.event(S.event,digest,receipt);
@@ -83,16 +89,17 @@ async function transition(db,apply,input,approvedDigest) {
 
 async function main(pool,args,input=null) {
   const [mode,sha,digest] = args, e = process.env;
-  const apply = mode==='apply' || mode==='apply-window';
-  const rolling = mode==='plan-window' || mode==='apply-window';
+  const closing=mode==='plan-close' || mode==='apply-close';
+  const apply = mode==='apply' || mode==='apply-window' || mode==='apply-close';
+  const rolling = closing || mode==='plan-window' || mode==='apply-window';
   need(rolling===!!input && (apply ? args.length===3 && (rolling ? /^[a-f0-9]{64}$/.test(digest) : digest===S.digest)
-    : (mode==='plan' || mode==='plan-window') && args.length===2) &&
+    : (mode==='plan' || mode==='plan-window' || mode==='plan-close') && args.length===2) &&
     /^[0-9a-f]{40}$/.test(sha) && e.RENDER_GIT_COMMIT===sha &&
     e.RENDER_SERVICE_ID==='srv-dbtgtp3bc2fs73f5ukr0' &&
     Object.entries(P.controls).every(([k,v])=>e[k]===v) &&
     [undefined,'false'].includes(e.SCOUT_P0_QUEUE_ENABLED) && !Object.hasOwn(e,'SCOUT_P0_QUEUE_AUTHORITY') &&
     !/^(1|true|yes|on)$/i.test((e.EMMETT_AUTOSEND_ENABLED||'').trim()),'controls');
-  const run = () => transaction(pool,db=>transition(db,apply,input,digest));
+  const run = () => transaction(pool,db=>transition(db,apply,input,digest,closing));
   const result = apply ? await new GovernedOutboundStore(pool,'10').lock(run) : await run();
   need(result.applied===apply,'overlap');
   return {...result,release:sha};
@@ -102,7 +109,7 @@ if (require.main===module) {
   const pool = require('../db');
   const args=process.argv.slice(2);
   Promise.resolve().then(()=>{
-    const input=['plan-window','apply-window'].includes(args[0]) ?
+    const input=['plan-window','apply-window','plan-close','apply-close'].includes(args[0]) ?
       JSON.parse(require('node:fs').readFileSync(0,'utf8')) : null;
     return main(pool,args,input);
   }).then(r=>console.log(JSON.stringify(r))).catch(err=>{

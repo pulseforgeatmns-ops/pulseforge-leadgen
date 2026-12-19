@@ -2,7 +2,7 @@
 
 ## Successor windows
 
-Keep the deployed predecessor unchanged through the close of its fifth Eastern weekday. Reconcile all five receipts, including each observation-only day. Stop for any incomplete day, unresolved or halted claim, uncertain reservation, unexplained expenditure, missing handoff or changed identity. Preserve the original ledger. Never invoke a scheduler manually, manufacture a receipt or replay a candidate.
+The standard transition preserves the deployed predecessor through its fifth Eastern weekday and reconciles all five receipts. The original two-assignment bootstrap has one explicit early closure option below. Every successor still requires five actual weekday receipts. Stop for any incomplete day, unresolved or halted claim, uncertain reservation, unexplained expenditure, missing handoff or changed identity. Preserve the original ledger. Never invoke a scheduler manually, manufacture a receipt or replay a candidate.
 
 ### Protected release
 
@@ -17,9 +17,31 @@ node scripts/database/check-runtime.cjs pulseforge_production "$sha"
 node scripts/anchorScoutScorecard.js --days 7
 ```
 
+### Explicit early closure of the bootstrap
+
+Only use this option if Jacob authorizes retiring the outstanding observation days. Deploy with both execution controls disabled as above. Check the old grant against the original approval and pass its authority digest as `previous`. Run the read-only preview in the restricted Render Shell.
+
+```bash
+printf '{"previousAuthority":"%s"}' "$previous" |
+  node scripts/scoutQueueSuccessor.cjs plan-close "$sha"
+```
+
+Check the tenant, program, prior release and authority, two assigned dates, preserved receipts, headroom, original expiry, unobserved days and cutoff. The two original Hunter reservations must reconcile with the two zero-yield outcomes. No pending, missing, uncertain or foreign claim is allowed. The database clock must be past the last recorded slot and before the next observation opens. Never abandon a missed day. A preview cannot pause the program.
+
+Only after Jacob approves this closure digest, with recovery still disabled, run the following once. Use the same predecessor authority and release.
+
+```bash
+printf '{"previousAuthority":"%s"}' "$previous" |
+  node scripts/scoutQueueSuccessor.cjs apply-close "$sha" "$approved_closure_digest"
+```
+
+A successful transaction pauses the old shadow and appends one `scout_queue_abbreviated` receipt with `completed:false`. A paused program cannot run. It supplies evidence only for intake and transition. Confirm the exact entry in `queueClosures` on the scorecard. If any response is lost, inspect the program and closure receipt read-only and do not repeat the command. Never insert placeholder observations. Retain each actual execution, debit and decision. The approved successor transaction revokes the paused program and creates a separate disabled shadow. Never restore the original grant.
+
+Choose the first five-weekday schedule that still allows all admissions and activation before it opens. For December 21–25, 2026, assign the three approved subjects in order on December 21–23 and observe December 24–25 only. Closing the bootstrap does not grant intake, admission, spend or execution authority. Preserve $0.049 in prior reservations. At most three additional Hunter and three additional Bouncer requests at the verified prices cost $0.0945. Reconfirm contracts through the last close and check shared limits before activating. Any unavailable or changed original blocks that cohort. No substitution or catch-up.
+
 ### New ordinary prospects
 
-Use this step only after an authorized release and separate permission for intake. Keep the approved targeting, facility research setting, manager allowlist, global pauses and disabled recovery unchanged. The prior shadow must have five complete receipts and be past its close. A research record, queue entry, prior membership, identity conflict or historical restriction cannot be converted by changing the packet. This step is unnecessary for already eligible ordinary queue rows.
+Use this step only after an authorized release and separate permission for intake. Keep the approved targeting, facility research setting, manager allowlist, global pauses and disabled recovery unchanged. Require either the completed five-day predecessor or the original bootstrap’s verified, paused early closure. A research record, queue entry, prior membership, identity conflict or historical restriction cannot be converted by changing the packet. This step is unnecessary for already eligible ordinary queue rows.
 
 Jacob signs in directly at `/scout/queue-admission` as the allowlisted Tenant 10 manager and selects **New ordinary prospect**. Prepare one private JSON file per business. The example is intentionally incomplete.
 
@@ -71,7 +93,7 @@ Prepare `window.json` with the following fields. This incomplete example illustr
 }
 ```
 
-Plan in a read-only transaction after the previous window closes. Confirm the previous authority, ordered subjects, five weekdays, opening, expiration, request headroom, maximum micros and mission digest with Jacob. The dates use the database clock and America/New_York time zone. The program and mission commit to the reviewed release, targeting, predecessor proof, historical receipts, all row and capture digests and the order.
+Plan in a read-only transaction after normal expiration or the explicit bootstrap closure. Confirm the previous authority, ordered subjects, five weekdays, opening, expiration, request headroom, maximum micros and mission digest with Jacob. The dates use the database clock and America/New_York time zone. The program and mission commit to the reviewed release, targeting, predecessor proof, historical receipts, all row and capture digests and the order.
 
 ```bash
 node scripts/scoutQueueSuccessor.cjs plan-window "$sha" < window.json
@@ -139,6 +161,6 @@ Dates for pricing are UTC timestamps ending in Z. The activation switch is `SCOU
 cd /app && DOTENV_CONFIG_QUIET=true node scripts/anchorScoutScorecard.js --days 7
 ```
 
-Check `queueRecovery` for the exact release, one claim per assigned slot, provider counts, reservations and handoff. Unassigned days show `observation_only` with reason `no_scheduled_candidate`. They do not create replenishment cycles, deficit coverage or exhaustion evidence. A missing day is a gap. A single slot cannot independently demonstrate multiple successful cycles. Reconcile `replenishmentDaily`, clean growth and holds daily per #1072. Require multiple qualifying autonomous cycles with internal handoff or independently documented legitimate approved-scope exhaustion. A spent allowance, missing slot, zero yield or unresolved receipt cannot establish exhaustion.
+Check `queueClosures` separately for abbreviated predecessors. Unobserved dates never contribute to completion, exhaustion or replenishment. Check `queueRecovery` for the exact release, one claim per assigned slot, provider counts, reservations and handoff. Unassigned days show `observation_only` with reason `no_scheduled_candidate`. They do not create replenishment cycles, deficit coverage or exhaustion evidence. A missing day is a gap. A single slot cannot independently demonstrate multiple successful cycles. Reconcile `replenishmentDaily`, clean growth and holds daily per #1072. Require multiple qualifying autonomous cycles with internal handoff or independently documented legitimate approved-scope exhaustion. A spent allowance, missing slot, zero yield or unresolved receipt cannot establish exhaustion.
 
 Stop immediately for scope drift, duplicate work, control failure, unexpected activity, unknown outcome, stale claim or unexpected expenditure. Disable the queue switch and remove the authority together via protected configuration. Keep the mission and provider restrictions closed. Reconcile all open claims and reserved or uncertain debits without replay, deletion, refund assumptions or release. If code rollback is required, use the established protected rollback to the previously verified revision with the same restricted database role. Verify health, controls and the unchanged historical holds. No database rollback, grant extension or automatic restart of this window.

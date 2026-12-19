@@ -89,7 +89,7 @@ async function prepare(db, retiring) {
 }
 
 // No caller-supplied parent, witness or boolean can enable the exception.
-async function continuity(db,program,source,visited=new Set()) {
+async function continuity(db,program,source,visited=new Set(),closedAuthority=null) {
   const current=visited.size===0;
   need(!visited.has(program.id),'lineage');
   visited.add(program.id);
@@ -100,7 +100,10 @@ async function continuity(db,program,source,visited=new Set()) {
   }
   const window=program.policy.scoutWindow;
   const revision=program.policy.proposal;
-  need(program.tenant_id==='10' && program.mode===(current?'shadow':'revoked') &&
+  const expectedMode=closedAuthority ? 'paused' : (current ? 'shadow' : 'revoked');
+  if(closedAuthority) need(current && !window && program.mode==='paused' &&
+    (await require('./scoutQueueWindow').closeProof(db,program,closedAuthority)).abbreviated,'closure');
+  need(program.tenant_id==='10' && program.mode===expectedMode &&
     program.authorized_by===actor && program.source_mission_id===source.id &&
     source.id==='mission_anchor_scout_queue_'+revision?.slice(0,20),'lineage');
   need((await db.query("SELECT 1 FROM acquisition_missions WHERE tenant_id='10' AND client_id=10 AND id=$1",[source.id])).rowCount===1,'lineage');
@@ -118,7 +121,7 @@ async function continuity(db,program,source,visited=new Set()) {
     const history=[...(previous.policy.scoutWindow?.history || []),{programId:previous.id,...prior}];
     const calendar=await W.schedule(db,window.start);
     need(hash(history)===hash(window.history) && hash({...window,...calendar})===hash(window) &&
-      Date.parse(prior.expiresAt)<=Date.parse(audit.at) && Date.parse(audit.at)<Date.parse(calendar.opensAt),'prior_receipt');
+      Date.parse(prior.closedAt || prior.expiresAt)<=Date.parse(audit.at) && Date.parse(audit.at)<Date.parse(calendar.opensAt),'prior_receipt');
     const description=W.describe(previous,parent,window);
     expected=build(parent,description.proof,audit.at,{...description,window,retired:previous.id});
     if (current) {

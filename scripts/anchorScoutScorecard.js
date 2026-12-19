@@ -74,6 +74,14 @@ const QUERIES = {
      WHERE tenant_id = '10' AND event_type IN ('max_outbound_control', 'scout_queue_outcome') AND $1::int = 10
        AND created_at > NOW() - ($2::int * INTERVAL '1 day')
      GROUP BY 1, 2, 3 ORDER BY 1 DESC, 4 DESC`,
+  // Report an explicit abbreviated window separately from observed weekdays.
+  queueClosures: `
+    SELECT program_id, payload->>'priorRelease' AS release, 'abbreviated' AS status,
+      payload->>'closedAt' AS closed_at, payload->'observedDays' AS observed_days,
+      payload->'unobservedDays' AS unobserved_days
+    FROM acquisition_outbound_events WHERE tenant_id='10' AND $1::int=10
+      AND event_type='scout_queue_abbreviated'
+      AND created_at > NOW() - ($2::int * INTERVAL '1 day') ORDER BY created_at DESC`,
   // A claim without an outcome is unresolved and must never be reissued.
   queueRecovery: `
     SELECT c.payload->>'day' AS day, c.payload->>'release' AS release,
