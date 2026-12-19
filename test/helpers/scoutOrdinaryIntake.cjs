@@ -174,4 +174,4 @@ async function exerciseWriter({sub,db,q,html,source,manager,plan,exercise,dayAt}
       (SELECT count(*)::int FROM acquisition_outbound_items) outbound FROM acquisition_outbound_events`);
   assert.deepEqual(stats,{handoffs:5,promotions:5,intake:5,growth:5,outbound:0});
 }
-module.exports={restrictedRuntime,exerciseWriter};
+module.exports={restrictedRuntime,exerciseWriter,synthetic};

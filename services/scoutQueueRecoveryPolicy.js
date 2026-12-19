@@ -77,10 +77,17 @@ async function windowAt(db, a) {
   return { index, day, slot: a.slots[index] ?? null };
 }
 
-async function binding(db) {
+async function binding(db,previousAuthority=null) {
   const store = new GovernedOutboundStore(db, '10');
   const program = await store.program();
-  requireGate(program?.mode === 'shadow' && program.tenant_id === '10', 'program');
+  // A paused bootstrap may supply provenance only to intake and transition.
+  // Scheduler, admission and planner calls always require a live shadow.
+  const paused=program?.mode==='paused' && !!previousAuthority;
+  requireGate((paused || program?.mode === 'shadow') && program.tenant_id === '10', 'program');
+  const W=require('./scoutQueueWindow');
+  if (!paused && program.policy?.scoutQueueOnly) {
+    requireGate(!await W.closure(db,program),'closure');
+  }
   const control = require('./maxOutboundControlLoop');
   const source = (await db.query(
     "SELECT id,objective,target_segment,status,payload FROM acquisition_missions WHERE tenant_id='10' AND id=$1",
@@ -99,7 +106,8 @@ async function binding(db) {
   const verticals = segments.some(x => x === 'managed_facilities' || V.MISSION_SCOPED_FACILITIES_VERTICALS.includes(x))
     ? V.missionCompatibleVerticals({ missionSegments: segments }) : V.ENRICHABLE_SCOUT_VERTICALS;
   const mission = budget.resolveTriggerEventResearchBudgetAuthorization(source, { tenantId: '10' });
-  const predecessorCycle = await require('./scoutQueueSuccessor').continuity(db,program,source);
+  const predecessorCycle = await require('./scoutQueueSuccessor').continuity(
+    db,program,source,new Set(),paused ? previousAuthority : null);
   const keys = { tenantId:'10', programId:program.id, missionId:source.id,
     binding:hash([program.id, program.policy, program.policy_hash, program.scope_hash,
       program.authorized_at, program.authorized_by, source, cfg]) };
