@@ -239,4 +239,4 @@ async function processAdmission(pool, packet, approval=null, actor=null) {
   });
 }
 
-module.exports = {processAdmission,readCurrent,operation,operator};
+module.exports = {materialize,processAdmission,readCurrent,operation,operator};

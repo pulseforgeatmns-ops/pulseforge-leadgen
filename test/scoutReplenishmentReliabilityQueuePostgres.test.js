@@ -51,7 +51,11 @@ CREATE TABLE verifier_call_log(vendor text,email text,status text,response_paylo
 CREATE TABLE anchor_trigger_event_records(tenant_id text,mission_id text,targeting_hash text);
 `;
 
-test('Scout fixed queue recovery under the production restrictions', {timeout:120000}, async t => {
+test('Scout fixed queue recovery under the production restrictions', {timeout:120000}, t=>fixture(t,false));
+test('Ordinary intake through restricted runtime, production queue writer and five-slot successor',
+  {timeout:120000},t=>fixture(t,true));
+
+async function fixture(t,intakeOnly) {
   const server = await startDisposablePostgres('scout-queue-');
   assert.equal(new URL(server.connectionString).hostname,'127.0.0.1');
   const saved = {...process.env};
@@ -60,7 +64,15 @@ test('Scout fixed queue recovery under the production restrictions', {timeout:12
     for (const k of Object.keys(process.env)) if (!(k in saved)) delete process.env[k];
     Object.assign(process.env,saved);
   });
-  const pool = createTrackedPostgresPool({connectionString:server.connectionString});
+  const local=new URL(server.connectionString);
+  if(intakeOnly) {
+    // Give only this loopback disposable cluster the name checked by containment().
+    const client=new (require('pg').Client)({connectionString:local.href});
+    await client.connect();
+    try {await client.query('CREATE DATABASE pulseforge_production')} finally {await client.end()}
+    local.pathname='/pulseforge_production';
+  }
+  const pool = createTrackedPostgresPool({connectionString:local.href});
   t.after(()=>closePostgresFixture(pool,server));
   const q = async (s,args) => (await pool.query(s,args)).rows;
   const sql = file => fs.readFileSync(require.resolve('../migrations/'+file),'utf8');
@@ -74,7 +86,9 @@ test('Scout fixed queue recovery under the production restrictions', {timeout:12
   const retired = {version:1,tenantId:'10',approvalRef:'test',operatorId:'fixture',controlArmed:true,controlManifestNull:true,unresolvedBlocking:0};
   await q("INSERT INTO anchor_email_recovery_retirements VALUES ($1,'10','test','fixture',$2,$3)",['retirement_'+hash(retired),hash(retired),retired]);
   const strategy = {specId:targeting.SPEC_ID,version:targeting.TARGETING_VERSION,enabled:true,geography:{cities:[...targeting.SERVICE_CITIES],state:'NH'}};
-  const structuredMission = {immutable:true,targetingStrategy:strategy,geography:{cities:['Manchester']},market:{segment:'managed_facilities'}};
+  const structuredMission = {immutable:true,targetingStrategy:strategy,
+    geography:{cities:intakeOnly?[...targeting.SERVICE_CITIES]:['Manchester']},
+    market:intakeOnly?{segment:'managed_facilities',eligibleSubsegments:['managed_facilities','restaurant_foh']}:{segment:'managed_facilities'}};
   const targetingHash = targetingStrategyHash(resolveTriggerEventTargeting({payload:{structuredMission}}));
   structuredMission.triggerEventResearchBudget = {authorized:true,targetingHash,limits:{cycleUsd:0.4,google_places:{text_search:0,place_details:0},serpQueries:0,contactEnrichment:P.limits}};
   await q("INSERT INTO acquisition_missions VALUES ('m','10','test','managed_facilities','active',$1)",[{id:'m',tenantId:'10',structuredMission}]);
@@ -93,9 +107,10 @@ test('Scout fixed queue recovery under the production restrictions', {timeout:12
   let time, a, hunter, bouncer, duringLookup, duringVerify, hunterRows, verifierReply;
   // Only substitute the wall clock in the isolated client. All locks,
   // accounting, classification, ownership and writes execute on PostgreSQL.
+  let runtime=pool;
   const db = {query:(s,args)=>s.includes('FROM clock_timestamp() t') ?
-    pool.query(s.replace('FROM clock_timestamp() t','FROM (SELECT $1::timestamptz AS t) fixture'),[time]):pool.query(s,args),async connect(){
-    const client = await pool.connect();
+    runtime.query(s.replace('FROM clock_timestamp() t','FROM (SELECT $1::timestamptz AS t) fixture'),[time]):runtime.query(s,args),async connect(){
+    const client = await runtime.connect();
     return {release:x=>client.release(x),query:(s,p)=>s.includes('FROM clock_timestamp() t')
       ? client.query(s.replace('FROM clock_timestamp() t','FROM (SELECT $1::timestamptz AS t) fixture'),[time])
       : client.query(s,p)};
@@ -198,6 +213,11 @@ test('Scout fixed queue recovery under the production restrictions', {timeout:12
     return {status:200,ok:true,json:async()=>verifierReply};
   });
   await assert.rejects(run(),{code:'scout_queue_controls'});
+  if(intakeOnly) {
+    await t.test('two prior reservations, five new premises, two retained contacts',sealed);
+    assert.equal(guard.attempts(),0);
+    return;
+  }
   await reset();
   await t.test('two workers, one claim, verified promotion and durable internal-only handoff',async()=>{
     const results = await Promise.all([run(),run()]);
@@ -860,7 +880,8 @@ test('Scout fixed queue recovery under the production restrictions', {timeout:12
     assert.equal((await q("SELECT * FROM acquisition_outbound_events WHERE event_type='scout_queue_handoff'")).length,2);
     assert.equal((await q('SELECT * FROM acquisition_outbound_items')).length,0);
   });
-  await t.test('consecutive sealed windows reuse manager approval and never reset the ledger',async sub=>{
+  await t.test('consecutive sealed windows reuse manager approval and never reset the ledger',sealed);
+  async function sealed(sub){
     await reset({admit:false,count:7,vertical:'warehouse',suffix:'example.org'});
     const config=require('../config/scoutQueueSuccessor');
     const {actor,retired,predecessor}=config;
@@ -891,11 +912,20 @@ test('Scout fixed queue recovery under the production restrictions', {timeout:12
     const configFile=require.resolve('../config/scoutQueueSuccessor');
     require.cache[configFile].exports=Object.freeze({...config,digest});
     delete require.cache[Sfile];
+    delete require.cache[require.resolve('../scripts/scoutQueueSuccessor.cjs')];
     const cli=require('../scripts/scoutQueueSuccessor.cjs');
     const originalKey=P.subjectKey(items[0].id);
     specs[originalKey]={expiresAt:packets[0].expiresAt,...specsFor([items[0]])[0],cohortDay:1};
     sub.after(()=>{delete specs[originalKey];require.cache[configFile].exports=config;delete require.cache[Sfile]});
-    sub.mock.method(canary,'containment',async()=>new Date(time));
+    if(!intakeOnly) sub.mock.method(canary,'containment',async()=>new Date(time));
+    else await q(`ALTER TABLE acquisition_mission_outbound_executions ADD COLUMN execution_identity text, ADD COLUMN attempted_at timestamptz;
+      INSERT INTO acquisition_mission_outbound_executions(tenant_id,status,execution_identity,attempted_at)
+        SELECT 'other','attempted','unknown-'||n,'2026-11-20' FROM generate_series(1,20)n;
+      CREATE TABLE tenant_outreach_messages(tenant_id int,id text,direction text,status text,failure_code text,
+        provider_message_id text,sent_at timestamptz,metadata jsonb);
+      INSERT INTO tenant_outreach_messages VALUES(13,'tom_9c1d4737b41a4f2cd5d63860','OUTBOUND','failed','ESOCKET',null,null,'{}');
+      CREATE TABLE scout_research_candidates(tenant_id text,company text,domain text,website_url text,location text,notes text);
+      CREATE TABLE scout_candidate_memberships(tenant_id text,raw_candidate jsonb)`);
     sub.mock.method(canary,'receipt',async store=>({
       programMode:(await store.one('SELECT mode FROM acquisition_outbound_programs WHERE id=$1',[retired])).mode,
       authority:'consumed',attempts:1,canonicalSends:1,accepted:true,events:{delivered:1},
@@ -939,10 +969,19 @@ test('Scout fixed queue recovery under the production restrictions', {timeout:12
     const snapshot=async()=>queueHash(await q(`SELECT id,payload FROM acquisition_outbound_events
       WHERE event_type LIKE 'scout_queue_%' ORDER BY id`));
     off();
+    if(intakeOnly)runtime=await require('./helpers/scoutOrdinaryIntake.cjs').restrictedRuntime(sub,local,q);
     await cliRun('apply',null,digest);
     const first=packets[0];
     await enter(first,(await processAdmission(db,first)).planHash);
-    const bootstrap=grant((await P.inspect(db,{subjects:[originalKey]})).proposal,start);
+    const subjects=[originalKey];
+    if(intakeOnly){
+      const k=P.subjectKey(items[1].id);
+      specs[k]={expiresAt:packets[1].expiresAt,...specsFor([items[1]])[0],cohortDay:2};
+      sub.after(()=>delete specs[k]);
+      await enter(packets[1],(await processAdmission(db,packets[1])).planHash);
+      subjects.push(k);
+    }
+    const bootstrap=grant((await P.inspect(db,{subjects})).proposal,start);
     arm(bootstrap);
     hunterRows=[];
     const source=P.authority().id;
@@ -951,11 +990,21 @@ test('Scout fixed queue recovery under the production restrictions', {timeout:12
     off();
     await assert.rejects(cliRun('plan-window',input),{code:'scout_queue_incomplete_window'});
     arm(bootstrap);
-    for(const day of days.slice(1)){dayAt(day);assert.equal((await run()).status,'observation_only')}
+    if(intakeOnly){dayAt(days[1]);assert.equal((await run()).reason,'email_unresolved')}
+    for(const day of days.slice(subjects.length)){dayAt(day);assert.equal((await run()).status,'observation_only')}
     off();
     const plan=x=>cliRun('plan-window',x);
     await assert.rejects(plan(input),{code:'scout_queue_window_overlap'});
     dayAt(days.at(-1),'22:16');
+    if(intakeOnly){
+      hunterRows=null;
+      env.SCOUT_ANCHOR_FACILITY_RECOVERY_ENABLED='true';
+      env.EMMETT_AUTOSEND_ENABLED='false';
+      const proof=require('./helpers/scoutOrdinaryIntake.cjs');
+      await proof.exerciseWriter({sub,db,q,html,source,manager,plan,exercise,dayAt,enter});
+      assert.deepEqual([hunter,bouncer],[5,5]);
+      return;
+    }
     await assert.rejects(plan({...input,previousAuthority:'b'.repeat(64)}),{code:'scout_queue_prior_receipt'});
     await assert.rejects(plan({...input,reviews:specsFor([items[0]])}),{code:'scout_queue_duplicate'});
     await assert.rejects(plan({...input,reviews:specsFor([items[1],items[1]])}),{code:'scout_queue_duplicate'});
@@ -987,7 +1036,7 @@ test('Scout fixed queue recovery under the production restrictions', {timeout:12
     const oldEvents=await q('SELECT * FROM acquisition_outbound_events ORDER BY id');
     const oldSpend=await q('SELECT * FROM api_usage_events');
     hunterRows=null;
-    const exercise=async input=>{
+    async function exercise(input){
       const manifest=await plan(input);
       const keys=manifest.orderedSubjects;
       const apply=(x,d)=>cliRun('apply-window',x,d);
@@ -1032,7 +1081,7 @@ test('Scout fixed queue recovery under the production restrictions', {timeout:12
       await assert.rejects(run(),{code:'scout_queue_outside_window'});
       off();
       return authority;
-    };
+    }
     const middle=await exercise(input);
     assert.notEqual(middle,source);
     assert.notEqual(await snapshot(),prior);
@@ -1054,6 +1103,6 @@ test('Scout fixed queue recovery under the production restrictions', {timeout:12
     assert.deepEqual(await W.headroom(pool),{hunter:0,bouncer:0,reservedMicros:157500,remainingMicros:1842500,blocked:0});
     await assert.rejects(plan({previousAuthority:retained,start:'2027-01-25',reviews:specsFor([items[6]])}),{code:'scout_queue_headroom'});
     assert.equal((await q('SELECT * FROM acquisition_outbound_items')).length,0);
-  });
+  }
   assert.equal(guard.attempts(),0);
-});
+}

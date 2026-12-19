@@ -152,6 +152,7 @@ async function prepareWindow(db,ctx,input,now) {
     need(!(await db.query(`SELECT 1 FROM acquisition_candidate_decisions
       WHERE tenant_id='10' AND candidate_id=$1 LIMIT 1`,[row.id])).rowCount,'admission_conflict');
     review.validateSpec(row,item,now);
+    await require('./scoutQueueIntake').requireReceipt(db,ctx,row,item,previous.digest);
     P.preliminary(row,{...ctx,window:{reviews}});
     if (!require('./scoutFacilityBuyerEvidenceCompletion').readPendingContactResolution(row.notes)) hunter++;
   }

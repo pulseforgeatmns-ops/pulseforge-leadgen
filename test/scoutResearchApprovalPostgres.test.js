@@ -60,6 +60,11 @@ test('Scout research approval and Remember me (synthetic Tenant 10)', { timeout:
     assert.equal(await fresh.consume(pool,{...binding,planHash:'b'.repeat(64)}),false);
     assert.equal(await fresh.consume(pool,{...binding,planHash:'a'.repeat(64)}),true);
     assert.equal(await fresh.consume(pool,{...binding,planHash:'a'.repeat(64)}),false);
+    assert.equal((await step('scout_queue_intake')).status,200);
+    const intake={...binding,purpose:'scout_queue_intake',planHash:'a'.repeat(64)};
+    assert.equal(await fresh.consume(pool,{...intake,purpose:binding.purpose}),false);
+    assert.equal(await fresh.consume(pool,intake),true);
+    assert.equal(await fresh.consume(pool,intake),false);
     for(const list of ['','71','33,71']){
       process.env[env]=list;
       assert.equal((await step()).status,403);

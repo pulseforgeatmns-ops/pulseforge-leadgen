@@ -93,6 +93,16 @@ function originalCapture(text,page,fields) {
   return text;
 }
 
+async function replayPage(page,domain) {
+  const web=require('./scoutCommercialEvidenceCollection');
+  const url=web.validatedUrl(page.sourceUrl,domain);
+  const ip=await web.resolvePublicHost(url.hostname);
+  const res=await web.httpsTransport(url,ip,{timeoutMs:10000,responseBytes:256*1024});
+  need(res.status===200 && typeof res.body==='string' && Buffer.byteLength(res.body)<=256*1024 &&
+    !res.body.includes('\uFFFD'),'source_unavailable');
+  return originalCapture(res.body,page);
+}
+
 async function preview(pool,key,actor) {
   const {processAdmission,operation} = require('./scoutQueueAdmission');
   need(typeof key==='string' && /^[0-9a-f]{16}$/.test(key),'selection');
@@ -122,12 +132,7 @@ async function preview(pool,key,actor) {
     if(rolling){
       // The immutable digest supplies the destination, never the browser.
       // Pin the validated public IP while retaining TLS hostname validation.
-      const web=require('./scoutCommercialEvidenceCollection');
-      const url=web.validatedUrl(page.sourceUrl,resolveOfficialEnrichmentDomain(row));
-      const ip=await web.resolvePublicHost(url.hostname);
-      const res=await web.httpsTransport(url,ip,{timeoutMs:10000,responseBytes:256*1024});
-      need(res.status===200 && !res.body.includes('\uFFFD'),'source_unavailable');
-      captures.push(originalCapture(res.body,page));
+      captures.push(await replayPage(page,resolveOfficialEnrichmentDomain(row)));
       continue;
     }
     const href = spec.captureUrls?.[i] || page.sourceUrl;
@@ -161,4 +166,4 @@ async function subjects(pool) {
     return ctx.window.reviews.map(({key,classification})=>({key,classification}));
   });
 }
-module.exports={preview,subjects,validateSpec,assertAdmissible,qualificationRow,cohortDay};
+module.exports={replayPage,preview,subjects,validateSpec,assertAdmissible,qualificationRow,cohortDay};

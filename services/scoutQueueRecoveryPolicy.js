@@ -191,6 +191,13 @@ async function evaluate(db, ctx, row, evidence, contact) {
   const evaluation = Q.evaluateFacilityBuyerCandidate({candidateId:id,name:row.company,vertical:row.vertical,
     targetingAlignment:{facilityBuyer:true}, rationale, evidence}, {tenantId:'10', ...authority});
   requireGate(evaluation.eligible && evaluateTargetingRationale({...evaluation,tenantId:'10'}).allowed, 'evidence_authority');
+  await assertCleanIdentity(db,ctx,qualificationRow,contact);
+  return { domain, evaluation, qualificationRow };
+}
+
+async function assertCleanIdentity(db,ctx,row,contact) {
+  const id=String(row.id);
+  const domain=resolveOfficialEnrichmentDomain(row);
   const entry = { company:row.company, domain, website:row.website_url, location:row.location,
     candidateId:id, queueId:id, email:contact?.email };
   const owner = await classifyInventoryOwnership(ctx.store,entry,{clientId:10,policy:ctx.program.policy});
@@ -199,7 +206,7 @@ async function evaluate(db, ctx, row, evidence, contact) {
   if (contact) {
     requireGate(usableFacilityEmail(contact.email,domain) && isObservedEmailProvenance(contact.source?.join('+')) &&
       !companyRecipientReason(entry) && require('../utils/replenishmentPaidVerification')
-        .replenishmentPaidVerificationGate(contact.email,{ clientId:10,scoutUnenrichedRecord:qualificationRow }).allowed &&
+        .replenishmentPaidVerificationGate(contact.email,{ clientId:10,scoutUnenrichedRecord:row }).allowed &&
       !await ctx.store.suppression(entry), 'contact');
     // An unverified CRM address can be unowned. Recovery only promotes new
     // contacts, so reject that collision before reserving verification.
@@ -208,7 +215,6 @@ async function evaluate(db, ctx, row, evidence, contact) {
       [contact.email]);
     requireGate(existing.rowCount === 0, 'duplicate_contact');
   }
-  return { domain, evaluation, qualificationRow };
 }
 
 // Subject keys select a pre-approval proposal only. At execution the only
@@ -261,4 +267,4 @@ async function inspect(db, {subjects, approved} = {}) {
   const proposal = ready ? {...cohortKeys(ctx.keys,selected),slots:selected} : null;
   return { preliminaryPass, eligible:slots.length, holds, proposal };
 }
-module.exports = { controls, limits, requireGate, authority, windowAt, authorize, binding, candidates, preliminary, evaluate, qualify, inspect, dates, subjectKey };
+module.exports = { assertCleanIdentity, controls, limits, requireGate, authority, windowAt, authorize, binding, candidates, preliminary, evaluate, qualify, inspect, dates, subjectKey };
