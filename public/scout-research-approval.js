@@ -636,7 +636,16 @@
         result.textContent = (error.data?.error || 'Admission unconfirmed') + '. Check decision history before any further action.';
       } finally { input.disabled = preview.disabled = false; }
     };
-    if (scoped) return;
+    if (scoped) {
+      preview.disabled = true;
+      call(endpoint+'subjects',{}).then(subjects=>{
+        for (const {key,classification} of subjects) {
+          scoped.add(new Option(key+' · '+classification,key));
+        }
+        scoped.disabled = preview.disabled = !scoped.length;
+      }).catch(()=>{ $('queueHold').textContent='No review window available.'; });
+      return;
+    }
     $('grantExpires').value = defaultExpiry();
     $('missionForm').addEventListener('submit', previewMission);
     $('grantForm').addEventListener('submit', previewGrant);

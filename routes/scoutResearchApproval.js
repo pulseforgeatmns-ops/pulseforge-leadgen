@@ -78,8 +78,9 @@ function createScoutResearchApprovalRouter({ pool, env = process.env } = {}) {
   async function queueAction(req,res) {
     guard(res);
     const approve=req.params.mode==='approve', scoped=!!req.scoutQueueActor;
-    const keys=approve?'packet,planHash':scoped?'key':'packet';
-    if (!sameOrigin(req,env) || (!approve && req.params.mode!=='preview') ||
+    const subjects=scoped && req.params.mode==='subjects';
+    const keys=subjects?'':approve?'packet,planHash':scoped?'key':'packet';
+    if (!sameOrigin(req,env) || (!subjects && !approve && req.params.mode!=='preview') ||
         Object.keys(req.body||{}).sort().join(',')!==keys)
       return res.status(403).json({error:'scout_queue_request'});
     try {
@@ -90,6 +91,7 @@ function createScoutResearchApprovalRouter({ pool, env = process.env } = {}) {
           !Object.entries(controls).every(([k,v])=>process.env[k]===v) ||
           !(await db().query("SELECT current_database()='pulseforge_production' AND current_user='pulseforge_runtime' AND session_user=current_user ok")).rows[0].ok)
         return res.status(403).json({error:'scout_queue_scope'});
+      if (subjects) return res.json(await require('../services/scoutQueueReview').subjects(db()));
       if (scoped && !approve) return res.json(await require('../services/scoutQueueReview').preview(db(),req.body.key,actor));
       const {processAdmission}=require('../services/scoutQueueAdmission');
       return res.json(await processAdmission(db(),req.body.packet,approve?{planHash:req.body.planHash}:null,actor));

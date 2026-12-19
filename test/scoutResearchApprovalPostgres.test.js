@@ -45,7 +45,9 @@ test('Scout research approval and Remember me (synthetic Tenant 10)', { timeout:
       body:{password:h.fixturePassword,purpose,planHash:'a'.repeat(64)}});
     const result=await read(page);
     assert.equal(result.status,200);
-    assert.match(result.text,/BGB Warehousing/);
+    assert.match(result.text,/<select id="queueSubject" disabled><\/select>/);
+    assert.doesNotMatch(result.text,/BGB Warehousing|TEMCO Tool/);
+    assert.equal((await http(api+'subjects',{cookie,method:'POST',body:{key:'injected'}})).status,403);
     assert.doesNotMatch(result.text,/missionForm|grantForm/);
     assert.equal((await read(page+'/assets/controller.js')).status,200);
     assert.equal((await read(CONTEXT)).status,403);

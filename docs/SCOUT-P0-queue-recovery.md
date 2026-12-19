@@ -1,32 +1,71 @@
 # Tenant 10 queue recovery for #1072
 
-## Protected release
+## Successor windows
 
-Keep `SCOUT_P0_QUEUE_ENABLED` absent or `false` and `SCOUT_P0_QUEUE_AUTHORITY` absent. The initial release does not authorize calls. No DDL, grants, schema initialization, separate cron or new worker service is required. Existing queue rows, candidate decisions, spend events, verifier calls and outbound events carry the records. The runtime needs no delete on the queue.
+Keep the deployed predecessor unchanged through the close of its fifth Eastern weekday. Reconcile all five receipts, including each observation-only day. Stop for any incomplete day, unresolved or halted claim, uncertain reservation, unexplained expenditure, missing handoff or changed identity. Preserve the original ledger. Never invoke a scheduler manually, manufacture a receipt or replay a candidate.
 
-Qualification PR #1335 is integrated. Merge the queue PR through the protected release branch only after approval. Require the push-triggered full regression on its actual release tip. Use the standard protected Render release only with deployment authorization. Confirm the exact release revision, restricted role, health, disabled controls and unchanged hold counts. The following inspection uses the deployed code only after a separately authorized release.
+### Protected release
 
-```bash
-cd /app && DOTENV_CONFIG_QUIET=true node scripts/scoutQueueRecoveryPlan.cjs
-```
+After separate release approval, merge the reviewed head through branch protection into `migration/render-current-main`. Wait for the push-triggered Full platform regression on the resulting SHA. Use only the standard Render production release gate on the exact green branch tip with Jacob's production review and deployment authorization. For the new deployment set `SCOUT_P0_QUEUE_ENABLED=false` and remove `SCOUT_P0_QUEUE_AUTHORITY` together. Leave all other controls unchanged. Confirm the live revision, database-backed health, restricted role, retired maintenance, original 20 unknown holds and definitive mailbox restriction. No migration, privilege, scheduler or worker change is needed.
 
-The read-only planner counts independent passes after deduplication, reports holds and previews the first one to five fully eligible ordinary rows in queue ID order. No eligible row means no proposal. An unscoped preview never authorizes execution. Three December 16 research-only rows remain excluded.
-
-## Source review and admission
-
-First establish the final immutable mission and policy described below. Follow the [source replay and operator admission procedure](SCOUT-P0-queue-admission.md) on existing Tenant 10 inventory with the queue switch off. Each row must pass the existing source, targeting, qualification, ownership and suppression checks. The admission binds the mission, policy, evidence and protected release. Queue notes and public text matches alone confer no authority.
-
-Before approval, use `--select` with one to five distinct, privately reviewed 16-hex subject keys to request an exact set. For example, this read-only preview selects a single ordinary warehouse row. It will not yield a proposal without its valid admission.
+In the Render Shell for `pulseforge-api-migration`, compare the release with the approved merge SHA. The following steps are for a future authorized release. Stop on any mismatch.
 
 ```bash
-cd /app && DOTENV_CONFIG_QUIET=true node scripts/scoutQueueRecoveryPlan.cjs --select 54c984ddc08490e9
+cd /app
+sha="$RENDER_GIT_COMMIT"
+node scripts/database/check-runtime.cjs pulseforge_production "$sha"
+node scripts/anchorScoutScorecard.js --days 7
 ```
 
-Each key must resolve uniquely. Requested sets are all-or-nothing. Confirm the canonical queue order and archive the exact proposal with Jacob’s separate execution approval. Each slot pins a queue snapshot and a durable admission. The activation binding includes the ordered slot list as well as the mission binding. Use the new planner's binding, never an old preview or the per-row subject binding. The scheduler rechecks the approved set at the first claim. It cannot fill vacancies from the rest of the inventory or adopt newly eligible candidates. Never edit an approved set.
+### Immutable mission and review manifest
+
+Use one to five eligible ordinary rows under the original approved targeting. Exclude previously attempted, previously decided, research-only, duplicated, suppressed, quarantined and disqualified records. The historical supplement and the original venue hold cannot be reused. For each new private 16-hex subject key, obtain its exact queue digest with `node scripts/scoutQueueAdmission.cjs --subject "$key"`. Keep records private.
+
+Prepare `window.json` with the following fields. This incomplete example illustrates the format only. List reviews in execution order. Each needs the real queue classification, UTC verification time and original public first-party capture metadata. Include every retained statement exactly once using the Paige statement hash. Require at least two distinct sourced statements including substantive buyer evidence. Retain exact UTF-8 bytes, capture time and actual source-record identity. Do not create evidence or infer authority from a title. Replay requires public HTTPS on the official domain with no redirects, credentials, query, fragment or alternate port and at most 256 KiB per page.
+
+```json
+{
+  "previousAuthority": "<closed predecessor authority digest>",
+  "start": "<future Eastern weekday YYYY-MM-DD>",
+  "reviews": [{
+    "key": "<subject key>", "queueHash": "<queue digest>",
+    "classification": "<exact queue vertical>", "verifiedAt": "<UTC instant>",
+    "pages": [{
+      "sourceSystem": "company_website", "sourceRecordId": "<original record ID>",
+      "sourceUrl": "<original first-party URL>", "capturedAt": "<UTC instant>",
+      "snapshotSha256": "<capture SHA-256>", "statements": ["<statement digest>", "<statement digest>"]
+    }]
+  }]
+}
+```
+
+Plan in a read-only transaction after the previous window closes. Confirm the previous authority, ordered subjects, five weekdays, opening, expiration, request headroom, maximum micros and mission digest with Jacob. The dates use the database clock and America/New_York time zone. The program and mission commit to the reviewed release, targeting, predecessor proof, historical receipts, all row and capture digests and the order.
+
+```bash
+node scripts/scoutQueueSuccessor.cjs plan-window "$sha" < window.json
+```
+
+Only after Jacob approves this exact mission, use the returned digest and unchanged manifest once. The command atomically retires the previous shadow and creates a zero-send shadow. It gives no admission or execution authority. On a lost response inspect the current program and transition receipt before taking any other action.
+
+```bash
+node scripts/scoutQueueSuccessor.cjs apply-window "$sha" "$approved_digest" < window.json
+```
+
+### Candidate admission
+
+Before day one opens, Jacob signs into `/scout/queue-admission` as the sole allowlisted Tenant 10 manager with Anchor Cleaning selected. Choose each subject from the immutable manifest, preview the originals, check the exact statements, classification, scope, operation, release and expiration. Confirm each matching plan with a fresh password confirmation. The server replays the sources at approval and binds the stored evidence, governed decision and one-use approval receipt. Stop on any discrepancy. No administrator grant or additional reviewer is needed.
+
+Keep recovery disabled. Run the read-only planner with **all** approved keys in order, one argument per key. For a Bash array named `ordered_keys` use the following command.
+
+```bash
+node scripts/scoutQueueRecoveryPlan.cjs --select "${ordered_keys[@]}"
+```
+
+Require every subject to be eligible with the full ordered proposal. A changed, absent, expired or revoked admission blocks execution. Archive the returned binding and ordered slots for Jacob's separate execution authorization. A mission digest or individual admission cannot stand in for the execution binding.
 
 ## Separate activation decision
 
-Use the existing approved immutable mission process. The shadow program must point to the approved Tenant 10 source. Bind its exact validated targeting hash. In `structuredMission.triggerEventResearchBudget`, require `authorized=true`, `limits.contactEnrichment={hunter:1,prospeo:0,bouncer:1}`, `limits.cycleUsd=0.40`, `limits.google_places={text_search:0,place_details:0}`, and `limits.serpQueries=0`. Preserve existing deferral rules. If the prior-cycle condition is unmet, stop. No discovery to satisfy it. The mission's current zero contact limits authorize no execution. Never edit the approved source in place.
+Use the existing approved immutable mission process. The shadow program must point to the approved Tenant 10 source. Bind its exact validated targeting hash. In `structuredMission.triggerEventResearchBudget`, require `authorized=true`, `limits.contactEnrichment={hunter:1,prospeo:0,bouncer:1}`, `limits.cycleUsd=0.40`, `limits.google_places={text_search:0,place_details:0}`, and `limits.serpQueries=0`. Preserve existing deferral rules. If the prior-cycle condition is unmet, stop. No discovery to satisfy it. Never edit the approved source in place.
 
 Verify existing positive daily and monthly request headroom for both providers and the verified contractual upper bound for each exact operation, including credit multipliers. Keep lower existing limits. Each price must be positive, at most 200000 USD micros, include its reviewed reference and be valid through the window. No unknown, estimated-only or unverified price may be approved. Use the existing secret references for Hunter and Bouncer. Bouncer must already be enabled for verified use. Stop if any broader provider enablement would be required.
 
@@ -44,7 +83,7 @@ ANCHOR_GOVERNED_OUTBOUND_SCHEDULER_ENABLED=false
 GOVERNED_OUTBOUND_EXECUTION_CLOCK_ENABLED=false
 ```
 
-After independent authorization only, set `SCOUT_P0_QUEUE_AUTHORITY` to the exact proposal fields plus the approved release, business-day start, reference, internal handoff and two verified quotes. This illustrative template is intentionally invalid. Copy the exact one to five digests from the approved proposal in order, without padding. No request arguments can select work.
+After Jacob separately approves the exact proposal, set `SCOUT_P0_QUEUE_AUTHORITY` to the exact proposal fields plus the approved release, business-day start, reference, internal handoff and two verified quotes. This illustrative template is intentionally invalid. Copy the exact one to five digests from the approved proposal in order, without padding. No request arguments can select work.
 
 ```json
 {
@@ -58,7 +97,9 @@ After independent authorization only, set `SCOUT_P0_QUEUE_AUTHORITY` to the exac
 }
 ```
 
-Dates for pricing are UTC timestamps ending in Z. The activation switch is `SCOUT_P0_QUEUE_ENABLED=true`. The existing scheduler checks once per minute. Observe five business days including start, 17:00–17:15 America/New_York, exclusive end. For N approved rows, assign exactly one to each of the first N weekdays in order. No catch-up, substitutions or retries. Subsequent weekdays produce one observation-only receipt each, with no claims, reservations or provider work. At most one Hunter domain search and one Bouncer verification per day and five each total. Prospeo is zero. Each request is capped at $0.20, each day at $0.40 and the window at $2.00. A shorter list can consume at most $0.40 per approved slot. No other providers, account refill, preparation or sends. Verified contact promotion, canonical qualification, clean inventory admission, internal receipt and outcome commit together. No outbound items or setter work are created.
+Reconfirm both contracts through the fifth close. The exact supported upper bounds in USD micros are 24500 for Hunter domain search and 7000 for Bouncer verification. Use actual verified references. Subtract all previous queue reservations and provider counts across authorities. Respect the shared provider policies as well. A retained eligible contact needs no new Hunter request. No request allowance renews with a mission change. An OK operation with a reservation and no estimated amount does not establish the settled invoice cost.
+
+Dates for pricing are UTC timestamps ending in Z. The activation switch is `SCOUT_P0_QUEUE_ENABLED=true`. The existing scheduler checks once per minute. Observe five business days including start, 17:00–17:15 America/New_York, exclusive end. For N approved rows, assign exactly one to each of the first N weekdays in order. No catch-up, substitutions or retries. Subsequent weekdays produce one observation-only receipt each, with no claims, reservations or provider work. At most one Hunter domain search and one Bouncer verification per day and five each total. Prospeo is zero. Each request is capped at $0.20, each day at $0.40 and all windows combined at $2.00. A shorter list can consume at most $0.40 per approved slot. No other providers, account refill, preparation or sends. Verified contact promotion, canonical qualification, clean inventory admission, internal receipt and outcome commit together. No outbound items or setter work are created.
 
 ## Verification and rollback
 

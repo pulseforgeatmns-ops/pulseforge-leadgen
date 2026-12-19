@@ -39,11 +39,13 @@
         "sourceSystem": "company_website"
       }
     ],
+    "expiresAt": "2026-12-23T22:15:00.000Z",
     "verifiedAt": "2026-12-17T17:56:20.413Z"
   },
   "b1a63beec020c8d4": {
     "queueHash": "d90e128debf348c9212ccbec4074da12b8a73fa74b61cc3de4eedcb6c0f734a1",
     "classification": "entertainment_venue",
+    "captureUrls": ["https://theruggedaxe.com/", "https://theruggedaxe.com/about/"],
     "name": "The Rugged Axe",
     "pages": [
       {
@@ -68,6 +70,7 @@
         "sourceSystem": "company_website"
       }
     ],
+    "expiresAt": "2026-12-23T22:15:00.000Z",
     "verifiedAt": "2026-12-17T17:56:20.413Z"
   },
   "af6db2eeb3c56133": {
@@ -97,6 +100,7 @@
         ]
       }
     ],
+    "expiresAt": "2026-12-23T22:15:00.000Z",
     "verifiedAt": "2026-12-17T19:52:07.001Z",
     "archiveFields": [
       [

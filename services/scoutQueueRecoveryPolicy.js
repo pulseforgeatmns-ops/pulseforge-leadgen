@@ -103,7 +103,8 @@ async function binding(db) {
   const keys = { tenantId:'10', programId:program.id, missionId:source.id,
     binding:hash([program.id, program.policy, program.policy_hash, program.scope_hash,
       program.authorized_at, program.authorized_by, source, cfg]) };
-  return { store, program, source, cfg, verticals, mission, keys, scope, predecessorCycle };
+  return { store, program, source, cfg, verticals, mission, keys, scope, predecessorCycle,
+    window:predecessorCycle ? program.policy.scoutWindow : undefined };
 }
 // The activation binding additionally commits to the ordered selection.
 // Per-candidate admission continues to bind the underlying mission policy.
@@ -119,8 +120,21 @@ async function authorize(db, a) {
   const ctx = await binding(db);
   const m = ctx.mission;
   if (ctx.predecessorCycle) {
-    requireGate(a.slots.length<=2 && a.prices.hunter.maxMicros===24500 &&
-      a.prices.bouncer.maxMicros===7000, 'reviewed_limits');
+    const {prices,budgetScope,receiptTypes}=require('./scoutQueueWindow');
+    requireGate(Object.entries(prices).every(([k,v])=>a.prices[k].maxMicros===v), 'reviewed_limits');
+    if (ctx.window) {
+      const w=ctx.window;
+      requireGate(a.start===w.start && a.release===w.release && hash(a.days)===hash(w.days) &&
+        a.slots.length===w.reviews.length && !w.history.some(x=>x.authority===a.id) &&
+        Object.values(a.prices).every(x=>Date.parse(x.validUntil)>=Date.parse(w.expiresAt)), 'window');
+      const drift=await db.query(`SELECT 1 FROM api_usage_events WHERE tenant_id=10
+        AND mission_id=$1 AND usage->>'budgetScope'=$2 AND usage->>'authority' IS DISTINCT FROM $3
+        UNION ALL SELECT 1 FROM acquisition_outbound_events WHERE tenant_id='10'
+        AND program_id=$4 AND event_type=ANY($5::text[]) AND payload->>'authority' IS DISTINCT FROM $3 LIMIT 1`,
+      [ctx.source.id,budgetScope,a.id,ctx.program.id,receiptTypes]);
+      requireGate(!drift.rowCount,'authority_changed');
+      await require('./scoutQueueAdmission').operator(db,ctx.program.authorized_by,'manager');
+    }
   }
   const raw = ctx.source.payload.structuredMission.triggerEventResearchBudget;
   requireGate(Object.entries(cohortKeys(ctx.keys,a.slots)).every(([k,v]) => a[k] === v) && m.ok &&
@@ -212,7 +226,8 @@ async function inspect(db, {subjects, approved} = {}) {
     requireGate(validSelection(approved,digest),'manifest');
     rows = rows.filter(({key})=>approved.includes(key));
   }
-  const day = ctx.predecessorCycle ? require('./scoutQueueReview').cohortDay : null;
+  const day = ctx.predecessorCycle ? row=>require('./scoutQueueReview').cohortDay(row,ctx) : null;
+  if (ctx.window) rows=rows.filter(x=>day(x.row)>0);
   if (day) {
     const rank = x => day(x.row) ?? 3;
     rows.sort((a,b)=>rank(a)-rank(b));
@@ -240,7 +255,7 @@ async function inspect(db, {subjects, approved} = {}) {
   // unscoped preview must start with day one and preserve the reviewed order.
   const ordered = !day || selectedRows.every((row,i)=>
     day(row)===i+1 && (!subjects || subjects[i]===subjectKey(row.id)));
-  const ready = ordered && slots.length > 0 && (!subjects || slots.length === subjects.length) &&
+  const ready = ordered && (!ctx.window || slots.length===ctx.window.reviews.length) && slots.length > 0 && (!subjects || slots.length === subjects.length) &&
     (!approved || hash(slots) === hash(approved));
   const selected = slots.slice(0,5);
   const proposal = ready ? {...cohortKeys(ctx.keys,selected),slots:selected} : null;

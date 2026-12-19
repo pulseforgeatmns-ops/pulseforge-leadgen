@@ -133,7 +133,7 @@ async function readCurrent(db,ctx,row,promotionId=null) {
   requireCurrent(a,ctx,row,await clock(db));
   if (ctx.predecessorCycle) {
     need(a.approvedBy==='33','operator');
-    require('./scoutQueueReview').assertAdmissible(row,a.review,a.expiresAt);
+    require('./scoutQueueReview').assertAdmissible(row,a.review,a.expiresAt,ctx);
   }
   await operator(db,a.approvedBy,ctx.predecessorCycle?'manager':undefined);
   const audit = await db.query(`SELECT payload FROM acquisition_outbound_events
@@ -164,11 +164,22 @@ async function readCurrent(db,ctx,row,promotionId=null) {
 
 async function processAdmission(pool, packet, approval=null, actor=null) {
   const P = require('./scoutQueueRecoveryPolicy');
+  let replayed=false;
   if (approval) {
     need(exact(approval,'planHash') && ['admin','manager'].includes(actor?.role),'approval');
     await operator(pool,actor.id,actor.role);
     need(await fresh.consume(pool,{sessionId:actor.sessionId,userId:actor.id,
       purpose:'scout_queue_admission',planHash:approval.planHash}),'confirmation');
+    // The browser cannot attest to the public origin of a submitted capture.
+    // Replay the fixed sources before opening the write transaction.
+    if (actor.role==='manager' && (await P.binding(pool)).window) {
+      need(typeof packet?.review?.candidateId==='string','candidate');
+      const key=P.subjectKey(packet.review.candidateId);
+      const current=await require('./scoutQueueReview').preview(pool,key,actor);
+      need(current.plan.planHash===approval.planHash && current.packet &&
+        hash(current.packet)===hash(packet),'source_changed');
+      replayed=true;
+    }
   }
   return transaction(pool, async db=>{
     if (!approval) await db.query('SET TRANSACTION READ ONLY');
@@ -183,6 +194,13 @@ async function processAdmission(pool, packet, approval=null, actor=null) {
     need(row,'candidate');
     const now = await clock(db);
     validateReview(row,review,now);
+    if (ctx.window) {
+      need(!approval || replayed,'source_changed');
+      need(!Object.hasOwn(process.env,'SCOUT_P0_QUEUE_AUTHORITY') &&
+        [undefined,'false'].includes(process.env.SCOUT_P0_QUEUE_ENABLED) &&
+        ctx.window.release===process.env.RENDER_GIT_COMMIT && now<Date.parse(ctx.window.opensAt),'expired');
+      require('./scoutQueueReview').assertAdmissible(row,review,expiresAt,ctx);
+    }
     const {qualificationRow} = P.preliminary(row,ctx);
     const {records,evidence} = materialize(qualificationRow,review,captures);
     const plan = {...ctx.keys,candidateId:row.id,queueHash:hash(row),release:process.env.RENDER_GIT_COMMIT,
@@ -195,7 +213,7 @@ async function processAdmission(pool, packet, approval=null, actor=null) {
     if (!approval) return summary;
     if (ctx.predecessorCycle) {
       need(actor.id==='33' && actor.role==='manager' && !Object.hasOwn(process.env,'SCOUT_P0_QUEUE_AUTHORITY'),'operator');
-      require('./scoutQueueReview').assertAdmissible(row,review,expiresAt);
+      require('./scoutQueueReview').assertAdmissible(row,review,expiresAt,ctx);
       await operator(db,actor.id,actor.role);
     }
     need(approval.planHash===summary.planHash,'approval');

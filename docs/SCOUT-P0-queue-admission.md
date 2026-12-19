@@ -8,7 +8,11 @@ The restricted importer uses retained first-party statements from ordinary queue
 
 Jacob is the sole approval authority. The application replays the original source captures and checks the exact statement selection. Scout cannot grant admission. For the pinned shadow successor, Jacob uses the single allowlisted account 33 as an active Tenant 10 manager with a one-use password confirmation. His role and the operator allowlist stay unchanged. Schedule approval remains separate.
 
-## Approved shadow successor
+## Subsequent windows
+
+Follow the [successor procedure](SCOUT-P0-queue-recovery.md#successor-windows). Jacob uses the same manager account and one-use password confirmation. The immutable mission selects the subjects, evidence and expiration. Keep the historical instructions below for receipt interpretation only.
+
+## Historical bootstrap
 
 Keep recovery disabled, its authority absent and all existing pause and containment controls in place. On the protected release verify the restricted runtime first. Use `node scripts/scoutQueueSuccessor.cjs plan "$sha"` before `node scripts/scoutQueueSuccessor.cjs apply "$sha" 55f15a20605fa158d2c8c7740b67a81f335ee183671180588ec4c56dc891b456` in the Render operator Shell. Apply is for the one reviewed, consumed, paused canary only. It retires the program, inserts the immutable mission, creates a zero-send shadow and appends the transition receipts in one transaction. A failed check rolls back. For an unknown commit, inspect the current program and transition receipt before doing anything else. Never reactivate the spent canary.
 
