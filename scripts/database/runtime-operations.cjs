@@ -10,7 +10,15 @@ const spreadsheetTables = [
   'max_spreadsheet_contacts','max_spreadsheet_suppressions','max_spreadsheet_relationships',
 ];
 
+const quarantineLock = {
+  signature: 'pf_runtime_lock_quarantine(text)', result: 'boolean',
+  body: `SELECT EXISTS (SELECT 1 FROM public.anchor_email_quarantines
+    WHERE tenant_id='10' AND decision_hash=$1 AND id='quarantine_' || $1
+      AND $1 ~ '^[0-9a-f]{64}$' FOR SHARE)`,
+};
+
 const operations = [
+  quarantineLock,
   {
     signature: 'pf_runtime_lock_spreadsheet()', result: 'void',
     // Same statement, order and mode as the original importer. Locks remain
@@ -49,7 +57,7 @@ const operations = [
 
 async function inspectOperations(db, role) {
   const missing = [], approved = [];
-  const guarded = ['knowledge_evidence', 'knowledge_edges', 'scout_queue', 'activity_log'];
+  const guarded = ['knowledge_evidence', 'knowledge_edges', 'scout_queue', 'activity_log', 'anchor_email_quarantines'];
   const { rows: unsafe } = await db.query(`SELECT relname FROM pg_class
     WHERE relnamespace='public'::regnamespace AND relname=ANY($1::text[])
       AND (relkind<>'r' OR relrowsecurity OR relforcerowsecurity OR relhassubclass OR relhasrules
@@ -75,9 +83,9 @@ async function inspectOperations(db, role) {
   return { missing, approved };
 }
 
-async function installOperations(db, role) {
+async function installOperations(db, role, { quarantineOnly = false } = {}) {
   const { missing } = await inspectOperations(db, role);
-  for (const {signature, result, body} of operations) {
+  for (const {signature, result, body} of quarantineOnly ? [quarantineLock] : operations) {
     if (!missing.includes(signature)) continue;
     // Called inside the grant transaction. No replacement of existing
     // functions and no externally visible PUBLIC execution interval.

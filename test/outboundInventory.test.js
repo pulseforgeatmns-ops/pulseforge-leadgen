@@ -332,8 +332,9 @@ test('promoteRecord recovers an existing same-tenant verified prospect without d
         const provenance = JSON.parse(params[9]);
         assert.equal(provenance.email.source, 'website_email');
         assert.equal(provenance.email.verifier, 'bouncer');
+        return {rowCount:1,rows:[]};
       }
-      if (/DELETE FROM scout_unenriched/i.test(sql)) return { rowCount: 1, rows: [] };
+      if (/UPDATE scout_unenriched/i.test(sql)) return { rowCount: 1, rows: [] };
       return { rows: [], rowCount: 0 };
     },
   };
@@ -343,7 +344,7 @@ test('promoteRecord recovers an existing same-tenant verified prospect without d
     '{"source":"website","statement":"Offers full-service STR management","kind":"purchasing_signal"}',
     ']}',
   ].join('');
-  const result = await promoteRecord({
+  const record = {
     id: 'unenriched-9',
     client_id: 10,
     company: 'Existing STR',
@@ -353,8 +354,9 @@ test('promoteRecord recovers an existing same-tenant verified prospect without d
     vertical: 'str_manager',
     targetingRationale: 'Manages short-term rental properties in NH',
     notes: qualificationNotes,
-  }, {
-    db,
+  };
+  const result = await promoteRecord(record, {
+    db: require('./helpers/promotionPool005x')(record,db),
     enrich: async () => ({ email: 'ops@existing-str.example', contact: 'Owner', source: ['website_email'] }),
     verify: async () => ({
       emailVerified: true,
@@ -371,10 +373,11 @@ test('promoteRecord recovers an existing same-tenant verified prospect without d
       service_area: ['Manchester', 'Bedford', 'Goffstown', 'Hooksett', 'Londonderry', 'Auburn'],
     }),
   });
-  assert.equal(result.recovered, true);
+  assert.equal(result.recovered, true,JSON.stringify(result));
   assert.equal(result.promoted, false);
   assert.equal(result.prospectId, 88);
-  assert.ok(queries.some(sql => /DELETE FROM scout_unenriched/i.test(sql)));
+  assert.ok(queries.some(sql => /UPDATE scout_unenriched/i.test(sql)));
+  assert.ok(!queries.some(sql => /DELETE FROM scout_unenriched/i.test(sql)));
   assert.equal(queries.filter(sql => /INSERT INTO prospects/i.test(sql)).length, 1);
 });
 

@@ -76,7 +76,7 @@ for (const tenantId of [10, 13, 17]) test(`actual promotion persists classificat
     source.indexOf('function mergeBuyerEvidenceTelemetry('),
     source.indexOf('\nfunction promotionServiceAreaMatch('),
   );
-  const promoteBody = source.slice(source.indexOf('async function promoteRecord('), source.indexOf('\nasync function run()'));
+  const promoteBody = source.slice(source.indexOf('const refused ='), source.indexOf('\nasync function run()'));
   const context = {
     ...require('../utils/anchorResearchProviderPause'),
     ...localRequire('../utils/scoutContactResolutionIntent'),
@@ -88,7 +88,9 @@ for (const tenantId of [10, 13, 17]) test(`actual promotion persists classificat
     },
     resolveMissionAllowedCities: missionGeography.resolveMissionAllowedCities,
     normalizeVertical: value => value,
-    findOrCreateCompanyForClient: async () => 'company-fixture',
+    pool: null,
+    ensureBusinessNameShortColumns: async () => {},
+    writeCompany: async () => 'company-fixture',
     console: { log() {} },
     require(module) {
       if (module === '../services/governedOutboundStore') return { GovernedOutboundStore: class {
@@ -116,11 +118,11 @@ for (const tenantId of [10, 13, 17]) test(`actual promotion persists classificat
       + ']} | buyer_evidence_completion: {"attempts":1} | pending_contact_resolution: {"source":"old"}';
   }
   const result = await context.promote(record, {
-    db: { query: async (sql, params) => {
+    db: require('./helpers/promotionPool005x')(record,{ query: async (sql, params) => {
       if (/FROM acquisition_outbound_programs/.test(sql)) return { rows: [] };
       if (/INSERT INTO prospects/.test(sql)) { provenance = JSON.parse(params[15]); metadata = JSON.parse(params[16]); return { rows: [{ id: 'prospect-fixture' }] }; }
-      assert.match(sql, /DELETE FROM scout_unenriched/); return { rows: [] };
-    } }, enrich: async () => owner, verify: async () => verification, loadClientConfig: async () => ({}),
+      assert.match(sql, /UPDATE scout_unenriched/); return { rows: [],rowCount:1 };
+    } }), enrich: async () => owner, verify: async () => verification, loadClientConfig: async () => ({}),
   });
   assert.equal(result.promoted, true);
   if (tenantId === 10) {

@@ -2872,10 +2872,25 @@ async function saveToPendingApprovals(company, content, contentType, channel, me
 
 // Idempotent startup migration for the LinkedIn v2 output columns. Follows the
 // codebase convention of ADD COLUMN IF NOT EXISTS at run time.
-async function ensurePendingCommentsLinkedInColumns() {
+async function ensurePendingCommentsLinkedInColumns(db = pool) {
   if (require('./utils/runtimeSchema').managedSchema()) return;
   try {
-    await pool.query(`
+    if (process.env.PF_PREPARED_RUNTIME_SCHEMA === '1') {
+      const ready = require('./utils/preparedRuntimeSchema');
+      await ready.requireColumns(db, 'pending_comments', [
+        'brand', 'format', 'source_anchors', 'slot', 'posted_at', 'stats',
+      ]);
+      await ready.requireConstraint(db, 'pending_comments',
+        'pending_comments_slot_check');
+      const { rows } = await db.query(`SELECT pg_get_constraintdef(oid) AS definition
+        FROM pg_constraint WHERE conrelid='public.pending_comments'::regclass
+          AND conname='pending_comments_linkedin_format_check'`);
+      if (!rows[0]?.definition?.includes('dialogue')) {
+        throw new Error('prepared_schema_missing: pending_comments.pending_comments_linkedin_format_check.dialogue');
+      }
+      return;
+    }
+    await db.query(`
       ALTER TABLE pending_comments
         ADD COLUMN IF NOT EXISTS brand TEXT,
         ADD COLUMN IF NOT EXISTS format TEXT,
@@ -2884,7 +2899,7 @@ async function ensurePendingCommentsLinkedInColumns() {
         ADD COLUMN IF NOT EXISTS posted_at TIMESTAMPTZ,
         ADD COLUMN IF NOT EXISTS stats JSONB
     `);
-    await pool.query(`
+    await db.query(`
       DO $$
       BEGIN
         IF NOT EXISTS (
@@ -2896,7 +2911,7 @@ async function ensurePendingCommentsLinkedInColumns() {
         END IF;
       END $$;
     `);
-    await pool.query(`
+    await db.query(`
       DO $$
       DECLARE current_definition TEXT;
       BEGIN
@@ -3259,6 +3274,7 @@ async function run(options = {}) {
 
 module.exports = {
   run,
+  ensurePendingCommentsLinkedInColumns,
   generateSocialContent,
   mirrorSocialContentToPendingComments,
   _test: {
