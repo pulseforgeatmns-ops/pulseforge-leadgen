@@ -79,18 +79,22 @@ function createScoutResearchApprovalRouter({ pool, env = process.env } = {}) {
     guard(res);
     const approve=req.params.mode==='approve', scoped=!!req.scoutQueueActor;
     const subjects=scoped && req.params.mode==='subjects';
-    const keys=subjects?'':approve?'packet,planHash':scoped?'key':'packet';
-    if (!sameOrigin(req,env) || (!subjects && !approve && req.params.mode!=='preview') ||
+    const intake=scoped && ['intake-plan','intake'].includes(req.params.mode);
+    const insert=intake && req.params.mode==='intake';
+    const keys=subjects?'':approve||insert?'packet,planHash':intake?'packet':scoped?'key':'packet';
+    if (!sameOrigin(req,env) || (!intake && !subjects && !approve && req.params.mode!=='preview') ||
         Object.keys(req.body||{}).sort().join(',')!==keys)
       return res.status(403).json({error:'scout_queue_request'});
     try {
       const actor=req.scoutQueueActor || require('../services/anchorCrmPreparationAction').actorFromRequest(req);
-      if (approve) req.session=null;
+      if (approve || insert) req.session=null;
       const {controls}=require('../services/scoutQueueRecoveryPolicy');
       if (process.env.RENDER_SERVICE_ID!=='srv-dbtgtp3bc2fs73f5ukr0' ||
           !Object.entries(controls).every(([k,v])=>process.env[k]===v) ||
           !(await db().query("SELECT current_database()='pulseforge_production' AND current_user='pulseforge_runtime' AND session_user=current_user ok")).rows[0].ok)
         return res.status(403).json({error:'scout_queue_scope'});
+      if (intake) return res.json(await require('../services/maxOutboundControlLoop')
+        .intakeOrdinaryCandidate(db(),req.body.packet,insert?{planHash:req.body.planHash}:null,actor));
       if (subjects) return res.json(await require('../services/scoutQueueReview').subjects(db()));
       if (scoped && !approve) return res.json(await require('../services/scoutQueueReview').preview(db(),req.body.key,actor));
       const {processAdmission}=require('../services/scoutQueueAdmission');
@@ -110,11 +114,12 @@ function createScoutResearchApprovalRouter({ pool, env = process.env } = {}) {
     if (!sameOrigin(req, env)) return res.status(403).json({ error: 'fresh_confirmation_forbidden' });
     const user = req.session?.user;
     const purpose = req.body?.purpose, password = req.body?.password;
-    if (req.scoutQueueActor && purpose!=='scout_queue_admission')
+    const queuePurpose=purpose==='scout_queue_admission' || purpose==='scout_queue_intake';
+    if ((req.scoutQueueActor && !queuePurpose) || (!req.scoutQueueActor && purpose==='scout_queue_intake'))
       return res.status(403).json({error:'fresh_confirmation_forbidden'});
     if (!user?.id || !fresh.PURPOSES.includes(purpose) || typeof password !== 'string' || !password || password.length > 1024)
       return res.status(400).json({ error: 'fresh_confirmation_invalid' });
-    if (purpose === 'scout_queue_admission' &&
+    if (queuePurpose &&
         (typeof req.body.planHash !== 'string' || !/^[a-f0-9]{64}$/.test(req.body.planHash)))
       return res.status(400).json({ error: 'fresh_confirmation_invalid' });
     const locked = fresh.lockedUntil(user.id);
@@ -128,7 +133,7 @@ function createScoutResearchApprovalRouter({ pool, env = process.env } = {}) {
     if (!ok) { fresh.recordFailure(user.id); return res.status(401).json({ error: 'fresh_confirmation_rejected' }); }
     fresh.clearFailures(user.id);
     req.session.freshConfirmation = fresh.marker(user.id, purpose);
-    if (purpose === 'scout_queue_admission') req.session.freshConfirmation.planHash = req.body.planHash;
+    if (queuePurpose) req.session.freshConfirmation.planHash = req.body.planHash;
     try { await new Promise((resolve, reject) => req.session.save(error => error ? reject(error) : resolve())); }
     catch { return res.status(503).json({ error: 'fresh_confirmation_unavailable' }); }
     return res.json({ confirmed: true, purpose, validForSeconds: fresh.VALID_MS / 1000, singleUse: true });

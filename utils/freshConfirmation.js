@@ -8,7 +8,7 @@
 // still bind. The marker is consumed atomically in SQL, so it cannot be
 // replayed by a concurrent request and consuming it never re-saves (or
 // resurrects) a session that was logged out in another tab.
-const PURPOSES = Object.freeze(['scout_queue_admission', 'scout_research_approval', 'scout_research_cycle_release',
+const PURPOSES = Object.freeze(['scout_queue_intake', 'scout_queue_admission', 'scout_research_approval', 'scout_research_cycle_release',
   'scout_historical_facility_recovery', 'mission_authorization_amendment']);
 const VALID_MS = 2 * 60 * 1000;
 const MAX_FAILURES = 5;
@@ -37,7 +37,7 @@ function marker(userId, purpose, now = Date.now()) {
 // user and purpose; the marker is removed in the same statement.
 async function consume(db, { sessionId, userId, purpose, planHash, now = Date.now() }) {
   if (typeof sessionId !== 'string' || !sessionId || !PURPOSES.includes(purpose) || !userId) return false;
-  const bound = purpose === 'scout_queue_admission';
+  const bound = purpose === 'scout_queue_admission' || purpose === 'scout_queue_intake';
   if (bound && (typeof planHash !== 'string' || !/^[a-f0-9]{64}$/.test(planHash))) return false;
   const params = [sessionId, String(userId), purpose, now];
   if (bound) params.push(planHash);

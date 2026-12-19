@@ -17,6 +17,15 @@
   <p class="lead">Check the original sources and the mission before admitting a candidate. Each approval requires your password and applies to internal inventory only.</p>
   <aside class="boundary">Recovery remains off. This review cannot buy contacts, prepare outreach or send a message.</aside>
   <section class="card">
+    <h2>New ordinary prospect</h2>
+    <p>After the prior window closes, review one first-party packet. Confirmation replays the originals and queues the business for separate admission. Save the returned review for the next mission.</p>
+    <label>Intake packet <input type="file" accept=".json,application/json" id="intakeFile"></label>
+    <button type="button" id="intakePreview">Review packet</button>
+    <pre id="intakeResult" aria-live="polite"></pre>
+    <button type="button" id="intakeSave" hidden>Confirm intake</button>
+  </section>
+  <section class="card">
+    <h2>Mission admission</h2>
     <label>Candidate <select id="queueSubject" disabled></select></label>
     <button type="button" id="queuePreview">Preview candidate</button>
     <p class="blocked" id="queueHold" role="status"></p>

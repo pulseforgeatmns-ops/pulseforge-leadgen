@@ -17,6 +17,38 @@ node scripts/database/check-runtime.cjs pulseforge_production "$sha"
 node scripts/anchorScoutScorecard.js --days 7
 ```
 
+### New ordinary prospects
+
+Use this step only after an authorized release and separate permission for intake. Keep the approved targeting, facility research setting, manager allowlist, global pauses and disabled recovery unchanged. The prior shadow must have five complete receipts and be past its close. A research record, queue entry, prior membership, identity conflict or historical restriction cannot be converted by changing the packet. This step is unnecessary for already eligible ordinary queue rows.
+
+Jacob signs in directly at `/scout/queue-admission` as the allowlisted Tenant 10 manager and selects **New ordinary prospect**. Prepare one private JSON file per business. The example is intentionally incomplete.
+
+```json
+{
+  "tenantId": "10", "previousAuthority": "<closed authority digest>",
+  "company": {
+    "name": "<official name>", "domain": "<official domain>",
+    "location": "<street, approved city, NH ZIP>",
+    "description": "<first-party description of operations>", "vertical": "<approved classification>"
+  },
+  "pages": [{
+    "sourceRecordId": "<capture ID>", "sourceUrl": "<canonical public HTTPS page>",
+    "capturedAt": "<UTC timestamp>", "snapshotSha256": "<exact UTF-8 SHA-256>",
+    "statements": ["<exact qualifying statement>", "<different exact qualifying statement>"]
+  }],
+  "contact": null
+}
+```
+
+Include one to four first-party pages under the capture rules below. Use exact statements from the supported first-party extractors. The name, address and description must appear on the originals. Verify that the operating premises belong to the organization and the work fits the approved market. A district headquarters alone does not establish an eligible school site. Never claim purchasing authority from a title.
+
+Leave `contact` null unless a first-party directory card explicitly associates one named person, an eligible role and a direct on-domain email. For that case supply an object containing `name`, `title`, `email` and the same four capture fields as a page, with a unique capture ID and no statements array. A retained resolution still needs verification at authorized execution.
+
+Choose **Review packet**. Check the displayed business, original pages, statements, contact if present, release, mission and prior authority. The plan is read-only. **Confirm intake** requires a fresh password confirmation bound to this exact plan. The server replays the originals, repeats the checks and commits one ordinary queue row and its intake receipt together. Save the returned `review` object unchanged for the next manifest. No admission, credit, approval for outreach or execution is created.
+
+If the response is uncertain, stop. Inspect the existing `scout_ordinary_intake` event in a read-only transaction by Tenant 10, program and `payload->>'planHash'`. Compare the queue digest and capture metadata before proceeding. Do not resubmit an uncertain intake. Check cumulative headroom before selecting the ordered cohort. Never fill a missing slot by changing a historical hold.
+
+
 ### Immutable mission and review manifest
 
 Use one to five eligible ordinary rows under the original approved targeting. Exclude previously attempted, previously decided, research-only, duplicated, suppressed, quarantined and disqualified records. The historical supplement and the original venue hold cannot be reused. For each new private 16-hex subject key, obtain its exact queue digest with `node scripts/scoutQueueAdmission.cjs --subject "$key"`. Keep records private.

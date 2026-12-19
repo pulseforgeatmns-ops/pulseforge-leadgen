@@ -585,6 +585,41 @@
     });
   }
 
+  function setupIntake(endpoint) {
+    const file=$('intakeFile'), preview=$('intakePreview'), save=$('intakeSave'), result=$('intakeResult');
+    let plan;
+    file.onchange=()=>{ plan=null; save.hidden=true; result.textContent=''; };
+    preview.onclick=async()=>{
+      file.onchange();
+      if(!file.files[0]) { result.textContent='Choose a packet first.'; return; }
+      file.disabled=preview.disabled=true;
+      try {
+        const packet=JSON.parse(await file.files[0].text());
+        plan=await call(endpoint+'intake-plan',{packet});
+        result.textContent=JSON.stringify(plan,null,2);
+        save.hidden=false;
+      } catch(error) { result.textContent=error.data?.error || 'Cannot review this packet.'; }
+      finally { file.disabled=preview.disabled=false; }
+    };
+    save.onclick=async()=>{
+      if(!plan) return;
+      const {packet,planHash,missionId}=plan;
+      const answer=await confirmDialog({title:'Queue this prospect?',action:'Confirm intake',password:true,
+        description:'I checked the official business, operating premises, statements and any named contact. I authorize queue intake only.',
+        pairs:[['Company',packet.company.name],['Domain',packet.company.domain],['Mission',missionId,true],['Plan',planHash,true]]});
+      if(!answer || plan?.planHash!==planHash) return;
+      plan=null;
+      save.hidden=file.disabled=preview.disabled=true;
+      try {
+        await call(endpoint+'confirm',{purpose:'scout_queue_intake',planHash,password:answer.password});
+        const receipt=await call(endpoint+'intake',{packet,planHash});
+        result.textContent=JSON.stringify(receipt,null,2);
+      } catch(error) {
+        result.textContent=(error.data?.error || 'Intake unconfirmed')+'. Check the receipt before any further action. Plan '+planHash;
+      } finally { file.disabled=preview.disabled=false; }
+    };
+  }
+
   function defaultExpiry() {
     const date = new Date(Date.now() + 72 * 3600 * 1000);
     date.setUTCMinutes(0, 0, 0);
@@ -637,6 +672,7 @@
       } finally { input.disabled = preview.disabled = false; }
     };
     if (scoped) {
+      if ($('intakeFile')) setupIntake(endpoint);
       preview.disabled = true;
       call(endpoint+'subjects',{}).then(subjects=>{
         for (const {key,classification} of subjects) {

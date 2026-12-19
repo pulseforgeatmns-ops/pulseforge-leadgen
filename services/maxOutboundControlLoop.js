@@ -833,7 +833,20 @@ async function loadScoutDiscoveryBackoff(pool, tenantId, fingerprint, now = new 
   };
 }
 
+// Only this closure can supply the intake capability. A serialized flag,
+// provider payload or research ticket cannot opt out of facility research.
+const ordinaryIntake = Symbol('verified ordinary intake');
+function intakeOrdinaryCandidate(pool, packet, approval, actor) {
+  return require('./scoutQueueIntake').processIntake(pool,packet,approval,actor,
+    (db,ctx,company,verified) => persistDiscoveredCompanies(db,ctx.store,{
+      tenantId:'10',companies:[company], [ordinaryIntake]:verified,
+      scoutContext:{scope:ctx.scope,source:ctx.source,program:ctx.program,
+        clientConfig:ctx.cfg,allowedCities:ctx.scope.cities,clientId:10}
+    }));
+}
+
 async function persistDiscoveredCompanies(pool, store, {
+  [ordinaryIntake]: ordinary = null,
   companies = [],
   searchDefinition = null,
   scoutContext = {},
@@ -868,7 +881,7 @@ async function persistDiscoveredCompanies(pool, store, {
     discoveryConcept: scoutContext.discoveryConcept || null,
     discoveryCity: scoutContext.discoveryCity || null,
     discoverySource: scoutContext.discoverySource || null,
-    facilityResearchRecovery: require('../utils/anchorFacilityResearch')
+    facilityResearchRecovery: !ordinary && require('../utils/anchorFacilityResearch')
       .facilityResearchRecoveryAdmissionActive(tenant.tenantId, scope),
     triggerEventTargeting: scoutContext.triggerEventTargeting || scope.triggerEventTargeting || null,
   };
@@ -948,6 +961,9 @@ async function persistDiscoveredCompanies(pool, store, {
     // whatever its ownership disposition, and never net-new inventory. Only a
     // same-company/different-contact match continues, into the governed
     // alternate-contact workflow; every other kind stops before any paid work.
+    if (ordinary && ownership.kind !== OWNERSHIP_KINDS.CLEAR) {
+      throw require('./scoutBoundedAcquisitionBudget').error('scout_queue_ownership');
+    }
     if (ownership.kind !== OWNERSHIP_KINDS.CLEAR) {
       counters.previouslyKnown = (counters.previouslyKnown || 0) + 1;
     }
@@ -1276,7 +1292,7 @@ async function persistDiscoveredCompanies(pool, store, {
     }
 
     counters.fit += 1;
-    const notes = formatProvenanceNotes(
+    const notes = ordinary ? ordinary.notes : formatProvenanceNotes(
       'Discovered by Max-directed Scout inventory replenishment; no contact performed.',
       admission.provenance
     ) + (businessEvidence ? ` | business_evidence: ${JSON.stringify(businessEvidence)}` : '')
@@ -1386,6 +1402,7 @@ async function persistDiscoveredCompanies(pool, store, {
     }
     if (!handled.applied) { checkpointDeferred = true; continue; }
     const result = handled.result || { rowCount: 0, rows: [] };
+    if (ordinary && result.rowCount === 1) ordinary.queueId = result.rows[0].id;
     inserted += result.rowCount;
     if (result.rowCount) {
       if (scoutContext.researchCandidateSink) counters.retainedForResearch += result.rowCount;
@@ -2785,6 +2802,7 @@ module.exports = {
   resolveReplenishmentTenantContext,
   resolveScoutRampAllowedCities,
   persistDiscoveredCompanies,
+  intakeOrdinaryCandidate,
   scoutSearchFingerprint,
   loadScoutDiscoveryBackoff,
   anchorDurableDiscoveryEnabled,
