@@ -90,7 +90,7 @@ test('Scout fixed queue recovery under the production restrictions', {timeout:12
   delete env.ANCHOR_EMAIL_RECOVERY_MANIFEST_ID;
   delete env.ANCHOR_EMAIL_SCOPED_RESUME_ID;
   const start = '2026-12-16';
-  let time, a, hunter, bouncer, duringLookup, duringVerify;
+  let time, a, hunter, bouncer, duringLookup, duringVerify, hunterRows, verifierReply;
   // Only substitute the wall clock in the isolated client. All locks,
   // accounting, classification, ownership and writes execute on PostgreSQL.
   const db = {query:(s,args)=>s.includes('FROM clock_timestamp() t') ?
@@ -140,15 +140,16 @@ test('Scout fixed queue recovery under the production restrictions', {timeout:12
   let batch;
   const approved = proposal => ({...proposal,release:env.RENDER_GIT_COMMIT,approvalRef:'test-only',start,
     internalHandoff:true,prices:{hunter:quote,bouncer:quote}});
-  const reset = async ({admit=true,pending=false,count=5}={}) => {
+  const reset = async ({admit=true,pending=false,count=5,vertical='commercial_office'}={}) => {
     time = start+'T22:01:00Z';
     hunter = bouncer = 0;
-    duringLookup = duringVerify = null;
+    duringLookup = duringVerify = hunterRows = null;
+    verifierReply = {status:'deliverable'};
     delete env.SCOUT_P0_QUEUE_ENABLED;
     delete env.SCOUT_P0_QUEUE_AUTHORITY;
     await q('TRUNCATE acquisition_outbound_events,api_usage_events,knowledge_evidence,scout_unenriched,prospects,companies,acquisition_candidate_decisions,verifier_call_log,ao_leads,acquisition_outbound_lifecycle,anchor_email_quarantines');
     const companies = Array.from({length:count},(_,i)=>({name:'Plant '+(i+1),domain:'plant'+(i+1)+'.example',
-      website:'https://plant'+(i+1)+'.example/',location:'Manchester, NH',description:'Commercial office building',vertical:'commercial_office'}));
+      website:'https://plant'+(i+1)+'.example/',location:'Manchester, NH',description:'Commercial office building',vertical}));
     const ctx = await P.binding(pool);
     const acquired = await persistDiscoveredCompanies(pool,new GovernedOutboundStore(pool,'10'),{
       companies,tenantId:'10',scoutContext:{scope:ctx.scope,source:ctx.source,program:ctx.program,
@@ -167,7 +168,7 @@ test('Scout fixed queue recovery under the production restrictions', {timeout:12
       } finally {t.mock.timers.reset()}
       assert.equal(result.deferral,null);
       let notes=result.notes;
-      if(pending && !batch.length) notes=B.appendPendingContactResolution(notes,{email:'director@'+row.domain,source:['hunter']});
+      if(pending && !batch.length) notes=B.appendPendingContactResolution(notes,{email:'alex.rivera@'+row.domain,source:['hunter']});
       const [stored]=await q('UPDATE scout_unenriched SET notes=$1 WHERE id=$2 RETURNING *',[notes,row.id]);
       batch.push(reviewed(stored));
     }
@@ -185,7 +186,8 @@ test('Scout fixed queue recovery under the production restrictions', {timeout:12
     assert.equal((await q("SELECT count(*) n FROM api_usage_events WHERE status='reserved' AND provider='hunter'"))[0].n,'1');
     for(const name of ['google_places','prospeo','bouncer','serpapi']) assert.throws(()=>assertResearchProviderAllowed(name,10));
     if(duringLookup) await duringLookup();
-    return {status:200,data:{data:{emails:[{position:'Facilities Director',value:'director@'+opts.params.domain}]}}};
+    const emails = hunterRows ?? [{position:'Facilities Director',value:'alex.rivera@'+opts.params.domain}];
+    return {status:200,data:{data:{emails}}};
   });
   t.mock.method(globalThis,'fetch',async(url,opts)=>{
     bouncer++;
@@ -193,7 +195,7 @@ test('Scout fixed queue recovery under the production restrictions', {timeout:12
     assert.equal(opts.redirect,'error');
     assert.throws(()=>assertResearchProviderAllowed('hunter',10));
     if(duringVerify) await duringVerify();
-    return {status:200,ok:true,json:async()=>({status:'deliverable'})};
+    return {status:200,ok:true,json:async()=>verifierReply};
   });
   await assert.rejects(run(),{code:'scout_queue_controls'});
   await reset();
@@ -408,7 +410,7 @@ test('Scout fixed queue recovery under the production restrictions', {timeout:12
   await t.test('ownership, address suppression, quarantine and changed evidence block verification',async()=>{
     for(const sql of [
       "INSERT INTO ao_leads SELECT 1,10,company,null FROM scout_unenriched ORDER BY id LIMIT 1",
-      "INSERT INTO acquisition_outbound_lifecycle SELECT '10',null,true,'dnc','director@'||domain FROM scout_unenriched ORDER BY id LIMIT 1",
+      "INSERT INTO acquisition_outbound_lifecycle SELECT '10',null,true,'dnc','alex.rivera@'||domain FROM scout_unenriched ORDER BY id LIMIT 1",
       "INSERT INTO anchor_email_quarantines VALUES ('10','unverifiable')",
       "UPDATE knowledge_evidence SET metadata='{}'",
       "UPDATE knowledge_evidence SET metadata=jsonb_set(metadata,'{paigeEvidenceStatus}','\"revoked\"')",
@@ -568,6 +570,117 @@ test('Scout fixed queue recovery under the production restrictions', {timeout:12
     assert.equal((await q("SELECT * FROM acquisition_outbound_events WHERE event_type='scout_queue_promotion'")).length,0);
     assert.equal((await q('SELECT * FROM api_usage_events')).length,2);
     assert.equal((await q(QUERIES.replenishmentDaily,[10,7]))[0].status,'blocked');
+  });
+  // Exercise ordinary admission and the real scheduled path. Only the clock,
+  // first-party source pages and provider transports are synthetic.
+  async function contactCase(vertical, rows) {
+    await reset({vertical,count:1});
+    const [{domain}] = await q('SELECT domain FROM scout_unenriched');
+    hunterRows = rows.map(([local,position,type]) => ({
+      value:local && local+'@'+domain, position, type,
+      first_name:'private-first-name', last_name:'private-last-name',
+      sources:[{uri:'https://user:private-token@'+domain+'/?secret=private-token'}],
+    }));
+    return domain;
+  }
+  async function checkReceipt(status, reason, expectedVerification) {
+    const scores = await q(QUERIES.queueRecovery,[10,7]);
+    assert.equal(scores.length,1);
+    const [score] = scores;
+    assert.deepEqual([score.status,score.reason,score.internal_handoff],[status,reason,status==='replenished']);
+    assert.deepEqual([score.hunter,score.bouncer,score.other_providers,score.held],[hunter,bouncer,0,0]);
+    const events = await q("SELECT event_type,payload FROM acquisition_outbound_events WHERE event_type LIKE 'scout_queue_%'");
+    const receipt = events.find(x=>x.event_type==='scout_queue_outcome').payload;
+    assert.ok(events.every(x=>x.payload.fence===receipt.fence && x.payload.authority===P.authority().id));
+    assert.equal(receipt.netCleanInventoryDelta,Number(status==='replenished'));
+    assert.deepEqual(score.contact_resolution,receipt.contactResolution);
+    assert.equal(receipt.contactResolution.verification,expectedVerification);
+    assert.doesNotMatch(JSON.stringify(events),/@|private-|api_key|authorization|position|first_name/i);
+    assert.equal((await q('SELECT * FROM acquisition_outbound_items')).length,0);
+    assert.equal((await q('SELECT * FROM acquisition_mission_outbound_executions')).length,0);
+    assert.equal((await run()).status,'already_claimed');
+    assert.deepEqual([hunter,bouncer],[score.hunter,score.bouncer]);
+    return receipt.contactResolution.hunter;
+  }
+  await t.test('zero contacts, missing titles, incidental roles and unusable addresses remain distinguishable',async()=>{
+    for (const [rows,usableEmails,withTitles,roleMatches] of [
+      [[],0,0,0],
+      [[['facilities.research',null]],1,0,0],
+      [[['lee','Junior Operations Manager'],['pat','Sales Operations Manager'],['jo','Maintenance Technician']],3,3,0],
+      [[[null,'Owner'],['info','Facilities Director'],['riley','Plant Mgr','generic']],0,3,3],
+    ]) {
+      await contactCase('manufacturer',rows);
+      assert.deepEqual(await run(),{status:'zero_yield',reason:'email_unresolved'});
+      assert.deepEqual([hunter,bouncer],[1,0]);
+      const stats=await checkReceipt('zero_yield','email_unresolved','not_attempted');
+      assert.deepEqual(stats,{zeroContacts:!rows.length,contactsReturned:rows.length,usableEmails,withTitles,
+        roleMatches,roleExclusions:rows.length-roleMatches,selectedRole:null,duplicates:0});
+      assert.equal((await q('SELECT * FROM prospects')).length,0);
+    }
+  });
+  await t.test('vertical and seniority choose one address and bind verification, promotion and handoff',async()=>{
+    const competition=[['jordan','Plant Mgr.'],['taylor','Whse. Manager'],['pat','Maintenance Technician'],
+      ['sam','C.E.O.'],['JORDAN','Plant Mgr.'],['jules','Facilities Assistant']];
+    for(const [vertical,rows,winner,category] of [
+      ['manufacturer',competition,'jordan','plant'],
+      ['warehouse',competition,'taylor','warehouse'],
+      ['commercial_office',[['chris','Co-Founder'],['alex','Product Owner']],'chris','owner_founder'],
+      ['commercial_office',[['jess','C.O.O.'],['tess','IT Operations Director']],'jess','executive'],
+      ['manufacturer',[['joe','Operations Supervisor'],['pat','V.P. of Ops.']],'pat','operations'],
+    ]){
+      const domain = await contactCase(vertical,rows);
+      const email = winner+'@'+domain;
+      verifierReply = {status:'deliverable',email,extra:'private-provider-response'};
+      assert.equal((await run()).status,'replenished');
+      assert.deepEqual([hunter,bouncer],[1,1]);
+      const stats=await checkReceipt('replenished','verified_internal_handoff','valid');
+      assert.equal(stats.selectedRole,category);
+      assert.equal(stats.duplicates,Number(rows===competition));
+      const [crm]=await q('SELECT id,email,verifier_response,enrichment_provenance FROM prospects');
+      assert.equal(crm.email,email);
+      assert.deepEqual(crm.verifier_response,{email,status:'deliverable'});
+      assert.doesNotMatch(JSON.stringify(crm.enrichment_provenance),/private-/);
+      assert.deepEqual(await q('SELECT email,response_payload FROM verifier_call_log'),[{email,response_payload:crm.verifier_response}]);
+      const ids=await q("SELECT payload->>'prospectId' AS prospect FROM acquisition_outbound_events WHERE event_type IN ('scout_queue_promotion','scout_queue_handoff')");
+      assert.deepEqual(ids,[{prospect:String(crm.id)},{prospect:String(crm.id)}]);
+    }
+  });
+  await t.test('duplicate CRM contact or suppressed winner stops before Bouncer without falling through',async()=>{
+    for(const duplicate of [true,false]){
+      const domain=await contactCase('warehouse',[['taylor','Warehouse Mgr'],['lee','Co-Founder']]);
+      const email='taylor@'+domain;
+      duringLookup=async()=>{
+        if(duplicate) {
+          await q("INSERT INTO companies(client_id,name,domain) VALUES(10,'Existing','different.example')");
+          await q('INSERT INTO prospects(client_id,company_id,email) SELECT 10,id,$1 FROM companies',[email]);
+        } else {
+          await q("INSERT INTO acquisition_outbound_lifecycle VALUES ('10',null,true,'dnc',$1)",[email]);
+        }
+      };
+      await assert.rejects(run(),{code:duplicate?'scout_queue_duplicate_contact':'scout_queue_contact'});
+      assert.deepEqual([hunter,bouncer],[1,0]);
+      const [score]=await q(QUERIES.queueRecovery,[10,7]);
+      assert.equal((await checkReceipt('blocked',score.reason,'not_attempted')).selectedRole,'warehouse');
+      assert.equal((await q('SELECT * FROM prospects')).length,Number(duplicate));
+    }
+  });
+  await t.test('Bouncer rejection or uncertain verification never promotes or dispatches again',async()=>{
+    for(const [reply,verification,reason] of [
+      [{status:'undeliverable'},'invalid','email_not_verified'],
+      [{status:'risky',reason:'catch_all'},'catchall','email_not_verified'],
+      [{status:'unknown'},'unknown','scout_queue_verification_unknown'],
+      [{status:'deliverable',email:'wrong@other.example'},'unconfirmed','scout_queue_verification_recipient'],
+    ]){
+      await contactCase('manufacturer',[['pat','Plant Manager']]);
+      verifierReply={...reply,extra:'private-provider-response'};
+      const blocked=reason.startsWith('scout_queue_');
+      if(blocked) await assert.rejects(run(),{code:reason});
+      else assert.equal((await run()).reason,reason);
+      assert.deepEqual([hunter,bouncer],[1,1]);
+      await checkReceipt(blocked?'blocked':'zero_yield',reason,verification);
+      assert.equal((await q('SELECT * FROM prospects')).length,0);
+      assert.doesNotMatch(JSON.stringify(await q('SELECT * FROM verifier_call_log')),/private-/);
+    }
   });
   await t.test('daily, provider and aggregate caps count every durable reservation',async()=>{
     for(const [n,provider,day,status] of [[1,'hunter',start,'ok'],[5,'hunter','earlier','ok'],
