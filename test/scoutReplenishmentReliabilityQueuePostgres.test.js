@@ -140,7 +140,7 @@ test('Scout fixed queue recovery under the production restrictions', {timeout:12
   let batch;
   const approved = proposal => ({...proposal,release:env.RENDER_GIT_COMMIT,approvalRef:'test-only',start,
     internalHandoff:true,prices:{hunter:quote,bouncer:quote}});
-  const reset = async ({admit=true,pending=false,count=5,vertical='commercial_office'}={}) => {
+  const reset = async ({admit=true,pending=false,count=5,vertical='commercial_office',suffix='example'}={}) => {
     time = start+'T22:01:00Z';
     hunter = bouncer = 0;
     duringLookup = duringVerify = hunterRows = null;
@@ -148,8 +148,8 @@ test('Scout fixed queue recovery under the production restrictions', {timeout:12
     delete env.SCOUT_P0_QUEUE_ENABLED;
     delete env.SCOUT_P0_QUEUE_AUTHORITY;
     await q('TRUNCATE acquisition_outbound_events,api_usage_events,knowledge_evidence,scout_unenriched,prospects,companies,acquisition_candidate_decisions,verifier_call_log,ao_leads,acquisition_outbound_lifecycle,anchor_email_quarantines');
-    const companies = Array.from({length:count},(_,i)=>({name:'Plant '+(i+1),domain:'plant'+(i+1)+'.example',
-      website:'https://plant'+(i+1)+'.example/',location:'Manchester, NH',description:'Commercial office building',vertical}));
+    const companies = Array.from({length:count},(_,i)=>({name:'Plant '+(i+1),domain:'plant'+(i+1)+'.'+suffix,
+      website:'https://plant'+(i+1)+'.'+suffix+'/',location:'Manchester, NH',description:'Commercial office building',vertical}));
     const ctx = await P.binding(pool);
     const acquired = await persistDiscoveredCompanies(pool,new GovernedOutboundStore(pool,'10'),{
       companies,tenantId:'10',scoutContext:{scope:ctx.scope,source:ctx.source,program:ctx.program,
@@ -758,7 +758,7 @@ test('Scout fixed queue recovery under the production restrictions', {timeout:12
         [item.id,i?'restaurant':'warehouse']);
       const packet=reviewed(row);
       const {pages,verifiedAt,queueHash}=packet.review;
-      specs[keys[i]]={pages,verifiedAt,queueHash,cohortDay:i?null:1,classification:i?'entertainment_venue':'warehouse'};
+      specs[keys[i]]={expiresAt:packet.expiresAt,pages,verifiedAt,queueHash,cohortDay:i?null:1,classification:i?'entertainment_venue':'warehouse'};
       captures.set(pages[0].sourceUrl,packet.captures[0]);
     }
     const [plant]=await q("UPDATE scout_unenriched SET vertical='manufacturer',notes=$1 WHERE id=$2 RETURNING *",[
@@ -776,7 +776,7 @@ test('Scout fixed queue recovery under the production restrictions', {timeout:12
         capturedAt:'2026-12-16T19:30:00Z',snapshotSha256:crypto.createHash('sha256').update(text).digest('hex'),
         statements:[statementHash(s)]};
     });
-    specs[keys[2]]={cohortDay:2,classification:'manufacturer',queueHash:queueHash(plant),
+    specs[keys[2]]={expiresAt:batch[0].expiresAt,cohortDay:2,classification:'manufacturer',queueHash:queueHash(plant),
       pages,verifiedAt:'2026-12-16T20:00:00Z',archiveFields:[['abcd'],['abcd']],
       supplement:{statement,source:'company_website',kind:'facility_operator',source_url:urls[1],
         sourceRecordId:pages[1].sourceRecordId,observed_at:pages[1].capturedAt}};
@@ -858,6 +858,201 @@ test('Scout fixed queue recovery under the production restrictions', {timeout:12
     const [cost]=await q("SELECT sum(reserved_usd)*1000000 AS micros FROM api_usage_events");
     assert.equal(Number(cost.micros),63000);
     assert.equal((await q("SELECT * FROM acquisition_outbound_events WHERE event_type='scout_queue_handoff'")).length,2);
+    assert.equal((await q('SELECT * FROM acquisition_outbound_items')).length,0);
+  });
+  await t.test('consecutive sealed windows reuse manager approval and never reset the ledger',async sub=>{
+    await reset({admit:false,count:7,vertical:'warehouse',suffix:'example.org'});
+    const config=require('../config/scoutQueueSuccessor');
+    const {actor,retired,predecessor}=config;
+    const Sfile=require.resolve('../services/scoutQueueSuccessor');
+    const specs=require('../config/scoutQueueReview.json');
+    const W=require('../services/scoutQueueWindow');
+    const review=require('../services/scoutQueueReview');
+    const web=require('../services/scoutCommercialEvidenceCollection');
+    const canary=require('../services/emmettExactCanary');
+    const items=await q('SELECT * FROM scout_unenriched ORDER BY id DESC');
+    const packets=items.map(reviewed);
+    const specsFor=rows=>rows.map(row=>{
+      const {queueHash,verifiedAt,pages}=reviewed(row).review;
+      return {key:P.subjectKey(row.id),queueHash,classification:row.vertical,verifiedAt,pages};
+    });
+    const html=new Map(packets.map(p=>[p.review.pages[0].sourceUrl,p.captures[0]]));
+    sub.mock.method(web,'resolvePublicHost',async()=>({address:'192.0.2.1'}));
+    sub.mock.method(web,'httpsTransport',async url=>({status:200,body:html.get(url.href)}));
+    // Install the original bootstrap through the real successor transaction.
+    const root={id:predecessor,objective:'Example',target_segment:'managed_facilities',status:'active',
+      payload:{id:predecessor,tenantId:'10',stage:'ready',priority:'normal',structuredMission:{
+        ...structuredMission,targetingStrategy:require('../services/anchorTriggerEventMissionRevision').buildTargetingStrategy(),
+        triggerEventResearchBudget:{authorized:true,targetingHash:config.targetingHash,deferContactEnrichment:true}}}};
+    const retiredPolicy={exactCanary:{binding:'fixture'}};
+    const digest=queueHash({predecessor,sourceHash:queueHash(root),policyHash:hash(retiredPolicy),
+      targetingHash:config.targetingHash,limits:{...structuredMission.triggerEventResearchBudget.limits,procurementSerpQueries:0},
+      deferContactEnrichment:true});
+    const configFile=require.resolve('../config/scoutQueueSuccessor');
+    require.cache[configFile].exports=Object.freeze({...config,digest});
+    delete require.cache[Sfile];
+    const cli=require('../scripts/scoutQueueSuccessor.cjs');
+    const originalKey=P.subjectKey(items[0].id);
+    specs[originalKey]={expiresAt:packets[0].expiresAt,...specsFor([items[0]])[0],cohortDay:1};
+    sub.after(()=>{delete specs[originalKey];require.cache[configFile].exports=config;delete require.cache[Sfile]});
+    sub.mock.method(canary,'containment',async()=>new Date(time));
+    sub.mock.method(canary,'receipt',async store=>({
+      programMode:(await store.one('SELECT mode FROM acquisition_outbound_programs WHERE id=$1',[retired])).mode,
+      authority:'consumed',attempts:1,canonicalSends:1,accepted:true,events:{delivered:1},
+      executionId:'amo_send_2c89d45b-755a-4212-b359-45ee4365b67e'}));
+    const migration=sql('2026-08-19-acquisition-mission-orchestration.sql');
+    await q('ALTER TABLE acquisition_missions RENAME TO fixture_missions');
+    await q(migration.slice(0,migration.indexOf('CREATE TABLE IF NOT EXISTS acquisition_mission_events')));
+    await q(`INSERT INTO users VALUES (33,10,true,'manager');
+      ALTER TABLE acquisition_outbound_programs ADD PRIMARY KEY(id), ADD COLUMN policy_hash text,
+        ADD COLUMN scope_hash text, ADD COLUMN authorized_by text, ALTER COLUMN authorized_at SET DEFAULT now(),
+        ALTER COLUMN mode SET DEFAULT 'shadow';
+      ALTER TABLE acquisition_outbound_events ADD COLUMN item_id text, ADD COLUMN envelope_id text;
+      ALTER TABLE anchor_trigger_event_records ADD COLUMN id text, ADD COLUMN invalidated_at timestamptz,
+        ADD COLUMN record_kind text, ADD COLUMN cycle_id text, ADD COLUMN organization_key text,
+        ADD COLUMN provenance jsonb,ADD COLUMN evidence jsonb, ADD COLUMN created_at timestamptz DEFAULT now()`);
+    await q(`INSERT INTO acquisition_missions(id,tenant_id,client_id,stage,status,objective,target_segment,payload)
+      VALUES($1,'10',10,'ready','active','Example','managed_facilities',$2)`,[predecessor,root.payload]);
+    await q(`UPDATE acquisition_outbound_programs SET mode='paused',id=$1,source_mission_id=$2,policy=$3,
+      policy_hash=$4,scope_hash='00ebf5464f27476e5514fdea5db23bb9a9fcf3b792544fa30ff55920d036fa97'`,
+      [retired,predecessor,retiredPolicy,hash(retiredPolicy)]);
+    await q(`INSERT INTO anchor_trigger_event_records(tenant_id,mission_id,targeting_hash,id,record_kind,cycle_id,organization_key,provenance,evidence)
+      VALUES('10',$1,$2,$3,'duplicate','cycle','org','{"cycleId":"cycle"}','{"observation":true}')`,
+      [predecessor,config.targetingHash,hash(['duplicate',predecessor,'org','cycle'])]);
+    await q(`INSERT INTO acquisition_outbound_events(id,tenant_id,program_id,event_type,payload)
+      VALUES($1,'10','old','max_outbound_control',$2)`,[hash(['max_outbound_control',['old','cycle']]),
+      {programId:'old',sourceMissionId:predecessor,cycleId:'cycle',cycleCompletedAt:'2026-12-07T12:00:00Z'}]);
+    env.MAX_OBJECTIVE_AUTHORITY_USER_IDS=actor;
+    env.RENDER_SERVICE_ID='srv-dbtgtp3bc2fs73f5ukr0';
+    const manager={id:actor,role:'manager',sessionId:crypto.randomUUID()};
+    const off=()=>{env.SCOUT_P0_QUEUE_ENABLED='false';delete env.SCOUT_P0_QUEUE_AUTHORITY};
+    const enter=async (packet,planHash)=>{
+      const marker={...fresh.marker(actor,'scout_queue_admission'),planHash};
+      await q(`INSERT INTO "session" VALUES($1,now()+interval '1 hour',$2)
+        ON CONFLICT(sid) DO UPDATE SET sess=EXCLUDED.sess`,[manager.sessionId,{freshConfirmation:marker}]);
+      return processAdmission(db,packet,{planHash},manager);
+    };
+    const grant=(p,start)=>({...approved(p),start,prices:Object.fromEntries(
+      Object.entries(W.prices).map(([k,maxMicros])=>[k,{...quote,maxMicros,validUntil:'2028-01-01T00:00:00Z'}]))});
+    const cliRun=(mode,input,approval)=>cli.main(db,[mode,env.RENDER_GIT_COMMIT,...(approval?[approval]:[])],input);
+    const dayAt=(d,clock='22:01')=>{time=d+'T'+clock+':00Z'};
+    const snapshot=async()=>queueHash(await q(`SELECT id,payload FROM acquisition_outbound_events
+      WHERE event_type LIKE 'scout_queue_%' ORDER BY id`));
+    off();
+    await cliRun('apply',null,digest);
+    const first=packets[0];
+    await enter(first,(await processAdmission(db,first)).planHash);
+    const bootstrap=grant((await P.inspect(db,{subjects:[originalKey]})).proposal,start);
+    arm(bootstrap);
+    hunterRows=[];
+    const source=P.authority().id;
+    assert.equal((await run()).reason,'email_unresolved');
+    const input={previousAuthority:source,start:'2027-01-04',reviews:specsFor(items.slice(1,3))};
+    off();
+    await assert.rejects(cliRun('plan-window',input),{code:'scout_queue_incomplete_window'});
+    arm(bootstrap);
+    for(const day of days.slice(1)){dayAt(day);assert.equal((await run()).status,'observation_only')}
+    off();
+    const plan=x=>cliRun('plan-window',x);
+    await assert.rejects(plan(input),{code:'scout_queue_window_overlap'});
+    dayAt(days.at(-1),'22:16');
+    await assert.rejects(plan({...input,previousAuthority:'b'.repeat(64)}),{code:'scout_queue_prior_receipt'});
+    await assert.rejects(plan({...input,reviews:specsFor([items[0]])}),{code:'scout_queue_duplicate'});
+    await assert.rejects(plan({...input,reviews:specsFor([items[1],items[1]])}),{code:'scout_queue_duplicate'});
+    const [alias]=await q('UPDATE scout_unenriched SET company=$2 WHERE id=$1 RETURNING *',[items[6].id,items[0].company]);
+    await assert.rejects(plan({...input,reviews:specsFor([alias])}),{code:'scout_queue_duplicate'});
+    await q('UPDATE scout_unenriched SET company=$2 WHERE id=$1',[alias.id,items[6].company]);
+    const substituted=structuredClone(input);
+    substituted.reviews[0].pages[0].sourceUrl='https://other.example.org/';
+    await assert.rejects(plan(substituted),{code:'scout_queue_source_domain'});
+    await assert.rejects(plan({...input,reviews:specsFor(items.slice(1))}),{code:'scout_queue_manifest'});
+    await assert.rejects(plan({...input,reviews:specsFor(items.slice(1,6))}),{code:'scout_queue_headroom'});
+    // A valid, retained contact needs no new Hunter call.
+    [items[5]]=await q('UPDATE scout_unenriched SET notes=$2 WHERE id=$1 RETURNING *',
+      [items[5].id,B.appendPendingContactResolution(items[5].notes,{email:'casey@'+items[5].domain,source:['hunter']})]);
+    for(let n=1;n<=5;n++){
+      const preview=await plan({...input,reviews:specsFor(items.slice(1,n+1))});
+      assert.equal(preview.orderedSubjects.length,n);
+      assert.equal(preview.requested.hunter,Math.min(n,4));
+      assert.equal(preview.applied,false);
+    }
+    const prior=await snapshot();
+    await q("UPDATE api_usage_events SET status='uncertain'");
+    await assert.rejects(plan(input),{code:'scout_queue_prior_debit'});
+    await q("UPDATE api_usage_events SET status='ok'");
+    const [grantReceipt]=await q("SELECT id,payload FROM acquisition_outbound_events WHERE event_type='scout_admission_approved'");
+    await q("UPDATE acquisition_outbound_events SET payload=payload-'queueHash' WHERE id=$1",[grantReceipt.id]);
+    await assert.rejects(plan(input),{code:'scout_queue_prior_admission'});
+    await q('UPDATE acquisition_outbound_events SET payload=$2 WHERE id=$1',[grantReceipt.id,grantReceipt.payload]);
+    const oldEvents=await q('SELECT * FROM acquisition_outbound_events ORDER BY id');
+    const oldSpend=await q('SELECT * FROM api_usage_events');
+    hunterRows=null;
+    const exercise=async input=>{
+      const manifest=await plan(input);
+      const keys=manifest.orderedSubjects;
+      const apply=(x,d)=>cliRun('apply-window',x,d);
+      if(keys.length>1) await assert.rejects(apply({...input,reviews:input.reviews.slice().reverse()},manifest.digest),{code:'scout_queue_proposal'});
+      const applied=await apply(input,manifest.digest);
+      assert.equal(applied.executionAuthorized,false);
+      assert.deepEqual((await review.subjects(db)).map(x=>x.key),keys);
+      const [saved]=await q(`SELECT id,payload FROM acquisition_outbound_events
+        WHERE event_type='scout_queue_observation' AND payload->>'authority'=$1 LIMIT 1`,[source]);
+      await q("UPDATE acquisition_outbound_events SET payload=payload||jsonb_build_object('index',-1) WHERE id=$1",[saved.id]);
+      await assert.rejects(P.binding(db),{code:'scout_queue_prior_receipt'});
+      await q('UPDATE acquisition_outbound_events SET payload=$2 WHERE id=$1',[saved.id,saved.payload]);
+      for(const k of keys){
+        const preview=await review.preview(db,k,manager);
+
+        await enter(preview.packet,preview.plan.planHash);
+        if(keys.length>1) assert.equal((await P.inspect(db,{subjects:[k]})).proposal,null);
+      }
+      const current=(await P.inspect(db,{subjects:keys})).proposal;
+      assert.equal(current.slots.length,keys.length);
+      if(keys.length>1) assert.equal((await P.inspect(db,{subjects:keys.slice().reverse()})).proposal,null);
+      const auth=grant(current,input.start);
+      arm({...auth,start:manifest.days[1]});
+      dayAt(manifest.days[1]);
+      await assert.rejects(run(),{code:'scout_queue_window'});
+      arm(auth);
+      const authority=P.authority().id;
+      dayAt(manifest.days[0]);
+      await q("UPDATE acquisition_outbound_programs SET mode='revoked' WHERE id=$1",[applied.programId]);
+      await assert.rejects(run(),{code:'scout_queue_program'});
+      await q("UPDATE acquisition_outbound_programs SET mode='shadow' WHERE id=$1",[applied.programId]);
+      assert.deepEqual((await Promise.all([run(),run()])).map(x=>x.status).sort(),['already_claimed','replenished']);
+      delete require.cache[require.resolve('../services/scoutQueueRecovery')];
+      assert.equal((await require('../services/scoutQueueRecovery').runScheduled(db)).status,'already_claimed');
+      require.cache[require.resolve('../services/scoutQueueRecovery')].exports=recovery;
+      for(const day of manifest.days.slice(1,keys.length)){
+        dayAt(day);
+        assert.equal((await run()).status,'replenished');
+      }
+      for (const day of manifest.days.slice(keys.length)){dayAt(day);assert.equal((await run()).status,'observation_only')}
+      dayAt(manifest.days.at(-1),'22:15');
+      await assert.rejects(run(),{code:'scout_queue_outside_window'});
+      off();
+      return authority;
+    };
+    const middle=await exercise(input);
+    assert.notEqual(middle,source);
+    assert.notEqual(await snapshot(),prior);
+    const last=await exercise({previousAuthority:middle,start:'2027-01-11',reviews:specsFor(items.slice(3,5))});
+    assert.notEqual(last,middle);
+    assert.deepEqual(oldEvents,await q('SELECT * FROM acquisition_outbound_events WHERE id=ANY($1) ORDER BY id',[oldEvents.map(x=>x.id)]));
+    assert.deepEqual(oldSpend,await q('SELECT * FROM api_usage_events WHERE id=$1',[oldSpend[0].id]));
+    assert.deepEqual([hunter,bouncer],[5,4]);
+    assert.deepEqual(await W.headroom(pool),{hunter:0,bouncer:1,reservedMicros:150500,remainingMicros:1849500,blocked:0});
+    await assert.rejects(plan({previousAuthority:last,start:'2027-01-18',reviews:specsFor([items[6]])}),{code:'scout_queue_headroom'});
+    const [stats]=await q(`SELECT count(*) FILTER(WHERE event_type='scout_queue_handoff' AND payload->>'destination'='clean_inventory')::int handoffs,
+      count(*) FILTER(WHERE event_type='scout_queue_promotion')::int promotions,
+      count(*) FILTER(WHERE event_type='scout_queue_observation')::int observations,
+      (SELECT count(*)::int FROM prospects) growth,
+      (SELECT count(*)::int FROM acquisition_outbound_items) outbound FROM acquisition_outbound_events`);
+    assert.deepEqual(stats,{handoffs:4,promotions:4,observations:10,growth:4,outbound:0});
+    const retained=await exercise({previousAuthority:last,start:'2027-01-18',reviews:specsFor([items[5]])});
+    assert.deepEqual([hunter,bouncer],[5,5]);
+    assert.deepEqual(await W.headroom(pool),{hunter:0,bouncer:0,reservedMicros:157500,remainingMicros:1842500,blocked:0});
+    await assert.rejects(plan({previousAuthority:retained,start:'2027-01-25',reviews:specsFor([items[6]])}),{code:'scout_queue_headroom'});
     assert.equal((await q('SELECT * FROM acquisition_outbound_items')).length,0);
   });
   assert.equal(guard.attempts(),0);

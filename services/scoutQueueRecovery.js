@@ -14,8 +14,7 @@ const { reserveApiCall } = require('../utils/apiSpendControl');
 const { assertResearchProviderAllowed } = require('../utils/anchorResearchProviderPause');
 const { readPendingContactResolution } = require('./scoutFacilityBuyerEvidenceCompletion');
 const scope = new AsyncLocalStorage();
-const budgetScope = 'scout_p0_queue_v1';
-const lock = 'scout:10:queue-only:v1';
+const {budgetScope,lock,operations}=require('./scoutQueueWindow');
 
 function allows(provider,tenant) {
   const s = scope.getStore();
@@ -46,24 +45,27 @@ async function event(db, claim, type, data = {}) {
     VALUES($1,'10',$2,$3,$4) RETURNING id`, [hash([lock,type,claim.day]), claim.programId, 'scout_queue_'+type, payload]);
   requireGate(result.rowCount === 1,'receipt');
 }
-async function history(db) {
+async function history(db,ctx) {
   const {rows} = await db.query(`SELECT c.payload AS claim, o.payload AS outcome,
       c.event_type='scout_queue_observation' AS observation
     FROM acquisition_outbound_events c LEFT JOIN acquisition_outbound_events o
-    ON o.tenant_id=c.tenant_id AND o.event_type='scout_queue_outcome' AND o.payload->>'fence'=c.payload->>'fence'
+    ON o.tenant_id=c.tenant_id AND o.program_id=c.program_id AND o.event_type='scout_queue_outcome' AND o.payload->>'fence'=c.payload->>'fence'
     WHERE c.tenant_id='10' AND c.event_type IN ('scout_queue_claim','scout_queue_observation') ORDER BY c.created_at`);
-  return rows;
+  // Only exclude windows whose full history has just been revalidated by
+  // continuity(). Any foreign authority in this window is still a stop.
+  return ctx?.window ? rows.filter(r=>!ctx.window.history.some(p=>
+    p.programId===r.claim.programId && p.authority===r.claim.authority)) : rows;
 }
 async function claimDay(pool,a) {
   return locked(pool,async db => {
     const w = await P.windowAt(db,a);
-    const prior = await history(db);
+    const ctx = await P.authorize(db,a);
+    const prior = await history(db,ctx);
     requireGate(prior.every(r => r.claim.authority === a.id), 'authority_changed');
     const today = prior.find(r => r.claim.day === w.day);
     if (today) return today.observation ? {status:'observation_only'} : null;
     requireGate(prior.length < 5 && prior.every(r => r.claim.day < w.day &&
       (r.observation ? w.slot === null : r.outcome && !r.outcome.halted && r.claim.slot !== w.slot)), 'prior_hold');
-    const ctx = await P.authorize(db,a);
     // An unassigned weekday is still observed, never a catch-up or a
     // replenishment cycle. Keep the authority fence even if a day was missed.
     if (w.slot === null) {
@@ -86,10 +88,10 @@ async function claimDay(pool,a) {
   });
 }
 
-async function fence(db,a,claim) {
+async function fence(db,a,claim,ctx) {
   const w = await P.windowAt(db,a);
   requireGate(w.day === claim.day && w.slot === claim.slot && P.authority().id === a.id,'expired');
-  const rows = await history(db);
+  const rows = await history(db,ctx);
   requireGate(rows.length && rows.every(r => r.claim.authority === a.id &&
     (r.claim.fence === claim.fence ? !r.outcome && hash(r.claim) === hash(claim) :
       r.outcome && !r.outcome.halted)) && rows.at(-1).claim.fence === claim.fence,'fence');
@@ -100,7 +102,7 @@ async function refresh(db,a,claim,contact) {
   requireGate(match && match.key === claim.slot,'candidate_changed');
   const details = await P.qualify(db,ctx,match.row,contact);
   requireGate(details.slot === claim.slot,'admission_changed');
-  await fence(db,a,claim);
+  await fence(db,a,claim,ctx);
   return { ctx, row:match.row, ...details };
 }
 
@@ -110,27 +112,27 @@ async function reserve(db, a, claim, contact, meta, provider) {
   const {ctx,row} = await refresh(db,a,claim,contact);
   requireGate(provider !== 'hunter' || !readPendingContactResolution(row.notes),'retained_contact');
   requireGate(meta.provider === provider && String(meta.tenantId) === '10' &&
-    meta.operation === ({hunter:'domain_search',bouncer:'email.verify'})[provider] &&
+    meta.operation === operations[provider] &&
     P.limits[provider] === 1 && (provider === 'hunter' ? !contact : !!contact?.email),'provider');
   assertResearchProviderAllowed(provider,'10');
   const micros = a.prices[provider].maxMicros;
   const { rows:[r] } = await db.query(`SELECT
       count(*) FILTER (WHERE provider=$1) AS total,
       count(*) FILTER (WHERE provider=$1 AND usage->>'day'=$2) AS today,
-      count(*) FILTER (WHERE status <> 'ok' OR reserved_usd IS NULL OR reserved_usd<=0
-        OR reserved_usd>0.20 OR (usage->>'day') IS NULL) AS blocked,
+      count(*) FILTER (WHERE status IS DISTINCT FROM 'ok' OR reserved_usd IS NULL OR reserved_usd<=0
+        OR reserved_usd>0.20 OR estimated_usd>reserved_usd OR (usage->>'day') IS NULL) AS blocked,
       coalesce(sum(reserved_usd)*1000000,0) AS spent,
       coalesce(sum(reserved_usd) FILTER (WHERE usage->>'day'=$2)*1000000,0) AS daily
     FROM api_usage_events WHERE tenant_id=10 AND usage->>'budgetScope'=$3`,[provider,claim.day,budgetScope]);
   requireGate(Number(r.blocked) === 0 && Number(r.total) < 5 && Number(r.today) === 0,'request_limit');
   const dayLimit = Math.min(400000,Math.floor(ctx.mission.limits.cycleUsd * 1000000));
-  const aggregateLimit = ctx.predecessorCycle ? a.slots.length * 400000 : 2000000;
+  const aggregateLimit = ctx.predecessorCycle ? Math.min(2000000,a.slots.length*400000) : 2000000;
   requireGate(Number(r.spent)+micros <= aggregateLimit && Number(r.daily)+micros <= dayLimit,'spend_limit');
   const usage = { budgetScope,cycleId:claim.fence,targetingHash:ctx.mission.targetingHash,
     day:claim.day,slot:claim.slot,authority:a.id,priceReference:a.prices[provider].reference };
   const id = await reserveApiCall({...meta, missionId:a.missionId, usage, estimatedUsd:micros/1000000,
     requireRequestLimits:true, pricingBasis:'verified_request_upper_bound'}, {client:db,existingSchemaOnly:true});
-  await fence(db,a,claim);
+  await fence(db,a,claim,ctx);
   return {id,usage};
 }
 
@@ -148,13 +150,13 @@ async function paid(pool,a,claim,provider,contact,send) {
       // The reservation commits before any transport. Recheck after waiting
       // on the provider policy lock, without leaving an open transaction.
       await locked(pool,async db => {
-        await refresh(db,a,claim,contact);
+        const {ctx}=await refresh(db,a,claim,contact);
         const {rowCount} = await db.query(`SELECT id FROM api_usage_events u
           JOIN api_spend_policies p USING(provider)
           WHERE u.id=$1 AND u.status='reserved' AND u.tenant_id=10 AND u.provider=$2
             AND p.paused=false AND u.usage->>'cycleId'=$3`,[reservation.id,provider,claim.fence]);
         requireGate(rowCount === 1,'reservation');
-        await fence(db,a,claim);
+        await fence(db,a,claim,ctx);
       });
       return reservation.id;
     },
@@ -238,7 +240,7 @@ async function promote(db,a,claim,contact,verification,resolution) {
   const control = require('./maxOutboundControlLoop');
   const inventory = () => control.loadCleanInventory(db,ctx.store,ctx.source,10,ctx.program.policy);
   const before = await inventory();
-  await fence(db,a,claim);
+  await fence(db,a,claim,ctx);
   // A query-only adapter keeps canonical company creation and all subsequent
   // writes on this exact transaction. No nested pool checkout or contact chain.
   const tx = {query:db.query.bind(db)};
@@ -268,7 +270,7 @@ async function promote(db,a,claim,contact,verification,resolution) {
   await event(db,claim,'handoff',{...receipts,destination:'clean_inventory',approvalRef:a.approvalRef});
   const last = await require('./scoutQueueAdmission').readCurrent(db,await P.authorize(db,a),row,decision.id);
   requireGate(last.slot===claim.slot && last.id===admissionId,'admission_changed');
-  await fence(db,a,claim);
+  await fence(db,a,claim,ctx);
   return outcome(db,claim,resolution,'verified_internal_handoff',false,receipts);
 }
 

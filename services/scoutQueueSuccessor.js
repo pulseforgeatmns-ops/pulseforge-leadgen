@@ -56,25 +56,28 @@ async function witness(db, pinned = null) {
   throw error('scout_queue_cycle_evidence');
 }
 
-function build(source, proof, at) {
+function build(source, proof, at, next=null) {
+  const revision=next?.digest || digest;
+  const missionId='mission_anchor_scout_queue_' + revision.slice(0,20);
+  const programPolicy=next ? {...policy,sourceMissionId:missionId,proposal:revision,scoutWindow:next.window} : policy;
   const base = source.payload;
-  const payload = {...base,id:successor,tenantId:'10',clientId:10,
+  const payload = {...base,id:missionId,tenantId:'10',clientId:10,
     objective:source.objective,targetSegment:source.target_segment,status:source.status,
     title:'Anchor Cleaning · Scout queue only',createdBy:'operator_authorized_scout_queue',
-    predecessorMissionId:predecessor,createdAt:at,updatedAt:at,idempotencyKey:digest,
+    predecessorMissionId:source.id,createdAt:at,updatedAt:at,idempotencyKey:revision,
     outboundEligible:false,scoutQueueOnly:true,
-    authorizationEvidence:{kind:'operator_instruction',actor,scope:'scout_queue_only',digest,proof},
+    authorizationEvidence:{kind:'operator_instruction',actor,scope:'scout_queue_only',digest:revision,proof},
     structuredMission:{...base.structuredMission,triggerEventResearchBudget:{
       authorized:true,targetingHash,limits,deferContactEnrichment:true}}};
   const scopeHash = ledgerHash(missionScope(payload));
-  const programId = outboundProgramId(policy,scopeHash,actor);
-  const mission = {...source,id:successor,payload};
+  const programId = outboundProgramId(programPolicy,scopeHash,actor);
+  const mission = {...source,id:missionId,payload};
   const budget = resolve(mission,{tenantId:'10'});
   need(budget.ok && budget.targetingHash===targetingHash && budget.deferContactEnrichment &&
     hash(budget.limits)===hash(limits),'targeting');
-  return {mission,scopeHash,policy:structuredClone(policy),receipt:{
-    actor,retired,predecessor,programId,missionId:successor,targetingHash,digest,proof,at,
-    missionHash:hash(mission),policyHash:ledgerHash(policy),scopeHash}};
+  return {mission,scopeHash,policy:structuredClone(programPolicy),receipt:{
+    actor,retired:next?.retired || retired,predecessor:source.id,programId,missionId,targetingHash,digest:revision,proof,at,
+    missionHash:hash(mission),policyHash:ledgerHash(programPolicy),scopeHash}};
 }
 
 async function prepare(db, retiring) {
@@ -86,19 +89,55 @@ async function prepare(db, retiring) {
 }
 
 // No caller-supplied parent, witness or boolean can enable the exception.
-async function continuity(db,program,source) {
+async function continuity(db,program,source,visited=new Set()) {
+  const current=visited.size===0;
+  need(!visited.has(program.id),'lineage');
+  visited.add(program.id);
   if (!program.policy?.scoutQueueOnly && !source.payload.scoutQueueOnly &&
-      !source.id.startsWith('mission_anchor_scout_queue_')) return false;
-  need(program.tenant_id==='10' && program.mode==='shadow' && program.authorized_by===actor &&
-    program.source_mission_id===successor && source.id===successor,'lineage');
-  need((await db.query("SELECT 1 FROM acquisition_missions WHERE tenant_id='10' AND client_id=10 AND id=$1",[successor])).rowCount===1,'lineage');
-  const {prior,source:parent} = await prepare(db,false);
+      !source.id.startsWith('mission_anchor_scout_queue_')) {
+    need(current && !(await db.query("SELECT 1 FROM acquisition_outbound_events WHERE tenant_id='10' AND event_type=$1 LIMIT 1",[event])).rowCount,'lineage');
+    return false;
+  }
+  const window=program.policy.scoutWindow;
+  const revision=program.policy.proposal;
+  need(program.tenant_id==='10' && program.mode===(current?'shadow':'revoked') &&
+    program.authorized_by===actor && program.source_mission_id===source.id &&
+    source.id==='mission_anchor_scout_queue_'+revision?.slice(0,20),'lineage');
+  need((await db.query("SELECT 1 FROM acquisition_missions WHERE tenant_id='10' AND client_id=10 AND id=$1",[source.id])).rowCount===1,'lineage');
   const audit = (await db.query(`SELECT payload FROM acquisition_outbound_events
     WHERE tenant_id='10' AND id=$1 AND event_type=$2 AND program_id=$3`,
-  [ledgerHash([event,digest]),event,program.id])).rows[0]?.payload;
-  need(prior.mode==='revoked' && audit?.proof?.recordId && Number.isFinite(Date.parse(audit.at)),'receipt');
-  const proof = await witness(db,audit.proof);
-  const expected = build(parent,proof,audit.at);
+  [ledgerHash([event,revision]),event,program.id])).rows[0]?.payload;
+  need(audit?.proof && Number.isFinite(Date.parse(audit.at)),'receipt');
+  let expected;
+  if (window) {
+    const W=require('./scoutQueueWindow');
+    const previous=(await db.query("SELECT * FROM acquisition_outbound_programs WHERE tenant_id='10' AND id=$1",[audit.retired])).rows[0];
+    const parent=(await db.query("SELECT id,objective,target_segment,status,payload FROM acquisition_missions WHERE tenant_id='10' AND client_id=10 AND id=$1",[audit.predecessor])).rows[0];
+    need(previous && parent && await continuity(db,previous,parent,visited),'lineage');
+    const prior=await W.closeProof(db,previous,window.history.at(-1)?.authority);
+    const history=[...(previous.policy.scoutWindow?.history || []),{programId:previous.id,...prior}];
+    const calendar=await W.schedule(db,window.start);
+    need(hash(history)===hash(window.history) && hash({...window,...calendar})===hash(window) &&
+      Date.parse(prior.expiresAt)<=Date.parse(audit.at) && Date.parse(audit.at)<Date.parse(calendar.opensAt),'prior_receipt');
+    const description=W.describe(previous,parent,window);
+    expected=build(parent,description.proof,audit.at,{...description,window,retired:previous.id});
+    if (current) {
+      // No historical debit or claim can disappear behind an unrecognized authority.
+      const programs=history.map(x=>x.programId), authorities=history.map(x=>x.authority);
+      const unknown=await db.query(`SELECT 1 FROM acquisition_outbound_events
+        WHERE tenant_id='10' AND event_type=ANY($1::text[]) AND program_id IS DISTINCT FROM $2
+          AND (program_id IS NULL OR NOT (program_id=ANY($3::text[])))
+        UNION ALL SELECT 1 FROM api_usage_events WHERE tenant_id=10 AND usage->>'budgetScope'=$4
+          AND (usage->>'authority' IS NULL OR NOT (usage->>'authority'=ANY($5::text[])))
+          AND (mission_id IS DISTINCT FROM $6 OR usage->>'authority' IS NULL) LIMIT 1`,
+      [W.receiptTypes,program.id,programs,W.budgetScope,authorities,source.id]);
+      need(!unknown.rowCount,'authority_changed');
+    }
+  } else {
+    const {prior,source:parent}=await prepare(db,false);
+    need(prior.mode==='revoked' && audit.proof.recordId && revision===digest,'receipt');
+    expected=build(parent,await witness(db,audit.proof),audit.at);
+  }
   need(hash(audit)===hash(expected.receipt) && program.id===audit.programId &&
     hash(source)===audit.missionHash && ledgerHash(program.policy)===audit.policyHash &&
     program.policy_hash===audit.policyHash && program.scope_hash===audit.scopeHash,'lineage');
