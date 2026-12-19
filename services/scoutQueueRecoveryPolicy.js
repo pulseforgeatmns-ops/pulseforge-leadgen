@@ -7,6 +7,7 @@ const { hash, error } = require('./scoutBoundedAcquisitionBudget');
 const { GovernedOutboundStore, ownershipNameKey } = require('./governedOutboundStore');
 const { classifyInventoryOwnership, OWNERSHIP_KINDS } = require('./outboundInventory');
 const { resolveOfficialEnrichmentDomain, isObservedEmailProvenance } = require('../utils/canonicalEmailEligibility');
+const { usableFacilityEmail } = require('../utils/contactRoleMatching');
 const { companyRecipientReason } = require('../utils/governedContactEligibility');
 const { buildEnrichmentEligibilitySql } = require('../utils/scoutEnrichmentEligibility');
 const H = require('../utils/scoutUnenrichedQueueHygiene');
@@ -182,10 +183,16 @@ async function evaluate(db, ctx, row, evidence, contact) {
   requireGate(owner.kind === OWNERSHIP_KINDS.CLEAR, 'ownership');
   requireGate(!await ctx.store.preContactSuppression(entry, { unenrichedQueue:true }), 'quarantine');
   if (contact) {
-    requireGate(contact.email && isObservedEmailProvenance(contact.source?.join('+')) &&
+    requireGate(usableFacilityEmail(contact.email,domain) && isObservedEmailProvenance(contact.source?.join('+')) &&
       !companyRecipientReason(entry) && require('../utils/replenishmentPaidVerification')
         .replenishmentPaidVerificationGate(contact.email,{ clientId:10,scoutUnenrichedRecord:qualificationRow }).allowed &&
       !await ctx.store.suppression(entry), 'contact');
+    // An unverified CRM address can be unowned. Recovery only promotes new
+    // contacts, so reject that collision before reserving verification.
+    const existing = await db.query(
+      'SELECT 1 FROM prospects WHERE client_id=10 AND lower(trim(email))=lower(trim($1::text)) LIMIT 1',
+      [contact.email]);
+    requireGate(existing.rowCount === 0, 'duplicate_contact');
   }
   return { domain, evaluation, qualificationRow };
 }
