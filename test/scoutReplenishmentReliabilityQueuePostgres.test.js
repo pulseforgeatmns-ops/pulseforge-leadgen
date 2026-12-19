@@ -652,6 +652,7 @@ test('Scout fixed queue recovery under the production restrictions', {timeout:12
   await t.test('zero contacts, missing titles, incidental roles and unusable addresses remain distinguishable',async()=>{
     for (const [rows,usableEmails,withTitles,roleMatches] of [
       [[],0,0,0],
+      [[['director','Facilities Director']],0,1,1],
       [[['facilities.research',null]],1,0,0],
       [[['lee','Junior Operations Manager'],['pat','Sales Operations Manager'],['jo','Maintenance Technician']],3,3,0],
       [[[null,'Owner'],['info','Facilities Director'],['riley','Plant Mgr','generic']],0,3,3],

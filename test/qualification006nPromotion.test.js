@@ -176,7 +176,7 @@ test('006N ordered promotion source and evidence rollback', {timeout:120000}, as
       } finally {t.mock.timers.reset()}
       assert.equal(result.deferral,null);
       let notes=result.notes;
-      if(pending && !batch.length) notes=B.appendPendingContactResolution(notes,{email:'director@'+row.domain,source:['hunter']});
+      if(pending && !batch.length) notes=B.appendPendingContactResolution(notes,{email:'alex.rivera@'+row.domain,source:['hunter']});
       const [stored]=await q('UPDATE scout_unenriched SET notes=$1 WHERE id=$2 RETURNING *',[notes,row.id]);
       batch.push(reviewed(stored));
     }
@@ -194,7 +194,7 @@ test('006N ordered promotion source and evidence rollback', {timeout:120000}, as
     assert.equal((await q("SELECT count(*) n FROM api_usage_events WHERE status='reserved' AND provider='hunter'"))[0].n,'1');
     for(const name of ['google_places','prospeo','bouncer','serpapi']) assert.throws(()=>assertResearchProviderAllowed(name,10));
     if(duringLookup) await duringLookup();
-    return {status:200,data:{data:{emails:[{position:'Facilities Director',value:'director@'+opts.params.domain}]}}};
+    return {status:200,data:{data:{emails:[{position:'Facilities Director',value:'alex.rivera@'+opts.params.domain}]}}};
   });
   t.mock.method(globalThis,'fetch',async(url,opts)=>{
     bouncer++;
