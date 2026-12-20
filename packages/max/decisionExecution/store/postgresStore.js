@@ -1,9 +1,11 @@
 'use strict';
 
+const { incompleteSql, requireComplete } = require('./completeness');
 const { EXECUTION_STATUS } = require('../types');
 
 class PostgresDecisionStore {
-  constructor(db, { clientId }) {
+  constructor(db, { clientId, checkCompleteness = false }) {
+    this.checkCompleteness = checkCompleteness;
     this.db = db;
     this.clientId = clientId;
   }
@@ -15,9 +17,11 @@ class PostgresDecisionStore {
 
   async findDecisionByIdempotency(clientId, idempotencyKey) {
     const { rows } = await this.db.query(
-      `SELECT * FROM max_operational_decisions WHERE client_id = $1 AND idempotency_key = $2`,
+      `SELECT *${this.checkCompleteness ? `, (${incompleteSql}) AS incomplete` : ''} FROM max_operational_decisions WHERE client_id = $1 AND idempotency_key = $2`,
       [clientId, idempotencyKey]
     );
+    if (this.checkCompleteness) requireComplete(rows[0]);
+    if (rows[0]) delete rows[0].incomplete;
     return rows[0] ? this._hydrateDecision(rows[0]) : null;
   }
 
@@ -36,12 +40,14 @@ class PostgresDecisionStore {
 
   async findActiveDecision({ clientId, subjectType, subjectId, actionType }) {
     const { rows } = await this.db.query(`
-      SELECT * FROM max_operational_decisions
+      SELECT *${this.checkCompleteness ? `, (${incompleteSql}) AS incomplete` : ''} FROM max_operational_decisions
       WHERE client_id = $1 AND subject_type = $2 AND subject_id = $3
         AND selected_action->>'action_type' = $4
         AND execution_status NOT IN ('SUPERSEDED', 'EXECUTION_FAILURE')
       ORDER BY created_at DESC LIMIT 1
     `, [clientId, subjectType, subjectId, actionType]);
+    if (this.checkCompleteness) requireComplete(rows[0]);
+    if (rows[0]) delete rows[0].incomplete;
     return rows[0] ? this._hydrateDecision(rows[0]) : null;
   }
 

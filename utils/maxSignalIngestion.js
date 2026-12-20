@@ -66,6 +66,16 @@ function canonicalizeNormalizedSignal(signal) {
 async function persistNormalizedSignal(signal, db = pool, { canonical = false } = {}) {
   const normalizedSignal = canonical ? signal : canonicalizeNormalizedSignal(signal);
   validateSignal(normalizedSignal);
+  // Bind the asserted tenant to the canonical CRM prospect before writing a
+  // signal. The signal table's prospect FK alone does not enforce client_id.
+  const owner = await db.query(`SELECT 1 FROM prospects
+    WHERE id = $1 AND client_id = $2`,
+  [normalizedSignal.prospect_id, normalizedSignal.client_id]);
+  if (!owner.rows[0]) {
+    const error = new Error('max_signal_prospect_tenant_mismatch');
+    error.code = 'MAX_SIGNAL_PROSPECT_TENANT_MISMATCH';
+    throw error;
+  }
   const id = signal.id || stableSignalId({
     source: normalizedSignal.source,
     sourceRecordId: normalizedSignal.source_record_id,
