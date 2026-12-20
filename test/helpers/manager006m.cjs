@@ -111,6 +111,7 @@ CREATE TABLE scout_unenriched(id uuid primary key default gen_random_uuid(),clie
     const packet = reviewed(row);
     const { pages, verifiedAt, queueHash } = packet.review;
     specs[keys[i]] = {
+      expiresAt: packet.expiresAt,
       pages,
       verifiedAt,
       queueHash,
@@ -149,6 +150,7 @@ CREATE TABLE scout_unenriched(id uuid primary key default gen_random_uuid(),clie
     };
   });
   specs[keys[2]] = {
+    expiresAt: specs[keys[0]].expiresAt,
     cohortDay: 2,
     classification: 'manufacturer',
     queueHash: queueHash(plant),

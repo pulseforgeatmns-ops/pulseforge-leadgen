@@ -225,7 +225,7 @@ test('006N ordered promotion source and evidence rollback', {timeout:120000}, as
         [item.id,i?'restaurant':'warehouse']);
       const packet=reviewed(row);
       const {pages,verifiedAt,queueHash}=packet.review;
-      specs[keys[i]]={pages,verifiedAt,queueHash,cohortDay:i?null:1,classification:i?'entertainment_venue':'warehouse'};
+      specs[keys[i]]={expiresAt:packet.expiresAt,pages,verifiedAt,queueHash,cohortDay:i?null:1,classification:i?'entertainment_venue':'warehouse'};
       captures.set(pages[0].sourceUrl,packet.captures[0]);
     }
     const [plant]=await q("UPDATE scout_unenriched SET vertical='manufacturer',notes=$1 WHERE id=$2 RETURNING *",[
@@ -243,7 +243,7 @@ test('006N ordered promotion source and evidence rollback', {timeout:120000}, as
         capturedAt:'2026-12-16T19:30:00Z',snapshotSha256:crypto.createHash('sha256').update(text).digest('hex'),
         statements:[statementHash(s)]};
     });
-    specs[keys[2]]={cohortDay:2,classification:'manufacturer',queueHash:queueHash(plant),
+    specs[keys[2]]={expiresAt:batch[0].expiresAt,cohortDay:2,classification:'manufacturer',queueHash:queueHash(plant),
       pages,verifiedAt:'2026-12-16T20:00:00Z',archiveFields:[['abcd'],['abcd']],
       supplement:{statement,source:'company_website',kind:'facility_operator',source_url:urls[1],
         sourceRecordId:pages[1].sourceRecordId,observed_at:pages[1].capturedAt}};
