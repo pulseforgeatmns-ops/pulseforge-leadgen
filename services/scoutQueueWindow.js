@@ -214,6 +214,9 @@ async function prepareWindow(db,ctx,input,now) {
   const {start,previousAuthority,reviews}=input;
   need(typeof start==='string' && hex(previousAuthority),'manifest');
   const previous=await closeProof(db,ctx.program,previousAuthority);
+  // The durable closure already verifies the stored release and exact bound
+  // digest. Carry its receipts into planning without modifying their release.
+  const originalIntakeRelease=previous.abbreviated ? (await closure(db,ctx.program)).release : null;
   const calendar=await schedule(db,start);
   need(+now>=Date.parse(previous.closedAt || previous.expiresAt) && +now<Date.parse(calendar.opensAt),'window_overlap');
   const history=[...(ctx.window?.history || []),{programId:ctx.program.id,...previous}];
@@ -235,7 +238,7 @@ async function prepareWindow(db,ctx,input,now) {
     need(!(await db.query(`SELECT 1 FROM acquisition_candidate_decisions
       WHERE tenant_id='10' AND candidate_id=$1 LIMIT 1`,[row.id])).rowCount,'admission_conflict');
     review.validateSpec(row,item,now);
-    await require('./scoutQueueIntake').requireReceipt(db,ctx,row,item,previous.digest);
+    await require('./scoutQueueIntake').requireReceipt(db,ctx,row,item,previous.digest,originalIntakeRelease);
     P.preliminary(row,{...ctx,window:{reviews}});
     if (!require('./scoutFacilityBuyerEvidenceCompletion').readPendingContactResolution(row.notes)) hunter++;
   }
