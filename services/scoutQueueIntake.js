@@ -240,7 +240,7 @@ async function processIntake(pool,input,approval,manager,write) {
 
 // Older ordinary rows have neither the intake marker nor this event.
 // A fresh manifest must not relabel a reviewed identity or swap a capture.
-async function requireReceipt(db,ctx,row,item,previous) {
+async function requireReceipt(db,ctx,row,item,previous,originalIntakeRelease=null) {
   const {rows}=await db.query(`SELECT id,program_id,payload FROM acquisition_outbound_events
     WHERE tenant_id='10' AND event_type=$1 AND payload->>'queueId'=$2`,[event,row.id]);
   const marked=row.notes?.startsWith('Operator-reviewed ordinary Scout intake.');
@@ -251,7 +251,10 @@ async function requireReceipt(db,ctx,row,item,previous) {
   need(id===require('../packages/acquisition-mission/DailyOutboundPolicy').hash([event,planHash]) &&
     program_id===ctx.program.id && Object.entries(ctx.keys).every(([k,v])=>plan[k]===v) &&
     plan.operator===actor && plan.operation===purpose && plan.previous===previous &&
-    plan.targetingHash===targetingHash && plan.release===process.env.RENDER_GIT_COMMIT &&
+    plan.targetingHash===targetingHash &&
+    (plan.release===process.env.RENDER_GIT_COMMIT ||
+      (ctx.program.mode==='paused' && hex(previous) && /^[a-f0-9]{40}$/.test(originalIntakeRelease||'') &&
+        plan.release===originalIntakeRelease)) &&
     planHash===hash(plan) && queueId===row.id && company===row.company && domain===row.domain &&
     retained===!!B.readPendingContactResolution(row.notes) && retained===!!contactProof &&
     spec && hash(spec)===hash(item),'intake_receipt');

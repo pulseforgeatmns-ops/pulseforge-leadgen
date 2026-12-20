@@ -100,7 +100,8 @@ async function replayPage(page,domain) {
   const res=await web.httpsTransport(url,ip,{timeoutMs:10000,responseBytes:256*1024});
   need(res.status===200 && typeof res.body==='string' && Buffer.byteLength(res.body)<=256*1024 &&
     !res.body.includes('\uFFFD'),'source_unavailable');
-  return originalCapture(res.body,page);
+  const {restoreReviewedSnapshot}=require('./scoutReviewedSnapshot');
+  return originalCapture(restoreReviewedSnapshot(res.body,page) ?? res.body,page);
 }
 
 async function preview(pool,key,actor) {

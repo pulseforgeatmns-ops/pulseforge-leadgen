@@ -1062,6 +1062,7 @@ async function fixture(t,intakeOnly,early=false) {
       const ordinary=require('./helpers/scoutOrdinaryIntake.cjs');
       const intake=require('../services/maxOutboundControlLoop').intakeOrdinaryCandidate;
       const reviews=[];
+      let closureReleaseReceipt;
       for(const n of [3,4,5]){
         const packet=ordinary.synthetic(n,source,html);
         const {planHash}=await intake(db,packet,null,manager);
@@ -1070,6 +1071,11 @@ async function fixture(t,intakeOnly,early=false) {
           ON CONFLICT(sid) DO UPDATE SET sess=EXCLUDED.sess`,[manager.sessionId,{freshConfirmation:marker}]);
         const receipt=await intake(db,packet,{planHash},manager);
         reviews.push(receipt.review);
+        if(n===3){
+          [closureReleaseReceipt]=await q("SELECT * FROM acquisition_outbound_events WHERE event_type='scout_ordinary_intake'");
+          assert.equal(closureReleaseReceipt.payload.release,seal.payload.release);
+          env.RENDER_GIT_COMMIT='b'.repeat(40);
+        }
       }
       const next={...held,start:'2026-12-21',reviews};
       const manifest=await cliRun('plan-window',next);
@@ -1077,6 +1083,8 @@ async function fixture(t,intakeOnly,early=false) {
       assert.deepEqual(manifest.days,['2026-12-21','2026-12-22','2026-12-23','2026-12-24','2026-12-25']);
       assert.equal(manifest.expiresAt,'2026-12-25T22:15:00.000Z');
       const applied=await cliRun('apply-window',next,manifest.digest);
+      assert.deepEqual((await q('SELECT * FROM acquisition_outbound_events WHERE id=$1',
+        [closureReleaseReceipt.id]))[0],closureReleaseReceipt);
       sub.mock.timers.enable({apis:['Date'],now:Date.parse(time)});
       const shared=require('../db');
       const callbacks=[];
