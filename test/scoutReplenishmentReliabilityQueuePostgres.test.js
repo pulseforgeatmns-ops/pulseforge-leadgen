@@ -1004,7 +1004,23 @@ async function fixture(t,intakeOnly,early=false) {
       INSERT INTO tenant_outreach_messages VALUES(13,'tom_9c1d4737b41a4f2cd5d63860','OUTBOUND','failed','ESOCKET',null,null,'{}');
       CREATE TABLE scout_research_candidates(tenant_id text,company text,domain text,website_url text,location text,notes text);
       CREATE TABLE scout_candidate_memberships(tenant_id text,raw_candidate jsonb)`);
+    // The reduced mailbox receipt is never sufficient without the original
+    // sent execution and its unique delivery, even after mission rollover.
+    const executionId='amo_send_2c89d45b-755a-4212-b359-45ee4365b67e';
+    await q(`ALTER TABLE acquisition_mission_outbound_executions
+      ADD COLUMN prepared_artifact_revision text, ADD COLUMN provider text,
+      ADD COLUMN provider_message_id text, ADD COLUMN execution_approval_contribution_id text;
+      CREATE TABLE acquisition_mission_provider_events(
+        id text,execution_record_id text,tenant_id text,mission_id text,prospect_id text,
+        prepared_artifact_revision text,provider text,provider_message_id text,event_type text)`);
+    await q(`INSERT INTO acquisition_mission_outbound_executions
+      (id,tenant_id,mission_id,prospect_id,prepared_artifact_revision,provider,
+        provider_message_id,execution_approval_contribution_id,status)
+      VALUES($1,'10',$2,'buyer','revision','brevo','<fixture>','approval','sent')`,[executionId,predecessor]);
+    await q(`INSERT INTO acquisition_mission_provider_events
+      VALUES('link',$1,'10',$2,'buyer','revision','brevo','<fixture>','delivered')`,[executionId,predecessor]);
     sub.mock.method(canary,'receipt',async store=>({
+      retryAllowed:false,revision:'revision',brevoMessageId:'<fixture>',approvalId:'approval',
       programMode:(await store.one('SELECT mode FROM acquisition_outbound_programs WHERE id=$1',[retired])).mode,
       authority:'consumed',attempts:1,canonicalSends:1,accepted:true,events:{delivered:1},
       executionId:'amo_send_2c89d45b-755a-4212-b359-45ee4365b67e'}));
@@ -1049,6 +1065,33 @@ async function fixture(t,intakeOnly,early=false) {
     off();
     if(intakeOnly)runtime=await require('./helpers/scoutOrdinaryIntake.cjs').restrictedRuntime(sub,local,q);
     await cliRun('apply',null,digest);
+    // A write-time evidence change must abort even if the plan was valid.
+    async function lateChange(action) {
+      const before=await snapshot();
+      // Change the evidence through an independent fixture-owner session.
+      // The actual transition retains the restricted login and real SQL.
+      const connect=db.connect;
+      let changed=0;
+      db.connect=async()=>{
+        const c=await connect();
+        return {...c,async query(sql,args){
+          const result=await c.query(sql,args);
+          if(/UPDATE acquisition_outbound_programs SET mode/i.test(sql)){
+            await q("UPDATE acquisition_mission_provider_events SET id='replaced'");
+            changed++;
+          }
+          return result;
+        }};
+      };
+      try {
+        await assert.rejects(action(),{code:'scout_queue_canary'});
+        assert.equal(changed,1);
+        assert.equal(await snapshot(),before);
+      } finally {
+        db.connect=connect;
+        await q("UPDATE acquisition_mission_provider_events SET id='link'");
+      }
+    }
     const first=packets[0];
     await enter(first,(await processAdmission(db,first)).planHash);
     const subjects=[originalKey];
@@ -1108,6 +1151,7 @@ async function fixture(t,intakeOnly,early=false) {
       assert.deepEqual(before.observedDays,days.slice(0,2));
       assert.deepEqual(before.unobservedDays,days.slice(2));
       await assert.rejects(close('0'.repeat(64)),{code:'scout_queue_proposal'});
+      await lateChange(()=>close(before.digest));
       const attempts=await Promise.allSettled([close(before.digest),close(before.digest)]);
       assert.equal(attempts.filter(r=>r.status==='fulfilled').length,1);
       const result=attempts.find(r=>r.status==='fulfilled').value;
@@ -1143,6 +1187,51 @@ async function fixture(t,intakeOnly,early=false) {
         const marker={...fresh.marker(actor,'scout_queue_intake'),planHash};
         await q(`INSERT INTO "session" VALUES($1,now()+interval '1 hour',$2)
           ON CONFLICT(sid) DO UPDATE SET sess=EXCLUDED.sess`,[manager.sessionId,{freshConfirmation:marker}]);
+        if(n===4) {
+          // Reject the receipt after insertion, then require fresh confirmation.
+          await q(`ALTER TABLE acquisition_outbound_events ADD CONSTRAINT reject_receipt
+            CHECK(event_type<>'scout_ordinary_intake') NOT VALID`);
+          try {
+            await assert.rejects(intake(db,packet,{planHash},manager),{code:'23514'});
+            assert.equal((await q('SELECT id FROM scout_unenriched WHERE domain=$1',[packet.company.domain])).length,0);
+            assert.equal((await q("SELECT id FROM acquisition_outbound_events WHERE payload->>'planHash'=$1",[planHash])).length,0);
+            await assert.rejects(intake(db,packet,{planHash},manager),{code:'scout_queue_confirmation'});
+          } finally {
+            await q('ALTER TABLE acquisition_outbound_events DROP CONSTRAINT reject_receipt');
+          }
+          await q('UPDATE "session" SET sess=$2 WHERE sid=$1',[manager.sessionId,
+            {freshConfirmation:{...fresh.marker(actor,'scout_queue_intake'),planHash}}]);
+        }
+        if(n===3) {
+          // Lose the acknowledgement only after the writer's actual COMMIT.
+          let lost=0;
+          const interrupted={...db,async connect(){
+            const c=await db.connect();
+            let inserting=false;
+            return {...c,async query(sql,args){
+              const result=await c.query(sql,args);
+              if(/INSERT INTO scout_unenriched/i.test(sql)) inserting=true;
+              if(inserting && sql==='COMMIT'){
+                lost++;
+                throw new Error('synthetic_lost_ack');
+              }
+              return result;
+            }};
+          }};
+          await assert.rejects(intake(interrupted,packet,{planHash},manager),{code:'bounded_commit_uncertain'});
+          assert.equal(lost,1);
+          const inspect=async()=>runtime.query(`SELECT e.payload->'review' AS review
+            FROM acquisition_outbound_events e JOIN scout_unenriched s
+            ON s.id::text=e.payload->>'queueId' AND s.client_id=10
+            WHERE e.tenant_id='10' AND e.event_type='scout_ordinary_intake'
+            AND e.payload->>'planHash'=$1`,[planHash]);
+          const durable=await inspect();
+          assert.equal(durable.rowCount,1);
+          await assert.rejects(intake(db,packet,{planHash},manager),{code:'scout_queue_intake_history'});
+          assert.deepEqual((await inspect()).rows,durable.rows);
+          reviews.push(durable.rows[0].review);
+          continue;
+        }
         const receipt=await intake(db,packet,{planHash},manager);
         reviews.push(receipt.review);
       }
@@ -1274,6 +1363,7 @@ async function fixture(t,intakeOnly,early=false) {
       const keys=manifest.orderedSubjects;
       const apply=(x,d)=>cliRun('apply-window',x,d);
       if(keys.length>1) await assert.rejects(apply({...input,reviews:input.reviews.slice().reverse()},manifest.digest),{code:'scout_queue_proposal'});
+      await lateChange(()=>apply(input,manifest.digest));
       const applied=await apply(input,manifest.digest);
       assert.equal(applied.executionAuthorized,false);
       assert.deepEqual((await review.subjects(db)).map(x=>x.key),keys);
