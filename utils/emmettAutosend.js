@@ -117,7 +117,10 @@ async function applyEmmettAutosendSchema(query) {
 function ensureEmmettAutosendSchema(query) {
   if (process.env.PF_PREPARED_RUNTIME_SCHEMA === '1') {
     const ready = require('./preparedRuntimeSchema');
-    const db = { query: query || pool.query.bind(pool) };
+    const runtimeSchema = require('./runtimeSchema');
+    const managed = runtimeSchema.managedSchema();
+    if (managed) runtimeSchema.assertReady(pool);
+    const db = { query: managed || !query ? pool.query.bind(pool) : query };
     return (async () => {
       await ready.requireColumns(db, 'clients', ['warmup_start_date', 'autosend_enabled']);
       await ready.requireColumns(db, 'prospects', ['next_touch_at', 'email_sequence_completed_at']);
@@ -129,6 +132,10 @@ function ensureEmmettAutosendSchema(query) {
         WHERE business_day_start IN (1,6,11,16,21)
       `);
       if (seed.n !== 5) throw new Error('prepared_schema_missing: emmett_warmup_config.seeds');
+      if (managed) {
+        await require('../scripts/database/runtime-operations.cjs').requireEmmettMarker(db);
+        return;
+      }
       const { rows } = await db.query(`
         SELECT 1 FROM emmett_schema_migrations
         WHERE name='2026-07-02-enable-anchor-autosend' LIMIT 1
