@@ -201,6 +201,21 @@ test('fresh disposable component fixtures', async t => {
     }
   }));
 
+  await t.test('legacy seed prefix remains untouched even with matching canonical identities', () => fixture(async ({db,profiles,run}) => {
+    const {createPostgresDiscoveryProfileStore} = localRequire('./packages/capabilities/discovery/PostgresDiscoveryProfileStore');
+    const store = createPostgresDiscoveryProfileStore(db);
+    const [first,second] = seedDiscoveryProfiles();
+    await store._insert({...first,name:'Preserved historical title'});
+    await store._insert(second);
+    const before = await profiles();
+    assert.equal(before.length,2);
+    const result = await run('discovery').done;
+    assert.equal(result.code,0);
+    assert.equal(result.result.seeded,0);
+    assert.equal(result.writes,0);
+    unchanged(await profiles(),before);
+  }));
+
   await t.test('existing custom and historical profiles remain byte-equivalent', () => fixture(async ({db,profiles,run}) => {
     await db.query(`INSERT INTO discovery_profiles(id,version,name,status,tenant_id,client_ids)
       VALUES ('fiction','1.0','Prior','archived','1','[1]'),('fiction','2.0','Approved','approved','1','[1]'),
