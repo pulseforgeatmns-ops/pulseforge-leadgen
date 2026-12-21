@@ -167,18 +167,24 @@ async function reserve(db,a,claim,contact,meta,provider) {
   return {id,usage:identity};
 }
 
-function listing(raw) {
+function listing(raw,sector) {
   if (raw?.businessStatus !== 'OPERATIONAL') return null;
   const {id,formattedAddress:address,websiteUri:website}=raw;
   const companyName=raw.displayName?.text;
   if (![id,address,website,companyName].every(x=>typeof x==='string' && x.trim()===x && x.length>0 && x.length<=500))
     return null;
   const domain=resolveOfficialEnrichmentDomain({website});
+  if (!domain || require('../utils/anchorFacilityResearch').validateFacilityGeography({address},[sector.city]).status!=='eligible')
+    return null;
+  let official;
+  try {official=require('./scoutCommercialEvidenceCollection').validatedUrl(website,domain)}
+  catch {return null}
+  if (official.search) return null;
   const name=ownershipNameKey(companyName);
   const location=address.toLowerCase().replace(/[^a-z0-9]+/g,' ').trim();
-  if (!domain || !name || !location) return null;
+  if (!name || !location) return null;
   const identity={place:hash(id),domain:hash(domain),name:hash(name),premises:hash(location)};
-  return {identity,companyName,address,website,domain,businessStatus:raw.businessStatus};
+  return {identity,companyName,address,website:official.href,domain,businessStatus:raw.businessStatus};
 }
 
 async function discover(pool,a,sector,buy) {
@@ -193,7 +199,7 @@ async function discover(pool,a,sector,buy) {
   need(result?.ok && result.data && typeof result.data==='object' && !result.data.error &&
     !Array.isArray(result.data) && (places===undefined || Array.isArray(places) && places.length<=pageSize) &&
     (result.data.nextPageToken===undefined || typeof result.data.nextPageToken==='string' && result.data.nextPageToken.length>0),'provider_response');
-  return {candidates:(places || []).map(listing).filter(Boolean),truncated:!!result.data.nextPageToken};
+  return {candidates:(places || []).map(hit=>listing(hit,sector)).filter(Boolean),truncated:!!result.data.nextPageToken};
 }
 
 async function nextWork(db,ctx,claim) {

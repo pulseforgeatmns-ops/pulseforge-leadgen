@@ -1004,6 +1004,11 @@ async function fixture(t,intakeOnly,early=false,autonomous=false) {
       id:'place-'+index,displayName:{text:name},websiteUri:website(key),
       businessStatus:'OPERATIONAL',formattedAddress:number+' Elm Street, Manchester, NH 03101',
     }));
+    places.unshift(
+      {id:'foreign-place',displayName:{text:'Outside Plant'},websiteUri:'https://outside.example.org/',
+        businessStatus:'OPERATIONAL',formattedAddress:'12 Elm Street, Boston, MA 02108'},
+      {id:'credential-place',displayName:{text:'Bad URL Works'},websiteUri:'https://user:fixture-secret@bad-url.example.org/',
+        businessStatus:'OPERATIONAL',formattedAddress:'12 Main Street, Manchester, NH 03101'});
     let searches=0;
     sub.mock.method(require('axios'),'post',async(url,body,opts)=>{
       assert.equal(url,'https://places.googleapis.com/v1/places:searchText');
@@ -1075,6 +1080,9 @@ async function fixture(t,intakeOnly,early=false,autonomous=false) {
     assert.equal(searches,1);
     assert.deepEqual([hunter,bouncer],[3,2]);
     assert.equal(fetched.includes(website('held-work')),false);
+    assert.doesNotMatch(JSON.stringify(fetched),/outside|bad-url/);
+    assert.doesNotMatch(JSON.stringify(await q("SELECT payload FROM acquisition_outbound_events WHERE event_type='scout_autonomous_page'")),
+      /fixture-secret|Outside Plant/);
     assert.equal(fetched.filter(x=>x===website('two')).length,2);
     assert.deepEqual(await q("SELECT * FROM acquisition_outbound_events WHERE program_id='anchor' ORDER BY id"),historical);
     const scores=await q(QUERIES.autonomousRecovery,[10,7]);
