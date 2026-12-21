@@ -95,66 +95,39 @@ async function reconcileDomainPriority(input) {
   const tenantId = String(input.tenantId);
   const domainId = String(input.domainId);
   const computed = normalizeState(input.computedPriority);
-  const stored =
-    (input.stored && input.stored.get(domainId)) ||
-    mapRow(
-      (
-        await pool.query(
-          `SELECT * FROM command_deck_domain_priority WHERE tenant_id = $1 AND domain_id = $2`,
-          [tenantId, domainId]
-        )
-      ).rows[0]
-    );
+  const reason = input.reason || null;
+  const evidenceRefs = input.evidenceRefs || [];
+  // The conflict path locks the current row. A preloaded map can describe
+  // an earlier snapshot, so use the predecessor returned by the write.
+  const { rows: [written] } = await pool.query(
+    `INSERT INTO command_deck_domain_priority AS current (
+       tenant_id, domain_id, priority_state, previous_state,
+       transition_reason, evidence_refs, changed_at, updated_at
+     ) SELECT $1,$2,$3,NULL,$4,$5::jsonb,t,t FROM (SELECT clock_timestamp() AS t) stamp
+     ON CONFLICT (tenant_id, domain_id) DO UPDATE SET
+       previous_state = current.priority_state,
+       priority_state = EXCLUDED.priority_state,
+       transition_reason = EXCLUDED.transition_reason,
+       evidence_refs = EXCLUDED.evidence_refs,
+       (changed_at, updated_at) = (SELECT t,t FROM (SELECT clock_timestamp() AS t) stamp)
+     WHERE current.priority_state IS DISTINCT FROM EXCLUDED.priority_state
+     RETURNING previous_state, changed_at`,
+    [tenantId, domainId, computed, reason, JSON.stringify(evidenceRefs)]
+  );
 
-  const previous = stored ? stored.priorityState : null;
-  let transition = null;
-
-  if (!stored || previous !== computed) {
-    const reason = input.reason || null;
-    const evidenceRefs = input.evidenceRefs || [];
-    await pool.query(
-      `INSERT INTO command_deck_domain_priority (
-        tenant_id, domain_id, priority_state, previous_state,
-        transition_reason, evidence_refs, changed_at, updated_at
-      ) VALUES ($1,$2,$3,$4,$5,$6::jsonb,NOW(),NOW())
-      ON CONFLICT (tenant_id, domain_id) DO UPDATE SET
-        previous_state = command_deck_domain_priority.priority_state,
-        priority_state = EXCLUDED.priority_state,
-        transition_reason = EXCLUDED.transition_reason,
-        evidence_refs = EXCLUDED.evidence_refs,
-        changed_at = CASE
-          WHEN command_deck_domain_priority.priority_state = EXCLUDED.priority_state
-          THEN command_deck_domain_priority.changed_at
-          ELSE NOW()
-        END,
-        updated_at = NOW()`,
-      [
-        tenantId,
-        domainId,
-        computed,
-        previous,
-        reason,
-        JSON.stringify(evidenceRefs),
-      ]
-    );
-
-    if (previous && previous !== computed) {
-      transition = {
-        domain: domainId,
-        previousState: previous,
-        newState: computed,
-        reason: reason || 'Priority changed based on current intelligence.',
-        evidenceRefs,
-        changedAt: new Date().toISOString(),
-        reviewedAt: null,
-      };
-    }
-  }
-
+  const previous = written ? written.previous_state : computed;
   return {
     priority: computed,
     previousPriority: previous,
-    transition,
+    transition: written && previous ? {
+      domain: domainId,
+      previousState: previous,
+      newState: computed,
+      reason: reason || 'Priority changed based on current intelligence.',
+      evidenceRefs,
+      changedAt: new Date(written.changed_at).toISOString(),
+      reviewedAt: null,
+    } : null,
   };
 }
 
