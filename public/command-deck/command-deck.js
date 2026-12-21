@@ -1784,7 +1784,7 @@
 
   function showError(options = {}) {
     window.LivingCommand?.unavailable();
-    const hasCache = Boolean(readCache() && readCache().model);
+    const hasCache = !options.identityMissing && Boolean(readCache()?.model);
     els.error.hidden = false;
     els.error.innerHTML = `
       <h2>Today's briefing is unavailable.</h2>
@@ -1798,6 +1798,7 @@
       </div>
     `;
     els.error.querySelector('[data-cd-action="retry"]')?.addEventListener('click', () => {
+      if (options.identityMissing) return window.location.reload();
       loadDeck({ force: true });
     });
     els.error.querySelector('[data-cd-action="view-last"]')?.addEventListener('click', () => {
@@ -5310,9 +5311,33 @@
     announce('Intelligence updated quietly.');
   }
 
+  // The shell publishes context after resolving /api/me and any operator
+  // selection. A client account need not have a tenant selector.
+  let domReady = document.readyState !== 'loading';
+  let shellReady = window.PulseforgeShell?.context !== undefined;
+  let initialLoadHandled = false;
+
+  function startInitialDeck() {
+    if (!domReady || !shellReady || initialLoadHandled) return;
+    loadDeck();
+  }
+
   async function loadDeck(options = {}) {
+    if (!domReady || !shellReady) return;
+    // A refresh or tenant change that got here first owns the initial load.
+    initialLoadHandled = true;
     const generation = ++deckLoadGeneration;
     const requestTenant = activeDeckTenantId();
+    // /api/me authenticates the session. Some read-only shell contexts
+    // have a role but no operator ID for persisting layout preferences.
+    const user = window.PulseforgeShell?.context?.user;
+    if (!user?.role || user.active === false || !requestTenant) {
+      currentModel = null;
+      clearSections();
+      setStatus('');
+      showError({ identityMissing: true });
+      return;
+    }
     currentModel = null;
     setStatus(options.force ? 'Retrying…' : 'Assembling today’s briefing…');
     hideError();
@@ -5327,7 +5352,7 @@
       writeCache(model);
       renderModel(model);
     } catch (err) {
-      if (generation !== deckLoadGeneration) return;
+      if (generation !== deckLoadGeneration || requestTenant !== activeDeckTenantId()) return;
       console.error('[command-deck]', err);
       setStatus('');
       showError();
@@ -5529,13 +5554,9 @@
   }
 
   document.addEventListener('pulseforge:shell-ready', () => {
+    shellReady = true;
     applyClientCommandDeckPresentation();
-    if (currentModel?.livingWorkspace && deckMatchesActiveTenant(currentModel)) {
-      window.SpatialDeck?.renderCanonical(currentModel.livingWorkspace, {
-        operatorId: window.PulseforgeShell?.context?.user?.id ?? null,
-        activeTenant: activeDeckTenantId(),
-      });
-    }
+    startInitialDeck();
   });
   document.addEventListener('pulseforge:living-ask', event => {
     if (!currentModel) return;
@@ -5575,9 +5596,11 @@
     });
   }
 
-  if (document.readyState === 'loading') {
-    document.addEventListener('DOMContentLoaded', () => loadDeck());
-  } else {
-    loadDeck();
+  if (!domReady) {
+    document.addEventListener('DOMContentLoaded', () => {
+      domReady = true;
+      startInitialDeck();
+    }, { once: true });
   }
+  startInitialDeck();
 })();
