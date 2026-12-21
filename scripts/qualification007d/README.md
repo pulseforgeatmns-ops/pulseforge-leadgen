@@ -55,3 +55,26 @@ initialization checks and C's retirement checks in the detached D tree.
 The readiness decision is scoped to the six client phases and current
 database connectivity. Other routes and listeners retain their existing
 behavior.
+
+## Qualification results
+
+The inherited 004Z Express test uses a JSONB `clients.enabled_agents`
+column in its fixture. The phase-one initializer expects an array and
+PostgreSQL returns SQLSTATE 42883. The unchanged test passed on C and
+timed out waiting for HTTP 200 on D. The 140-test selection is 139/140 on
+D. The repository-wide qualification remains NO-GO while this failure
+and the original 10/11 integration controls remain open.
+
+The actual legacy server can repopulate the inactive Mira client's agent
+array during the later AO phases, which re-enter client architecture.
+That final readback is also present on C. The probe measures the distinct
+phase-three retirement update and the final state. Managed-only remains
+an empty list after startup. The first probe's assertion that both modes
+finish with an empty list is retained in private evidence with its raw
+exit. The test-only correction records the existing behavior of each
+mode and checks the retirement update's affected-row count.
+
+Frozen Z passed both tenant visit orders on C and D. The independent
+browser checks recorded nine automatic renders and both stale-response
+refusals on each pin, with matching audit and receipt evidence. No
+hosted run or isolated test clears the separate production gates.

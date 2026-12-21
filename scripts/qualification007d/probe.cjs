@@ -112,8 +112,12 @@ module.exports = async ({owner,config,read,report}) => {
       assert.deepEqual(reportPhases(app.output()),allPhases);
       assert.deepEqual(await request(app),[200,'ok']);
       const [client]=await read('SELECT active,enabled_agents FROM clients WHERE id=2');
-      assert.deepEqual(client,{active:false,enabled_agents:[]});
-      log({stage:app.stage,phases:reportPhases(app.output()),retired:true});
+      // Later legacy AO phases re-enter client architecture and restore
+      // its default agents. The managed path leaves the list empty.
+      const agents=name==='legacy-owner'?
+        ['scout','emmett','paige','faye','vera','max','rex']:[];
+      assert.deepEqual(client,{active:false,enabled_agents:agents});
+      log({stage:app.stage,phases:reportPhases(app.output()),client});
     } finally {await app.stop();}
   }
   const queries=fs.readFileSync(trace,'utf8').trim().split('\n').map(JSON.parse);
@@ -123,6 +127,12 @@ module.exports = async ({owner,config,read,report}) => {
     {stage:'owner-corrected-restart',outcome:'ok'},
     {stage:'managed-only',outcome:'ok'},
     {stage:'legacy-owner',outcome:'ok'},
+  ]);
+  const retirement=fs.readFileSync(trace+'.mira','utf8').trim().split('\n').map(JSON.parse);
+  assert.deepEqual(retirement,[
+    {stage:'owner-corrected-restart',rows:0},
+    {stage:'managed-only',rows:1},
+    {stage:'legacy-owner',rows:1},
   ]);
   assert.deepEqual(await report.recheck(),report.history);
 };
