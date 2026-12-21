@@ -32,26 +32,26 @@ function assertResearchProviderAllowed(provider, explicitTenant) {
   if (!tenants.length || tenants.some(value => value === null)) reject('research_provider_tenant_required');
   if (new Set(tenants).size !== 1) reject('research_provider_tenant_mismatch');
   if (tenants[0] === '10'
-    && !(process.env.SCOUT_P0_QUEUE_ENABLED === 'true' &&
+    && !((process.env.SCOUT_P0_QUEUE_ENABLED === 'true' || process.env.SCOUT_P0_AUTONOMOUS_ENABLED === 'true') &&
       require('../services/scoutQueueRecovery').allows(provider, tenants[0]))
     && !require('../services/scoutBoundedResearchAuthority').allowsBoundedPlacesResearch(provider, tenants[0])
     && !require('../services/scoutResearchOnlyGrant').allowsResearchOnlyProvider(provider, tenants[0])) {
     reject('anchor_research_provider_paused');
   }
 }
-function withResearchProviderScope(tenantId, fn) {
+function withResearchProviderScope(tenantId, fn, provider = 'research') {
   const parent = authority.getStore();
   const tenants = Object.freeze([...(parent?.tenants || []),
     ...((tenantId == null && parent) ? [] : [tenantId])]);
   return authority.run(Object.freeze({ tenants }), () => {
-    assertResearchProviderAllowed('research');
+    assertResearchProviderAllowed(provider);
     return fn();
   });
 }
 // Only a transaction in the private, fenced promotion context can retain
 // a completed queue record. No caller-supplied option can select that path.
 function isQueuePromotion(row,db) {
-  return process.env.SCOUT_P0_QUEUE_ENABLED === 'true' &&
+  return (process.env.SCOUT_P0_QUEUE_ENABLED === 'true' || process.env.SCOUT_P0_AUTONOMOUS_ENABLED === 'true') &&
     require('../services/scoutQueueRecovery').isPromoting(row,db);
 }
 function isResearchProviderControlError(error) { return CONTROL_CODES.has(error?.code); }

@@ -136,6 +136,7 @@
     "anchor-outbound": [
       "test/scoutP0038ACohortPostgres.test.js",
       "services/scoutCommercialQualificationPreview.js",
+      "services/scoutAutonomous",
       "test/scoutCommercialQualificationPreview.test.js",
       "services/scoutCommercialEvidenceCollection.js",
       "test/scoutCommercialEvidenceCollection.test.js",

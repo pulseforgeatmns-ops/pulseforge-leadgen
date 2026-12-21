@@ -494,6 +494,7 @@ async function v1SearchText(params = {}, deps = {}) {
         'X-Goog-FieldMask': params.fieldMask,
       },
       timeout: params.timeout || 30000,
+      ...(deps.noRedirect ? {maxRedirects:0} : {}),
       validateStatus: () => true,
     }));
     result = {

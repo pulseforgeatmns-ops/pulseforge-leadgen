@@ -81,18 +81,26 @@ function createScoutResearchApprovalRouter({ pool, env = process.env } = {}) {
     const subjects=scoped && req.params.mode==='subjects';
     const intake=scoped && ['intake-plan','intake'].includes(req.params.mode);
     const insert=intake && req.params.mode==='intake';
-    const keys=subjects?'':approve||insert?'packet,planHash':intake?'packet':scoped?'key':'packet';
-    if (!sameOrigin(req,env) || (!intake && !subjects && !approve && req.params.mode!=='preview') ||
+    const mission=scoped && ['autonomous-plan','autonomous-approve','autonomous-revoke-plan','autonomous-revoke'].includes(req.params.mode);
+    const missionApply=mission && ['autonomous-approve','autonomous-revoke'].includes(req.params.mode);
+    const keys=mission ? (missionApply ? 'input,planHash' : 'input') : subjects?'':approve||insert?'packet,planHash':intake?'packet':scoped?'key':'packet';
+    if (!sameOrigin(req,env) || (!mission && !intake && !subjects && !approve && req.params.mode!=='preview') ||
         Object.keys(req.body||{}).sort().join(',')!==keys)
       return res.status(403).json({error:'scout_queue_request'});
     try {
       const actor=req.scoutQueueActor || require('../services/anchorCrmPreparationAction').actorFromRequest(req);
-      if (approve || insert) req.session=null;
+      if (approve || insert || missionApply) req.session=null;
       const {controls}=require('../services/scoutQueueRecoveryPolicy');
       if (process.env.RENDER_SERVICE_ID!=='srv-dbtgtp3bc2fs73f5ukr0' ||
           !Object.entries(controls).every(([k,v])=>process.env[k]===v) ||
           !(await db().query("SELECT current_database()='pulseforge_production' AND current_user='pulseforge_runtime' AND session_user=current_user ok")).rows[0].ok)
         return res.status(403).json({error:'scout_queue_scope'});
+      if (mission) {
+        if (missionApply && !/^[a-f0-9]{64}$/.test(req.body.planHash || ''))
+          return res.status(403).json({error:'scout_queue_request'});
+        return res.json(await require('../services/scoutAutonomousAuthority').processApproval(
+          db(),req.body.input,missionApply?req.body.planHash:null,actor,req.params.mode.startsWith('autonomous-revoke')));
+      }
       if (intake) return res.json(await require('../services/maxOutboundControlLoop')
         .intakeOrdinaryCandidate(db(),req.body.packet,insert?{planHash:req.body.planHash}:null,actor));
       if (subjects) return res.json(await require('../services/scoutQueueReview').subjects(db()));
@@ -114,8 +122,8 @@ function createScoutResearchApprovalRouter({ pool, env = process.env } = {}) {
     if (!sameOrigin(req, env)) return res.status(403).json({ error: 'fresh_confirmation_forbidden' });
     const user = req.session?.user;
     const purpose = req.body?.purpose, password = req.body?.password;
-    const queuePurpose=purpose==='scout_queue_admission' || purpose==='scout_queue_intake';
-    if ((req.scoutQueueActor && !queuePurpose) || (!req.scoutQueueActor && purpose==='scout_queue_intake'))
+    const queuePurpose=fresh.isScoutPlanBound(purpose);
+    if ((req.scoutQueueActor && !queuePurpose) || (!req.scoutQueueActor && queuePurpose && purpose!=='scout_queue_admission'))
       return res.status(403).json({error:'fresh_confirmation_forbidden'});
     if (!user?.id || !fresh.PURPOSES.includes(purpose) || typeof password !== 'string' || !password || password.length > 1024)
       return res.status(400).json({ error: 'fresh_confirmation_invalid' });

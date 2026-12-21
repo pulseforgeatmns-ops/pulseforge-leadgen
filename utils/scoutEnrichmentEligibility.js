@@ -4,6 +4,7 @@
 // scheduling must not create authority for more frequent paid research.
 const LONG_HOLD_AFTER_ATTEMPT = 3;
 const QUEUE_TERMINAL_MARKER = '| queue_terminal:';
+const POLICY_INTAKE_PREFIX = 'Policy-governed ordinary Scout intake.';
 
 function buildEnrichmentEligibilitySql({ alias = '', verticals = '$5::text[]',
   unrestrictedVerticals = false, maxAttempts = String(LONG_HOLD_AFTER_ATTEMPT),
@@ -17,7 +18,8 @@ function buildEnrichmentEligibilitySql({ alias = '', verticals = '$5::text[]',
     AND COALESCE(${notes}, '') NOT LIKE '%geography_reconsideration_consumed:%'
   )`;
   return `CASE
-  WHEN COALESCE(${notes}, '') LIKE '%${QUEUE_TERMINAL_MARKER}%' THEN 'terminal_excluded'
+  WHEN COALESCE(${notes}, '') LIKE '%${QUEUE_TERMINAL_MARKER}%' OR
+    COALESCE(${notes}, '') LIKE '${POLICY_INTAKE_PREFIX}%' THEN 'terminal_excluded'
   WHEN ${geographyReconsideration} AND (${allowed}) IS TRUE THEN 'eligible_now'
   WHEN (${allowed}) IS NOT TRUE THEN 'unsupported_vertical'
   WHEN (${attempts} < ${maxAttempts}
@@ -44,4 +46,5 @@ module.exports = {
   buildEnrichmentRetryAfterSql,
   LONG_HOLD_AFTER_ATTEMPT,
   QUEUE_TERMINAL_MARKER,
+  POLICY_INTAKE_PREFIX,
 };

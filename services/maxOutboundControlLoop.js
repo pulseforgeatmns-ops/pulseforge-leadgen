@@ -836,13 +836,19 @@ async function loadScoutDiscoveryBackoff(pool, tenantId, fingerprint, now = new 
 // Only this closure can supply the intake capability. A serialized flag,
 // provider payload or research ticket cannot opt out of facility research.
 const ordinaryIntake = Symbol('verified ordinary intake');
+function writeVerifiedOrdinaryCandidate(db,ctx,company,verified) {
+  return persistDiscoveredCompanies(db,ctx.store,{
+    tenantId:'10',companies:[company], [ordinaryIntake]:verified,
+    scoutContext:{scope:ctx.scope,source:ctx.source,program:ctx.program,
+      clientConfig:ctx.cfg,allowedCities:ctx.scope.cities,clientId:10}
+  });
+}
 function intakeOrdinaryCandidate(pool, packet, approval, actor) {
-  return require('./scoutQueueIntake').processIntake(pool,packet,approval,actor,
-    (db,ctx,company,verified) => persistDiscoveredCompanies(db,ctx.store,{
-      tenantId:'10',companies:[company], [ordinaryIntake]:verified,
-      scoutContext:{scope:ctx.scope,source:ctx.source,program:ctx.program,
-        clientConfig:ctx.cfg,allowedCities:ctx.scope.cities,clientId:10}
-    }));
+  return require('./scoutQueueIntake').processIntake(pool,packet,approval,actor,writeVerifiedOrdinaryCandidate);
+}
+function intakePolicyCandidate(db,ctx,company,verified) {
+  require('./scoutAutonomousCycle').assertIntakeScope(db,ctx,company,verified);
+  return writeVerifiedOrdinaryCandidate(db,ctx,company,verified);
 }
 
 async function persistDiscoveredCompanies(pool, store, {
@@ -2803,6 +2809,7 @@ module.exports = {
   resolveScoutRampAllowedCities,
   persistDiscoveredCompanies,
   intakeOrdinaryCandidate,
+  intakePolicyCandidate,
   scoutSearchFingerprint,
   loadScoutDiscoveryBackoff,
   anchorDurableDiscoveryEnabled,

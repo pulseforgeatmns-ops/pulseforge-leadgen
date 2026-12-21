@@ -1,0 +1,215 @@
+'use strict';
+
+const { hash, transaction } = require('./scoutBoundedAcquisitionBudget');
+const { hash: ledgerHash, missionScope } = require('../packages/acquisition-mission/DailyOutboundPolicy');
+const { GovernedOutboundStore, outboundProgramId } = require('./governedOutboundStore');
+const { resolveTriggerEventTargeting, targetingStrategyHash } = require('../packages/acquisition-mission/AnchorTriggerEventTargeting');
+const { missionCompatibleVerticals } = require('../utils/replenishmentVertical');
+const { PLACES_UPPER_BOUND } = require('../utils/apiPricing');
+const fresh = require('../utils/freshConfirmation');
+const P = require('./scoutQueueRecoveryPolicy');
+const W = require('./scoutQueueWindow');
+const { actor, targetingHash } = require('../config/scoutQueueSuccessor');
+
+const prices = Object.freeze({ google_places:40000, ...W.prices });
+const purposes = ['scout_autonomous_approve','scout_autonomous_revoke'];
+const verticalTerms = Object.freeze({
+  property_manager:'commercial property management',commercial_office:'commercial office buildings',
+  dealership:'automotive dealership',school:'private or public school',campus:'college campus',
+  manufacturer:'manufacturing facility',warehouse:'warehouse distribution facility',restaurant:'restaurant',
+});
+const exact = (x, keys) => x && Object.keys(x).sort().join(' ') === keys.split(' ').sort().join(' ');
+const hex = x => typeof x === 'string' && /^[a-f0-9]{64}$/.test(x);
+const ref = x => typeof x === 'string' && /^[a-zA-Z0-9_.:-]{1,120}$/.test(x);
+const isoTime = x => typeof x === 'string' && /^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(?:\.\d{3})?Z$/.test(x) && Number.isFinite(Date.parse(x));
+const need = (ok, reason) => P.requireGate(ok,'autonomous_'+reason);
+
+function controls() {
+  const e = process.env;
+  need(e.RENDER_SERVICE_ID === 'srv-dbtgtp3bc2fs73f5ukr0' && /^[a-f0-9]{40}$/.test(e.RENDER_GIT_COMMIT) &&
+    Object.entries(P.controls).every(([key,value]) => e[key] === value) &&
+    [undefined,'false'].includes(e.SCOUT_P0_QUEUE_ENABLED) && !Object.hasOwn(e,'SCOUT_P0_QUEUE_AUTHORITY') &&
+    !/^(1|true|yes|on)$/i.test((e.EMMETT_AUTOSEND_ENABLED || '').trim()),'controls');
+  return e;
+}
+
+function currentAuthority() {
+  const e = controls();
+  need(e.SCOUT_P0_AUTONOMOUS_ENABLED === 'true' && hex(e.SCOUT_P0_AUTONOMOUS_AUTHORITY),'authority');
+  return e.SCOUT_P0_AUTONOMOUS_AUTHORITY;
+}
+
+async function lock(db, exclusive = false) {
+  await db.query('SELECT pg_advisory_xact_lock(hashtextextended($1,0))',[W.lock]);
+  const fn = exclusive ? 'pg_advisory_xact_lock' : 'pg_advisory_xact_lock_shared';
+  await db.query(`SELECT ${fn}(hashtextextended($1,0))`,[
+    require('./anchorEmailQuarantine').RECOVERY_LOCK_KEY,
+  ]);
+}
+
+async function readMission(db,id,locked) {
+  return (await db.query("SELECT id,objective,target_segment,status,payload FROM acquisition_missions "+
+    "WHERE tenant_id='10' AND client_id=10 AND id=$1"+(locked ? ' FOR SHARE' : ''),[id])).rows[0];
+}
+
+function checkSource(source) {
+  const payload = source?.payload;
+  const strategy = resolveTriggerEventTargeting(source);
+  need(payload?.id === source?.id && String(payload?.tenantId) === '10' &&
+    payload.structuredMission?.immutable === true && !payload.researchOnly &&
+    !payload.structuredMission.researchOnly && !payload.planCancelled && !payload.revokedAt &&
+    !payload.structuredMission.revokedAt && !payload.structuredMission.triggerEventResearchBudget?.revokedAt &&
+    !/cancel|revok|paused|expired/i.test([source.status,payload.status].join(' ')) &&
+    strategy && targetingStrategyHash(strategy) === targetingHash,'mission');
+  return require('./maxOutboundControlLoop').sourceScope(source);
+}
+
+function quoteValid(quote,key,now,expires) {
+  return exact(quote,'maxMicros reference verifiedAt validUntil') && quote.maxMicros === prices[key] &&
+    ref(quote.reference) && isoTime(quote.verifiedAt) && isoTime(quote.validUntil) &&
+    Date.parse(quote.verifiedAt) <= +now && Date.parse(quote.validUntil) >= Date.parse(expires);
+}
+
+async function proposal(db,input,now,locked) {
+  const e = controls();
+  need(exact(input,'tenantId parentMissionId start sectors limits prices approvalRef') &&
+    input.tenantId === '10' && ref(input.parentMissionId) && ref(input.approvalRef),'policy');
+  const source = await readMission(db,input.parentMissionId,locked);
+  const scope = checkSource(source);
+  const schedule = await W.schedule(db,input.start);
+  need(+now < Date.parse(schedule.opensAt),'expired');
+  const allowed = missionCompatibleVerticals({missionSegments:scope.eligibleSubsegments.length ? scope.eligibleSubsegments : [scope.segment]});
+  need(Array.isArray(input.sectors) && input.sectors.length >= 1 && input.sectors.length <= 5 &&
+    input.sectors.every(s=>exact(s,'city vertical') && typeof s.city==='string' &&
+      scope.cities.some(city=>city.toLowerCase()===s.city.toLowerCase()) &&
+      allowed.includes(s.vertical) && Object.hasOwn(verticalTerms,s.vertical)),'targeting');
+  const queryKeys = input.sectors.map(x=>hash([x.city.toLowerCase(),x.vertical]));
+  need(new Set(queryKeys).size === queryKeys.length,'targeting');
+  const {limits} = input;
+  need(exact(limits,'google_places hunter bouncer dailyMicros maxMicros') &&
+    ['google_places','hunter','bouncer'].every(k=>Number.isInteger(limits[k]) && limits[k]>=1 && limits[k]<=5) &&
+    input.sectors.length<=limits.google_places &&
+    Number.isSafeInteger(limits.dailyMicros) && Number.isSafeInteger(limits.maxMicros) &&
+    limits.dailyMicros>=Math.max(...Object.values(prices)) && limits.dailyMicros<=400000 &&
+    limits.maxMicros>=limits.dailyMicros && limits.maxMicros<=2000000,'budget');
+  need(prices.google_places >= PLACES_UPPER_BOUND.search_text * 1e6 && exact(input.prices,'google_places hunter bouncer') &&
+    Object.keys(prices).every(k=>quoteValid(input.prices[k],k,now,schedule.expiresAt)),'pricing');
+  const reviewed = {...input,version:1,release:e.RENDER_GIT_COMMIT,targetingHash,parentHash:hash(source),schedule};
+  return {source,reviewed,id:hash(reviewed)};
+}
+
+function shadow(grant,source) {
+  const missionId = 'mission_anchor_scout_autonomous_'+grant.id.slice(0,20);
+  const base = {...source.payload};
+  delete base.scoutWindow;
+  const mission = {...base,id:missionId,tenantId:'10',clientId:10,objective:source.objective,
+    targetSegment:source.target_segment,status:source.status,title:'Anchor Cleaning · Scout internal acquisition',
+    createdBy:'operator_authorized_scout_autonomous',predecessorMissionId:source.id,createdAt:grant.approvedAt,
+    updatedAt:grant.approvedAt,idempotencyKey:grant.id,scoutQueueOnly:true,outboundEligible:false,
+    authorizationEvidence:{kind:'authenticated_mission_approval',actor,scope:'scout_autonomous',digest:grant.id}};
+  const policy = {tenantId:'10',sourceMissionId:missionId,scoutQueueOnly:true,scoutAutonomous:grant.id,
+    dailyCap:0,totalCap:0,preparationEnabled:false,sendingEnabled:false};
+  const scopeHash = ledgerHash(missionScope(mission));
+  return {mission,policy,scopeHash,programId:outboundProgramId(policy,scopeHash,actor)};
+}
+
+async function authorityEvent(db,id,type) {
+  const result = await db.query(`SELECT program_id,payload FROM acquisition_outbound_events
+    WHERE tenant_id='10' AND id=$1 AND event_type=$2`,[hash([type,id]),type]);
+  return result.rows[0] || null;
+}
+
+async function processApproval(pool,input,confirmed,manager,revoke = false) {
+  input = structuredClone(input);
+  need(manager?.id === actor && manager.role === 'manager' && manager.sessionId,'operator');
+  return transaction(pool,async db=>{
+    if (confirmed) await lock(db,true);
+    else await db.query('SET TRANSACTION ISOLATION LEVEL REPEATABLE READ READ ONLY');
+    const e = controls();
+    if (!revoke) need([undefined,'false'].includes(e.SCOUT_P0_AUTONOMOUS_ENABLED) &&
+      !Object.hasOwn(e,'SCOUT_P0_AUTONOMOUS_AUTHORITY'),'install_controls');
+    await require('./scoutQueueAdmission').operator(db,actor,'manager');
+    const now = await require('./emmettExactCanary').containment(db);
+    let prepared, id, programId;
+    if (revoke) {
+      need(exact(input,'authorityId') && hex(input.authorityId),'revocation');
+      id = input.authorityId;
+      const approval = await authorityEvent(db,id,'scout_autonomous_approved');
+      need(approval && !await authorityEvent(db,id,'scout_autonomous_revoked'),'revocation');
+      programId = approval.program_id;
+    } else {
+      prepared = await proposal(db,input,now,!!confirmed);
+      id = prepared.id;
+      need(!await authorityEvent(db,id,'scout_autonomous_approved'),'approval_reused');
+      // Only one live lease. This does not amend the retired fixed roster.
+      const overlapping = await db.query(`SELECT 1 FROM acquisition_outbound_events a
+        WHERE a.tenant_id='10' AND a.event_type='scout_autonomous_approved'
+        AND (a.payload#>>'{reviewed,schedule,expiresAt}')::timestamptz>$1::timestamptz
+        AND (a.payload#>>'{reviewed,schedule,opensAt}')::timestamptz<$2::timestamptz
+        AND NOT EXISTS (SELECT 1 FROM acquisition_outbound_events r WHERE r.tenant_id=a.tenant_id
+          AND r.event_type='scout_autonomous_revoked' AND r.payload->>'id'=a.payload->>'id') LIMIT 1`,
+      [prepared.reviewed.schedule.opensAt,prepared.reviewed.schedule.expiresAt]);
+      need(!overlapping.rowCount,'overlap');
+      programId = shadow({id,approvedAt:now.toISOString()},prepared.source).programId;
+    }
+    const purpose = revoke ? purposes[1] : purposes[0];
+    const planHash = hash([purpose,id,programId,e.RENDER_GIT_COMMIT,actor]);
+    const preview = {authorityId:id,programId,planHash,operation:purpose,
+      ...(prepared ? {policy:prepared.reviewed} : {}),applied:false};
+    if (!confirmed) return preview;
+    need(confirmed === planHash && await fresh.consume(db,{sessionId:manager.sessionId,userId:actor,purpose,planHash}),'confirmation');
+    await require('./scoutQueueAdmission').operator(db,actor,'manager');
+    const type = revoke ? 'scout_autonomous_revoked' : 'scout_autonomous_approved';
+    const at = now.toISOString();
+    let payload = {id,actor,planHash,approvedAt:at};
+    if (!revoke) {
+      const {mission,policy,scopeHash} = shadow({id,approvedAt:at},prepared.source);
+      need((await require('./insertAnchorMission')(db,mission)).rowCount === 1,'mission_conflict');
+      const program = await new GovernedOutboundStore(db,'10').createProgram(policy,scopeHash,actor);
+      need(program.id === programId && program.mode === 'shadow','program');
+      payload = {...payload,reviewed:prepared.reviewed,missionId:mission.id};
+    }
+    await db.query(`INSERT INTO acquisition_outbound_events(id,tenant_id,program_id,event_type,payload)
+      VALUES($1,'10',$2,$3,$4)`,[hash([type,id]),programId,type,payload]);
+    return {...preview,applied:true,missionId:payload.missionId};
+  });
+}
+
+async function authorize(db,id) {
+  need(currentAuthority() === id,'changed');
+  const now = await require('./emmettExactCanary').containment(db);
+  const receipt = await authorityEvent(db,id,'scout_autonomous_approved');
+  const grant = receipt?.payload;
+  need(grant?.id === id && grant.actor === actor && hash(grant.reviewed) === id &&
+    grant.reviewed.release === process.env.RENDER_GIT_COMMIT &&
+    !await authorityEvent(db,id,'scout_autonomous_revoked'),'approval');
+  await require('./scoutQueueAdmission').operator(db,actor,'manager');
+  const { reviewed } = grant;
+  const source = await readMission(db,reviewed.parentMissionId,true);
+  const scope = checkSource(source);
+  need(reviewed.parentHash === hash(source),'source_changed');
+  const expected = shadow(grant,source);
+  const issued = await readMission(db,grant.missionId,true);
+  const store = new GovernedOutboundStore(db,'10');
+  const program = await store.one("SELECT * FROM acquisition_outbound_programs WHERE tenant_id='10' AND id=$1 FOR SHARE",[receipt.program_id]);
+  need(expected.programId === receipt.program_id && grant.missionId === expected.mission.id &&
+    issued?.status === expected.mission.status && hash(issued.payload) === hash(expected.mission) &&
+    program?.mode === 'shadow' && program.authorized_by === actor && program.source_mission_id === issued.id &&
+    program.scope_hash === expected.scopeHash && program.policy_hash === ledgerHash(expected.policy) &&
+    ledgerHash(program.policy) === program.policy_hash && (await store.program())?.id === program.id,'program');
+  const day = (await db.query("SELECT to_char(t AT TIME ZONE 'America/New_York','YYYY-MM-DD HH24:MI') AS eastern FROM clock_timestamp() t")).rows[0].eastern;
+  const [date,time] = day.split(' ');
+  need(reviewed.schedule.days.includes(date) && time >= '17:00' && time < '17:15' &&
+    +now>=Date.parse(reviewed.schedule.opensAt) && +now<Date.parse(reviewed.schedule.expiresAt) &&
+    Object.values(reviewed.prices).every(q=>+now>=Date.parse(q.verifiedAt) && +now<Date.parse(q.validUntil)),'window');
+  const cfg = await store.one('SELECT service_area FROM clients WHERE id=10 AND active IS TRUE');
+  need(cfg,'tenant');
+  return {store,program,source:issued,cfg,scope:{...scope,cities:[...new Set(reviewed.sectors.map(s=>s.city))]},
+    verticals:[...new Set(reviewed.sectors.map(s=>s.vertical))],reviewed,now,date};
+}
+
+function searchTerm(sector) {
+  return `${verticalTerms[sector.vertical]} in ${sector.city}, New Hampshire`;
+}
+
+module.exports = { currentAuthority, authorize, lock, processApproval, prices, searchTerm };

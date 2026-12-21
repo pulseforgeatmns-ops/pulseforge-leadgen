@@ -61,7 +61,16 @@ test('Ordinary intake through restricted runtime, production queue writer and fi
 test('Explicit bootstrap closure and five-day successor through the restricted queue writer',
   {timeout:120000},t=>fixture(t,true,true));
 
-async function fixture(t,intakeOnly,early=false) {
+test('Scout autonomous replenishment with no admitted roster under the restricted runtime',
+  {timeout:120000},t=>fixture(t,true,false,'growth'));
+
+test('Scout autonomous budget hold preserves unprocessed scope',
+  {timeout:120000},t=>fixture(t,true,false,'budget'));
+
+test('Scout autonomous authority fails closed after an uncertain paid attempt',
+  {timeout:120000},t=>fixture(t,true,false,'uncertain'));
+
+async function fixture(t,intakeOnly,early=false,autonomous=false) {
   const server = await startDisposablePostgres('scout-queue-');
   assert.equal(new URL(server.connectionString).hostname,'127.0.0.1');
   const saved = {...process.env};
@@ -114,12 +123,16 @@ async function fixture(t,intakeOnly,early=false) {
   // Only substitute the wall clock in the isolated client. All locks,
   // accounting, classification, ownership and writes execute on PostgreSQL.
   let runtime=pool;
-  const db = {query:(s,args)=>s.includes('FROM clock_timestamp() t') ?
-    runtime.query(s.replace('FROM clock_timestamp() t','FROM (SELECT $1::timestamptz AS t) fixture'),[time]):runtime.query(s,args),async connect(){
+  const controlledClock=(c,s,args)=>{
+    if(s.includes('FROM clock_timestamp() t'))
+      return c.query(s.replace('FROM clock_timestamp() t','FROM (SELECT $1::timestamptz AS t) fixture'),[time]);
+    if(autonomous && s.includes('clock_timestamp() AS instant, count'))
+      return c.query(s.replace('clock_timestamp() AS instant','$1::timestamptz AS instant'),[time]);
+    return c.query(s,args);
+  };
+  const db = {query:(s,args)=>controlledClock(runtime,s,args),async connect(){
     const client = await runtime.connect();
-    return {release:x=>client.release(x),query:(s,p)=>s.includes('FROM clock_timestamp() t')
-      ? client.query(s.replace('FROM clock_timestamp() t','FROM (SELECT $1::timestamptz AS t) fixture'),[time])
-      : client.query(s,p)};
+    return {release:x=>client.release(x),query:(s,args)=>controlledClock(client,s,args)};
   }};
   const run = () => recovery.runScheduled(db);
   const arm = obj => {env.SCOUT_P0_QUEUE_ENABLED='true';env.SCOUT_P0_QUEUE_AUTHORITY=JSON.stringify(obj)};
@@ -219,6 +232,11 @@ async function fixture(t,intakeOnly,early=false) {
     return {status:200,ok:true,json:async()=>verifierReply};
   });
   await assert.rejects(run(),{code:'scout_queue_controls'});
+  if(autonomous) {
+    await t.test("scheduled discovery through canonical inventory",autonomousFixture);
+    assert.equal(guard.attempts(),0);
+    return;
+  }
   if(intakeOnly) {
     await t.test(early?'preserved zero yields, two promotions and one verification rejection':'two prior reservations, five new premises, two retained contacts',sealed);
     assert.equal(guard.attempts(),0);
@@ -909,6 +927,185 @@ async function fixture(t,intakeOnly,early=false) {
     assert.equal((await q('SELECT * FROM acquisition_outbound_items')).length,0);
   });
   await t.test('consecutive sealed windows reuse manager approval and never reset the ledger',sealed);
+  async function autonomousFixture(sub){
+    const config=require('../config/scoutQueueSuccessor');
+    const authority=require('../services/scoutAutonomousAuthority');
+    const originalMission=sql('2026-08-19-acquisition-mission-orchestration.sql');
+    await q('ALTER TABLE acquisition_missions RENAME TO fixture_missions');
+    await q(originalMission.slice(0,originalMission.indexOf('CREATE TABLE IF NOT EXISTS acquisition_mission_events')));
+    await q(`INSERT INTO users VALUES (33,10,true,'manager');
+      ALTER TABLE acquisition_outbound_programs ADD PRIMARY KEY(id), ADD COLUMN policy_hash text,
+        ADD COLUMN scope_hash text,ADD COLUMN authorized_by text,ALTER COLUMN authorized_at SET DEFAULT now(),
+        ALTER COLUMN mode SET DEFAULT 'shadow';
+      ALTER TABLE acquisition_outbound_events ADD COLUMN item_id text,ADD COLUMN envelope_id text;
+      ALTER TABLE anchor_trigger_event_records ADD COLUMN organization_key text,ADD COLUMN evidence jsonb,ADD COLUMN provenance jsonb;
+      ALTER TABLE acquisition_mission_outbound_executions ADD COLUMN execution_identity text,ADD COLUMN attempted_at timestamptz;
+      INSERT INTO acquisition_mission_outbound_executions(tenant_id,status,execution_identity,attempted_at)
+        SELECT 'other','attempted','unknown-'||n,'2026-11-20' FROM generate_series(1,20)n;
+      CREATE TABLE tenant_outreach_messages(tenant_id int,id text,direction text,status text,failure_code text,
+        provider_message_id text,sent_at timestamptz,metadata jsonb);
+      INSERT INTO tenant_outreach_messages VALUES(13,'tom_9c1d4737b41a4f2cd5d63860','OUTBOUND','failed','ESOCKET',null,null,'{}');
+      CREATE TABLE scout_research_candidates(tenant_id text,company text,domain text,website_url text,location text);
+      CREATE TABLE scout_candidate_memberships(tenant_id text,raw_candidate jsonb);
+      INSERT INTO scout_research_candidates VALUES ('10','Held Works','held-work.example.org',null,null);
+      INSERT INTO api_spend_policies(provider,paused,daily_request_limit,monthly_request_limit,updated_by) VALUES ('google_places',false,20,200,'fixture');
+      INSERT INTO api_usage_events(id,tenant_id,provider,agent_name,operation,status,reserved_usd,pricing_basis,usage)
+        SELECT gen_random_uuid(),10,'hunter','fixture','domain_search','ok',0.0245,'fixture',
+          jsonb_build_object('budgetScope','scout_p0_queue_v1','day',day,'authority','historic')
+        FROM unnest(ARRAY['2026-12-17','2026-12-18']) day;
+      INSERT INTO acquisition_outbound_events(id,tenant_id,program_id,event_type,payload)
+        VALUES('old-claim','10','anchor','scout_queue_claim','{"day":"2026-12-21","fence":"historic"}'),
+        ('old-outcome','10','anchor','scout_queue_outcome','{"day":"2026-12-21","fence":"historic","halted":true}')`);
+    await require('../utils/placesCostAttribution').ensurePlacesAttributionSchema(pool);
+    const structured={...structuredMission,targetingStrategy:require('../services/anchorTriggerEventMissionRevision').buildTargetingStrategy()};
+    await q(`INSERT INTO acquisition_missions(id,tenant_id,client_id,stage,status,objective,target_segment,payload)
+      VALUES('m','10',10,'ready','active','Synthetic','managed_facilities',$1)`,[
+      {id:'m',tenantId:'10',clientId:10,stage:'ready',priority:'normal',structuredMission:structured},
+    ]);
+    const historical=await q("SELECT * FROM acquisition_outbound_events WHERE program_id='anchor' ORDER BY id");
+    runtime=await require('./helpers/scoutOrdinaryIntake.cjs').restrictedRuntime(sub,local,q);
+    Object.assign(env,{RENDER_SERVICE_ID:'srv-dbtgtp3bc2fs73f5ukr0',MAX_OBJECTIVE_AUTHORITY_USER_IDS:'33',
+      GOOGLE_PLACES_KEY:'fixture',EMMETT_AUTOSEND_ENABLED:'false',SCOUT_P0_QUEUE_ENABLED:'false'});
+    delete env.SCOUT_P0_AUTONOMOUS_ENABLED;
+    delete env.SCOUT_P0_AUTONOMOUS_AUTHORITY;
+    time='2027-01-04T20:00:00Z';
+    const manager={id:'33',role:'manager',sessionId:crypto.randomUUID()};
+    const input={tenantId:'10',parentMissionId:'m',start:'2027-01-04',approvalRef:'SCOUT-FIXTURE',
+      sectors:[{city:'Manchester',vertical:'manufacturer'}],
+      limits:{google_places:1,hunter:3,bouncer:2,dailyMicros:71500,maxMicros:127500},
+      prices:Object.fromEntries(Object.entries(authority.prices).map(([k,maxMicros])=>[k,{
+        maxMicros,reference:'verified-fixture',verifiedAt:'2027-01-01T00:00:00Z',validUntil:'2027-01-09T00:00:00Z',
+      }]))};
+    await assert.rejects(authority.processApproval(db,{...input,tenantId:'13'},null,manager),{code:'scout_queue_autonomous_policy'});
+    await assert.rejects(authority.processApproval(db,{...input,sectors:[{city:'Boston',vertical:'manufacturer'}]},null,manager),
+      {code:'scout_queue_autonomous_targeting'});
+    const plan=await authority.processApproval(db,input,null,manager);
+    assert.equal(plan.applied,false);
+    await assert.rejects(authority.processApproval(db,input,plan.planHash,manager),{code:'scout_queue_autonomous_confirmation'});
+    await q(`INSERT INTO "session" VALUES($1,now()+interval '1 hour',$2)`,[manager.sessionId,{
+      freshConfirmation:{...fresh.marker('33','scout_autonomous_approve'),planHash:plan.planHash}}]);
+    const approved=(await Promise.allSettled([
+      authority.processApproval(db,input,plan.planHash,manager),authority.processApproval(db,input,plan.planHash,manager),
+    ])).filter(x=>x.status==='fulfilled');
+    assert.equal(approved.length,1);
+    env.SCOUT_P0_AUTONOMOUS_ENABLED='true';
+    env.SCOUT_P0_AUTONOMOUS_AUTHORITY=plan.authorityId;
+    assert.equal((await q('SELECT id FROM scout_unenriched')).length,0);
+    assert.equal((await q('SELECT id FROM acquisition_candidate_decisions')).length,0);
+    assert.throws(()=>assertResearchProviderAllowed('google_places',10),{code:'anchor_research_provider_paused'});
+
+    const website = key=>'https://'+key+'.example.org/';
+    const entries = [
+      ['held-work','Held Works',11],['rejected-source','No Evidence Works',22],
+      ['unresolved','Unresolved Works',33],['one','Maple Works',44],['two','Cedar Works',55],
+      ['two','Alternate Alias',55],...(autonomous==='budget' ? [['over-budget','Extra Works',66]] : []),
+    ];
+    const places=entries.map(([key,name,number],index)=>({
+      id:'place-'+index,displayName:{text:name},websiteUri:website(key),
+      businessStatus:'OPERATIONAL',formattedAddress:number+' Elm Street, Manchester, NH 03101',
+    }));
+    let searches=0;
+    sub.mock.method(require('axios'),'post',async(url,body,opts)=>{
+      assert.equal(url,'https://places.googleapis.com/v1/places:searchText');
+      assert.equal(body.textQuery,'manufacturing facility in Manchester, New Hampshire');
+      assert.equal(opts.maxRedirects,0);
+      assert.equal((await q("SELECT count(*)::int AS n FROM api_usage_events WHERE status='reserved' AND provider='google_places'"))[0].n,1);
+      searches++;
+      return {status:200,data:{places}};
+    });
+    const web=require('../services/scoutCommercialEvidenceCollection');
+    const fetched=[];
+    sub.mock.method(web,'resolvePublicHost',async()=>({address:'192.0.2.1'}));
+    sub.mock.method(web,'httpsTransport',async url=>{
+      fetched.push(url.href);
+      const row=places.find(p=>p.websiteUri===url.href);
+      assert.ok(row);
+      const info=url.href===website('rejected-source') ? 'Unrelated copy' :
+        row.displayName.text+' operates a manufacturing facility at '+row.formattedAddress+
+        '. Our facilities director manages janitorial contracts.';
+      return {status:200,body:'<html><body><p>'+info+'</p></body></html>'};
+    });
+    hunter=bouncer=0;
+    verifierReply={status:"deliverable"};
+    hunterRows=[];
+    const shared=require('../db');
+    sub.mock.method(shared,'connect',db.connect);
+    sub.mock.method(shared,'query',db.query);
+    const ticks=[];
+    const timer=sub.mock.method(globalThis,'setInterval',(fn,ms)=>{ticks.push({fn,ms});return {unref(){}}});
+    const initial=sub.mock.method(globalThis,'setTimeout',()=>({unref(){}}));
+    require('../scoutUnenrichedEnrichmentAgent').startAnchorUnenrichedEnrichmentScheduler({autonomous:true});
+    initial.mock.restore();
+    timer.mock.restore();
+    sub.mock.timers.enable({apis:['Date'],now:Date.parse(time)});
+    const days=P.dates(input.start);
+    const tick=(i)=>{
+      time=days[i]+'T22:01:00Z';
+      sub.mock.timers.setTime(Date.parse(time));
+      return ticks[0].fn();
+    };
+    assert.deepEqual(ticks.map(x=>x.ms),[60000]);
+    assert.deepEqual((await Promise.all([tick(0),recovery.runAutonomousScheduled(db)])).map(x=>x.status).sort(),
+      ['already_claimed','zero_yield']);
+    assert.equal((await q('SELECT count(*)::int n FROM prospects'))[0].n,0);
+    hunterRows=null;
+    if(autonomous==='uncertain') {
+      duringVerify=async()=>{throw Object.assign(Error('synthetic transport timeout'),{code:'ETIMEDOUT'})};
+      time=days[1]+'T22:01:00Z';
+      sub.mock.timers.setTime(Date.parse(time));
+      await assert.rejects(recovery.runAutonomousScheduled(db));
+      assert.deepEqual(await q("SELECT provider,status FROM api_usage_events WHERE status='uncertain'"),[
+        {provider:'bouncer',status:'uncertain'},
+      ]);
+      time=days[2]+'T22:01:00Z';
+      sub.mock.timers.setTime(Date.parse(time));
+      await assert.rejects(recovery.runAutonomousScheduled(db),{code:'scout_queue_autonomous_prior_hold'});
+      assert.deepEqual([searches,hunter,bouncer],[1,2,1]);
+      assert.equal((await q('SELECT count(*)::int n FROM prospects'))[0].n,0);
+      return;
+    }
+    assert.equal((await tick(1)).status,'replenished');
+    const recoveredModule=require.resolve('../services/scoutQueueRecovery');
+    delete require.cache[recoveredModule];
+    assert.equal((await require('../services/scoutQueueRecovery').runAutonomousScheduled(db)).status,'already_claimed');
+    assert.equal((await tick(2)).status,'replenished');
+    const expectedTail=autonomous==='budget' ? ['budget_exhausted','scope_incomplete'] : ['scope_exhausted','scope_exhausted'];
+    assert.equal((await tick(3)).reason,expectedTail[0]);
+    assert.equal((await tick(4)).reason,expectedTail[1]);
+    assert.equal(searches,1);
+    assert.deepEqual([hunter,bouncer],[3,2]);
+    assert.equal(fetched.includes(website('held-work')),false);
+    assert.equal(fetched.filter(x=>x===website('two')).length,2);
+    assert.deepEqual(await q("SELECT * FROM acquisition_outbound_events WHERE program_id='anchor' ORDER BY id"),historical);
+    const scores=await q(QUERIES.autonomousRecovery,[10,7]);
+    assert.deepEqual(scores.map(r=>[r.reason,r.new_qualified_inventory,r.internal_handoff,r.places,r.hunter,r.bouncer]),[
+      ['email_unresolved',0,false,1,1,0],['verified_internal_handoff',1,true,0,1,1],
+      ['verified_internal_handoff',1,true,0,1,1],...expectedTail.map(reason=>[reason,0,false,0,0,0]),
+    ]);
+    const [proof]=await q(`SELECT count(*)::int handoffs,count(DISTINCT p.id)::int prospects,count(DISTINCT c.id)::int companies
+      FROM acquisition_outbound_events h
+      JOIN prospects p ON p.id::text=h.payload->>'prospectId' AND p.xmin=h.xmin AND p.client_id=10
+      JOIN companies c ON c.id=p.company_id AND c.xmin=h.xmin AND c.client_id=10
+      JOIN acquisition_candidate_decisions d ON d.id=h.payload->>'decisionId' AND d.xmin=h.xmin
+      JOIN acquisition_outbound_events o ON o.event_type='scout_autonomous_outcome' AND o.xmin=h.xmin
+        AND o.payload->>'fence'=h.payload->>'fence'
+      WHERE h.event_type='scout_autonomous_handoff'`);
+    assert.deepEqual(proof,{handoffs:2,prospects:2,companies:2});
+    assert.equal((await q('SELECT count(*)::int n FROM prospects'))[0].n,2);
+    assert.equal((await q('SELECT count(*)::int n FROM acquisition_outbound_items'))[0].n,0);
+    assert.equal((await q("SELECT sum(reserved_usd)::text AS usd FROM api_usage_events WHERE usage->>'budgetScope'='scout_p0_autonomous_v1'"))[0].usd,'0.12750000');
+    time=days.at(-1)+'T22:15:00Z';
+    sub.mock.timers.setTime(Date.parse(time));
+    await assert.rejects(recovery.runAutonomousScheduled(db),{code:'scout_queue_autonomous_window'});
+    const revokePlan=await authority.processApproval(db,{authorityId:plan.authorityId},null,manager,true);
+    await q('UPDATE "session" SET sess=$1 WHERE sid=$2',[{
+      freshConfirmation:{...fresh.marker('33','scout_autonomous_revoke'),planHash:revokePlan.planHash}},manager.sessionId]);
+    await authority.processApproval(db,{authorityId:plan.authorityId},revokePlan.planHash,manager,true);
+    await assert.rejects(recovery.runAutonomousScheduled(db),{code:'scout_queue_autonomous_approval'});
+    assert.deepEqual([searches,hunter,bouncer],[1,3,2]);
+    require.cache[recoveredModule].exports=recovery;
+  }
+
   async function sealed(sub){
     await reset({admit:false,count:7,vertical:'warehouse',suffix:'example.org'});
     const config=require('../config/scoutQueueSuccessor');

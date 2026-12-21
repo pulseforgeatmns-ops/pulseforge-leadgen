@@ -296,21 +296,22 @@ async function runScoped(params = {}) {
   return summary;
 }
 
-function startAnchorUnenrichedEnrichmentScheduler({ queueOnly = false } = {}) {
-  if (!queueOnly && process.env.SCOUT_P0_QUEUE_ENABLED === 'true') return;
+function startAnchorUnenrichedEnrichmentScheduler({ queueOnly = false, autonomous = false } = {}) {
+  const governed = queueOnly || autonomous;
+  if (!governed && (process.env.SCOUT_P0_QUEUE_ENABLED === 'true' || process.env.SCOUT_P0_AUTONOMOUS_ENABLED === 'true')) return;
   let lastRunDate = null;
   let running = false;
   const tick = () => {
     const now = new Date();
     const local = easternParts(now);
     if (!scheduledWindowOpen(now) || running || lastRunDate === local.date) return;
-    if (queueOnly && (local.hour !== SCHEDULED_HOUR_ET || now.getUTCMinutes() >= 15)) return;
+    if (governed && (local.hour !== SCHEDULED_HOUR_ET || now.getUTCMinutes() >= 15)) return;
     running = true;
     lastRunDate = local.date;
-    const job = queueOnly ? require('./services/scoutQueueRecovery').runScheduled(pool)
+    const job = governed ? require('./services/scoutQueueRecovery')[autonomous ? 'runAutonomousScheduled' : 'runScheduled'](pool)
       : run({ client_id: ANCHOR_CLIENT_ID, trigger: 'weekday_scheduler' });
     return job.catch(error => {
-      if (queueOnly) {
+      if (governed) {
         console.error('[scout_queue] scheduled recovery held', error.code?.startsWith('scout_queue_') ? error.code : 'failed');
         return;
       }
@@ -321,7 +322,7 @@ function startAnchorUnenrichedEnrichmentScheduler({ queueOnly = false } = {}) {
     }).finally(() => { running = false; });
   };
   setTimeout(tick, 30_000).unref();
-  setInterval(tick, queueOnly ? 60 * 1000 : 60 * 60 * 1000).unref();
+  setInterval(tick, governed ? 60 * 1000 : 60 * 60 * 1000).unref();
 }
 
 module.exports = {
