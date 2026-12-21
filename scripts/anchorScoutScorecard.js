@@ -89,6 +89,7 @@ const QUERIES = {
         ELSE COALESCE(o.payload->'replenishment'->>'status','unresolved') END AS status,
       COALESCE(o.payload->>'reason',c.payload->>'reason') AS reason, h.id IS NOT NULL AS internal_handoff,
       o.payload->'contactResolution' AS contact_resolution,
+      o.payload->'failure' AS failure,
       u.hunter, u.bouncer, u.other_providers, u.held, u.reserved_usd
     FROM acquisition_outbound_events c
     LEFT JOIN acquisition_outbound_events o ON o.tenant_id=c.tenant_id
