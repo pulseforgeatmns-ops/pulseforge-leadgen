@@ -6,11 +6,12 @@ const {hash} = require('./scoutBoundedAcquisitionBudget');
 const {ownershipNameKey} = require('./governedOutboundStore');
 const {resolveOfficialEnrichmentDomain} = require('../utils/canonicalEmailEligibility');
 const {actor,targetingHash} = require('../config/scoutQueueSuccessor');
+const ledger = require('./scoutRecoveryLedger');
 const P = require('./scoutQueueRecoveryPolicy');
 const {requireGate:need} = P;
 const prices = Object.freeze({hunter:24500,bouncer:7000});
 const operations = Object.freeze({hunter:'domain_search',bouncer:'email.verify'});
-const budgetScope = 'scout_p0_queue_v1';
+const budgetScope = ledger.queueBudgetScope;
 const lock = 'scout:10:queue-only:v1';
 const receiptTypes = ['claim','outcome','handoff','promotion','observation'].map(k=>'scout_queue_'+k);
 const hex = s=>typeof s==='string' && /^[0-9a-f]{64}$/.test(s);
@@ -198,14 +199,10 @@ async function closeBootstrap(db,ctx,input,instant,approval) {
 }
 
 async function headroom(db) {
-  const {rows:[row]}=await db.query(`SELECT count(*) FILTER(WHERE provider='hunter')::int hunter,
-    count(*) FILTER(WHERE provider='bouncer')::int bouncer,
-    coalesce(sum(reserved_usd)*1000000,0) AS micros,
-    count(*) FILTER(WHERE status IS DISTINCT FROM 'ok' OR provider IS NULL OR provider NOT IN ('hunter','bouncer')
-      OR reserved_usd IS NULL OR reserved_usd<=0 OR estimated_usd>reserved_usd)::int blocked
-    FROM api_usage_events WHERE tenant_id=10 AND usage->>'budgetScope'=$1`,[budgetScope]);
-  return {hunter:5-row.hunter,bouncer:5-row.bouncer,remainingMicros:2000000-Number(row.micros),
-    reservedMicros:Number(row.micros),blocked:row.blocked};
+  const row=await ledger.readLedger(db);
+  const reservedMicros=Number(row.cumulative);
+  return {hunter:Math.max(0,ledger.baseRequests-row.hunter),bouncer:Math.max(0,ledger.baseRequests-row.bouncer),
+    remainingMicros:ledger.maximumCumulativeMicros-reservedMicros,reservedMicros,blocked:row.blocked};
 }
 
 async function prepareWindow(db,ctx,input,now) {

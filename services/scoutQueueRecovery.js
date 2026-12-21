@@ -15,6 +15,7 @@ const { assertResearchProviderAllowed } = require('../utils/anchorResearchProvid
 const { readPendingContactResolution } = require('./scoutFacilityBuyerEvidenceCompletion');
 const scope = new AsyncLocalStorage();
 const {budgetScope,lock,operations}=require('./scoutQueueWindow');
+const ledger = require('./scoutRecoveryLedger');
 
 function allows(provider,tenant) {
   const s = scope.getStore();
@@ -117,18 +118,11 @@ async function reserve(db, a, claim, contact, meta, provider) {
     P.limits[provider] === 1 && (provider === 'hunter' ? !contact : !!contact?.email),'provider');
   assertResearchProviderAllowed(provider,'10');
   const micros = a.prices[provider].maxMicros;
-  const { rows:[r] } = await db.query(`SELECT
-      count(*) FILTER (WHERE provider=$1) AS total,
-      count(*) FILTER (WHERE provider=$1 AND usage->>'day'=$2) AS today,
-      count(*) FILTER (WHERE status IS DISTINCT FROM 'ok' OR reserved_usd IS NULL OR reserved_usd<=0
-        OR reserved_usd>0.20 OR estimated_usd>reserved_usd OR (usage->>'day') IS NULL) AS blocked,
-      coalesce(sum(reserved_usd)*1000000,0) AS spent,
-      coalesce(sum(reserved_usd) FILTER (WHERE usage->>'day'=$2)*1000000,0) AS daily
-    FROM api_usage_events WHERE tenant_id=10 AND usage->>'budgetScope'=$3`,[provider,claim.day,budgetScope]);
-  requireGate(Number(r.blocked) === 0 && Number(r.total) < 5 && Number(r.today) === 0,'request_limit');
+  const r = await ledger.readLedger(db,{provider,day:claim.day});
+  requireGate(r.blocked === 0 && r[provider] < ledger.baseRequests && r.today === 0,'request_limit');
   const dayLimit = Math.min(400000,Math.floor(ctx.mission.limits.cycleUsd * 1000000));
   const aggregateLimit = ctx.predecessorCycle ? Math.min(2000000,a.slots.length*400000) : 2000000;
-  requireGate(Number(r.spent)+micros <= aggregateLimit && Number(r.daily)+micros <= dayLimit,'spend_limit');
+  requireGate(Number(r.cumulative)+micros <= aggregateLimit && Number(r.daily)+micros <= dayLimit,'spend_limit');
   const usage = { budgetScope,cycleId:claim.fence,targetingHash:ctx.mission.targetingHash,
     day:claim.day,slot:claim.slot,authority:a.id,priceReference:a.prices[provider].reference };
   const id = await reserveApiCall({...meta, missionId:a.missionId, usage, estimatedUsd:micros/1000000,

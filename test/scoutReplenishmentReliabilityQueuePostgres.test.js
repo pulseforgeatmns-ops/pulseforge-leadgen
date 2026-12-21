@@ -69,6 +69,10 @@ test('Scout autonomous budget hold preserves unprocessed scope',
 
 test('Scout autonomous authority fails closed after an uncertain paid attempt',
   {timeout:120000},t=>fixture(t,true,false,'uncertain'));
+test('Scout successor spans five attempts with explicit cumulative Hunter headroom',
+  {timeout:120000},t=>fixture(t,true,false,'successor'));
+test('Scout successor verifies beyond the base Bouncer ceiling only with its bound approval',
+  {timeout:120000},t=>fixture(t,true,false,'successor_bouncer'));
 
 async function fixture(t,intakeOnly,early=false,autonomous=false) {
   const server = await startDisposablePostgres('scout-queue-');
@@ -930,6 +934,8 @@ async function fixture(t,intakeOnly,early=false,autonomous=false) {
   async function autonomousFixture(sub){
     const config=require('../config/scoutQueueSuccessor');
     const authority=require('../services/scoutAutonomousAuthority');
+    const successor=autonomous.startsWith('successor');
+    const bouncerHistory=autonomous==='successor_bouncer' ? 2 : 1;
     const originalMission=sql('2026-08-19-acquisition-mission-orchestration.sql');
     await q('ALTER TABLE acquisition_missions RENAME TO fixture_missions');
     await q(originalMission.slice(0,originalMission.indexOf('CREATE TABLE IF NOT EXISTS acquisition_mission_events')));
@@ -956,13 +962,25 @@ async function fixture(t,intakeOnly,early=false,autonomous=false) {
       INSERT INTO acquisition_outbound_events(id,tenant_id,program_id,event_type,payload)
         VALUES('old-claim','10','anchor','scout_queue_claim','{"day":"2026-12-21","fence":"historic"}'),
         ('old-outcome','10','anchor','scout_queue_outcome','{"day":"2026-12-21","fence":"historic","halted":true}')`);
-    await require('../utils/placesCostAttribution').ensurePlacesAttributionSchema(pool);
+    if(successor) await q(`INSERT INTO api_usage_events
+      (id,tenant_id,provider,agent_name,operation,status,reserved_usd,pricing_basis,usage)
+      SELECT gen_random_uuid(),10,p,'fixture',op,'ok',cost,'fixture',
+        jsonb_build_object('budgetScope','scout_p0_queue_v1','day','2026-12-21','authority','historic')
+      FROM (SELECT 'hunter' AS p,'domain_search' AS op,0.0245 AS cost
+        UNION ALL SELECT 'bouncer','email.verify',0.007 FROM generate_series(1,$1::int)) AS prior`,[bouncerHistory]);
+    const placesAttribution=require('../utils/placesCostAttribution');
+    await placesAttribution.ensurePlacesAttributionSchema(pool);
+    if(autonomous==='successor_bouncer') await q(`INSERT INTO places_api_requests
+      (tenant_id,caller,feature,endpoint,cost_class,normalized_query,cache_hit)
+      VALUES(10,'fixture','Discovery','search_text','fixture',$1,false)`,[
+      placesAttribution.normalizePlacesQuery(authority.searchTerm({city:'Nashua',vertical:'manufacturer'}))]);
     const structured={...structuredMission,targetingStrategy:require('../services/anchorTriggerEventMissionRevision').buildTargetingStrategy()};
     await q(`INSERT INTO acquisition_missions(id,tenant_id,client_id,stage,status,objective,target_segment,payload)
       VALUES('m','10',10,'ready','active','Synthetic','managed_facilities',$1)`,[
       {id:'m',tenantId:'10',clientId:10,stage:'ready',priority:'normal',structuredMission:structured},
     ]);
     const historical=await q("SELECT * FROM acquisition_outbound_events WHERE program_id='anchor' ORDER BY id");
+    const historicalUsage=await q("SELECT * FROM api_usage_events WHERE usage->>'authority'='historic' ORDER BY id");
     runtime=await require('./helpers/scoutOrdinaryIntake.cjs').restrictedRuntime(sub,local,q);
     Object.assign(env,{RENDER_SERVICE_ID:'srv-dbtgtp3bc2fs73f5ukr0',MAX_OBJECTIVE_AUTHORITY_USER_IDS:'33',
       GOOGLE_PLACES_KEY:'fixture',EMMETT_AUTOSEND_ENABLED:'false',SCOUT_P0_QUEUE_ENABLED:'false'});
@@ -976,18 +994,60 @@ async function fixture(t,intakeOnly,early=false,autonomous=false) {
       prices:Object.fromEntries(Object.entries(authority.prices).map(([k,maxMicros])=>[k,{
         maxMicros,reference:'verified-fixture',verifiedAt:'2027-01-01T00:00:00Z',validUntil:'2027-01-09T00:00:00Z',
       }]))};
+    if(successor) {
+      input.sectors.push({city:'Nashua',vertical:'manufacturer'},{city:'Londonderry',vertical:'warehouse'},
+        {city:'Merrimack',vertical:'warehouse'},{city:'Bedford',vertical:'commercial_office'});
+      if(autonomous==='successor_bouncer') input.sectors.unshift(input.sectors.splice(1,1)[0]);
+      input.limits={google_places:5,hunter:5,bouncer:6-bouncerHistory,dailyMicros:71500,
+        maxMicros:322500+(6-bouncerHistory)*7000};
+      input.successorBudget={approvalRef:'SCOUT-FIXTURE-SUPPLEMENT',extraLifetimeRequests:{hunter:3,bouncer:1}};
+    }
     await assert.rejects(authority.processApproval(db,{...input,tenantId:'13'},null,manager),{code:'scout_queue_autonomous_policy'});
     await assert.rejects(authority.processApproval(db,{...input,sectors:[{city:'Boston',vertical:'manufacturer'}]},null,manager),
       {code:'scout_queue_autonomous_targeting'});
-    const plan=await authority.processApproval(db,input,null,manager);
+    if(successor) {
+      await q("UPDATE api_spend_policies SET daily_request_limit=NULL WHERE provider='google_places'");
+      await assert.rejects(authority.processApproval(db,input,null,manager),{code:'scout_queue_autonomous_shared_request_policy'});
+      await q("UPDATE api_spend_policies SET daily_request_limit=20 WHERE provider='google_places'");
+    }
+    let plan=await authority.processApproval(db,input,null,manager);
     assert.equal(plan.applied,false);
+    if(successor) {
+      assert.equal(plan.operation,'scout_autonomous_successor_approve');
+      assert.deepEqual(plan.policy.openingLedger,{hunter:3,bouncer:bouncerHistory,reservedMicros:73500+7000*bouncerHistory});
+      assert.deepEqual(plan.policy.previouslySearched,autonomous==='successor_bouncer' ? [input.sectors[0]] : []);
+      const different=(hunter)=>({...input,successorBudget:{...input.successorBudget,extraLifetimeRequests:{hunter,bouncer:1}}});
+      await assert.rejects(authority.processApproval(db,different(4),null,manager),{code:'scout_queue_autonomous_successor_budget'});
+      await assert.rejects(authority.processApproval(db,different(2),null,manager),{code:'scout_queue_autonomous_successor_headroom'});
+    }
     await assert.rejects(authority.processApproval(db,input,plan.planHash,manager),{code:'scout_queue_autonomous_confirmation'});
     await q(`INSERT INTO "session" VALUES($1,now()+interval '1 hour',$2)`,[manager.sessionId,{
       freshConfirmation:{...fresh.marker('33','scout_autonomous_approve'),planHash:plan.planHash}}]);
+    if(successor) {
+      await assert.rejects(authority.processApproval(db,input,plan.planHash,manager),{code:'scout_queue_autonomous_confirmation'});
+      await q('UPDATE "session" SET sess=$1 WHERE sid=$2',[{
+        freshConfirmation:{...fresh.marker('33',plan.operation),planHash:plan.planHash}},manager.sessionId]);
+    }
+    if(autonomous==='successor_bouncer') {
+      const [prior]=await q(`INSERT INTO api_usage_events
+        (id,tenant_id,provider,agent_name,operation,status,reserved_usd,pricing_basis,usage)
+        VALUES(gen_random_uuid(),10,'google_places','fixture','search_text','reserved',0.04,'fixture',
+          '{"budgetScope":"scout_p0_autonomous_v1","day":"2026-12-24","authority":"previous-auto"}') RETURNING id`);
+      await assert.rejects(authority.processApproval(db,input,plan.planHash,manager),{code:'scout_queue_autonomous_accounting_uncertain'});
+      await q("UPDATE api_usage_events SET status='ok' WHERE id=$1",[prior.id]);
+      await assert.rejects(authority.processApproval(db,input,plan.planHash,manager),{code:'scout_queue_autonomous_confirmation'});
+      plan=await authority.processApproval(db,input,null,manager);
+      assert.equal(plan.policy.openingLedger.reservedMicros,127500);
+      await q('UPDATE "session" SET sess=$1 WHERE sid=$2',[{
+        freshConfirmation:{...fresh.marker('33',plan.operation),planHash:plan.planHash}},manager.sessionId]);
+    }
     const approved=(await Promise.allSettled([
       authority.processApproval(db,input,plan.planHash,manager),authority.processApproval(db,input,plan.planHash,manager),
     ])).filter(x=>x.status==='fulfilled');
     assert.equal(approved.length,1);
+    if(successor) await assert.rejects(authority.processApproval(db,{...input,start:'2027-01-11',
+      prices:Object.fromEntries(Object.entries(input.prices).map(([k,v])=>[k,{...v,validUntil:'2027-01-16T00:00:00Z'}])),
+    },null,manager),{code:'scout_queue_autonomous_successor_approval_reused'});
     env.SCOUT_P0_AUTONOMOUS_ENABLED='true';
     env.SCOUT_P0_AUTONOMOUS_AUTHORITY=plan.authorityId;
     assert.equal((await q('SELECT id FROM scout_unenriched')).length,0);
@@ -999,6 +1059,7 @@ async function fixture(t,intakeOnly,early=false,autonomous=false) {
       ['held-work','Held Works',11],['rejected-source','No Evidence Works',22],
       ['unresolved','Unresolved Works',33],['one','Maple Works',44],['two','Cedar Works',55],
       ['two','Alternate Alias',55],...(autonomous==='budget' ? [['over-budget','Extra Works',66]] : []),
+      ...(successor ? [['unverified','Ash Works',77],['three','Birch Works',88]] : []),
     ];
     const places=entries.map(([key,name,number],index)=>({
       id:'place-'+index,displayName:{text:name},websiteUri:website(key),
@@ -1050,6 +1111,15 @@ async function fixture(t,intakeOnly,early=false,autonomous=false) {
       return ticks[0].fn();
     };
     assert.deepEqual(ticks.map(x=>x.ms),[60000]);
+    if(autonomous==='successor_bouncer') {
+      await q("UPDATE api_spend_policies SET monthly_request_limit=NULL WHERE provider='google_places'");
+      await assert.rejects(recovery.runAutonomousScheduled(db),{code:'scout_queue_autonomous_window'});
+      time=days[0]+'T22:01:00Z';
+      sub.mock.timers.setTime(Date.parse(time));
+      await assert.rejects(recovery.runAutonomousScheduled(db),{code:'scout_queue_autonomous_shared_request_policy'});
+      assert.equal((await q("SELECT 1 FROM acquisition_outbound_events WHERE event_type='scout_autonomous_claim'")).length,0);
+      await q("UPDATE api_spend_policies SET monthly_request_limit=200 WHERE provider='google_places'");
+    }
     assert.deepEqual((await Promise.all([tick(0),recovery.runAutonomousScheduled(db)])).map(x=>x.status).sort(),
       ['already_claimed','zero_yield']);
     assert.equal((await q('SELECT count(*)::int n FROM prospects'))[0].n,0);
@@ -1074,22 +1144,36 @@ async function fixture(t,intakeOnly,early=false,autonomous=false) {
     delete require.cache[recoveredModule];
     assert.equal((await require('../services/scoutQueueRecovery').runAutonomousScheduled(db)).status,'already_claimed');
     assert.equal((await tick(2)).status,'replenished');
-    const expectedTail=autonomous==='budget' ? ['budget_exhausted','scope_incomplete'] : ['scope_exhausted','scope_exhausted'];
+    const expectedTail=successor ? ['email_not_verified','verified_internal_handoff'] :
+      autonomous==='budget' ? ['budget_exhausted','scope_incomplete'] : ['scope_exhausted','scope_exhausted'];
+    if(successor) verifierReply={status:'undeliverable'};
     assert.equal((await tick(3)).reason,expectedTail[0]);
+    if(successor) verifierReply={status:'deliverable'};
     assert.equal((await tick(4)).reason,expectedTail[1]);
     assert.equal(searches,1);
-    assert.deepEqual([hunter,bouncer],[3,2]);
+    const expectedCalls=successor ? [5,4] : [3,2];
+    assert.deepEqual([hunter,bouncer],expectedCalls);
     assert.equal(fetched.includes(website('held-work')),false);
     assert.doesNotMatch(JSON.stringify(fetched),/outside|bad-url/);
     assert.doesNotMatch(JSON.stringify(await q("SELECT payload FROM acquisition_outbound_events WHERE event_type='scout_autonomous_page'")),
       /fixture-secret|Outside Plant/);
     assert.equal(fetched.filter(x=>x===website('two')).length,2);
     assert.deepEqual(await q("SELECT * FROM acquisition_outbound_events WHERE program_id='anchor' ORDER BY id"),historical);
+    assert.deepEqual(await q("SELECT * FROM api_usage_events WHERE usage->>'authority'='historic' ORDER BY id"),historicalUsage);
+    if(successor) assert.deepEqual(await q(`SELECT provider,count(*)::int AS n FROM api_usage_events
+      WHERE usage->>'successorBudgetRef'=$1 GROUP BY provider ORDER BY provider`,[input.successorBudget.approvalRef]),
+    [...(bouncerHistory===2 ? [{provider:'bouncer',n:1}] : []),{provider:'hunter',n:3}]);
     const scores=await q(QUERIES.autonomousRecovery,[10,7]);
     assert.deepEqual(scores.map(r=>[r.reason,r.new_qualified_inventory,r.internal_handoff,r.places,r.hunter,r.bouncer]),[
       ['email_unresolved',0,false,1,1,0],['verified_internal_handoff',1,true,0,1,1],
-      ['verified_internal_handoff',1,true,0,1,1],...expectedTail.map(reason=>[reason,0,false,0,0,0]),
+      ['verified_internal_handoff',1,true,0,1,1],
+      ...(successor ? [['email_not_verified',0,false,0,1,1],['verified_internal_handoff',1,true,0,1,1]] :
+        expectedTail.map(reason=>[reason,0,false,0,0,0])),
     ]);
+    if(successor) {
+      assert.deepEqual(scores.map(r=>r.supplemental_hunter),[0,0,1,1,1]);
+      assert.deepEqual(scores.map(r=>r.supplemental_bouncer),[0,0,0,0,Number(bouncerHistory===2)]);
+    }
     const [proof]=await q(`SELECT count(*)::int handoffs,count(DISTINCT p.id)::int prospects,count(DISTINCT c.id)::int companies
       FROM acquisition_outbound_events h
       JOIN prospects p ON p.id::text=h.payload->>'prospectId' AND p.xmin=h.xmin AND p.client_id=10
@@ -1098,10 +1182,12 @@ async function fixture(t,intakeOnly,early=false,autonomous=false) {
       JOIN acquisition_outbound_events o ON o.event_type='scout_autonomous_outcome' AND o.xmin=h.xmin
         AND o.payload->>'fence'=h.payload->>'fence'
       WHERE h.event_type='scout_autonomous_handoff'`);
-    assert.deepEqual(proof,{handoffs:2,prospects:2,companies:2});
-    assert.equal((await q('SELECT count(*)::int n FROM prospects'))[0].n,2);
+    const promoted=successor ? 3 : 2;
+    assert.deepEqual(proof,{handoffs:promoted,prospects:promoted,companies:promoted});
+    assert.equal((await q('SELECT count(*)::int n FROM prospects'))[0].n,promoted);
     assert.equal((await q('SELECT count(*)::int n FROM acquisition_outbound_items'))[0].n,0);
-    assert.equal((await q("SELECT sum(reserved_usd)::text AS usd FROM api_usage_events WHERE usage->>'budgetScope'='scout_p0_autonomous_v1'"))[0].usd,'0.12750000');
+    assert.equal((await q("SELECT sum(reserved_usd)::text AS usd FROM api_usage_events WHERE usage->>'authority'=$1",[plan.authorityId]))[0].usd,
+      successor ? '0.19050000' : '0.12750000');
     time=days.at(-1)+'T22:15:00Z';
     sub.mock.timers.setTime(Date.parse(time));
     await assert.rejects(recovery.runAutonomousScheduled(db),{code:'scout_queue_autonomous_window'});
@@ -1110,7 +1196,7 @@ async function fixture(t,intakeOnly,early=false,autonomous=false) {
       freshConfirmation:{...fresh.marker('33','scout_autonomous_revoke'),planHash:revokePlan.planHash}},manager.sessionId]);
     await authority.processApproval(db,{authorityId:plan.authorityId},revokePlan.planHash,manager,true);
     await assert.rejects(recovery.runAutonomousScheduled(db),{code:'scout_queue_autonomous_approval'});
-    assert.deepEqual([searches,hunter,bouncer],[1,3,2]);
+    assert.deepEqual([searches,hunter,bouncer],[1,...expectedCalls]);
     require.cache[recoveredModule].exports=recovery;
   }
 

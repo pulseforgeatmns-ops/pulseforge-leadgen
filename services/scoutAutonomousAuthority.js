@@ -9,10 +9,12 @@ const { PLACES_UPPER_BOUND } = require('../utils/apiPricing');
 const fresh = require('../utils/freshConfirmation');
 const P = require('./scoutQueueRecoveryPolicy');
 const W = require('./scoutQueueWindow');
+const ledger = require('./scoutRecoveryLedger');
 const { actor, targetingHash } = require('../config/scoutQueueSuccessor');
 
 const prices = Object.freeze({ google_places:40000, ...W.prices });
 const purposes = ['scout_autonomous_approve','scout_autonomous_revoke'];
+const successorPurpose = 'scout_autonomous_successor_approve';
 const verticalTerms = Object.freeze({
   property_manager:'commercial property management',commercial_office:'commercial office buildings',
   dealership:'automotive dealership',school:'private or public school',campus:'college campus',
@@ -70,9 +72,47 @@ function quoteValid(quote,key,now,expires) {
     Date.parse(quote.verifiedAt) <= +now && Date.parse(quote.validUntil) >= Date.parse(expires);
 }
 
+async function successorOpening(db,budget,approvalRef,limits) {
+  const extras=budget?.extraLifetimeRequests;
+  need(exact(budget,'approvalRef extraLifetimeRequests') && ref(budget.approvalRef) &&
+    budget.approvalRef!==approvalRef && exact(extras,'hunter bouncer') &&
+    ledger.contactProviders.some(k=>extras[k]>0) && ledger.contactProviders.every(k=>
+      Number.isInteger(extras[k]) && extras[k]>=0 && extras[k]<=ledger.maximumExtra[k]),'successor_budget');
+  const used=await ledger.readLedger(db);
+  need(!used.blocked,'accounting_uncertain');
+  const reservedMicros=Number(used.cumulative);
+  // Authorize only the increase needed for this mission, against current
+  // lifetime usage. The same ledger remains the execution-time counter.
+  need(ledger.contactProviders.every(k=>extras[k]===Math.max(0,used[k]+limits[k]-ledger.baseRequests)) &&
+    reservedMicros+limits.maxMicros<=ledger.maximumCumulativeMicros,'successor_headroom');
+  const previous=await db.query(`SELECT 1 FROM acquisition_outbound_events WHERE tenant_id='10'
+    AND event_type='scout_autonomous_approved'
+    AND payload#>>'{reviewed,successorBudget,approvalRef}'=$1 LIMIT 1`,[budget.approvalRef]);
+  need(!previous.rowCount,'successor_approval_reused');
+  return {hunter:used.hunter,bouncer:used.bouncer,reservedMicros};
+}
+
+async function requireSharedRequestLimits(db) {
+  const {rowCount}=await db.query(`SELECT provider FROM api_spend_policies
+    WHERE provider=ANY($1::text[]) AND paused=false
+      AND daily_request_limit>=1 AND monthly_request_limit>=1`,[Object.keys(prices)]);
+  need(rowCount===Object.keys(prices).length,'shared_request_policy');
+}
+
+async function handledSearches(db,sectors) {
+  const {normalizePlacesQuery}=require('../utils/placesCostAttribution');
+  const byQuery=new Map(sectors.map(s=>[normalizePlacesQuery(searchTerm(s)),s]));
+  const {rows}=await db.query(`SELECT DISTINCT normalized_query FROM places_api_requests WHERE tenant_id=10
+    AND endpoint IN ('search_text','text_search') AND cache_hit IS NOT TRUE
+    AND normalized_query=ANY($1::text[])`,[[...byQuery.keys()]]);
+  return rows.map(({normalized_query})=>byQuery.get(normalized_query));
+}
+
 async function proposal(db,input,now,locked) {
   const e = controls();
-  need(exact(input,'tenantId parentMissionId start sectors limits prices approvalRef') &&
+  const successor = Boolean(input && Object.hasOwn(input,'successorBudget'));
+  const keys = 'tenantId parentMissionId start sectors limits prices approvalRef';
+  need(exact(input,successor ? keys+' successorBudget' : keys) &&
     input.tenantId === '10' && ref(input.parentMissionId) && ref(input.approvalRef),'policy');
   const source = await readMission(db,input.parentMissionId,locked);
   const scope = checkSource(source);
@@ -91,10 +131,16 @@ async function proposal(db,input,now,locked) {
     input.sectors.length<=limits.google_places &&
     Number.isSafeInteger(limits.dailyMicros) && Number.isSafeInteger(limits.maxMicros) &&
     limits.dailyMicros>=Math.max(...Object.values(prices)) && limits.dailyMicros<=400000 &&
-    limits.maxMicros>=limits.dailyMicros && limits.maxMicros<=2000000,'budget');
+    limits.maxMicros>=limits.dailyMicros && limits.maxMicros<=ledger.maximumCumulativeMicros,'budget');
   need(prices.google_places >= PLACES_UPPER_BOUND.search_text * 1e6 && exact(input.prices,'google_places hunter bouncer') &&
     Object.keys(prices).every(k=>quoteValid(input.prices[k],k,now,schedule.expiresAt)),'pricing');
-  const reviewed = {...input,version:1,release:e.RENDER_GIT_COMMIT,targetingHash,parentHash:hash(source),schedule};
+  await requireSharedRequestLimits(db);
+  const openingLedger=successor ? await successorOpening(db,input.successorBudget,input.approvalRef,limits) : null;
+  const searched=await handledSearches(db,input.sectors);
+  const previouslySearched=input.sectors.filter(s=>searched.includes(s));
+  need(previouslySearched.length<input.sectors.length,'discovery_previously_searched');
+  const reviewed = {...input,version:successor ? 2 : 1,release:e.RENDER_GIT_COMMIT,targetingHash,
+    parentHash:hash(source),schedule,...(successor ? {openingLedger,previouslySearched} : {})};
   return {source,reviewed,id:hash(reviewed)};
 }
 
@@ -152,7 +198,7 @@ async function processApproval(pool,input,confirmed,manager,revoke = false) {
       need(!overlapping.rowCount,'overlap');
       programId = shadow({id,approvedAt:now.toISOString()},prepared.source).programId;
     }
-    const purpose = revoke ? purposes[1] : purposes[0];
+    const purpose = revoke ? purposes[1] : prepared.reviewed.version===2 ? successorPurpose : purposes[0];
     const planHash = hash([purpose,id,programId,e.RENDER_GIT_COMMIT,actor]);
     const preview = {authorityId:id,programId,planHash,operation:purpose,
       ...(prepared ? {policy:prepared.reviewed} : {}),applied:false};
@@ -212,4 +258,4 @@ function searchTerm(sector) {
   return `${verticalTerms[sector.vertical]} in ${sector.city}, New Hampshire`;
 }
 
-module.exports = { currentAuthority, authorize, lock, processApproval, prices, searchTerm };
+module.exports = {currentAuthority,authorize,lock,processApproval,prices,searchTerm,handledSearches,requireSharedRequestLimits};
