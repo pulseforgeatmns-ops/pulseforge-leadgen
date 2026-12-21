@@ -6,6 +6,18 @@ const fs=require('node:fs');
 const { execFileSync }=require('node:child_process');
 const { Pool }=require('pg');
 const importer=require('../services/scoutCandidateMaturityImport');
+const { resolveDeployedRevision }=require('../services/maxReliability/platformRevision');
+function releaseRevision(env=process.env, git=execFileSync){
+  const deployed=resolveDeployedRevision(env);
+  let checkout=null;
+  try{checkout=git('git',['rev-parse','HEAD'],{encoding:'utf8'}).trim();}catch{}
+  if(deployed.ok){
+    if(checkout && checkout!==deployed.revision)throw Error('import_release_revision_conflict');
+    return deployed.revision;
+  }
+  if(deployed.reason==='revision_unavailable' && /^[a-f0-9]{40}$/.test(checkout||''))return checkout;
+  throw Error('import_release_revision_unavailable');
+}
 function args(argv){
   const [mode,...rest]=argv,values={};
   if(!['preview','execute'].includes(mode)||rest.length%2)throw Error('import_invocation_invalid');
@@ -21,8 +33,7 @@ function args(argv){
 async function run(argv=process.argv.slice(2)){
   const {mode,values}=args(argv);
   if(!process.env.DATABASE_URL)throw Error('import_database_required');
-  const revision=execFileSync('git',['rev-parse','HEAD'],{encoding:'utf8'}).trim();
-  if(!/^[a-f0-9]{40}$/.test(revision))throw Error('import_release_revision_unavailable');
+  const revision=releaseRevision();
   const authority=mode==='execute'?JSON.parse(fs.readFileSync(values.authority,'utf8')):null;
   const context={releaseRevision:revision,serverAddress:mode==='execute'
     ? authority?.serverAddress:values['server-address']};
@@ -34,4 +45,4 @@ async function run(argv=process.argv.slice(2)){
 }
 if(require.main===module)run().then(result=>console.log(JSON.stringify(result,null,2)))
   .catch(error=>{console.error(JSON.stringify({error:error.code||error.message}));process.exitCode=1;});
-module.exports={args,run};
+module.exports={args,releaseRevision,run};
