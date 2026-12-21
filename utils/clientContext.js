@@ -107,8 +107,21 @@ function getRequestClientId(req) {
 
 // Share concurrent work only; later calls retain the legacy recheck behavior.
 let clientArchitectureInFlight;
+const managedPreparedInFlight = new WeakMap();
 function ensureClientArchitecture(db = pool, { ownerPreparation = false } = {}) {
   if (ownerPreparation) return ensureClientArchitectureOnce(db, { ownerPreparation });
+  const runtimeSchema = require('./runtimeSchema');
+  if (runtimeSchema.managedSchema() && process.env.PF_PREPARED_RUNTIME_SCHEMA === '1') {
+    // Check identity before joining a shared promise, including concurrent callers.
+    try { runtimeSchema.assertReady(db); } catch (error) { return Promise.reject(error); }
+    let checking = managedPreparedInFlight.get(db);
+    if (!checking) {
+      checking = ensureClientArchitectureOnce(db)
+        .finally(() => managedPreparedInFlight.delete(db));
+      managedPreparedInFlight.set(db, checking);
+    }
+    return checking;
+  }
   if (!clientArchitectureInFlight) {
     clientArchitectureInFlight = Promise.resolve()
       .then(() => ensureClientArchitectureOnce(db))
@@ -118,8 +131,10 @@ function ensureClientArchitecture(db = pool, { ownerPreparation = false } = {}) 
 }
 
 async function ensureClientArchitectureOnce(db, { ownerPreparation = false } = {}) {
-  const managed = require('./runtimeSchema').managedSchema();
-  if (!managed && process.env.PF_PREPARED_RUNTIME_SCHEMA === '1') {
+  const runtimeSchema = require('./runtimeSchema');
+  const managed = runtimeSchema.managedSchema();
+  if (process.env.PF_PREPARED_RUNTIME_SCHEMA === '1') {
+    if (managed) runtimeSchema.assertReady(db);
     const preparedSchema = require('./preparedRuntimeSchema');
     await preparedSchema.requireColumns(db, 'clients', [
       'id', ...CLIENT_COLUMNS.map(([name]) => name),
