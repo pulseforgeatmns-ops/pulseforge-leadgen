@@ -14,6 +14,7 @@ const PROMOTE_RECORD_SANDBOX_MODULES = Object.freeze([
   '../utils/canonicalEmailEligibility',
   '../utils/governedContactEligibility',
   '../utils/scoutUnenrichedQueueHygiene',
+  '../utils/scoutEnrichmentEligibility',
   '../utils/replenishmentPaidVerification',
   '../services/scoutFacilityBuyerEvidenceCompletion',
 ]);
@@ -126,6 +127,15 @@ for (const tenantId of [10, 13, 17]) test(`actual promotion persists classificat
   if (tenantId === 10) {
     assert.deepEqual(provenance.business, queueHygieneForPromotion.parseNotesPayload(record.notes, 'business_evidence'));
     assert.equal(provenance.business.evidence.length, 2);
+    const {POLICY_INTAKE_PREFIX} = localRequire('../utils/scoutEnrichmentEligibility');
+    const denied = await context.promote({...record,notes:POLICY_INTAKE_PREFIX}, {
+      db:{query:()=>assert.fail('unscoped policy row touched the database')},
+      loadClientConfig:()=>assert.fail('unscoped policy row loaded client config'),
+      enrich:()=>assert.fail('unscoped policy row spent a lookup'),
+      verify:()=>assert.fail('unscoped policy row spent a verification'),
+    });
+    assert.equal(denied.reason,'autonomous_authority_required');
+    assert.equal(denied.promoted,false);
   }
   if (tenantId === 13) assert.equal(metadata.contactResolution.finalState, 'VERIFIED_FOUNDER_EMAIL');
   else assert.deepEqual(metadata, {});

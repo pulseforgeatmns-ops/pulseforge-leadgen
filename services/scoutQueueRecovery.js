@@ -18,7 +18,8 @@ const {budgetScope,lock,operations}=require('./scoutQueueWindow');
 
 function allows(provider,tenant) {
   const s = scope.getStore();
-  return tenant === '10' && s?.open === true && provider === s.provider && P.authority().id === s.authority;
+  if (tenant !== '10' || s?.open !== true || provider !== s.provider) return false;
+  return s.driver.currentAuthority() === s.authority;
 }
 function isPromoting(row,db) {
   const s = scope.getStore();
@@ -139,24 +140,33 @@ async function reserve(db, a, claim, contact, meta, provider) {
 // Only the two concrete metered transports below can enter this scope.
 // The native spend helpers tolerate settlement failures. Require a confirmed
 // durable settlement here before dispatching another step or promoting.
-async function paid(pool,a,claim,provider,contact,send) {
+const fixed = {
+  currentAuthority: () => P.authority().id,
+  refresh, fence, reserve, event,
+  async confirm(db,a,claim,row,admissionId,decisionId) {
+    const last = await require('./scoutQueueAdmission').readCurrent(db,await P.authorize(db,a),row,decisionId);
+    requireGate(last.slot===claim.slot && last.id===admissionId,'admission_changed');
+  },
+};
+
+async function paid(pool,a,claim,provider,contact,send,driver=fixed) {
   let reservation;
   const meter = {
     authorization:{tenantId:'10',limits:{contactEnrichment:P.limits}},
     isContactEnrichmentBlocked: name => name !== provider,
     async admitAndReserve(meta) {
       requireGate(!reservation,'retry');
-      reservation = await locked(pool, db => reserve(db,a,claim,contact,meta,provider));
+      reservation = await locked(pool, db => driver.reserve(db,a,claim,contact,meta,provider));
       // The reservation commits before any transport. Recheck after waiting
       // on the provider policy lock, without leaving an open transaction.
       await locked(pool,async db => {
-        const {ctx}=await refresh(db,a,claim,contact);
+        const {ctx}=await driver.refresh(db,a,claim,contact);
         const {rowCount} = await db.query(`SELECT id FROM api_usage_events u
           JOIN api_spend_policies p USING(provider)
           WHERE u.id=$1 AND u.status='reserved' AND u.tenant_id=10 AND u.provider=$2
             AND p.paused=false AND u.usage->>'cycleId'=$3`,[reservation.id,provider,claim.fence]);
         requireGate(rowCount === 1,'reservation');
-        await fence(db,a,claim,ctx);
+        await driver.fence(db,a,claim,ctx);
       });
       return reservation.id;
     },
@@ -167,7 +177,7 @@ async function paid(pool,a,claim,provider,contact,send) {
       return {...outcome,usage:reservation.usage};
     },
   };
-  const result = await inside({provider,authority:a.id}, () => withResearchBudgetScope(meter,send));
+  const result = await inside({provider,authority:a.id,driver}, () => withResearchBudgetScope(meter,send));
   const settled = await pool.query(`SELECT id FROM api_usage_events
     WHERE id=$1 AND tenant_id=10 AND provider=$2 AND status='ok' AND usage->>'cycleId'=$3`,
     [reservation?.id,provider,claim.fence]);
@@ -175,8 +185,8 @@ async function paid(pool,a,claim,provider,contact,send) {
   return result;
 }
 
-async function contactFor(pool,a,claim,resolution) {
-  const { row, domain } = await locked(pool,db => refresh(db,a,claim));
+async function contactFor(pool,a,claim,resolution,driver) {
+  const { row, domain } = await locked(pool,db => driver.refresh(db,a,claim));
   const retained = readPendingContactResolution(row.notes);
   if (retained) {
     resolution.source = 'retained';
@@ -189,7 +199,7 @@ async function contactFor(pool,a,claim,resolution) {
     require('../utils/hunterSpend').meteredHunterDomainSearch({
       params:{domain,api_key,limit:10}, timeout:8000, tenantId:'10',agentName:'scout',
       axiosImpl: {get:(url,opts) => require('axios').get(url,{...opts,maxRedirects:0})},
-    }));
+    }),driver);
   const emails = response?.data?.data?.emails;
   requireGate(Array.isArray(emails),'hunter_response');
   const {selected,stats} = resolveFacilityBuyerContacts(emails,{domain,vertical:row.vertical});
@@ -197,7 +207,7 @@ async function contactFor(pool,a,claim,resolution) {
   return selected && { ...selected, source:['hunter'] };
 }
 
-async function verify(pool,a,claim,contact,resolution,progress) {
+async function verify(pool,a,claim,contact,resolution,progress,driver) {
   const apiKey = process.env.BOUNCER_API_KEY;
   requireGate(process.env.BOUNCER_ENABLED === 'true' && apiKey?.trim(),'bouncer_unavailable');
   const start = Date.now();
@@ -208,7 +218,7 @@ async function verify(pool,a,claim,contact,resolution,progress) {
         resolution.verification = 'unconfirmed';
         return fetch(url,{...opts,redirect:'error'});
       },
-    }));
+    }),driver);
   const result = require('../utils/emailVerifier').mapBouncerResponse(raw);
   // Retain only the address-bound verifier proof, never arbitrary response fields.
   const proof = {status:result.status === 'unknown' ? 'unknown' : String(raw.status).trim().toLowerCase()};
@@ -228,26 +238,26 @@ async function verify(pool,a,claim,contact,resolution,progress) {
     verifiedAt:new Date(),verifierCheckedAt:new Date(),doNotContact:false,verifierResponse:proof};
 }
 
-async function outcome(db,claim,contactResolution,reason,halted = false,receipts = {}) {
+async function outcome(db,claim,contactResolution,reason,halted = false,receipts = {},driver=fixed) {
   const n = reason === 'verified_internal_handoff' ? 1 : 0;
-  const status = halted ? 'blocked' : n ? 'replenished' : 'zero_yield';
-  await event(db,claim,'outcome',{reason,halted,contactResolution,...receipts,netCleanInventoryDelta:n,newPromotions:n,
+  const status = halted ? 'blocked' : n ? 'replenished' : reason === 'scope_exhausted' ? 'scope_exhausted' : 'zero_yield';
+  await driver.event(db,claim,'outcome',{reason,halted,contactResolution,...receipts,netCleanInventoryDelta:n,newPromotions:n,
     replenishment:{status,reason,newQualifiedInventory:n,newQueueAdmissions:0}});
   return {status,reason};
 }
 
-async function promote(db,a,claim,contact,verification,resolution,progress) {
+async function promote(db,a,claim,contact,verification,resolution,progress,driver) {
   progress.stage = 'promotion_precheck';
-  const {ctx,row,evaluation,admissionId,qualificationRow} = await refresh(db,a,claim,contact);
+  const {ctx,row,evaluation,admissionId,qualificationRow,admittedAt} = await driver.refresh(db,a,claim,contact);
   const control = require('./maxOutboundControlLoop');
   const inventory = () => control.loadCleanInventory(db,ctx.store,ctx.source,10,ctx.program.policy);
   const before = await inventory();
-  await fence(db,a,claim,ctx);
+  await driver.fence(db,a,claim,ctx);
   // A query-only adapter keeps canonical company creation and all subsequent
   // writes on this exact transaction. No nested pool checkout or contact chain.
   const tx = {query:db.query.bind(db)};
   progress.stage = 'canonical_persistence';
-  const result = await inside({provider:'research',authority:a.id,db:tx,row:qualificationRow}, () =>
+  const result = await inside({provider:'research',authority:a.id,driver,db:tx,row:qualificationRow}, () =>
     require('../scripts/promoteUnenriched').promoteRecord(qualificationRow,{db:tx,loadClientConfig:async()=>ctx.cfg,
       enrich:async()=>contact,verify:async email=>{
         requireGate(email === contact.email,'address_changed');
@@ -264,6 +274,9 @@ async function promote(db,a,claim,contact,verification,resolution,progress) {
   progress.stage = 'qualification_persistence';
   const decision = await require('./acquisitionCandidateDecision').persistDecision(db,{
     ...ids, disposition:evaluation.disposition, ...evaluation.record,
+    // Automatic admission and promotion can share a clock millisecond.
+    // The promoted decision must sort strictly after its own admission.
+    ...(admittedAt ? {decidedAt:new Date(Math.max(Date.now(),+admittedAt+1)).toISOString()} : {}),
   });
   const canonical = await require('./acquisitionFacilityBuyerQualification').canonicalQualificationForCandidate(db,{...ids,crm});
   requireGate(decision.persisted && canonical.ok && canonical.decision.id === decision.id,'decision');
@@ -273,12 +286,11 @@ async function promote(db,a,claim,contact,verification,resolution,progress) {
     after.clean.some(x=>x.prospectId === prospectId),'not_clean');
   progress.stage = 'internal_handoff';
   const receipts = {prospectId,companyId:ids.companyId,decisionId:decision.id,admissionId};
-  await event(db,claim,'promotion',receipts);
-  await event(db,claim,'handoff',{...receipts,destination:'clean_inventory',approvalRef:a.approvalRef});
-  const last = await require('./scoutQueueAdmission').readCurrent(db,await P.authorize(db,a),row,decision.id);
-  requireGate(last.slot===claim.slot && last.id===admissionId,'admission_changed');
-  await fence(db,a,claim,ctx);
-  return outcome(db,claim,resolution,'verified_internal_handoff',false,receipts);
+  await driver.event(db,claim,'promotion',receipts);
+  await driver.event(db,claim,'handoff',{...receipts,destination:'clean_inventory',approvalRef:a.approvalRef});
+  await driver.confirm(db,a,claim,row,admissionId,decision.id);
+  await driver.fence(db,a,claim,ctx);
+  return outcome(db,claim,resolution,'verified_internal_handoff',false,receipts,driver);
 }
 
 function failureDetails(stage, err) {
@@ -294,29 +306,62 @@ async function runScheduled(pool) {
   const claim = await claimDay(pool,a);
   if (!claim) return {status:'already_claimed'};
   if (claim.status === 'observation_only') return claim;
-  // Keep diagnostics outside the immutable claim. A missing response is
-  // distinct from a successful lookup that returned zero contacts.
+  return runClaim(pool,a,claim,fixed);
+}
+
+async function runAutonomousScheduled(pool) {
+  const driver = require('./scoutAutonomousCycle');
+  const a = await driver.authority(pool);
+  const claim = await driver.claimDay(pool,a);
+  return claim ? runClaim(pool,a,claim,driver) : {status:'already_claimed'};
+}
+
+async function runClaim(pool,a,original,driver) {
+  // A missing provider response and a deliberate zero-yield remain distinct.
   const resolution = {source:null,hunter:null,verification:'not_attempted'};
-  const progress = {stage:'contact_resolution'};
+  const progress = {stage:driver === fixed ? 'contact_resolution' : 'discovery'};
+  let claim = original;
   try {
-    const contact = await contactFor(pool,a,claim,resolution);
+    if (driver !== fixed) {
+      const selected = await driver.select(pool,a,claim,(provider,send) =>
+        paid(pool,a,claim,provider,null,send,driver));
+      if (!selected.queueId) return locked(pool,async db => {
+        await driver.fence(db,a,claim);
+        return outcome(db,claim,resolution,selected.reason,false,{},driver);
+      });
+      claim = selected;
+    }
+    progress.stage = 'contact_resolution';
+    const contact = await contactFor(pool,a,claim,resolution,driver);
     progress.stage = 'verification';
-    const verification = contact && await verify(pool,a,claim,contact,resolution,progress);
+    let verification;
+    try {
+      verification = contact && await verify(pool,a,claim,contact,resolution,progress,driver);
+    } catch (err) {
+      if (driver !== fixed && driver.contactRejected(err)) return locked(pool,async db => {
+        await driver.refresh(db,a,claim);
+        return outcome(db,claim,resolution,'contact_ineligible',false,{},driver);
+      });
+      throw err;
+    }
     progress.stage = 'outcome_persistence';
     return await locked(pool,async db => {
-      if (verification) return promote(db,a,claim,contact,verification,resolution,progress);
-      await refresh(db,a,claim,contact);
-      return outcome(db,claim,resolution,contact ? 'email_not_verified' : 'email_unresolved');
+      if (verification) return promote(db,a,claim,contact,verification,resolution,progress,driver);
+      await driver.refresh(db,a,claim,contact);
+      return outcome(db,claim,resolution,contact ? 'email_not_verified' : 'email_unresolved',false,{},driver);
     });
   } catch (err) {
-    const reason = err.code?.startsWith('scout_queue_') ? err.code : 'execution_failed';
-    // Expiry permits a stop receipt only. Never retry an uncertain commit.
+    const budget = driver !== fixed && driver.budgetRejected(err);
+    const reason = budget ? 'budget_exhausted' : err.code?.startsWith('scout_queue_') ? err.code : 'execution_failed';
+    // An ambiguous commit remains an open fence and is never replayed.
     if (err.code !== 'bounded_commit_uncertain') await locked(pool,async db => {
-      const owned = (await history(db)).find(r => r.claim.fence === claim.fence);
-      if (owned && !owned.outcome) await outcome(db,claim,resolution,reason,true,
-        {failure:failureDetails(progress.stage,err)});
+      const open = driver === fixed
+        ? (await history(db)).some(r => r.claim.fence === claim.fence && !r.outcome)
+        : await driver.unfinished(db,original);
+      if (open) await outcome(db,claim,resolution,reason,!budget,{failure:failureDetails(progress.stage,err)},driver);
     });
+    if (budget) return {status:'zero_yield',reason};
     throw err;
   }
 }
-module.exports = { runScheduled, allows, isPromoting };
+module.exports = { runScheduled, runAutonomousScheduled, allows, isPromoting };

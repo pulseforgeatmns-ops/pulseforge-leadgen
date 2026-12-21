@@ -217,6 +217,9 @@ async function promoteRecordScoped(record, {
   loadClientConfig = getClientConfig,
 } = {}) {
   const queueHygiene = require('../utils/scoutUnenrichedQueueHygiene');
+  const queueOnly = isQueuePromotion(record,db);
+  if (record.notes?.startsWith(require('../utils/scoutEnrichmentEligibility').POLICY_INTAKE_PREFIX) && !queueOnly)
+    return {promoted:false,recovered:false,emailVerified:false,reason:'autonomous_authority_required'};
   const domain = require('../utils/canonicalEmailEligibility').resolveOfficialEnrichmentDomain(record);
   if (!domain) return queueHygiene.finalizeScoutUnenrichedPromotion(db, record,
     { promoted: false, recovered: false, emailResolved: false, emailVerified: false, reason: 'official_company_domain_required' });
@@ -259,7 +262,6 @@ async function promoteRecordScoped(record, {
 
   const buyerEvidenceCompletion = require('../services/scoutFacilityBuyerEvidenceCompletion');
   let workingRecord = record;
-  const queueOnly = isQueuePromotion(record,db);
   const pendingContact = buyerEvidenceCompletion.readPendingContactResolution(record.notes);
   let enriched = null;
   if (pendingContact?.email) {

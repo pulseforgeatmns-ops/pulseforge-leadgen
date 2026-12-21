@@ -22,6 +22,7 @@ const CONTROL_FLAGS = [
   'SCOUT_ANCHOR_DISCOVERY_MEMORY_ENABLED',
   'SCOUT_DURABLE_CANDIDATES_ENABLED',
   'ANCHOR_MAX_OUTBOUND_CONTROL_ENABLED',
+  'SCOUT_P0_AUTONOMOUS_ENABLED',
   'ANCHOR_GOVERNED_OUTBOUND_SCHEDULER_ENABLED',
 ];
 
@@ -71,7 +72,7 @@ const QUERIES = {
            sum(COALESCE((payload->'replenishment'->>'newQueueAdmissions')::int, 0))::int AS new_queue_admissions,
            count(*) FILTER (WHERE payload->>'scoutSearchGenerationExhausted' = 'true')::int AS exhausted_generations
       FROM acquisition_outbound_events
-     WHERE tenant_id = '10' AND event_type IN ('max_outbound_control', 'scout_queue_outcome') AND $1::int = 10
+     WHERE tenant_id = '10' AND event_type IN ('max_outbound_control', 'scout_queue_outcome','scout_autonomous_outcome') AND $1::int = 10
        AND created_at > NOW() - ($2::int * INTERVAL '1 day')
      GROUP BY 1, 2, 3 ORDER BY 1 DESC, 4 DESC`,
   // Report an explicit abbreviated window separately from observed weekdays.
@@ -107,6 +108,29 @@ const QUERIES = {
     ) u
     WHERE c.tenant_id='10' AND $1::int=10 AND c.event_type IN ('scout_queue_claim','scout_queue_observation')
       AND c.created_at > NOW() - ($2::int * INTERVAL '1 day') ORDER BY c.created_at DESC`,
+  autonomousRecovery: `
+    SELECT c.payload->>'day' AS day,c.payload->>'release' AS release,
+      c.payload->>'authority' AS authority,c.program_id,
+      COALESCE(o.payload->'replenishment'->>'status','unresolved') AS status,
+      o.payload->>'reason' AS reason,o.payload->'failure' AS failure,
+      COALESCE((o.payload->>'netCleanInventoryDelta')::int,0) AS new_qualified_inventory,
+      h.id IS NOT NULL AS internal_handoff,u.places,u.hunter,u.bouncer,u.held,u.reserved_usd
+    FROM acquisition_outbound_events c
+    LEFT JOIN acquisition_outbound_events o ON o.tenant_id=c.tenant_id AND o.program_id=c.program_id
+      AND o.event_type='scout_autonomous_outcome' AND o.payload->>'fence'=c.payload->>'fence'
+    LEFT JOIN acquisition_outbound_events h ON h.tenant_id=c.tenant_id AND h.program_id=c.program_id
+      AND h.event_type='scout_autonomous_handoff' AND h.payload->>'fence'=c.payload->>'fence'
+    CROSS JOIN LATERAL (
+      SELECT count(*) FILTER(WHERE provider='google_places')::int places,
+        count(*) FILTER(WHERE provider='hunter')::int hunter,
+        count(*) FILTER(WHERE provider='bouncer')::int bouncer,
+        count(*) FILTER(WHERE status IN ('reserved','uncertain'))::int held,
+        coalesce(sum(reserved_usd),0) reserved_usd
+      FROM api_usage_events WHERE tenant_id=$1 AND usage->>'budgetScope'='scout_p0_autonomous_v1'
+        AND usage->>'cycleId'=c.payload->>'fence'
+    ) u
+    WHERE c.tenant_id='10' AND $1::int=10 AND c.event_type='scout_autonomous_claim'
+      AND c.created_at>NOW()-($2::int*INTERVAL '1 day') ORDER BY c.payload->>'day'`,
   // P0: the approved targeting Scout is actually executing
   sourceMission: `
     SELECT m.id, m.payload->'structuredMission'->'market'->'eligibleSubsegments' AS eligible_subsegments,

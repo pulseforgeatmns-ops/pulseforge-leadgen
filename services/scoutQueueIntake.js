@@ -127,7 +127,7 @@ function prepareDiscoveredPacket({candidate, originals, previousAuthority, scope
   return packet;
 }
 
-async function replay({company,pages,contact}) {
+async function replay({company,pages,contact}, policyIntake = false) {
   const captures=[],evidence=[],sources=[],originals=[];
   for(const page of pages) {
     const {statements,...meta}=page;
@@ -148,7 +148,9 @@ async function replay({company,pages,contact}) {
   // supplied with an otherwise valid industrial quote from a different site.
   for(const value of [company.name,company.description,company.location])
     need(originals.some(body=>includes(body,value)),'intake_identity');
-  let notes=B.mergeBusinessEvidenceIntoNotes('Operator-reviewed ordinary Scout intake.',evidence).notes;
+  const prefix=policyIntake ? require('../utils/scoutEnrichmentEligibility').POLICY_INTAKE_PREFIX
+    : 'Operator-reviewed ordinary Scout intake.';
+  let notes=B.mergeBusinessEvidenceIntoNotes(prefix,evidence).notes;
   if(contact) {
     const {doc,content}=visible(await review.replayPage(contact,company.domain));
     // A rendered address or an explicit mail link must share one unambiguous
@@ -313,4 +315,4 @@ async function requireReceipt(db,ctx,row,item,previous,originalIntakeRelease=nul
     spec && hash(spec)===hash(item),'intake_receipt');
 }
 
-module.exports={processIntake,requireReceipt,prepareDiscoveredPacket};
+module.exports={processIntake,requireReceipt,prepareDiscoveredPacket,replay,checkHistory};

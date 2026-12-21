@@ -1,0 +1,343 @@
+'use strict';
+
+const { AsyncLocalStorage } = require('node:async_hooks');
+const { randomUUID } = require('node:crypto');
+const { hash, transaction } = require('./scoutBoundedAcquisitionBudget');
+const { resolveOfficialEnrichmentDomain } = require('../utils/canonicalEmailEligibility');
+const { reserveApiCall } = require('../utils/apiSpendControl');
+const { ownershipNameKey } = require('./governedOutboundStore');
+const { currentAuthority, authorize, lock, prices, searchTerm } = require('./scoutAutonomousAuthority');
+const W = require('./scoutQueueWindow');
+const P = require('./scoutQueueRecoveryPolicy');
+const intake = require('./scoutQueueIntake');
+const admission = require('./scoutQueueAdmission');
+const decisions = require('./acquisitionCandidateDecision');
+const review = require('./scoutQueueReview');
+const { withPlacesContext } = require('../utils/placesCostAttribution');
+const { assertResearchProviderAllowed, withResearchProviderScope } = require('../utils/anchorResearchProviderPause');
+
+const budgetScope = 'scout_p0_autonomous_v1';
+const types = {google_places:'search_text',...W.operations};
+const writer = new AsyncLocalStorage();
+const prefix = 'scout_autonomous_';
+const pageSize = 20;
+const perDayCandidates = 5;
+const need = (ok,reason) => P.requireGate(ok,'autonomous_'+reason);
+
+function locked(pool,fn) {
+  return transaction(pool,async db=>{await lock(db); return fn(db)});
+}
+
+async function event(db,claim,type,data={}) {
+  const id = hash([prefix,type,claim.authority,claim.day,
+    type==='candidate' || type==='candidate_rejected' ? data.identity.place : null]);
+  const result = await db.query(`INSERT INTO acquisition_outbound_events(id,tenant_id,program_id,event_type,payload)
+    VALUES($1,'10',$2,$3,$4)`,[id,claim.programId,prefix+type,{...claim,...data}]);
+  need(result.rowCount===1,'receipt');
+}
+
+async function events(db,claim,type) {
+  return (await db.query(`SELECT id,payload FROM acquisition_outbound_events
+    WHERE tenant_id='10' AND program_id=$1 AND event_type=$2 AND payload->>'fence'=$3`,
+  [claim.programId,prefix+type,claim.fence])).rows;
+}
+
+async function unfinished(db,claim) {
+  return (await events(db,claim,'claim')).length===1 && !(await events(db,claim,'outcome')).length;
+}
+
+async function authority(pool) {
+  const id = currentAuthority();
+  return locked(pool,async db=>{
+    const ctx=await authorize(db,id);
+    return {id,programId:ctx.program.id,missionId:ctx.source.id,
+      release:ctx.reviewed.release,approvalRef:ctx.reviewed.approvalRef};
+  });
+}
+
+async function claimDay(pool,a) {
+  return locked(pool,async db=>{
+    const ctx=await authorize(db,a.id);
+    const today=await db.query(`SELECT 1 FROM acquisition_outbound_events WHERE tenant_id='10'
+      AND event_type IN ('scout_autonomous_claim','scout_queue_claim','scout_queue_observation')
+      AND payload->>'day'=$1 LIMIT 1`,[ctx.date]);
+    if(today.rowCount) return null;
+    const unsettled=await db.query(`SELECT 1 FROM acquisition_outbound_events c WHERE c.tenant_id='10'
+      AND c.event_type='scout_autonomous_claim' AND NOT EXISTS (
+        SELECT 1 FROM acquisition_outbound_events o WHERE o.tenant_id=c.tenant_id AND o.program_id=c.program_id
+        AND o.event_type='scout_autonomous_outcome' AND o.payload->>'fence'=c.payload->>'fence'
+        AND o.payload->>'halted'='false') LIMIT 1`);
+    need(!unsettled.rowCount,'prior_hold');
+    const providers = await db.query('SELECT provider FROM api_spend_policies WHERE provider=ANY($1::text[]) AND paused=false',
+      [Object.keys(types)]);
+    need(providers.rowCount===3 && process.env.GOOGLE_PLACES_KEY?.trim() && process.env.HUNTER_API_KEY?.trim() &&
+      process.env.BOUNCER_API_KEY?.trim() && process.env.BOUNCER_ENABLED==='true','provider_unavailable');
+    const claim={authority:a.id,programId:a.programId,missionId:a.missionId,release:a.release,
+      day:ctx.date,fence:randomUUID()};
+    await event(db,claim,'claim');
+    return claim;
+  });
+}
+
+async function fence(db,a,claim,context) {
+  const ctx=context || await authorize(db,a.id);
+  const {queueId,admissionId,...base}=claim;
+  const [saved]=await events(db,base,'claim');
+  need(saved && hash(saved.payload)===hash(base) && ctx.date===claim.day &&
+    currentAuthority()===claim.authority && ctx.program.id===claim.programId &&
+    !(await events(db,base,'outcome')).length,'fence');
+  const admitted=await events(db,base,'admission');
+  need(queueId ? admitted.length===1 && admitted[0].id===admissionId &&
+    admitted[0].payload.queueId===queueId : admitted.length===0,'admission');
+  return ctx;
+}
+
+async function storedAdmission(db,ctx,claim,promotionId=null) {
+  const [receipt]=await events(db,claim,'admission');
+  const [row]=(await db.query('SELECT * FROM scout_unenriched WHERE client_id=10 AND id=$1 FOR UPDATE',[claim.queueId])).rows;
+  const binding = receipt.payload;
+  need(row && row.source==='max_buffer_replenishment' &&
+    row.notes?.startsWith(require('../utils/scoutEnrichmentEligibility').POLICY_INTAKE_PREFIX) &&
+    (promotionId || hash(row)===binding.queueHash),'candidate_changed');
+  const {rows:decisionsRows}=await db.query(`SELECT * FROM acquisition_candidate_decisions WHERE tenant_id='10'
+    AND candidate_id=$1`,[row.id]);
+  const decision=decisionsRows.find(x=>x.id===binding.decisionId);
+  need(decision && decisionsRows.length===(promotionId ? 2 : 1) &&
+    (!promotionId || decisionsRows.some(x=>x.id===promotionId && x.disposition==='pursue')) &&
+    decision.disposition==='pursue' && decision.mission_id===ctx.source.id && decision.program_id===ctx.program.id &&
+    !decision.prospect_id && decision.record_hash===decisions.recordHash(decision.record) &&
+    hash(decision.record.policyVersions?.scoutAutonomousAdmission)===hash({
+      authority:claim.authority,fence:claim.fence,queueHash:binding.queueHash,evidenceHash:binding.evidenceHash,
+    }),'admission_changed');
+  const ids=decision.record.evidence.map(x=>x.id);
+  const {rows:records}=await db.query(`SELECT id,body,metadata FROM knowledge_evidence WHERE tenant_id='10'
+    AND id=ANY($1::text[]) ORDER BY id`,[ids]);
+  need(records.length===ids.length && hash(records)===binding.evidenceHash,'source_changed');
+  return {row,evidence:records.map(({id,body})=>({id,...body})),admittedAt:decision.decided_at};
+}
+
+async function refresh(db,a,claim,contact) {
+  const ctx=await fence(db,a,claim);
+  if(!claim.queueId) return {ctx};
+  const {row,evidence,admittedAt}=await storedAdmission(db,ctx,claim);
+  const checked=await P.evaluate(db,ctx,row,evidence,contact);
+  return {ctx,row,...checked,admissionId:claim.admissionId,admittedAt};
+}
+
+async function confirm(db,a,claim,row,admissionId,decisionId) {
+  const ctx=await fence(db,a,claim);
+  const saved=await storedAdmission(db,ctx,claim,decisionId);
+  need(saved.row.id===row.id && claim.admissionId===admissionId,'admission_changed');
+}
+
+async function reserve(db,a,claim,contact,meta,provider) {
+  const {ctx}=await refresh(db,a,claim,contact);
+  need(Object.hasOwn(types,provider) && provider===meta.provider && String(meta.tenantId)==='10' &&
+    meta.operation===types[provider] && (provider==='google_places' ? !claim.queueId :
+      !!claim.queueId && (provider==='hunter' ? !contact : !!contact?.email)),'provider');
+  assertResearchProviderAllowed(provider,'10');
+  const {rows:[usage]}=await db.query(`SELECT
+    count(*) FILTER(WHERE provider=$1 AND usage->>'day'=$2)::int AS today,
+    count(*) FILTER(WHERE provider=$1 AND usage->>'authority'=$3)::int AS granted,
+    count(*) FILTER(WHERE provider=$1)::int AS lifetime,
+    count(*) FILTER(WHERE provider='bouncer')::int AS verification_lifetime,
+    count(*) FILTER(WHERE provider='bouncer' AND usage->>'authority'=$3)::int AS verification_granted,
+    count(*) FILTER(WHERE provider='bouncer' AND usage->>'day'=$2)::int AS verification_today,
+    count(*) FILTER(WHERE status IS DISTINCT FROM 'ok' OR reserved_usd IS NULL OR reserved_usd<=0
+      OR estimated_usd>reserved_usd OR NOT (usage ? 'day'))::int AS unknown,
+    coalesce(sum(reserved_usd) FILTER(WHERE usage->>'authority'=$3),0)*1000000 AS spent,
+    coalesce(sum(reserved_usd) FILTER(WHERE usage->>'day'=$2),0)*1000000 AS daily,
+    coalesce(sum(reserved_usd),0)*1000000 AS cumulative
+    FROM api_usage_events WHERE tenant_id=10 AND usage->>'budgetScope'=ANY($4::text[])`,
+  [provider,claim.day,a.id,[W.budgetScope,budgetScope]]);
+  need(!usage.unknown,'accounting_uncertain');
+  const cost=prices[provider], limits=ctx.reviewed.limits;
+  const expected=cost+(provider==='hunter' ? prices.bouncer : 0);
+  need(provider!=='hunter' || (usage.verification_lifetime<5 && usage.verification_granted<limits.bouncer &&
+    usage.verification_today===0),'budget_exhausted');
+  need(!usage.today && usage.granted<limits[provider] &&
+    (provider==='google_places' || usage.lifetime<5) &&
+    Number(usage.spent)+expected<=limits.maxMicros && Number(usage.daily)+expected<=limits.dailyMicros &&
+    Number(usage.cumulative)+expected<=2000000,'budget_exhausted');
+  const identity={budgetScope,cycleId:claim.fence,day:claim.day,authority:a.id,slot:claim.queueId||null,
+    targetingHash:ctx.reviewed.targetingHash,priceReference:ctx.reviewed.prices[provider].reference};
+  const id=await reserveApiCall({...meta,missionId:a.missionId,usage:identity,estimatedUsd:cost/1000000,
+    requireRequestLimits:true,pricingBasis:'verified_request_upper_bound'},{client:db,existingSchemaOnly:true});
+  await fence(db,a,claim,ctx);
+  return {id,usage:identity};
+}
+
+function listing(raw,sector) {
+  if (raw?.businessStatus !== 'OPERATIONAL') return null;
+  const {id,formattedAddress:address,websiteUri:website}=raw;
+  const companyName=raw.displayName?.text;
+  if (![id,address,website,companyName].every(x=>typeof x==='string' && x.trim()===x && x.length>0 && x.length<=500))
+    return null;
+  const domain=resolveOfficialEnrichmentDomain({website});
+  if (!domain || require('../utils/anchorFacilityResearch').validateFacilityGeography({address},[sector.city]).status!=='eligible')
+    return null;
+  let official;
+  try {official=require('./scoutCommercialEvidenceCollection').validatedUrl(website,domain)}
+  catch {return null}
+  if (official.search) return null;
+  const name=ownershipNameKey(companyName);
+  const location=address.toLowerCase().replace(/[^a-z0-9]+/g,' ').trim();
+  if (!name || !location) return null;
+  const identity={place:hash(id),domain:hash(domain),name:hash(name),premises:hash(location)};
+  return {identity,companyName,address,website:official.href,domain,businessStatus:raw.businessStatus};
+}
+
+async function discover(pool,a,sector,buy) {
+  const result=await buy('google_places',() => withResearchProviderScope('10',() =>
+    withPlacesContext({tenantId:'10',missionId:a.missionId,caller:'Scout autonomous',feature:'Discovery',triggerMode:'scheduler'},
+      () => require('../utils/placesApi').v1SearchText({
+        apiKey:process.env.GOOGLE_PLACES_KEY,timeout:8000,
+        fieldMask:'places.id,places.displayName,places.formattedAddress,places.websiteUri,places.businessStatus,nextPageToken',
+        body:{textQuery:searchTerm(sector),regionCode:'US',pageSize},
+      },{db:pool,existingSchemaOnly:true,strictAttribution:true,noRedirect:true})),'google_places'));
+  const places=result?.data?.places;
+  need(result?.ok && result.data && typeof result.data==='object' && !result.data.error &&
+    !Array.isArray(result.data) && (places===undefined || Array.isArray(places) && places.length<=pageSize) &&
+    (result.data.nextPageToken===undefined || typeof result.data.nextPageToken==='string' && result.data.nextPageToken.length>0),'provider_response');
+  return {candidates:(places || []).map(hit=>listing(hit,sector)).filter(Boolean),truncated:!!result.data.nextPageToken};
+}
+
+async function nextWork(db,ctx,claim) {
+  const {rows:pages}=await db.query(`SELECT payload FROM acquisition_outbound_events
+    WHERE tenant_id='10' AND program_id=$1 AND event_type='scout_autonomous_page'
+    AND payload->>'authority'=$2 ORDER BY created_at,id`,[claim.programId,claim.authority]);
+  const keys=[...new Set(pages.flatMap(({payload})=>payload.candidates.flatMap(c=>Object.values(c.identity))))];
+  const {rows:seen}=await db.query(`SELECT payload->'identity' AS identity FROM acquisition_outbound_events
+    WHERE tenant_id='10' AND event_type='scout_autonomous_candidate'
+      AND (payload#>>'{identity,place}'=ANY($1::text[]) OR payload#>>'{identity,domain}'=ANY($1::text[])
+        OR payload#>>'{identity,name}'=ANY($1::text[]) OR payload#>>'{identity,premises}'=ANY($1::text[]))`,[keys]);
+  const prior=new Set(seen.flatMap(r=>Object.values(r.identity)));
+  for(const {payload} of pages) {
+    const candidate=payload.candidates.find(x=>!Object.values(x.identity).some(v=>prior.has(v)));
+    if(candidate) return {candidate,sector:payload.sector};
+  }
+  const sector=ctx.reviewed.sectors.find(s=>!pages.some(x=>hash(x.payload.sector)===hash(s)));
+  if(sector) return {sector};
+  const budgetHold=await db.query(`SELECT 1 FROM acquisition_outbound_events
+    WHERE tenant_id='10' AND program_id=$1 AND event_type='scout_autonomous_outcome'
+    AND payload->>'authority'=$2 AND payload->>'reason'='budget_exhausted' LIMIT 1`,[claim.programId,claim.authority]);
+  return {reason:budgetHold.rowCount || pages.some(x=>x.payload.truncated) ? 'scope_incomplete' : 'scope_exhausted'};
+}
+
+const candidateErrors=new Set(['intake_identity','intake_history','ownership','premises','qualification',
+  'contact','quarantine','preliminary','admission','evidence_authority','insufficient_verified',
+  'source_domain','source_unavailable','source_changed','provenance','statement','snapshot','captures']
+  .map(x=>'scout_queue_'+x).concat(['destination_not_official_public_https','destination_not_public','url_invalid','ENOTFOUND']));
+function contactRejected(err) {
+  return ['scout_queue_contact','scout_queue_duplicate_contact'].includes(err?.code);
+}
+function budgetRejected(err) {
+  return err?.code==='scout_queue_autonomous_budget_exhausted';
+}
+
+async function capture(pool,a,claim,candidate) {
+  const web=require('./scoutCommercialEvidenceCollection');
+  const url=web.validatedUrl(candidate.website,candidate.domain);
+  need(!url.search,'candidate_url');
+  const urls=[...new Set([url.href,new URL('/',url).href])];
+  const originals=[];
+  for(const href of urls){
+    const {now}=await locked(pool,db=>fence(db,a,claim));
+    const source=new URL(href);
+    const ip=await web.resolvePublicHost(source.hostname);
+    const response=await web.httpsTransport(source,ip,{timeoutMs:8000,responseBytes:256*1024});
+    P.requireGate(response.status===200 && typeof response.body==='string','source_unavailable');
+    originals.push({sourceUrl:href,html:response.body,capturedAt:now.toISOString()});
+  }
+  return originals;
+}
+
+function assertIntakeScope(db,ctx,company,verified) {
+  const s=writer.getStore();
+  need(s?.active && s.db===db && s.ctx===ctx && s.company===company && s.verified===verified &&
+    currentAuthority()===s.id,'writer');
+}
+
+async function admit(db,a,claim,packet,verified) {
+  const ctx=await fence(db,a,claim);
+  const company={...packet.company,website:'https://'+packet.company.domain+'/'};
+  for(const key of ['10:domain:'+company.domain,'10:name:'+company.name.toLowerCase()].sort())
+    await db.query('SELECT pg_advisory_xact_lock(261023,hashtext($1))',[key]);
+  await intake.checkHistory(db,ctx,company,null);
+  const s={active:true,db,ctx,company,verified,id:a.id};
+  let written;
+  try {
+    written=await writer.run(s,()=>require('./maxOutboundControlLoop').intakePolicyCandidate(db,ctx,company,verified));
+  } finally {s.active=false}
+  need(written.inserted===1 && verified.queueId,'queue_write');
+  const row=await ctx.store.one('SELECT * FROM scout_unenriched WHERE client_id=10 AND id=$1',[verified.queueId]);
+  need(row?.notes===verified.notes && row.domain===company.domain && row.vertical===company.vertical,'queue_write');
+  const queueHash=hash(row);
+  const spec={tenantId:'10',candidateId:row.id,key:P.subjectKey(row.id),queueHash,classification:row.vertical,
+    verifiedAt:ctx.now.toISOString(),pages:verified.sources};
+  review.validateSpec(row,spec,ctx.now);
+  const {records,evidence}=admission.materialize(row,spec,verified.captures);
+  records.sort((a,b)=>a.id < b.id ? -1 : a.id > b.id ? 1 : 0);
+  const evidenceHash=hash(records);
+  for(const r of records) await db.query(`INSERT INTO knowledge_evidence(tenant_id,id,body,metadata,created_at,updated_at)
+    VALUES('10',$1,$2,$3,clock_timestamp(),clock_timestamp())`,[r.id,r.body,r.metadata]);
+  const {evaluation}=await P.evaluate(db,ctx,row,evidence);
+  const binding={authority:a.id,fence:claim.fence,queueHash,evidenceHash};
+  const decision=await decisions.persistDecision(db,{...evaluation.record,tenantId:'10',candidateId:row.id,
+    missionId:a.missionId,programId:a.programId,disposition:evaluation.disposition,
+    policyVersions:{scoutAutonomousAdmission:binding}});
+  need(decision.persisted,'decision');
+  await event(db,claim,'admission',{queueId:row.id,decisionId:decision.id,queueHash,evidenceHash});
+  const [receipt]=await events(db,claim,'admission');
+  return {...claim,queueId:row.id,admissionId:receipt.id};
+}
+
+async function select(pool,a,claim,buy) {
+  let searched=false;
+  for(let processed=0;processed<perDayCandidates;){
+    const {ctx,work}=await locked(pool,async db=>{
+      const ctx=await fence(db,a,claim);
+      const work=await nextWork(db,ctx,claim);
+      if(work.candidate) await event(db,claim,'candidate',{identity:work.candidate.identity});
+      return {ctx,work};
+    });
+    if(work.reason) return work;
+    if(!work.candidate){
+      if(searched) return {reason:'discovery_zero_yield'};
+      const page=await discover(pool,a,work.sector,buy);
+      await locked(pool,async db=>{
+        await fence(db,a,claim);
+        await event(db,claim,'page',{sector:work.sector,...page});
+      });
+      searched=true;
+      continue;
+    }
+    processed++;
+    const {candidate,sector}=work;
+    try{
+      const scope={...ctx.scope,cities:[sector.city]};
+      await locked(pool,async db=>{
+        const latest=await fence(db,a,claim);
+        await intake.checkHistory(db,latest,{name:candidate.companyName,domain:candidate.domain,
+          location:candidate.address,website:candidate.website},null);
+      });
+      const originals=await capture(pool,a,claim,candidate);
+      const packet=intake.prepareDiscoveredPacket({candidate,originals,previousAuthority:a.id,scope,now:new Date(originals.at(-1).capturedAt)});
+      P.requireGate(packet.company.vertical===sector.vertical,'premises');
+      // Fresh network replay must match the complete original before admission.
+      await locked(pool,db=>fence(db,a,claim));
+      const verified=await intake.replay(packet,true);
+      return await locked(pool,db=>admit(db,a,claim,packet,verified));
+    }catch(err){
+      if(!candidateErrors.has(err.code) && err.code!=='scout_queue_autonomous_candidate_url') throw err;
+      await locked(pool,async db=>{
+        await fence(db,a,claim);
+        await event(db,claim,'candidate_rejected',{identity:candidate.identity,reason:err.code});
+      });
+    }
+  }
+  return {reason:'candidate_scan_limit'};
+}
+
+module.exports={authority,currentAuthority,claimDay,event,unfinished,fence,refresh,confirm,reserve,select,
+  assertIntakeScope,contactRejected,budgetRejected};
