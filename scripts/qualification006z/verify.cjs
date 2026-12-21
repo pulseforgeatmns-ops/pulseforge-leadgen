@@ -109,7 +109,17 @@ function verify(dir) {
       continue;
     }
     assert(normal[state.name], 'Unknown phase '+state.name);
-    try { changes(previous,state,statements,normal[state.name]); }
+    // In the reverse-order fixture the admin starts with active tenant 10.
+    // The first deck GET explicitly selects 1. Posting 10 can rewrite the
+    // existing session with identical fields and unchanged expiration.
+    const sameTenantPost = state.name==='switch' && tenants[0]==='1' && delta.length===0;
+    if (sameTenantPost) {
+      unchanged(state.sessions,previous.sessions);
+      assert.equal(byRelation.session,1);
+    }
+    try {
+      changes(previous,state,statements,sameTenantPost ? [] : normal[state.name],normal[state.name]);
+    }
     catch (error) { findings.push({stage:state.name,reason:error.message.split('\n')[0]}); }
     if (normal[state.name].includes('command_deck_domain_priority')) {
       const priority = statements.filter(w=>w.relation==='command_deck_domain_priority' && w.outcome==='ok' && w.rows>0);

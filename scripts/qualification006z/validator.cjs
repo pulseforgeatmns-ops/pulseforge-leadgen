@@ -46,7 +46,7 @@ function seeds(rows, definitions, start, finish) {
   }
 }
 
-function changes(before, after, writes, expected) {
+function changes(before, after, writes, expected, expectedWrites = expected) {
   assert.deepEqual(Object.keys(before.tables), Object.keys(after.tables));
   const changed = Object.keys(before.tables).filter(table =>
     before.tables[table].digest !== after.tables[table].digest
@@ -56,10 +56,10 @@ function changes(before, after, writes, expected) {
   const successful = writes.filter(entry => entry.outcome === 'ok' && entry.relation &&
     entry.rows !== 0 && !['BEGIN','COMMIT','ROLLBACK'].includes(entry.verb));
   for (const write of successful) {
-    assert(expected.includes(write.relation), 'Unexpected SQL write ' + write.relation);
+    assert(expectedWrites.includes(write.relation), 'Unexpected SQL write ' + write.relation);
     assert(write.pid && write.connection && write.stage && write.stack.length, 'Incomplete write trace');
   }
-  for (const table of expected) assert(successful.some(entry => entry.relation === table),
+  for (const table of expectedWrites) assert(successful.some(entry => entry.relation === table),
     'Missing successful SQL trace for ' + table);
 }
 
