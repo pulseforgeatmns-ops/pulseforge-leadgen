@@ -66,9 +66,11 @@ const { ensureSignalSchema } = require('./packages/signal-v1');
 
 const app  = express();
 const PORT = process.env.PORT || 3000;
+let clientsStartupReady = false;
 
 // Render readiness endpoint for the real API, independent of session and portal middleware.
 app.get('/healthz', async (_req, res) => {
+  if (!clientsStartupReady) return res.status(503).send('startup unavailable');
   try {
     await pool.query('SELECT 1');
     res.status(200).send('ok');
@@ -86,13 +88,18 @@ const anchorPortalReadiness = createAnchorPortalReadiness({
 // Mount before session, body parsing, static assets and all portal route handlers.
 app.use(anchorPortalReadiness.middleware);
 const { runClientsStartup } = require('./utils/clientsStartup');
-runClientsStartup({
+Promise.resolve(runClientsStartup({
   ensureClientArchitecture,
   ensureEmmettAutosendSchema,
   enforceMiraClientState,
   ensureAoFieldSchema,
   ensureAoProspectRoutingSchema,
   ensureAoCrmSchema,
+})).then(result => {
+  clientsStartupReady = result === true;
+}, () => {
+  // The process stays unready if startup rejects. Ordinary phase failures
+  // are already logged by runClientsStartup with sanitized SQLSTATEs.
 });
 ensureCloserSchema().catch(err => console.error('[closer] init error:', err.message));
 ensureScoutExpansionTables().catch(err => console.error('[scoutExpansion] init error:', err.message));
