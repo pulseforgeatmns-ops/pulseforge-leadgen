@@ -3,6 +3,7 @@
 // An intake can only create an unattempted queue row. Admission, verification,
 // promotion and activation retain their separate grants and receipts.
 const {parseDocument,DomUtils}=require('htmlparser2');
+const {createHash}=require('node:crypto');
 const {hash,transaction}=require('./scoutBoundedAcquisitionBudget');
 const {ownershipNameKey:nameKey,ownershipDomain:host}=require('./governedOutboundStore');
 const {classifyInventoryOwnership,OWNERSHIP_KINDS}=require('./outboundInventory');
@@ -16,6 +17,8 @@ const {statementHash}=require('./paigeGovernancePolicy');
 const {actor,targetingHash}=require('../config/scoutQueueSuccessor');
 const {resolveOfficialEnrichmentDomain}=require('../utils/canonicalEmailEligibility');
 const {resolveFacilityBuyerContacts}=require('../utils/contactRoleMatching');
+const {extractFirstPartyBusinessObservations}=require('../utils/websiteFirstPartyBusinessEvidence');
+const Q=require('./acquisitionFacilityBuyerQualification');
 const fresh=require('../utils/freshConfirmation');
 
 const purpose='scout_queue_intake';
@@ -72,6 +75,56 @@ function visible(html) {
     n.attribs?.hidden!==undefined || n.attribs?.['aria-hidden']==='true',doc.children)) DomUtils.removeElement(element);
   const content=node=>node.type==='text'?node.data:(node.children||[]).map(content).join(' ');
   return {doc,content,body:content(doc).replace(/\s+/g,' ').trim()};
+}
+
+// Derive review input from discovery observations and first-party captures.
+// Confirmation still replays the original through the existing intake gate.
+function prepareDiscoveredPacket({candidate, originals, previousAuthority, scope, now = new Date()}) {
+  need(candidate && Array.isArray(originals) && originals.length>0 && originals.length<=4,'captures');
+  const name=candidate.companyName || candidate.name;
+  const location=candidate.location || candidate.address;
+  const domain=resolveOfficialEnrichmentDomain(candidate);
+  need(text(name) && text(location) && domain,'intake_identity');
+  need(!/^CLOSED_(?:PERMANENTLY|TEMPORARILY)$/i.test(candidate.businessStatus || ''),'premises');
+  const pages=[], observed=[], evidence=[], seen=new Set(), urls=new Set();
+  for (const original of originals) {
+    need(original && typeof original==='object','captures');
+    const {sourceUrl,html,capturedAt}=original;
+    need(text(sourceUrl) && !urls.has(sourceUrl) && typeof html==='string' &&
+      Buffer.byteLength(html)<=256*1024 && !html.includes('\uFFFD'),'snapshot');
+    const url=require('./scoutCommercialEvidenceCollection').validatedUrl(sourceUrl,domain);
+    need(url.href===sourceUrl && !url.search,'source_domain');
+    urls.add(sourceUrl);
+    const body=visible(html).body;
+    const source={url:sourceUrl,text:html};
+    const facts=B.extractFacilityBuyerStatements([source],domain);
+    const quotes=extractFirstPartyBusinessObservations([source],domain) || [];
+    const statements=[];
+    for (const {statement,kind} of [...facts,...quotes.map(x=>({statement:x.quote,kind:'website_observation'}))]) {
+      if (!text(statement) || !includes(body,statement) || seen.has(words(statement))) continue;
+      seen.add(words(statement));
+      statements.push(statement);
+      evidence.push({statement,kind,source:'company_website',source_url:sourceUrl,observed_at:capturedAt});
+    }
+    if (!statements.length) continue;
+    observed.push(body);
+    const snapshotSha256=createHash('sha256').update(html).digest('hex');
+    pages.push({sourceUrl,capturedAt,snapshotSha256,sourceRecordId:'capture_'+hash([sourceUrl,capturedAt,snapshotSha256]),statements});
+  }
+  need([name,location].every(value=>observed.some(body=>includes(body,value))),'intake_identity');
+  need(Q.hasSubstantiveBuyerEvidence(Q.normalizedEvidenceRows({evidence})),'insufficient_verified');
+  const segments=scope.eligibleSubsegments?.length ? scope.eligibleSubsegments : [scope.segment];
+  const facility=require('../utils/anchorFacilityResearch');
+  const website='https://'+domain+'/';
+  const fits=evidence.map(({statement:description})=>{
+    const company={name,domain,location,description};
+    const fit=facility.evaluateFacilityResearch({...company,website},{missionCities:scope.cities,missionSegments:segments});
+    return fit.admitted ? {...company,vertical:fit.vertical} : null;
+  }).filter(Boolean);
+  need(fits.length && fits.every(x=>x.vertical===fits[0].vertical),'premises');
+  const packet={tenantId:'10',previousAuthority,company:fits[0],pages,contact:null};
+  validatePacket(packet,now);
+  return packet;
 }
 
 async function replay({company,pages,contact}) {
@@ -260,4 +313,4 @@ async function requireReceipt(db,ctx,row,item,previous,originalIntakeRelease=nul
     spec && hash(spec)===hash(item),'intake_receipt');
 }
 
-module.exports={processIntake,requireReceipt};
+module.exports={processIntake,requireReceipt,prepareDiscoveredPacket};

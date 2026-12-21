@@ -417,14 +417,18 @@ async function promoteRecordScoped(record, {
   }, db);
   if (!companyId) throw new Error('Unable to create company row');
 
+  // The site-wide review flag is also used for legacy imports. Managed
+  // databases can have a nullable column with no default. Only a fresh insert
+  // in the private, admitted queue transaction can state it is not an import.
+  // A conflicting row and any held company peers retain their review state.
   const insert = await db.query(`
     INSERT INTO prospects (
       company_id, first_name, last_name, email, phone, status, source, icp_score, notes, vertical,
       client_id, service_area_match, discovery_method, website_url,
       email_verified, email_verification_method, verified_at, do_not_contact,
       email_status, verifier_response, verifier_checked_at, enrichment_provenance,
-      acquisition_metadata
-    ) VALUES ($1, NULL, NULL, $2, NULL, 'cold', 'scout', 70, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14::jsonb, $15, $16::jsonb, $17::jsonb)
+      acquisition_metadata${queueOnly ? ', ao_outreach_review_required' : ''}
+    ) VALUES ($1, NULL, NULL, $2, NULL, 'cold', 'scout', 70, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14::jsonb, $15, $16::jsonb, $17::jsonb${queueOnly ? ', FALSE' : ''})
     ON CONFLICT (email) DO NOTHING
     RETURNING id
   `, [

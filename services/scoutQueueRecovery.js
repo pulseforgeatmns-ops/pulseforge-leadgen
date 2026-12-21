@@ -197,7 +197,7 @@ async function contactFor(pool,a,claim,resolution) {
   return selected && { ...selected, source:['hunter'] };
 }
 
-async function verify(pool,a,claim,contact,resolution) {
+async function verify(pool,a,claim,contact,resolution,progress) {
   const apiKey = process.env.BOUNCER_API_KEY;
   requireGate(process.env.BOUNCER_ENABLED === 'true' && apiKey?.trim(),'bouncer_unavailable');
   const start = Date.now();
@@ -219,6 +219,7 @@ async function verify(pool,a,claim,contact,resolution) {
   }
   if (result.status === 'catchall') proof.reason = result.reason;
   resolution.verification = result.status;
+  progress.stage = 'verification_audit';
   await pool.query(`INSERT INTO verifier_call_log(vendor,email,status,response_payload,duration_ms)
     VALUES('bouncer',$1,$2,$3,$4)`,[contact.email,result.status,proof,Date.now()-start]);
   requireGate(result.status !== 'unknown','verification_unknown');
@@ -235,7 +236,8 @@ async function outcome(db,claim,contactResolution,reason,halted = false,receipts
   return {status,reason};
 }
 
-async function promote(db,a,claim,contact,verification,resolution) {
+async function promote(db,a,claim,contact,verification,resolution,progress) {
+  progress.stage = 'promotion_precheck';
   const {ctx,row,evaluation,admissionId,qualificationRow} = await refresh(db,a,claim,contact);
   const control = require('./maxOutboundControlLoop');
   const inventory = () => control.loadCleanInventory(db,ctx.store,ctx.source,10,ctx.program.policy);
@@ -244,6 +246,7 @@ async function promote(db,a,claim,contact,verification,resolution) {
   // A query-only adapter keeps canonical company creation and all subsequent
   // writes on this exact transaction. No nested pool checkout or contact chain.
   const tx = {query:db.query.bind(db)};
+  progress.stage = 'canonical_persistence';
   const result = await inside({provider:'research',authority:a.id,db:tx,row:qualificationRow}, () =>
     require('../scripts/promoteUnenriched').promoteRecord(qualificationRow,{db:tx,loadClientConfig:async()=>ctx.cfg,
       enrich:async()=>contact,verify:async email=>{
@@ -254,17 +257,21 @@ async function promote(db,a,claim,contact,verification,resolution) {
   const prospectId = String(result.prospectId);
   const crm = (await db.query('SELECT * FROM prospects WHERE client_id=10 AND id=$1',[prospectId])).rows[0];
   requireGate(crm && crm.email === contact.email,'recipient');
+  progress.stage = 'outreach_hold';
   await require('../utils/anchorOutreachReview').assertAnchorOutreachReviewCleared(db,prospectId,10,{lock:true});
   const ids = {tenantId:'10',candidateId:String(row.id),prospectId,companyId:String(crm.company_id),
     missionId:a.missionId,programId:a.programId};
+  progress.stage = 'qualification_persistence';
   const decision = await require('./acquisitionCandidateDecision').persistDecision(db,{
     ...ids, disposition:evaluation.disposition, ...evaluation.record,
   });
   const canonical = await require('./acquisitionFacilityBuyerQualification').canonicalQualificationForCandidate(db,{...ids,crm});
   requireGate(decision.persisted && canonical.ok && canonical.decision.id === decision.id,'decision');
+  progress.stage = 'inventory_reconciliation';
   const after = await inventory();
   requireGate(after.clean.length === before.clean.length+1 &&
     after.clean.some(x=>x.prospectId === prospectId),'not_clean');
+  progress.stage = 'internal_handoff';
   const receipts = {prospectId,companyId:ids.companyId,decisionId:decision.id,admissionId};
   await event(db,claim,'promotion',receipts);
   await event(db,claim,'handoff',{...receipts,destination:'clean_inventory',approvalRef:a.approvalRef});
@@ -272,6 +279,14 @@ async function promote(db,a,claim,contact,verification,resolution) {
   requireGate(last.slot===claim.slot && last.id===admissionId,'admission_changed');
   await fence(db,a,claim,ctx);
   return outcome(db,claim,resolution,'verified_internal_handoff',false,receipts);
+}
+
+function failureDetails(stage, err) {
+  // PostgreSQL's DETAIL, MESSAGE, and WHERE can contain full prospect rows,
+  // addresses or SQL arguments. Record only an enumerated stage and SQLSTATE.
+  const state = /^[0-9A-Z]{5}$/.test(err.code || '') ? err.code : null;
+  const code = err.code === 'outreach_review_required' ? err.code : null;
+  return {stage, sqlState:state, ...(code ? {code} : {})};
 }
 
 async function runScheduled(pool) {
@@ -282,11 +297,14 @@ async function runScheduled(pool) {
   // Keep diagnostics outside the immutable claim. A missing response is
   // distinct from a successful lookup that returned zero contacts.
   const resolution = {source:null,hunter:null,verification:'not_attempted'};
+  const progress = {stage:'contact_resolution'};
   try {
     const contact = await contactFor(pool,a,claim,resolution);
-    const verification = contact && await verify(pool,a,claim,contact,resolution);
+    progress.stage = 'verification';
+    const verification = contact && await verify(pool,a,claim,contact,resolution,progress);
+    progress.stage = 'outcome_persistence';
     return await locked(pool,async db => {
-      if (verification) return promote(db,a,claim,contact,verification,resolution);
+      if (verification) return promote(db,a,claim,contact,verification,resolution,progress);
       await refresh(db,a,claim,contact);
       return outcome(db,claim,resolution,contact ? 'email_not_verified' : 'email_unresolved');
     });
@@ -295,7 +313,8 @@ async function runScheduled(pool) {
     // Expiry permits a stop receipt only. Never retry an uncertain commit.
     if (err.code !== 'bounded_commit_uncertain') await locked(pool,async db => {
       const owned = (await history(db)).find(r => r.claim.fence === claim.fence);
-      if (owned && !owned.outcome) await outcome(db,claim,resolution,reason,true);
+      if (owned && !owned.outcome) await outcome(db,claim,resolution,reason,true,
+        {failure:failureDetails(progress.stage,err)});
     });
     throw err;
   }

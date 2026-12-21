@@ -33,21 +33,24 @@ CREATE TABLE anchor_email_recovery_control(singleton boolean,maintenance_armed b
 INSERT INTO anchor_email_recovery_control VALUES(true,true,null);
 CREATE TABLE anchor_email_recovery_retirements(id text,tenant_id text,approval_ref text,operator_id text,decision_hash text,evidence jsonb);
 CREATE TABLE scout_unenriched(id uuid primary key default gen_random_uuid(),client_id integer,company text,website_url text,domain text,
-  vertical text,location text,source text,enrichment_attempts integer,last_attempt_at timestamptz,notes text);
-CREATE TABLE companies(id serial primary key, name text,business_name_short text,business_name_short_confidence text,
+  vertical text CONSTRAINT scout_unenriched_vertical_canonical_chk CHECK (vertical ~ '^[a-z][a-z0-9_]*$'),
+  location text,source text,enrichment_attempts integer,last_attempt_at timestamptz,notes text);
+CREATE TABLE companies(id uuid primary key default gen_random_uuid(), name text,business_name_short text,business_name_short_confidence text,
   business_name_short_flags text[],domain text,website text,industry text,location text,client_id integer,created_at timestamptz,updated_at timestamptz);
-CREATE TABLE prospects(id serial primary key,company_id int,first_name text,last_name text,email text unique,phone text,status text,source text,
- icp_score int,notes text,vertical text,client_id integer,service_area_match text,discovery_method text,website_url text,
+CREATE TABLE prospects(id uuid primary key default gen_random_uuid(),company_id uuid REFERENCES companies(id),first_name text,last_name text,email text unique,phone text,status text,source text,
+ icp_score int,notes text,vertical text CONSTRAINT prospects_vertical_canonical_chk CHECK (vertical ~ '^[a-z][a-z0-9_]*$'),
+ client_id integer,service_area_match text,discovery_method text,website_url text,
  email_verified boolean,email_verification_method text,verified_at timestamptz,do_not_contact boolean,
  email_status text,verifier_response jsonb,verifier_checked_at timestamptz,enrichment_provenance jsonb,
  acquisition_metadata jsonb,assigned_ao_id int,last_contacted_at timestamptz,closer_id int,last_reply_at timestamptz,updated_at timestamptz,
- ao_outreach_review_required boolean default false);
-CREATE TABLE ao_leads(id int,client_id int,business_name text,crm_prospect_id int);
+ ao_outreach_review_required boolean);
+CREATE TABLE ao_leads(id int,client_id int,business_name text,crm_prospect_id uuid);
 CREATE TABLE ao_contacts(lead_id int,email text);
-CREATE TABLE ao_prospect_tasks(client_id int,prospect_id int);
-CREATE TABLE touchpoints(client_id int,prospect_id int,action_type text);
+CREATE TABLE ao_prospect_tasks(client_id int,prospect_id uuid);
+CREATE TABLE touchpoints(client_id int,prospect_id uuid,action_type text);
 
-CREATE TABLE verifier_call_log(vendor text,email text,status text,response_payload jsonb,duration_ms integer);
+CREATE TABLE verifier_call_log(id bigserial primary key,vendor text NOT NULL,email text NOT NULL,status text NOT NULL,
+  response_payload jsonb,duration_ms integer,called_at timestamptz default now());
 CREATE TABLE anchor_trigger_event_records(tenant_id text,mission_id text,targeting_hash text);
 `;
 
@@ -593,6 +596,26 @@ async function fixture(t,intakeOnly,early=false) {
     assert.equal((await q("SELECT * FROM acquisition_outbound_events WHERE event_type='scout_queue_promotion'")).length,0);
     assert.equal((await q('SELECT * FROM api_usage_events')).length,2);
     assert.equal((await q(QUERIES.replenishmentDaily,[10,7]))[0].status,'blocked');
+    const [score]=await q(QUERIES.queueRecovery,[10,7]);
+    assert.deepEqual(score.failure,{stage:'internal_handoff',sqlState:'23514'});
+  });
+  await t.test('the scoped insert never repairs a held or unknown prospect or ignores a new hold',async()=>{
+    await reset();
+    const [legacy]=await q("INSERT INTO prospects(client_id,email,ao_outreach_review_required) VALUES (10,'held@example.org',true) RETURNING *");
+    const [unknown]=await q("INSERT INTO prospects(client_id,email) VALUES (10,'unknown@example.org') RETURNING *");
+    await q(`CREATE FUNCTION fixture_hold() RETURNS trigger LANGUAGE plpgsql AS $$
+      BEGIN NEW.ao_outreach_review_required := true; RETURN NEW; END $$;
+      CREATE TRIGGER fixture_hold BEFORE INSERT ON prospects FOR EACH ROW EXECUTE FUNCTION fixture_hold()`);
+    try {
+      await assert.rejects(run(),{code:'outreach_review_required'});
+      const [score]=await q(QUERIES.queueRecovery,[10,7]);
+      assert.deepEqual(score.failure,{stage:'outreach_hold',sqlState:null,code:'outreach_review_required'});
+      assert.equal(score.internal_handoff,false);
+      assert.deepEqual(await q('SELECT * FROM prospects ORDER BY email'),[legacy,unknown]);
+      assert.equal((await q('SELECT * FROM companies')).length,0);
+    } finally {
+      await q('DROP TRIGGER fixture_hold ON prospects; DROP FUNCTION fixture_hold()');
+    }
   });
   // Exercise ordinary admission and the real scheduled path. Only the clock,
   // first-party source pages and provider transports are synthetic.
@@ -972,7 +995,24 @@ async function fixture(t,intakeOnly,early=false) {
     const snapshot=async()=>queueHash(await q(`SELECT id,payload FROM acquisition_outbound_events
       WHERE event_type LIKE 'scout_queue_%' ORDER BY id`));
     off();
-    if(intakeOnly)runtime=await require('./helpers/scoutOrdinaryIntake.cjs').restrictedRuntime(sub,local,q);
+    if(intakeOnly){
+      runtime=await require('./helpers/scoutOrdinaryIntake.cjs').restrictedRuntime(sub,local,q);
+      const verticals=require('../utils/replenishmentVertical').missionCompatibleVerticals({
+        missionSegments:structuredMission.market.eligibleSubsegments,
+      });
+      assert.deepEqual(verticals,['property_manager','commercial_office','dealership','school',
+        'campus','manufacturer','warehouse','restaurant']);
+      const tx=await runtime.connect();
+      try {
+        await tx.query('BEGIN');
+        const applied=await tx.query(`INSERT INTO prospects (client_id,vertical,ao_outreach_review_required)
+          SELECT 10,vertical,false FROM unnest($1::text[]) AS vertical RETURNING vertical`,[verticals]);
+        assert.deepEqual(applied.rows.map(r=>r.vertical),verticals);
+        await assert.rejects(tx.query('SELECT id FROM verifier_call_log'),{code:'42501'});
+      } finally {
+        try { await tx.query('ROLLBACK'); } finally { tx.release(); }
+      }
+    }
     await cliRun('apply',null,digest);
     const first=packets[0];
     await enter(first,(await processAdmission(db,first)).planHash);
@@ -1059,19 +1099,34 @@ async function fixture(t,intakeOnly,early=false) {
       dayAt('2026-12-20','16:01');
       env.SCOUT_ANCHOR_FACILITY_RECOVERY_ENABLED='true';
       env.EMMETT_AUTOSEND_ENABLED='false';
-      const ordinary=require('./helpers/scoutOrdinaryIntake.cjs');
+      const {prepareDiscoveredPacket}=require('../services/scoutQueueIntake');
       const intake=require('../services/maxOutboundControlLoop').intakeOrdinaryCandidate;
+      const {scope}=await P.binding(db,source);
       const reviews=[];
       let closureReleaseReceipt;
-      for(const n of [3,4,5]){
-        const packet=ordinary.synthetic(n,source,html);
+      const discoveries=[
+        {companyName:'Maple Works',website:'https://maple-works.example.org/',address:'14 Elm Street, Manchester, NH 03101',
+          premise:'manufacturing facility'},
+        {companyName:'Cedar Forwarding',website:'https://cedar-forwarding.example.org/',address:'88 Granite Road, Bedford, NH 03110',
+          premise:'distribution facility'},
+        {companyName:'Pine Assembly',website:'https://pine-assembly.example.org/',address:'51 River Road, Nashua, NH 03060',
+          premise:'manufacturing facility'},
+      ];
+      for(const [index,candidate] of discoveries.entries()){
+        const sourceUrl=candidate.website;
+        const body='<html><body><p>'+candidate.companyName+' operates a '+candidate.premise+' at '+candidate.address+
+          '.</p><p>Our facilities director manages janitorial contracts.</p></body></html>';
+        html.set(sourceUrl,body);
+        const packet=prepareDiscoveredPacket({candidate,originals:[{
+          sourceUrl,html:body,capturedAt:'2026-12-20T08:00:00Z',
+        }],previousAuthority:source,scope,now:new Date(time)});
         const {planHash}=await intake(db,packet,null,manager);
         const marker={...fresh.marker(actor,'scout_queue_intake'),planHash};
         await q(`INSERT INTO "session" VALUES($1,now()+interval '1 hour',$2)
           ON CONFLICT(sid) DO UPDATE SET sess=EXCLUDED.sess`,[manager.sessionId,{freshConfirmation:marker}]);
         const receipt=await intake(db,packet,{planHash},manager);
         reviews.push(receipt.review);
-        if(n===3){
+        if(index===0){
           [closureReleaseReceipt]=await q("SELECT * FROM acquisition_outbound_events WHERE event_type='scout_ordinary_intake'");
           assert.equal(closureReleaseReceipt.payload.release,seal.payload.release);
           env.RENDER_GIT_COMMIT='b'.repeat(40);
@@ -1124,11 +1179,10 @@ async function fixture(t,intakeOnly,early=false) {
       assert.equal((await require('../services/scoutQueueRecovery').runScheduled(db)).status,'already_claimed');
       require.cache[require.resolve('../services/scoutQueueRecovery')].exports=recovery;
       dayAt(manifest.days[1]);
+      assert.equal((await tick()).status,'replenished');
+      dayAt(manifest.days[2]);
       verifierReply={status:'undeliverable'};
       assert.equal((await tick()).reason,'email_not_verified');
-      dayAt(manifest.days[2]);
-      verifierReply={status:'deliverable'};
-      assert.equal((await tick()).status,'replenished');
       for(const day of manifest.days.slice(3)){
         dayAt(day);
         assert.equal((await tick()).status,'observation_only');
@@ -1137,16 +1191,30 @@ async function fixture(t,intakeOnly,early=false) {
       await assert.rejects(run(),{code:'scout_queue_outside_window'});
       off();
       const scores=(await q(QUERIES.queueRecovery,[10,30])).filter(x=>x.release===auth.release).sort((x,y)=>x.day.localeCompare(y.day));
-      assert.deepEqual(scores.map(x=>x.status),['replenished','zero_yield','replenished','observation_only','observation_only']);
-      assert.deepEqual(scores.map(x=>x.internal_handoff),[true,false,true,false,false]);
+      assert.deepEqual(scores.map(x=>x.status),['replenished','replenished','zero_yield','observation_only','observation_only']);
+      assert.deepEqual(scores.map(x=>x.internal_handoff),[true,true,false,false,false]);
       assert.deepEqual(scores.map(x=>x.hunter),[1,1,1,0,0]);
       assert.deepEqual(scores.map(x=>x.bouncer),[1,1,1,0,0]);
-      assert.deepEqual(scores.map(x=>x.contact_resolution?.verification),['valid','invalid','valid',undefined,undefined]);
+      assert.deepEqual(scores.map(x=>x.contact_resolution?.verification),['valid','valid','invalid',undefined,undefined]);
       assert.equal(scores.reduce((sum,x)=>sum+x.other_providers+x.held,0),0);
       assert.deepEqual([hunter,bouncer],[5,3]);
       assert.deepEqual(await W.headroom(db),{hunter:0,bouncer:2,reservedMicros:143500,remainingMicros:1856500,blocked:0});
       assert.equal((await q(QUERIES.replenishmentDaily,[10,30])).reduce((n,r)=>n+r.new_qualified_inventory,0),2);
       assert.equal((await q('SELECT * FROM prospects')).length,2);
+      assert.deepEqual(await q('SELECT vertical,ao_outreach_review_required FROM prospects ORDER BY vertical'),[
+        {vertical:'manufacturer',ao_outreach_review_required:false},
+        {vertical:'warehouse',ao_outreach_review_required:false},
+      ]);
+      const handoffs=await q(`SELECT count(*)::int receipts,count(DISTINCT e.xmin::text)::int transactions,
+          count(DISTINCT e.payload->>'prospectId')::int prospects
+        FROM acquisition_outbound_events e
+        JOIN (SELECT payload->>'fence' AS fence,xmin AS tx FROM acquisition_outbound_events
+          WHERE event_type='scout_queue_handoff' AND payload->>'destination'='clean_inventory') h
+        ON h.fence=e.payload->>'fence' AND h.tx=e.xmin
+        JOIN prospects p ON p.id::text=e.payload->>'prospectId' AND p.xmin=e.xmin AND p.client_id=10
+        JOIN companies c ON c.id=p.company_id AND c.xmin=p.xmin AND c.client_id=10
+        WHERE e.event_type IN ('scout_queue_handoff','scout_queue_promotion','scout_queue_outcome')`);
+      assert.deepEqual(handoffs,[{receipts:6,transactions:2,prospects:2}]);
       assert.equal((await q('SELECT * FROM acquisition_outbound_items')).length,0);
       assert.equal((await q("SELECT * FROM acquisition_outbound_events WHERE event_type='scout_queue_observation'")).length,2);
       const successor=(await P.binding(db)).program;
