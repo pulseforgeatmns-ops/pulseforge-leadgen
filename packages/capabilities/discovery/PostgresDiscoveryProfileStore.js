@@ -5,6 +5,7 @@
  * Profiles are immutable once used — edits create a new version row.
  */
 
+const { Pool, Client } = require('pg');
 const { buildDiscoveryProfile } = require('./types');
 const { seedDiscoveryProfiles } = require('./seedProfiles');
 const { bumpVersion } = require('./DiscoveryProfileStore');
@@ -73,16 +74,57 @@ class PostgresDiscoveryProfileStore {
 
   async seedIfEmpty() {
     await this.ensureSchema();
-    const { rows } = await this._pool.query(
-      `SELECT COUNT(*)::int AS n FROM discovery_profiles`
-    );
-    if (rows[0] && rows[0].n > 0) return { seeded: 0 };
-    let seeded = 0;
-    for (const profile of seedDiscoveryProfiles()) {
-      await this._insert(profile);
-      seeded += 1;
+    const pooled = this._pool instanceof Pool;
+    if (!pooled && !(this._pool instanceof Client)) {
+      throw new Error('Discovery initialization requires a PostgreSQL pool or connected client');
     }
-    return { seeded };
+    const client = pooled ? await this._pool.connect() : this._pool;
+    let scope;
+    let cleanupError;
+    try {
+      if (!pooled) {
+        // SAVEPOINT distinguishes a caller-owned transaction from an idle
+        // connected client without committing work that belongs to the caller.
+        try {
+          await client.query('SAVEPOINT discovery_profile_seed');
+          scope = 'savepoint';
+        } catch (error) {
+          if (error.code !== '25P01') throw error;
+        }
+      }
+      if (scope === 'savepoint') {
+        const { rows: [isolation] } = await client.query('SHOW transaction_isolation');
+        if (!['read committed', 'read uncommitted'].includes(isolation.transaction_isolation)) {
+          throw new Error('Discovery initialization requires a fresh READ COMMITTED snapshot');
+        }
+      } else {
+        await client.query('BEGIN ISOLATION LEVEL READ COMMITTED');
+        scope = 'transaction';
+      }
+      // Do not combine the lock and the emptiness check in one statement:
+      // a waiter must take its read snapshot after the first writer commits.
+      await client.query("SELECT pg_advisory_xact_lock(hashtextextended('pulseforge:spec-024:discovery-library', 0))");
+      const { rows: [count] } = await client.query('SELECT COUNT(*)::int AS n FROM discovery_profiles');
+      const profiles = count.n === 0 ? seedDiscoveryProfiles() : [];
+      for (const profile of profiles) await this._insert(profile, client);
+      await client.query(scope === 'savepoint' ? 'RELEASE SAVEPOINT discovery_profile_seed' : 'COMMIT');
+      return { seeded: profiles.length };
+    } catch (error) {
+      try {
+        if (scope === 'savepoint') {
+          await client.query('ROLLBACK TO SAVEPOINT discovery_profile_seed');
+          await client.query('RELEASE SAVEPOINT discovery_profile_seed');
+        } else if (scope === 'transaction') {
+          await client.query('ROLLBACK');
+        }
+      } catch (rollbackError) {
+        cleanupError = rollbackError;
+        throw new AggregateError([error, rollbackError], 'Discovery seed and rollback failed');
+      }
+      throw error;
+    } finally {
+      if (pooled) client.release(cleanupError);
+    }
   }
 
   async get(id, version) {
@@ -202,9 +244,9 @@ class PostgresDiscoveryProfileStore {
     return buildDiscoveryProfile(profile);
   }
 
-  async _insert(profile) {
+  async _insert(profile, db = this._pool) {
     const p = buildDiscoveryProfile(profile);
-    await this._pool.query(
+    await db.query(
       `INSERT INTO discovery_profiles (
         id, version, name, description, tenant_id, client_ids,
         industry_targets, geography, target_count,
