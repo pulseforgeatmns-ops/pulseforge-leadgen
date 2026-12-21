@@ -691,19 +691,21 @@ async function fixture(t,intakeOnly,early=false) {
       assert.deepEqual(ids,[{prospect:String(crm.id)},{prospect:String(crm.id)}]);
     }
   });
-  await t.test('duplicate CRM contact or suppressed winner stops before Bouncer without falling through',async()=>{
-    for(const duplicate of [true,false]){
+  await t.test('duplicate, held or suppressed winner stops before Bouncer without falling through',async()=>{
+    for(const [reviewState,reason] of [[false,'duplicate_contact'],[null,'ownership'],[null,'contact']]){
+      const duplicate=reason!=='contact';
       const domain=await contactCase('warehouse',[['taylor','Warehouse Mgr'],['lee','Co-Founder']]);
       const email='taylor@'+domain;
       duringLookup=async()=>{
         if(duplicate) {
           await q("INSERT INTO companies(client_id,name,domain) VALUES(10,'Existing','different.example')");
-          await q('INSERT INTO prospects(client_id,company_id,email) SELECT 10,id,$1 FROM companies',[email]);
+          await q('INSERT INTO prospects(client_id,company_id,email,ao_outreach_review_required) SELECT 10,id,$1,$2 FROM companies',
+            [email,reviewState]);
         } else {
           await q("INSERT INTO acquisition_outbound_lifecycle VALUES ('10',null,true,'dnc',$1)",[email]);
         }
       };
-      await assert.rejects(run(),{code:duplicate?'scout_queue_duplicate_contact':'scout_queue_contact'});
+      await assert.rejects(run(),{code:'scout_queue_'+reason});
       assert.deepEqual([hunter,bouncer],[1,0]);
       const [score]=await q(QUERIES.queueRecovery,[10,7]);
       assert.equal((await checkReceipt('blocked',score.reason,'not_attempted')).selectedRole,'warehouse');
