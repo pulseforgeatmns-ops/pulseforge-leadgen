@@ -1799,7 +1799,7 @@
     `;
     els.error.querySelector('[data-cd-action="retry"]')?.addEventListener('click', () => {
       if (options.identityMissing) return window.location.reload();
-      loadDeck({ force: true });
+      requestDeck({ force: true });
     });
     els.error.querySelector('[data-cd-action="view-last"]')?.addEventListener('click', () => {
       const cached = readCache();
@@ -1911,7 +1911,7 @@
             body: JSON.stringify({ status: 'resolved' }),
           });
           if (!res.ok) throw new Error('Resolve failed');
-          await loadDeck({ force: true });
+          await requestDeck({ force: true });
         } catch (err) {
           console.error('[command-deck] resolve', err);
           setStatus('Could not resolve escalation');
@@ -4114,7 +4114,7 @@
             );
             announce(`Mission ${action.replace(/_/g, ' ')} recorded.`);
             await openMissionWorkspace(missionId);
-            loadDeck({ force: true });
+            requestDeck({ force: true });
           } catch (err) {
             announce(err.message || 'Review failed');
           }
@@ -4182,7 +4182,7 @@
             );
             announce('Retrying Discovery.');
             await openMissionWorkspace(missionId);
-            loadDeck({ force: true });
+            requestDeck({ force: true });
           } catch (err) {
             announce(err.message || 'Retry failed');
           }
@@ -4196,7 +4196,7 @@
             );
             announce('Mission cancelled.');
             await openMissionWorkspace(missionId);
-            loadDeck({ force: true });
+            requestDeck({ force: true });
           } catch (err) {
             announce(err.message || 'Cancel failed');
           }
@@ -4239,7 +4239,7 @@
             );
             announce('Prospect list imported. Mission resumed.');
             await openMissionWorkspace(missionId);
-            loadDeck({ force: true });
+            requestDeck({ force: true });
           } catch (err) {
             if (importError) {
               importError.hidden = false;
@@ -4940,7 +4940,7 @@
       }
       renderSuggestions(result.suggestions || []);
       if (result.route === 'mission' || (result.mission && result.mission.id)) {
-        loadDeck({ force: true });
+        requestDeck({ force: true });
       }
     } catch (err) {
       thinking.clear();
@@ -5319,25 +5319,30 @@
 
   function startInitialDeck() {
     if (!domReady || !shellReady || initialLoadHandled) return;
-    loadDeck();
+    requestDeck();
   }
 
-  async function loadDeck(options = {}) {
+  function requestDeck(options = {}) {
     if (!domReady || !shellReady) return;
     // A refresh or tenant change that got here first owns the initial load.
     initialLoadHandled = true;
-    const generation = ++deckLoadGeneration;
-    const requestTenant = activeDeckTenantId();
     // /api/me authenticates the session. Some read-only shell contexts
     // have a role but no operator ID for persisting layout preferences.
     const user = window.PulseforgeShell?.context?.user;
-    if (!user?.role || user.active === false || !requestTenant) {
+    if (!user?.role || user.active === false || !activeDeckTenantId()) {
+      deckLoadGeneration += 1;
       currentModel = null;
       clearSections();
       setStatus('');
       showError({ identityMissing: true });
       return;
     }
+    return loadDeck(options);
+  }
+
+  async function loadDeck(options = {}) {
+    const generation = ++deckLoadGeneration;
+    const requestTenant = activeDeckTenantId();
     currentModel = null;
     setStatus(options.force ? 'Retrying…' : 'Assembling today’s briefing…');
     hideError();
@@ -5547,7 +5552,7 @@
     mxPendingComposerFiles = []; renderMxComposerChips();
     spreadsheetReview.loadScope().catch(err => appendSystemMessage(err.message));
     try {
-      await loadDeck();
+      await requestDeck();
     } catch (err) {
       console.error('[command-deck] tenant reload failed:', err);
     }
@@ -5566,8 +5571,8 @@
     openWorkspaceFromAction({ page:'command-deck', context:'sketch_objective',
       objectiveId:event.detail?.objectiveId });
   });
-  document.addEventListener('pulseforge:living-refresh', () => loadDeck({ force: true }));
-  document.addEventListener('pulseforge:content-reviewed', () => loadDeck({ force: true }));
+  document.addEventListener('pulseforge:living-refresh', () => requestDeck({ force: true }));
+  document.addEventListener('pulseforge:content-reviewed', () => requestDeck({ force: true }));
   document.addEventListener('pulseforge:review-will-render', () => closeWorkspace(true));
   document.addEventListener('pulseforge:tenant-changed', applyClientCommandDeckPresentation);
   document.addEventListener('pulseforge:tenant-changed', onTenantChanged);
