@@ -1114,13 +1114,15 @@ async function fixture(t,intakeOnly,early=false) {
     if(intakeOnly){dayAt(days[1]);assert.equal((await run()).reason,'email_unresolved')}
     if(early) return exerciseClosure();
     async function exerciseClosure() {
+      const releaseA='a'.repeat(40), releaseB='b'.repeat(40), releaseC='c'.repeat(40);
+      assert.equal(bootstrap.release,releaseA);
       // Different binaries for the original claims and this disabled deployment.
       const held={previousAuthority:source};
       const preview=()=>cliRun('plan-close',held);
       const close=d=>cliRun('apply-close',held,d);
       await assert.rejects(preview(),{code:'scout_queue_controls'});
       off();
-      env.RENDER_GIT_COMMIT='b'.repeat(40);
+      env.RENDER_GIT_COMMIT=releaseB;
       dayAt(days[1],'22:14');
       await assert.rejects(preview(),{code:'scout_queue_closure_time'});
       dayAt(days[2],'22:00');
@@ -1135,6 +1137,8 @@ async function fixture(t,intakeOnly,early=false) {
       await q("INSERT INTO acquisition_outbound_events SELECT (jsonb_populate_record(null::acquisition_outbound_events,$1)).*",[missing]);
       const outcome=original.find(x=>x.event_type==='scout_queue_outcome');
       const later=original.find(x=>x.event_type==='scout_queue_claim' && x.payload.index===1);
+      assert.deepEqual(original.filter(x=>x.event_type==='scout_queue_claim').map(x=>x.payload.release),
+        [releaseA,releaseA]);
       const restore=async row=>q('UPDATE acquisition_outbound_events SET payload=$1 WHERE id=$2',[row.payload,row.id]);
       await q("UPDATE acquisition_outbound_events SET payload=payload||'{\"halted\":true}' WHERE id=$1",[outcome.id]);
       await assert.rejects(preview(),{code:'scout_queue_prior_hold'});
@@ -1174,20 +1178,49 @@ async function fixture(t,intakeOnly,early=false) {
       arm(bootstrap);
       await assert.rejects(run(),{code:'scout_queue_program'});
       off();
-      env.RENDER_GIT_COMMIT='b'.repeat(40);
+      env.RENDER_GIT_COMMIT=releaseB;
       dayAt('2026-12-20','16:01');
       env.SCOUT_ANCHOR_FACILITY_RECOVERY_ENABLED='true';
       env.EMMETT_AUTOSEND_ENABLED='false';
       const ordinary=require('./helpers/scoutOrdinaryIntake.cjs');
       const intake=require('../services/maxOutboundControlLoop').intakeOrdinaryCandidate;
       const reviews=[];
-      let closureReleaseReceipt;
+      assert.equal(seal.payload.release,releaseB);
+      let closureReleaseReceipt, firstRow, originalBytes;
+      const receipts=async()=> (await runtime.query(`SELECT * FROM acquisition_outbound_events
+        WHERE tenant_id='10' AND event_type='scout_ordinary_intake' ORDER BY id`)).rows;
+      const bytes=async()=> (await runtime.query('SELECT to_jsonb(e)::text AS body FROM acquisition_outbound_events e WHERE id=$1',
+        [closureReleaseReceipt.id])).rows[0].body;
+      const queueRows=async domain=>(await runtime.query(
+        'SELECT * FROM scout_unenriched WHERE client_id=10 AND domain=$1',[domain])).rows;
       for(const n of [3,4,5]){
         const packet=ordinary.synthetic(n,source,html);
-        const {planHash}=await intake(db,packet,null,manager);
+        const {planHash,packet:ignored,applied:pending,...plan}=await intake(db,packet,null,manager);
+        assert.equal(plan.release,n===3?releaseB:releaseC);
+        assert.equal(queueHash(plan),planHash);
+        if(n===4){
+          const stale=queueHash({...plan,release:releaseB});
+          await q('UPDATE "session" SET sess=$2 WHERE sid=$1',[manager.sessionId,
+            {freshConfirmation:{...fresh.marker(actor,'scout_queue_intake'),planHash:stale}}]);
+          for(const hash of [stale,planHash])
+            await assert.rejects(intake(db,packet,{planHash:hash},manager),{code:'scout_queue_confirmation'});
+        }
         const marker={...fresh.marker(actor,'scout_queue_intake'),planHash};
         await q(`INSERT INTO "session" VALUES($1,now()+interval '1 hour',$2)
           ON CONFLICT(sid) DO UPDATE SET sess=EXCLUDED.sess`,[manager.sessionId,{freshConfirmation:marker}]);
+        if(n===5){
+          const url=packet.pages[0].sourceUrl;
+          const captured=html.get(url);
+          html.set(url,captured+' changed');
+          try {
+            await assert.rejects(intake(db,packet,{planHash},manager),{code:'scout_queue_source_changed'});
+          } finally { html.set(url,captured); }
+          assert.deepEqual(await queueRows(packet.company.domain),[]);
+          assert.equal((await receipts()).length,2);
+          await assert.rejects(intake(db,packet,{planHash},manager),{code:'scout_queue_confirmation'});
+          await q('UPDATE "session" SET sess=$2 WHERE sid=$1',[manager.sessionId,
+            {freshConfirmation:{...fresh.marker(actor,'scout_queue_intake'),planHash}}]);
+        }
         if(n===4) {
           // Reject the receipt after insertion, then require fresh confirmation.
           await q(`ALTER TABLE acquisition_outbound_events ADD CONSTRAINT reject_receipt
@@ -1230,23 +1263,68 @@ async function fixture(t,intakeOnly,early=false) {
           assert.equal(durable.rowCount,1);
           await assert.rejects(intake(db,packet,{planHash},manager),{code:'scout_queue_intake_history'});
           assert.deepEqual((await inspect()).rows,durable.rows);
+          const events=await receipts();
+          const rows=await queueRows(packet.company.domain);
+          assert.equal(events.length,1);
+          assert.equal(rows.length,1);
+          [closureReleaseReceipt]=events;
+          [firstRow]=rows;
+          const proof=closureReleaseReceipt.payload;
+          assert.equal(proof.release,seal.payload.release);
+          assert.equal(proof.planHash,planHash);
+          assert.equal(proof.queueId,firstRow.id);
+          assert.equal(proof.company,firstRow.company);
+          assert.equal(proof.domain,firstRow.domain);
+          assert.equal(proof.review.queueHash,queueHash(firstRow));
+          assert.deepEqual(proof.review,durable.rows[0].review);
+          originalBytes=await bytes();
           reviews.push(durable.rows[0].review);
+          env.RENDER_GIT_COMMIT=releaseC;
           continue;
         }
         const receipt=await intake(db,packet,{planHash},manager);
         reviews.push(receipt.review);
-        if(n===3){
-          [closureReleaseReceipt]=await q("SELECT * FROM acquisition_outbound_events WHERE event_type='scout_ordinary_intake'");
-          assert.equal(closureReleaseReceipt.payload.release,seal.payload.release);
-          env.RENDER_GIT_COMMIT='b'.repeat(40);
-        }
+        const events=await receipts();
+        assert.equal(events.length,n-2);
+        const current=events.filter(e=>e.payload.planHash===planHash);
+        assert.equal(current.length,1);
+        assert.equal(current[0].payload.release,releaseC);
+        assert.deepEqual(current[0].payload.review,receipt.review);
       }
       const next={...held,start:'2026-12-21',reviews};
+      const counts=async()=> (await runtime.query(`SELECT
+        (SELECT count(*) FROM api_usage_events) reservations,
+        (SELECT count(*) FROM acquisition_outbound_items) outbound,
+        (SELECT count(*) FROM scout_unenriched) queued,
+        (SELECT count(*) FROM acquisition_outbound_events) events`)).rows;
+      const beforePlan=await counts();
+      sub.diagnostic('006U mixed-release planning after verified A/B/C intake');
       const manifest=await cliRun('plan-window',next);
+      assert.equal(manifest.release,releaseC);
+      assert.deepEqual(await counts(),beforePlan);
+      assert.equal(await bytes(),originalBytes);
+      env.RENDER_GIT_COMMIT='d'.repeat(40);
+      await assert.rejects(cliRun('plan-window',next),{code:'scout_queue_intake_receipt'});
+      env.RENDER_GIT_COMMIT=releaseC;
+      const ctx=await P.binding(db,source);
+      const {requireReceipt}=require('../services/scoutQueueIntake');
+      const check=({program=ctx.program,keys=ctx.keys,row=firstRow,item=reviews[0],
+        previous=closureReleaseReceipt.payload.previous,origin=releaseB})=>
+        requireReceipt(runtime,{program,keys},row,item,previous,origin);
+      await check({});
+      for(const patch of [{program:{...ctx.program,mode:'shadow'}},{program:{...ctx.program,id:'other'}},
+        {keys:{...ctx.keys,tenantId:'13'}},{previous:'f'.repeat(64)},{origin:null},{origin:releaseA},
+        {row:{...firstRow,id:'0'}},{item:reviews[1]}])
+        await assert.rejects(check(patch),{code:'scout_queue_intake_receipt'});
+      assert.deepEqual(await counts(),beforePlan);
       assert.deepEqual(manifest.requested,{hunter:3,bouncer:3,maxMicros:94500});
       assert.deepEqual(manifest.days,['2026-12-21','2026-12-22','2026-12-23','2026-12-24','2026-12-25']);
       assert.equal(manifest.expiresAt,'2026-12-25T22:15:00.000Z');
       const applied=await cliRun('apply-window',next,manifest.digest);
+      assert.equal(applied.release,releaseC);
+      assert.equal((await P.binding(db)).window.release,releaseC);
+      assert.equal(await bytes(),originalBytes);
+      assert.equal((await receipts()).length,3);
       assert.deepEqual((await q('SELECT * FROM acquisition_outbound_events WHERE id=$1',
         [closureReleaseReceipt.id]))[0],closureReleaseReceipt);
       sub.mock.timers.enable({apis:['Date'],now:Date.parse(time)});
