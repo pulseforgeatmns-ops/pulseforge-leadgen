@@ -63,6 +63,7 @@ for(const phase of [0,5]) test('concurrent probes return immediately while phase
   assert.equal(state.sql,2);
   assert.equal(state.started,1);
   assert.deepEqual(state.phases,PHASES);
+  console.log(JSON.stringify({heldPhase:PHASES[phase],beforeRelease:probes,afterRelease:[healthy,healthy],sql:[pending.sql,state.sql],phases:state.phases}));
 });
 
 for(const [index,phase] of PHASES.entries()) test('failure at '+phase+' stays unready',async t=>{
@@ -79,6 +80,7 @@ for(const [index,phase] of PHASES.entries()) test('failure at '+phase+' stays un
     {phase,outcome:'failed',sqlstate:'23514'},
   ]);
   assert.doesNotMatch(JSON.stringify(state.logs),/private|parameter/);
+  console.log(JSON.stringify({failedPhase:phase,http:[unavailable,unavailable],sql:state.sql,phases:state.logs.map(e=>e[1])}));
 });
 
 for(const special of ['reject','true',1,null,false]) test('unready on startup result '+JSON.stringify(special),async t=>{
@@ -104,4 +106,6 @@ test('database recovery is probed freshly and healthy and failed processes stay 
   assert.deepEqual([healthyState.sql,failedState.sql],[3,0]);
   assert.deepEqual([healthyState.started,failedState.started],[1,1]);
   assert.doesNotMatch(JSON.stringify([healthyState.logs,failedState.logs]),/private|parameter/);
+  console.log(JSON.stringify({healthyProcess:[healthy,[503,'database unavailable'],healthy],
+    failedProcess:[unavailable,unavailable],sql:[healthyState.sql,failedState.sql]}));
 });
