@@ -64,7 +64,8 @@ class PostgresMissionStore {
 
   async ensureSchema() {
     if (this._ensured) return;
-    if (process.env.PF_PREPARED_RUNTIME_SCHEMA === '1') {
+    if (process.env.PF_PREPARED_RUNTIME_SCHEMA === '1'
+        || require('../../utils/runtimeSchema').managedSchema()) {
       const ready = require('../../utils/preparedRuntimeSchema');
       await ready.requireColumns(this._pool, 'missions', [
         'id', 'tenant_id', 'client_id', 'type', 'status', 'objective_text',
