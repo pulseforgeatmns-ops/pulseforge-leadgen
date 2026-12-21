@@ -259,6 +259,24 @@ test('promotion schema lifecycle on disposable native PostgreSQL', { timeout: 60
     } finally { await client.query('ROLLBACK'); client.release(); }
   });
 
+  await t.test('legacy caller owns both the schema and company transaction', async () => {
+    const { pool } = await fixture();
+    const { findOrCreateCompanyForClient } = freshHelpers();
+    const client = await pool.connect();
+    try {
+      for (const commit of [false, true]) {
+        await client.query('BEGIN');
+        const input = { name: 'Caller Owned', domain: 'caller.example', clientId: 10 };
+        const id = await findOrCreateCompanyForClient(input, client, true);
+        assert.equal((await client.query(columnsSql)).rows[0].n, 3);
+        assert.deepEqual((await client.query('SELECT id FROM companies')).rows, [{ id }]);
+        await client.query(commit ? 'COMMIT' : 'ROLLBACK');
+        assert.equal((await pool.query(columnsSql)).rows[0].n, commit ? 3 : 0);
+        assert.deepEqual((await pool.query('SELECT id FROM companies')).rows, commit ? [{ id }] : []);
+      }
+    } finally { await client.query('ROLLBACK'); client.release(); }
+  });
+
   await t.test('a rejected native ALTER is propagated, cleared, and retried', async () => {
     const { pool } = await fixture();
     const { ensureBusinessNameShortColumns } = freshHelpers();

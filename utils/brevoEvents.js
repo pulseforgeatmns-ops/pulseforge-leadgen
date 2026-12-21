@@ -149,6 +149,31 @@ function recipientEmail(payload = {}) {
   );
 }
 
+// A webhook identifies one mailbox. Every supplied alias must attest to it;
+// an unusable member cannot be discarded in favor of another field.
+function webhookRecipient(payload) {
+  const fields = (object, keys) => keys.filter(k => Object.hasOwn(object, k)).map(k => object[k]);
+  const pending = fields(payload, ['email', 'recipient', 'rcpt', 'to']);
+  let recipient = '';
+  while (pending.length) {
+    const value = pending.pop();
+    if (value && typeof value === 'object') {
+      const members = Array.isArray(value) ? value : fields(value, ['email', 'address', 'mail']);
+      if (!members.length) return '';
+      for (const member of members) pending.push(member);
+      continue;
+    }
+    if (typeof value !== 'string' || /[\r\n]/.test(value)) return '';
+    const raw = value.trim();
+    const display = raw.match(/^(?:"[^"<>@]*"|[^<>@,;]*)\s*<([^<>]+)>$/);
+    const address = normalizeEmail(display ? display[1] : raw);
+    if (!/^[^\s<>,;@"\x00-\x1f]+@[^\s<>,;@"\x00-\x1f]+$/.test(address) ||
+        (recipient && address !== recipient)) return '';
+    recipient = address;
+  }
+  return recipient;
+}
+
 function senderEmail(payload = {}) {
   return extractEmail(
     payload.from ||
@@ -397,7 +422,7 @@ async function insertBrevoEvent(rawPayload = {}, dbPool = pool, { webhook = fals
   await ensureOutboundExecutionSchema(dbPool);
   await ensureSenderIdentityEventSchema(dbPool);
   const payload = rawPayload || {};
-  const recipient = recipientEmail(payload);
+  const recipient = webhook ? webhookRecipient(payload) : recipientEmail(payload);
   const type = internalEventType(payload);
   if (!recipient || !type) {
     return { inserted: false, skipped: true, reason: 'missing_email_or_event_type' };

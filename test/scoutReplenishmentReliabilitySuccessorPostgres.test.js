@@ -73,7 +73,7 @@ test('one atomic shadow replacement and no inherited execution authority',{timeo
   let corrupt=false;
   t.mock.method(canary,'receipt',async store=>{
     const {mode}=await store.one('SELECT mode FROM acquisition_outbound_programs WHERE id=$1',[retired]);
-    return {programMode:mode,executionId:'amo_send_2c89d45b-755a-4212-b359-45ee4365b67e',authority:'consumed',
+    return {programMode:mode,retryAllowed:false,revision:'revision',approvalId:'approval',brevoMessageId:'<fixture>',executionId:'amo_send_2c89d45b-755a-4212-b359-45ee4365b67e',authority:'consumed',
       attempts:1,canonicalSends:1,accepted:true,events:{delivered:mode==='revoked'&&corrupt?0:1}};
   });
   await assert.rejects(run(),{code:'scout_queue_cycle_evidence'});
@@ -81,6 +81,7 @@ test('one atomic shadow replacement and no inherited execution authority',{timeo
     '{"cycleId":"cycle"}','{"observation":true}')`,[record,predecessor,targetingHash]);
   await assert.rejects(run(),{code:'scout_queue_cycle_evidence'});
   await q("INSERT INTO acquisition_outbound_events(id,tenant_id,program_id,event_type,payload) VALUES($1,'10','old','max_outbound_control',$2)",[control,old]);
+  await require('./helpers/delivery006n.cjs')(pool,predecessor,cli,release,digest);
   const plan=await cli.main(pool,['plan',release]);
   assert.equal(plan.applied,false);
   assert.equal((await q('SELECT id FROM acquisition_missions')).length,1);

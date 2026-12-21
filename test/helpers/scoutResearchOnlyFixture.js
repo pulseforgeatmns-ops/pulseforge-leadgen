@@ -33,10 +33,12 @@ const OUTBOUND_SUBSEGMENTS = Object.freeze(['realtor', 'str_manager', 'property_
 const OWNED_DOMAIN = 'owned-anchor-customer.example';
 
 // Started before any application module that captures the shared pool.
-async function startResearchOnlyHarness() {
+async function startResearchOnlyHarness({runtime=false} = {}) {
   const postgres = await startDisposablePostgres('scout-research-only-');
   const previous = Object.fromEntries(ENV_KEYS.map(key => [key, process.env[key]]));
-  Object.assign(process.env, ENV, { DATABASE_URL: postgres.connectionString });
+  const sharedUrl = new URL(postgres.connectionString);
+  if (runtime) sharedUrl.username = require('../../scripts/database/runtime-policy.cjs').ROLE;
+  Object.assign(process.env, ENV, { DATABASE_URL: runtime ? sharedUrl.href : postgres.connectionString });
   for (const key of ['ANCHOR_EMAIL_SCOPED_RESUME_ID', 'ANCHOR_EMAIL_RECOVERY_MANIFEST_ID', 'SCOUT_DURABLE_CANDIDATES_ENABLED',
     'SCOUT_LEGACY_COVERAGE_EPOCH_ENABLED']) delete process.env[key];
   const pool = createTrackedPostgresPool({ connectionString: postgres.connectionString, max: 10, connectionTimeoutMillis: 2000,
