@@ -8,7 +8,7 @@ f=$(realpath "$3")
 archive=$(realpath "$4")
 out=$(realpath -m "$5")
 lane=${6:-all}
-case "$lane" in all|red|traversal|regression) ;; *) exit 2;; esac
+case "$lane" in all|red|traversal|regression|archived) ;; *) exit 2;; esac
 
 g_sha=bd2095568b4159317f451ce87e923132166873e9
 g_tree=e40d632ced079aea059115eda9ec9c572ea49966
@@ -68,11 +68,17 @@ if [[ $lane == all || $lane == traversal ]]; then
   done
   attempt traversal-pair python3 "$here/verify-traversal.py" "$out"
 fi
-if [[ $lane == all || $lane == regression ]]; then
+if [[ $lane == all || $lane == regression || $lane == archived ]]; then
   for round in one two; do
-    attempt "legacy-$round" bash "$out/adapter/run.sh" "$candidate" "$archive" "$out/driver-$round" "$round"
+    if [[ $lane == archived ]]; then
+      attempt "legacy-$round" bash "$out/adapter/run.sh" "$candidate" "$archive" "$out/driver-$round" "$round"
+    else
+      attempt "legacy-$round" bash "$here/run-legacy.sh" "$out/adapter" "$candidate" "$out/archive" "$out/driver-$round" "$round"
+    fi
   done
   attempt legacy-pair python3 -B "$out/adapter/pair.py" "$out/driver-one" "$out/driver-two"
+fi
+if [[ $lane == all || $lane == regression ]]; then
   git -C "$candidate" show b3215df3a6c36cff47366090f9f8422504552afe:scripts/qualification006e/loopback.cjs > "$out/loopback.cjs"
   tests() (
     cd "$1"

@@ -23,10 +23,18 @@ own fixture and trace assertions. G's browser adapter uses only the clean
 H commit and tree in place of the original two identity guards. The main
 runner validates the archive digest and internal SHA-256 manifest before
 assembly. Both unchanged browser drivers run serially in each legacy
-round. The traversal driver runs separately on two other databases.
+round. The original driver explicitly expects an unavailable company on
+both selected prospects. Its disposable fixture blanks only those two
+company display names after inserting the real prospect links and before
+the cold snapshot. The per-round diff records that setup. The original
+driver stays byte-identical to 006Y. The supplemental driver keeps the
+named fixture and stays byte-identical to the tracked repo helper. Use
+the `archived` lane for the original unmodified fixture, where the
+unavailable-company assertions are expected to fail on a valid link.
+The positive traversal driver runs separately on two other databases.
 
 The traversal uses real session login, the active-tenant selector, real
-deck responses, Playwright-compatible Chromium input via Puppeteer,
+deck responses, Chromium input via Puppeteer,
 and PostgreSQL rows from the restricted fixture. The synthetic extras
 share one company, add a distinct same-name company, and cover blank,
 unlinked, unrelated and hostile names. The owner prepares these rows
