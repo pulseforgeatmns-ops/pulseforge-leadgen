@@ -1677,11 +1677,18 @@
     return active == null || String(tenantIdFromModel(model)) === active;
   }
 
-  function withoutCachedClarity(model) {
-    if (!model?.livingBrief) return model;
-    const livingBrief = { ...model.livingBrief };
-    delete livingBrief.clarity;
-    return { ...model, livingBrief };
+  function forBriefingCache(model) {
+    if (!model) return model;
+    const cached = { ...model };
+    if (model.livingBrief) {
+      cached.livingBrief = { ...model.livingBrief };
+      delete cached.livingBrief.clarity;
+    }
+    if (model.livingWorkspace) {
+      cached.livingWorkspace = { ...model.livingWorkspace };
+      delete cached.livingWorkspace.relatedCompanies;
+    }
+    return cached;
   }
 
   function readCache() {
@@ -1690,7 +1697,7 @@
       if (!raw) return null;
       const cached = JSON.parse(raw);
       // Scrub older cache entries too. Source evidence is never offline fallback.
-      cached.model = withoutCachedClarity(cached.model);
+      cached.model = forBriefingCache(cached.model);
       sessionStorage.setItem(CACHE_KEY, JSON.stringify(cached));
       if (!activeDeckTenantId() || !deckMatchesActiveTenant(cached.model)) return null;
       return cached;
@@ -1705,7 +1712,7 @@
         CACHE_KEY,
         JSON.stringify({
           savedAt: new Date().toISOString(),
-          model: withoutCachedClarity(model),
+          model: forBriefingCache(model),
         })
       );
     } catch (_err) {

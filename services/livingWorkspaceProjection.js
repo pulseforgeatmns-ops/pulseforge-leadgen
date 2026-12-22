@@ -100,13 +100,23 @@ async function readSource(fn) {
 async function buildLivingWorkspaceProjection({ req, pool }) {
   const db = readOnlyPool(pool);
   const { tenantId, clientId, role } = await resolveProjectionTenant(req, db);
+  const relatedCompanies = new Map();
   const prospects = role === 'client' ? { status: 'restricted', reason: 'prospect_workspace_role', objects: [] }
     : await readSource(async () => {
       const rows = await listProspectIdentitiesForProjection({ pool: db, clientId });
       return rows.map(row => {
         assertTenant(row.client_id, tenantId);
         if (row.related_company_id != null) assertTenant(row.related_company_client_id, tenantId);
-        if (row.company_id != null && row.related_company_id == null) throw forbidden('Cross-tenant or missing company reference');
+        if (row.company_id != null && (row.related_company_id == null
+          || String(row.company_id) !== String(row.related_company_id))) {
+          throw forbidden('Cross-tenant or missing company reference');
+        }
+        if (row.company_id != null && typeof row.related_company_name === 'string' && row.related_company_name.trim()) {
+          const recordId = String(row.related_company_id);
+          const id = identity(tenantId, 'company', recordId);
+          relatedCompanies.set(id, { id, type: 'company', tenantId, name: row.related_company_name,
+            source: { system: 'prospect_workspace', recordId, provenance: 'stored_record' } });
+        }
         const stage = deriveCanonicalStage(row);
         return object(tenantId, 'prospect', 'prospect_workspace', row,
           stage, {
@@ -150,6 +160,8 @@ async function buildLivingWorkspaceProjection({ req, pool }) {
     version: 'living_workspace_projection.v1', tenantId,
     outcomeContractSpec: buildLivingWorkspaceOutcomeObjects().spec,
     objects: [...prospects.objects, ...objectives.objects, ...missions.objects],
+    ...(prospects.status === 'available' && relatedCompanies.size
+      ? { relatedCompanies: [...relatedCompanies.values()] } : {}),
     sources: { prospects: { status: prospects.status, reason: prospects.reason || null },
       objectives: { status: objectives.status, reason: objectives.reason || null },
       missions: { status: missions.status, reason: missions.reason || null },

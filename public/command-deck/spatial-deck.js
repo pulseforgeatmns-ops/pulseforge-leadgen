@@ -71,6 +71,7 @@
   let canonicalTenant = null;
   let canonicalScope = null;
   let canonicalState = null;
+  let companyDetail = null;
   // Dormant Max navigation boundary. Live session binding is intentionally absent.
   let canonicalNavigationIdentity = null;
   let suppressCanonicalClick = false;
@@ -1172,7 +1173,45 @@
     paintCanonical();
   }
 
+  function companyFor(prospect, ref) {
+    if (prospect.type !== 'prospect' || ref?.type !== 'company'
+      || canonicalProjection.sources?.prospects?.status !== 'available'
+      || !Array.isArray(canonicalProjection.relatedCompanies)) return null;
+    const matches = canonicalProjection.relatedCompanies.filter(target => target?.id === ref.id);
+    if (matches.length !== 1) return null;
+    const [target] = matches;
+    const source = target.source;
+    if (target.type !== 'company' || target.tenantId !== canonicalTenant
+      || typeof target.name !== 'string' || !target.name.trim()
+      || source?.system !== 'prospect_workspace' || source.provenance !== 'stored_record'
+      || typeof source.recordId !== 'string' || !source.recordId.trim()
+      || target.id !== `${canonicalTenant}:company:${source.recordId}`) return null;
+    return target;
+  }
+
+  function renderCompanyDetail(prospect, company) {
+    const detail = el('section', 'lw-detail lw-company-detail');
+    const heading = el('h3', '', company.name);
+    heading.tabIndex = -1;
+    const back = el('button', 'lw-related-link lw-company-back', 'Back to prospect');
+    back.type = 'button';
+    back.addEventListener('click', () => {
+      if (!back.isConnected) return;
+      companyDetail = null;
+      paintCanonical();
+      [...els.canonical.querySelectorAll('.lw-company-link')]
+        .find(link => link.dataset.companyId === company.id)?.focus();
+    });
+    detail.append(el('p', 'lw-kicker', 'Company'), heading,
+      el('p', 'lw-source', `Linked from prospect ${objectTitle(prospect)} · CRM company record`), back);
+    return detail;
+  }
+
   function detailFor(item) {
+    if (companyDetail?.prospectId === item.id) {
+      const company = companyFor(item, companyDetail.ref);
+      if (company) return renderCompanyDetail(item, company);
+    }
     const detail = el('section', 'lw-detail');
     detail.append(el('p', 'lw-kicker', objectLabel(item)), el('h3', '', objectTitle(item)));
     const state = item.lifecycle?.status || item.state || 'Unavailable';
@@ -1186,6 +1225,21 @@
       const group = el('div', 'lw-related');
       group.append(el('h4', '', 'Related records'));
       for (const ref of related) {
+        const company = companyFor(item, ref);
+        if (company) {
+          const button = el('button', 'lw-related-link lw-company-link', `View company: ${company.name}`);
+          button.type = 'button';
+          button.dataset.companyId = company.id;
+          const model = canonicalProjection;
+          button.addEventListener('click', () => {
+            if (!button.isConnected || canonicalProjection !== model) return;
+            companyDetail = { prospectId: item.id, ref };
+            paintCanonical();
+            els.canonical.querySelector('.lw-company-detail h3')?.focus();
+          });
+          group.append(button);
+          continue;
+        }
         const target = canonicalById(ref?.id);
         if (target && String(target.tenantId) === canonicalTenant) {
           const button = el('button', 'lw-related-link', objectTitle(target));
@@ -1260,6 +1314,8 @@
     const objects = canonicalObjects();
     const selected = canonicalById(canonicalState.selectedId);
     const inspected = canonicalState.following ? selected : canonicalById(canonicalState.pinnedId);
+    const detailObject = canonicalState.mode === 'focus' ? selected : inspected;
+    if (companyDetail && companyDetail.prospectId !== detailObject?.id) companyDetail = null;
     document.body.classList.add('lw-active');
     els.deck.hidden = false;
     els.canonical.hidden = false;
@@ -1306,6 +1362,7 @@
 
   function renderCanonical(projection, { operatorId = null, activeTenant = null } = {}) {
     if (!els.deck) bindElements();
+    companyDetail = null;
     canonicalNavigationIdentity = null;
     if (!projection || !/^[1-9]\d*$/.test(String(projection.tenantId))
       || (activeTenant != null && String(projection.tenantId) !== String(activeTenant))) {
@@ -1333,6 +1390,7 @@
 
   function resetCanonical() {
     canonicalProjection = null; canonicalTenant = null; canonicalScope = null;
+    companyDetail = null;
     canonicalState = null; canonicalNavigationIdentity = null; suppressCanonicalClick = false;
     document.body.classList.remove('lw-active');
     delete document.body.dataset.lwMode;

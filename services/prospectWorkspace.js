@@ -530,9 +530,10 @@ async function listProspectIdentitiesForProjection({ pool = defaultPool, clientI
   const result = await pool.query(`
     SELECT p.id, p.client_id, p.company_id, p.status, p.setter_status,
            p.first_name, p.last_name, p.created_at,
-           c.id AS related_company_id, c.client_id AS related_company_client_id
+           c.id AS related_company_id, c.client_id AS related_company_client_id,
+           c.name AS related_company_name
     FROM prospects p
-    LEFT JOIN companies c ON c.id = p.company_id
+    LEFT JOIN companies c ON c.id = p.company_id AND c.client_id = p.client_id
     WHERE p.client_id = $1
     ORDER BY p.created_at DESC, p.id
     LIMIT $2
