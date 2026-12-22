@@ -3,7 +3,7 @@ from pathlib import Path
 import subprocess
 import sys
 
-archive, kit, adapter = map(Path, sys.argv[1:])
+archive, kit, adapter = map(Path, sys.argv[1:4])
 subprocess.run(['python3', str(adapter/'assemble.py'), str(archive), str(kit),
                 str(adapter), 'original'], check=True)
 
@@ -25,5 +25,20 @@ replace(" await witness.cold();", """ config.SCOUT_P0_QUEUE_ENABLED='false';
  delete config.SCOUT_P0_QUEUE_AUTHORITY;
  delete config.SCOUT_P0_AUTONOMOUS_AUTHORITY;
  await witness.cold();""")
-path.write_text(source)
-(kit/'browser.cjs').write_bytes(Path(__file__).with_name('traversal.cjs').read_bytes())
+if len(sys.argv) == 5 and sys.argv[4] == 'extended':
+    replace(' await witness.cold();', " await require('./seed.cjs')(owner);\n await witness.cold();")
+    replace('  witness.observe(page);', '')
+    path = kit/'run.sh'
+    runner = path.read_text()
+    anchor = 'cp "$here"/{owner,trace,witness,queries}.cjs .'
+    if runner.count(anchor) != 1:
+        raise ValueError(anchor)
+    runner = runner.replace(anchor, anchor.replace('queries', 'queries,seed'))
+    guard = 'python3 C/scripts/qualification006o/check.py'
+    if runner.count(guard) != 1:
+        raise ValueError(guard)
+    path.write_text(runner.replace(guard, 'cp log "$out/attempt.tap"\ncp trace "$out/process-trace"\n' + guard))
+    (kit/'seed.cjs').write_bytes(Path(__file__).with_name('seed.cjs').read_bytes())
+(kit/'journey.cjs').write_text(source)
+driver = 'traversal-red.cjs' if sys.argv[4] == 'red' else 'traversal.cjs'
+(kit/'browser.cjs').write_bytes(Path(__file__).with_name(driver).read_bytes())
