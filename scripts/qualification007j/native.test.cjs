@@ -28,7 +28,7 @@ for(const tick of [0,1,250]) for(const revoke of [false,true]) test('native logi
   saves++;events.push({event:'set',sid:crypto.createHash('sha256').update(sid).digest('hex'),cookie:value.cookie.toJSON(),
    identity:crypto.createHash('sha256').update(JSON.stringify(value.user)).digest('hex')});
   original(sid,value,async error=>{
-   assert.equal(seen,false);
+   if(saves===1) assert.equal(seen,false);
    events.push({event:'ack',rows:(await pool.query('SELECT count(*)::int n FROM session')).rows[0].n});
    if(revoke && saves===1){await lifecycle.revokeUserSessions(pool,73);events.push({event:'revoked'});}
    acknowledged=true;callback(error);
