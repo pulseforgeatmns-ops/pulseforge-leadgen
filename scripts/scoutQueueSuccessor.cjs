@@ -15,6 +15,28 @@ async function history(db,store,mode) {
   need(r.programMode===mode && r.authority==='consumed' && r.attempts===1 &&
     r.canonicalSends===1 && r.accepted && r.events?.delivered===1 &&
     r.executionId==='amo_send_2c89d45b-755a-4212-b359-45ee4365b67e','canary');
+  return r;
+}
+
+// Mailbox counts alone do not identify a delivered execution. Use the same
+// transaction as the witness and keep the exact link stable across retirement.
+async function delivery(db,source,r) {
+  need(r.retryAllowed===false && r.approvalId && r.revision &&
+    typeof r.brevoMessageId==='string' && r.brevoMessageId.trim(), 'canary');
+  const {rows}=await db.query(`SELECT p.id,a.prospect_id
+    FROM acquisition_mission_outbound_executions a
+    JOIN acquisition_mission_provider_events p
+      ON p.execution_record_id=a.id AND p.tenant_id=a.tenant_id
+      AND p.mission_id=a.mission_id AND p.prospect_id=a.prospect_id
+      AND p.prepared_artifact_revision=a.prepared_artifact_revision
+      AND p.provider=a.provider AND p.provider_message_id=a.provider_message_id
+    WHERE a.id=$1 AND a.tenant_id='10' AND a.mission_id=$2
+      AND a.prepared_artifact_revision=$3 AND a.provider='brevo'
+      AND a.provider_message_id=$4 AND a.execution_approval_contribution_id=$5
+      AND a.status='sent' AND p.event_type='delivered'`,
+    [r.executionId,source.id,r.revision,r.brevoMessageId,r.approvalId]);
+  need(rows.length===1 && rows[0].id && rows[0].prospect_id,'canary');
+  return rows[0];
 }
 
 async function transition(db,apply,input,approvedDigest,closing) {
@@ -24,17 +46,34 @@ async function transition(db,apply,input,approvedDigest,closing) {
     await db.query("SELECT pg_advisory_xact_lock(hashtextextended('anchor-email-recovery:10',0))");
   }
   const store = new GovernedOutboundStore(db,'10');
-  await history(db,store,input?'revoked':'paused');
+  const original=await history(db,store,input?'revoked':'paused');
   await require('../services/scoutQueueAdmission').operator(db,S.actor,'manager');
-  let prior,source,next,proof,summary;
+  let prior,source,next,proof,summary,link;
+  // Continuity verifies the intervening windows. Only the immutable root
+  // mission prepared by the successor service owns the consumed canary.
+  async function rootDelivery(receipt) {
+    const root=await S.prepare(db,false);
+    need(root.prior.mode==='revoked','canary');
+    return delivery(db,root.source,receipt);
+  }
+  async function recheck() {
+    const current=await history(db,store,'revoked');
+    const now=await rootDelivery(current);
+    need(current.approvalId===original.approvalId && current.revision===original.revision &&
+      current.brevoMessageId===original.brevoMessageId &&
+      now.id===link.id && now.prospect_id===link.prospect_id,'canary');
+  }
   const {rows:[{instant}]}=await db.query('SELECT t AS instant FROM clock_timestamp() t');
   if (input) {
+    const ctx=await P.binding(db,closing ? null : input.previousAuthority);
+    need(ctx.predecessorCycle,'lineage');
+    link=await rootDelivery(original);
     if(closing) {
-      const ctx=await P.binding(db);
-      return W.closeBootstrap(db,ctx,input,instant,approvedDigest);
+      const result=await W.closeBootstrap(db,ctx,input,instant,approvedDigest);
+      if (apply) await recheck();
+      return result;
     }
     need(Array.isArray(input.reviews) && input.reviews.every(r=>r?.key),'manifest');
-    const ctx=await P.binding(db,input.previousAuthority);
     prior=ctx.program;
     source=ctx.source;
     if (apply) {
@@ -51,6 +90,7 @@ async function transition(db,apply,input,approvedDigest,closing) {
     ({source,prior}=await S.prepare(db,apply));
     need(prior.mode==='paused' && (await store.program())?.id===prior.id,'program');
     proof=await S.witness(db);
+    link=await delivery(db,source,original);
   }
   const {mission,policy,scopeHash,receipt}=S.build(source,proof,instant.toISOString(),next);
   const {digest,missionId,programId}=receipt;
@@ -83,7 +123,7 @@ async function transition(db,apply,input,approvedDigest,closing) {
   await store.event(S.event,digest,receipt);
   const ctx = await P.binding(db);
   need(ctx.predecessorCycle && ctx.program.id===successor.id,'continuity');
-  await history(db,store,'revoked');
+  await recheck();
   return {...plan,mode:successor.mode,historyPreserved:true,binding:ctx.keys.binding};
 }
 
