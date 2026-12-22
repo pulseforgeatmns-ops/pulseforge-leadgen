@@ -61,3 +61,16 @@ evidence validators.
 Keep raw logs and snapshots in the private workspace. A local result
 does not confer hosted acceptance, historical replay, representative
 restore, Scout #1072 clearance or production authorization.
+
+A supplemental login can fail the archived SQL attribution even when its
+browser checks pass. Keep the raw failure and its two request-bound
+statement receipts. The read-only timing diagnostic uses real G and H
+session code and Express Session dependencies with a synthetic clock and
+a counting store. It exercises a zero-tick control and a one-millisecond
+tick during cookie reset. It does not replace the archived SQL validator
+or a browser rerun.
+
+```bash
+"$ENV_WRAPPER" node "$I_TOOLS/session-save-timing.cjs" "$G" "$H"
+"$ENV_WRAPPER" bash "$I_TOOLS/run-named.sh" "$H" "$G" "$F" "$Y_ARCHIVE" "$OUT/named-repeat"
+```
