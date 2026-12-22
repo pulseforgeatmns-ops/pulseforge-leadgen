@@ -36,15 +36,14 @@ for(const tick of [0,1,250]) for(const revoke of [false,true]) test('native logi
  };
  const app=express();app.use(express.urlencoded({extended:false}));
  app.use(session({store,secret:'synthetic-007j-secret',resave:false,saveUninitialized:false,cookie:{maxAge:86400000,httpOnly:true,sameSite:'lax'}}));
- app.use((req,res,next)=>{
-  const touch=req.session.touch;
-  req.session.touch=function(){
-   const real=Date.now,at=real();let n=0;
-   Date.now=()=>at+(n++===0?0:tick);
-   try{events.push({event:'touch',before:this.cookie.originalMaxAge});return touch.call(this);}
-   finally{Date.now=real;events.push({event:'touched',after:this.cookie.originalMaxAge});}
-  };next();
- });
+ const touch=session.Session.prototype.touch;
+ session.Session.prototype.touch=function(){
+  const real=Date.now,at=real();let n=0;
+  Date.now=()=>at+(n++===0?0:tick);
+  try{events.push({event:'touch',before:this.cookie.originalMaxAge});return touch.call(this);}
+  finally{Date.now=real;events.push({event:'touched',after:this.cookie.originalMaxAge});}
+ };
+ t.after(()=>{session.Session.prototype.touch=touch});
  for(const [key,handlers] of Object.entries(h.handlers)){const [method,route]=key.split(' ');app[method.toLowerCase()](route,...handlers)}
  server=app.listen(0,'127.0.0.1');await new Promise(r=>server.once('listening',r));
  const result=await new Promise((resolve,reject)=>{
