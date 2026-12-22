@@ -165,7 +165,7 @@ module.exports = async ({ page, restart, password, dir, log, read, owner, captur
     assert.deepEqual(await cached(), before);
     assert.equal(await detail.$eval('h3', el => el.textContent), '<img src=x onerror=alert(7)>');
     assert.equal(await page.$eval('#cdError', el => el.hidden), true);
-    log({ stale: outcome, tenant: projection.tenantId, cacheUnchanged: true });
+    log({ stale: outcome, tenant: projection.tenantId, cacheStable: true });
     projection = await select(10);
   }
   // A refreshed model replaces detached controls, and persisted preferences
