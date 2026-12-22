@@ -36,8 +36,11 @@ def change_evidence(rows, label):
                 row['state']['discovery'][0]['name']='altered'
     elif label=='priority-history':
         for row in rows:
-            if row['kind']=='snapshot' and row['state']['priority']:
-                row['state']['priority'][0]['previous_state']='normal'
+            if row['kind']!='snapshot':
+                continue
+            for priority in row['state']['priority']:
+                if (priority['tenant_id'],priority['domain_id'])==('10','acquisition'):
+                    priority['previous_state']='normal'
     elif label=='hidden-rewrite':
         selected(rows,'snapshot','finished')['state']['tables'][0]['physical']='altered'
         selected(rows,'snapshot','final-projection')['state']['tables'][0]['physical']='altered'
