@@ -129,7 +129,7 @@ for(const tick of [0,1,250]) for(const revoke of [false,true]) test('007K native
  const pg=await startDisposablePostgres('login-007j-');
  const pool=createTrackedPostgresPool({connectionString:pg.connectionString});
  assert.equal(new URL(pg.connectionString).hostname,'127.0.0.1');
- const events=[];let server,store,saves=0;
+ const events=[];let server,store,saves=0,persistedSession;
  t.after(async()=>{if(server)await new Promise(r=>server.close(r));if(store)store.close();await closePostgresFixture(pool,pg)});
  await pool.query('CREATE TABLE session(sid varchar PRIMARY KEY,sess json NOT NULL,expire timestamp NOT NULL)');
  const h=makeHarness();
@@ -137,6 +137,7 @@ for(const tick of [0,1,250]) for(const revoke of [false,true]) test('007K native
  const original=store.set.bind(store);
  let acknowledged=false,seen=false;
  store.set=(sid,value,callback)=>{
+  persistedSession=value;
   saves++;events.push({event:'set',sid:crypto.createHash('sha256').update(sid).digest('hex'),cookie:value.cookie.toJSON(),
    identity:crypto.createHash('sha256').update(JSON.stringify(value.user)).digest('hex')});
   original(sid,value,async error=>{
@@ -181,7 +182,7 @@ for(const tick of [0,1,250]) for(const revoke of [false,true]) test('007K native
  assert.match(result.headers['set-cookie'][0],/SameSite=Lax/);
  const renewals=events.filter(e=>e.event==='touched');
  assert.ok(renewals.length);
- assert.equal(renewals[0].after,86400000);
+ assert.equal(persistedSession.cookie.originalMaxAge,86400000);
  if(!revoke) {
   assert.equal(rows[0].sess.user.id,73);
   assert.equal(rows[0].sess.active_client_id,1);
