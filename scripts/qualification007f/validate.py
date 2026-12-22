@@ -73,6 +73,12 @@ def browser(rows, driver):
                  and x['ids'] and all(k.startswith('10:') for k in x['ids']), 'automatic display or tenant mismatch')
         stale=[(x['outcome'],x['cacheUnchanged'],x['tenant']) for x in entries if 'cacheUnchanged' in x]
         need(stale==[('delivered',True,'1'),('net::ERR_FAILED',True,'1')], 'stale or cross-tenant cache')
+        selections=[x for x in rows if x['kind']=='stale-selection']
+        need([x['outcome'] for x in selections]==['delivered','net::ERR_FAILED'] and
+             all(x['before']==x['after'] and x['after']['selected'].startswith('1:prospect:') and
+                 x['after']['detail']=='Person 1' and
+                 all(item.startswith('1:') for item in x['after']['ids']) for x in selections),
+             'stale response changed selected object, detail or canvas')
         single=[x for x in entries if x.get('name')=='single']
         need(len(single)==1 and single[0]['calls']==single[0]['renders']==1 and
              single[0]['ids'] and all(k.startswith('10:') for k in single[0]['ids']), 'single-tenant display')

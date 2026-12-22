@@ -81,7 +81,40 @@ module.exports = async ({read, runtime, config, report}) => {
     } finally { client.release(); }
     assert.deepEqual(await capture('projection'),baseline);
   }
+  let beforeStale, afterStale;
+  const driverLog=(entry,page)=>{
+    log({kind:'driver',entry});
+    if(entry.cacheUnchanged) {
+      afterStale=staleState(page).then(after=>{
+        assert.deepEqual(after,beforeStale);
+        assert.ok(after.selected?.startsWith('1:prospect:'));
+        assert.equal(after.detail,'Person 1');
+        log({kind:'stale-selection',outcome:entry.outcome, before:beforeStale,after});
+      });
+    }
+  };
+  async function staleState(page) {
+    const view=await page.evaluate(()=>({
+      selected:document.querySelector('.lw-object[aria-pressed=true]')?.dataset.objectId || null,
+      detail:document.querySelector('.lw-detail h3')?.textContent || null,
+      ids:[...document.querySelectorAll('.lw-object')].map(e=>e.dataset.objectId),
+      cache:sessionStorage.getItem('pulseforge.commandDeck.lastSuccessful'),
+    }));
+    return {...view,cache:hash(view.cache)};
+  }
   function observe(page) {
+    if(driver==='supplemental') {
+      const click=page.click.bind(page), select=page.select.bind(page);
+      page.click=async (selector,...args)=>{
+        const result=await click(selector,...args);
+        if(selector==='.lw-object[data-object-id^="1:prospect:"]') beforeStale=await staleState(page);
+        return result;
+      };
+      page.select=async (...args)=>{
+        if(afterStale) { await afterStale; afterStale=null; }
+        return select(...args);
+      };
+    }
     page.on('requestfailed', req => {
       log({kind:'browser-failure',path:new URL(req.url()).pathname,error:req.failure()?.errorText});
     });
@@ -134,7 +167,7 @@ module.exports = async ({read, runtime, config, report}) => {
     log({kind:'end',startups:startup,audit:report.audit,rollback:report.refusals.map(r=>r[1]),
       history:true});
   }
-  return { driver,log,cold,capture,observe,finish,
+  return { driver,log,driverLog,cold,capture,observe,finish,
     env:{PF_007F_SQL:sql,PF_007F_TAG:JSON.stringify(tag)},
     async health(app) {
       const result=await app.request('/healthz');

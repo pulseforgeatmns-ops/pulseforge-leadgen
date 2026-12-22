@@ -54,7 +54,7 @@ journey = replace(journey, "  await require('./browser.cjs')({dir,page,log,resta
     """  witness.observe(page);
   const driver=witness.driver==='original'?
    require('./browser.cjs'):require(root+'/test/helpers/commandDeckHydration006w.cjs');
-  await driver({dir,page,log:entry=>{ log(entry); witness.log({kind:'driver',entry}); },
+  await driver({dir,page,log:entry=>{ log(entry); witness.driverLog(entry,page); },
     restart,records,checkpoint,password:config.SESSION_SECRET});
   await witness.capture('browser-complete');""")
 # A separate positive candidate evaluates the footprint with its own exact
