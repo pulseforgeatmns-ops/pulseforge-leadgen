@@ -6,8 +6,10 @@ const { hash, transaction } = require('./scoutBoundedAcquisitionBudget');
 const { resolveOfficialEnrichmentDomain } = require('../utils/canonicalEmailEligibility');
 const { reserveApiCall } = require('../utils/apiSpendControl');
 const { ownershipNameKey } = require('./governedOutboundStore');
-const { currentAuthority, authorize, lock, prices, searchTerm } = require('./scoutAutonomousAuthority');
+const { currentAuthority, authorize, lock, prices, searchTerm, handledSearches,
+  requireSharedRequestLimits } = require('./scoutAutonomousAuthority');
 const W = require('./scoutQueueWindow');
+const ledger = require('./scoutRecoveryLedger');
 const P = require('./scoutQueueRecoveryPolicy');
 const intake = require('./scoutQueueIntake');
 const admission = require('./scoutQueueAdmission');
@@ -16,7 +18,7 @@ const review = require('./scoutQueueReview');
 const { withPlacesContext } = require('../utils/placesCostAttribution');
 const { assertResearchProviderAllowed, withResearchProviderScope } = require('../utils/anchorResearchProviderPause');
 
-const budgetScope = 'scout_p0_autonomous_v1';
+const budgetScope = ledger.autonomousBudgetScope;
 const types = {google_places:'search_text',...W.operations};
 const writer = new AsyncLocalStorage();
 const prefix = 'scout_autonomous_';
@@ -68,9 +70,8 @@ async function claimDay(pool,a) {
         AND o.event_type='scout_autonomous_outcome' AND o.payload->>'fence'=c.payload->>'fence'
         AND o.payload->>'halted'='false') LIMIT 1`);
     need(!unsettled.rowCount,'prior_hold');
-    const providers = await db.query('SELECT provider FROM api_spend_policies WHERE provider=ANY($1::text[]) AND paused=false',
-      [Object.keys(types)]);
-    need(providers.rowCount===3 && process.env.GOOGLE_PLACES_KEY?.trim() && process.env.HUNTER_API_KEY?.trim() &&
+    await requireSharedRequestLimits(db);
+    need(process.env.GOOGLE_PLACES_KEY?.trim() && process.env.HUNTER_API_KEY?.trim() &&
       process.env.BOUNCER_API_KEY?.trim() && process.env.BOUNCER_ENABLED==='true','provider_unavailable');
     const claim={authority:a.id,programId:a.programId,missionId:a.missionId,release:a.release,
       day:ctx.date,fence:randomUUID()};
@@ -136,31 +137,21 @@ async function reserve(db,a,claim,contact,meta,provider) {
     meta.operation===types[provider] && (provider==='google_places' ? !claim.queueId :
       !!claim.queueId && (provider==='hunter' ? !contact : !!contact?.email)),'provider');
   assertResearchProviderAllowed(provider,'10');
-  const {rows:[usage]}=await db.query(`SELECT
-    count(*) FILTER(WHERE provider=$1 AND usage->>'day'=$2)::int AS today,
-    count(*) FILTER(WHERE provider=$1 AND usage->>'authority'=$3)::int AS granted,
-    count(*) FILTER(WHERE provider=$1)::int AS lifetime,
-    count(*) FILTER(WHERE provider='bouncer')::int AS verification_lifetime,
-    count(*) FILTER(WHERE provider='bouncer' AND usage->>'authority'=$3)::int AS verification_granted,
-    count(*) FILTER(WHERE provider='bouncer' AND usage->>'day'=$2)::int AS verification_today,
-    count(*) FILTER(WHERE status IS DISTINCT FROM 'ok' OR reserved_usd IS NULL OR reserved_usd<=0
-      OR estimated_usd>reserved_usd OR NOT (usage ? 'day'))::int AS unknown,
-    coalesce(sum(reserved_usd) FILTER(WHERE usage->>'authority'=$3),0)*1000000 AS spent,
-    coalesce(sum(reserved_usd) FILTER(WHERE usage->>'day'=$2),0)*1000000 AS daily,
-    coalesce(sum(reserved_usd),0)*1000000 AS cumulative
-    FROM api_usage_events WHERE tenant_id=10 AND usage->>'budgetScope'=ANY($4::text[])`,
-  [provider,claim.day,a.id,[W.budgetScope,budgetScope]]);
-  need(!usage.unknown,'accounting_uncertain');
+  const usage=await ledger.readLedger(db,{provider,day:claim.day,authority:a.id});
+  need(!usage.blocked,'accounting_uncertain');
   const cost=prices[provider], limits=ctx.reviewed.limits;
   const expected=cost+(provider==='hunter' ? prices.bouncer : 0);
-  need(provider!=='hunter' || (usage.verification_lifetime<5 && usage.verification_granted<limits.bouncer &&
+  need(provider!=='hunter' || (usage.bouncer<ledger.contactCeiling('bouncer',ctx.reviewed) && usage.verification_granted<limits.bouncer &&
     usage.verification_today===0),'budget_exhausted');
   need(!usage.today && usage.granted<limits[provider] &&
-    (provider==='google_places' || usage.lifetime<5) &&
+    (provider==='google_places' || usage[provider]<ledger.contactCeiling(provider,ctx.reviewed)) &&
     Number(usage.spent)+expected<=limits.maxMicros && Number(usage.daily)+expected<=limits.dailyMicros &&
-    Number(usage.cumulative)+expected<=2000000,'budget_exhausted');
+    Number(usage.cumulative)+expected<=ledger.maximumCumulativeMicros,'budget_exhausted');
   const identity={budgetScope,cycleId:claim.fence,day:claim.day,authority:a.id,slot:claim.queueId||null,
-    targetingHash:ctx.reviewed.targetingHash,priceReference:ctx.reviewed.prices[provider].reference};
+    targetingHash:ctx.reviewed.targetingHash,priceReference:ctx.reviewed.prices[provider].reference,
+    ...(provider!=='google_places' && usage[provider]>=ledger.baseRequests ? {
+      successorBudgetRef:ctx.reviewed.successorBudget.approvalRef,
+    } : {})};
   const id=await reserveApiCall({...meta,missionId:a.missionId,usage:identity,estimatedUsd:cost/1000000,
     requireRequestLimits:true,pricingBasis:'verified_request_upper_bound'},{client:db,existingSchemaOnly:true});
   await fence(db,a,claim,ctx);
@@ -216,12 +207,15 @@ async function nextWork(db,ctx,claim) {
     const candidate=payload.candidates.find(x=>!Object.values(x.identity).some(v=>prior.has(v)));
     if(candidate) return {candidate,sector:payload.sector};
   }
-  const sector=ctx.reviewed.sectors.find(s=>!pages.some(x=>hash(x.payload.sector)===hash(s)));
+  const unsearched=ctx.reviewed.sectors.filter(s=>!pages.some(x=>hash(x.payload.sector)===hash(s)));
+  const handled=unsearched.length ? await handledSearches(db,unsearched) : [];
+  const sector=unsearched.find(s=>!handled.includes(s));
   if(sector) return {sector};
   const budgetHold=await db.query(`SELECT 1 FROM acquisition_outbound_events
     WHERE tenant_id='10' AND program_id=$1 AND event_type='scout_autonomous_outcome'
     AND payload->>'authority'=$2 AND payload->>'reason'='budget_exhausted' LIMIT 1`,[claim.programId,claim.authority]);
-  return {reason:budgetHold.rowCount || pages.some(x=>x.payload.truncated) ? 'scope_incomplete' : 'scope_exhausted'};
+  return {reason:handled.length || budgetHold.rowCount || pages.some(x=>x.payload.truncated) ?
+    'scope_incomplete' : 'scope_exhausted'};
 }
 
 const candidateErrors=new Set(['intake_identity','intake_history','ownership','premises','qualification',

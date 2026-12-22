@@ -114,7 +114,8 @@ const QUERIES = {
       COALESCE(o.payload->'replenishment'->>'status','unresolved') AS status,
       o.payload->>'reason' AS reason,o.payload->'failure' AS failure,
       COALESCE((o.payload->>'netCleanInventoryDelta')::int,0) AS new_qualified_inventory,
-      h.id IS NOT NULL AS internal_handoff,u.places,u.hunter,u.bouncer,u.held,u.reserved_usd
+      h.id IS NOT NULL AS internal_handoff,u.places,u.hunter,u.bouncer,u.held,u.reserved_usd,
+      u.supplemental_hunter,u.supplemental_bouncer,u.estimated_usd
     FROM acquisition_outbound_events c
     LEFT JOIN acquisition_outbound_events o ON o.tenant_id=c.tenant_id AND o.program_id=c.program_id
       AND o.event_type='scout_autonomous_outcome' AND o.payload->>'fence'=c.payload->>'fence'
@@ -124,8 +125,10 @@ const QUERIES = {
       SELECT count(*) FILTER(WHERE provider='google_places')::int places,
         count(*) FILTER(WHERE provider='hunter')::int hunter,
         count(*) FILTER(WHERE provider='bouncer')::int bouncer,
+        count(*) FILTER(WHERE provider='hunter' AND usage ? 'successorBudgetRef')::int supplemental_hunter,
+        count(*) FILTER(WHERE provider='bouncer' AND usage ? 'successorBudgetRef')::int supplemental_bouncer,
         count(*) FILTER(WHERE status IN ('reserved','uncertain'))::int held,
-        coalesce(sum(reserved_usd),0) reserved_usd
+        coalesce(sum(reserved_usd),0) reserved_usd,sum(estimated_usd) estimated_usd
       FROM api_usage_events WHERE tenant_id=$1 AND usage->>'budgetScope'='scout_p0_autonomous_v1'
         AND usage->>'cycleId'=c.payload->>'fence'
     ) u
