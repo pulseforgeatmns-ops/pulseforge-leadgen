@@ -84,6 +84,16 @@ function stableSessionContent(sess) {
 function skipRepeatSave(session) {
   const save = session.save;
   if (typeof save !== 'function') return;
+  const touch = session.touch;
+  if (typeof touch === 'function') {
+    Object.defineProperty(session, 'touch', { configurable: true, enumerable: false, writable: true, value() {
+      // Cookie.maxAge sets expires, whose setter computes originalMaxAge
+      // using a second clock read. Renewal must retain the configured policy.
+      const lifetime = this.cookie?.originalMaxAge;
+      try { return touch.call(this); }
+      finally { if (this.cookie) this.cookie.originalMaxAge = lifetime; }
+    } });
+  }
   let persisted = null;
   Object.defineProperty(session, 'save', { configurable: true, enumerable: false, writable: true, value(callback) {
     const snapshot = stableSessionContent(this);
