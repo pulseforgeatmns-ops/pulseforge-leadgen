@@ -71,11 +71,25 @@ function normalizeDate(value) {
   return Number.isNaN(date.getTime()) ? null : date;
 }
 
-async function ensureOpenSignalSchema(pool) {
+async function ensureOpenSignalSchema(pool, { ownerPreparation = false } = {}) {
   if (require('./runtimeSchema').managedSchema()) return;
-  if (schemaReady) return;
-  if (!schemaReadyPromise) {
-    schemaReadyPromise = (async () => {
+  if (schemaReady && !ownerPreparation) return;
+  const action = async () => {
+      if (process.env.PF_PREPARED_RUNTIME_SCHEMA === '1') {
+        const ready = require('./preparedRuntimeSchema');
+        await ready.requireColumns(pool, 'email_events', [
+          'open_source', 'open_source_reason', 'open_source_classified_at',
+          'user_agent', 'ip_address',
+        ]);
+        await ready.requireIndex(pool, 'email_events', 'email_events_open_source_idx');
+        await ready.requireIndex(pool, 'email_events', 'email_events_message_event_idx');
+        const { rows } = await pool.query(`SELECT 1 FROM pg_type t
+          JOIN pg_namespace n ON n.oid=t.typnamespace
+          WHERE n.nspname='public' AND t.typname='open_source' AND t.typtype='e'`);
+        if (!rows.length) throw new Error('prepared_schema_missing: open_source');
+        if (!ownerPreparation) schemaReady = true;
+        return;
+      }
       await pool.query(`
         DO $$
         BEGIN
@@ -102,8 +116,11 @@ async function ensureOpenSignalSchema(pool) {
           ON email_events (client_id, prospect_id, brevo_message_id, event_type, event_at)
           WHERE brevo_message_id IS NOT NULL
       `);
-      schemaReady = true;
-    })().catch(err => {
+      if (!ownerPreparation) schemaReady = true;
+  };
+  if (ownerPreparation) return action();
+  if (!schemaReadyPromise) {
+    schemaReadyPromise = action().catch(err => {
       schemaReadyPromise = null;
       throw err;
     });

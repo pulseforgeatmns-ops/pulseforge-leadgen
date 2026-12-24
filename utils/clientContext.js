@@ -107,43 +107,73 @@ function getRequestClientId(req) {
 
 // Share concurrent work only; later calls retain the legacy recheck behavior.
 let clientArchitectureInFlight;
-function ensureClientArchitecture() {
+const managedPreparedInFlight = new WeakMap();
+function ensureClientArchitecture(db = pool, { ownerPreparation = false } = {}) {
+  if (ownerPreparation) return ensureClientArchitectureOnce(db, { ownerPreparation });
+  const runtimeSchema = require('./runtimeSchema');
+  if (runtimeSchema.managedSchema() && process.env.PF_PREPARED_RUNTIME_SCHEMA === '1') {
+    // Check identity before joining a shared promise, including concurrent callers.
+    try { runtimeSchema.assertReady(db); } catch (error) { return Promise.reject(error); }
+    let checking = managedPreparedInFlight.get(db);
+    if (!checking) {
+      checking = ensureClientArchitectureOnce(db)
+        .finally(() => managedPreparedInFlight.delete(db));
+      managedPreparedInFlight.set(db, checking);
+    }
+    return checking;
+  }
   if (!clientArchitectureInFlight) {
     clientArchitectureInFlight = Promise.resolve()
-      .then(ensureClientArchitectureOnce)
+      .then(() => ensureClientArchitectureOnce(db))
       .finally(() => { clientArchitectureInFlight = undefined; });
   }
   return clientArchitectureInFlight;
 }
 
-async function ensureClientArchitectureOnce() {
-  const managed = require('./runtimeSchema').managedSchema();
-  if (!managed) await pool.query(`
+async function ensureClientArchitectureOnce(db, { ownerPreparation = false } = {}) {
+  const runtimeSchema = require('./runtimeSchema');
+  const managed = runtimeSchema.managedSchema();
+  if (process.env.PF_PREPARED_RUNTIME_SCHEMA === '1') {
+    if (managed) runtimeSchema.assertReady(db);
+    const preparedSchema = require('./preparedRuntimeSchema');
+    await preparedSchema.requireColumns(db, 'clients', [
+      'id', ...CLIENT_COLUMNS.map(([name]) => name),
+    ]);
+    for (const table of CLIENT_SCOPED_TABLES) {
+      await preparedSchema.requireColumns(db, table, ['client_id']);
+    }
+    await preparedSchema.requireConstraint(db, 'clients', 'clients_slug_key');
+    await preparedSchema.requireConstraint(db, 'prospects', 'prospects_status_check');
+    const { rows } = await db.query('SELECT 1 FROM clients WHERE id = 1 LIMIT 1');
+    if (!rows.length) throw new Error('prepared_schema_missing: clients.operator_seed');
+    return;
+  }
+  if (!managed) await db.query(`
     CREATE TABLE IF NOT EXISTS clients (
       id serial primary key
     )
   `);
 
   if (!managed) for (const [column, type] of CLIENT_COLUMNS) {
-    await pool.query(`ALTER TABLE clients ADD COLUMN IF NOT EXISTS ${column} ${type}`);
+    await db.query(`ALTER TABLE clients ADD COLUMN IF NOT EXISTS ${column} ${type}`);
   }
 
-  if (!managed) await ensureCanonicalVerticalConstraint(pool);
+  if (!managed) await ensureCanonicalVerticalConstraint(db);
 
-  await pool.query(`
+  await db.query(`
     UPDATE clients
     SET name = COALESCE(NULLIF(name, ''), NULLIF(business_name, ''), 'Client ' || id)
     WHERE name IS NULL OR name = ''
   `);
-  await pool.query(`
+  await db.query(`
     UPDATE clients
     SET slug = LOWER(REGEXP_REPLACE(COALESCE(NULLIF(slug, ''), NULLIF(name, ''), 'client-' || id), '[^a-z0-9]+', '-', 'g'))
     WHERE slug IS NULL OR slug = ''
   `);
-  await pool.query(`UPDATE clients SET active = true WHERE active IS NULL`);
-  if (!managed) await pool.query(`ALTER TABLE clients ALTER COLUMN name SET NOT NULL`);
-  if (!managed) await pool.query(`ALTER TABLE clients ALTER COLUMN slug SET NOT NULL`);
-  if (!managed) await pool.query(`
+  await db.query(`UPDATE clients SET active = true WHERE active IS NULL`);
+  if (!managed) await db.query(`ALTER TABLE clients ALTER COLUMN name SET NOT NULL`);
+  if (!managed) await db.query(`ALTER TABLE clients ALTER COLUMN slug SET NOT NULL`);
+  if (!managed) await db.query(`
     DO $$
     BEGIN
       IF NOT EXISTS (
@@ -157,7 +187,7 @@ async function ensureClientArchitectureOnce() {
     END $$;
   `);
 
-  await pool.query(`
+  await db.query(`
     INSERT INTO clients (
       id, name, slug, business_name, vertical, email, city, state,
       service_area, verticals, target_clients, active
@@ -179,7 +209,7 @@ async function ensureClientArchitectureOnce() {
     ON CONFLICT (id) DO NOTHING
   `);
 
-  await pool.query(`
+  await db.query(`
     INSERT INTO clients (
       id, name, slug, business_name, vertical, email, phone, address, city, state, zip,
       website, gbp_url, license_number, avg_job_value, service_area,
@@ -228,7 +258,7 @@ async function ensureClientArchitectureOnce() {
     ON CONFLICT (id) DO NOTHING
   `);
 
-  await pool.query(`
+  await db.query(`
     UPDATE clients
     SET enabled_agents = CASE
       WHEN enabled_agents IS NULL OR CARDINALITY(enabled_agents) = 0
@@ -237,7 +267,7 @@ async function ensureClientArchitectureOnce() {
     END
     WHERE id = 2
   `);
-  await pool.query(`
+  await db.query(`
     UPDATE clients
     SET enabled_agents = CASE
       WHEN enabled_agents IS NULL OR CARDINALITY(enabled_agents) = 0
@@ -260,7 +290,7 @@ async function ensureClientArchitectureOnce() {
   // Londonderry/Auburn); the wider ring (Nashua, Concord, Derry, Merrimack,
   // Litchfield, Hudson) is held for post-pilot. Keep in sync with
   // CLEANING_AREA_CITIES in leadgen.js.
-  await pool.query(`
+  await db.query(`
     INSERT INTO clients (
       id, name, slug, business_name, vertical, city, state,
       service_area, verticals, target_clients, scoring_profile,
@@ -284,7 +314,7 @@ async function ensureClientArchitectureOnce() {
     )
     ON CONFLICT (id) DO NOTHING
   `);
-  await pool.query(`
+  await db.query(`
     UPDATE clients
     SET enabled_agents = CASE
       WHEN enabled_agents IS NULL OR CARDINALITY(enabled_agents) = 0
@@ -298,7 +328,7 @@ async function ensureClientArchitectureOnce() {
   // Distinct from Anchor Cleaning (client_id=10). Never reuse Anchor's id,
   // scoring_profile, or prospect pool. CIE onboarding + Max continuity only
   // until broader agent enablement is intentional.
-  await pool.query(`
+  await db.query(`
     INSERT INTO clients (
       id, name, slug, business_name, vertical, city, state,
       service_area, verticals, target_clients,
@@ -319,7 +349,7 @@ async function ensureClientArchitectureOnce() {
     )
     ON CONFLICT (id) DO NOTHING
   `);
-  await pool.query(`
+  await db.query(`
     UPDATE clients
     SET
       name = 'AS Cleaning Co.',
@@ -334,11 +364,22 @@ async function ensureClientArchitectureOnce() {
     WHERE id = 11
   `);
 
-  // Only the offline owner may repair the sequence after seeding explicit IDs.
-  if (!managed) await pool.query(`SELECT setval(pg_get_serial_sequence('clients', 'id'), GREATEST((SELECT MAX(id) FROM clients), 1))`);
+  if (!managed && ownerPreparation) {
+    // ALTER SEQUENCE RESTART participates in the owner transaction; setval
+    // would survive a later rollback and leave an unreceipted sequence change.
+    await db.query(`DO $owner_sequence$
+      DECLARE seq_name text; next_id bigint;
+      BEGIN
+        SELECT pg_get_serial_sequence('clients', 'id') INTO seq_name;
+        SELECT GREATEST(COALESCE(MAX(id), 1), 1) + 1 INTO next_id FROM clients;
+        EXECUTE format('ALTER SEQUENCE %s RESTART WITH %s', seq_name, next_id);
+      END $owner_sequence$;`);
+  } else if (!managed) {
+    await db.query(`SELECT setval(pg_get_serial_sequence('clients', 'id'), GREATEST((SELECT MAX(id) FROM clients), 1))`);
+  }
 
   // SPEC-WEB-001 — Maynard Web tenant (slug-resolved; no fixed id)
-  await pool.query(`
+  await db.query(`
     INSERT INTO clients (
       name, slug, business_name, vertical, email, primary_contact,
       country, timezone, industry, service_area, verticals, target_clients,
@@ -368,12 +409,12 @@ async function ensureClientArchitectureOnce() {
       notes = EXCLUDED.notes,
       operator_switchable = false
   `);
-  await pool.query(`
+  await db.query(`
     UPDATE clients SET operator_switchable = false WHERE slug = 'maynard-web'
   `);
 
   // SPEC-SUBSTRAL-PF-001 — Studio Substral first-class tenant (slug-resolved)
-  await pool.query(`
+  await db.query(`
     INSERT INTO clients (
       name, slug, business_name, vertical, email, primary_contact,
       country, timezone, industry, website, service_area, verticals, target_clients,
@@ -415,7 +456,7 @@ async function ensureClientArchitectureOnce() {
       notes = EXCLUDED.notes
   `);
 
-  await pool.query(`
+  await db.query(`
     INSERT INTO clients (name, slug, email, city, state, active)
     VALUES ('McLeod Legal Services', 'mcleod', 'ashley@mcleodlegal.com',
             'Manchester', 'NH', false)
@@ -426,27 +467,27 @@ async function ensureClientArchitectureOnce() {
   // config-management surface; sender settings are managed in the database.
 
   for (const table of CLIENT_SCOPED_TABLES) {
-    if (!managed) await pool.query(`ALTER TABLE ${table} ADD COLUMN IF NOT EXISTS client_id integer REFERENCES clients(id) DEFAULT 1`);
+    if (!managed) await db.query(`ALTER TABLE ${table} ADD COLUMN IF NOT EXISTS client_id integer REFERENCES clients(id) DEFAULT 1`);
     if (managed && table === 'activity_log') {
-      await pool.query('SELECT public.pf_runtime_backfill_activity_client()');
+      await db.query('SELECT public.pf_runtime_backfill_activity_client()');
     } else {
-      await pool.query(`UPDATE ${table} SET client_id = 1 WHERE client_id IS NULL`);
+      await db.query(`UPDATE ${table} SET client_id = 1 WHERE client_id IS NULL`);
     }
   }
 
-  await ensureProspectStatusConstraint();
+  await ensureProspectStatusConstraint(db);
 }
 
 // Canonical prospect.status domain. 'hot' is no longer a status (use is_hot);
 // 'booked' lives in setter_status/closer pipeline, not prospects.status.
 const PROSPECT_STATUSES = ['cold', 'contacted', 'warm', 'dead', 'disqualified', 'closed'];
 
-async function ensureProspectStatusConstraint() {
+async function ensureProspectStatusConstraint(db = pool) {
   // Normalize any legacy/out-of-domain values before tightening the constraint
   // so the ADD CONSTRAINT cannot fail on existing rows.
-  await pool.query(`UPDATE prospects SET status = 'warm' WHERE status = 'hot'`);
-  await pool.query(`UPDATE prospects SET status = 'closed' WHERE status = 'booked'`);
-  await pool.query(
+  await db.query(`UPDATE prospects SET status = 'warm' WHERE status = 'hot'`);
+  await db.query(`UPDATE prospects SET status = 'closed' WHERE status = 'booked'`);
+  await db.query(
     `UPDATE prospects SET status = 'cold' WHERE status IS NOT NULL AND NOT (status = ANY ($1))`,
     [PROSPECT_STATUSES]
   );
@@ -459,7 +500,7 @@ async function ensureProspectStatusConstraint() {
   // Check pg_constraint and skip the ADD when the constraint is already in
   // place. If the allowed-values list ever needs to change, drop the
   // constraint manually first; the next startup will recreate it.
-  await pool.query(`
+  await db.query(`
     DO $$
     BEGIN
       IF NOT EXISTS (

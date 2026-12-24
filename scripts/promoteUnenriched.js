@@ -36,7 +36,7 @@ async function findUnenrichedRecord({ domain, company }) {
   if (domain) {
     const { rows } = await pool.query(`
       SELECT * FROM scout_unenriched
-      WHERE LOWER(domain) = LOWER($1)
+      WHERE LOWER(domain) = LOWER($1) AND COALESCE(notes,'') NOT LIKE '%| queue_terminal:%'
       ORDER BY last_attempt_at DESC
       LIMIT 1
     `, [domain]);
@@ -45,7 +45,7 @@ async function findUnenrichedRecord({ domain, company }) {
   if (company) {
     const { rows } = await pool.query(`
       SELECT * FROM scout_unenriched
-      WHERE LOWER(TRIM(company)) = LOWER(TRIM($1))
+      WHERE LOWER(TRIM(company)) = LOWER(TRIM($1)) AND COALESCE(notes,'') NOT LIKE '%| queue_terminal:%'
       ORDER BY last_attempt_at DESC
       LIMIT 1
     `, [company]);
@@ -54,21 +54,27 @@ async function findUnenrichedRecord({ domain, company }) {
   return null;
 }
 
-async function findOrCreateCompanyForClient({ name, domain, websiteUrl, vertical, location, clientId }, db = pool, inTransaction = false) {
+async function findOrCreateCompanyForClient(input, db = pool, inTransaction = false) {
   // Pool-level DDL must commit before checkout/BEGIN (also safe with pool max=1).
-  // The recursive transaction-client call only reads the now-visible columns.
+  // A caller-owned client must prepare on that same client. A rollback can
+  // undo the columns, so no successful check is cached across transactions.
   await ensureBusinessNameShortColumns(db);
   // Serialize canonical company creation across concurrent replenishment runs.
   if (!inTransaction && typeof db.connect === 'function') {
     const client = await db.connect();
     try {
       await client.query('BEGIN');
-      const id = await findOrCreateCompanyForClient({ name, domain, websiteUrl, vertical, location, clientId }, client, true);
+      const id = await writeCompany(input, client);
       await client.query('COMMIT');
       return id;
     } catch (error) { await client.query('ROLLBACK'); throw error; }
     finally { client.release(); }
   }
+  return writeCompany(input, db);
+}
+
+// Private to paths that have already performed mode-aware preparation.
+async function writeCompany({ name, domain, websiteUrl, vertical, location, clientId }, db) {
   const canonicalDomain = require('../utils/marketCompanyResolve').normalizeDomain(domain || websiteUrl);
   for (const key of [`domain:${canonicalDomain}`, `name:${companyIdentityNameKey(name)}`].sort()) {
     await db.query('SELECT pg_advisory_xact_lock(hashtext($1))', [`scout-company:${clientId}:${key}`]);
@@ -79,7 +85,7 @@ async function findOrCreateCompanyForClient({ name, domain, websiteUrl, vertical
      WHERE client_id = $2 AND (LOWER(TRIM(name)) = LOWER(TRIM($1))
        OR ${COMPANY_IDENTITY_NAME_SQL} = $4
        OR LOWER(regexp_replace(regexp_replace(COALESCE(NULLIF(domain, ''), website, ''), '^https?://(www\\.)?|^www\\.', '', 'i'), '[/?:#].*$', '')) = $3)
-     ORDER BY id`,
+     ORDER BY id FOR UPDATE`,
     [name, clientId, canonicalDomain, companyIdentityNameKey(name)]
   );
   if (existing.rows.length > 1) throw new Error('ambiguous_canonical_company');
@@ -193,8 +199,78 @@ function babrunPromotionContactResolution({ enriched = {}, verification = {}, of
   };
 }
 
+const refused = reason => ({promoted:false, recovered:false, reason});
+
+async function sourceRow(db, expected, lock = false) {
+  const {rows:[row]} = await db.query(`SELECT * FROM scout_unenriched
+    WHERE client_id=$1 AND id=$2 ${lock ? 'FOR UPDATE' : ''}`,[expected.client_id,expected.id]);
+  if (!row || String(row.notes || '').includes('| queue_terminal:')) return null;
+  for (const key of ['company','domain','website_url','location','source','vertical','notes','place_id','city']) {
+    if ((row[key] ?? null) !== (expected[key] ?? null)) return null;
+  }
+  return row;
+}
+
+// Only an exact queue reference may recover a previously committed prospect.
+// A company/domain match by itself is insufficient to identify a person.
+async function priorPromotion(db, record, lock = false) {
+  const marker = 'from scout_unenriched (' + record.id + ')';
+  const {rows} = await db.query(`SELECT p.*, c.domain AS bound_domain
+    FROM prospects p JOIN companies c ON c.id=p.company_id AND c.client_id=p.client_id
+    WHERE p.client_id=$1 AND strpos(lower(p.notes),lower($2))>0
+    LIMIT 2 ${lock ? 'FOR UPDATE OF p, c' : ''}`,[record.client_id,marker]);
+  if (!rows.length) return null;
+  const row = rows[0];
+  const eligibility = require('../utils/canonicalEmailEligibility');
+  if (rows.length !== 1 || !eligibility.isCanonicallyOutboundEligible(row)
+      || !row.enrichment_provenance?.email?.source || !row.verified_at
+      || !row.email_verification_method
+      || eligibility.normalizeDomain(row.bound_domain) !== eligibility.resolveOfficialEnrichmentDomain(record)
+      || require('../utils/anchorOutreachReview').anchorOutreachReviewRequired(row,record.client_id)) {
+    throw Error('ambiguous_prior_promotion');
+  }
+  return row;
+}
+
 async function promoteRecord(record, options = {}) {
-  return withResearchProviderScope(record.client_id, () => promoteRecordScoped(record, options));
+  const db = options.db || pool;
+  if (isQueuePromotion(record,db) &&
+      Object.keys(options).some(k => !['db','loadClientConfig','enrich','verify'].includes(k))) {
+    throw Error('queue_promotion_override');
+  }
+  // Never accept a caller-supplied pinned flag. The scheduled exception is
+  // bound to both the original row and adapter in the private recovery scope.
+  if (!record.id && require('../utils/canonicalEmailEligibility').resolveOfficialEnrichmentDomain(record))
+    return refused('source_unavailable');
+  if (typeof db.connect !== 'function' || !record.id) return withResearchProviderScope(record.client_id,
+    () => promoteRecordScoped(record,{...options,pinned:false}));
+  const client = await db.connect();
+  // Leave capacity for the existing independent provider accounting pool
+  // queries. A checked-out session must never wait on itself.
+  if (db === pool && db.totalCount - db.idleCount >= db.options.max) {
+    client.release();
+    return refused('promotion_busy');
+  }
+  const key = 'scout-promotion:' + record.client_id + ':' + record.id;
+  let locked = false, discard = false;
+  const onError = () => { discard = true; };
+  client.on('error', onError);
+  try {
+    // A session lock covers the provider interval without opening a transaction.
+    locked = (await client.query('SELECT pg_try_advisory_lock(hashtextextended($1,0)) AS ok',[key])).rows[0].ok;
+    if (!locked) return refused('promotion_busy');
+    const source = await sourceRow(client,record);
+    if (!source) return refused('source_unavailable');
+    return await withResearchProviderScope(source.client_id, () => promoteRecordScoped(source,
+      {...options,db:client, pinned:true}));
+  } finally {
+    if (locked) {
+      try { await client.query('SELECT pg_advisory_unlock(hashtextextended($1,0))',[key]); }
+      catch { discard = true; }
+    }
+    client.removeListener('error',onError);
+    client.release(discard);
+  }
 }
 
 async function loadAnchorMissionPayload(db, clientId) {
@@ -212,6 +288,7 @@ async function loadAnchorMissionPayload(db, clientId) {
 
 async function promoteRecordScoped(record, {
   db = pool,
+  pinned = false,
   enrich = runEnrichmentChain,
   verify = resolveEmailVerification,
   loadClientConfig = getClientConfig,
@@ -254,6 +331,7 @@ async function promoteRecordScoped(record, {
   }
 
   if (Number(record.client_id) === 10 && queueHygiene.hasGeographyReconsiderationPending(record)) {
+    if (queueOnly) throw Error('queue_geography_pending');
     const consumed = await queueHygiene.consumeGeographyReconsideration(db, record);
     if (consumed) {
       record.notes = queueHygiene.appendGeographyReconsiderationConsumed(record.notes);
@@ -261,10 +339,17 @@ async function promoteRecordScoped(record, {
   }
 
   const buyerEvidenceCompletion = require('../services/scoutFacilityBuyerEvidenceCompletion');
-  let workingRecord = record;
+  // The supplement is evidence for qualification and CRM only. The source
+  // lock and terminal marker must always use the unchanged admission row.
+  let workingRecord = queueOnly
+    ? require('../services/scoutQueueRecovery').promotionEvidence(record,db)
+    : record;
   const pendingContact = buyerEvidenceCompletion.readPendingContactResolution(record.notes);
   let enriched = null;
-  if (pendingContact?.email) {
+  const prior = pinned ? await priorPromotion(db,record) : null;
+  if (prior) {
+    enriched = {email:prior.email,source:[prior.enrichment_provenance.email.source]};
+  } else if (pendingContact?.email) {
     enriched = pendingContact;
   } else {
     if (!queueOnly)
@@ -288,8 +373,8 @@ async function promoteRecordScoped(record, {
       SET enrichment_attempts = enrichment_attempts + 1,
           last_attempt_at = NOW(),
           notes = COALESCE(notes, '') || ' | manual promote: still no email'
-      WHERE id = $1
-    `, [record.id]);
+      WHERE id = $1 AND client_id=$2 AND COALESCE(notes,'') NOT LIKE '%| queue_terminal:%'
+    `, [record.id,record.client_id]);
     console.log('[promoteUnenriched] No email found — record updated, not promoted.');
     return {
       promoted: false,
@@ -361,7 +446,10 @@ async function promoteRecordScoped(record, {
       buyerEvidenceCompletion: buyerEvidenceTelemetry,
     };
   }
-  const verification = await verify(enriched.email, { ...lead, scoutUnenrichedRecord: workingRecord, clientId: record.client_id });
+  const verification = prior ? {
+    emailVerified:true, emailStatus:prior.email_status, verifiedAt:prior.verified_at,
+    emailVerificationMethod:prior.email_verification_method, doNotContact:false,
+  } : await verify(enriched.email, { ...lead, scoutUnenrichedRecord: workingRecord, clientId: record.client_id });
   Object.assign(contactResolutionTelemetry, contactResolutionTelemetryFromEnriched(
     contactResolutionIntent,
     enriched,
@@ -401,152 +489,178 @@ async function promoteRecordScoped(record, {
   });
   if (contactReason) return { promoted: false, recovered: false, emailResolved: true,
     emailVerified: verification.emailVerified === true, reason: contactReason };
-  if (Number(record.client_id) === 10) {
-    const store = new (require('../services/governedOutboundStore').GovernedOutboundStore)(db, '10');
-    const entry = { company: record.company, domain, email: enriched.email };
-    const owned = await store.candidateOwnership(entry);
-    const suppressed = !owned && await store.suppression(entry);
-    if (owned || suppressed) return { promoted: false, recovered: false, emailResolved: true,
-      emailVerified: verification.emailVerified === true, reason: owned || suppressed };
+  if (!pinned && !queueOnly) throw Error('promotion_requires_pinned_pool');
+  // The scheduled path already owns a fenced transaction and a prepared
+  // schema. Its final authority check, decision and handoff must precede commit.
+  if (queueOnly) {
+    await require('../utils/preparedRuntimeSchema').requireColumns(db, 'companies', [
+      'business_name_short', 'business_name_short_confidence', 'business_name_short_flags',
+    ]);
+  } else {
+    await ensureBusinessNameShortColumns(db);
+    await db.query('BEGIN');
   }
-  const companyId = await findOrCreateCompanyForClient({
-    name: record.company || domain,
-    domain,
-    websiteUrl: record.website_url,
-    vertical: record.vertical,
-    location: record.location,
-    clientId: record.client_id,
-  }, db);
-  if (!companyId) throw new Error('Unable to create company row');
+  let expectedCompany;
+  try {
+    const locked = await sourceRow(db,queueOnly ? record : workingRecord,true);
+    if (!locked) throw Error('promotion_source_changed');
+    const result = await persist();
+    if (!result.promoted && !result.recovered) {
+      if (!queueOnly) await db.query('ROLLBACK');
+      return result;
+    }
+    const bound = await db.query(`SELECT p.id FROM prospects p JOIN companies c
+      ON c.id=p.company_id AND c.client_id=p.client_id
+      WHERE p.id=$1 AND p.client_id=$2 AND lower(p.email)=lower($3)
+      AND p.company_id=$4 AND p.do_not_contact IS NOT TRUE FOR UPDATE OF p,c`,
+      [result.prospectId,record.client_id,enriched.email,expectedCompany]);
+    if (bound.rowCount !== 1 || !await queueHygiene.terminalizeEnrichmentQueueRow(
+      db,locked,'canonical_promotion',{prospectId:result.prospectId})) throw Error('promotion_completion_failed');
+    if (!queueOnly) await db.query('COMMIT');
+    return result;
+  } catch (err) {
+    if (!queueOnly) await db.query('ROLLBACK');
+    throw err;
+  }
 
-  // The site-wide review flag is also used for legacy imports. Managed
-  // databases can have a nullable column with no default. Only a fresh insert
-  // in the private, admitted queue transaction can state it is not an import.
-  // A conflicting row and any held company peers retain their review state.
-  const insert = await db.query(`
-    INSERT INTO prospects (
-      company_id, first_name, last_name, email, phone, status, source, icp_score, notes, vertical,
-      client_id, service_area_match, discovery_method, website_url,
-      email_verified, email_verification_method, verified_at, do_not_contact,
-      email_status, verifier_response, verifier_checked_at, enrichment_provenance,
-      acquisition_metadata${queueOnly ? ', ao_outreach_review_required' : ''}
-    ) VALUES ($1, NULL, NULL, $2, NULL, 'cold', 'scout', 70, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14::jsonb, $15, $16::jsonb, $17::jsonb${queueOnly ? ', FALSE' : ''})
-    ON CONFLICT (email) DO NOTHING
-    RETURNING id
-  `, [
-    companyId,
-    enriched.email,
-    verification.note || `Promoted from scout_unenriched (${record.id})`,
-    vertical,
-    record.client_id,
-    serviceAreaMatch,
-    discoveryMethod,
-    record.website_url,
-    verification.emailVerified,
-    verification.emailVerificationMethod,
-    verification.verifiedAt,
-    verification.doNotContact,
-    verification.emailStatus,
-    JSON.stringify(verification.verifierResponse || null),
-    verification.verifierCheckedAt,
-    JSON.stringify(enrichmentProvenance),
-    JSON.stringify(babrunResolution ? { contactResolution: babrunResolution.contactResolution } : {}),
-  ]);
+  async function persist() {
+    if (Number(record.client_id) === 10) {
+      const store = new (require('../services/governedOutboundStore').GovernedOutboundStore)(db, '10');
+      const entry = { company: record.company, domain, email: enriched.email };
+      const owned = await store.candidateOwnership(entry);
+      const suppressed = !owned && await store.suppression(entry);
+      if (owned || suppressed) return { promoted: false, recovered: false, emailResolved: true,
+        emailVerified: verification.emailVerified === true, reason: owned || suppressed };
+    }
+    if (prior) {
+      const current = await priorPromotion(db,record,true);
+      if (current?.id !== prior.id || current.email !== prior.email || current.company_id !== prior.company_id)
+        throw Error('prior_promotion_changed');
+      expectedCompany = current.company_id;
+      const identities = await db.query('SELECT id FROM prospects WHERE lower(email)=lower($1) LIMIT 2 FOR UPDATE',[prior.email]);
+      if (identities.rowCount !== 1 || identities.rows[0].id !== prior.id) throw Error('ambiguous_email_identity');
+      return {promoted:false,recovered:true,prospectId:prior.id,emailResolved:true,emailVerified:true,
+        reason:'existing_canonical_recovered'};
+    }
+    const companyId = await writeCompany({
+      name: record.company || domain,
+      domain,
+      websiteUrl: record.website_url,
+      vertical: record.vertical,
+      location: record.location,
+      clientId: record.client_id,
+    }, db);
+    if (!companyId) throw new Error('Unable to create company row');
 
-  if (!insert.rows.length) {
-    if (queueOnly) throw Object.assign(Error('scout_queue_conflict'), {code:'scout_queue_conflict'});
-    const existing = await db.query(
-      `SELECT id, company_id, client_id, do_not_contact, email_verified, email_status, enrichment_provenance,
-         (to_jsonb(prospects)->>'ao_outreach_review_required')::boolean AS ao_outreach_review_required
-       FROM prospects
-       WHERE lower(email) = lower($1)
-       LIMIT 1`,
-      [enriched.email]
-    );
-    const row = existing.rows[0];
-    if (!row || Number(row.client_id) !== Number(record.client_id)) {
-      await db.query(`
-        UPDATE scout_unenriched
-        SET enrichment_attempts = enrichment_attempts + 1,
-            last_attempt_at = NOW(),
-            notes = COALESCE(notes, '') || ' | email already owned by another tenant'
-        WHERE id = $1
-      `, [record.id]);
-      console.log('[promoteUnenriched] Prospect already exists for this email.');
-      return { promoted: false, recovered: false, emailResolved: true, emailVerified: verification.emailVerified === true, reason: 'email_owned_elsewhere' };
+    expectedCompany = companyId;
+    // ON CONFLICT(email) is case-sensitive. Do not create a second spelling
+    // of the same canonical address, including across tenant boundaries.
+    await db.query('SELECT pg_advisory_xact_lock(hashtext($1))',['scout-email:'+enriched.email.toLowerCase()]);
+    const matches = await db.query(`SELECT email AS matching_email FROM prospects
+      WHERE lower(email)=lower($1) LIMIT 2 FOR UPDATE`, [enriched.email]);
+    if (matches.rows.length > 1) throw Error('ambiguous_email_identity');
+    const insert = matches.rows.length ? {rows:[]} : await db.query(`
+      INSERT INTO prospects (
+        company_id, first_name, last_name, email, phone, status, source, icp_score, notes, vertical,
+        client_id, service_area_match, discovery_method, website_url,
+        email_verified, email_verification_method, verified_at, do_not_contact,
+        email_status, verifier_response, verifier_checked_at, enrichment_provenance,
+        acquisition_metadata${queueOnly ? ', ao_outreach_review_required' : ''}
+      ) VALUES ($1, NULL, NULL, $2, NULL, 'cold', 'scout', 70, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14::jsonb, $15, $16::jsonb, $17::jsonb${queueOnly ? ", FALSE" : ""})
+      ON CONFLICT (email) DO NOTHING
+      RETURNING id
+    `, [
+      companyId,
+      enriched.email,
+      verification.note || `Promoted from scout_unenriched (${record.id})`,
+      vertical,
+      record.client_id,
+      serviceAreaMatch,
+      discoveryMethod,
+      record.website_url,
+      verification.emailVerified,
+      verification.emailVerificationMethod,
+      verification.verifiedAt,
+      verification.doNotContact,
+      verification.emailStatus,
+      JSON.stringify(verification.verifierResponse || null),
+      verification.verifierCheckedAt,
+      JSON.stringify(enrichmentProvenance),
+      JSON.stringify(babrunResolution ? { contactResolution: babrunResolution.contactResolution } : {}),
+    ]);
+
+    if (!insert.rows.length) {
+      if (queueOnly) throw Object.assign(Error('scout_queue_conflict'), {code:'scout_queue_conflict'});
+      const existing = await db.query(
+        `SELECT id, company_id, client_id, do_not_contact, email_verified, email_status, enrichment_provenance,
+           (to_jsonb(prospects)->>'ao_outreach_review_required')::boolean AS ao_outreach_review_required
+         FROM prospects
+         WHERE lower(email) = lower($1)
+         LIMIT 2 FOR UPDATE`,
+        [enriched.email]
+      );
+      if (existing.rows.length > 1) throw Error('ambiguous_email_identity');
+      const row = existing.rows[0];
+      if (!row || Number(row.client_id) !== Number(record.client_id)) {
+        return { promoted: false, recovered: false, emailResolved: true, emailVerified: verification.emailVerified === true, reason: 'email_owned_elsewhere' };
+      }
+      if (String(row.company_id) !== String(companyId)) return { promoted: false, recovered: false,
+        emailResolved: true, emailVerified: verification.emailVerified === true, reason: 'email_company_binding_mismatch' };
+      if (require('../utils/anchorOutreachReview').anchorOutreachReviewRequired(row, record.client_id)) {
+        return { promoted: false, recovered: false, emailResolved: true,
+          emailVerified: verification.emailVerified === true, reason: 'outreach_review_required' };
+      }
+      if (row.do_not_contact === true) {
+        return { promoted: false, recovered: false, emailResolved: true, emailVerified: verification.emailVerified === true, reason: 'existing_dnc' };
+      }
+      if (verification.emailVerified === true) {
+        const updated = await db.query(`
+          UPDATE prospects
+          SET email_verified = $2,
+              email_verification_method = $3,
+              verified_at = $4,
+              email_status = $5,
+              verifier_response = $6::jsonb,
+              verifier_checked_at = $7,
+              notes = COALESCE(notes, '') || $8,
+              enrichment_provenance = $10::jsonb,
+              acquisition_metadata = COALESCE(acquisition_metadata, '{}'::jsonb) || $11::jsonb
+          WHERE id = $1 AND client_id = $9
+        `, [
+          row.id,
+          verification.emailVerified,
+          verification.emailVerificationMethod,
+          verification.verifiedAt,
+          verification.emailStatus,
+          JSON.stringify(verification.verifierResponse || null),
+          verification.verifierCheckedAt,
+          ` | recovered by Scout replenishment from scout_unenriched (${record.id})`,
+          record.client_id,
+          JSON.stringify(require('../utils/canonicalEmailEligibility').stampEmailProvenance(
+            { ...row.enrichment_provenance, ...enrichmentProvenance }, (enriched.source || []).join('+'), enrichmentProvenance.email)),
+          JSON.stringify(babrunResolution ? { contactResolution: babrunResolution.contactResolution } : {}),
+        ]);
+        if (updated.rowCount !== 1) throw Error('promotion_update_failed');
+      }
+      return {
+        promoted: false,
+        recovered: true,
+        prospectId: row.id,
+        emailResolved: true,
+        emailVerified: verification.emailVerified === true || row.email_verified === true,
+        reason: 'existing_canonical_recovered',
+      };
     }
-    if (String(row.company_id) !== String(companyId)) return { promoted: false, recovered: false,
-      emailResolved: true, emailVerified: verification.emailVerified === true, reason: 'email_company_binding_mismatch' };
-    if (require('../utils/anchorOutreachReview').anchorOutreachReviewRequired(row, record.client_id)) {
-      return { promoted: false, recovered: false, emailResolved: true,
-        emailVerified: verification.emailVerified === true, reason: 'outreach_review_required' };
-    }
-    if (row.do_not_contact === true) {
-      await db.query(`
-        UPDATE scout_unenriched
-        SET enrichment_attempts = enrichment_attempts + 1,
-            last_attempt_at = NOW(),
-            notes = COALESCE(notes, '') || ' | existing canonical prospect is DNC'
-        WHERE id = $1
-      `, [record.id]);
-      return { promoted: false, recovered: false, emailResolved: true, emailVerified: verification.emailVerified === true, reason: 'existing_dnc' };
-    }
-    if (verification.emailVerified === true) {
-      await db.query(`
-        UPDATE prospects
-        SET email_verified = $2,
-            email_verification_method = $3,
-            verified_at = $4,
-            email_status = $5,
-            verifier_response = $6::jsonb,
-            verifier_checked_at = $7,
-            notes = COALESCE(notes, '') || $8,
-            enrichment_provenance = $10::jsonb,
-            acquisition_metadata = COALESCE(acquisition_metadata, '{}'::jsonb) || $11::jsonb
-        WHERE id = $1 AND client_id = $9
-      `, [
-        row.id,
-        verification.emailVerified,
-        verification.emailVerificationMethod,
-        verification.verifiedAt,
-        verification.emailStatus,
-        JSON.stringify(verification.verifierResponse || null),
-        verification.verifierCheckedAt,
-        ` | recovered by Scout replenishment from scout_unenriched (${record.id})`,
-        record.client_id,
-        JSON.stringify(require('../utils/canonicalEmailEligibility').stampEmailProvenance(
-          { ...row.enrichment_provenance, ...enrichmentProvenance }, (enriched.source || []).join('+'), enrichmentProvenance.email)),
-        JSON.stringify(babrunResolution ? { contactResolution: babrunResolution.contactResolution } : {}),
-      ]);
-    }
-    await db.query('DELETE FROM scout_unenriched WHERE id = $1', [record.id]);
-    console.log(`[promoteUnenriched] Recovered existing prospect ${row.id} (${enriched.email})`);
+
     return {
-      promoted: false,
-      recovered: true,
-      prospectId: row.id,
+      promoted: true,
+      recovered: false,
+      prospectId: insert.rows[0].id,
       emailResolved: true,
-      emailVerified: verification.emailVerified === true || row.email_verified === true,
-      reason: 'existing_canonical_recovered',
+      emailVerified: verification.emailVerified === true,
+      contactResolutionTelemetry,
     };
   }
-
-  if (queueOnly) {
-    const marker = queueHygiene.appendQueueTerminalNote(workingRecord.notes, {
-      version:'queue-terminal-v1', reason:'promoted', prospectId:insert.rows[0].id,
-    });
-    const result = await db.query("UPDATE scout_unenriched SET notes=$2, last_attempt_at=NOW(), enrichment_attempts=COALESCE(enrichment_attempts,0)+1 WHERE client_id=10 AND id=$1 AND source='max_buffer_replenishment'", [record.id,marker]);
-    if (result.rowCount !== 1) throw Error('queue_contact_lost');
-  } else await db.query('DELETE FROM scout_unenriched WHERE id = $1', [record.id]);
-  if (!queueOnly) console.log(`[promoteUnenriched] Promoted prospect ${insert.rows[0].id} (${enriched.email})`);
-  return {
-    promoted: true,
-    recovered: false,
-    prospectId: insert.rows[0].id,
-    emailResolved: true,
-    emailVerified: verification.emailVerified === true,
-    contactResolutionTelemetry,
-  };
 }
 
 async function run() {

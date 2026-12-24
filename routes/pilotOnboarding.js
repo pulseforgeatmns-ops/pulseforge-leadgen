@@ -80,7 +80,8 @@ router.post('/api/me/password', requireAuth, async (req, res) => {
     // was opened with the old password and ends now.
     const sessions = require('../utils/sessionLifecycle');
     if (req.session) req.session.credentialTag = sessions.credentialTag(userId, hash);
-    await sessions.revokeUserSessions(pool, userId, { exceptSid: req.sessionID || null });
+    await sessions.revokeUserSessions(pool, userId, { exceptSid: req.sessionID || null,
+      challengeLifecycle: req.app?.locals?.livingWorkspaceChallengeLifecycle });
     if (req.user) req.user.password_change_required = false;
     noStore(res);
     return res.json({
