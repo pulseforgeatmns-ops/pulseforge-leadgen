@@ -69,6 +69,10 @@ function createIdentityTenantSelectionRouter({ Router, pool, appUrl = () => proc
       const context = { sessionId, actorId: session.user.id, fromClientId: session.active_client_id, sessionClientId: session.user.client_id, origin };
       if (req.method === 'POST') {
         await selection.select({ ...context, csrf: req.body.csrf });
+        // The session row has already switched atomically. Consume any
+        // old-tenant review challenge through the optional 004U observer.
+        await require('../utils/sessionLifecycle').invalidateReviewChallengesForSession(
+          { sessionID: sessionId, session, app: req.app }, 'invalidated_tenant');
         return res.redirect(303, '/api/me');
       }
       const form = await selection.issue(context);

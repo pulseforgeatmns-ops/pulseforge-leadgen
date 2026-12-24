@@ -20,6 +20,7 @@ const {
 } = require('../utils/clientContext');
 const { getMaxRuntime } = require('../utils/maxRuntime');
 const { buildOperatorBrief } = require('../services/commandDeckOperatorBrief');
+const { buildLivingWorkspaceProjection } = require('../services/livingWorkspaceProjection');
 const { buildLivingCommandBrief, resolveLivingGoogleAds } = require('../services/livingCommandBrief');
 // Authenticated, tenant-scoped review-only routes; no new server entrypoint.
 router.use(require('./clarity'));
@@ -76,6 +77,13 @@ router.get('/api/v1/command-deck', requireDashboardRead, async (req, res) => {
         error: 'client_id required',
         message: 'Command Deck requires an active client context',
       });
+    }
+
+    // Resolve and authorize before existing deck assembly. Bind the projection
+    // to this request's authenticated tenant, never to later session changes.
+    const livingWorkspace = await buildLivingWorkspaceProjection({ req, pool: require('../db') });
+    if (livingWorkspace.tenantId !== String(clientId)) {
+      return res.status(403).json({ error: 'living_workspace_forbidden' });
     }
 
     const period = normalizePeriod(req.query.period);
@@ -168,11 +176,13 @@ router.get('/api/v1/command-deck', requireDashboardRead, async (req, res) => {
       pool: require('../db'),
       googleAds: await resolveLivingGoogleAds({ clientId, pool: require('../db'), operatorBrief }),
     });
+    model.livingWorkspace = livingWorkspace;
 
     res.set('Cache-Control', 'no-store');
     return res.json(model);
   } catch (err) {
     console.error('[command-deck]', err);
+    if (err?.status === 403) return res.status(403).json({ error: 'living_workspace_forbidden' });
     return res.status(500).json({
       error: 'command_deck_compose_failed',
       message: err && err.message ? String(err.message) : 'compose failed',

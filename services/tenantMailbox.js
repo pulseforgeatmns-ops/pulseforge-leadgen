@@ -1052,6 +1052,37 @@ class PostgresTenantMailboxStore {
 
 async function ensureTenantMailboxSchema(pool = defaultPool) {
   if (require('../utils/runtimeSchema').managedSchema()) return;
+  if (process.env.PF_PREPARED_RUNTIME_SCHEMA === '1') {
+    const ready = require('../utils/preparedRuntimeSchema');
+    for (const [table, columns] of [
+      ['tenant_mailbox_integrations', ['id', 'tenant_id', 'mailbox_address',
+        'smtp_secret_ref', 'imap_secret_ref', 'oauth_refresh_secret_ref',
+        'status', 'verification_state', 'created_at', 'updated_at']],
+      ['tenant_sending_identities', ['id', 'tenant_id', 'mailbox_integration_id',
+        'sender_email', 'status', 'verification_state']],
+      ['tenant_outreach_threads', ['id', 'tenant_id', 'mission_id',
+        'prospect_id', 'current_status', 'reply_state', 'sequence_state']],
+      ['tenant_outreach_messages', ['id', 'tenant_id', 'thread_id', 'direction',
+        'status', 'provider_message_id', 'rfc_message_id']],
+      ['tenant_outreach_events', ['id', 'tenant_id', 'thread_id',
+        'event_type', 'payload']],
+      ['tenant_outreach_suppressions', ['id', 'tenant_id', 'email',
+        'reason', 'source', 'status', 'revoked_at']],
+      ['tenant_mailbox_poll_state', ['integration_id', 'tenant_id',
+        'last_uid', 'updated_at']],
+    ]) await ready.requireColumns(pool, table, columns);
+    for (const index of [
+      'tenant_mailbox_integrations_mailbox_idx',
+      'tenant_sending_identities_sender_idx',
+      'tenant_outreach_threads_binding_idx',
+      'tenant_outreach_messages_provider_idx',
+      'tenant_outreach_messages_rfc_idx',
+      'tenant_outreach_messages_thread_idx',
+      'tenant_outreach_events_thread_idx',
+      'tenant_outreach_suppressions_active_email_idx',
+    ]) await ready.requireNamedIndex(pool, index);
+    return;
+  }
   await pool.query(`
     CREATE TABLE IF NOT EXISTS tenant_mailbox_integrations (
       id TEXT PRIMARY KEY,
