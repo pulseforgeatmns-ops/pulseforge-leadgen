@@ -1159,7 +1159,7 @@
     paintCanonical();
     if (focusedInside) {
       const card = [...els.canonical.querySelectorAll('[data-object-id]')]
-        .find(node => node.dataset.objectId === id);
+        .find(node => node.dataset.objectId === id && node.getClientRects().length);
       const target = card || els.canonical.querySelector('.lw-detail h3');
       if (target && !card) target.tabIndex = -1;
       target?.focus({ preventScroll: true });
@@ -1321,7 +1321,6 @@
     els.canonical.hidden = false;
     els.canonical.dataset.mode = canonicalState.mode;
     document.body.dataset.lwMode = canonicalState.mode;
-    els.canonical.replaceChildren();
     if (els.modes) {
       els.modes.hidden = false;
       els.modes.querySelectorAll('[data-lw-mode]').forEach(button => {
@@ -1338,6 +1337,19 @@
       els.lock.textContent = canonicalState.layoutLocked ? 'Unlock layout' : 'Lock layout';
       els.lock.setAttribute('aria-pressed', String(canonicalState.layoutLocked));
     }
+    if (window.LivingWorkspaceField) {
+      if (els.lock) els.lock.hidden = false;
+      // The field owns its own accessible list view; keep the legacy domain
+      // toggle out of this composition rather than hiding the whole canvas.
+      if (els.viewToggle) els.viewToggle.hidden = true;
+      window.LivingWorkspaceField.render({ root: els.canonical,
+        projection: canonicalProjection, overview: activeOverview,
+        scope: canonicalScope, state: canonicalState, objects,
+        detailFor, select: selectCanonical, setMode: setCanonicalMode,
+        savePreference: saveCanonicalPreference, repaint: paintCanonical });
+      return;
+    }
+    els.canonical.replaceChildren();
     const unavailable = Object.entries(canonicalProjection.sources || {})
       .filter(([, source]) => source?.status !== 'available')
       .map(([name, source]) => `${name}: ${source?.status || 'unavailable'}`);
@@ -1389,6 +1401,7 @@
   }
 
   function resetCanonical() {
+    window.LivingWorkspaceField?.reset();
     canonicalProjection = null; canonicalTenant = null; canonicalScope = null;
     companyDetail = null;
     canonicalState = null; canonicalNavigationIdentity = null; suppressCanonicalClick = false;
@@ -1398,6 +1411,7 @@
     if (els.modes) els.modes.hidden = true;
     if (els.pin) els.pin.hidden = true;
     if (els.lock) els.lock.hidden = true;
+    if (els.viewToggle) els.viewToggle.hidden = false;
   }
 
   function bindCanonicalNavigationIdentity(identity) {
@@ -1427,11 +1441,14 @@
     if (action.mode) setCanonicalMode(action.mode);
     selectCanonical(action.targetId);
     const card = [...(els.canonical?.querySelectorAll('[data-object-id]') || [])]
-      .find(node => node.dataset.objectId === action.targetId && node.getAttribute('aria-pressed') === 'true');
+      .find(node => node.dataset.objectId === action.targetId && node.getAttribute('aria-pressed') === 'true'
+        && node.getClientRects().length);
     const detail = els.canonical?.querySelector('.lw-detail');
+    const detailRevealed = detail && (els.canonical.classList.contains('lw-field-root')
+      ? detail.closest('[data-record-id]')?.dataset.recordId === action.targetId && detail.getClientRects().length
+      : canonicalState.mode === 'focus' || canonicalState.following);
     const revealed = !els.canonical.hidden && canonicalState.selectedId === action.targetId
-      && (card || (detail && (canonicalState.mode === 'focus'
-        || (canonicalState.following && canonicalState.selectedId === action.targetId))));
+      && (card || detailRevealed);
     return revealed ? { status: 'surface_rendered', type: action.type,
       tenantId: bound.tenantId, targetId: action.targetId,
       requestGeneration: bound.requestGeneration, sessionGeneration: bound.sessionGeneration } : null;
