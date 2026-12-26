@@ -15,6 +15,7 @@ const { SessionStore } = require('./SessionStore');
 const { composeResponse } = require('./ResponseComposer');
 const { buildStructuredResponse } = require('./WorkspaceTypes');
 const { parseReviewNavigation, resolveReviewNavigation } = require('./ReviewNavigation');
+const { investigateSpatialSelection } = require('./SpatialInvestigation');
 const {
   buildMarketIntelligenceContext,
 } = require('./MarketIntelligenceContext');
@@ -854,6 +855,23 @@ class WorkspaceEngine {
       return { ...navigation, sessionId: session.id, structured, context: session.context,
         route: ROUTE_KINDS.INTELLIGENCE, executionDomain: EXECUTION_DOMAINS.WORKSPACE,
         workspaceOwnership: { owner: reviewIntent.kind, reason: 'explicit_review_request', confidence: 1, specialist: null } };
+    }
+
+    // Explicit spatial reads use only this request's server-resolved context,
+    // never the session's previous selection, briefing, or conversation history.
+    // Review navigation above and non-read requests retain their existing owners.
+    const spatialTurn = !miepInternal && investigateSpatialSelection(question, rawContext);
+    if (spatialTurn) {
+      clearOperationalFocus(session);
+      const result = await this._operationalOwnerResult({ session, turn: spatialTurn,
+        owner: 'spatial_investigation', pipeline: 'LivingWorkspaceInvestigation',
+        action: 'record_inspected', mutationBoundary: 'read_only', envelopeSwitch });
+      // A missing fresh envelope must not echo previous records in response
+      // context either. Keep the conversation, but expose no stale selection.
+      if (!rawContext?.spatialWorkspace) result.context = {
+        page: session.context.page, tenantId: session.context.tenantId,
+      };
+      return result;
     }
 
     // P0 #1087 — read-only operational inspection precedes objective resolution,
