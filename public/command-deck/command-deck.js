@@ -41,6 +41,10 @@
   let workspaceSessionId = null;
   /** @type {object|null} */
   let workspaceContext = null;
+  let workspaceGeneration = 0;
+  let workspaceActorId = null;
+  let workspaceOpening = false;
+  let workspacePendingAsk = null;
   /** @type {Element|null} */
   let workspaceLastFocus = null;
   /** @type {object|null} */
@@ -2688,9 +2692,9 @@
 
     let selectedEntity =
       (payload && payload.selectedEntity) || focus.selectedEntity || null;
-    const companyId =
+    let companyId =
       (payload && payload.companyId) || focus.companyId || null;
-    const recommendationId =
+    let recommendationId =
       (payload && payload.recommendationId) || focus.recommendationId || null;
 
     if (!selectedEntity) {
@@ -2737,6 +2741,13 @@
       }
     }
 
+    const spatialSelection = (!payload?.page || payload.page === 'command-deck') && !payload?.companyId && !payload?.recommendationId
+      ? window.SpatialDeck?.getCanonicalSelectionContext?.() : null;
+    if (spatialSelection) {
+      const item = model.livingWorkspace?.objects?.find(value => value.id === spatialSelection.selectedId);
+      selectedEntity = item ? { id: item.id, type: item.type, name: item.title || 'Untitled record' } : null;
+      companyId = null; recommendationId = null;
+    }
     return {
       page,
       tenantId: String(tenantIdFromModel(model) || 'unknown'),
@@ -2751,6 +2762,7 @@
       deck: model,
       asOf: (briefing && briefing.generatedAt) || (model.meta && model.meta.generatedAt) || null,
       trail: (focus.trail || []).slice(),
+      ...(spatialSelection ? { livingWorkspaceSelection: spatialSelection } : {}),
     };
   }
 
@@ -2834,7 +2846,13 @@
   }
 
   async function openWorkspace(context, options = {}) {
-    if (!els.workspace) return;
+    if (!els.workspace || workspaceOpening) return;
+    const previous = workspaceContext;
+    const resume = workspaceSessionId && previous?.tenantId === context.tenantId
+      && previous?.livingWorkspaceSelection && context.livingWorkspaceSelection
+      && workspaceActorId === workspaceActor();
+    const token = { generation: ++workspaceGeneration, tenantId: context.tenantId,
+      actorId: workspaceActor() };
     workspaceLastFocus = document.activeElement;
     workspaceContext = context;
 
@@ -2853,8 +2871,8 @@
 
     els.workspace.hidden = false;
     document.body.style.overflow = 'hidden';
-    if (els.mxThread) els.mxThread.innerHTML = '';
-    if (els.mxSuggestions) els.mxSuggestions.innerHTML = '';
+    if (!resume && els.mxThread) els.mxThread.innerHTML = '';
+    if (!resume && els.mxSuggestions) els.mxSuggestions.innerHTML = '';
     if (els.mxSwitch) {
       els.mxSwitch.hidden = true;
       els.mxSwitch.textContent = '';
@@ -2864,11 +2882,24 @@
     announce('Max intelligence workspace opened.');
     window.requestAnimationFrame(() => autoGrowAskInput());
 
+    if (resume) {
+      if (els.mxAskSend) els.mxAskSend.disabled = workspaceAskInFlight;
+      if (options.initialQuestion) await askWorkspace(options.initialQuestion);
+      else els.mxAskInput?.focus();
+      return;
+    }
+    workspaceSessionId = null; workspaceActorId = token.actorId;
+    workspaceOpening = true;
+    if (els.mxAskSend) els.mxAskSend.disabled = true;
+
     try {
       const opened = await apiRequest('/api/v1/max/workspace/open', {
         method: 'POST',
         body: context,
       });
+      if (!currentWorkspaceToken(token)) return;
+      workspaceOpening = false;
+      if (els.mxAskSend) els.mxAskSend.disabled = false;
       workspaceSessionId = opened.sessionId;
       workspaceContext = opened.context || context;
       setContextLabel(workspaceContext);
@@ -2892,6 +2923,9 @@
         els.mxAskInput?.focus();
       }
     } catch (err) {
+      if (!currentWorkspaceToken(token)) return;
+      workspaceOpening = false;
+      if (els.mxAskSend) els.mxAskSend.disabled = false;
       console.error('[max-workspace]', err);
       appendSystemMessage(
         'Max could not open with the current context. ' +
@@ -2899,6 +2933,17 @@
       );
       announce('Max workspace failed to open.');
     }
+  }
+
+  function workspaceActor() {
+    const user = window.PulseforgeShell?.context?.user;
+    return `${user?.id || ''}:${user?.role || ''}:${user?.active === false ? 'inactive' : 'active'}`;
+  }
+
+  function currentWorkspaceToken(token) {
+    return token.generation === workspaceGeneration
+      && String(token.tenantId) === String(activeDeckTenantId() || workspaceContext?.tenantId)
+      && token.actorId === workspaceActor();
   }
 
   function setContextLabel(context) {
@@ -2916,6 +2961,11 @@
   }
 
   function closeWorkspace(preserveNavigation = false) {
+    workspaceGeneration += 1;
+    workspaceOpening = false;
+    document.body.classList.remove('lc-thinking');
+    els.mxThread?.querySelectorAll('[data-max-reveal="1"]').forEach(node => node.remove());
+    if (els.mxAskSend) els.mxAskSend.disabled = workspaceAskInFlight;
     if (!preserveNavigation) window.PulseforgeReviewNavigation?.invalidate();
     if (!els.workspace || els.workspace.hidden) return;
     els.workspace.hidden = true;
@@ -4407,6 +4457,8 @@
     );
     const prose = stripReasoningMarker(rawProse);
     const meta = presentation || {};
+    const current = () => typeof meta.isCurrent !== 'function' || meta.isCurrent();
+    if (!current()) return null;
     const div = document.createElement('div');
     div.className = 'mx-msg';
     div.setAttribute('aria-busy', 'true');
@@ -4438,6 +4490,7 @@
     scrollMxThread();
 
     const finishSupporting = () => {
+      if (!current()) return;
       const reasoningHtml =
         metadata.showReasoningDisclosure === true
           ? renderReasoningDisclosure(metadata.reasoningEvidence)
@@ -4486,10 +4539,12 @@
       reducedMotion: prefersReducedMotion(),
       clearThinking: meta.clearThinking,
       setText: (partial) => {
+        if (!current()) return;
         visual.textContent = partial;
         scrollMxThread();
       },
       onComplete: async () => {
+        if (!current()) return;
         body.textContent = prose;
         finishSupporting();
       },
@@ -4815,7 +4870,21 @@
     const q = String(question || '').trim();
     const hasAttachments = mxPendingComposerFiles.length > 0;
     if (!q && !hasAttachments) return;
-    if (workspaceAskInFlight) return;
+    if (workspaceAskInFlight || workspaceOpening) return;
+    if (workspaceContext?.livingWorkspaceSelection) {
+      const selection = window.SpatialDeck?.getCanonicalSelectionContext?.();
+      if (!selection || String(selection.tenantId) !== String(workspaceContext.tenantId)) {
+        appendSystemMessage('The selected workspace context is unavailable. Reopen Max after the workspace loads.');
+        return;
+      }
+      const selected = currentModel?.livingWorkspace?.objects?.find(item => item.id === selection.selectedId);
+      workspaceContext = { ...workspaceContext, livingWorkspaceSelection: selection, spatialWorkspace: undefined,
+        selectedEntity: selected ? { id: selected.id, type: selected.type, name: selected.title || 'Untitled record' } : null,
+        companyId: null, recommendationId: null };
+      setContextLabel(workspaceContext);
+    }
+    const workspaceToken = { generation: workspaceGeneration, tenantId: workspaceContext?.tenantId,
+      actorId: workspaceActor() };
     workspaceAskInFlight = true;
     const reviewToken = window.PulseforgeReviewNavigation?.begin();
     document.body.classList.add('lc-thinking');
@@ -4853,6 +4922,8 @@
       return;
     }
 
+    const requestOwner = {};
+    workspacePendingAsk = requestOwner;
     const Cadence = window.MaxInteractionCadence;
     const startedAtMs = Date.now();
     const provisionalWeight = Cadence
@@ -4895,6 +4966,7 @@
           context: workspaceContext,
         },
       });
+      if (!currentWorkspaceToken(workspaceToken)) return;
       console.info('[mission-objective-len]', {
         stage: 'frontend_request_payload',
         chars: q.length,
@@ -4920,7 +4992,9 @@
         provisionalWeight,
         operatorText: q,
         clearThinking: () => thinking.clear(),
+        isCurrent: () => currentWorkspaceToken(workspaceToken),
       });
+      if (!currentWorkspaceToken(workspaceToken)) return;
       if (
         result.mission &&
         result.mission.operatorProspectList &&
@@ -4951,15 +5025,19 @@
       }
     } catch (err) {
       thinking.clear();
+      if (!currentWorkspaceToken(workspaceToken)) return;
       console.error('[max-workspace] ask', err);
       appendSystemMessage(
         'I could not complete that investigation. ' + (err.message || 'Try again.')
       );
     } finally {
-      workspaceAskInFlight = false;
-      document.body.classList.remove('lc-thinking');
-      if (els.mxAskSend) els.mxAskSend.disabled = false;
-      els.mxAskInput?.focus();
+      if (workspacePendingAsk === requestOwner) {
+        workspacePendingAsk = null;
+        workspaceAskInFlight = false;
+        document.body.classList.remove('lc-thinking');
+        if (els.mxAskSend) els.mxAskSend.disabled = workspaceOpening;
+        if (currentWorkspaceToken(workspaceToken)) els.mxAskInput?.focus();
+      }
     }
   }
 
@@ -5546,11 +5624,15 @@
     window.SpatialDeck?.resetCanonical();
     clearSections();
     currentModel = null;
-    workspaceSessionId = null;
-    workspaceContext = null;
-    if (els.workspace && !els.workspace.hidden) {
-      closeWorkspace();
-    }
+    invalidateMaxContext();
+  }
+
+  function invalidateMaxContext() {
+    workspacePendingAsk = null; workspaceAskInFlight = false;
+    workspaceGeneration += 1; workspaceSessionId = null; workspaceContext = null; workspaceActorId = null;
+    closeWorkspace();
+    els.mxThread?.replaceChildren(); els.mxSuggestions?.replaceChildren();
+    if (els.mxContextLabel) els.mxContextLabel.textContent = '';
   }
 
   async function onTenantChanged() {
@@ -5566,6 +5648,7 @@
   }
 
   document.addEventListener('pulseforge:shell-ready', () => {
+    if (workspaceActorId && workspaceActorId !== workspaceActor()) invalidateMaxContext();
     shellReady = true;
     applyClientCommandDeckPresentation();
     startInitialDeck();
@@ -5583,6 +5666,7 @@
   document.addEventListener('pulseforge:review-will-render', () => closeWorkspace(true));
   document.addEventListener('pulseforge:tenant-changed', applyClientCommandDeckPresentation);
   document.addEventListener('pulseforge:tenant-changed', onTenantChanged);
+  document.addEventListener('pulseforge:tenant-changing', invalidateMaxContext);
   window.PulseforgeMaxWorkspaceSession = Object.freeze({ currentId: () => workspaceSessionId });
   if (window.PulseforgeShell) applyClientCommandDeckPresentation();
 

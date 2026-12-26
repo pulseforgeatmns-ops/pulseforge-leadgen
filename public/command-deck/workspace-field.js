@@ -311,5 +311,18 @@
     document.body.classList.add('lw-field-active'); paint();
     return true;
   }
-  window.LivingWorkspaceField = Object.freeze({ render, reset });
+  function describe() {
+    const a = active;
+    if (!a?.model) return null;
+    const state = a.options.state;
+    return { fieldDomain: a.state.fieldFocus, lens: a.state.lens,
+      panels: [...a.panelNodes].map(([id, panel]) => {
+        const pinned = id === 'details' ? (!state.following ? state.pinnedId : null) : a.investigationPin;
+        const recordId = pinned || state.selectedId;
+        return { id, recordId: a.options.objects.some(item => item.id === recordId) ? recordId : null,
+          pinned: Boolean(pinned), visible: !panel.element.hidden,
+          dock: a.state.panels.find(item => item.id === id).dock };
+      }) };
+  }
+  window.LivingWorkspaceField = Object.freeze({ render, reset, describe });
 }());

@@ -1632,6 +1632,19 @@
     resetCanonical,
     bindCanonicalNavigationIdentity,
     consumeCanonicalNavigation,
+    getCanonicalSelectionContext: () => {
+      if (!canonicalProjection || !canonicalState || !canonicalTenant) return null;
+      const field = window.LivingWorkspaceField?.describe();
+      if (!field) return null;
+      if (companyDetail) {
+        const panel = field.panels.find(item => item.id === 'details' && item.recordId === companyDetail.prospectId);
+        const prospect = canonicalById(companyDetail.prospectId);
+        if (panel && prospect && companyFor(prospect, companyDetail.ref)) panel.relatedCompanyId = companyDetail.ref.id;
+      }
+      return { version: 'living_workspace_selection.v1', tenantId: canonicalTenant,
+        selectedId: canonicalById(canonicalState.selectedId)?.id || null,
+        mode: canonicalState.mode, layoutLocked: Boolean(canonicalState.layoutLocked), ...field };
+    },
     hide,
     clear,
     openDomainDrawer,

@@ -251,7 +251,7 @@ function deckHarness() {
     window: { PulseforgeShell: { activeClientId: 10 } }, document: { hidden: false }, console: { warn() {}, error() {} },
     sessionStorage: { getItem: key => storage.get(key), setItem: (key, value) => storage.set(key, value) },
     tenantIdFromModel: model => model?.meta?.tenantId ?? null,
-    setStatus() {}, hideError() {}, clearSections() {},
+    setStatus() {}, hideError() {}, clearSections() {}, closeWorkspace() {},
     renderModel: model => renders.push(model), evolveRender: model => renders.push(model),
     showError: () => failures.push(vm.runInContext('readCache()', context)),
     fetchCommandDeck: () => new Promise((resolve, reject) => requests.push({ resolve, reject })),
@@ -261,6 +261,7 @@ function deckHarness() {
   });
   vm.runInContext(`const CACHE_KEY = 'deck'; let currentModel = null, deckLoadGeneration = 0, liveCursor = '', livePollInFlight = false;
     let workspaceSessionId = null, workspaceContext = null, investigation = null;
+    let workspaceGeneration = 0, workspaceActorId = null, workspacePendingAsk = null, workspaceAskInFlight = false;
     ${part('  function activeDeckTenantId()', '  async function fetchCommandDeck()')}
     ${part('  async function softEvolve()', '  function evolveRender(')}
     ${part('  async function loadDeck(', "  els.askForm.addEventListener")}

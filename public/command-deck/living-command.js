@@ -196,10 +196,14 @@
 
   document.querySelectorAll('[data-lc-ask]').forEach(button => button.addEventListener('click', () => ask(button.dataset.lcAsk)));
   byId('lcRefresh').addEventListener('click', () => document.dispatchEvent(new CustomEvent('pulseforge:living-refresh')));
-  byId('cdSpatialMax').addEventListener('click', () => ask(''));
-  byId('cdSpatialMax').addEventListener('keydown', event => {
-    if (event.key === 'Enter' || event.key === ' ') { event.preventDefault(); ask(''); }
-  });
+  // SpatialDeck owns this trigger in the integrated shell. Keep the legacy
+  // briefing-only entrypoint when that owner is not loaded.
+  if (!window.SpatialDeck) {
+    byId('cdSpatialMax').addEventListener('click', () => ask(''));
+    byId('cdSpatialMax').addEventListener('keydown', event => {
+      if (event.key === 'Enter' || event.key === ' ') { event.preventDefault(); ask(''); }
+    });
+  }
   document.addEventListener('pulseforge:shell-ready', () => {
     // The API can finish before shell identity. Only expose Clarity after the
     // active tenant has been established, without requesting or inferring data.

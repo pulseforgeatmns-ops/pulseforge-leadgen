@@ -29,6 +29,7 @@ const {
   maxAcquisitionReply,
 } = require('../services/pilotOnboarding');
 const { loadPublishedAimForClient } = require('../services/aicPersistence');
+const { hydrateLivingWorkspaceMaxContext } = require('../services/livingWorkspaceMaxContext');
 
 const requireDashboardRead = [
   requireAuth,
@@ -59,10 +60,11 @@ router.post(
         });
       }
 
-      const envelope = {
+      let envelope = {
         ...(req.body || {}),
         tenantId: String(tenantId),
       };
+      envelope = await hydrateLivingWorkspaceMaxContext(req, envelope, tenantId);
       try {
         const snapshot = await getTenantWorkspace({ clientId: tenantId });
         envelope.tenantWorkspace = snapshot.status;
@@ -91,7 +93,7 @@ router.post(
       return res.json(result);
     } catch (err) {
       console.error('[max-workspace] open:', err);
-      const status = /required|must be one of/i.test(err.message) ? 400 : 500;
+      const status = err.statusCode || err.status || (/required|must be one of/i.test(err.message) ? 400 : 500);
       return res.status(status).json({
         error: 'workspace_open_failed',
         message: err && err.message ? String(err.message) : 'open failed',
@@ -123,6 +125,9 @@ router.post(
       if (!question) {
         return res.status(400).json({ error: 'Question is required' });
       }
+      const spatialContext = req.body?.context?.livingWorkspaceSelection != null;
+      const hydratedContext = await hydrateLivingWorkspaceMaxContext(req, req.body?.context || null, tenantId);
+      if (spatialContext) req.body = { ...req.body, context: hydratedContext };
 
       // Shared backend owner for typed review requests and explicit UI navigation.
       // Resolve before mission context; this never performs an approval or action.
@@ -211,7 +216,7 @@ router.post(
         bodyKeys: req.body && typeof req.body === 'object' ? Object.keys(req.body) : [],
       });
 
-      let context = req.body?.context || null;
+      let context = hydratedContext;
       if (context) {
         if (
           context.tenantId != null &&
@@ -263,7 +268,7 @@ router.post(
       return res.json(result);
     } catch (err) {
       console.error('[max-workspace] ask:', err);
-      const status = err.statusCode || (/required|Unknown workspace/i.test(err.message)
+      const status = err.statusCode || err.status || (/required|Unknown workspace/i.test(err.message)
         ? 400
         : 500);
       return res.status(status).json({

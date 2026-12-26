@@ -7,7 +7,8 @@ const {execFileSync,spawn}=require('node:child_process');
 const {Pool}=require('pg');
 const root=path.resolve(__dirname,'../..');
 async function port() { return new Promise((resolve,reject)=>{const s=net.createServer();s.once('error',reject);s.listen(0,'127.0.0.1',()=>{const p=s.address().port;s.close(()=>resolve(p));});}); }
-async function create(t) {
+async function create(t, { preload = null } = {}) {
+  if (preload) assert.ok(fs.realpathSync(preload).startsWith(path.join(root, 'test/helpers') + path.sep));
   assert.equal(fs.existsSync(path.join(root,'.env')),false,'fixture refuses inherited credential files');
   const dir=fs.mkdtempSync(path.join(os.tmpdir(),'workspace007r-'));
   const data=path.join(dir,'data'), log=path.join(dir,'postgres.log'), pgPort=await port();
@@ -108,7 +109,8 @@ async function create(t) {
 
   await db.query(fs.readFileSync(path.join(root,'migrations/2026-08-16-living-command-deck-priority.sql'),'utf8'));
   const appPort=await port();
-  child=spawn(process.execPath,['--require',path.join(root,'scripts/qualification007e/loopback.cjs'),path.join(root,'server.js')],{
+  child=spawn(process.execPath,['--require',path.join(root,'scripts/qualification007e/loopback.cjs'),
+    ...(preload ? ['--require',preload] : []),path.join(root,'server.js')],{
     cwd:root,env:{PATH:process.env.PATH,LD_LIBRARY_PATH:process.env.LD_LIBRARY_PATH,
       DATABASE_URL:`postgresql://postgres@127.0.0.1:${pgPort}/postgres`,DATABASE_SSL:'false',PORT:String(appPort),NODE_ENV:'test',
       PF_DISABLE_BACKGROUND_WORKERS:'1',SCOUT_P0_AUTONOMOUS_ENABLED:'false',SCOUT_P0_QUEUE_ENABLED:'false',SCOUT_LEVI_RESEARCH_ONLY_ENABLED:'0',MAX_RESEARCH_OBJECTIVE_WORKER_ENABLED:'0',

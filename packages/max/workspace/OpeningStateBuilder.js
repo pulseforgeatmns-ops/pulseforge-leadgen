@@ -32,6 +32,23 @@ function buildOpeningState(context, options = {}) {
   }
 
   // SPEC-104 — operator context brief takes precedence on command-deck open
+  if (context.page === PAGE_TYPES.COMMAND_DECK && context.spatialWorkspace?.selected) {
+    const selected = context.spatialWorkspace.selected;
+    const body = [`You're viewing ${selected.title || 'an untitled record'} in the workspace.`,
+      `Source: ${selected.source.system}.`, `Recorded state: ${selected.state || 'unavailable'}.`];
+    body.push(selected.verification === 'verified' ? 'The canonical source marks this record verified.'
+      : 'Verification is not established by this projection.');
+    if (selected.missing.length) body.push(`Missing information: ${selected.missing.join(', ').replaceAll('_', ' ')}.`);
+    for (const panel of context.spatialWorkspace.panels) {
+      if (panel.relatedCompany) body.push(`${panel.id === 'details' ? 'Details' : 'Investigation'} is showing the linked CRM company ${panel.relatedCompany.name}.`);
+      if (panel.pinned && panel.record && panel.record.id !== selected.id) {
+        body.push(`${panel.id === 'details' ? 'Details' : 'Investigation'} remains pinned to ${panel.record.title || 'another record'}.`);
+      }
+    }
+    return finalize(greeting, body, 'What would you like to understand about this record?');
+  }
+
+  // The existing briefing remains the default when no spatial record is selected.
   if (
     context.page === PAGE_TYPES.COMMAND_DECK &&
     context.sessionBrief &&
