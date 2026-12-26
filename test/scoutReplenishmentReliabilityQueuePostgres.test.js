@@ -96,6 +96,10 @@ async function fixture(t,intakeOnly,early=false,autonomous=false) {
   const q = async (s,args) => (await pool.query(s,args)).rows;
   const sql = file => fs.readFileSync(require.resolve('../migrations/'+file),'utf8');
   await q(schema);
+  const outbound = sql('2026-09-18-anchor-daily-outbound.sql');
+  const programIndex = outbound.match(/CREATE UNIQUE INDEX IF NOT EXISTS acquisition_outbound_one_program\b[^;]+;/);
+  assert.ok(programIndex, 'The production single-program index must be present in the fixture');
+  await q(programIndex[0]);
   const graph=sql('2026-07-26-knowledge-graph-persistent.sql');
   await q(graph.slice(graph.indexOf('CREATE TABLE IF NOT EXISTS knowledge_evidence'),graph.indexOf('CREATE TABLE IF NOT EXISTS knowledge_claims')));
   for (const f of ['2026-10-14-api-usage-control.sql','2026-12-03-bouncer-api-spend.sql','2026-12-07-serpapi-api-spend-provider.sql'])
@@ -944,6 +948,7 @@ async function fixture(t,intakeOnly,early=false,autonomous=false) {
         ADD COLUMN scope_hash text,ADD COLUMN authorized_by text,ALTER COLUMN authorized_at SET DEFAULT now(),
         ALTER COLUMN mode SET DEFAULT 'shadow';
       ALTER TABLE acquisition_outbound_events ADD COLUMN item_id text,ADD COLUMN envelope_id text;
+      ALTER TABLE acquisition_outbound_envelopes ADD COLUMN status text;
       ALTER TABLE anchor_trigger_event_records ADD COLUMN organization_key text,ADD COLUMN evidence jsonb,ADD COLUMN provenance jsonb;
       ALTER TABLE acquisition_mission_outbound_executions ADD COLUMN execution_identity text,ADD COLUMN attempted_at timestamptz;
       INSERT INTO acquisition_mission_outbound_executions(tenant_id,status,execution_identity,attempted_at)
@@ -1041,10 +1046,37 @@ async function fixture(t,intakeOnly,early=false,autonomous=false) {
       await q('UPDATE "session" SET sess=$1 WHERE sid=$2',[{
         freshConfirmation:{...fresh.marker('33',plan.operation),planHash:plan.planHash}},manager.sessionId]);
     }
+    const {GovernedOutboundStore}=require('../services/governedOutboundStore');
+    const store=new GovernedOutboundStore(db,'10');
+    const predecessor=await store.program();
+    assert.equal(predecessor.id,'anchor');
+    assert.equal(predecessor.mode,'shadow');
+    if(autonomous==='successor') {
+      await assert.rejects(authority.processApproval(db,input,plan.planHash,manager),{
+        code:'23505',constraint:'acquisition_outbound_one_program',
+      });
+      assert.deepEqual(await store.program(),predecessor);
+      assert.deepEqual(await q('SELECT id FROM acquisition_missions ORDER BY id'),[{id:'m'}]);
+      assert.deepEqual(await q('SELECT * FROM acquisition_outbound_events ORDER BY id'),historical);
+      assert.deepEqual(await q('SELECT * FROM api_usage_events ORDER BY id'),historicalUsage);
+    }
+    await store.mode(predecessor,'revoked',manager.id);
+    assert.equal(await store.program(),null);
+    assert.deepEqual(await q('SELECT * FROM acquisition_outbound_programs WHERE id=$1',[predecessor.id]),[
+      {...predecessor,mode:'revoked'},
+    ]);
+    const retirement=await q(`SELECT * FROM acquisition_outbound_events WHERE program_id=$1
+      AND event_type='program_mode_changed'`,[predecessor.id]);
+    assert.equal(retirement.length,1);
+    assert.deepEqual(retirement[0].payload,{programId:predecessor.id,mode:'revoked',actor:manager.id});
+    assert.deepEqual(await authority.processApproval(db,input,null,manager),plan);
     const approved=(await Promise.allSettled([
       authority.processApproval(db,input,plan.planHash,manager),authority.processApproval(db,input,plan.planHash,manager),
     ])).filter(x=>x.status==='fulfilled');
     assert.equal(approved.length,1);
+    assert.deepEqual(await q("SELECT program_id FROM acquisition_outbound_events WHERE event_type='scout_autonomous_approved'"),[
+      {program_id:plan.programId},
+    ]);
     if(successor) await assert.rejects(authority.processApproval(db,{...input,start:'2027-01-11',
       prices:Object.fromEntries(Object.entries(input.prices).map(([k,v])=>[k,{...v,validUntil:'2027-01-16T00:00:00Z'}])),
     },null,manager),{code:'scout_queue_autonomous_successor_approval_reused'});
@@ -1158,7 +1190,8 @@ async function fixture(t,intakeOnly,early=false,autonomous=false) {
     assert.doesNotMatch(JSON.stringify(await q("SELECT payload FROM acquisition_outbound_events WHERE event_type='scout_autonomous_page'")),
       /fixture-secret|Outside Plant/);
     assert.equal(fetched.filter(x=>x===website('two')).length,2);
-    assert.deepEqual(await q("SELECT * FROM acquisition_outbound_events WHERE program_id='anchor' ORDER BY id"),historical);
+    assert.deepEqual(await q("SELECT * FROM acquisition_outbound_events WHERE program_id='anchor' ORDER BY id"),
+      [...historical,...retirement].sort((a,b)=>a.id<b.id?-1:1));
     assert.deepEqual(await q("SELECT * FROM api_usage_events WHERE usage->>'authority'='historic' ORDER BY id"),historicalUsage);
     if(successor) assert.deepEqual(await q(`SELECT provider,count(*)::int AS n FROM api_usage_events
       WHERE usage->>'successorBudgetRef'=$1 GROUP BY provider ORDER BY provider`,[input.successorBudget.approvalRef]),
