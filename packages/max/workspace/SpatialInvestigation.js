@@ -16,7 +16,7 @@ function spatialReadIntent(question) {
 }
 
 function validRecord(record, tenant) {
-  return record && SOURCES[record.type] === record.source?.system
+  return record && Object.hasOwn(SOURCES, record.type) && SOURCES[record.type] === record.source?.system
     && record.source?.provenance === 'stored_record'
     && typeof record.source.recordId === 'string' && record.source.recordId.length > 0
     && record.id === `${tenant}:${record.type}:${record.source.recordId}`

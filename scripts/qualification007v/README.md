@@ -131,6 +131,12 @@ assertion, existing deadline, failure baseline, migration or dependency was
 changed to obtain a pass. Final exact-commit results and inventory comparison are
 reported with the published branch and private evidence, not inferred here.
 
+Final defensive review also reproduced a lower-level invalid-envelope case:
+an unknown type and absent source system could both compare as undefined. The
+HTTP resolver already refused that shape. The real-owner control failed 5/6
+with the new assertion; the handler now explicitly requires a supported type.
+The assertion is retained and the final affected selection is requalified.
+
 The executed Chromium version is recorded with each qualification attempt. The
 available executor used Chromium 156.0.8078.79; frozen U's previously reported
 147 browser is not silently reattributed to this run.

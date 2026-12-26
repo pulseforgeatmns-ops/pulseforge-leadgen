@@ -124,6 +124,12 @@ test('007V missing, foreign, restricted and unavailable canonical subjects fail 
   const answer = await ask(s, 'Compare selected record with pinned record 10:prospect:secret.');
   assert.equal(answer.structured.supportingEvidence.length, 0);
   assert.match(answer.prose, /not an available selected or pinned record/);
+  const invalidSource = await s.context();
+  invalidSource.spatialWorkspace.selected.type = 'unknown';
+  invalidSource.spatialWorkspace.selected.id = '1:unknown:person';
+  delete invalidSource.spatialWorkspace.selected.source.system;
+  const refused = await s.max.askWorkspace({ context: invalidSource, question: 'Summarize selected record.' });
+  assert.equal(refused.structured.supportingEvidence.length, 0, 'unknown types cannot match a missing source system');
 });
 
 test('007V spatial parser leaves operational, review, mixed and unrelated requests with existing owners', async () => {
