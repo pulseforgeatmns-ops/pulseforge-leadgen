@@ -141,8 +141,10 @@ async function ticketReplay(sub,db,q) {
     const results=await Promise.all([claims('a'),claims('b')]);
     assert.equal(results.flat().length,1);
     assert.deepEqual(await claims(results[0].length?'b':'a'),[]);
-    await q(`UPDATE scout_candidate_work SET lease_until=now()-interval '1 day',
-      next_attempt_at=now()-interval '1 day' WHERE search_fingerprint IN ('a','b')`);
+    const expired=await q(`UPDATE scout_candidate_work SET lease_until=now()-interval '1 day',
+      next_attempt_at=now()-interval '1 day' WHERE search_fingerprint IN ('a','b')
+      AND claim_token IS NOT NULL RETURNING candidate_key`);
+    assert.deepEqual(expired,[{candidate_key:candidateKey({placeId:place.id})}]);
     assert.deepEqual(await claims('a'),[]);
     assert.deepEqual(await claims('b'),[]);
   });
