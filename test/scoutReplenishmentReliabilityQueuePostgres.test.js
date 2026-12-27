@@ -88,6 +88,9 @@ for (const key of ['same-id','different-ids','prior-review','in-flight','after-f
   test('SCOUT-P0-026B independent '+key,{timeout:120000},t=>fixture(t,true,false,'probe-'+key));
 }
 
+test('SCOUT-P0-026C two consecutive verified businesses after five conflicting IDs, worker and authority replay',
+  {timeout:120000},t=>fixture(t,true,false,'conversion'));
+
 async function fixture(t,intakeOnly,early=false,autonomous=false) {
   const server = await startDisposablePostgres('scout-queue-');
   assert.equal(new URL(server.connectionString).hostname,'127.0.0.1');
@@ -1160,6 +1163,8 @@ async function fixture(t,intakeOnly,early=false,autonomous=false) {
           [{candidateKey:ticketAPI.candidateKey({placeId}),company:'Maple Works'}]);
       }
     }
+    const conversion=autonomous==='conversion' && require('./helpers/scoutInventoryConversion.cjs');
+    if(conversion) places.splice(0,places.length,...conversion.batch(maple,cedar));
     const regression=scenario && await binding.seed(q,scenario);
     if(regression) places.splice(0,places.length,...regression.batch);
     let searches=0;
@@ -1237,6 +1242,11 @@ async function fixture(t,intakeOnly,early=false,autonomous=false) {
       await assert.rejects(recovery.runAutonomousScheduled(db),{code:'scout_queue_autonomous_shared_request_policy'});
       assert.equal((await q("SELECT 1 FROM acquisition_outbound_events WHERE event_type='scout_autonomous_claim'")).length,0);
       await q("UPDATE api_spend_policies SET monthly_request_limit=200 WHERE provider='google_places'");
+    }
+    if(conversion) {
+      hunterRows=null;
+      return conversion.exercise({sub,db,q,local,plan,input,manager,places,tick,fetched,
+        clock:at=>{time=at;sub.mock.timers.setTime(Date.parse(time))},counts:()=>[searches,hunter,bouncer]});
     }
     if(probe) {
       hunterRows=null;

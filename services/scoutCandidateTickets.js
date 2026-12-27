@@ -149,17 +149,7 @@ function createCandidateTicketStore({ pool, tenantId, fingerprint, planVersion =
   const plan = text(planVersion, 'plan version');
   const version = text(ticketVersion, 'ticket version');
   const scope = [tenant, mission, plan, version];
-  // A new search or an updated listing is not a retry grant. Keep this
-  // predicate scoped to the governed tenant and provider-backed tickets.
-  const retiredPlace = tenant!=='10' ? 'FALSE' : `EXISTS (
-    SELECT 1 FROM scout_candidate_memberships m
-    WHERE m.tenant_id=w.tenant_id AND m.candidate_key=w.candidate_key
-      AND coalesce(nullif(m.raw_candidate->>'placeId',''),nullif(m.raw_candidate->>'place_id','')) IS NOT NULL
-      AND EXISTS (SELECT 1 FROM scout_candidate_work prior
-        WHERE prior.tenant_id=w.tenant_id AND prior.candidate_key=w.candidate_key
-          AND (prior.state<>'pending' OR prior.attempts>0 OR prior.reason IS NOT NULL
-            OR prior.outcome_evidence IS NOT NULL OR prior.claim_token IS NOT NULL
-            OR prior.last_completion_token IS NOT NULL OR prior.dependency_key IS NOT NULL)))`;
+  const protection = require('./scoutDiscoveryProtection');
   let ready;
   async function assertReady() {
     // Read-only readiness probe. A missing/partial migration stops acquisition.
@@ -279,11 +269,11 @@ function createCandidateTicketStore({ pool, tenantId, fingerprint, planVersion =
     const keysParam = candidateKeys == null ? null : `$${params.push(candidateKeys)}::text[]`;
     const excludesParam = excludeCandidateKeys.length ? `$${params.push(excludeCandidateKeys)}::text[]` : null;
     const claim = async db => {
+      if(tenant==='10') await protection.lock(db);
+      const exclusions=await protection.ticketExclusions(db,tenant);
+      const eligible=protection.dueSql(tenant,'$5','$'+params.push(exclusions));
       const due = await db.query(`SELECT candidate_key FROM scout_candidate_work w
-        WHERE ${SCOPE_SQL} AND NOT (${retiredPlace})
-          AND (claim_token IS NULL OR lease_until <= clock_timestamp())
-          AND (next_attempt_at IS NULL OR next_attempt_at <= clock_timestamp())
-          AND (state IN ('pending','deferred') OR (state='blocked' AND dependency_key IS DISTINCT FROM $5))
+        WHERE ${SCOPE_SQL} AND ${eligible}
           ${exclusiveParam == null ? '' : `AND EXISTS (SELECT 1 FROM scout_candidate_memberships m WHERE m.tenant_id=w.tenant_id AND m.search_fingerprint=w.search_fingerprint AND m.plan_version=w.plan_version AND m.ticket_version=w.ticket_version AND m.candidate_key=w.candidate_key AND m.query_key=${exclusiveParam})
           AND NOT EXISTS (SELECT 1 FROM scout_candidate_memberships m WHERE m.tenant_id=w.tenant_id AND m.search_fingerprint=w.search_fingerprint AND m.plan_version=w.plan_version AND m.ticket_version=w.ticket_version AND m.candidate_key=w.candidate_key AND m.query_key<>${exclusiveParam})`}
           ${keysParam == null ? '' : `AND candidate_key=ANY(${keysParam})`}
@@ -305,7 +295,7 @@ function createCandidateTicketStore({ pool, tenantId, fingerprint, planVersion =
           // row lock. Fence both by provider key, then refresh the snapshot.
           const guard=await db.query('SELECT pg_try_advisory_xact_lock(261024,hashtext($1)) AS acquired',[key]);
           if(!guard.rows[0].acquired) continue;
-          const check=await db.query(`SELECT ${retiredPlace} AS retired FROM scout_candidate_work w
+          const check=await db.query(`SELECT ${protection.retiredPlace(tenant)} AS retired FROM scout_candidate_work w
             WHERE ${SCOPE_SQL} AND candidate_key=$5`,[...scope,key]);
           if(check.rows[0].retired) continue;
         }
@@ -338,6 +328,7 @@ function createCandidateTicketStore({ pool, tenantId, fingerprint, planVersion =
     async transferQuery(queryKey) {
       text(queryKey, 'query key');
       return transaction(async db => {
+        if(tenant==='10') await protection.lock(db);
         const checkpoint = (await db.query(`SELECT *,candidates::text AS candidates_text FROM scout_query_checkpoints
           WHERE tenant_id=$1 AND search_fingerprint=$2 AND query_key=$3 FOR UPDATE`,
         [tenant, mission, queryKey])).rows[0];
@@ -481,12 +472,11 @@ function createCandidateTicketStore({ pool, tenantId, fingerprint, planVersion =
     async snapshot({ dependencyKey = null } = {}) {
       if (dependencyKey !== null) text(dependencyKey, 'dependency key', 1024);
       await assertReady();
+      const exclusions=await protection.ticketExclusions(pool,tenant);
       const { rows } = await pool.query(`SELECT state,reason,count(*)::int AS count,
         count(*) FILTER (WHERE claim_token IS NOT NULL AND lease_until > clock_timestamp())::int AS claimed,
-        count(*) FILTER (WHERE NOT (${retiredPlace}) AND (claim_token IS NULL OR lease_until <= clock_timestamp())
-          AND (next_attempt_at IS NULL OR next_attempt_at <= clock_timestamp())
-          AND (state IN ('pending','deferred') OR (state='blocked' AND $5::text IS NOT NULL AND dependency_key IS DISTINCT FROM $5)))::int AS due
-        FROM scout_candidate_work w WHERE ${SCOPE_SQL} GROUP BY state,reason ORDER BY state,reason`, [...scope, dependencyKey]);
+        count(*) FILTER (WHERE ${protection.dueSql(tenant,'$5','$6')})::int AS due
+        FROM scout_candidate_work w WHERE ${SCOPE_SQL} GROUP BY state,reason ORDER BY state,reason`, [...scope, dependencyKey,exclusions]);
       const byState = { pending: 0, deferred: 0, blocked: 0, handled: 0, operator_review: 0 };
       const byReason = {};
       let due = 0; let claimed = 0; let total = 0;

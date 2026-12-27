@@ -2,6 +2,7 @@
 
 const P=require('./scoutQueueRecoveryPolicy');
 const I=require('./scoutIntakeIdentity');
+const protection=require('./scoutDiscoveryProtection');
 const {candidateKey}=require('./scoutCandidateTickets');
 const {ownershipNameKey:nameKey,ownershipDomain:host}=require('./governedOutboundStore');
 const {hash}=require('./scoutBoundedAcquisitionBudget');
@@ -35,6 +36,7 @@ function queueHold(row,identity) {
 const workId=row=>JSON.stringify([row.search_fingerprint,row.plan_version,row.ticket_version,row.candidate_key]);
 
 async function discovery(db,ctx,identity,company,matches,trace,block) {
+  await protection.lock(db);
   let key=identity.candidateKey;
   if(!key) {
     // Previously stored pages have only the hash of the provider ID. They
@@ -90,6 +92,10 @@ async function discovery(db,ctx,identity,company,matches,trace,block) {
   const actions=await db.query(`SELECT 1 FROM agent_actions WHERE client_id=10
     AND action_type='scout_acquisition_operator_review' AND payload->>'candidateKey'=$1 LIMIT 1`,[key]);
   if(actions.rowCount) block('discovery_operator_review');
+  // Reconcile again after snapshot replay, while the admission transaction
+  // still owns the lock. Discovery may have changed during the network read.
+  const hold=(await protection.history(db,all)).hold(company,identity.place);
+  if(hold) block(hold);
 }
 
 // This path is called only inside the autonomous fenced, locked intake. It

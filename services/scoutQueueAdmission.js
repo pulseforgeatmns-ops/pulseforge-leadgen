@@ -74,14 +74,12 @@ function materialize(row, review, captures) {
     const u = new URL(p.sourceUrl);
     need(u.protocol === 'https:' && !u.username && !u.password && !u.port && !u.search && !u.hash &&
       normalizeDomain(u.hostname) === domain, 'source_domain');
-    const association=identity.inspect(identity.visible(text),
-      {name:row.company,location:row.location});
-    observations.push(association);
+    observations.push(identity.qualificationPage(text,{name:row.company,location:row.location}));
   }
-  need(identity.bound(observations),'intake_identity');
+  need(identity.bound(observations.map(x=>x.association)),'intake_identity');
   for (const [i,p] of review.pages.entries()) {
-    const association=observations[i];
-    const pages = [{url:p.sourceUrl,text:captures[i]}];
+    const {association,html}=observations[i];
+    const pages = [{url:p.sourceUrl,text:html}];
     const facts = extractFacilityBuyerStatements(pages,domain);
     const quotes = extractFirstPartyBusinessObservations(pages,domain) || [];
     for (const sha of p.statements) {
@@ -107,13 +105,20 @@ function materialize(row, review, captures) {
         sourceUrl:p.sourceUrl,observedAt,kind:fact?.kind || 'website_observation'};
       const metadata = {paigeEvidenceStatus:'verified',verifiedBy:verifier,verifiedAt:review.verifiedAt,
         sourceSystem:p.sourceSystem,sourceRecordId:p.sourceRecordId,capturedAt:p.capturedAt,
-        snapshotSha256:p.snapshotSha256,statementHash:sha,reviewHash:hash(review)};
+        snapshotSha256:p.snapshotSha256,statementHash:sha,reviewHash:hash(review),
+        businessBinding:businessBinding(row)};
       records.push({id,body,metadata});
     }
   }
   const evidence = records.map(({id,body})=>({id,...body}));
   need(Q.hasSubstantiveBuyerEvidence(Q.normalizedEvidenceRows({evidence})), 'insufficient_verified');
   return {records,evidence};
+}
+
+// Bind the new attribution check to the immutable evidence hash. Old
+// unscoped evidence cannot silently acquire this proof on promotion.
+function businessBinding(row) {
+  return hash(['scout_business_evidence_v1',row.id,row.company,row.domain,row.location]);
 }
 
 function requireCurrent(a, ctx, row, now) {
@@ -161,6 +166,7 @@ async function readCurrent(db,ctx,row,promotionId=null) {
     const {page,sha}=selected[i];
     return body.tenantId==='10' && body.candidateId===row.id && body.source===page.sourceSystem &&
       body.sourceUrl===page.sourceUrl && statementHash(body.statement)===sha &&
+      metadata.businessBinding===businessBinding(row) &&
       metadata.statementHash===sha && metadata.reviewHash===hash(a.review) &&
       metadata.paigeEvidenceStatus==='verified' && metadata.verifiedBy===verifier &&
       metadata.verifiedAt===a.review.verifiedAt && metadata.sourceRecordId===page.sourceRecordId &&
@@ -248,4 +254,4 @@ async function processAdmission(pool, packet, approval=null, actor=null) {
   });
 }
 
-module.exports = {materialize,processAdmission,readCurrent,operation,operator};
+module.exports = {materialize,processAdmission,readCurrent,operation,operator,businessBinding};

@@ -7,6 +7,7 @@ const { resolveOfficialEnrichmentDomain } = require('../utils/canonicalEmailElig
 const { reserveApiCall } = require('../utils/apiSpendControl');
 const { ownershipNameKey } = require('./governedOutboundStore');
 const { candidateKey } = require('./scoutCandidateTickets');
+const protection = require('./scoutDiscoveryProtection');
 const { currentAuthority, authorize, lock, prices, searchTerm, handledSearches,
   requireSharedRequestLimits } = require('./scoutAutonomousAuthority');
 const W = require('./scoutQueueWindow');
@@ -51,6 +52,10 @@ async function unfinished(db,claim) {
 
 async function authority(pool) {
   const id = currentAuthority();
+  // First use can load the entire control loop. Do that before holding the
+  // shared scheduler lock so a cold worker cannot time out another worker.
+  require('./emmettExactCanary');
+  require('./maxOutboundControlLoop');
   return locked(pool,async db=>{
     const ctx=await authorize(db,id);
     return {id,programId:ctx.program.id,missionId:ctx.source.id,
@@ -114,7 +119,8 @@ async function storedAdmission(db,ctx,claim,promotionId=null) {
   const ids=decision.record.evidence.map(x=>x.id);
   const {rows:records}=await db.query(`SELECT id,body,metadata FROM knowledge_evidence WHERE tenant_id='10'
     AND id=ANY($1::text[]) ORDER BY id`,[ids]);
-  need(records.length===ids.length && hash(records)===binding.evidenceHash,'source_changed');
+  need(records.length===ids.length && hash(records)===binding.evidenceHash &&
+    records.every(r=>r.metadata?.businessBinding===admission.businessBinding(row)),'source_changed');
   return {row,evidence:records.map(({id,body})=>({id,...body})),admittedAt:decision.decided_at};
 }
 
@@ -195,6 +201,7 @@ async function discover(pool,a,sector,buy) {
 }
 
 async function nextWork(db,ctx,claim) {
+  await protection.lock(db);
   const {rows:pages}=await db.query(`SELECT payload FROM acquisition_outbound_events
     WHERE tenant_id='10' AND program_id=$1 AND event_type='scout_autonomous_page'
     AND payload->>'authority'=$2 ORDER BY created_at,id`,[claim.programId,claim.authority]);
@@ -203,11 +210,20 @@ async function nextWork(db,ctx,claim) {
     WHERE tenant_id='10' AND event_type IN ('scout_autonomous_candidate','scout_autonomous_identity_hold',
       'scout_autonomous_candidate_rejected') AND payload#>>'{identity,place}'=ANY($1::text[])`,[places]);
   const prior=new Set(seen.map(r=>r.payload.identity.place));
-  const unresolved=seen.some(({payload})=>payload.history?.blockedBy?.some(reason=>
+  let unresolved=seen.some(({payload})=>payload.history?.blockedBy?.some(reason=>
     /uncertain|ambiguous|unresolved|missing_canonical|conflicting_discovery|work_unlinked/.test(reason)));
-  for(const {payload} of pages) {
-    const candidate=payload.candidates.find(x=>!prior.has(x.identity.place));
-    if(candidate) return {candidate,sector:payload.sector};
+  let history;
+  for(const {payload} of pages) for(const candidate of payload.candidates) {
+    const {identity}=candidate;
+    if(prior.has(identity.place)) continue;
+    history ||= await protection.history(db);
+    const hold=history.hold(candidate,identity.place);
+    if(!hold) return {candidate,sector:payload.sector};
+    // Separate receipts preserve each conflicting provider identity. These
+    // are exclusions, never attempts or completed qualification work.
+    await event(db,claim,'identity_hold',{identity,reason:hold,history:{blockedBy:[hold]}});
+    prior.add(identity.place);
+    if(hold==='unresolved_provider_identity') unresolved=true;
   }
   const unsearched=ctx.reviewed.sectors.filter(s=>!pages.some(x=>hash(x.payload.sector)===hash(s)));
   const handled=unsearched.length ? await handledSearches(db,unsearched) : [];
@@ -356,13 +372,14 @@ async function select(pool,a,claim,buy) {
       const page=await discover(pool,a,work.sector,buy);
       await locked(pool,async db=>{
         await fence(db,a,claim);
+        await protection.lock(db);
         await event(db,claim,'page',{sector:work.sector,...page});
       });
       searched=true;
       continue;
     }
-    processed++;
     if(work.held) continue;
+    processed++;
     const {candidate,sector}=work;
     try{
       const scope={...ctx.scope,cities:[sector.city]};

@@ -90,10 +90,9 @@ function prepareDiscoveredPacket({candidate, originals, previousAuthority, scope
     const url=require('./scoutCommercialEvidenceCollection').validatedUrl(sourceUrl,domain);
     need(url.href===sourceUrl && !url.search,'source_domain');
     urls.add(sourceUrl);
-    const page=visible(html), {body}=page;
-    const association=identity.inspect(page,{name,location});
+    const {body,association,html:scoped}=identity.qualificationPage(html,{name,location});
     need(!association.conflict,'intake_identity');
-    const source={url:sourceUrl,text:html};
+    const source={url:sourceUrl,text:scoped};
     const facts=B.extractFacilityBuyerStatements([source],domain);
     const quotes=extractFirstPartyBusinessObservations([source],domain) || [];
     const statements=[];
@@ -137,14 +136,13 @@ async function replay({company,pages,contact}, policyIntake = false) {
   for(const page of pages) {
     const html=await review.replayPage(page,company.domain);
     captures.push(html);
-    const visiblePage=visible(html), {body}=visiblePage;
-    const association=identity.inspect(visiblePage,company);
-    originals.push({...association,body});
+    const scoped=identity.qualificationPage(html,company);
+    originals.push({...scoped.association,body:scoped.body,html:scoped.html});
   }
   need(identity.bound(originals) && originals.some(x=>includes(x.body,company.description)),'intake_identity');
   for(const [index,page] of pages.entries()) {
     const {statements,...meta}=page;
-    const html=captures[index],association=originals[index],{body}=association;
+    const association=originals[index],{body,html}=association;
     const facts=B.extractFacilityBuyerStatements([{url:page.sourceUrl,text:html}],company.domain);
     for(const statement of statements) {
       need(includes(body,statement),'provenance');
