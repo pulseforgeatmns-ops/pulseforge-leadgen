@@ -50,6 +50,7 @@ const {
 const acquisitionMissionExecution = require('./AcquisitionMissionExecution');
 const gateBoundApproval = require('./GateBoundApproval');
 const { maybeHandleOperatorStatusQuery } = require('./OperatorStatusQueryRouter');
+const { STATUS_QUERY_ACTIONS } = require('./OperatorMissionTurnIntent');
 const { maybeHandleOperationalInspectionTurn } = require('./OperationalInspection');
 const {
   recordOperationalEvidence,
@@ -2669,7 +2670,8 @@ class WorkspaceEngine {
 
     // The active-mission path above already offers explicit queue reads to
     // this owner. An ordinary briefing must not answer them from a Blueprint.
-    if (operatorIntent.statusQuery?.action && operatorIntent.statusQuery.mutatesMissionState === false &&
+    if (operatorIntent.statusQuery?.action === STATUS_QUERY_ACTIONS.READ_PENDING_OPERATOR_APPROVAL_ITEMS &&
+        operatorIntent.statusQuery.mutatesMissionState === false &&
         ownerIs(WORKSPACE_OWNERS.BLUEPRINT, WORKSPACE_OWNERS.REASONING)) {
       const turn = await maybeHandleOperatorStatusQuery({ question, session, context: rawContext || session.context });
       if (turn) return this._operationalOwnerResult({
