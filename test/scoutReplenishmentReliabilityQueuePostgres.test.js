@@ -77,6 +77,11 @@ test('Scout successor verifies beyond the base Bouncer ceiling only with its bou
 test('Scout progresses untouched history and keeps repeated discovery fenced across successors',
   {timeout:120000},t=>fixture(t,true,false,'history'));
 
+for(const scenario of ['A','B','C','D','mixed']) {
+  test('SCOUT-P0-026B '+scenario+' synthetic premises and discovery history',
+    {timeout:120000},t=>fixture(t,true,false,'binding-'+scenario));
+}
+
 async function fixture(t,intakeOnly,early=false,autonomous=false) {
   const server = await startDisposablePostgres('scout-queue-');
   assert.equal(new URL(server.connectionString).hostname,'127.0.0.1');
@@ -938,6 +943,9 @@ async function fixture(t,intakeOnly,early=false,autonomous=false) {
     const config=require('../config/scoutQueueSuccessor');
     const authority=require('../services/scoutAutonomousAuthority');
     const successor=autonomous.startsWith('successor');
+    const scenario=autonomous.startsWith('binding-') && autonomous.slice(8);
+    const mixed=scenario==='mixed';
+    const binding=require('./helpers/scoutPremisesBinding.cjs');
     const bouncerHistory=autonomous==='successor_bouncer' ? 2 : 1;
     const originalMission=sql('2026-08-19-acquisition-mission-orchestration.sql');
     await q('ALTER TABLE acquisition_missions RENAME TO fixture_missions');
@@ -1097,6 +1105,8 @@ async function fixture(t,intakeOnly,early=false,autonomous=false) {
         businessStatus:'OPERATIONAL',formattedAddress:'12 Elm Street, Boston, MA 02108'},
       {id:'credential-place',displayName:{text:'Bad URL Works'},websiteUri:'https://user:fixture-secret@bad-url.example.org/',
         businessStatus:'OPERATIONAL',formattedAddress:'12 Main Street, Manchester, NH 03101'});
+    const regression=scenario && await binding.seed(q,scenario);
+    if(regression) places.splice(0,places.length,...regression.batch);
     let searches=0;
     sub.mock.method(require('axios'),'post',async(url,body,opts)=>{
       assert.equal(url,'https://places.googleapis.com/v1/places:searchText');
@@ -1111,6 +1121,7 @@ async function fixture(t,intakeOnly,early=false,autonomous=false) {
     sub.mock.method(web,'resolvePublicHost',async()=>({address:'192.0.2.1'}));
     sub.mock.method(web,'httpsTransport',async url=>{
       fetched.push(url.href);
+      if(regression && binding.directory(url)) return binding.directory(url);
       const row=places.find(p=>p.websiteUri===url.href) || (autonomous==='history' &&
         places.find(p=>new URL(p.websiteUri).hostname===url.hostname));
       assert.ok(row);
@@ -1157,12 +1168,18 @@ async function fixture(t,intakeOnly,early=false,autonomous=false) {
     }
     assert.deepEqual((await Promise.all([tick(0),recovery.runAutonomousScheduled(db)])).map(x=>x.status).sort(),
       ['already_claimed','zero_yield']);
-    if(autonomous==='history') {
+    const checkBatch=()=>regression.check({sub,fetched,calls:[searches,hunter,bouncer]});
+    if(regression && !mixed) {
+      if(scenario==='B') await tick(1);
+      await checkBatch();
+      return;
+    }
+    if(autonomous==='history' || mixed) {
       // Replayed discovery is durable data, not a new research opportunity.
       await q(`INSERT INTO acquisition_outbound_events(id,tenant_id,program_id,event_type,payload)
         SELECT 'repeat-page','10',program_id,event_type,payload FROM acquisition_outbound_events
         WHERE event_type='scout_autonomous_page'`);
-      await require('./helpers/scoutZeroInventoryHistory.cjs')({sub,db,adminQ:q,
+      if(!mixed) await require('./helpers/scoutZeroInventoryHistory.cjs')({sub,db,adminQ:q,
         ctx:await authority.authorize(db,plan.authorityId)});
     }
     assert.equal((await q('SELECT count(*)::int n FROM prospects'))[0].n,0);
@@ -1259,7 +1276,8 @@ async function fixture(t,intakeOnly,early=false,autonomous=false) {
     await authority.processApproval(db,{authorityId:plan.authorityId},revokePlan.planHash,manager,true);
     await assert.rejects(recovery.runAutonomousScheduled(db),{code:'scout_queue_autonomous_approval'});
     assert.deepEqual([searches,hunter,bouncer],[1,...expectedCalls]);
-    if(autonomous==='history') {
+    if(autonomous==='history' || mixed) {
+      if(mixed) await checkBatch();
       const preserved=await q('SELECT * FROM api_usage_events ORDER BY id');
       const attempts=await q("SELECT * FROM acquisition_outbound_events WHERE event_type='scout_autonomous_candidate' ORDER BY id");
       env.SCOUT_P0_AUTONOMOUS_ENABLED='false';delete env.SCOUT_P0_AUTONOMOUS_AUTHORITY;
@@ -1287,6 +1305,7 @@ async function fixture(t,intakeOnly,early=false,autonomous=false) {
       assert.equal((await q("SELECT count(*)::int n FROM acquisition_outbound_events WHERE event_type='scout_autonomous_handoff'"))[0].n,2);
       assert.equal((await q('SELECT count(*)::int n FROM acquisition_outbound_items'))[0].n,0);
       assert.deepEqual([searches,hunter,bouncer],[1,3,2]);
+      if(mixed) await checkBatch();
     }
     require.cache[recoveredModule].exports=recovery;
   }
