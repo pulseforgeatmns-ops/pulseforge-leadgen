@@ -177,6 +177,11 @@ if (lane==='sources') test('008A | independent source truth through restricted E
   };
   const question = 'do we have anything pending for approval?';
   ev.posts = await ask(question);
+  const withoutEnvelope = async () => {
+    const result = await r(askPath,{sessionId,question});
+    assert.equal(result.sessionId,sessionId);
+    return result.context.tenantWorkspace;
+  };
   await hide(f,hidden);
   await pending(f);
   ev.missing = await visit(r,10);
@@ -184,6 +189,7 @@ if (lane==='sources') test('008A | independent source truth through restricted E
   ev.noInputs = unpack(await r(deck));
   ev.during = await ask('Summarize the selected record.');
   ev.noQueue = await ask(question);
+  ev.sessionOnly = await withoutEnvelope();
   ev.cie = await ask("What do you know about my business?");
   await pending(f,true);
   await hide(f,['campaigns','sketch_sites'],true);
@@ -256,6 +262,8 @@ if (lane==='sources') test('008A | independent source truth through restricted E
   });
   await t.test('same Max conversation refreshes source status on each question',()=>{
     assert(ev.during.same && ev.returned.same);
+    assert.deepEqual(ev.sessionOnly.campaigns,unknown);
+    assert.deepEqual(ev.sessionRecovered.campaigns,ten);
     assert.deepEqual(ev.during.status.campaigns,unknown);
     assert.equal(ev.during.status.clientIntelligence.present,null);
     assert.deepEqual(ev.returned.status.campaigns,ten);
@@ -318,6 +326,8 @@ if(lane==='desktop'||lane==='tablet') test('008A | live Command Deck at '+lane, 
     await home.goto(f.origin+'/dashboard?view='+name+'#pf-tab=home');
     await home.waitForSelector('#clientHomeRuntime:not([hidden])');
     const data = await home.evaluate(() => ({
+      visibleActions: Array.from(document.querySelectorAll('#clientHomeActions a'))
+        .filter(node=>node.getClientRects().length).map(node=>node.textContent),
       text: document.getElementById('clientHomeRuntime').textContent,
       body: document.getElementById('clientHomeBody').textContent,
       action: document.getElementById('clientHomeCta').hidden ? null : document.getElementById('clientHomeCta').textContent,
@@ -371,10 +381,28 @@ if(lane==='desktop'||lane==='tablet') test('008A | live Command Deck at '+lane, 
   await page.reload();
   await helpers.core(page,'10');
   const missing=await capture('missing');
+  const open = helpers.detect(page,openPath);
+  await page.click('#cdSpatialMax');
+  const response = await open;
+  assert.equal(response.status(),200);
+  const conversation = (await response.json()).sessionId;
+  assert(conversation);
+  await helpers.ready(page);
+  async function askVisible(question, name) {
+    const result = await helpers.ask(page,conversation,question);
+    await page.waitForFunction(text => document.getElementById('mxThread').innerText.includes(text),{},
+      result.prose.split('\n')[0]);
+    await page.screenshot({path:path.join(process.env.PF_007S_EVIDENCE,name+'.png')});
+    return result;
+  }
+  const question = 'do we have anything pending for approval?';
+  const queue = await askVisible(question, 'max-missing');
+  const blueprint = await askVisible('What do you know about my business?', 'max-blueprint');
   const lostHome = await panel('missing');
   await limited.close();
   await hide(f,hidden,true);
   await pending(f,true);
+  const recovered = await askVisible(question, 'max-recovered');
   await f.verify('before-restart');
   await f.stop();
   await f.start();
@@ -388,6 +416,11 @@ if(lane==='desktop'||lane==='tablet') test('008A | live Command Deck at '+lane, 
   assert(child.exitCode!==null||child.signalCode!==null);
   await audit(f);
   await t.test('visible pending, zero and unavailable approval counts',()=>{
+    assert.match(queue.prose,/unavailable/i);
+    assert.equal(queue.structured.metadata.pendingCounts.total,null);
+    assert.match(blueprint.prose,/unavailable/i);
+    assert.equal(recovered.structured.metadata.pendingCounts.total,2);
+    assert.deepEqual(recovered.context.tenantWorkspace.campaigns,ten);
     assert.match(blank.approvals,/0 pending/);
     assert.match(full.approvals,/2 pending/);
     assert.match(missing.approvals,/approval queue is temporarily unavailable/);
@@ -397,6 +430,7 @@ if(lane==='desktop'||lane==='tablet') test('008A | live Command Deck at '+lane, 
     assert.match(missing.note,/unavailable/i);
     assert.match(missing.content,/unavailable/i);
     assert.doesNotMatch(missing.content,/Recommendations\s*0|Needs decision\s*0/i);
+    assert.doesNotMatch(missing.content,/0\s*(Recommendations|Needs decision)/i);
     assert.match(full.content,/Review the field guide/);
     assert.doesNotMatch(full.content,/Conflicting owner|Foreign suggestion/);
     assert.match(restored.content,/Check the comparison/);
@@ -414,6 +448,9 @@ if(lane==='desktop'||lane==='tablet') test('008A | live Command Deck at '+lane, 
     assert.match(lostHome.text,/CampaignsUnavailable/);
     assert.match(lostHome.text,/Business BlueprintUnavailable/);
     assert.equal(lostHome.action,null);
+    assert.deepEqual(lostHome.visibleActions,[]);
+    assert(initialHome.visibleActions.includes('Begin Client Intelligence'));
+    assert.deepEqual(homeErrors.filter(e => e !== 'external request cdn.jsdelivr.net'),[]);
     assert.match(lostHome.body,/unavailable/i);
   });
   await t.test('unchanged rows, versions and sequences',check);

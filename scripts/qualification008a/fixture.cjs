@@ -13,7 +13,7 @@ if (require.main === module) {
   const boundary = "\ntest('007X frozen W, restricted startup, two tenants and application restart'";
   const source = read(path.join(dir, 'journey.test.cjs')).split(boundary);
   assert.equal(source.length, 2);
-  fs.writeFileSync(path.join(dir, 'helpers.cjs'), source[0] + '\nmodule.exports = { login, change, core, journey };');
+  fs.writeFileSync(path.join(dir, 'helpers.cjs'), source[0] + '\nmodule.exports = { login, change, core, ask, detect, ready };');
 }
 
 function expand(code) {
