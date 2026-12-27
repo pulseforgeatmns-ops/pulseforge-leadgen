@@ -59,6 +59,14 @@ function buildResponseMetadata(partial = {}) {
       ? partial.unavailable.map(String)
       : [],
   };
+  // Preserve only bounded, read-only status counts, including unknown totals.
+  if (partial.statusQuery === true && partial.pendingCounts) {
+    meta.pendingCounts = {};
+    for (const key of ['total', 'facebook', 'linkedin', 'google_business', 'other', 'canonicalPending']) {
+      const value = partial.pendingCounts[key];
+      if (value === null || (Number.isSafeInteger(value) && value >= 0)) meta.pendingCounts[key] = value;
+    }
+  }
   // P0 #1110: explicit retrieval status for operational reads.
   if (partial.retrievalStatus != null) meta.retrievalStatus = String(partial.retrievalStatus);
   if (partial.sourceStatuses && typeof partial.sourceStatuses === 'object') {

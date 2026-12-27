@@ -4172,7 +4172,9 @@ function renderClientRuntime(runtime) {
   }).join('');
 }
 
+let clientHomeRead = 0;
 async function loadClientHomeOnboarding() {
+  const read = ++clientHomeRead;
   const titleEl = document.getElementById('clientHomeTitle');
   const bodyEl = document.getElementById('clientHomeBody');
   const ctaEl = document.getElementById('clientHomeCta');
@@ -4181,6 +4183,8 @@ async function loadClientHomeOnboarding() {
   const eyebrowEl = document.getElementById('clientHomeEyebrow');
   if (!titleEl || !ctaEl) return;
 
+  ctaEl.hidden = true;
+  if (secondaryEl) secondaryEl.hidden = true;
   const company = clientWorkspaceLabel();
   let onboarding = null;
   let workspaceMe = null;
@@ -4202,7 +4206,9 @@ async function loadClientHomeOnboarding() {
   } catch (_err) {
     workspaceMe = null;
   }
+  if (read !== clientHomeRead) return;
   if (workspaceMe && workspaceMe.runtime) renderClientRuntime(workspaceMe.runtime);
+  else document.getElementById('clientHomeRuntime').hidden = true;
 
   const state = onboarding?.onboardingState || 'none';
   const interviewId = onboarding?.interviewId || null;
