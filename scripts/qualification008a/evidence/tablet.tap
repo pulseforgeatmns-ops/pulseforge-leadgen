@@ -16,9 +16,9 @@ TAP version 13
       failureType: 'testCodeFailure'
       error: |-
         The input did not match the regular expression /unavailable/i. Input:
-        
+
         'Content steady'
-        
+
       code: 'ERR_ASSERTION'
       name: 'AssertionError'
       expected:
@@ -44,7 +44,7 @@ TAP version 13
       failureType: 'testCodeFailure'
       error: |-
         The input did not match the regular expression /Sketch.*unavailable/i. Input:
-        
+
         'CLIENT OBJECTIVES\n' +
           '1\n' +
           'TRACKED OBJECTIVES\n' +
@@ -56,7 +56,7 @@ TAP version 13
           'CLIENT OBJECTIVES\n' +
           'Synthetic Objective Ten\n' +
           'ACTIVE'
-        
+
       code: 'ERR_ASSERTION'
       name: 'AssertionError'
       expected:
@@ -93,9 +93,9 @@ TAP version 13
       failureType: 'testCodeFailure'
       error: |-
         The input did not match the regular expression /OutcomesUnavailable/. Input:
-        
+
         'WorkspaceProvisionedBusiness BlueprintNot StartedAIMNo DocumentsProspects2Campaigns0Knowledge0Outcomes0'
-        
+
       code: 'ERR_ASSERTION'
       name: 'AssertionError'
       expected:
@@ -122,12 +122,12 @@ TAP version 13
       error: |-
         Expected values to be strictly deep-equal:
         + actual - expected
-        
+
         + [
         +   'command_deck_domain_priority'
         + ]
         - []
-        
+
       code: 'ERR_ASSERTION'
       name: 'AssertionError'
       expected:

@@ -197,6 +197,7 @@ if (lane==='sources') test('008A | independent source truth through restricted E
   ev.mixedDeck = unpack(await r(deck));
   await hide(f,['cie_business_blueprints','content_recommendations'],true);
   ev.returned = await ask('Summarize the selected record.');
+  ev.sessionRecovered = await withoutEnvelope();
   ev.restored = unpack(await r(deck));
   await f.db.query('ALTER TABLE cie_business_blueprints RENAME COLUMN status TO held');
   ev.column = await safe(()=>r(me));

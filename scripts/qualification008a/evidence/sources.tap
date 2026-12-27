@@ -11,12 +11,12 @@ TAP version 13
       error: |-
         Expected values to be strictly deep-equal:
         + actual - expected
-        
+
         + [
         +   'command_deck_domain_priority'
         + ]
         - []
-        
+
       code: 'ERR_ASSERTION'
       name: 'AssertionError'
       expected:
@@ -41,14 +41,14 @@ TAP version 13
       error: |-
         Expected values to be strictly deep-equal:
         + actual - expected
-        
+
           {
         +   count: 0,
         +   status: 'Empty'
         -   count: null,
         -   status: 'Unavailable'
           }
-        
+
       code: 'ERR_ASSERTION'
       name: 'AssertionError'
       expected:
@@ -79,14 +79,14 @@ TAP version 13
       error: |-
         active
         + actual - expected
-        
+
           {
         +   count: 0,
         +   status: 'Empty'
         -   count: null,
         -   status: 'Unavailable'
           }
-        
+
       code: 'ERR_ASSERTION'
       name: 'AssertionError'
       expected:
@@ -117,10 +117,10 @@ TAP version 13
       error: |-
         Expected values to be strictly equal:
         + actual - expected
-        
+
         + 'Not Started'
         - 'Unavailable'
-        
+
       code: 'ERR_ASSERTION'
       name: 'AssertionError'
       expected: 'Unavailable'
@@ -147,13 +147,13 @@ TAP version 13
       error: |-
         42501
         + actual - expected
-        
+
         + undefined
         - {
         -   count: null,
         -   status: 'Unavailable'
         - }
-        
+
       code: 'ERR_ASSERTION'
       name: 'AssertionError'
       expected:
@@ -187,13 +187,13 @@ TAP version 13
       error: |-
         Expected values to be strictly deep-equal:
         + actual - expected
-        
+
         + undefined
         - {
         -   count: null,
         -   status: 'Unavailable'
         - }
-        
+
       code: 'ERR_ASSERTION'
       name: 'AssertionError'
       expected:
@@ -220,9 +220,9 @@ TAP version 13
       failureType: 'testCodeFailure'
       error: |-
         Expected values to be strictly equal:
-        
+
         undefined !== 2
-        
+
       code: 'ERR_ASSERTION'
       name: 'AssertionError'
       expected: 2
@@ -248,14 +248,14 @@ TAP version 13
       error: |-
         Expected values to be strictly deep-equal:
         + actual - expected
-        
+
           [
         +   0,
         +   0
         -   null,
         -   null
           ]
-        
+
       code: 'ERR_ASSERTION'
       name: 'AssertionError'
       expected:
@@ -286,7 +286,7 @@ TAP version 13
       error: |-
         Expected values to be strictly deep-equal:
         + actual - expected
-        
+
           [
         +   'Content recommendation',
         +   'Content recommendation',
@@ -294,7 +294,7 @@ TAP version 13
         -   'Check the comparison',
         -   'Review the field guide'
           ]
-        
+
       code: 'ERR_ASSERTION'
       name: 'AssertionError'
       expected:
@@ -326,10 +326,10 @@ TAP version 13
       error: |-
         Expected values to be strictly equal:
         + actual - expected
-        
+
         + undefined
         - 'Unavailable'
-        
+
       code: 'ERR_ASSERTION'
       name: 'AssertionError'
       expected: 'Unavailable'
