@@ -1,9 +1,46 @@
-# 007Z · SPEC-104 failure reproductions
+# 007Z · SPEC-104 operator context integrity
 
-This profile adds isolated tests only. Execution on a real PostgreSQL
-18.7 host is still required. The signatures below are expectations supplied
-for the frozen target. No database results are claimed. The initial
-regression commit is c82dd3890bfec1cb0a45395e651f1a618e4648fd.
+Regression commits `c82dd3890bfec1cb0a45395e651f1a618e4648fd` and
+`85b6713c5bebb5c9a1aefb8bb20a6d7ffbf94065` precede the product change
+`d609c32aad7e4a74aa698899cb8b708d9ac5deda`. Only
+`services/operatorContext.js` changes application behavior.
+
+## Persistence and recovery
+
+The PostgreSQL writer reserves the tenant/client key for one READ COMMITTED
+transaction, then rereads and locks the current row. A second initializer
+reuses the winner. Explicit rebuilds assemble after serialization and advance
+the current version. The context and matching event must commit together.
+On a lost COMMIT acknowledgement, the writer connection is discarded.
+An independent read must identify this attempt's unique event and matching
+current context. An unconfirmed outcome stays unknown without automatic replay.
+
+Ordinary readers check the current version's exact event, predecessor,
+trigger and timestamp. If that evidence is missing, duplicated or contradictory,
+the normal spatial opening remains available without a reviewed brief. An
+explicit rebuild refuses to overwrite inconsistent history. Preserve the
+original rows for separate review. This change does not repair historical data
+or certify earlier versions.
+
+## Recorded evidence and limitations
+
+Both baseline tests failed on frozen Y with the signatures below. The
+baseline verifier passed before the correction. The corrected product tree
+`9210e9811aea9693a58d63d35f37ab4e6c79838f` passed all ten expanded
+databases. Each browser produced twelve render receipts and forty protected
+read denials. After the initial builds, both history and business row versions
+remained stable. The timed cancellation test in the separate Y profile once
+counted eight cancellation requests but only seven PostgreSQL 57014 results.
+Keep that failed attempt separate from successful runs.
+
+Initial environment attempts included a PostgreSQL version banner without
+the package suffix required by the Y launcher and a desktop Chromium
+process-singleton socket refusal. The packaged profile uses PostgreSQL 18.7
+(Debian 18.7-1.pgdg13+2) and Chromium Headless Shell 156.0.8078.79.
+Both are external test tools. Leave the original test assertions intact.
+
+This profile covers isolated repository behavior. It does not authorize
+deployment, operational traffic or production activation.
 
 ## Inputs and isolation
 
@@ -86,14 +123,14 @@ for pending_comments.status, content_recommendations, sketch_sites,
 content_outcomes, cie_business_blueprints and campaigns separate by fixture.
 The content_business_outcomes migration does not supply content_outcomes.
 
-## Subsequent gates
+## Candidate checks
 
-Only after preserving both reproductions, use the corrected clean commit
-for the two positive invariants and the original Y profile. Use the pinned
-Chromium 156.0.8078.79 on the isolated host.
+After preserving both reproductions, use the corrected clean commit for
+the expanded checks and the original Y profile. Set CHROMIUM_PATH to the
+absolute path of the installed Chromium 156.0.8078.79 executable.
 
 ```bash
-export CHROMIUM_PATH=/usr/bin/chromium
+export CHROMIUM_PATH=/usr/bin/chromium-headless-shell
 "$CHROMIUM_PATH" --version
 node "$q/run.cjs" candidate "$out/candidate"
 y=scripts/qualification007y
