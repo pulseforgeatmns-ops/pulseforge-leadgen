@@ -975,6 +975,7 @@ async function fixture(t,intakeOnly,early=false,autonomous=false) {
         ('old-outcome','10','anchor','scout_queue_outcome','{"day":"2026-12-21","fence":"historic","halted":true}')`);
     await q(sql('2026-10-17-scout-query-checkpoints.sql'));
     await q(sql('2026-10-19-scout-candidate-tickets.sql'));
+    await q(sql('2026-12-04-scout-candidate-operator-review.sql'));
     if(successor) await q(`INSERT INTO api_usage_events
       (id,tenant_id,provider,agent_name,operation,status,reserved_usd,pricing_basis,usage)
       SELECT gen_random_uuid(),10,p,'fixture',op,'ok',cost,'fixture',
@@ -1169,7 +1170,7 @@ async function fixture(t,intakeOnly,early=false,autonomous=false) {
       await q("UPDATE api_spend_policies SET monthly_request_limit=200 WHERE provider='google_places'");
     }
     assert.deepEqual((await Promise.all([tick(0),recovery.runAutonomousScheduled(db)])).map(x=>x.status).sort(),
-      ['already_claimed','zero_yield']);
+      ['already_claimed', ['A','C','D'].includes(scenario)?'scope_exhausted':'zero_yield']);
     const checkBatch=()=>regression.check({sub,fetched,calls:[searches,hunter,bouncer]});
     if(regression && !mixed) {
       if(scenario==='B') await tick(1);
@@ -1300,7 +1301,17 @@ async function fixture(t,intakeOnly,early=false,autonomous=false) {
         FROM acquisition_outbound_events WHERE id='repeat-page'`,[preview.programId,preview.authorityId,next.sectors[0]]);
       delete require.cache[require.resolve('../services/scoutAutonomousCycle')];
       time='2027-01-11T22:01:00Z';sub.mock.timers.setTime(Date.parse(time));
-      const replay=await Promise.all([recovery.runAutonomousScheduled(db),recovery.runAutonomousScheduled(db)]);
+      async function freshWorker() {
+        const uri=new URL(local);
+        uri.username='pulseforge_runtime';
+        const exec=require('node:util').promisify(require('node:child_process').execFile);
+        const {stdout}=await exec(process.execPath,[require.resolve('./helpers/scoutReplayWorker.cjs')],{
+          timeout:30000,env:{...process.env,DATABASE_URL:uri.href,SCOUT_REPLAY_CLOCK:time},
+        });
+        return JSON.parse(stdout.match(/^REPLAY (.+)$/m)[1]);
+      }
+      const worker=mixed ? freshWorker : ()=>recovery.runAutonomousScheduled(db);
+      const replay=await Promise.all([worker(),worker()]);
       assert.deepEqual(replay.map(x=>x.status).sort(),['already_claimed','scope_exhausted']);
       assert.equal(replay.find(x=>x.reason)?.reason,'scope_exhausted');
       assert.deepEqual(await q('SELECT * FROM api_usage_events ORDER BY id'),preserved);
@@ -1309,7 +1320,10 @@ async function fixture(t,intakeOnly,early=false,autonomous=false) {
       assert.equal((await q("SELECT count(*)::int n FROM acquisition_outbound_events WHERE event_type='scout_autonomous_handoff'"))[0].n,2);
       assert.equal((await q('SELECT count(*)::int n FROM acquisition_outbound_items'))[0].n,0);
       assert.deepEqual([searches,hunter,bouncer],[1,3,2]);
-      if(mixed) await checkBatch();
+      if(mixed) {
+        await checkBatch();
+        await binding.ticketReplay(sub,db,q);
+      }
     }
     require.cache[recoveredModule].exports=recovery;
   }

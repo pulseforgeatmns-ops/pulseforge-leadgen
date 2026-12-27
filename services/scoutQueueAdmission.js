@@ -77,7 +77,11 @@ function materialize(row, review, captures) {
     const association=identity.inspect(require('./scoutQueueIntake').visible(text),
       {name:row.company,location:row.location});
     observations.push(association);
-    const pages = [{url:p.sourceUrl,text}];
+  }
+  need(identity.bound(observations),'intake_identity');
+  for (const [i,p] of review.pages.entries()) {
+    const association=observations[i];
+    const pages = [{url:p.sourceUrl,text:captures[i]}];
     const facts = extractFacilityBuyerStatements(pages,domain);
     const quotes = extractFirstPartyBusinessObservations(pages,domain) || [];
     for (const sha of p.statements) {
@@ -107,7 +111,6 @@ function materialize(row, review, captures) {
       records.push({id,body,metadata});
     }
   }
-  need(identity.bound(observations),'intake_identity');
   const evidence = records.map(({id,body})=>({id,...body}));
   need(Q.hasSubstantiveBuyerEvidence(Q.normalizedEvidenceRows({evidence})), 'insufficient_verified');
   return {records,evidence};

@@ -149,6 +149,18 @@ function createCandidateTicketStore({ pool, tenantId, fingerprint, planVersion =
   const plan = text(planVersion, 'plan version');
   const version = text(ticketVersion, 'ticket version');
   const scope = [tenant, mission, plan, version];
+  // A new search or an updated listing is not a retry grant. Keep this
+  // predicate scoped to the governed tenant and provider-backed tickets.
+  const retiredPlace = tenant!=='10' ? 'FALSE' : `EXISTS (
+    SELECT 1 FROM scout_candidate_memberships m
+    WHERE m.tenant_id=w.tenant_id AND m.candidate_key=w.candidate_key
+      AND coalesce(nullif(m.raw_candidate->>'placeId',''),nullif(m.raw_candidate->>'place_id','')) IS NOT NULL
+      AND EXISTS (SELECT 1 FROM scout_candidate_work prior
+        WHERE prior.tenant_id=w.tenant_id AND prior.candidate_key=w.candidate_key
+          AND (prior.state IN ('handled','operator_review','blocked')
+            OR (prior.attempts>0 OR prior.outcome_evidence IS NOT NULL OR prior.claim_token IS NOT NULL)
+              AND (prior.search_fingerprint,prior.plan_version,prior.ticket_version)
+                IS DISTINCT FROM (w.search_fingerprint,w.plan_version,w.ticket_version))))`;
   let ready;
   async function assertReady() {
     // Read-only readiness probe. A missing/partial migration stops acquisition.
@@ -269,7 +281,8 @@ function createCandidateTicketStore({ pool, tenantId, fingerprint, planVersion =
     const excludesParam = excludeCandidateKeys.length ? `$${params.push(excludeCandidateKeys)}::text[]` : null;
     const claim = async db => {
       const due = await db.query(`SELECT candidate_key FROM scout_candidate_work w
-        WHERE ${SCOPE_SQL} AND (claim_token IS NULL OR lease_until <= clock_timestamp())
+        WHERE ${SCOPE_SQL} AND NOT (${retiredPlace})
+          AND (claim_token IS NULL OR lease_until <= clock_timestamp())
           AND (next_attempt_at IS NULL OR next_attempt_at <= clock_timestamp())
           AND (state IN ('pending','deferred') OR (state='blocked' AND dependency_key IS DISTINCT FROM $5))
           ${exclusiveParam == null ? '' : `AND EXISTS (SELECT 1 FROM scout_candidate_memberships m WHERE m.tenant_id=w.tenant_id AND m.search_fingerprint=w.search_fingerprint AND m.plan_version=w.plan_version AND m.ticket_version=w.ticket_version AND m.candidate_key=w.candidate_key AND m.query_key=${exclusiveParam})
@@ -287,6 +300,15 @@ function createCandidateTicketStore({ pool, tenantId, fingerprint, planVersion =
           const mixed = await db.query(`SELECT 1 FROM scout_candidate_memberships WHERE ${SCOPE_SQL}
             AND candidate_key=$5 AND query_key<>$6 LIMIT 1`, [...scope,key,exclusiveQueryKey]);
           if (mixed.rows.length) continue;
+        }
+        if(tenant==='10') {
+          // A concurrent claim on a different fingerprint cannot see this
+          // row lock. Fence both by provider key, then refresh the snapshot.
+          const guard=await db.query('SELECT pg_try_advisory_xact_lock(261024,hashtext($1)) AS acquired',[key]);
+          if(!guard.rows[0].acquired) continue;
+          const check=await db.query(`SELECT ${retiredPlace} AS retired FROM scout_candidate_work w
+            WHERE ${SCOPE_SQL} AND candidate_key=$5`,[...scope,key]);
+          if(check.rows[0].retired) continue;
         }
         const result = await db.query(`UPDATE scout_candidate_work SET claim_token=$6::uuid,
           lease_until=clock_timestamp()+($7::bigint * interval '1 millisecond'),claim_revision=membership_revision,
@@ -340,6 +362,9 @@ function createCandidateTicketStore({ pool, tenantId, fingerprint, planVersion =
         // Stable candidate ordering prevents opposite-order overlapping queries
         // from deadlocking while each holds its own checkpoint lock.
         for (const key of [...new Set(members.map(member => member.candidate_key))].sort()) {
+          const stablePlace=tenant==='10' && members.some(m=>m.candidate_key===key &&
+            (m.raw_candidate.placeId || m.raw_candidate.place_id));
+          if(stablePlace) await db.query('SELECT pg_advisory_xact_lock(261024,hashtext($1))',[key]);
           await db.query(`INSERT INTO scout_candidate_work
             (tenant_id,search_fingerprint,plan_version,ticket_version,candidate_key)
             VALUES ($1,$2,$3,$4,$5) ON CONFLICT DO NOTHING`, [...scope, key]);
@@ -375,7 +400,7 @@ function createCandidateTicketStore({ pool, tenantId, fingerprint, planVersion =
               AND NOT ($8::boolean AND COALESCE(reason,'') IN ('business_evidence_not_authorized','evidence_budget_deferred')) THEN NULL ELSE reason END,
             state=CASE WHEN state IN ('handled','blocked') AND $7::boolean
               AND NOT ($8::boolean AND COALESCE(reason,'') IN ('business_evidence_not_authorized','evidence_budget_deferred')) THEN 'pending' ELSE state END,updated_at=clock_timestamp()
-            WHERE ${SCOPE_SQL} AND candidate_key=$5`, [...scope, key, added, materialChange, holdResearchDeferral]);
+            WHERE ${SCOPE_SQL} AND candidate_key=$5`, [...scope, key, added, materialChange && !stablePlace, holdResearchDeferral]);
         }
         await db.query(`UPDATE scout_query_checkpoints SET state='handled',handled_at=COALESCE(handled_at,clock_timestamp())
           WHERE tenant_id=$1 AND search_fingerprint=$2 AND query_key=$3 AND plan_version=$4`,
@@ -459,10 +484,10 @@ function createCandidateTicketStore({ pool, tenantId, fingerprint, planVersion =
       await assertReady();
       const { rows } = await pool.query(`SELECT state,reason,count(*)::int AS count,
         count(*) FILTER (WHERE claim_token IS NOT NULL AND lease_until > clock_timestamp())::int AS claimed,
-        count(*) FILTER (WHERE (claim_token IS NULL OR lease_until <= clock_timestamp())
+        count(*) FILTER (WHERE NOT (${retiredPlace}) AND (claim_token IS NULL OR lease_until <= clock_timestamp())
           AND (next_attempt_at IS NULL OR next_attempt_at <= clock_timestamp())
           AND (state IN ('pending','deferred') OR (state='blocked' AND $5::text IS NOT NULL AND dependency_key IS DISTINCT FROM $5)))::int AS due
-        FROM scout_candidate_work WHERE ${SCOPE_SQL} GROUP BY state,reason ORDER BY state,reason`, [...scope, dependencyKey]);
+        FROM scout_candidate_work w WHERE ${SCOPE_SQL} GROUP BY state,reason ORDER BY state,reason`, [...scope, dependencyKey]);
       const byState = { pending: 0, deferred: 0, blocked: 0, handled: 0, operator_review: 0 };
       const byReason = {};
       let due = 0; let claimed = 0; let total = 0;

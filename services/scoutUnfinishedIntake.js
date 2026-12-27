@@ -3,6 +3,7 @@
 const P=require('./scoutQueueRecoveryPolicy');
 const I=require('./scoutIntakeIdentity');
 const {candidateKey}=require('./scoutCandidateTickets');
+const {ownershipNameKey:nameKey,ownershipDomain:host}=require('./governedOutboundStore');
 const {hash}=require('./scoutBoundedAcquisitionBudget');
 const {parseCompletionState}=require('./scoutFacilityBuyerEvidenceCompletion');
 const {parseNotesPayload}=require('../utils/scoutUnenrichedQueueHygiene');
@@ -33,10 +34,11 @@ function queueHold(row,identity) {
 
 const workId=row=>JSON.stringify([row.search_fingerprint,row.plan_version,row.ticket_version,row.candidate_key]);
 
-async function discovery(db,ctx,identity,matches,trace,block) {
+async function discovery(db,ctx,identity,company,matches,trace,block) {
   const key=identity.candidateKey;
   if(!key) block('missing_canonical_identity');
   trace.candidateKey=key;
+  await db.query('SELECT pg_advisory_xact_lock(261024,hashtext($1))',[key]);
   // Ticket scopes include a search and plan. The provider identity does not.
   // Lock before reading membership, in the same order as the ticket writer.
   const {rows:work}=await db.query(`SELECT * FROM scout_candidate_work WHERE tenant_id='10'
@@ -66,12 +68,20 @@ async function discovery(db,ctx,identity,matches,trace,block) {
       block('discovery_work_not_unattempted_pending');
   }
   if(locked.size!==linked.size || members.some(m=>!locked.has(workId(m)))) block('discovery_work_unlinked');
+  // An untouched ticket still needs consistent identifying facts. A stable
+  // provider ID binds the history even when all of those facts have changed.
+  for(const {raw_candidate:raw} of members) {
+    const label=raw.company || raw.name || raw.companyName;
+    const site=raw.domain || raw.website_url || raw.website;
+    const location=raw.location || raw.address;
+    if((label && I.name(label,company.location)!==I.name(company.name,company.location)) ||
+       (site && host(site)!==company.domain) ||
+       (location && I.address(location)!==I.address(company.location))) block('conflicting_discovery_identity');
+  }
   const actions=await db.query(`SELECT 1 FROM agent_actions WHERE client_id=10
     AND action_type='scout_acquisition_operator_review' AND payload->>'candidateKey'=$1 LIMIT 1`,[key]);
   if(actions.rowCount) block('discovery_operator_review');
 }
-
-const {ownershipNameKey:nameKey,ownershipDomain:host}=require('./governedOutboundStore');
 
 // This path is called only inside the autonomous fenced, locked intake. It
 // grants fresh qualification of untouched discovery, never a retry policy.
@@ -90,12 +100,18 @@ async function check(db,ctx,company,claim) {
   const matches=row=>nameKey(row.company || row.name || row.companyName)===nameKey(company.name) ||
     sameDomain(row.domain) || sameDomain(row.website_url || row.website) ||
     ((row.location || row.address) && I.address(row.location || row.address)===I.address(company.location));
-  const queue=(await db.query('SELECT * FROM scout_unenriched WHERE client_id=10')).rows.filter(matches);
+  const sameDiscovery=row=>{
+    const provenance=parseNotesPayload(row.notes,'discovery');
+    return provenance && (provenance.candidateKey===claim.identity.candidateKey && !!claim.identity.candidateKey ||
+      [provenance.placeId,provenance.place_id].some(id=>id && hash(id)===claim.identity.place));
+  };
+  const queue=(await db.query('SELECT * FROM scout_unenriched WHERE client_id=10')).rows
+    .filter(row=>matches(row) || sameDiscovery(row));
   trace.queueIds=queue.map(row=>String(row.id));
   const research=(await db.query("SELECT * FROM scout_research_candidates WHERE tenant_id='10'")).rows.filter(matches);
   trace.researchIds=research.map(row=>String(row.id || row.domain));
   if(research.length) block('research_reconciliation_required');
-  await discovery(db,ctx,claim.identity,matches,trace,block);
+  await discovery(db,ctx,claim.identity,company,matches,trace,block);
   if(queue.length>1) block('ambiguous_queue_identity');
   const row=queue[0] ? (await db.query('SELECT * FROM scout_unenriched WHERE client_id=10 AND id=$1 FOR UPDATE',[queue[0].id])).rows[0] : null;
   if(queue.length && !row) block('queue_identity_changed');
@@ -113,8 +129,8 @@ async function check(db,ctx,company,claim) {
     WHERE tenant_id='10' AND event_type=ANY($1::text[]) AND (
       payload#>>'{identity,place}'=ANY($2::text[]) OR payload#>>'{identity,candidateKey}'=ANY($2::text[])
       OR payload->>'queueId'=ANY($3::text[]) OR strpos(lower(payload::text),$4)>0)
-      AND NOT (event_type='scout_autonomous_candidate' AND payload->>'fence'=$5)`,[
-    ['scout_autonomous_candidate','scout_autonomous_admission','scout_autonomous_handoff','scout_autonomous_promotion',
+      AND NOT (event_type='scout_autonomous_candidate' AND payload->>'fence' IS NOT DISTINCT FROM $5::text)`,[
+    ['scout_autonomous_candidate','scout_autonomous_identity_hold','scout_autonomous_candidate_rejected','scout_autonomous_admission','scout_autonomous_handoff','scout_autonomous_promotion',
       'scout_queue_claim','scout_queue_promotion','scout_ordinary_intake'],keys,trace.queueIds,company.domain,claim.fence]);
   if(historical.rowCount) {
     trace.events=historical.rows;

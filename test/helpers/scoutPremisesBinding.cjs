@@ -102,4 +102,40 @@ async function seed(q,scenario) {
     assert.equal((await q('SELECT * FROM acquisition_outbound_items')).length,0);
   }};
 }
-module.exports={seed,directory};
+async function ticketReplay(sub,db,q) {
+  const {createCandidateTicketStore}=require('../../services/scoutCandidateTickets');
+  const store=fingerprint=>createCandidateTicketStore({pool:db,tenantId:'10',fingerprint,planVersion:'v1',ticketVersion:'v1'});
+  const claims=async fingerprint=>store(fingerprint).claimDue({dependencyKey:'successor'});
+  await sub.test('changed discovery cannot reopen handled or blocked provider work',async()=>{
+    const before=async()=>q(`SELECT candidate_key,state,reason,attempts,outcome_evidence,next_attempt_at
+      FROM scout_candidate_work ORDER BY search_fingerprint`);
+    const saved=await before();
+    for(const [place,fingerprint] of [[one,'maple'],[renamed,'old-search']]){
+      const raw=[{place_id:place.id,name:'Rebranded Works',domain:'renamed-again.example.org',
+        location:'518 New Road, Manchester, NH 03101'}];
+      await q(`INSERT INTO scout_query_checkpoints(tenant_id,search_fingerprint,query_key,plan_version,state,candidates)
+        VALUES('10',$1,'changed','v1','fetched',$2::jsonb)`,[fingerprint,JSON.stringify(raw)]);
+      await store(fingerprint).transferQuery('changed');
+      assert.deepEqual(await claims(fingerprint),[]);
+    }
+    assert.deepEqual(await claims('new-search'),[]);
+    assert.deepEqual(await before(),saved);
+  });
+  await sub.test('pending operator review follows the provider identity across names and fingerprints',async()=>{
+    const place=listing('operator-id','Reviewed Works','reviewed',111);
+    await ticket(q,place,'operator-history');
+    await q("UPDATE scout_candidate_work SET state='operator_review' WHERE search_fingerprint='operator-history'");
+    await ticket(q,{...place,displayName:{text:'Changed identity'}},'operator-successor');
+    assert.deepEqual(await claims('operator-successor'),[]);
+    assert.equal((await store('operator-successor').snapshot({dependencyKey:'successor'})).due,0);
+  });
+  await sub.test('simultaneous independent search fingerprints cannot claim the same Place twice',async()=>{
+    const place=listing('race-id','Concurrent Works','concurrent',120);
+    await ticket(q,place,'a');
+    await ticket(q,place,'b');
+    const results=await Promise.all([claims('a'),claims('b')]);
+    assert.equal(results.flat().length,1);
+    assert.deepEqual(await claims(results[0].length?'b':'a'),[]);
+  });
+}
+module.exports={seed,directory,ticketReplay};
