@@ -2,7 +2,7 @@
 
 // An intake can only create an unattempted queue row. Admission, verification,
 // promotion and activation retain their separate grants and receipts.
-const {parseDocument,DomUtils}=require('htmlparser2');
+const {DomUtils}=require('htmlparser2');
 const {createHash}=require('node:crypto');
 const {hash,transaction}=require('./scoutBoundedAcquisitionBudget');
 const {ownershipNameKey:nameKey,ownershipDomain:host}=require('./governedOutboundStore');
@@ -70,13 +70,7 @@ function validatePacket(packet,now) {
   need(quotes.size>=2,'insufficient_verified');
 }
 
-function visible(html) {
-  const doc=parseDocument(html);
-  for (const element of DomUtils.findAll(n=>['script','style','template','noscript','svg'].includes(n.name) ||
-    n.attribs?.hidden!==undefined || n.attribs?.['aria-hidden']==='true',doc.children)) DomUtils.removeElement(element);
-  const content=node=>node.type==='text'?node.data:(node.children||[]).map(content).join(' ');
-  return {doc,content,body:content(doc).replace(/\s+/g,' ').trim()};
-}
+const {visible}=identity;
 
 // Derive review input from discovery observations and first-party captures.
 // Confirmation still replays the original through the existing intake gate.
@@ -141,12 +135,16 @@ function prepareDiscoveredPacket({candidate, originals, previousAuthority, scope
 async function replay({company,pages,contact}, policyIntake = false) {
   const captures=[],evidence=[],sources=[],originals=[];
   for(const page of pages) {
-    const {statements,...meta}=page;
     const html=await review.replayPage(page,company.domain);
     captures.push(html);
     const visiblePage=visible(html), {body}=visiblePage;
     const association=identity.inspect(visiblePage,company);
     originals.push({...association,body});
+  }
+  need(identity.bound(originals) && originals.some(x=>includes(x.body,company.description)),'intake_identity');
+  for(const [index,page] of pages.entries()) {
+    const {statements,...meta}=page;
+    const html=captures[index],association=originals[index],{body}=association;
     const facts=B.extractFacilityBuyerStatements([{url:page.sourceUrl,text:html}],company.domain);
     for(const statement of statements) {
       need(includes(body,statement),'provenance');
@@ -157,9 +155,6 @@ async function replay({company,pages,contact}, policyIntake = false) {
     }
     sources.push({...meta,sourceSystem:'company_website',statements:statements.map(statementHash)});
   }
-  // Require actual first-party business identity and premises, not a label
-  // supplied with an otherwise valid industrial quote from a different site.
-  need(identity.bound(originals) && originals.some(x=>includes(x.body,company.description)),'intake_identity');
   const prefix=policyIntake ? require('../utils/scoutEnrichmentEligibility').POLICY_INTAKE_PREFIX
     : 'Operator-reviewed ordinary Scout intake.';
   let notes=B.mergeBusinessEvidenceIntoNotes(prefix,evidence).notes;

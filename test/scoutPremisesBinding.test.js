@@ -39,6 +39,8 @@ test('SCOUT-P0-026B preparation, replay and materialization require the same vis
     ['detached suite',valid+'<p>Suite 29</p>'],
     ['additional address',valid+card('Maple Works','88 Main Street, Manchester, NH 03101')],
     ['hidden proof','<div hidden>'+valid+'</div>'],
+    ['concealed proof','<div style="display:none">'+valid+'</div>'],
+    ['two headings','<section><h2>Another Company</h2><h2>Maple Works</h2><address>'+address+'</address></section>'],
     ['separated heading','<h1>Maple Works</h1><p>Unrelated directory</p><address>'+address+'</address>'],
     ['locality only',card('Maple Works','Manchester, NH 03101')],
   ]) await t.test(label,async()=>{

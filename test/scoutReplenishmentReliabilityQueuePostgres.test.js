@@ -1182,7 +1182,8 @@ async function fixture(t,intakeOnly,early=false,autonomous=false) {
       await q(`INSERT INTO acquisition_outbound_events(id,tenant_id,program_id,event_type,payload)
         SELECT 'repeat-page','10',program_id,event_type,payload FROM acquisition_outbound_events
         WHERE event_type='scout_autonomous_page'`);
-      if(!mixed) await require('./helpers/scoutZeroInventoryHistory.cjs')({sub,db,adminQ:q,
+      if(mixed) await binding.legacyChecks(sub,db,await authority.authorize(db,plan.authorityId));
+      else await require('./helpers/scoutZeroInventoryHistory.cjs')({sub,db,adminQ:q,
         ctx:await authority.authorize(db,plan.authorityId)});
     }
     assert.equal((await q('SELECT count(*)::int n FROM prospects'))[0].n,0);

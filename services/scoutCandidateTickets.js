@@ -157,10 +157,9 @@ function createCandidateTicketStore({ pool, tenantId, fingerprint, planVersion =
       AND coalesce(nullif(m.raw_candidate->>'placeId',''),nullif(m.raw_candidate->>'place_id','')) IS NOT NULL
       AND EXISTS (SELECT 1 FROM scout_candidate_work prior
         WHERE prior.tenant_id=w.tenant_id AND prior.candidate_key=w.candidate_key
-          AND (prior.state IN ('handled','operator_review','blocked')
-            OR (prior.attempts>0 OR prior.outcome_evidence IS NOT NULL OR prior.claim_token IS NOT NULL)
-              AND (prior.search_fingerprint,prior.plan_version,prior.ticket_version)
-                IS DISTINCT FROM (w.search_fingerprint,w.plan_version,w.ticket_version))))`;
+          AND (prior.state<>'pending' OR prior.attempts>0 OR prior.reason IS NOT NULL
+            OR prior.outcome_evidence IS NOT NULL OR prior.claim_token IS NOT NULL
+            OR prior.last_completion_token IS NOT NULL OR prior.dependency_key IS NOT NULL)))`;
   let ready;
   async function assertReady() {
     // Read-only readiness probe. A missing/partial migration stops acquisition.

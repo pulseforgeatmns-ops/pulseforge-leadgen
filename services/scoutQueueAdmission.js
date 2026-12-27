@@ -74,7 +74,7 @@ function materialize(row, review, captures) {
     const u = new URL(p.sourceUrl);
     need(u.protocol === 'https:' && !u.username && !u.password && !u.port && !u.search && !u.hash &&
       normalizeDomain(u.hostname) === domain, 'source_domain');
-    const association=identity.inspect(require('./scoutQueueIntake').visible(text),
+    const association=identity.inspect(identity.visible(text),
       {name:row.company,location:row.location});
     observations.push(association);
   }

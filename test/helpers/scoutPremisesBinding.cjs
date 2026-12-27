@@ -94,7 +94,12 @@ async function seed(q,scenario) {
       assert.ok((await events('outcome')).some(x=>x.reason==='scope_incomplete'));
     }
     if(mixed) {
-      assert.equal((await events('candidate')).length,6);
+      const attempted=await events('candidate');
+      assert.equal(attempted.length,6);
+      assert.equal(new Set(attempted.map(x=>x.identity.place)).size,6);
+      assert.equal(new Set(admissions.map(x=>x.queueId)).size,3);
+      assert.equal((await q('SELECT * FROM scout_unenriched')).length,4);
+      assert.equal((await q('SELECT * FROM prospects')).length,2);
       assert.equal((await q('SELECT DISTINCT email FROM prospects WHERE email_verified=true')).length,2);
       assert.equal((await q('SELECT * FROM scout_candidate_work')).length,4);
       for(const p of [one,two]) assert.equal(fetched.filter(url=>url===p.websiteUri).length,2);
@@ -136,6 +141,42 @@ async function ticketReplay(sub,db,q) {
     const results=await Promise.all([claims('a'),claims('b')]);
     assert.equal(results.flat().length,1);
     assert.deepEqual(await claims(results[0].length?'b':'a'),[]);
+    await q(`UPDATE scout_candidate_work SET lease_until=now()-interval '1 day',
+      next_attempt_at=now()-interval '1 day' WHERE search_fingerprint IN ('a','b')`);
+    assert.deepEqual(await claims('a'),[]);
+    assert.deepEqual(await claims('b'),[]);
   });
 }
-module.exports={seed,directory,ticketReplay};
+async function legacyChecks(sub,db,ctx) {
+  const {hash}=require('../../services/scoutBoundedAcquisitionBudget');
+  const {check}=require('../../services/scoutUnfinishedIntake');
+  const c=await db.connect();
+  const q=async(s,args)=>(await c.query(s,args)).rows;
+  await c.query('BEGIN');
+  try {
+    const place=listing('legacy-place','Oak Motors','motors',15);
+    const company={name:place.displayName.text,domain:'motors.example.org',location:place.formattedAddress};
+    const identity={place:hash(place.id)};
+    const claim={identity,fence:'fresh-fence',stage:'first_party_qualification'};
+    const run=()=>check(c,ctx,company,claim);
+    const held=reason=>assert.rejects(run(),e=>e.history?.blockedBy.includes(reason));
+    await sub.test('legacy pages need an exact provider match, including across fingerprints',async()=>{
+      await held('missing_canonical_identity');
+      await ticket(q,place,'legacy-search');
+      const key=candidateKey({place_id:place.id});
+      assert.equal((await run()).trace.candidateKey,key);
+      await q(`INSERT INTO agent_actions(client_id,action_type,payload,status)
+        VALUES(10,'scout_acquisition_operator_review',$1,'pending')`,[{candidateKey:key}]);
+      await held('discovery_operator_review');
+    });
+    await sub.test('orphaned attempted work cannot be released by losing raw membership',async()=>{
+      const id='orphan-place';
+      identity.place=hash(id);
+      identity.candidateKey=candidateKey({placeId:id});
+      await q(`INSERT INTO scout_candidate_work(tenant_id,search_fingerprint,plan_version,ticket_version,
+        candidate_key,state,attempts) VALUES('10','orphan','v1','v1',$1,'pending',1)`,[identity.candidateKey]);
+      await held('discovery_work_not_unattempted_pending');
+    });
+  } finally {await c.query('ROLLBACK');c.release()}
+}
+module.exports={seed,directory,ticketReplay,legacyChecks};

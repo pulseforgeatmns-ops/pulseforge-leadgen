@@ -9,10 +9,11 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v6
         with:
           persist-credentials: false
-      - uses: actions/setup-node@v4
+          fetch-depth: 16
+      - uses: actions/setup-node@v6
         with:
           node-version: '24'
       - run: npm ci --ignore-scripts --no-audit --no-fund
@@ -23,9 +24,4 @@ jobs:
           node "$SCOUT_PG/scripts/hydrate-symlinks.js"
           echo "SCOUT_PG=$SCOUT_PG" >> "$GITHUB_ENV"
       - name: Restricted loopback tests with external transports denied
-        run: |
-          if test -f test/scoutPremisesBinding.test.js; then
-            bash test/helpers/runScout026B.sh review
-          else
-            bash test/helpers/runScout026B.sh baseline
-          fi
+        run: bash test/helpers/runScout026B.sh review

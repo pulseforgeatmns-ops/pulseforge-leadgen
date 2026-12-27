@@ -35,8 +35,17 @@ function queueHold(row,identity) {
 const workId=row=>JSON.stringify([row.search_fingerprint,row.plan_version,row.ticket_version,row.candidate_key]);
 
 async function discovery(db,ctx,identity,company,matches,trace,block) {
-  const key=identity.candidateKey;
-  if(!key) block('missing_canonical_identity');
+  let key=identity.candidateKey;
+  if(!key) {
+    // Previously stored pages have only the hash of the provider ID. They
+    // can regain the canonical key only from that exact ID in a membership.
+    const legacy=await db.query(`SELECT raw_candidate FROM scout_candidate_memberships
+      WHERE tenant_id='10' AND (raw_candidate ? 'placeId' OR raw_candidate ? 'place_id')`);
+    const exact=legacy.rows.find(({raw_candidate:raw})=>
+      [raw.placeId,raw.place_id].some(id=>typeof id==='string' && id && hash(id)===identity.place));
+    if(!exact) block('missing_canonical_identity');
+    key=candidateKey(exact.raw_candidate);
+  }
   trace.candidateKey=key;
   await db.query('SELECT pg_advisory_xact_lock(261024,hashtext($1))',[key]);
   // Ticket scopes include a search and plan. The provider identity does not.
@@ -118,13 +127,13 @@ async function check(db,ctx,company,claim) {
   if(row) {
     if(!I.same({name:row.company,domain:host(row.domain || row.website_url),location:row.location},company) ||
       (row.website_url && host(row.website_url)!==company.domain)) block('queue_identity_uncertain');
-    const hold=queueHold(row,claim.identity);
+    const hold=queueHold(row,trace);
     if(hold) block(hold);
     if(row.source!=='max_buffer_replenishment' || row.enrichment_attempts!==0 || row.last_attempt_at ||
        !ctx.verticals.includes(row.vertical) || (company.vertical && company.vertical!==row.vertical))
       block('queue_not_untouched_eligible');
   }
-  const keys=[claim.identity.place,claim.identity.candidateKey];
+  const keys=[claim.identity.place,trace.candidateKey];
   const historical=await db.query(`SELECT id,event_type FROM acquisition_outbound_events
     WHERE tenant_id='10' AND event_type=ANY($1::text[]) AND (
       payload#>>'{identity,place}'=ANY($2::text[]) OR payload#>>'{identity,candidateKey}'=ANY($2::text[])
