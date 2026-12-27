@@ -11,6 +11,21 @@ const SOURCE = Object.freeze({
 function validGeneration(value) { return Number.isSafeInteger(value) && value >= 0; }
 function fail(reason) { return { ok: false, reason, context: null }; }
 
+function resolveRelatedCompany(projection, selected, targetId, scope) {
+  if (selected?.type !== 'prospect' || scope?.role === 'client'
+    || projection?.sources?.prospects?.status !== 'available'
+    || !selected.related?.some(ref => ref.type === 'company' && ref.id === targetId)) return null;
+  const matches = (projection.relatedCompanies || []).filter(item => item?.id === targetId);
+  if (matches.length !== 1) return null;
+  const company = matches[0], tenant = String(scope.tenantId);
+  if (company.type !== 'company' || company.tenantId !== tenant
+    || typeof company.name !== 'string' || !company.name.trim()
+    || company.source?.system !== 'prospect_workspace' || company.source.provenance !== 'stored_record'
+    || typeof company.source.recordId !== 'string' || !company.source.recordId
+    || company.id !== `${tenant}:company:${company.source.recordId}`) return null;
+  return company;
+}
+
 function buildLivingWorkspaceSelectionContext({ projection, selectedId, scope } = {}) {
   if (!scope || !scope.tenantId || !scope.actorId || !['admin', 'manager', 'viewer', 'client'].includes(scope.role)
     || !validGeneration(scope.requestGeneration) || !validGeneration(scope.sessionGeneration)) return fail('invalid_scope');
@@ -41,7 +56,8 @@ function buildLivingWorkspaceSelectionContext({ projection, selectedId, scope } 
     if (!relation || typeof relation.id !== 'string' || !relation.id.startsWith(`${tenantId}:`)) return fail('foreign_relationship');
     const target = objects.get(relation.id);
     relationships.push({ id: relation.id, type: relation.type,
-      availability: target && target.type === relation.type ? 'available' : 'unavailable' });
+      availability: (target && target.type === relation.type)
+        || resolveRelatedCompany(projection, selected, relation.id, scope) ? 'available' : 'unavailable' });
   }
   return { ok: true, reason: null, context: {
     tenantId, actorId: String(scope.actorId), role: scope.role,
@@ -54,4 +70,4 @@ function buildLivingWorkspaceSelectionContext({ projection, selectedId, scope } 
   } };
 }
 
-module.exports = { buildLivingWorkspaceSelectionContext };
+module.exports = { buildLivingWorkspaceSelectionContext, resolveRelatedCompany };

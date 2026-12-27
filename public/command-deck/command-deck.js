@@ -45,6 +45,7 @@
   let workspaceActorId = null;
   let workspaceOpening = false;
   let workspacePendingAsk = null;
+  let workspaceNavigationSequence = 0;
   /** @type {Element|null} */
   let workspaceLastFocus = null;
   /** @type {object|null} */
@@ -2967,6 +2968,7 @@
     els.mxThread?.querySelectorAll('[data-max-reveal="1"]').forEach(node => node.remove());
     if (els.mxAskSend) els.mxAskSend.disabled = workspaceAskInFlight;
     if (!preserveNavigation) window.PulseforgeReviewNavigation?.invalidate();
+    if (!preserveNavigation) window.SpatialDeck?.invalidateCanonicalNavigation?.();
     if (!els.workspace || els.workspace.hidden) return;
     els.workspace.hidden = true;
     document.body.style.overflow = '';
@@ -4924,6 +4926,16 @@
 
     const requestOwner = {};
     workspacePendingAsk = requestOwner;
+    let navigationToken = null;
+    if (workspaceContext?.livingWorkspaceSelection && window.SpatialDeck?.bindCanonicalNavigationIdentity) {
+      navigationToken = { tenantId: String(workspaceContext.tenantId),
+        actorId: String(window.PulseforgeShell?.context?.user?.id || ''),
+        requestGeneration: ++workspaceNavigationSequence, sessionGeneration: workspaceGeneration,
+        conversationId: workspaceSessionId };
+      workspaceContext = { ...workspaceContext, livingWorkspaceNavigation: {
+        requestGeneration: navigationToken.requestGeneration, sessionGeneration: navigationToken.sessionGeneration } };
+      if (!window.SpatialDeck.bindCanonicalNavigationIdentity(navigationToken)) navigationToken = null;
+    }
     const Cadence = window.MaxInteractionCadence;
     const startedAtMs = Date.now();
     const provisionalWeight = Cadence
@@ -4967,6 +4979,8 @@
         },
       });
       if (!currentWorkspaceToken(workspaceToken)) return;
+      if (result.uiAction?.type === 'reveal_canonical_object'
+        && (!navigationToken || result.sessionId !== navigationToken.conversationId)) return;
       console.info('[mission-objective-len]', {
         stage: 'frontend_request_payload',
         chars: q.length,
@@ -4995,6 +5009,26 @@
         isCurrent: () => currentWorkspaceToken(workspaceToken),
       });
       if (!currentWorkspaceToken(workspaceToken)) return;
+      if (result.uiAction?.type === 'reveal_canonical_object') {
+        const action = result.uiAction;
+        // Close the existing modal to expose the actual canvas; keep this same
+        // conversation. Other closes/reopens and tenant changes still fence it.
+        closeWorkspace(true);
+        workspaceToken.generation = workspaceGeneration;
+        const receipt = await Promise.resolve(window.SpatialDeck?.consumeCanonicalNavigation(action));
+        if (!currentWorkspaceToken(workspaceToken) || workspaceSessionId !== navigationToken.conversationId
+          || workspaceNavigationSequence !== navigationToken.requestGeneration) return;
+        if (window.SpatialDeck?.matchCanonicalNavigationReceipt(action, receipt)) {
+          const message = action.presentationOnly ? `Workspace mode rendered: ${receipt.mode}.`
+            : `Workspace record rendered: ${receipt.targetId} (${receipt.mode}).`;
+          appendSystemMessage(message); announce(message);
+          document.dispatchEvent(new CustomEvent('pulseforge:workspace-navigation-rendered', { detail: receipt }));
+        } else {
+          const message = 'Workspace navigation could not be confirmed. No successful reveal is acknowledged.';
+          appendSystemMessage(message); announce(message);
+        }
+        return;
+      }
       if (
         result.mission &&
         result.mission.operatorProspectList &&

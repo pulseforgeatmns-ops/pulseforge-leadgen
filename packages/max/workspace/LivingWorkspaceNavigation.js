@@ -1,6 +1,6 @@
 'use strict';
 
-const { buildLivingWorkspaceSelectionContext } = require('./LivingWorkspaceSelectionContext');
+const { buildLivingWorkspaceSelectionContext, resolveRelatedCompany } = require('./LivingWorkspaceSelectionContext');
 
 const MODES = new Set(['explore', 'focus', 'spatial']);
 const KINDS = new Set(['select_canonical_object', 'reveal_canonical_detail',
@@ -13,7 +13,8 @@ function response(status, prose, uiAction = null) {
     recommendedActions: uiAction ? [uiAction] : [], suggestions: [], mission: null, resolution: null };
 }
 
-// Structured intent only. Natural language remains with established Max routing.
+// Structured intent only. The bounded language adapter must translate a whole
+// supported request before calling; this boundary never accepts text fragments.
 function resolveLivingWorkspaceNavigation({ projection, selectedId, scope, intent, question } = {}) {
   if (typeof question === 'string' && question.trim())
     return response('not_requested', 'This navigation request needs a supported structured action.');
@@ -27,7 +28,10 @@ function resolveLivingWorkspaceNavigation({ projection, selectedId, scope, inten
     && !base.context.selected.relationships.some(r => r.id === targetId && r.availability === 'available'))
     return response('unavailable', 'The related object is unavailable.');
   const target = buildLivingWorkspaceSelectionContext({ projection, selectedId: targetId, scope });
-  if (!target.ok) return response('unavailable', 'The navigation target is unavailable.');
+  const anchor = projection.objects.find(item => item.id === selectedId);
+  const company = intent.type === 'follow_canonical_relationship'
+    ? resolveRelatedCompany(projection, anchor, targetId, scope) : null;
+  if (!target.ok && !company) return response('unavailable', 'The navigation target is unavailable.');
   const mode = intent.mode || (intent.type === 'reveal_canonical_detail' ? 'focus' : null);
   if (mode != null && !MODES.has(mode)) return response('not_requested', 'Unsupported presentation mode.');
   if (intent.type === 'set_workspace_presentation' && !mode)
@@ -35,6 +39,8 @@ function resolveLivingWorkspaceNavigation({ projection, selectedId, scope, inten
   return response('requested', 'Workspace navigation requested. The view must render before completion is confirmed.', {
     type: 'reveal_canonical_object', tenantId: base.context.tenantId,
     actorId: base.context.actorId, targetId, mode,
+    ...(company ? { anchorId: selectedId } : {}),
+    ...(intent.type === 'set_workspace_presentation' ? { presentationOnly: true } : {}),
     requestGeneration: base.context.requestGeneration,
     sessionGeneration: base.context.sessionGeneration,
   });

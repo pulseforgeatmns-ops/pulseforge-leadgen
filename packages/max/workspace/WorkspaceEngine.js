@@ -16,6 +16,7 @@ const { composeResponse } = require('./ResponseComposer');
 const { buildStructuredResponse } = require('./WorkspaceTypes');
 const { parseReviewNavigation, resolveReviewNavigation } = require('./ReviewNavigation');
 const { investigateSpatialSelection } = require('./SpatialInvestigation');
+const { navigateSpatialLanguage } = require('./SpatialNavigationLanguage');
 const {
   buildMarketIntelligenceContext,
 } = require('./MarketIntelligenceContext');
@@ -855,6 +856,16 @@ class WorkspaceEngine {
       return { ...navigation, sessionId: session.id, structured, context: session.context,
         route: ROUTE_KINDS.INTELLIGENCE, executionDomain: EXECUTION_DOMAINS.WORKSPACE,
         workspaceOwnership: { owner: reviewIntent.kind, reason: 'explicit_review_request', confidence: 1, specialist: null } };
+    }
+
+    const navigationTurn = !miepInternal && navigateSpatialLanguage(question, rawContext, session.id);
+    if (navigationTurn) {
+      clearOperationalFocus(session);
+      const result = await this._operationalOwnerResult({ session, turn: navigationTurn,
+        owner: 'spatial_navigation', pipeline: 'LivingWorkspaceNavigation',
+        action: 'navigation_requested', mutationBoundary: 'read_only', envelopeSwitch });
+      return { ...result, uiAction: navigationTurn.uiAction,
+        metadata: { ...result.metadata, ...navigationTurn.metadata } };
     }
 
     // Explicit spatial reads use only this request's server-resolved context,

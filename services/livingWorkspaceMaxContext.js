@@ -35,6 +35,16 @@ async function hydrateLivingWorkspaceMaxContext(req, raw, tenantId, options = {}
   if (!actor?.id || !['admin', 'manager', 'viewer', 'client'].includes(actor.role) || actor.active === false) refuse(403, 'Workspace actor is unavailable.');
   const scope = { tenantId: String(tenantId), actorId: String(actor.id), role: actor.role,
     requestGeneration: 0, sessionGeneration: 0 };
+  const navigation = raw.livingWorkspaceNavigation;
+  if (navigation != null) {
+    if (!keys(navigation, ['requestGeneration', 'sessionGeneration'])
+      || !Number.isSafeInteger(navigation.requestGeneration) || navigation.requestGeneration < 0
+      || !Number.isSafeInteger(navigation.sessionGeneration) || navigation.sessionGeneration < 0) {
+      refuse(400, 'Workspace navigation generation is invalid.');
+    }
+    scope.requestGeneration = navigation.requestGeneration;
+    scope.sessionGeneration = navigation.sessionGeneration;
+  }
   const pool = options.pool || require('../db');
   const builder = options.buildProjection || buildLivingWorkspaceProjection;
   const projection = await builder({ req: { ...req, query: { ...(req.query || {}), client_id: String(tenantId) } }, pool });
@@ -78,11 +88,11 @@ async function hydrateLivingWorkspaceMaxContext(req, raw, tenantId, options = {}
       ...(panel.relatedCompany ? { relatedCompanyId: panel.relatedCompany.id } : {}) })) };
   result.livingWorkspaceSelection = selection;
   result.spatialWorkspace = { version: 'living_workspace_context.v1', tenantId: scope.tenantId,
-    actorId: scope.actorId, selected, panels, presentation: { mode: selection.mode, fieldDomain: selection.fieldDomain,
+    actorId: scope.actorId, navigationScope: { ...scope }, selected, panels, presentation: { mode: selection.mode, fieldDomain: selection.fieldDomain,
       lens: selection.lens, layoutLocked: selection.layoutLocked }, readOnly: true };
   result.selectedEntity = selected ? { id: selected.id, type: selected.type, name: selected.title || 'Untitled record' } : null;
   result.companyId = null; result.recommendationId = null; result.domainId = selection.fieldDomain;
-  if (result.deck && typeof result.deck === 'object') result.deck = { ...result.deck, livingWorkspace: projection };
+  result.deck = { ...(result.deck && typeof result.deck === 'object' ? result.deck : {}), livingWorkspace: projection };
   return result;
 }
 

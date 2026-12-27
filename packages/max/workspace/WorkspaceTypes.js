@@ -67,6 +67,8 @@ function buildResponseMetadata(partial = {}) {
   if (partial.investigationPriority) meta.investigationPriority = partial.investigationPriority;
   if (partial.recordIntelligence === true) meta.recordIntelligence = true;
   if (partial.spatialInvestigation === true) meta.spatialInvestigation = true;
+  if (partial.spatialNavigation === true) meta.spatialNavigation = true;
+  if (partial.navigationStatus != null) meta.navigationStatus = String(partial.navigationStatus);
   if (partial.operationalRead && typeof partial.operationalRead === 'object') {
     meta.operationalRead = { ...partial.operationalRead };
   }
