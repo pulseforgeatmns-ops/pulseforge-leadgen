@@ -1,0 +1,478 @@
+{
+  "qualification": "ae50881bf321c3c2ad8739e800fc9c4400f83604",
+  "targets": [
+    "14647b93246c087cde707082ebe0621ed077a1f2 650bbd35258bac9bc163e876012dd6321ca4d3de",
+    "7ed192125a6c878a4f9fd431b6c53229bf823ee0 5ced7772efefacf0a865f2b87e4794c26f69cc55"
+  ],
+  "attempts": [
+    {
+      "lane": "r1/restricted.tap",
+      "rawExit": 0,
+      "sha256": "b219f0fa7081088473b56d1fd2987473f264a5e233da979c63b043125c2cdc9b",
+      "tap": {
+        "tests": 4,
+        "suites": 0,
+        "pass": 4,
+        "fail": 0,
+        "cancelled": 0,
+        "skipped": 0,
+        "todo": 0
+      },
+      "ms": 21976.099138,
+      "cleanup": {
+        "appStopped": true,
+        "runtimePoolClosed": true,
+        "ownerPoolClosed": true,
+        "postgresActive": false
+      }
+    },
+    {
+      "lane": "w1.tap",
+      "rawExit": 0,
+      "sha256": "fa89aef1fe0b6bbb94b3683c0d4a418571db207a4973e85d537081a014b9c22c",
+      "tap": {
+        "tests": 226,
+        "suites": 8,
+        "pass": 226,
+        "fail": 0,
+        "cancelled": 0,
+        "skipped": 0,
+        "todo": 0
+      },
+      "ms": 101270.740331,
+      "matchingPaths": 234
+    },
+    {
+      "lane": "a1.tap",
+      "rawExit": 1,
+      "sha256": "8538f7a535440610a05ebe579560399915e0e69a0fc1ef6d0246151a7fff7189",
+      "tap": {
+        "tests": 1,
+        "suites": 0,
+        "pass": 0,
+        "fail": 1,
+        "cancelled": 0,
+        "skipped": 0,
+        "todo": 0
+      },
+      "ms": 23362.7421,
+      "cleanup": {
+        "stops": [
+          {
+            "exit": null,
+            "signal": "SIGTERM"
+          },
+          {
+            "exit": null,
+            "signal": "SIGTERM"
+          }
+        ],
+        "ownerClosed": true,
+        "runtimeClosed": true,
+        "postmasterActive": false,
+        "clusterRemoved": true,
+        "lockReleased": true,
+        "errors": []
+      }
+    },
+    {
+      "lane": "a2.tap",
+      "rawExit": 0,
+      "sha256": "122b1f2067d642b593c8891a9fbe1b369e5c879e56991e4a215d61d02a8d816b",
+      "tap": {
+        "tests": 1,
+        "suites": 0,
+        "pass": 1,
+        "fail": 0,
+        "cancelled": 0,
+        "skipped": 0,
+        "todo": 0
+      },
+      "ms": 22479.836235,
+      "cleanup": {
+        "stops": [
+          {
+            "exit": null,
+            "signal": "SIGTERM"
+          },
+          {
+            "exit": null,
+            "signal": "SIGTERM"
+          }
+        ],
+        "ownerClosed": true,
+        "runtimeClosed": true,
+        "postmasterActive": false,
+        "clusterRemoved": true,
+        "lockReleased": true,
+        "errors": []
+      }
+    },
+    {
+      "lane": "a3.tap",
+      "rawExit": 0,
+      "sha256": "f896835eb5f8033b9226edc3da6a03fdc4c8204be259937b2f311e242d3dafca",
+      "tap": {
+        "tests": 1,
+        "suites": 0,
+        "pass": 1,
+        "fail": 0,
+        "cancelled": 0,
+        "skipped": 0,
+        "todo": 0
+      },
+      "ms": 23308.20203,
+      "cleanup": {
+        "stops": [
+          {
+            "exit": null,
+            "signal": "SIGTERM"
+          },
+          {
+            "exit": null,
+            "signal": "SIGTERM"
+          }
+        ],
+        "ownerClosed": true,
+        "runtimeClosed": true,
+        "postmasterActive": false,
+        "clusterRemoved": true,
+        "lockReleased": true,
+        "errors": []
+      }
+    },
+    {
+      "lane": "full1/control.log",
+      "rawExit": 1,
+      "sha256": "ffc5aedd446945476f2fa80d388b35866c0bd266c20ccc9c19d6925e81051171"
+    },
+    {
+      "lane": "full1/w1440.log",
+      "rawExit": 0,
+      "sha256": "10a3a588b63777d9844ce3753d1c24bd6d9675fcace762364c6d1d21454f5f30",
+      "tap": {
+        "tests": 1,
+        "suites": 0,
+        "pass": 1,
+        "fail": 0,
+        "cancelled": 0,
+        "skipped": 0,
+        "todo": 0
+      },
+      "ms": 23902.013753,
+      "cleanup": {
+        "stops": [
+          {
+            "exit": null,
+            "signal": "SIGTERM"
+          },
+          {
+            "exit": null,
+            "signal": "SIGTERM"
+          }
+        ],
+        "ownerClosed": true,
+        "runtimeClosed": true,
+        "postmasterActive": false,
+        "clusterRemoved": true,
+        "lockReleased": true,
+        "errors": []
+      }
+    },
+    {
+      "lane": "full1/w900.log",
+      "rawExit": 0,
+      "sha256": "87523aff15a13ca346a6b0324e46f74c830aac002e293cea1bc1b264cbb4adaf",
+      "tap": {
+        "tests": 1,
+        "suites": 0,
+        "pass": 1,
+        "fail": 0,
+        "cancelled": 0,
+        "skipped": 0,
+        "todo": 0
+      },
+      "ms": 23428.036635,
+      "cleanup": {
+        "stops": [
+          {
+            "exit": null,
+            "signal": "SIGTERM"
+          },
+          {
+            "exit": null,
+            "signal": "SIGTERM"
+          }
+        ],
+        "ownerClosed": true,
+        "runtimeClosed": true,
+        "postmasterActive": false,
+        "clusterRemoved": true,
+        "lockReleased": true,
+        "errors": []
+      }
+    },
+    {
+      "lane": "full1/affected.log",
+      "rawExit": 0,
+      "sha256": "a1d04b4c93bab6721250a6f6fa43ab2308f756bf6700ac9e560ea6f237f36e26",
+      "tap": {
+        "tests": 226,
+        "suites": 8,
+        "pass": 226,
+        "fail": 0,
+        "cancelled": 0,
+        "skipped": 0,
+        "todo": 0
+      },
+      "ms": 96353.647284,
+      "matchingPaths": 234
+    },
+    {
+      "lane": "full1.log",
+      "rawExit": 1,
+      "sha256": "8f4c5673a8d294951019768e1a885509b4d3f723636fc8221eea8eb048a468b2"
+    },
+    {
+      "lane": "refusal.log",
+      "rawExit": 2,
+      "sha256": "bfb919ad7a8b1d2753cddf78c712d63c090c69e983dbbbf90010e031d72c9394"
+    },
+    {
+      "lane": "full2/control/restricted.tap",
+      "rawExit": 0,
+      "sha256": "3af9e3ed39c1de8621f79dfd3b0af84f4d3ac39b5d01b24a66bd210d66a3ae3a",
+      "tap": {
+        "tests": 4,
+        "suites": 0,
+        "pass": 4,
+        "fail": 0,
+        "cancelled": 0,
+        "skipped": 0,
+        "todo": 0
+      },
+      "ms": 20998.525028,
+      "cleanup": {
+        "appStopped": true,
+        "runtimePoolClosed": true,
+        "ownerPoolClosed": true,
+        "postgresActive": false
+      }
+    },
+    {
+      "lane": "full2/w1440.log",
+      "rawExit": 0,
+      "sha256": "9dc7637201d444fb9008ebd93a07a5f7aaff364c77f5fdf615dafb44bd5258cd",
+      "tap": {
+        "tests": 1,
+        "suites": 0,
+        "pass": 1,
+        "fail": 0,
+        "cancelled": 0,
+        "skipped": 0,
+        "todo": 0
+      },
+      "ms": 22919.777624,
+      "cleanup": {
+        "stops": [
+          {
+            "exit": null,
+            "signal": "SIGTERM"
+          },
+          {
+            "exit": null,
+            "signal": "SIGTERM"
+          }
+        ],
+        "ownerClosed": true,
+        "runtimeClosed": true,
+        "postmasterActive": false,
+        "clusterRemoved": true,
+        "lockReleased": true,
+        "errors": []
+      }
+    },
+    {
+      "lane": "full2/w900.log",
+      "rawExit": 0,
+      "sha256": "cc5b8cd6644a6c9ae202c22ec4c500d4fe3d19ea75dab10ff932f8e120c7b1ff",
+      "tap": {
+        "tests": 1,
+        "suites": 0,
+        "pass": 1,
+        "fail": 0,
+        "cancelled": 0,
+        "skipped": 0,
+        "todo": 0
+      },
+      "ms": 23527.931487,
+      "cleanup": {
+        "stops": [
+          {
+            "exit": null,
+            "signal": "SIGTERM"
+          },
+          {
+            "exit": null,
+            "signal": "SIGTERM"
+          }
+        ],
+        "ownerClosed": true,
+        "runtimeClosed": true,
+        "postmasterActive": false,
+        "clusterRemoved": true,
+        "lockReleased": true,
+        "errors": []
+      }
+    },
+    {
+      "lane": "full2/affected.log",
+      "rawExit": 0,
+      "sha256": "664f350576cfa56b63c6d4e5dfd9f0eb84c0fdf16a35511b5fd35db792b64f6c",
+      "tap": {
+        "tests": 226,
+        "suites": 8,
+        "pass": 226,
+        "fail": 0,
+        "cancelled": 0,
+        "skipped": 0,
+        "todo": 0
+      },
+      "ms": 96156.959547,
+      "matchingPaths": 234
+    },
+    {
+      "lane": "full2.log",
+      "rawExit": 0,
+      "sha256": "066f538f7fc990fd0613f18f07ba0f15f8b9c71b725d07108267e2c132dbbb7f"
+    }
+  ],
+  "validatorExits": [
+    1,
+    0
+  ],
+  "validation": {
+    "control": {
+      "restricted": {
+        "tests": 4,
+        "pass": 4,
+        "fail": 0,
+        "skipped": 0,
+        "cancelled": 0,
+        "todo": 0
+      },
+      "restrictedDetails": {
+        "runtimeRole": "pulseforge_runtime",
+        "prepared": true,
+        "protectedDenialsBefore": 10,
+        "protectedDenialsAfter": 10,
+        "statements": 1473,
+        "runtimeDdl": 0
+      },
+      "verdict": "scoped qualification GO"
+    },
+    "affected": {
+      "paths": 234,
+      "cases": 226,
+      "suites": 8,
+      "ms": 96156.959547,
+      "legacyDDLTraceRecords": {
+        "/api/clients/active": 78,
+        "/api/v1/command-deck": 216,
+        "/api/v1/max/workspace/open": 26
+      }
+    },
+    "journeys": [
+      {
+        "ms": 22919.777624,
+        "postgres": "18.7 (Debian 18.7-1.pgdg13+5)",
+        "chromium": "Chrome/156.0.8078.79",
+        "width": 1440,
+        "height": 900,
+        "starts": 2,
+        "protectedDenials": 40,
+        "renders": 12,
+        "sql": 1615,
+        "ddl": 0,
+        "affectedRows": {
+          "daily_anchors": 0,
+          "users": 2,
+          "prospects": 0,
+          "clients": 1,
+          "ao_max_sessions": 0,
+          "session": 221,
+          "discovery_profiles": 8,
+          "acquisition_knowledge_objects": 0,
+          "command_deck_domain_priority": 8
+        },
+        "rowSnapshots": 32,
+        "fingerprint": "7c1f8df521fb606f7641b323c53bd37dd4188f059014a73b050935eabb0cd268",
+        "blockedStylesheets": 6,
+        "optionalReadErrors": {
+          "42P01 content_recommendations": 14,
+          "42P01 sketch_sites": 14,
+          "42703 pending_comments": 14,
+          "42P01 content_outcomes": 10,
+          "42703 knowledge_nodes": 10,
+          "42P01 cie_business_blueprints": 20,
+          "42P01 campaigns": 10,
+          "42P01 operator_contexts": 2
+        },
+        "ownerReceiptIdSha256": "0ba4bf86e50b5a30b620a221717f873142ebd276f1b231c889d183bafec7e89e",
+        "savedSha256": {
+          "runtime-queries.jsonl": "066d923ff0a634f83bcf11b4ed3659a2c1c190159dd6d8a18a512597c54cdf48",
+          "checks.json": "9db35fb56e0fa3b699de9d38ca0d9e6399c1d0719909f36c67934192bd1213a9",
+          "starts.json": "9a585de8ebe2fc9b748cca451368a6ac6f0432a7ccf58d5e63d771e74d5c202c",
+          "renders.json": "f838277da79299c87c64bdcd6d12c7eb7ccfaadd9ac4a4e676c4ccae1e2ad15e",
+          "fingerprints.json": "3600222776a9ddc994452183e79f8a34c79fbeef3615528d4867bc498a354d5c",
+          "cleanup.json": "b014c2750116db3eccc4b5743437dca44b74b958c741acac430dd770af06a550"
+        }
+      },
+      {
+        "ms": 23527.931487,
+        "postgres": "18.7 (Debian 18.7-1.pgdg13+5)",
+        "chromium": "Chrome/156.0.8078.79",
+        "width": 900,
+        "height": 700,
+        "starts": 2,
+        "protectedDenials": 40,
+        "renders": 12,
+        "sql": 1615,
+        "ddl": 0,
+        "affectedRows": {
+          "daily_anchors": 0,
+          "users": 2,
+          "prospects": 0,
+          "clients": 1,
+          "ao_max_sessions": 0,
+          "session": 221,
+          "discovery_profiles": 8,
+          "acquisition_knowledge_objects": 0,
+          "command_deck_domain_priority": 8
+        },
+        "rowSnapshots": 32,
+        "fingerprint": "f4b87bb9590dfe58b6028f67376ba670e455a6f976cc312feebc60f0cfba629a",
+        "blockedStylesheets": 6,
+        "optionalReadErrors": {
+          "42P01 content_recommendations": 14,
+          "42P01 sketch_sites": 14,
+          "42703 pending_comments": 14,
+          "42P01 cie_business_blueprints": 20,
+          "42703 knowledge_nodes": 10,
+          "42P01 content_outcomes": 10,
+          "42P01 campaigns": 10,
+          "42P01 operator_contexts": 2
+        },
+        "ownerReceiptIdSha256": "14a49e92e1099d1cf27766f8f49119c18617a040d91e2257d95baaf3f53879e8",
+        "savedSha256": {
+          "runtime-queries.jsonl": "31bc0c7fd04076606ef6daf7461cf012ba0beb25dd854d5048279aed7d7f6a65",
+          "checks.json": "9db35fb56e0fa3b699de9d38ca0d9e6399c1d0719909f36c67934192bd1213a9",
+          "starts.json": "3b9fda30f7b469a512907c5478007d9bdf17bb331d8188a5a58f0c2f5e050789",
+          "renders.json": "f838277da79299c87c64bdcd6d12c7eb7ccfaadd9ac4a4e676c4ccae1e2ad15e",
+          "fingerprints.json": "f9d1d3083b14c82ede6afaade00d5cd61bf1518ebfead095b0a3299f24810893",
+          "cleanup.json": "b014c2750116db3eccc4b5743437dca44b74b958c741acac430dd770af06a550"
+        }
+      }
+    ]
+  }
+}
