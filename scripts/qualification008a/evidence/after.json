@@ -229,7 +229,7 @@
         "outcome_namespace": "o",
         "platform_knowledge_isolated": true,
         "prospect_namespace": "p",
-        "provisioned_at": "2026-12-27T21:44:44.706Z",
+        "provisioned_at": "2026-12-27T21:47:50.375Z",
         "tenant_key": "z10"
       }
     },
@@ -416,7 +416,7 @@
         "outcome_namespace": "o",
         "platform_knowledge_isolated": true,
         "prospect_namespace": "p",
-        "provisioned_at": "2026-12-27T21:44:44.706Z",
+        "provisioned_at": "2026-12-27T21:47:50.375Z",
         "tenant_key": "z10"
       }
     },
@@ -847,6 +847,25 @@
         "status": "Unavailable"
       }
     },
+    "sessionRecovered": {
+      "campaigns": {
+        "count": 2,
+        "status": "Present"
+      },
+      "clientIntelligence": {
+        "approved": true,
+        "present": true,
+        "status": "Approved"
+      },
+      "knowledge": {
+        "count": 0,
+        "status": "Empty"
+      },
+      "outcomes": {
+        "count": null,
+        "status": "Unavailable"
+      }
+    },
     "visit0": {
       "cta": {
         "href": "/client-intel",
@@ -1129,5 +1148,5 @@
       ]
     }
   },
-  "target": "b3e1b57a8abd255ee4a17d3e0d89010fda23fbc4 7d0491664ee88649495c366b551a7f3f3d1df339"
+  "target": "dbf35214c4f48e6ece9f83d5a5704c51a6e6338d 9185d5444a875b94b8fb62ed6c5a04ea336d97cd"
 }
