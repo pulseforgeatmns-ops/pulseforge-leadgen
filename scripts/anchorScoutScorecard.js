@@ -115,7 +115,16 @@ const QUERIES = {
       o.payload->>'reason' AS reason,o.payload->'failure' AS failure,
       COALESCE((o.payload->>'netCleanInventoryDelta')::int,0) AS new_qualified_inventory,
       h.id IS NOT NULL AS internal_handoff,u.places,u.hunter,u.bouncer,u.held,u.reserved_usd,
-      u.supplemental_hunter,u.supplemental_bouncer,u.estimated_usd
+      u.supplemental_hunter,u.supplemental_bouncer,u.estimated_usd,
+      (SELECT count(DISTINCT e.payload#>>'{identity,place}')::int FROM acquisition_outbound_events e
+        WHERE e.tenant_id=c.tenant_id AND e.event_type='scout_autonomous_candidate'
+          AND e.payload->>'fence'=c.payload->>'fence') AS attempted_identities,
+      CASE WHEN h.id IS NOT NULL THEN 1 ELSE 0 END AS completed_identities,
+      (SELECT coalesce(jsonb_agg(jsonb_build_object('identity',e.payload->'identity',
+          'reason',e.payload->'reason','history',e.payload->'history','failure',e.payload->'failure')
+          ORDER BY e.created_at,e.id),'[]'::jsonb) FROM acquisition_outbound_events e
+        WHERE e.tenant_id=c.tenant_id AND e.event_type='scout_autonomous_candidate_rejected'
+          AND e.payload->>'fence'=c.payload->>'fence') AS candidate_rejections
     FROM acquisition_outbound_events c
     LEFT JOIN acquisition_outbound_events o ON o.tenant_id=c.tenant_id AND o.program_id=c.program_id
       AND o.event_type='scout_autonomous_outcome' AND o.payload->>'fence'=c.payload->>'fence'

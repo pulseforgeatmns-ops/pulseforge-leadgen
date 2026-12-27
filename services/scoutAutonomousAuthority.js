@@ -214,6 +214,13 @@ async function processApproval(pool,input,confirmed,manager,revoke = false) {
       const program = await new GovernedOutboundStore(db,'10').createProgram(policy,scopeHash,actor);
       need(program.id === programId && program.mode === 'shadow','program');
       payload = {...payload,reviewed:prepared.reviewed,missionId:mission.id};
+    } else {
+      // Retirement and its receipt commit together. Leaving the retired
+      // program in shadow occupies the production one-live-program index and
+      // prevents a separately approved successor from being installed.
+      const retired=await db.query(`UPDATE acquisition_outbound_programs SET mode='revoked'
+        WHERE tenant_id='10' AND id=$1 RETURNING id`,[programId]);
+      need(retired.rowCount===1,'revocation_program');
     }
     await db.query(`INSERT INTO acquisition_outbound_events(id,tenant_id,program_id,event_type,payload)
       VALUES($1,'10',$2,$3,$4)`,[hash([type,id]),programId,type,payload]);

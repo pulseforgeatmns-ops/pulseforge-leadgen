@@ -84,7 +84,9 @@ function materialize(row, review, captures) {
       const fact = facts.find(y=>y.statement === x.statement);
       const observedAt = x.observed_at || x.observedAt;
       const urls = [x.source_url,x.sourceUrl].filter(Boolean);
-      const quote = quotes.some(y=>y.quote === x.statement);
+      const quote = quotes.some(y=>y.quote === x.statement) || (x.kind==='identity_observation' &&
+        require('./scoutIntakeIdentity').observation(require('./scoutQueueIntake').visible(text).body,
+          {name:row.company,location:row.location})===x.statement);
       need((fact || quote) && x.source === p.sourceSystem && instant(observedAt) <= instant(review.verifiedAt) &&
         (urls.length || quote) && urls.every(url=>url === p.sourceUrl) &&
         (!x.sourceRecordId || x.sourceRecordId === p.sourceRecordId) &&

@@ -229,19 +229,42 @@ function budgetRejected(err) {
   return err?.code==='scout_queue_autonomous_budget_exhausted';
 }
 
-async function capture(pool,a,claim,candidate) {
+async function capture(pool,a,claim,candidate,scope) {
   const web=require('./scoutCommercialEvidenceCollection');
   const url=web.validatedUrl(candidate.website,candidate.domain);
   need(!url.search,'candidate_url');
-  const urls=[...new Set([url.href,new URL('/',url).href])];
+  const urls=[url.href];
   const originals=[];
   for(const href of urls){
     const {now}=await locked(pool,db=>fence(db,a,claim));
     const source=new URL(href);
-    const ip=await web.resolvePublicHost(source.hostname);
-    const response=await web.httpsTransport(source,ip,{timeoutMs:8000,responseBytes:256*1024});
-    P.requireGate(response.status===200 && typeof response.body==='string','source_unavailable');
+    const response=await require('./scoutSourceFailure').read(web,source,{timeoutMs:8000,responseBytes:256*1024});
     originals.push({sourceUrl:href,html:response.body,capturedAt:now.toISOString()});
+    // Follow only links actually observed on an official page, with the same
+    // URL safety checks and a four-capture ceiling. No guessed locations,
+    // directory evidence, redirects or paid location-detail requests.
+    try {
+      intake.prepareDiscoveredPacket({candidate,originals,previousAuthority:a.id,scope,now});
+      break;
+    } catch(error) {
+      if(!['scout_queue_intake_identity','scout_queue_insufficient_verified'].includes(error.code)) throw error;
+    }
+    if(urls.length<4) {
+      const {parseDocument,DomUtils}=require('htmlparser2');
+      const links=DomUtils.findAll(n=>n.name==='a' && n.attribs?.href,parseDocument(response.body).children);
+      for(const link of links) {
+        let target;
+        try {target=web.validatedUrl(new URL(link.attribs.href,source).href,candidate.domain)} catch {continue}
+        const city=require('./scoutIntakeIdentity').words(candidate.address.split(',')[1]);
+        const locationPath=/(?:locations?|contact|facilit(?:y|ies))/i.test(target.pathname) ||
+          (city && require('./scoutIntakeIdentity').words(target.pathname).includes(city));
+        if(target.search || urls.includes(target.href) || !locationPath) continue;
+        urls.push(target.href);
+        if(urls.length===4) break;
+      }
+      const root=new URL('/',url).href;
+      if(urls.length<4 && !urls.includes(root)) urls.push(root);
+    }
   }
   return originals;
 }
@@ -252,16 +275,27 @@ function assertIntakeScope(db,ctx,company,verified) {
     currentAuthority()===s.id,'writer');
 }
 
-async function admit(db,a,claim,packet,verified) {
+async function admit(db,a,claim,packet,verified,candidate) {
   const ctx=await fence(db,a,claim);
   const company={...packet.company,website:'https://'+packet.company.domain+'/'};
   for(const key of ['10:domain:'+company.domain,'10:name:'+company.name.toLowerCase()].sort())
     await db.query('SELECT pg_advisory_xact_lock(261023,hashtext($1))',[key]);
-  await intake.checkHistory(db,ctx,company,null);
+  const existing=await intake.checkHistory(db,ctx,company,null,
+    {stage:'first_party_qualification',fence:claim.fence,identity:candidate.identity});
   const s={active:true,db,ctx,company,verified,id:a.id};
   let written;
   try {
-    written=await writer.run(s,()=>require('./maxOutboundControlLoop').intakePolicyCandidate(db,ctx,company,verified));
+    if(existing.queueId) {
+      // Preserve the canonical queue identity and all attempt columns. Fresh
+      // evidence may advance only this untouched qualification stage.
+      const result=await db.query(`UPDATE scout_unenriched SET notes=$2,vertical=$3
+        WHERE client_id=10 AND id=$1 AND coalesce(enrichment_attempts,0)=0 AND last_attempt_at IS NULL RETURNING id`,
+      [existing.queueId,verified.notes,company.vertical]);
+      verified.queueId=existing.queueId;
+      written={inserted:result.rowCount};
+    } else {
+      written=await writer.run(s,()=>require('./maxOutboundControlLoop').intakePolicyCandidate(db,ctx,company,verified));
+    }
   } finally {s.active=false}
   need(written.inserted===1 && verified.queueId,'queue_write');
   const row=await ctx.store.one('SELECT * FROM scout_unenriched WHERE client_id=10 AND id=$1',[verified.queueId]);
@@ -281,7 +315,9 @@ async function admit(db,a,claim,packet,verified) {
     missionId:a.missionId,programId:a.programId,disposition:evaluation.disposition,
     policyVersions:{scoutAutonomousAdmission:binding}});
   need(decision.persisted,'decision');
-  await event(db,claim,'admission',{queueId:row.id,decisionId:decision.id,queueHash,evidenceHash});
+  await require('./scoutUnfinishedIntake').complete(db,existing,claim,row.id,decision.id);
+  await event(db,claim,'admission',{queueId:row.id,decisionId:decision.id,queueHash,evidenceHash,
+    identity:candidate.identity,unfinishedStage:existing.trace,reusedQueue:!!existing.queueId,priorQueue:existing.priorQueue});
   const [receipt]=await events(db,claim,'admission');
   return {...claim,queueId:row.id,admissionId:receipt.id};
 }
@@ -313,20 +349,22 @@ async function select(pool,a,claim,buy) {
       await locked(pool,async db=>{
         const latest=await fence(db,a,claim);
         await intake.checkHistory(db,latest,{name:candidate.companyName,domain:candidate.domain,
-          location:candidate.address,website:candidate.website},null);
+          location:candidate.address,website:candidate.website},null,
+        {stage:'first_party_qualification',fence:claim.fence,identity:candidate.identity});
       });
-      const originals=await capture(pool,a,claim,candidate);
+      const originals=await capture(pool,a,claim,candidate,scope);
       const packet=intake.prepareDiscoveredPacket({candidate,originals,previousAuthority:a.id,scope,now:new Date(originals.at(-1).capturedAt)});
       P.requireGate(packet.company.vertical===sector.vertical,'premises');
       // Fresh network replay must match the complete original before admission.
       await locked(pool,db=>fence(db,a,claim));
       const verified=await intake.replay(packet,true);
-      return await locked(pool,db=>admit(db,a,claim,packet,verified));
+      return await locked(pool,db=>admit(db,a,claim,packet,verified,candidate));
     }catch(err){
-      if(!candidateErrors.has(err.code) && err.code!=='scout_queue_autonomous_candidate_url') throw err;
+      if(!candidateErrors.has(err.code) && !err.sourceFailure && err.code!=='scout_queue_autonomous_candidate_url') throw err;
       await locked(pool,async db=>{
         await fence(db,a,claim);
-        await event(db,claim,'candidate_rejected',{identity:candidate.identity,reason:err.code});
+        await event(db,claim,'candidate_rejected',{identity:candidate.identity,reason:err.code || 'source_failure',
+          ...(err.history ? {history:err.history} : {}),...(err.sourceFailure ? {failure:err.sourceFailure} : {})});
       });
     }
   }

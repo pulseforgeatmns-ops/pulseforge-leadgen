@@ -292,7 +292,7 @@ function failureDetails(stage, err) {
   // addresses or SQL arguments. Record only an enumerated stage and SQLSTATE.
   const state = /^[0-9A-Z]{5}$/.test(err.code || '') ? err.code : null;
   const code = err.code === 'outreach_review_required' ? err.code : null;
-  return {stage, sqlState:state, ...(code ? {code} : {})};
+  return {stage, sqlState:state, ...(code ? {code} : {}),...(err.sourceFailure ? {source:err.sourceFailure} : {})};
 }
 
 async function runScheduled(pool) {

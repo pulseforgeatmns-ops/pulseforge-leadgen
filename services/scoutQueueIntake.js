@@ -81,8 +81,8 @@ function visible(html) {
 // Confirmation still replays the original through the existing intake gate.
 function prepareDiscoveredPacket({candidate, originals, previousAuthority, scope, now = new Date()}) {
   need(candidate && Array.isArray(originals) && originals.length>0 && originals.length<=4,'captures');
-  const name=candidate.companyName || candidate.name;
   const location=candidate.location || candidate.address;
+  const name=require('./scoutIntakeIdentity').displayName(candidate.companyName || candidate.name,location);
   const domain=resolveOfficialEnrichmentDomain(candidate);
   need(text(name) && text(location) && domain,'intake_identity');
   need(!/^CLOSED_(?:PERMANENTLY|TEMPORARILY)$/i.test(candidate.businessStatus || ''),'premises');
@@ -100,18 +100,26 @@ function prepareDiscoveredPacket({candidate, originals, previousAuthority, scope
     const facts=B.extractFacilityBuyerStatements([source],domain);
     const quotes=extractFirstPartyBusinessObservations([source],domain) || [];
     const statements=[];
+    // A location directory can establish premises without making a buyer
+    // claim. Keep its original capture; substantive qualification still needs
+    // independent observed business evidence below.
     for (const {statement,kind} of [...facts,...quotes.map(x=>({statement:x.quote,kind:'website_observation'}))]) {
       if (!text(statement) || !includes(body,statement) || seen.has(words(statement))) continue;
       seen.add(words(statement));
       statements.push(statement);
       evidence.push({statement,kind,source:'company_website',source_url:sourceUrl,observed_at:capturedAt});
     }
+    const identityObservation=require('./scoutIntakeIdentity').observation(body,{name,location});
+    if(!statements.length && text(identityObservation)) {
+      statements.push(identityObservation);seen.add(words(identityObservation));
+      evidence.push({statement:identityObservation,kind:'identity_observation',source:'company_website',source_url:sourceUrl,observed_at:capturedAt});
+    }
     if (!statements.length) continue;
     observed.push(body);
     const snapshotSha256=createHash('sha256').update(html).digest('hex');
     pages.push({sourceUrl,capturedAt,snapshotSha256,sourceRecordId:'capture_'+hash([sourceUrl,capturedAt,snapshotSha256]),statements});
   }
-  need([name,location].every(value=>observed.some(body=>includes(body,value))),'intake_identity');
+  need(observed.some(body=>require('./scoutIntakeIdentity').matches(body,{name,location})),'intake_identity');
   need(Q.hasSubstantiveBuyerEvidence(Q.normalizedEvidenceRows({evidence})),'insufficient_verified');
   const segments=scope.eligibleSubsegments?.length ? scope.eligibleSubsegments : [scope.segment];
   const facility=require('../utils/anchorFacilityResearch');
@@ -139,15 +147,16 @@ async function replay({company,pages,contact}, policyIntake = false) {
     for(const statement of statements) {
       need(includes(body,statement),'provenance');
       const fact=facts.find(x=>x.statement===statement);
+      const identity=statement===require('./scoutIntakeIdentity').observation(body,company);
       evidence.push({source:'company_website',source_url:page.sourceUrl,sourceRecordId:page.sourceRecordId,
-        observed_at:page.capturedAt,statement,kind:fact?.kind||'website_observation'});
+        observed_at:page.capturedAt,statement,kind:fact?.kind||(identity?'identity_observation':'website_observation')});
     }
     sources.push({...meta,sourceSystem:'company_website',statements:statements.map(statementHash)});
   }
   // Require actual first-party business identity and premises, not a label
   // supplied with an otherwise valid industrial quote from a different site.
-  for(const value of [company.name,company.description,company.location])
-    need(originals.some(body=>includes(body,value)),'intake_identity');
+  need(originals.some(body=>require('./scoutIntakeIdentity').matches(body,company)) &&
+    originals.some(body=>includes(body,company.description)),'intake_identity');
   const prefix=policyIntake ? require('../utils/scoutEnrichmentEligibility').POLICY_INTAKE_PREFIX
     : 'Operator-reviewed ordinary Scout intake.';
   let notes=B.mergeBusinessEvidenceIntoNotes(prefix,evidence).notes;
@@ -179,11 +188,16 @@ async function replay({company,pages,contact}, policyIntake = false) {
   return {notes,captures,sources};
 }
 
-async function checkHistory(db,ctx,company,contact) {
+async function checkHistory(db,ctx,company,contact,unfinished=null) {
   const {name,domain,location,website}=company;
   const own=await classifyInventoryOwnership(ctx.store,{company:name,domain,website,location,email:contact?.email},
     {clientId:10,policy:ctx.program.policy});
-  need(own.kind===OWNERSHIP_KINDS.CLEAR,'ownership');
+  if(own.kind!==OWNERSHIP_KINDS.CLEAR) {
+    const error=require('./scoutBoundedAcquisitionBudget').error('scout_queue_ownership');
+    error.history={blockedBy:['ownership'],ownershipKind:own.kind,ownershipReason:own.reason || null};
+    throw error;
+  }
+  if(unfinished) return require('./scoutUnfinishedIntake').check(db,ctx,company,unfinished);
   const key=nameKey(name);
   const {rows}=await db.query(
     "SELECT company,domain,website_url,location FROM scout_unenriched WHERE client_id=10 " +
@@ -315,4 +329,4 @@ async function requireReceipt(db,ctx,row,item,previous,originalIntakeRelease=nul
     spec && hash(spec)===hash(item),'intake_receipt');
 }
 
-module.exports={processIntake,requireReceipt,prepareDiscoveredPacket,replay,checkHistory};
+module.exports={processIntake,requireReceipt,prepareDiscoveredPacket,replay,checkHistory,visible};
