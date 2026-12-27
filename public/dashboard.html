@@ -4162,9 +4162,9 @@ function renderClientRuntime(runtime) {
     ['Business Blueprint', runtime.blueprint || 'Not Started'],
     ['AIM', runtime.aim || 'No Published AIM'],
     ['Prospects', String(runtime.prospects ?? 0)],
-    ['Campaigns', String(runtime.campaigns ?? 0)],
+    ['Campaigns', String(runtime.campaigns ?? 'Unavailable')],
     ['Knowledge', String(runtime.knowledge ?? 0)],
-    ['Outcomes', String(runtime.outcomes ?? 0)],
+    ['Outcomes', String(runtime.outcomes ?? 'Unavailable')],
   ];
   el.hidden = false;
   el.innerHTML = rows.map(function(row) {
@@ -4209,6 +4209,16 @@ async function loadClientHomeOnboarding() {
   const gates = workspaceMe && workspaceMe.gates;
   const greeting = workspaceMe && workspaceMe.greeting;
 
+  if (!workspaceMe || workspaceMe.status?.clientIntelligence?.status === 'Unavailable' || !onboarding) {
+    if (eyebrowEl) eyebrowEl.textContent = company;
+    titleEl.textContent = 'Client Intelligence';
+    if (bodyEl) bodyEl.textContent = 'Your onboarding status is temporarily unavailable. Please check again later.';
+    ctaEl.hidden = true;
+    if (secondaryEl) secondaryEl.hidden = true;
+    if (metaEl) metaEl.hidden = true;
+    return;
+  }
+  ctaEl.hidden = false;
   if (state === 'none') {
     if (eyebrowEl) eyebrowEl.textContent = 'Welcome to PulseForge';
     titleEl.textContent = (greeting && greeting.greeting) || ('Welcome, ' + company + '.');

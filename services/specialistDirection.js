@@ -177,6 +177,9 @@ function createMemoryStore() {
       if (filter.tenantId != null) {
         list = list.filter((r) => String(r.tenantId) === String(filter.tenantId));
       }
+      if (filter.clientId != null) {
+        list = list.filter((r) => Number(r.clientId) === Number(filter.clientId));
+      }
       if (filter.campaignId) {
         list = list.filter((r) => r.campaignId === filter.campaignId);
       }
@@ -370,6 +373,10 @@ function createPostgresStore(pool) {
     async listRecommendations(filter = {}) {
       const params = [String(filter.tenantId)];
       let sql = `SELECT * FROM content_recommendations WHERE tenant_id = $1`;
+      if (filter.clientId != null) {
+        params.push(filter.clientId);
+        sql += ` AND client_id = $${params.length}`;
+      }
       if (filter.campaignId) {
         params.push(filter.campaignId);
         sql += ` AND campaign_id = $${params.length}`;

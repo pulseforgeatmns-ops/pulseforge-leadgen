@@ -32,7 +32,6 @@ const {
   publicOnboardingState,
   buildOnboardingGreeting,
   firstName,
-  BEGIN_CLIENT_INTELLIGENCE,
 } = require('../services/pilotOnboarding');
 
 const router = express.Router();
@@ -155,6 +154,7 @@ router.get('/api/v1/workspace/me', requireWorkspaceReader, async (req, res) => {
       tenant: snapshot.client,
       tenantId: clientId,
       workspace: snapshot.workspace,
+      clientIntelligence: snapshot.status.clientIntelligence,
       blueprint: snapshot.status.clientIntelligence.present
         ? { present: true, approved: snapshot.status.clientIntelligence.approved }
         : null,
@@ -194,10 +194,7 @@ router.get('/api/v1/workspace/me', requireWorkspaceReader, async (req, res) => {
         knowledge: snapshot.status.knowledge.count,
         outcomes: snapshot.status.outcomes.count,
       },
-      cta: gates.cta || {
-        label: BEGIN_CLIENT_INTELLIGENCE,
-        href: '/client-intel',
-      },
+      cta: gates.cta,
       ...context,
     });
   } catch (err) {

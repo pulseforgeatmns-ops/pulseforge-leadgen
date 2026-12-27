@@ -119,6 +119,7 @@ router.get('/api/v1/tenant/context', requireOperator, async (req, res) => {
     const context = resolveMaxPromptContext({
       tenant: snapshot.client,
       tenantId,
+      clientIntelligence: snapshot.status.clientIntelligence,
       blueprint: snapshot.status.clientIntelligence.present ? { present: true } : null,
       publishedAim: snapshot.publishedAim,
       knowledge: snapshot.status.knowledge.count === 0 ? [] : snapshot.status.knowledge,

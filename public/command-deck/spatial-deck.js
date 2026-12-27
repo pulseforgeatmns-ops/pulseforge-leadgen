@@ -1007,6 +1007,8 @@
             <li>
               <span class="cd-domain-item-title">${esc(o.title)}</span>
               <span class="cd-domain-item-meta">${esc(o.status)}</span>
+              ${o.sketchStatus === 'Unavailable' ? '<span>Sketch site information unavailable</span>' : ''}
+              ${o.sketchStatus === 'Ambiguous' ? '<span>Multiple Sketch sites linked</span>' : ''}
               ${o.sketchStudio ? `<button type="button" class="cd-domain-item-action" data-sketch-objective="${esc(o.sketchStudio.objectiveId)}" data-sketch-site="${esc(o.sketchStudio.siteId)}">Open Sketch Studio</button>` : ''}
             </li>`
             )

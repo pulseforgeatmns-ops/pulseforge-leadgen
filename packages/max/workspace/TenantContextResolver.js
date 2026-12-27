@@ -119,11 +119,11 @@ function resolveMaxPromptContext(input = {}) {
       hasUser: Boolean(user),
       hasWorkspace: Boolean(workspace),
       hasTenant: true,
-      hasBlueprint: Boolean(blueprint),
+      hasBlueprint: input.clientIntelligence?.present === null ? null : Boolean(blueprint),
       hasPublishedAim: Boolean(publishedAim),
       knowledgeCount: Array.isArray(knowledge) ? knowledge.length : knowledge?.count ?? null,
       hasMission: Boolean(mission),
-      readyForOnboarding: !blueprint && !publishedAim,
+      readyForOnboarding: input.clientIntelligence?.status !== 'Unavailable' && !blueprint && !publishedAim,
     },
   };
 }

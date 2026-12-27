@@ -286,7 +286,7 @@ async function countOrZero(pool, sql, params) {
   }
 }
 
-function knowledgeStatus(count) {
+function countStatus(count) {
   if (!Number.isSafeInteger(count) || count < 0) return { status: 'Unavailable', count: null };
   return { status: count === 0 ? EMPTY : 'Present', count };
 }
@@ -296,17 +296,82 @@ function knowledgeStatus(count) {
 async function loadTenantKnowledge(clientId, pool = defaultPool) {
   const id = Number(clientId);
   if (!Number.isSafeInteger(id) || id <= 0 || String(id) !== String(clientId)) {
-    return knowledgeStatus(null);
+    return countStatus(null);
   }
   try {
     const { rows } = await pool.query(
       'SELECT COUNT(*)::int AS count FROM knowledge_nodes WHERE tenant_id = $1',
       [String(clientId)]
     );
-    return knowledgeStatus(rows[0]?.count);
+    return countStatus(rows[0]?.count);
   } catch {
-    return knowledgeStatus(null);
+    return countStatus(null);
   }
+}
+
+// A successful COUNT is the only evidence of zero. A publication-linked
+// content_business_outcomes row does not establish a workspace outcome.
+async function loadBriefCounts(pool, id, checkSchema = false) {
+  let available;
+  if (checkSchema) {
+    try {
+      const { rows } = await pool.query(`SELECT name FROM unnest($1::text[]) AS sources(name)
+        WHERE to_regclass(name) IS NOT NULL`, [['campaigns', 'content_outcomes', 'cie_business_blueprints']]);
+      available = new Set(rows.map(row => row.name));
+    } catch (error) {
+      console.warn('[tenant-workspace] optional catalog read failed', error.code || 'read_failed');
+    }
+  }
+  async function read(source, sql) {
+    if (available && !available.has(source)) return null;
+    try {
+      const { rows } = await pool.query(sql, [id]);
+      return rows[0];
+    } catch (error) {
+      console.warn('[tenant-workspace] optional read unavailable', source, error.code || 'read_failed');
+      return null;
+    }
+  }
+  const [campaigns, outcomes, intelligence] = await Promise.all([
+    read('campaigns', 'SELECT COUNT(*)::int AS count FROM campaigns WHERE client_id = $1'),
+    read('content_outcomes', 'SELECT COUNT(*)::int AS count FROM content_outcomes WHERE client_id = $1'),
+    read('cie_business_blueprints', `SELECT COUNT(*)::int AS count,
+      COUNT(*) FILTER (WHERE status = 'approved')::int AS approved
+      FROM cie_business_blueprints WHERE client_id = $1 AND status IN ('approved', 'in_review', 'draft')`),
+  ]);
+  return {
+    campaigns: campaigns?.count ?? null,
+    outcomes: outcomes?.count ?? null,
+    blueprints: intelligence?.count ?? null,
+    approvedBlueprints: intelligence?.approved ?? null,
+  };
+}
+
+function briefStatus(counts, extras = {}) {
+  const approved = extras.blueprintApproved === true || counts.approvedBlueprints > 0
+    ? true : counts.approvedBlueprints === 0 ? false : null;
+  const present = approved || extras.blueprintPresent === true || counts.blueprints > 0
+    ? true : counts.blueprints === 0 ? false : null;
+  return {
+    clientIntelligence: {
+      status: approved ? 'Approved'
+        : present == null || approved == null ? 'Unavailable'
+          : present ? 'In Progress' : CLIENT_INTEL_NOT_STARTED,
+      present, approved,
+    },
+    campaigns: countStatus(counts.campaigns),
+    outcomes: countStatus(counts.outcomes),
+    knowledge: countStatus(counts.knowledge),
+  };
+}
+
+// Explicit turns refresh only the briefing inputs, never the full workspace
+// provisioning path. Avoid querying absent optional relations on each turn.
+async function loadTenantBriefing(clientId, pool = defaultPool) {
+  const id = Number(clientId);
+  if (!Number.isSafeInteger(id) || id <= 0 || String(id) !== String(clientId)) return briefStatus({});
+  const [knowledge, counts] = await Promise.all([loadTenantKnowledge(id, pool), loadBriefCounts(pool, id, true)]);
+  return briefStatus({ ...counts, knowledge: knowledge.count });
 }
 
 async function loadLiveCounts(pool, clientId) {
@@ -314,13 +379,10 @@ async function loadLiveCounts(pool, clientId) {
   const [
     prospects,
     missions,
-    outcomes,
+    brief,
     knowledge,
-    blueprints,
-    approvedBlueprints,
     aims,
     draftAims,
-    campaigns,
   ] = await Promise.all([
     countOrZero(pool, 'SELECT COUNT(*)::int AS count FROM prospects WHERE client_id = $1', [id]),
     countOrZero(
@@ -329,26 +391,8 @@ async function loadLiveCounts(pool, clientId) {
        WHERE client_id = $1 OR tenant_id = $2 OR tenant_id = $3`,
       [id, String(id), `tenant:${id}`]
     ),
-    countOrZero(
-      pool,
-      `SELECT COUNT(*)::int AS count FROM content_outcomes WHERE client_id = $1`,
-      [id]
-    ).catch(async () =>
-      countOrZero(pool, 'SELECT COUNT(*)::int AS count FROM outcomes WHERE client_id = $1', [id])
-    ),
+    loadBriefCounts(pool, id),
     loadTenantKnowledge(id, pool),
-    countOrZero(
-      pool,
-      `SELECT COUNT(*)::int AS count FROM cie_business_blueprints
-       WHERE client_id = $1 AND status IN ('approved', 'in_review', 'draft')`,
-      [id]
-    ),
-    countOrZero(
-      pool,
-      `SELECT COUNT(*)::int AS count FROM cie_business_blueprints
-       WHERE client_id = $1 AND status = 'approved'`,
-      [id]
-    ),
     countOrZero(
       pool,
       `SELECT COUNT(*)::int AS count FROM aim_models
@@ -361,45 +405,28 @@ async function loadLiveCounts(pool, clientId) {
        WHERE client_id = $1 AND status IN ('draft', 'review', 'in_progress')`,
       [id]
     ),
-    countOrZero(pool, 'SELECT COUNT(*)::int AS count FROM campaigns WHERE client_id = $1', [id]),
   ]);
   return {
     prospects,
     missions,
-    outcomes,
+    ...brief,
     knowledge: knowledge.count,
-    blueprints,
-    approvedBlueprints,
     aims,
     draftAims,
-    campaigns,
     memory: 0,
   };
 }
 
 function statusFromCounts(counts, extras = {}) {
-  const blueprintApproved =
-    Number(counts.approvedBlueprints || 0) > 0 || extras.blueprintApproved === true;
-  const blueprintPresent =
-    Number(counts.blueprints || 0) > 0 || extras.blueprintPresent === true || blueprintApproved;
+  const brief = briefStatus(counts, extras);
   const aimPublished = Number(counts.aims || 0) > 0 || extras.aimPresent === true;
   const aimInProgress = Number(counts.draftAims || 0) > 0 || extras.aimInProgress === true;
   const aimPresent = aimPublished || aimInProgress;
   const missions = Number(counts.missions || 0);
   const prospects = Number(counts.prospects || 0);
-  const campaigns = Number(counts.campaigns || 0);
-  const outcomes = Number(counts.outcomes || 0);
   const memory = Number(counts.memory || 0);
   return {
-    clientIntelligence: {
-      status: blueprintApproved
-        ? 'Approved'
-        : blueprintPresent
-          ? 'In Progress'
-          : CLIENT_INTEL_NOT_STARTED,
-      present: blueprintPresent,
-      approved: blueprintApproved,
-    },
+    ...brief,
     aim: {
       status: aimPublished ? 'Published AIM' : aimInProgress ? 'In Progress' : AIM_NONE,
       present: aimPresent,
@@ -408,11 +435,9 @@ function statusFromCounts(counts, extras = {}) {
     },
     missions: { status: missions > 0 ? 'Present' : EMPTY, count: missions },
     prospects: { status: prospects > 0 ? 'Present' : EMPTY, count: prospects },
-    campaigns: { status: campaigns > 0 ? 'Present' : EMPTY, count: campaigns },
-    outcomes: { status: outcomes > 0 ? 'Present' : EMPTY, count: outcomes },
-    knowledge: knowledgeStatus(counts.knowledge),
     memory: { status: memory > 0 ? 'Present' : EMPTY, count: memory },
-    needsOnboarding: !blueprintPresent && !aimPresent && missions === 0 && prospects === 0,
+    needsOnboarding: aimPresent || missions > 0 || prospects > 0 || brief.clientIntelligence.present
+      ? false : brief.clientIntelligence.present === null ? null : true,
   };
 }
 
@@ -836,5 +861,6 @@ module.exports = {
   greetingForWorkspace,
   assertSameNamespace,
   loadTenantKnowledge,
+  loadTenantBriefing,
   statusFromCounts,
 };

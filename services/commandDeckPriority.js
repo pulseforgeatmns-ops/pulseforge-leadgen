@@ -94,6 +94,19 @@ async function reconcileDomainPriority(input) {
   await ensureTable();
   const tenantId = String(input.tenantId);
   const domainId = String(input.domainId);
+  // An unavailable recommendation feed cannot justify a priority transition.
+  // Keep first-load provisioning, but never overwrite even a racing insert.
+  if (input.initializeOnly) {
+    const existing = input.stored?.get(domainId);
+    if (existing) return { priority: existing.priorityState, previousPriority: existing.previousState, transition: null };
+    await pool.query(
+      `INSERT INTO command_deck_domain_priority (tenant_id, domain_id, priority_state)
+       VALUES ($1,$2,$3) ON CONFLICT (tenant_id, domain_id) DO NOTHING`,
+      [tenantId, domainId, normalizeState(input.computedPriority)]
+    );
+    const current = (await loadPriorities(tenantId)).get(domainId);
+    return { priority: current.priorityState, previousPriority: current.previousState, transition: null };
+  }
   const computed = normalizeState(input.computedPriority);
   const reason = input.reason || null;
   const evidenceRefs = input.evidenceRefs || [];

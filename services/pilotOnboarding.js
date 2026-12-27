@@ -26,6 +26,10 @@ const FAILURE = Object.freeze({
     code: 'no_tenant',
     message: 'No active workspace.\n\nSelect or activate\na tenant.',
   },
+  BLUEPRINT_UNAVAILABLE: {
+    code: 'blueprint_unavailable',
+    message: 'Client Intelligence status is temporarily unavailable.',
+  },
   NO_BLUEPRINT: {
     code: 'no_blueprint',
     message: 'Client Intelligence\nhas not been completed.',
@@ -156,6 +160,7 @@ function outreachLockMessage(missing = []) {
 function resolveFailure(input = {}) {
   if (input.passwordChangeRequired) return FAILURE.PASSWORD_CHANGE_REQUIRED;
   if (input.tenantId == null && input.hasTenant !== true) return FAILURE.NO_TENANT;
+  if (input.clientIntelligence?.status === 'Unavailable') return FAILURE.BLUEPRINT_UNAVAILABLE;
   if (!blueprintApproved(input)) return FAILURE.NO_BLUEPRINT;
   if (!aimPublished(input)) return FAILURE.NO_AIM;
   return null;
@@ -186,7 +191,7 @@ function publicOnboardingState(input = {}) {
     max: maxLock
       ? { unlocked: false, code: maxLock.code, message: maxLock.message }
       : { unlocked: true, code: null, message: null },
-    cta: blueprintApproved(input)
+    cta: input.clientIntelligence?.status === 'Unavailable' ? null : blueprintApproved(input)
       ? aimKey === AIM_STATUS.PUBLISHED
         ? { label: 'Ask Max', href: '/command-deck' }
         : { label: 'Open Acquisition Intelligence', href: '/aim' }

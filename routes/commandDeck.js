@@ -214,7 +214,7 @@ function normalizePeriod(value) {
  */
 async function buildSpatialContext(clientId, req, operatorBrief = null) {
   const tenantId = String(clientId);
-  let pendingRecommendations = [];
+  let pendingRecommendations = null;
   let activeObjectives = [];
   let storedPriorities = new Map();
   let acquisitionIntelligence = null;
@@ -234,17 +234,19 @@ async function buildSpatialContext(clientId, req, operatorBrief = null) {
     const store = createPostgresStore();
     const recs = await store.listRecommendations({
       tenantId,
+      clientId: Number(clientId),
       status: 'pending',
       limit: 5,
     });
     const refined = await store.listRecommendations({
       tenantId,
+      clientId: Number(clientId),
       status: 'refined',
       limit: 5,
     });
     pendingRecommendations = [...recs, ...refined].map((r) => ({
       id: r.id,
-      title: r.title || r.summary,
+      title: r.recommendedDirection || r.title || r.summary,
       summary: r.summary,
       status: r.status,
       channel: r.channel || (r.metadata && r.metadata.channel) || null,
@@ -271,10 +273,12 @@ async function buildSpatialContext(clientId, req, operatorBrief = null) {
         for (const row of rows) sites.set(row.objective_id, [...(sites.get(row.objective_id) || []), row.site_id]);
         activeObjectives = activeObjectives.map(o => {
           const linked = sites.get(String(o.id)) || [];
-          return linked.length === 1 ? { ...o, sketchStudio:{ objectiveId:String(o.id), siteId:linked[0] } } : o;
+          return linked.length === 1
+            ? { ...o, sketchStatus: 'Present', sketchStudio: { objectiveId: String(o.id), siteId: linked[0] } }
+            : { ...o, sketchStatus: linked.length ? 'Ambiguous' : 'Empty' };
         });
       } catch (error) {
-        // Phase 2 schema is not assumed to exist in every environment.
+        activeObjectives = activeObjectives.map(o => ({ ...o, sketchStatus: 'Unavailable' }));
         console.warn('[command-deck] Sketch site bindings unavailable:', error.message);
       }
     }
@@ -306,6 +310,7 @@ async function buildSpatialContext(clientId, req, operatorBrief = null) {
       tenantId,
       domainId: input.domainId,
       computedPriority: input.computed,
+      initializeOnly: input.domainId === 'content' && pendingRecommendations === null,
       reason: input.reason,
       evidenceRefs: input.evidenceRefs,
       stored: storedPriorities,

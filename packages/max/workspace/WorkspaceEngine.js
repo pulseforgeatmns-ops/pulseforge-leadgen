@@ -2667,6 +2667,17 @@ class WorkspaceEngine {
       fallbackToReasoning('objective_persistence_unhandled');
     }
 
+    // The active-mission path above already offers explicit queue reads to
+    // this owner. An ordinary briefing must not answer them from a Blueprint.
+    if (operatorIntent.statusQuery?.action && operatorIntent.statusQuery.mutatesMissionState === false &&
+        ownerIs(WORKSPACE_OWNERS.BLUEPRINT, WORKSPACE_OWNERS.REASONING)) {
+      const turn = await maybeHandleOperatorStatusQuery({ question, session, context: rawContext || session.context });
+      if (turn) return this._operationalOwnerResult({
+        session, turn, owner: 'operator_status_query', pipeline: 'OperatorStatusQueryRouter',
+        action: 'status_inspected', mutationBoundary: 'read_only', envelopeSwitch,
+      });
+    }
+
     // 4 — Blueprint (Client Intelligence)
     if (ownerIs(WORKSPACE_OWNERS.BLUEPRINT)) {
       askPathTrace.traceBranch('owner_pipeline:blueprint');

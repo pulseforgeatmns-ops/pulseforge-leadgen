@@ -24,7 +24,7 @@ const {
   resolveActiveTenantId,
   NO_ACTIVE_CLIENT,
 } = require('../packages/max/workspace/TenantContextResolver');
-const { getTenantWorkspace, loadTenantKnowledge } = require('../services/tenantWorkspace');
+const { getTenantWorkspace, loadTenantBriefing } = require('../services/tenantWorkspace');
 const {
   maxAcquisitionReply,
 } = require('../services/pilotOnboarding');
@@ -257,13 +257,12 @@ router.post(
         }
       }
 
-      // Refresh only the graph count. Do not re-run unrelated briefing reads
-      // or turn a session-only follow-up into a fresh selection envelope.
+      // Re-resolve authenticated evidence without replacing the selection
+      // on a session-only follow-up. Discard browser-supplied status.
       if (context) {
-        context.tenantWorkspace = { knowledge: await loadTenantKnowledge(tenantId) };
+        context.tenantWorkspace = await loadTenantBriefing(tenantId);
       } else if (existing?.context && String(existing.context.tenantId) === String(tenantId)) {
-        const knowledge = await loadTenantKnowledge(tenantId);
-        existing.context.tenantWorkspace = { ...existing.context.tenantWorkspace, knowledge };
+        existing.context.tenantWorkspace = await loadTenantBriefing(tenantId);
       }
 
       let result = await max.askWorkspace({
