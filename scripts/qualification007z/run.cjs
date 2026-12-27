@@ -42,12 +42,26 @@ assert(out !== repo && !out.startsWith(repo + path.sep));
 const pg = execFileSync('postgres', ['--version'], { encoding: 'utf8' }).trim();
 assert.match(pg, / 18\.7\b/);
 fs.mkdirSync(out);
-const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'z-'));
 const save = (file, value) => fs.writeFileSync(path.join(out, file + '.json'), JSON.stringify(value, null, 2));
-const app = path.join(tmp, 'app');
 const external = (commit, file) => git(repo, 'show', commit + ':scripts/' + file);
+const lanes = [['race'], ['interrupted']];
+if (mode === 'candidate') {
+  const browser = process.env.CHROMIUM_PATH;
+  assert(browser && path.isAbsolute(browser), 'set CHROMIUM_PATH');
+  const version = execFileSync(browser, ['--version'], { encoding: 'utf8' }).trim();
+  assert.match(version, /\b156\.0\.8078\.79\b/);
+  save('browser', { version });
+  lanes.push(['rebuild'], ['recovery'], ['ack']);
+  for (const kind of ['missing', 'duplicate', 'contradictory']) {
+    lanes.push(['history-' + kind, 'history', { PF_Z_HISTORY: kind }]);
+  }
+  for (const width of ['1440', '900']) {
+    lanes.push(['expanded-' + width, 'browser', { CHROMIUM_PATH: browser, PF_X_WIDTH: width }]);
+  }
+}
+const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'z-'));
+const app = path.join(tmp, 'app');
 const s = path.join(tmp, 's');
-const testFiles = ['race.test.cjs', 'interrupted.test.cjs'];
 const exits = {};
 try {
   fs.mkdirSync(s);
@@ -65,8 +79,18 @@ try {
     fs.writeFileSync(path.join(tmp, file), external(X, 'qualification007x/' + file));
   }
   fs.writeFileSync(path.join(tmp, 'fixture.cjs'), adapt(external(X, 'qualification007x/fixture.cjs'), target));
-  for (const file of testFiles) {
-    const name = file.split('.')[0];
+  const journey = path.join(tmp, 'journey.cjs');
+  if (mode === 'candidate') {
+    // Export the pinned declarations and full journey before registration.
+    // The external profile separately runs X in full with its original fixture.
+    const source = external(X, 'qualification007x/journey.test.cjs');
+    const boundary = "\ntest('007X frozen W, restricted startup, two tenants and application restart'";
+    assert.equal(source.split(boundary).length, 2);
+    fs.writeFileSync(journey, source.slice(0, source.indexOf(boundary)) +
+      '\nmodule.exports = { login, journey, change, receipts, core, stored, selection, verifyLayout };\n');
+  }
+  for (const [name, test = name, options = {}] of lanes) {
+    const file = test + '.test.cjs';
     const evidence = path.join(out, name);
     const scratch = path.join(tmp, name);
     fs.mkdirSync(evidence);
@@ -78,7 +102,7 @@ try {
       MAX_P005_EXPECT_PG_MAJOR: '18', MAX_P005_REQUIRE_EXPECTED_PG: '1', PF_007S_TCP_ADAPTER: '1',
       PF_007S_TARGET: app, PF_007S_EVIDENCE: evidence, PF_X_S: s,
       PF_Y_FIXTURE: path.join(tmp, 'fixture.cjs'), PF_Z_EXPAND: path.join(__dirname, 'expanded.cjs'),
-      PF_Z_MODE: mode,
+      PF_Z_MODE: mode, PF_Z_JOURNEY: journey, ...options,
     };
     const args = ['scripts/qualification006o/reap.py', 'node', '--require', path.join(s, 'tcp-postgres.cjs'),
       '--test', '--test-reporter=tap', '--test-concurrency=1', path.join(__dirname, file)];
@@ -94,7 +118,19 @@ try {
       .filter(p => /(^|\/)postmaster\.pid$|\.lock$/.test(p));
     save(name + '-residual', residual);
     if (residual.length) process.exitCode = 1;
+    const cleanup = path.join(evidence, 'cleanup.json');
+    const stopped = fs.existsSync(cleanup) && JSON.parse(fs.readFileSync(cleanup, 'utf8'));
+    if (!stopped || stopped.postmasterActive || !stopped.ownerClosed || !stopped.runtimeClosed ||
+        !stopped.lockReleased || !stopped.clusterRemoved || stopped.errors.length) process.exitCode = 1;
     assert.deepEqual(identity(app, target), before);
+  }
+  assert.deepEqual(Object.keys(exits), lanes.map(([lane]) => lane));
+  if (mode === 'candidate' && !process.exitCode) {
+    const receipts = lanes.map(([lane]) => JSON.parse(fs.readFileSync(
+      path.join(out, lane, 'owner-preparation.jsonl'), 'utf8').trim().split('\n').at(-1)).receiptRunId);
+    assert(receipts.every(Boolean));
+    assert.equal(new Set(receipts).size, receipts.length, 'must prepare independent databases');
+    save('independent', { databases: receipts.length });
   }
   assert.deepEqual(identity(repo, launcher.commit), launcher);
   save('after', identity(app, target));

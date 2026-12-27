@@ -1,8 +1,9 @@
 # 007Z · SPEC-104 failure reproductions
 
-This first commit adds isolated tests only. Execution on a real PostgreSQL
+This profile adds isolated tests only. Execution on a real PostgreSQL
 18.7 host is still required. The signatures below are expectations supplied
-for the frozen target. Neither signature has been measured by this commit.
+for the frozen target. No database results are claimed. The initial
+regression commit is c82dd3890bfec1cb0a45395e651f1a618e4648fd.
 
 ## Inputs and isolation
 
@@ -92,9 +93,9 @@ for the two positive invariants and the original Y profile. Use the pinned
 Chromium 156.0.8078.79 on the isolated host.
 
 ```bash
-node "$q/run.cjs" candidate "$out/candidate"
 export CHROMIUM_PATH=/usr/bin/chromium
 "$CHROMIUM_PATH" --version
+node "$q/run.cjs" candidate "$out/candidate"
 y=scripts/qualification007y
 red=0
 bash "$y/run.sh" reproduce "$out/w-knowledge" || red=$?
@@ -102,11 +103,46 @@ test "$red" = 1
 bash "$y/run.sh" control "$out/w"
 bash "$y/run.sh" qualify "$out/restricted"
 python3 -B "$y/compare.py" "$out/w" "$out/w-knowledge" "$out/restricted"
-node --test packages/max/workspace/tests/operatorContext.test.js test/operatorObjectiveContextInjection.test.js
+guard="$out/loopback.cjs"
+git show 7f2a6c9936819085b079abb9dc518fcefc361bd5:scripts/qualification007x/affected-loopback.cjs > "$guard"
+env -i PATH="$PATH" HOME="$out" NODE_ENV=test PF_DISABLE_BACKGROUND_WORKERS=1 \
+  node --require "$guard" --test --test-reporter=tap --test-concurrency=1 \
+  packages/max/workspace/tests/operatorContext.test.js test/operatorObjectiveContextInjection.test.js \
+  > "$out/operator-context.log" 2>&1
+cat "$out/operator-context.log"
 ```
 
 The W knowledge reproduction is independent of Z-01 and Z-02. Preserve
-the full Y controls and named inventories. The two regression tests alone
-cannot establish concurrent rebuild safety, process-loss recovery, handling
-of pre-existing contradictions, or expanded browser acceptance. No production
-operation, migration, dispatch or activation is authorized by this profile.
+the full Y controls and named inventories. Compare
+the operator-context TAP paths with a detached Y control using the same
+loopback guard. No production operation, migration, dispatch or activation
+is authorized by this profile.
+
+## Expanded candidate checks
+
+The candidate command runs ten independent databases. Each lane must
+return one passing TAP test with zero skips, cancellations or TODOs.
+The baseline command still runs only the first two lanes.
+
+| Lane | Required evidence |
+| --- | --- |
+| race, interrupted | One committed pair per authorization, including retry and restart |
+| rebuild | Two restricted manual requests blocked by a row lock on tenant 10 while tenant 1 initializes independently. Versions 2 and 3 then the actual mission-completed hook at 4. Client role denied. |
+| recovery | Initial insert refusal, application stop with event insertion waiting, writer disappearance, successful fresh open, refused v2 update and explicit retry |
+| ack | One real COMMIT followed by lost acknowledgement, a distinct backend inspecting history, one durable update, no blind replay |
+| history-missing, history-duplicate, history-contradictory | Individually seeded legacy states, no verified brief, no repair or rewrite through open, explicit rebuild or restart |
+| expanded-1440, expanded-900 | Desktop and tablet at 1440×900 and 900×700. Two login identities, two businesses, six startup phases, restart, twelve matching receipts and forty denials per viewport. |
+
+The original profile keeps its own 220-table fixture and write budget.
+The expanded browsers reuse pinned X helper declarations and the full
+per-tenant journey before X registers its test. They initialize both
+contexts through authenticated HTTP, with two real synthetic graph rows
+on tenant 10 and none on tenant 1. Only this expanded fixture expects
+two additional context inserts and two history inserts per database.
+The initialization snapshot then stays fixed, including xmin. Count
+runtime initialization, sessions and authorized rebuilds separately.
+The recovery and legacy controls deliberately run owner-only setup SQL
+in their own disposable databases outside ordinary runtime traffic.
+Review raw SQLSTATE observations and compare optional inputs separately.
+An unexpected privilege refusal, missing prerequisite or failed cleanup
+blocks qualification. Do not change grants or skip the corresponding test.

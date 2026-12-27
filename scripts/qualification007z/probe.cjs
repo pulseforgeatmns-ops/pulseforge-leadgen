@@ -83,7 +83,7 @@ function attached(response) {
   assert.deepEqual([response.version, response.briefVersion, response.reviewed], [1, 1, true]);
 }
 
-async function finish(f, pre) {
+async function finish(f, pre, interruptedTable) {
   await f.verify('after');
   await f.stop();
   const post = await f.snapshot('stopped', pre);
@@ -91,6 +91,7 @@ async function finish(f, pre) {
   const changed = Object.keys(post).filter(k => JSON.stringify(post[k]) !== JSON.stringify(pre[k]));
   const trace = f.readTrace();
   const errors = trace.filter(q => q.sqlstate).map(error => {
+    // Query numbers start over after application restart.
     const index = trace.indexOf(error);
     const sql = trace.slice(0, index).findLast(q => q.digest === error.hash && q.seq === error.seq);
     assert(sql, 'missing raw query for ' + error.sqlstate);
@@ -103,6 +104,25 @@ async function finish(f, pre) {
     if (/outbound|email_events|provider_events|touchpoints/.test(name)) assert.equal(table.rows, 0, name);
   }
   assert(trace.some(q => q.digest));
+  const pending = new Set();
+  let interruptions = 0;
+  for (const row of trace) {
+    if (row.digest) {
+      if (row.seq === 1 && pending.size && interruptedTable) {
+        assert.equal(pending.size, 1);
+        const statement = trace.find(q => q.digest && pending.has(q.seq));
+        assert.deepEqual(statement.writes, [interruptedTable]);
+        assert.equal(statement.route, 'POST /api/v1/max/workspace/open');
+        interruptions++;
+        pending.clear();
+      }
+      assert(!pending.has(row.seq), 'unmatched SQL before restart');
+      pending.add(row.seq);
+    }
+    if (row.command || row.sqlstate) pending.delete(row.seq);
+  }
+  assert.deepEqual([...pending], [], 'unmatched SQL');
+  assert.equal(interruptions, interruptedTable ? 1 : 0);
   assert.deepEqual(trace.filter(q => q.ddl), []);
   return errors;
 }
