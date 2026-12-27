@@ -1,0 +1,112 @@
+# 007Z · SPEC-104 failure reproductions
+
+This first commit adds isolated tests only. Execution on a real PostgreSQL
+18.7 host is still required. The signatures below are expectations supplied
+for the frozen target. Neither signature has been measured by this commit.
+
+## Inputs and isolation
+
+Use a full clean clone, Linux as a non-root user, Node 22.24.0, Python 3,
+Git, and PostgreSQL 18.7 with initdb, postgres and pg_ctl on PATH.
+Keep private temporary paths free of spaces. Supply no .env, database
+configuration, worker authority, or provider keys. Obtain the Git objects
+before disconnecting the test host from all networks except loopback.
+Use matching offline dependencies. Keep all evidence outside the checkout.
+
+```bash
+git switch feat/living-workspace-operator-context-integrity-007z
+git fetch origin refs/heads/feat/living-workspace-restricted-acceptance-007x
+git fetch origin refs/heads/feat/living-workspace-spatial-qualification-007s
+git log -1 --format='%H %T %P'
+# Switch to loopback only before running the rest.
+set -eu
+umask 077
+PUPPETEER_SKIP_DOWNLOAD=true npm ci --offline --no-audit --no-fund
+q=scripts/qualification007z
+out=$(mktemp -d)
+echo "$out"
+raw=0
+node "$q/run.cjs" baseline "$out/frozen-y" || raw=$?
+echo "$raw" > "$out/baseline.exit"
+test "$raw" = 1
+node "$q/verify-baseline.cjs" "$out/frozen-y"
+```
+
+The baseline target must be 318e25a36b976b384d4d8bb3d1a75e03ae9b166f
+with tree b959976a813ef50249513287f65505b907d4a5c4. The runner reads X
+(7f2a6c9936819085b079abb9dc518fcefc361bd5) and S
+(9be2ad0af52a5531dde5f1a9736fb9a16d55d89b) directly from Git. It checks
+their tree IDs and uses a detached application checkout. It leaves the
+original restricted suite untouched.
+
+## What counts as a reproduction
+
+* Z-01 uses two authenticated sessions with the same spatial selection.
+  An independent owner connection takes a SHARE table lock. This admits
+  readers and delays the first writes. Two separate restricted PostgreSQL
+  backends must be observed waiting to insert before the lock is released.
+  The baseline expects one v1 context and two distinct initial_build events
+  at v1 with no predecessor. The final invariant requires one event in
+  the context transaction. A serialized candidate may instead show a
+  writer and a waiter blocked by that writer.
+* Z-02 adds a temporary check on the event table only in a second disposable
+  database. The first Max open must return HTTP 200 without attached review
+  and record SQLSTATE 23514 on the event insertion. The owner removes that
+  fault before the next open. The baseline expects the orphaned v1 row to
+  be reused unchanged by the next request and again after app restart.
+  The invariant requires no committed row after failure and one complete
+  initialization after a subsequent authorized request.
+
+The two TAP processes must each fail the specified invariant. An exit of
+1 alone is insufficient. The verifier also requires exact defect markers,
+matching input and output identity, recorded contention, zero skipped or
+cancelled tests, child termination, closed pools and removed clusters.
+Keep every attempt, including setup and cleanup failures, in a new directory.
+Review the route, command tags, affected counts, errors, physical versions
+and independent committed-state observations in each private test directory.
+
+## Fixture and boundaries
+
+The expanded recipe omits the text-key interview placeholder from the
+in-memory test seed before any creation. It uses the UUID schema from
+SPEC-083. The original seed includes the operator objectives migration.
+The disposable owner adds the repository mission, Client Intelligence,
+content outcome and SPEC-104 migrations before runtime preparation.
+The ordinary app still goes through start-runtime.cjs and the existing
+pulseforge_runtime policy. All protected migrations, operation installers,
+login, tenant selection, Max loading, evidence observation and cleanup
+use the established restricted harness. The runtime gets no new grants.
+
+Fingerprints cover public business tables including xmin. The session
+table is recorded through SQL command tags separately. Discovery setup
+during initial Command Deck loading precedes the comparison baseline.
+Only the two SPEC-104 tables may change afterward. Keep optional errors
+for pending_comments.status, content_recommendations, sketch_sites,
+content_outcomes, cie_business_blueprints and campaigns separate by fixture.
+The content_business_outcomes migration does not supply content_outcomes.
+
+## Subsequent gates
+
+Only after preserving both reproductions, use the corrected clean commit
+for the two positive invariants and the original Y profile. Use the pinned
+Chromium 156.0.8078.79 on the isolated host.
+
+```bash
+node "$q/run.cjs" candidate "$out/candidate"
+export CHROMIUM_PATH=/usr/bin/chromium
+"$CHROMIUM_PATH" --version
+y=scripts/qualification007y
+red=0
+bash "$y/run.sh" reproduce "$out/w-knowledge" || red=$?
+test "$red" = 1
+bash "$y/run.sh" control "$out/w"
+bash "$y/run.sh" qualify "$out/restricted"
+python3 -B "$y/compare.py" "$out/w" "$out/w-knowledge" "$out/restricted"
+node --test packages/max/workspace/tests/operatorContext.test.js test/operatorObjectiveContextInjection.test.js
+```
+
+The W knowledge reproduction is independent of Z-01 and Z-02. Preserve
+the full Y controls and named inventories. The two regression tests alone
+cannot establish concurrent rebuild safety, process-loss recovery, handling
+of pre-existing contradictions, or expanded browser acceptance. No production
+operation, migration, dispatch or activation is authorized by this profile.
