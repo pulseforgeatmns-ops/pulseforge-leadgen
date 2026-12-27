@@ -24,7 +24,7 @@ const {
   resolveActiveTenantId,
   NO_ACTIVE_CLIENT,
 } = require('../packages/max/workspace/TenantContextResolver');
-const { getTenantWorkspace } = require('../services/tenantWorkspace');
+const { getTenantWorkspace, loadTenantKnowledge } = require('../services/tenantWorkspace');
 const {
   maxAcquisitionReply,
 } = require('../services/pilotOnboarding');
@@ -71,7 +71,8 @@ router.post(
         envelope.tenant = snapshot.client;
         envelope.tenantName = snapshot.client && snapshot.client.name;
       } catch (_err) {
-        /* workspace snapshot is additive */
+        // An unavailable snapshot must not leave a browser-supplied count in place.
+        envelope.tenantWorkspace = { knowledge: { status: 'Unavailable', count: null } };
       }
       if (
         req.body &&
@@ -232,8 +233,9 @@ router.post(
 
       const max = await getWorkspaceRuntime();
 
+      let existing;
       if (req.body?.sessionId) {
-        let existing = max.workspace?.sessions?.get(req.body.sessionId);
+        existing = max.workspace?.sessions?.get(req.body.sessionId);
         if (!existing && max.workspace?.recoverConversationSession) {
           const recovery = await max.workspace.recoverConversationSession({ tenantId, sessionId: req.body.sessionId });
           if (recovery?.reason === 'tenant_mismatch') {
@@ -253,6 +255,15 @@ router.post(
               'Workspace session belongs to a different tenant — open a new workspace',
           });
         }
+      }
+
+      // Refresh only the graph count. Do not re-run unrelated briefing reads
+      // or turn a session-only follow-up into a fresh selection envelope.
+      if (context) {
+        context.tenantWorkspace = { knowledge: await loadTenantKnowledge(tenantId) };
+      } else if (existing?.context && String(existing.context.tenantId) === String(tenantId)) {
+        const knowledge = await loadTenantKnowledge(tenantId);
+        existing.context.tenantWorkspace = { ...existing.context.tenantWorkspace, knowledge };
       }
 
       let result = await max.askWorkspace({

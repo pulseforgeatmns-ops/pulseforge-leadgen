@@ -286,6 +286,29 @@ async function countOrZero(pool, sql, params) {
   }
 }
 
+function knowledgeStatus(count) {
+  if (!Number.isSafeInteger(count) || count < 0) return { status: 'Unavailable', count: null };
+  return { status: count === 0 ? EMPTY : 'Present', count };
+}
+
+// The graph uses the textual tenant ID, not the workspace namespace.
+// A failed optional read gives no evidence of an empty graph.
+async function loadTenantKnowledge(clientId, pool = defaultPool) {
+  const id = Number(clientId);
+  if (!Number.isSafeInteger(id) || id <= 0 || String(id) !== String(clientId)) {
+    return knowledgeStatus(null);
+  }
+  try {
+    const { rows } = await pool.query(
+      'SELECT COUNT(*)::int AS count FROM knowledge_nodes WHERE tenant_id = $1',
+      [String(clientId)]
+    );
+    return knowledgeStatus(rows[0]?.count);
+  } catch {
+    return knowledgeStatus(null);
+  }
+}
+
 async function loadLiveCounts(pool, clientId) {
   const id = Number(clientId);
   const [
@@ -313,11 +336,7 @@ async function loadLiveCounts(pool, clientId) {
     ).catch(async () =>
       countOrZero(pool, 'SELECT COUNT(*)::int AS count FROM outcomes WHERE client_id = $1', [id])
     ),
-    countOrZero(
-      pool,
-      `SELECT COUNT(*)::int AS count FROM knowledge_nodes WHERE client_id = $1`,
-      [id]
-    ),
+    loadTenantKnowledge(id, pool),
     countOrZero(
       pool,
       `SELECT COUNT(*)::int AS count FROM cie_business_blueprints
@@ -348,7 +367,7 @@ async function loadLiveCounts(pool, clientId) {
     prospects,
     missions,
     outcomes,
-    knowledge,
+    knowledge: knowledge.count,
     blueprints,
     approvedBlueprints,
     aims,
@@ -370,7 +389,6 @@ function statusFromCounts(counts, extras = {}) {
   const prospects = Number(counts.prospects || 0);
   const campaigns = Number(counts.campaigns || 0);
   const outcomes = Number(counts.outcomes || 0);
-  const knowledge = Number(counts.knowledge || 0);
   const memory = Number(counts.memory || 0);
   return {
     clientIntelligence: {
@@ -392,7 +410,7 @@ function statusFromCounts(counts, extras = {}) {
     prospects: { status: prospects > 0 ? 'Present' : EMPTY, count: prospects },
     campaigns: { status: campaigns > 0 ? 'Present' : EMPTY, count: campaigns },
     outcomes: { status: outcomes > 0 ? 'Present' : EMPTY, count: outcomes },
-    knowledge: { status: knowledge > 0 ? 'Present' : EMPTY, count: knowledge },
+    knowledge: knowledgeStatus(counts.knowledge),
     memory: { status: memory > 0 ? 'Present' : EMPTY, count: memory },
     needsOnboarding: !blueprintPresent && !aimPresent && missions === 0 && prospects === 0,
   };
@@ -817,5 +835,6 @@ module.exports = {
   buildTenantGreeting,
   greetingForWorkspace,
   assertSameNamespace,
+  loadTenantKnowledge,
   statusFromCounts,
 };

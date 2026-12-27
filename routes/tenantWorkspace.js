@@ -121,9 +121,7 @@ router.get('/api/v1/tenant/context', requireOperator, async (req, res) => {
       tenantId,
       blueprint: snapshot.status.clientIntelligence.present ? { present: true } : null,
       publishedAim: snapshot.publishedAim,
-      knowledge: snapshot.status.knowledge.count
-        ? { count: snapshot.status.knowledge.count }
-        : [],
+      knowledge: snapshot.status.knowledge.count === 0 ? [] : snapshot.status.knowledge,
       mission: snapshot.status.missions.count
         ? { count: snapshot.status.missions.count }
         : null,

@@ -67,6 +67,13 @@ function failClosedNoWorkspace(extra = {}) {
   });
 }
 
+function normalizeKnowledge(value = []) {
+  if (Array.isArray(value)) return value;
+  if (!value || typeof value !== 'object' || !Object.hasOwn(value, 'count')) return null;
+  const { count } = value;
+  return Number.isSafeInteger(count) && count >= 0 ? { count } : null;
+}
+
 /**
  * Build the Max prompt context for an activated tenant.
  * Missing tenant fails closed. Missing intelligence stays empty — never borrowed.
@@ -89,7 +96,9 @@ function resolveMaxPromptContext(input = {}) {
 
   const blueprint = input.blueprint || null;
   const publishedAim = input.publishedAim || null;
-  const knowledge = Array.isArray(input.knowledge) ? input.knowledge : (input.knowledge || []);
+  // Resolve only server-side inputs. Preserve the existing array representation
+  // for records and confirmed empty workspaces, never synthesize records.
+  const knowledge = normalizeKnowledge(input.knowledge);
   const mission = input.mission || null;
 
   return {
@@ -112,7 +121,7 @@ function resolveMaxPromptContext(input = {}) {
       hasTenant: true,
       hasBlueprint: Boolean(blueprint),
       hasPublishedAim: Boolean(publishedAim),
-      knowledgeCount: Array.isArray(knowledge) ? knowledge.length : 0,
+      knowledgeCount: Array.isArray(knowledge) ? knowledge.length : knowledge?.count ?? null,
       hasMission: Boolean(mission),
       readyForOnboarding: !blueprint && !publishedAim,
     },

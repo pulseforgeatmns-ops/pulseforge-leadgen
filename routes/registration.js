@@ -159,9 +159,7 @@ router.get('/api/v1/workspace/me', requireWorkspaceReader, async (req, res) => {
         ? { present: true, approved: snapshot.status.clientIntelligence.approved }
         : null,
       publishedAim: snapshot.publishedAim,
-      knowledge: snapshot.status.knowledge.count
-        ? { count: snapshot.status.knowledge.count }
-        : [],
+      knowledge: snapshot.status.knowledge.count === 0 ? [] : snapshot.status.knowledge,
       mission: snapshot.status.missions.count
         ? { count: snapshot.status.missions.count }
         : null,
