@@ -112,6 +112,14 @@ test('007W authenticated conversational navigation uses real Max and matching ca
       assert.equal(receipt.requestGeneration, requested.uiAction.requestGeneration);
       assert.equal((await selection()).selectedId, first.id); assert.deepEqual(await pinsAndGeometry(), preserved);
     }
+    const beforeHidden = (await events()).length;
+    await page.evaluate(() => { document.getElementById('cdCanonicalLayer').style.opacity = '0'; });
+    try {
+      await ask('Switch to Explore mode.');
+      assert.equal((await events()).length, beforeHidden, 'a hidden canvas cannot acknowledge even a mode-only render');
+    } finally {
+      await page.evaluate(() => { document.getElementById('cdCanonicalLayer').style.opacity = ''; });
+    }
   });
   await t.test('007W available linked-company navigation keeps its anchor; source removal refuses', async () => {
     const requested = await ask('Follow related company in Focus.'); const receipt = (await events()).at(-1);
@@ -207,7 +215,9 @@ test('007W authenticated conversational navigation uses real Max and matching ca
         staleBinding: window.SpatialDeck.bindCanonicalNavigationIdentity(old) };
     });
     assert.equal(checks.receipt.targetId, second.id); assert.equal(checks.rejected, false); assert.equal(checks.matched, true); assert.equal(checks.replay, false); assert.equal(checks.staleBinding, false);
+    const priorText = await page.$eval('#mxThread', e => e.textContent);
     await releaseReceipt(); assert.equal((await selection()).selectedId, second.id); assert.equal((await events()).length, n);
+    assert.equal(await page.$eval('#mxThread', e => e.textContent), priorText, 'superseded receipt cannot add a completion message');
   });
   await t.test('007W delayed navigation response cannot cross a real tenant switch', async () => {
     const release = await holdResponse(); const n = (await events()).length;

@@ -54,6 +54,7 @@ no successful reveal acknowledgement. An available visible Investigation panel
 can establish a matching record render. Mode-only receipts acknowledge the mode,
 not a hidden record. The linked-company view cannot count as a bare prospect
 render. No business state or operational outcome is inferred from any receipt.
+CSS-hidden or transparent canvases cannot acknowledge a mode render either.
 
 Receipt confirmation checks the current actor, tenant, conversation, request and
 session generations, exact target/anchor/mode, the returned receipt object,
@@ -152,6 +153,13 @@ parser/epoch review retained investigation ownership and added stale-binding
 refusal. Final exact-commit results are reported separately with the published
 branch; raw unsuccessful attempts remain private. No original assertion,
 deadline or failure baseline was weakened.
+
+A subsequent hidden-canvas control reproduced one product receipt defect: a
+mode-only request could be acknowledged while the canonical canvas had zero
+opacity. The control reported eight passes and two failures (the assertion and
+parent). Visibility now includes the canvas and its ancestors, nonzero rendered
+area, opacity and CSS visibility. The assertion remains. Superseded receipts
+also cannot append completion messages after newer navigation.
 
 The browser is Chromium **156.0.8078.79** in this executor. This does not inherit
 V's prior browser qualification or any other platform's browser result.

@@ -1447,9 +1447,17 @@
   }
 
   function canonicalNavigationVisible(action) {
-    if (!canonicalState || !els.canonical || els.canonical.hidden || !els.canonical.getClientRects().length
+    const visible = node => {
+      if (!node || ![...node.getClientRects()].some(rect => rect.width > 0 && rect.height > 0)) return false;
+      for (let parent = node; parent; parent = parent.parentElement) {
+        const style = getComputedStyle(parent);
+        if (parent.hidden || style.display === 'none' || ['hidden', 'collapse'].includes(style.visibility)
+          || Number(style.opacity) === 0) return false;
+      }
+      return true;
+    };
+    if (!canonicalState || !visible(els.canonical)
       || (action.mode && canonicalState.mode !== action.mode)) return false;
-    const visible = node => node && node.getClientRects().length && getComputedStyle(node).visibility !== 'hidden';
     if (action.presentationOnly) return canonicalState.selectedId === action.targetId;
     if (action.anchorId) {
       const anchor = canonicalById(action.anchorId), ref = anchor?.related?.find(item => item.id === action.targetId);
@@ -1684,6 +1692,7 @@
     bindCanonicalNavigationIdentity,
     consumeCanonicalNavigation,
     matchCanonicalNavigationReceipt,
+    isCanonicalNavigationCurrent: action => canonicalNavigationCurrent(action) && !canonicalNavigationIdentity.acknowledged,
     invalidateCanonicalNavigation: () => { canonicalNavigationIdentity = null; },
     getCanonicalSelectionContext: () => {
       if (!canonicalProjection || !canonicalState || !canonicalTenant) return null;

@@ -5018,6 +5018,7 @@
         const receipt = await Promise.resolve(window.SpatialDeck?.consumeCanonicalNavigation(action));
         if (!currentWorkspaceToken(workspaceToken) || workspaceSessionId !== navigationToken.conversationId
           || workspaceNavigationSequence !== navigationToken.requestGeneration) return;
+        if (!window.SpatialDeck?.isCanonicalNavigationCurrent(action)) return;
         if (window.SpatialDeck?.matchCanonicalNavigationReceipt(action, receipt)) {
           const message = action.presentationOnly ? `Workspace mode rendered: ${receipt.mode}.`
             : `Workspace record rendered: ${receipt.targetId} (${receipt.mode}).`;
