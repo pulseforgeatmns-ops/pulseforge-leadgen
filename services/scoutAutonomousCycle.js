@@ -6,6 +6,7 @@ const { hash, transaction } = require('./scoutBoundedAcquisitionBudget');
 const { resolveOfficialEnrichmentDomain } = require('../utils/canonicalEmailEligibility');
 const { reserveApiCall } = require('../utils/apiSpendControl');
 const { ownershipNameKey } = require('./governedOutboundStore');
+const { candidateKey } = require('./scoutCandidateTickets');
 const { currentAuthority, authorize, lock, prices, searchTerm, handledSearches,
   requireSharedRequestLimits } = require('./scoutAutonomousAuthority');
 const W = require('./scoutQueueWindow');
@@ -32,7 +33,7 @@ function locked(pool,fn) {
 
 async function event(db,claim,type,data={}) {
   const id = hash([prefix,type,claim.authority,claim.day,
-    type==='candidate' || type==='candidate_rejected' ? data.identity.place : null]);
+    ['candidate','candidate_rejected','identity_hold'].includes(type) ? data.identity.place : null]);
   const result = await db.query(`INSERT INTO acquisition_outbound_events(id,tenant_id,program_id,event_type,payload)
     VALUES($1,'10',$2,$3,$4)`,[id,claim.programId,prefix+type,{...claim,...data}]);
   need(result.rowCount===1,'receipt');
@@ -174,7 +175,7 @@ function listing(raw,sector) {
   const name=ownershipNameKey(companyName);
   const location=address.toLowerCase().replace(/[^a-z0-9]+/g,' ').trim();
   if (!name || !location) return null;
-  const identity={place:hash(id),domain:hash(domain),name:hash(name),premises:hash(location)};
+  const identity={candidateKey:candidateKey({placeId:id}),place:hash(id),domain:hash(domain),name:hash(name),premises:hash(location)};
   return {identity,companyName,address,website:official.href,domain,businessStatus:raw.businessStatus};
 }
 
@@ -197,14 +198,15 @@ async function nextWork(db,ctx,claim) {
   const {rows:pages}=await db.query(`SELECT payload FROM acquisition_outbound_events
     WHERE tenant_id='10' AND program_id=$1 AND event_type='scout_autonomous_page'
     AND payload->>'authority'=$2 ORDER BY created_at,id`,[claim.programId,claim.authority]);
-  const keys=[...new Set(pages.flatMap(({payload})=>payload.candidates.flatMap(c=>Object.values(c.identity))))];
-  const {rows:seen}=await db.query(`SELECT payload->'identity' AS identity FROM acquisition_outbound_events
-    WHERE tenant_id='10' AND event_type='scout_autonomous_candidate'
-      AND (payload#>>'{identity,place}'=ANY($1::text[]) OR payload#>>'{identity,domain}'=ANY($1::text[])
-        OR payload#>>'{identity,name}'=ANY($1::text[]) OR payload#>>'{identity,premises}'=ANY($1::text[]))`,[keys]);
-  const prior=new Set(seen.flatMap(r=>Object.values(r.identity)));
+  const places=[...new Set(pages.flatMap(({payload})=>payload.candidates.map(c=>c.identity.place)))];
+  const {rows:seen}=await db.query(`SELECT event_type,payload FROM acquisition_outbound_events
+    WHERE tenant_id='10' AND event_type IN ('scout_autonomous_candidate','scout_autonomous_identity_hold',
+      'scout_autonomous_candidate_rejected') AND payload#>>'{identity,place}'=ANY($1::text[])`,[places]);
+  const prior=new Set(seen.map(r=>r.payload.identity.place));
+  const unresolved=seen.some(({payload})=>payload.history?.blockedBy?.some(reason=>
+    /uncertain|ambiguous|unresolved|missing_canonical|conflicting_discovery|work_unlinked/.test(reason)));
   for(const {payload} of pages) {
-    const candidate=payload.candidates.find(x=>!Object.values(x.identity).some(v=>prior.has(v)));
+    const candidate=payload.candidates.find(x=>!prior.has(x.identity.place));
     if(candidate) return {candidate,sector:payload.sector};
   }
   const unsearched=ctx.reviewed.sectors.filter(s=>!pages.some(x=>hash(x.payload.sector)===hash(s)));
@@ -214,7 +216,7 @@ async function nextWork(db,ctx,claim) {
   const budgetHold=await db.query(`SELECT 1 FROM acquisition_outbound_events
     WHERE tenant_id='10' AND program_id=$1 AND event_type='scout_autonomous_outcome'
     AND payload->>'authority'=$2 AND payload->>'reason'='budget_exhausted' LIMIT 1`,[claim.programId,claim.authority]);
-  return {reason:handled.length || budgetHold.rowCount || pages.some(x=>x.payload.truncated) ?
+  return {reason:unresolved || handled.length || budgetHold.rowCount || pages.some(x=>x.payload.truncated) ?
     'scope_incomplete' : 'scope_exhausted'};
 }
 
@@ -288,9 +290,12 @@ async function admit(db,a,claim,packet,verified,candidate) {
     if(existing.queueId) {
       // Preserve the canonical queue identity and all attempt columns. Fresh
       // evidence may advance only this untouched qualification stage.
-      const result=await db.query(`UPDATE scout_unenriched SET notes=$2,vertical=$3
-        WHERE client_id=10 AND id=$1 AND coalesce(enrichment_attempts,0)=0 AND last_attempt_at IS NULL RETURNING id`,
-      [existing.queueId,verified.notes,company.vertical]);
+      const old=existing.priorQueue.notes;
+      if(old) verified.notes+=' | '+old;
+      const result=await db.query(`UPDATE scout_unenriched SET notes=$2
+        WHERE client_id=10 AND id=$1 AND enrichment_attempts=0 AND last_attempt_at IS NULL
+        AND notes IS NOT DISTINCT FROM $3 AND vertical=$4 RETURNING id`,
+      [existing.queueId,verified.notes,old,company.vertical]);
       verified.queueId=existing.queueId;
       written={inserted:result.rowCount};
     } else {
@@ -328,7 +333,21 @@ async function select(pool,a,claim,buy) {
     const {ctx,work}=await locked(pool,async db=>{
       const ctx=await fence(db,a,claim);
       const work=await nextWork(db,ctx,claim);
-      if(work.candidate) await event(db,claim,'candidate',{identity:work.candidate.identity});
+      if(work.candidate) {
+        const {identity}=work.candidate;
+        // A new provider ID may still point at an already owned facility.
+        // Record the exclusion against its own ID and leave its work untouched.
+        const owned=await db.query(`SELECT 1 FROM acquisition_outbound_events a
+          JOIN acquisition_outbound_events h ON h.tenant_id=a.tenant_id
+            AND h.payload->>'fence'=a.payload->>'fence' AND h.event_type='scout_autonomous_handoff'
+          WHERE a.tenant_id='10' AND a.event_type='scout_autonomous_admission'
+            AND a.payload#>>'{identity,domain}'=$1 AND a.payload#>>'{identity,premises}'=$2 LIMIT 1`,
+        [identity.domain,identity.premises]);
+        if(owned.rowCount) {
+          await event(db,claim,'identity_hold',{identity,reason:'prior_handoff_same_domain_and_premises'});
+          work.held=true;
+        } else await event(db,claim,'candidate',{identity});
+      }
       return {ctx,work};
     });
     if(work.reason) return work;
@@ -343,6 +362,7 @@ async function select(pool,a,claim,buy) {
       continue;
     }
     processed++;
+    if(work.held) continue;
     const {candidate,sector}=work;
     try{
       const scope={...ctx.scope,cities:[sector.city]};

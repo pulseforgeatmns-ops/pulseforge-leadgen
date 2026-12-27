@@ -8,6 +8,7 @@ const {hash,transaction}=require('./scoutBoundedAcquisitionBudget');
 const {ownershipNameKey:nameKey,ownershipDomain:host}=require('./governedOutboundStore');
 const {classifyInventoryOwnership,OWNERSHIP_KINDS}=require('./outboundInventory');
 const P=require('./scoutQueueRecoveryPolicy');
+const identity=require('./scoutIntakeIdentity');
 const {requireGate:need}=P;
 const W=require('./scoutQueueWindow');
 const review=require('./scoutQueueReview');
@@ -82,7 +83,7 @@ function visible(html) {
 function prepareDiscoveredPacket({candidate, originals, previousAuthority, scope, now = new Date()}) {
   need(candidate && Array.isArray(originals) && originals.length>0 && originals.length<=4,'captures');
   const location=candidate.location || candidate.address;
-  const name=require('./scoutIntakeIdentity').displayName(candidate.companyName || candidate.name,location);
+  const name=identity.displayName(candidate.companyName || candidate.name,location);
   const domain=resolveOfficialEnrichmentDomain(candidate);
   need(text(name) && text(location) && domain,'intake_identity');
   need(!/^CLOSED_(?:PERMANENTLY|TEMPORARILY)$/i.test(candidate.businessStatus || ''),'premises');
@@ -95,7 +96,9 @@ function prepareDiscoveredPacket({candidate, originals, previousAuthority, scope
     const url=require('./scoutCommercialEvidenceCollection').validatedUrl(sourceUrl,domain);
     need(url.href===sourceUrl && !url.search,'source_domain');
     urls.add(sourceUrl);
-    const body=visible(html).body;
+    const page=visible(html), {body}=page;
+    const association=identity.inspect(page,{name,location});
+    need(!association.conflict,'intake_identity');
     const source={url:sourceUrl,text:html};
     const facts=B.extractFacilityBuyerStatements([source],domain);
     const quotes=extractFirstPartyBusinessObservations([source],domain) || [];
@@ -109,17 +112,17 @@ function prepareDiscoveredPacket({candidate, originals, previousAuthority, scope
       statements.push(statement);
       evidence.push({statement,kind,source:'company_website',source_url:sourceUrl,observed_at:capturedAt});
     }
-    const identityObservation=require('./scoutIntakeIdentity').observation(body,{name,location});
+    const identityObservation=association.quote;
     if(!statements.length && text(identityObservation)) {
       statements.push(identityObservation);seen.add(words(identityObservation));
       evidence.push({statement:identityObservation,kind:'identity_observation',source:'company_website',source_url:sourceUrl,observed_at:capturedAt});
     }
     if (!statements.length) continue;
-    observed.push(body);
+    observed.push(association);
     const snapshotSha256=createHash('sha256').update(html).digest('hex');
     pages.push({sourceUrl,capturedAt,snapshotSha256,sourceRecordId:'capture_'+hash([sourceUrl,capturedAt,snapshotSha256]),statements});
   }
-  need(observed.some(body=>require('./scoutIntakeIdentity').matches(body,{name,location})),'intake_identity');
+  need(identity.bound(observed),'intake_identity');
   need(Q.hasSubstantiveBuyerEvidence(Q.normalizedEvidenceRows({evidence})),'insufficient_verified');
   const segments=scope.eligibleSubsegments?.length ? scope.eligibleSubsegments : [scope.segment];
   const facility=require('../utils/anchorFacilityResearch');
@@ -141,22 +144,22 @@ async function replay({company,pages,contact}, policyIntake = false) {
     const {statements,...meta}=page;
     const html=await review.replayPage(page,company.domain);
     captures.push(html);
-    const body=visible(html).body;
-    originals.push(body);
+    const visiblePage=visible(html), {body}=visiblePage;
+    const association=identity.inspect(visiblePage,company);
+    originals.push({...association,body});
     const facts=B.extractFacilityBuyerStatements([{url:page.sourceUrl,text:html}],company.domain);
     for(const statement of statements) {
       need(includes(body,statement),'provenance');
       const fact=facts.find(x=>x.statement===statement);
-      const identity=statement===require('./scoutIntakeIdentity').observation(body,company);
+      const isIdentity=statement===association.quote;
       evidence.push({source:'company_website',source_url:page.sourceUrl,sourceRecordId:page.sourceRecordId,
-        observed_at:page.capturedAt,statement,kind:fact?.kind||(identity?'identity_observation':'website_observation')});
+        observed_at:page.capturedAt,statement,kind:fact?.kind||(isIdentity?'identity_observation':'website_observation')});
     }
     sources.push({...meta,sourceSystem:'company_website',statements:statements.map(statementHash)});
   }
   // Require actual first-party business identity and premises, not a label
   // supplied with an otherwise valid industrial quote from a different site.
-  need(originals.some(body=>require('./scoutIntakeIdentity').matches(body,company)) &&
-    originals.some(body=>includes(body,company.description)),'intake_identity');
+  need(identity.bound(originals) && originals.some(x=>includes(x.body,company.description)),'intake_identity');
   const prefix=policyIntake ? require('../utils/scoutEnrichmentEligibility').POLICY_INTAKE_PREFIX
     : 'Operator-reviewed ordinary Scout intake.';
   let notes=B.mergeBusinessEvidenceIntoNotes(prefix,evidence).notes;

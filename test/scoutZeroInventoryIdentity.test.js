@@ -46,8 +46,8 @@ test('reported name and address shapes accept only observed official identity an
   assert.throws(()=>intake.prepareDiscoveredPacket(fixture(2,'300 Innovative Way Suite 2222, Nashua, NH 03062')),{code:'scout_queue_intake_identity'});
   assert.equal(require('../services/scoutIntakeIdentity').name('Inc Magazine','1 Elm St, Nashua, NH 03060'),'inc magazine');
   const longDirectory=fixture(0);
-  longDirectory.originals[1].html='<h1>Benchmark</h1><p>'+('Directory entries. '.repeat(200))+
-    '</p><address>100 Innovative Way, Nashua, NH 03062</address>';
+  longDirectory.originals[1].html='<p>'+('Directory entries. '.repeat(200))+
+    '</p><h1>Benchmark</h1><address>100 Innovative Way, Nashua, NH 03062</address>';
   assert.equal(intake.prepareDiscoveredPacket(longDirectory).pages.length,2);
   const split=fixture(0);split.originals[1].html='<p>Benchmark</p>';split.originals[0].html+='<p>100 Innovative Way, Nashua, NH 03062</p>';
   assert.throws(()=>intake.prepareDiscoveredPacket(split),{code:'scout_queue_intake_identity'});

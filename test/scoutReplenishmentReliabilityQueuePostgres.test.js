@@ -171,7 +171,7 @@ async function fixture(t,intakeOnly,early=false,autonomous=false) {
       row.company+' operates commercial office facilities in Manchester.',
       'The facilities director purchases cleaning services for '+row.company+'.',
     ];
-    const text = '<html><body><p>'+statements.join(' ')+'</p></body></html>';
+    const text = '<html><body><p>'+statements.join(' ')+'</p><h2>'+row.company+'</h2><address>'+row.location+'</address></body></html>';
     const review = {tenantId:'10',candidateId:row.id,queueHash:queueHash(row),
       verifiedAt:'2026-12-16T20:00:00Z',pages:[{sourceSystem:'company_website',sourceRecordId:'snapshot-'+row.id,
         sourceUrl,snapshotSha256:crypto.createHash('sha256').update(text).digest('hex'),
@@ -195,7 +195,7 @@ async function fixture(t,intakeOnly,early=false,autonomous=false) {
     delete env.SCOUT_P0_QUEUE_AUTHORITY;
     await q('TRUNCATE acquisition_outbound_events,api_usage_events,knowledge_evidence,scout_unenriched,prospects,companies,acquisition_candidate_decisions,verifier_call_log,ao_leads,acquisition_outbound_lifecycle,anchor_email_quarantines');
     const companies = Array.from({length:count},(_,i)=>({name:'Plant '+(i+1),domain:'plant'+(i+1)+'.'+suffix,
-      website:'https://plant'+(i+1)+'.'+suffix+'/',location:'Manchester, NH',description:'Commercial office building',vertical}));
+      website:'https://plant'+(i+1)+'.'+suffix+'/',location:(300+i)+' Lake Street, Manchester, NH 03101',description:'Commercial office building',vertical}));
     const ctx = await P.binding(pool);
     const acquired = await persistDiscoveredCompanies(pool,new GovernedOutboundStore(pool,'10'),{
       companies,tenantId:'10',scoutContext:{scope:ctx.scope,source:ctx.source,program:ctx.program,
@@ -848,7 +848,7 @@ async function fixture(t,intakeOnly,early=false,autonomous=false) {
     const statement='Our company operates a manufacturing facility in Manchester.';
     const urls=['https://'+plant.domain+'/','https://'+plant.domain+'/about.htm'];
     const pages=[H.extractQualificationEvidenceFromNotes(plant.notes)[0].statement,statement].map((s,i)=>{
-      const text='<html><body><p>'+s+'</p><a data-cfemail="abcd"></a></body></html>';
+      const text='<html><body><p>'+s+'</p><a data-cfemail="abcd"></a><h2>'+plant.company+'</h2><address>'+plant.location+'</address></body></html>';
       captures.set(urls[i],text.replace('abcd','1234'));
       return {sourceUrl:urls[i],sourceSystem:'company_website',sourceRecordId:'plant-'+i,
         capturedAt:'2026-12-16T19:30:00Z',snapshotSha256:crypto.createHash('sha256').update(text).digest('hex'),
@@ -962,6 +962,7 @@ async function fixture(t,intakeOnly,early=false,autonomous=false) {
       CREATE TABLE tenant_outreach_messages(tenant_id int,id text,direction text,status text,failure_code text,
         provider_message_id text,sent_at timestamptz,metadata jsonb);
       INSERT INTO tenant_outreach_messages VALUES(13,'tom_9c1d4737b41a4f2cd5d63860','OUTBOUND','failed','ESOCKET',null,null,'{}');
+      CREATE TABLE agent_actions(client_id int,action_type text,payload jsonb,status text);
       CREATE TABLE scout_research_candidates(tenant_id text,company text,domain text,website_url text,location text);
       INSERT INTO scout_research_candidates VALUES ('10','Held Works','held-work.example.org',null,null);
       INSERT INTO api_spend_policies(provider,paused,daily_request_limit,monthly_request_limit,updated_by) VALUES ('google_places',false,20,200,'fixture');
@@ -1077,18 +1078,19 @@ async function fixture(t,intakeOnly,early=false,autonomous=false) {
       ...(successor ? [['unverified','Ash Works',77],['three','Birch Works',88]] : []),
     ];
     let reusedQueue;
+    const cedarKey=require('../services/scoutCandidateTickets').candidateKey({placeId:'place-4'});
     if(autonomous==='history') {
       [reusedQueue]=await q(`INSERT INTO scout_unenriched(client_id,company,domain,website_url,location,vertical,
         source,enrichment_attempts,notes) VALUES(10,'Maple Works','one.example.org',$1,
         '44 Elm St, Manchester, NH 03101','manufacturer','max_buffer_replenishment',0,'Discovered; unfinished qualification') RETURNING id`,[website('one')]);
       await q(`INSERT INTO scout_candidate_work(tenant_id,search_fingerprint,plan_version,ticket_version,candidate_key,state,attempts)
-        VALUES('10','durable-search','v1','v1','canonical-cedar','pending',0);
+        VALUES('10','durable-search','v1','v1','${cedarKey}','pending',0);
         INSERT INTO scout_query_checkpoints(tenant_id,search_fingerprint,query_key,plan_version,state,candidates)
           VALUES('10','durable-search','query1','v1','fetched','[]');
         INSERT INTO scout_candidate_memberships(tenant_id,raw_candidate,search_fingerprint,plan_version,ticket_version,candidate_key,
           query_key,payload_hash,ordinal,member_key) VALUES('10',
-          '{"company":"Cedar Works","domain":"two.example.org","location":"55 Elm Street, Manchester, NH 03101"}',
-          'durable-search','v1','v1','canonical-cedar','query1','payload1',0,'member1');
+          '{"placeId":"place-4","company":"Cedar Works","domain":"two.example.org","location":"55 Elm Street, Manchester, NH 03101"}',
+          'durable-search','v1','v1','${cedarKey}','query1','payload1',0,'member1');
         INSERT INTO scout_candidate_memberships(tenant_id,raw_candidate,search_fingerprint,plan_version,ticket_version,candidate_key,
           query_key,payload_hash,ordinal,member_key)
           SELECT tenant_id,raw_candidate,search_fingerprint,plan_version,ticket_version,candidate_key,
@@ -1209,8 +1211,10 @@ async function fixture(t,intakeOnly,early=false,autonomous=false) {
       assert.equal(admissions[1].payload.queueId,reusedQueue.id);
       assert.equal(admissions[1].payload.reusedQueue,true);
       assert.equal(admissions[1].payload.priorQueue.notes,'Discovered; unfinished qualification');
+      const [retained]=await q('SELECT notes FROM scout_unenriched WHERE id=$1',[reusedQueue.id]);
+      assert.ok(retained.notes.includes(admissions[1].payload.priorQueue.notes));
       assert.equal((await q("SELECT count(DISTINCT body->>'sourceUrl')::int n FROM knowledge_evidence WHERE body->>'candidateId'=$1",[reusedQueue.id]))[0].n,2);
-      assert.equal(admissions[2].payload.unfinishedStage.memberships[0].candidateKey,'canonical-cedar');
+      assert.equal(admissions[2].payload.unfinishedStage.memberships[0].candidateKey,cedarKey);
       assert.equal(admissions[2].payload.unfinishedStage.memberships.length,5);
       assert.equal((await q("SELECT count(*)::int n FROM scout_candidate_memberships"))[0].n,5);
       assert.equal((await q("SELECT attempts FROM scout_candidate_work"))[0].attempts,'0');

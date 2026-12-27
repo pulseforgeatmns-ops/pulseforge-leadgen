@@ -61,6 +61,7 @@ function materialize(row, review, captures) {
   const domain = resolveOfficialEnrichmentDomain(row);
   const notes = H.extractQualificationEvidenceFromNotes(row.notes);
   const records = [], seen = new Set(), identities = new Set();
+  const identity=require('./scoutIntakeIdentity'), observations=[];
   need(domain && Array.isArray(captures) && captures.length === review.pages.length, 'captures');
   for (const [i,p] of review.pages.entries()) {
     const text = captures[i];
@@ -73,6 +74,9 @@ function materialize(row, review, captures) {
     const u = new URL(p.sourceUrl);
     need(u.protocol === 'https:' && !u.username && !u.password && !u.port && !u.search && !u.hash &&
       normalizeDomain(u.hostname) === domain, 'source_domain');
+    const association=identity.inspect(require('./scoutQueueIntake').visible(text),
+      {name:row.company,location:row.location});
+    observations.push(association);
     const pages = [{url:p.sourceUrl,text}];
     const facts = extractFacilityBuyerStatements(pages,domain);
     const quotes = extractFirstPartyBusinessObservations(pages,domain) || [];
@@ -85,8 +89,7 @@ function materialize(row, review, captures) {
       const observedAt = x.observed_at || x.observedAt;
       const urls = [x.source_url,x.sourceUrl].filter(Boolean);
       const quote = quotes.some(y=>y.quote === x.statement) || (x.kind==='identity_observation' &&
-        require('./scoutIntakeIdentity').observation(require('./scoutQueueIntake').visible(text).body,
-          {name:row.company,location:row.location})===x.statement);
+        association.quote===x.statement);
       need((fact || quote) && x.source === p.sourceSystem && instant(observedAt) <= instant(review.verifiedAt) &&
         (urls.length || quote) && urls.every(url=>url === p.sourceUrl) &&
         (!x.sourceRecordId || x.sourceRecordId === p.sourceRecordId) &&
@@ -104,6 +107,7 @@ function materialize(row, review, captures) {
       records.push({id,body,metadata});
     }
   }
+  need(identity.bound(observations),'intake_identity');
   const evidence = records.map(({id,body})=>({id,...body}));
   need(Q.hasSubstantiveBuyerEvidence(Q.normalizedEvidenceRows({evidence})), 'insufficient_verified');
   return {records,evidence};

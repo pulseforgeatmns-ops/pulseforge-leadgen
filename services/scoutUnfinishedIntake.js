@@ -2,6 +2,75 @@
 
 const P=require('./scoutQueueRecoveryPolicy');
 const I=require('./scoutIntakeIdentity');
+const {candidateKey}=require('./scoutCandidateTickets');
+const {hash}=require('./scoutBoundedAcquisitionBudget');
+const {parseCompletionState}=require('./scoutFacilityBuyerEvidenceCompletion');
+const {parseNotesPayload}=require('../utils/scoutUnenrichedQueueHygiene');
+
+function queueHold(row,identity) {
+  const notes=row.notes || '';
+  const research=parseCompletionState(notes);
+  if(research.autonomousExhausted) return 'queue_research_exhausted';
+  if(research.attempts || research.lastResearchAt || research.pathsAttempted.length || research.crawlComplete)
+    return 'queue_research_attempted';
+  // A broken or repeated marker cannot turn an existing decision into a
+  // pristine record. Only untouched discovery provenance can be carried on.
+  if(/operator[ _-]?(?:hold|review)|manual[ _-]?review/i.test(notes)) return 'queue_operator_review';
+  if(/business_evidence|buyer_evidence_completion/i.test(notes)) return 'queue_evidence_reconciliation_required';
+  if(/terminal|decision|pending_contact|suppressed|quarantine/i.test(notes)) return 'queue_prior_disposition';
+  const [intro,...markers]=notes.split('|').map(x=>x.trim());
+  if(intro && !/^(?:Discovered by Max-directed Scout inventory replenishment; no contact performed\.|Discovered; unfinished qualification|Unfinished discovery|Discovery)$/i.test(intro))
+    return 'queue_notes_unrecognized';
+  if(markers.length) {
+    const provenance=parseNotesPayload(notes,'discovery');
+    if(markers.length!==1 || !provenance) return 'queue_notes_unrecognized';
+    if((provenance.candidateKey && provenance.candidateKey!==identity.candidateKey) ||
+       ((provenance.placeId || provenance.place_id) && candidateKey(provenance)!==identity.candidateKey))
+      return 'queue_identity_uncertain';
+  }
+  return null;
+}
+
+const workId=row=>JSON.stringify([row.search_fingerprint,row.plan_version,row.ticket_version,row.candidate_key]);
+
+async function discovery(db,ctx,identity,matches,trace,block) {
+  const key=identity.candidateKey;
+  if(!key) block('missing_canonical_identity');
+  trace.candidateKey=key;
+  // Ticket scopes include a search and plan. The provider identity does not.
+  // Lock before reading membership, in the same order as the ticket writer.
+  const {rows:work}=await db.query(`SELECT * FROM scout_candidate_work WHERE tenant_id='10'
+    AND candidate_key=$1 ORDER BY search_fingerprint,plan_version,ticket_version FOR UPDATE`,[key]);
+  const all=(await db.query("SELECT * FROM scout_candidate_memberships WHERE tenant_id='10'")).rows;
+  const members=[];
+  for(const row of all) {
+    const raw=row.raw_candidate;
+    const ids=[raw.placeId,raw.place_id].filter(x=>typeof x==='string' && x);
+    const samePlace=ids.some(id=>hash(id)===identity.place);
+    if(row.candidate_key!==key && !samePlace) {
+      if(!ids.length && matches(raw)) block('unresolved_discovery_identity');
+      continue;
+    }
+    if(!samePlace || ids.some(id=>hash(id)!==identity.place) || candidateKey(raw)!==key || row.candidate_key!==key)
+      block('conflicting_discovery_identity');
+    members.push(row);
+  }
+  trace.memberships=members.map(row=>({searchFingerprint:row.search_fingerprint,planVersion:row.plan_version,
+    ticketVersion:row.ticket_version,candidateKey:row.candidate_key}));
+  const locked=new Set(work.map(workId)), linked=new Set(members.map(workId));
+  for(const row of work) {
+    if(row.state!=='pending' || String(row.attempts)!=='0' || row.reason!=null || row.dependency_key!=null ||
+       row.claim_token!=null || row.lease_until!=null || row.claim_revision!=null ||
+       row.last_completion_token!=null || row.last_completion_outcome!=null || row.last_completion_revision!=null ||
+       row.outcome_evidence!=null || !row.next_attempt_at || !(+new Date(row.next_attempt_at)<=+ctx.now))
+      block('discovery_work_not_unattempted_pending');
+  }
+  if(locked.size!==linked.size || members.some(m=>!locked.has(workId(m)))) block('discovery_work_unlinked');
+  const actions=await db.query(`SELECT 1 FROM agent_actions WHERE client_id=10
+    AND action_type='scout_acquisition_operator_review' AND payload->>'candidateKey'=$1 LIMIT 1`,[key]);
+  if(actions.rowCount) block('discovery_operator_review');
+}
+
 const {ownershipNameKey:nameKey,ownershipDomain:host}=require('./governedOutboundStore');
 
 // This path is called only inside the autonomous fenced, locked intake. It
@@ -26,34 +95,23 @@ async function check(db,ctx,company,claim) {
   const research=(await db.query("SELECT * FROM scout_research_candidates WHERE tenant_id='10'")).rows.filter(matches);
   trace.researchIds=research.map(row=>String(row.id || row.domain));
   if(research.length) block('research_reconciliation_required');
-  const memberships=(await db.query("SELECT * FROM scout_candidate_memberships WHERE tenant_id='10'")).rows
-    .filter(row=>matches(row.raw_candidate));
-  trace.memberships=memberships.map(row=>({searchFingerprint:row.search_fingerprint,planVersion:row.plan_version,
-    ticketVersion:row.ticket_version,candidateKey:row.candidate_key}));
-  // All matched work must be explicitly pending and never attempted. Missing
-  // state is uncertainty, not permission to infer a new candidate.
-  for(const member of trace.memberships) {
-    const {rows}=await db.query(`SELECT * FROM scout_candidate_work WHERE tenant_id='10'
-      AND search_fingerprint=$1 AND plan_version=$2 AND ticket_version=$3 AND candidate_key=$4 FOR UPDATE`,
-    [member.searchFingerprint,member.planVersion,member.ticketVersion,member.candidateKey]);
-    if(rows.length!==1 || rows[0].state!=='pending' || Number(rows[0].attempts)!==0 ||
-      rows[0].reason || rows[0].claim_token || rows[0].last_completion_token || rows[0].outcome_evidence ||
-      !rows[0].next_attempt_at || +new Date(rows[0].next_attempt_at)>+ctx.now)
-      block('discovery_work_not_unattempted_pending');
-  }
+  await discovery(db,ctx,claim.identity,matches,trace,block);
   if(queue.length>1) block('ambiguous_queue_identity');
   const row=queue[0] ? (await db.query('SELECT * FROM scout_unenriched WHERE client_id=10 AND id=$1 FOR UPDATE',[queue[0].id])).rows[0] : null;
   if(queue.length && !row) block('queue_identity_changed');
-  if(row && (!I.same({name:row.company,domain:host(row.domain || row.website_url),location:row.location},company) ||
-    row.source!=='max_buffer_replenishment' || row.enrichment_attempts!==0 || row.last_attempt_at ||
-    !ctx.verticals.includes(row.vertical) || /queue_terminal:|geography_terminal|pending_contact_resolution:|_decision\s*:/i.test(row.notes || '') ||
-    /^(?:Policy-governed|Operator-reviewed) ordinary Scout intake\./.test(row.notes || '')))
-    block('queue_not_untouched_eligible');
-  const keys=Object.values(claim.identity);
+  if(row) {
+    if(!I.same({name:row.company,domain:host(row.domain || row.website_url),location:row.location},company) ||
+      (row.website_url && host(row.website_url)!==company.domain)) block('queue_identity_uncertain');
+    const hold=queueHold(row,claim.identity);
+    if(hold) block(hold);
+    if(row.source!=='max_buffer_replenishment' || row.enrichment_attempts!==0 || row.last_attempt_at ||
+       !ctx.verticals.includes(row.vertical) || (company.vertical && company.vertical!==row.vertical))
+      block('queue_not_untouched_eligible');
+  }
+  const keys=[claim.identity.place,claim.identity.candidateKey];
   const historical=await db.query(`SELECT id,event_type FROM acquisition_outbound_events
     WHERE tenant_id='10' AND event_type=ANY($1::text[]) AND (
-      payload#>>'{identity,place}'=ANY($2::text[]) OR payload#>>'{identity,domain}'=ANY($2::text[])
-      OR payload#>>'{identity,name}'=ANY($2::text[]) OR payload#>>'{identity,premises}'=ANY($2::text[])
+      payload#>>'{identity,place}'=ANY($2::text[]) OR payload#>>'{identity,candidateKey}'=ANY($2::text[])
       OR payload->>'queueId'=ANY($3::text[]) OR strpos(lower(payload::text),$4)>0)
       AND NOT (event_type='scout_autonomous_candidate' AND payload->>'fence'=$5)`,[
     ['scout_autonomous_candidate','scout_autonomous_admission','scout_autonomous_handoff','scout_autonomous_promotion',
@@ -65,7 +123,7 @@ async function check(db,ctx,company,claim) {
     block('prior_attempt_or_intake');
   }
   const priorDecision=await db.query(`SELECT 1 FROM acquisition_candidate_decisions
-    WHERE tenant_id='10' AND candidate_id=ANY($1::text[]) LIMIT 1`,[trace.queueIds]);
+    WHERE tenant_id='10' AND candidate_id=ANY($1::text[]) LIMIT 1`,[[...trace.queueIds,...keys]]);
   if(priorDecision.rowCount) block('prior_queue_decision');
   const identityPredicate="strpos(lower(data),$1)>0 OR " +
     "strpos(' '||regexp_replace(lower(data),'[^a-z0-9]+',' ','g')||' ',' '||$2||' ')>0";
@@ -83,8 +141,9 @@ async function check(db,ctx,company,claim) {
   const attempts=await db.query(`SELECT id,provider,status FROM
     (SELECT id,provider,status,usage::text AS data,usage FROM api_usage_events WHERE tenant_id=10) p
     WHERE usage->>'slot'=ANY($3::text[]) OR usage->>'queueId'=ANY($3::text[]) OR
-      usage->>'candidateId'=ANY($3::text[]) OR ${identityPredicate}`,
-  [company.domain,I.words(company.name),trace.queueIds]);
+      usage->>'candidateId'=ANY($3::text[]) OR usage->>'candidateKey'=ANY($3::text[])
+      OR usage#>>'{identity,place}'=ANY($3::text[]) OR ${identityPredicate}`,
+  [company.domain,I.words(company.name),[...trace.queueIds,...keys]]);
   if(attempts.rowCount) {trace.providerAttempts=attempts.rows;block('prior_provider_attempt')}
   // Queue quarantine checks bind an actual row. New queue identities are
   // checked by P.evaluate in the same admission transaction, before any paid
@@ -98,16 +157,18 @@ async function check(db,ctx,company,claim) {
 async function complete(db,reference,claim,queueId,decisionId) {
   const seen=new Set();
   for(const member of reference.trace.memberships) {
+    P.requireGate(member.candidateKey && member.candidateKey===reference.trace.candidateKey,'unfinished_identity_changed');
     const key=JSON.stringify(member);
     if(seen.has(key)) continue;
     seen.add(key);
     const updated=await db.query(`UPDATE scout_candidate_work SET state='handled',reason='autonomous_qualification_completed',
       next_attempt_at=NULL,updated_at=clock_timestamp(),outcome_evidence=$5
       WHERE tenant_id='10' AND search_fingerprint=$1 AND plan_version=$2 AND ticket_version=$3 AND candidate_key=$4
-        AND state='pending' AND attempts=0 AND claim_token IS NULL`,
+        AND state='pending' AND attempts=0 AND claim_token IS NULL AND reason IS NULL
+        AND dependency_key IS NULL AND last_completion_token IS NULL AND outcome_evidence IS NULL`,
     [member.searchFingerprint,member.planVersion,member.ticketVersion,member.candidateKey,
       {stage:'first_party_qualification',queueId,decisionId,authority:claim.authority,fence:claim.fence}]);
     P.requireGate(updated.rowCount===1,'unfinished_stage_changed');
   }
 }
-module.exports={check,complete};
+module.exports={check,complete,queueHold};

@@ -16,8 +16,10 @@ module.exports=async function exercise({sub,db,ctx,adminQ}) {
         await c.query('SAVEPOINT history_case');
         const company={name:'Synthetic History '+(++n),domain:'history'+n+'.example.org',
           location:(200+n)+' Pine Street, Manchester, NH 03101',website:'https://history'+n+'.example.org/'};
+        const placeId='synthetic-place-'+n;
+        const candidateKey=require('../../services/scoutCandidateTickets').candidateKey({placeId});
         const claim={stage:'first_party_qualification',fence:'new-reviewed-fence',identity:{
-          place:hash(['place',n]),domain:hash(company.domain),name:hash(company.name),premises:hash(company.location)}};
+          place:hash(placeId),candidateKey,domain:hash(company.domain),name:hash(company.name),premises:hash(company.location)}};
         const q=async(s,args)=>(await c.query(s,args)).rows;
         const queue=async(attempts=0,notes='Unfinished discovery')=>(await q(`INSERT INTO scout_unenriched
           (client_id,company,domain,website_url,location,vertical,source,enrichment_attempts,notes)
@@ -25,13 +27,13 @@ module.exports=async function exercise({sub,db,ctx,adminQ}) {
         [company.name,company.domain,company.website,company.location,attempts,notes]))[0];
         const membership=async(state='pending',attempts=0)=>{
           await q(`INSERT INTO scout_candidate_work(tenant_id,search_fingerprint,plan_version,ticket_version,candidate_key,state,attempts)
-            VALUES('10',$1,'v1','v1',$2,$3,$4)`,['search'+n,'candidate'+n,state,attempts]);
+            VALUES('10',$1,'v1','v1',$2,$3,$4)`,['search'+n,candidateKey,state,attempts]);
           await q(`INSERT INTO scout_query_checkpoints(tenant_id,search_fingerprint,query_key,plan_version,state,candidates)
             VALUES('10',$1,'query','v1','fetched','[]')`,['search'+n]);
           await q(`INSERT INTO scout_candidate_memberships(tenant_id,search_fingerprint,plan_version,ticket_version,
             candidate_key,query_key,payload_hash,ordinal,member_key,raw_candidate)
             VALUES('10',$1,'v1','v1',$2,'query','payload',0,'member',$3)`,
-          ['search'+n,'candidate'+n,{name:company.name,domain:company.domain,location:company.location}]);
+          ['search'+n,candidateKey,{placeId,name:company.name,domain:company.domain,location:company.location}]);
         };
         try {
           await seed({q,company,claim,queue,membership});
