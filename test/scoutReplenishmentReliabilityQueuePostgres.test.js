@@ -117,6 +117,20 @@ const review026D={
 for(const key of Object.keys(review026D))
   test('Independent 026D '+key,{timeout:120000},t=>fixture(t,true,false,'probe-d-'+key));
 
+// Independent 026E. Separate restricted fixture per scenario. Every target uses a full identity card.
+const review026E={
+  'batch-formatted':1, 'batch-digits':1, 'batch-identical':1, 'batch-extended':1,
+  'full-street':1, 'short-same':1, 'short-different':0,
+  'area-formatted':1, 'area-digits':1, 'plain':1, 'bullet-list':1,
+  'own-name':1, 'foreign-name':0,
+  'local-clause':1, 'foreign-clause':0, 'foreign-upper':0, 'foreign-simple':0,
+  'active':1, 'closed':0, 'negative-buyer':0,
+  'ticket-identical':0, 'ticket-extended':0, 'ticket-distinct':1,
+  'cycle-identical':1, 'cycle-extended':1, 'cycle-distinct':1,
+};
+for(const key of Object.keys(review026E))
+  test('Independent 026E '+key,{timeout:120000},t=>fixture(t,true,false,'probe-e-'+key));
+
 async function fixture(t,intakeOnly,early=false,autonomous=false) {
   const server = await startDisposablePostgres('scout-queue-');
   assert.equal(new URL(server.connectionString).hostname,'127.0.0.1');
@@ -1196,6 +1210,70 @@ async function fixture(t,intakeOnly,early=false,autonomous=false) {
           [{candidateKey:ticketAPI.candidateKey({placeId}),company:'Maple Works'}]);
       }
     }
+    const eCase=probe && probe.startsWith('e-') && probe.slice(2);
+    const eBatch=eCase && eCase.startsWith('batch-');
+    const eProtected=eBatch && ['batch-identical','batch-extended'].includes(eCase);
+    if(eBatch) {
+      const firstFive=[maple,...['Alder','Elm','Pine','Aspen'].map((label,i)=>({
+        ...maple,id:'new-'+i,websiteUri:website('site-'+i),displayName:{text:label+' Works'},
+        formattedAddress:(60+i)+' Pine Street, Manchester, NH 03101',
+      }))];
+      places.splice(0,places.length,...firstFive,cedar);
+      if(eProtected) {
+        const previous=firstFive.map((item,i)=>({placeId:'prior-'+i,name:item.displayName.text,
+          domain:new URL(item.websiteUri).hostname,
+          location:item.formattedAddress+(eCase==='batch-extended'?'-1234':'')}));
+        await q(`INSERT INTO scout_query_checkpoints
+          (tenant_id,search_fingerprint,query_key,plan_version,state,candidates)
+          VALUES('10','old-search','batch','v1','fetched',$1::jsonb)`,[JSON.stringify(previous)]);
+        const old=ticketAPI.createCandidateTicketStore({pool:db,tenantId:'10',fingerprint:'old-search',
+          planVersion:'v1',ticketVersion:'v1'});
+        await old.transferQuery('batch');
+        assert.equal((await old.claimDue({dependencyKey:'initial'})).length,5);
+      }
+    }
+    const eCycle=eCase && eCase.startsWith('cycle-');
+    const eHeld=eCycle && eCase!=='cycle-distinct';
+    const eRead=()=>q("SELECT * FROM scout_candidate_work WHERE tenant_id='10' AND search_fingerprint='old-search'");
+    let eBefore;
+    if(eProtected) {
+      eBefore=await eRead();
+      assert.equal(eBefore.length,5);
+      assert.ok(eBefore.every(x=>x.claim_token));
+    }
+    if(eCase && (eCycle || eCase.startsWith('ticket-'))) {
+      const kind=eCase.split('-')[1];
+      // Start with a real active ticket in a separate search, never a fabricated state.
+      const raw={placeId:'old-id',name:'Maple Works',domain:'one.example.org',location:maple.formattedAddress};
+      if(kind==='extended') raw.location+='-1234';
+      if(kind==='distinct') Object.assign(raw,{name:'Delta Assembly',location:'16 Pine Road, Manchester, NH 03101'});
+      const old=ticketAPI.createCandidateTicketStore({pool:db,tenantId:'10',fingerprint:'old-search',
+        planVersion:'v1',ticketVersion:'v1'});
+      await q(`INSERT INTO scout_query_checkpoints
+        (tenant_id,search_fingerprint,query_key,plan_version,state,candidates)
+        VALUES('10','old-search','query','v1','fetched',$1::jsonb)`,[JSON.stringify([raw])]);
+      await old.transferQuery('query');
+      const initialClaims=await old.claimDue({dependencyKey:'initial'});
+      assert.equal(initialClaims.length,1);
+      assert.equal(initialClaims[0].members[0].placeId,raw.placeId);
+      eBefore=await eRead();
+      assert.ok(eBefore[0].claim_token);
+      const current=await transfer('new-search',maple.id);
+      if(!eCycle) {
+        const summary=await require('../services/scoutQueueEligibilitySummary').loadScoutCandidateWorkSummary(db,10);
+        await tryClaim(current);
+        const outbound=(await q("SELECT * FROM acquisition_outbound_items")).length;
+        sub.diagnostic('E_TICKET '+JSON.stringify({eCase,summary,ticketResults,outbound,initialClaims:initialClaims.length,
+          priorUnchanged:JSON.stringify(await eRead())===JSON.stringify(eBefore),externalAttempts:guard.attempts()}));
+        assert.deepEqual(await eRead(),eBefore);
+        assert.equal(guard.attempts(),0);
+        assert.equal(outbound,0);
+        const n=review026E[eCase];
+        assert.deepEqual([summary.due,ticketResults[0].due,ticketResults[0].claims],[n,n,n]);
+        return;
+      }
+      places.push(cedar);
+    }
     const reviewCase=probe && probe.startsWith('d-') && probe.slice(2);
     const pairedCycle=reviewCase && reviewCase.startsWith('cycle-');
     if(reviewCase && (pairedCycle || reviewCase.startsWith('ticket-'))) {
@@ -1303,6 +1381,43 @@ async function fixture(t,intakeOnly,early=false,autonomous=false) {
     sub.mock.method(web,'httpsTransport',async url=>{
       fetched.push(url.href);
       if(probe) {
+        if(eBatch) {
+          const item=places.find(x=>x.websiteUri===url.href);
+          assert.ok(item);
+          if(eProtected && item!==cedar) return {status:503,body:'Protected work must be skipped.'};
+          const area=eCase==='batch-digits'?'50000':'50,000';
+          return {status:200,body:'<section><h2>'+item.displayName.text+'</h2><address>'+item.formattedAddress+
+            '</address></section><p>We operate a manufacturing facility. Our facilities director manages janitorial contracts.</p>'+
+            (item===cedar?'':'<p>Our production area is '+area+' square feet.</p>')};
+        }
+        if(eCase && !eCycle) {
+          assert.equal(url.href,maple.websiteUri);
+          const card='<section><h2>Maple Works</h2><address>'+maple.formattedAddress+'</address></section>';
+          const op='We operate a manufacturing facility.';
+          const buyer='Our facilities director manages janitorial contracts.';
+          const both='<p>'+op+' '+buyer+'</p>';
+          const text=line=>'<p>'+line+' '+buyer+'</p>';
+          const body={
+            'full-street':text('We operate a manufacturing facility at '+maple.formattedAddress+'.'),
+            'short-same':text('We operate a manufacturing facility at 44 Elm Street.'),
+            'short-different':text('We operate a manufacturing facility at 85 Oak Road.'),
+            'area-formatted':both+'<p>Our production area is 50,000 square feet.</p>',
+            'area-digits':both+'<p>Our production area is 50000 square feet.</p>',
+            'plain':'<p>'+op+'</p><p>'+buyer+'</p>',
+            'bullet-list':'<ul><li>'+op+'</li><li>'+buyer+'</li></ul>',
+            'own-name':text('Our company name is Maple Works. '+op),
+            'foreign-name':text('Our company name is Birch Machines. '+op),
+            'local-clause':text('We operate a manufacturing facility in Manchester that produces custom tooling.'),
+            'foreign-clause':text('We operate a manufacturing facility in Nashua that produces custom tooling.'),
+            'foreign-upper':text('We operate a manufacturing facility in NASHUA.'),
+            'foreign-simple':text('We operate a manufacturing facility in Nashua.'),
+            'active':text('Our manufacturing facility opened in 2024.'),
+            'closed':text('Our manufacturing facility permanently closed in 2024.'),
+            'negative-buyer':'<p>'+op+' We do not have a facilities director or janitorial contracts.</p>',
+          }[eCase];
+          assert.ok(body);
+          return {status:200,body:card+body};
+        }
         if(reviewCase && url.href!==cedar.websiteUri) {
           const loc=maple.formattedAddress;
           const other='85 Oak Road, Nashua, NH 03060';
@@ -1437,6 +1552,39 @@ async function fixture(t,intakeOnly,early=false,autonomous=false) {
       const evidence=(await q('SELECT body FROM knowledge_evidence')).map(r=>r.body.statement);
       sub.diagnostic('REVIEW '+JSON.stringify({probe,status:result.status,reason:result.reason,...counts,
         searches,hunter,bouncer,companies,fetched,rejected,ticketResults,evidence,externalAttempts:guard.attempts()}));
+      if(eCase) {
+        const expected=review026E[eCase];
+        const proof=await q(`SELECT p.email_verified AS verified,c.name AS company,
+          (p.xmin=h.xmin AND c.xmin=h.xmin AND d.xmin=h.xmin AND o.xmin=h.xmin) AS atomic
+          FROM acquisition_outbound_events h
+          JOIN prospects p ON p.id::text=h.payload->>'prospectId'
+          JOIN companies c ON c.id=p.company_id
+          JOIN acquisition_candidate_decisions d ON d.id=h.payload->>'decisionId'
+          JOIN acquisition_outbound_events o ON o.event_type='scout_autonomous_outcome'
+            AND o.payload->>'fence'=h.payload->>'fence' AND o.payload->>'reason'='verified_internal_handoff'
+          WHERE h.event_type='scout_autonomous_handoff'`);
+        const holds=(await events('identity_hold')).map(x=>x.reason);
+        const unchanged=(eCycle || eProtected)?JSON.stringify(eBefore)===JSON.stringify(await eRead()):null;
+        sub.diagnostic('E_PROOF '+JSON.stringify({eCase,proof,holds,priorUnchanged:unchanged}));
+        assert.equal(guard.attempts(),0);
+        assert.equal(counts.outbound,0);
+        assert.equal(searches,1);
+        assert.equal(counts.attempts,1);
+        assert.equal(counts.admissions,expected,'admissions');
+        assert.deepEqual([counts.prospects,counts.handoffs,hunter,bouncer],[expected,expected,expected,expected]);
+        assert.deepEqual(proof,expected?[{verified:true,company:(eHeld || eProtected)?'Cedar Works':'Maple Works',atomic:true}]:[]);
+        if(eBatch) {
+          const site=eProtected?cedar.websiteUri:maple.websiteUri;
+          assert.deepEqual(fetched,[site,site]);
+          if(eProtected) assert.deepEqual(await eRead(),eBefore);
+        }
+        if(eCycle) {
+          assert.deepEqual(await eRead(),eBefore);
+          const site=eHeld?cedar.websiteUri:maple.websiteUri;
+          assert.deepEqual(fetched,[site,site]);
+        }
+        return;
+      }
       if(reviewCase) {
         const expected=review026D[reviewCase];
         const proof=await q(`SELECT p.email_verified AS verified,c.name AS company,
