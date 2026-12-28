@@ -2,6 +2,17 @@
 const { resolveLivingWorkspaceNavigation } = require('./LivingWorkspaceNavigation');
 const { buildLivingWorkspaceSelectionContext, resolveRelatedCompany } = require('./LivingWorkspaceSelectionContext');
 const { buildStructuredResponse } = require('./WorkspaceTypes');
+const { matchFieldDirectives } = require('./SessionDirectiveRegistry');
+
+function startsWithSessionSwitch(command) {
+  // Registry aliases also match mentions. Require the entire switch target
+  // to be a standalone directive, never a pinned title or a later clause.
+  const change = /^(?:switch|change)\s+(?:(?:my|the)\s+)?(?:(?:reasoning|operating|session)\s+)?(?:mode\s+)?to\s+([^.!?;\n]+)/i.exec(command);
+  if (!change || /\b(workspace|presentation|focus|explore|spatial|reveal|follow|selected|related|pinned)\b/i.test(command)) return false;
+  const target = change[1].trim();
+  return matchFieldDirectives(target).some(directive => directive.standalone &&
+    directive.aliases.some(alias => alias.exec(target)?.[0] === target));
+}
 
 function parseSpatialNavigation(question) {
   const original = String(question || '').trim();
@@ -13,6 +24,8 @@ function parseSpatialNavigation(question) {
     && (/^(?:(?:do not|don't|never|not)\s+)?(?:reveal|focus|follow|switch)\b/i.test(command)
       || /\b(selected|pinned|related|relationship|mode|explore|focus|spatial)\b/i.test(command));
   if (!relevant) return null;
+  // Yield the original turn, including follow-up questions, to session planning.
+  if (startsWithSessionSwitch(command)) return null;
   if (/\b(not|never|without|unless|except|but|then|also)\b|don't|[;\n]/i.test(original)) return { kind: 'blocked' };
   // Existing show/explain/summary questions remain investigations. "Show" is
   // navigation only when the operator explicitly requests a composition.
