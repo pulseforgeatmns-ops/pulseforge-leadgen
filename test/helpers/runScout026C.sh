@@ -10,7 +10,7 @@ run() {
   node --require ./test/helpers/denyExternalProviders.cjs --test --test-reporter=tap "$@"
 }
 echo 'Original 76'
-run --test-skip-pattern='SCOUT-P0-026[BCD]|Independent 026[CDEF]' "$queue" test/scoutZeroInventoryIdentity.test.js \
+run --test-skip-pattern='SCOUT-P0-026[BCD]|Independent 026[CDEFG]' "$queue" test/scoutZeroInventoryIdentity.test.js \
   test/scoutReplenishmentReliabilityReviewedSnapshot.test.js test/scoutReplenishmentDecisionDiagnostic.test.js
 echo '026B regressions'
 run --test-name-pattern='SCOUT-P0-026B (?!independent)' "$queue" test/scoutPremisesBinding.test.js

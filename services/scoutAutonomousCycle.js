@@ -122,7 +122,7 @@ async function storedAdmission(db,ctx,claim,promotionId=null) {
   need(records.length===ids.length && hash(records)===binding.evidenceHash &&
     records.every(r=>r.metadata?.businessBinding===admission.businessBinding(row)),'source_changed');
   const evidence=records.map(({id,body})=>({id,...body}));
-  admission.substantiveEvidence(evidence);
+  admission.substantiveEvidence(evidence,row);
   return {row,evidence,admittedAt:decision.decided_at};
 }
 

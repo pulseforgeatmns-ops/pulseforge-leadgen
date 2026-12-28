@@ -1,5 +1,6 @@
 'use strict';
 
+const {classifyStatement,relation,sentences,statementClauses}=require('./scoutQualificationPolarity');
 const {parseDocument,DomUtils}=require('htmlparser2');
 
 function visible(html) {
@@ -7,68 +8,18 @@ function visible(html) {
   for (const element of DomUtils.findAll(n=>['script','style','template','noscript','svg'].includes(n.name) ||
     n.attribs?.hidden!==undefined || n.attribs?.['aria-hidden']==='true' ||
     /(?:display\s*:\s*none|visibility\s*:\s*hidden)/i.test(n.attribs?.style || ''),doc.children)) DomUtils.removeElement(element);
-  const content=node=>node.type==='text'?node.data:(node.children||[]).map(content).join(' ');
+  const content=node=>node.type==='text'?node.data:(node.children||[]).map(child=>{
+    const value=content(child);
+    return /^(?:div|p|h[1-6]|address|li|td|tr|br|section|article|aside|footer|nav|header)$/.test(child.name)?' '+value+' ':value;
+  }).join('');
   return {doc,content,body:content(doc).replace(/\s+/g,' ').trim()};
 }
 
 // Conservative spelling equivalence, never fuzzy company or premises matching.
 const words = value => String(value || '').toLowerCase().replace(/&/g,' and ')
   .replace(/[^a-z0-9]+/g,' ').trim();
-// Match the locality at the state/postal end. Commas before the city
-// can separate any number of building, floor and suite designators.
-function city(location) {
-  const tail=/,\s*([a-z][a-z .'-]*?)(?:,\s*|\s+)(?:nh|new hampshire)\s+\d{5}(?:-\d{4})?(?:,\s*(?:us|usa|united states(?: of america)?))?\s*$/i;
-  return words(tail.exec(String(location || ''))?.[1]);
-}
+const {address,city,postal,complete,compatible,historicalPremises,street,addressEnd}=require('./scoutPremises');
 
-const ordinals='ground first second third fourth fifth sixth seventh eighth ninth tenth eleventh twelfth thirteenth fourteenth fifteenth sixteenth seventeenth eighteenth nineteenth twentieth'.split(' ');
-const floorNumbers=new Map(ordinals.map((word,n)=>[word,n]));
-for(const [i,tens] of 'twenty thirty forty fifty sixty seventy eighty ninety'.split(' ').entries()) {
-  const base=(i+2)*10;
-  floorNumbers.set(tens.replace(/y$/,'ieth'),base);
-  for(let digit=1;digit<=9;digit++) floorNumbers.set(tens+' '+ordinals[digit],base+digit);
-}
-const ordinalFloor=new RegExp('\\b(\\d+(?:st|nd|rd|th)|'+
-  [...floorNumbers.keys()].join('|').replaceAll(' ','[ -]')+') (?:floor|fl)\\b','g');
-// Normalize only a suffix on a numbered street. In particular a business
-// label, a unit identifier or a locality is not a street abbreviation.
-const suffixes={
-  street:'st',road:'rd',avenue:'ave',boulevard:'blvd',drive:'dr',lane:'ln',highway:'hwy',
-  parkway:'pkwy',court:'ct',circle:'cir',terrace:'ter',trail:'trl',place:'pl',
-  turnpike:'tpke',plaza:'plz',expressway:'expy',freeway:'fwy',square:'sq',way:'way',
-};
-const longForms=new Map(Object.entries(suffixes).map(([long,short])=>[short,long]));
-const endings=[...new Set([...Object.keys(suffixes),...longForms.keys()])].join('|');
-const street=new RegExp('\\b(\\d+[a-z]? (?:[a-z0-9-]+ ){1,7}?)('+endings+')\\b(?! (?:ft|foot|feet|meters?|metres?|'+endings+')\\b)','g');
-const addressEnd=new RegExp('\\b(?:[a-z]{2} \\d{5}(?: \\d{4})?|'+endings+')$');
-function address(value) {
-  // Preserve internal hyphens. In particular 7-A and 7-B must never both
-  // be tokenized as a bare 7. Normalize the floor before checking units.
-  return String(value || '').toLowerCase().replace(/&/g,' and ')
-    .replace(/\b(suite|ste|unit|apt|room|rm|building|bldg|floor|fl)\.?\s*#\s*/g,'$1 ')
-    .replace(/#\s*([a-z0-9]+)/g,' ste $1')
-    .replace(/[‐‑‒–—]/g,'-').replace(/\b(\d{5})-(\d{4})\b/g,'$1 $2')
-    .replace(/[^a-z0-9-]+/g,' ').trim()
-    .replace(ordinalFloor,(_,ordinal)=>'floor '+(/^\d/.test(ordinal)?parseInt(ordinal,10):floorNumbers.get(ordinal.replace('-',' '))))
-    .replace(/\bnew hampshire\b/g,'nh')
-    .replace(/\bbldg\b/g,'building').replace(/\brm\b/g,'room').replace(/\bfl\b/g,'floor')
-    .replace(/\bunited states(?: of america)?\b|\busa\b|\bus$/g,'')
-    .replace(/\bsuite\b/g,'ste')
-    .replace(/\s+/g,' ').trim()
-    .replace(street,(_,prefix,ending)=>prefix+(suffixes[ending] || ending));
-}
-
-// Pre-existing receipts can contain just a digest of the old spelling.
-// Expand for exclusion lookups only. Never write aliases back to history,
-// match partial fields or use a historical spelling to authorize reuse.
-function historicalPremises(location) {
-  const full=address(location);
-  const long=full.replace(street,(_,prefix,ending)=>prefix+(longForms.get(ending) || ending));
-  const legacy=text=>text.replace(/\b(street|road|avenue|boulevard|drive|lane|highway)\b/g,word=>suffixes[word]);
-  const variants=new Set([full,long,legacy(full),legacy(long)]);
-  for(const value of [...variants]) variants.add(value.replace(/( nh \d{5}) \d{4}$/,'$1'));
-  return [...variants];
-}
 function name(value,location) {
   let result=words(value);
   const locality=city(location);
@@ -102,24 +53,6 @@ function units(value, addressLine=false) {
   return result;
 }
 
-// Keep the full normalized and raw address for evidence. The ZIP5 form
-// is a collision key, never permission to merge records. Compare every
-// observed extension together, since compatibility is not transitive.
-function postal(location) {
-  const full=address(location);
-  const match=/^(.* nh \d{5})(?:-(.*)| (\d[\d -]*))?$/.exec(full);
-  if(!match) return {key:full,extension:null,ambiguous:false};
-  const extension=match[2] || match[3] || null;
-  return {key:match[1],extension,ambiguous:match[2]!==undefined || (!!extension && !/^\d{4}$/.test(extension))};
-}
-function compatible(a,b) {
-  const x=postal(a), y=postal(b);
-  return x.key===y.key && !x.ambiguous && !y.ambiguous &&
-    (!x.extension || !y.extension || x.extension===y.extension);
-}
-function complete(location) {
-  return /^\d+[a-z]? .+ [a-z]+ nh \d{5}(?: \d{4})?$/.test(address(location));
-}
 // Identity is a relation within one visible location block. Flattened page
 // text is only useful for detecting contradictions, never for joining fields.
 function topicHeading(line) {
@@ -132,7 +65,7 @@ function inspect(page,company) {
   const business=name(company.name,company.location);
   const none={quote:null,conflict:false};
   const conflict={quote:null,conflict:true};
-  if(!business || !complete(location)) return none;
+  if(!business || !complete(company.location)) return none;
   const label=value=>{
     const exact=words(value).replace(/(?:\s+(?:llc|incorporated|inc|corporation|corp|ltd))+$/,'');
     return exact===business || name(value,company.location)===business;
@@ -166,7 +99,7 @@ function inspect(page,company) {
   if(observedUnits.some(u=>!expectedUnits.includes(u))) return conflict;
   // Compare full sites before examining other references. A repeated
   // ZIP5 can never reconcile two different four-digit extensions.
-  const expected=postal(location);
+  const expected=postal(company.location);
   const extensions=new Set(expected.extension?[expected.extension]:[]);
   const physical=address(body);
   const site=new RegExp('(?:^| )'+expected.key+'(?: (\\d{4}))?(?= |$)','g');
@@ -197,9 +130,19 @@ function inspect(page,company) {
   }
   // Resolve the location against the expected city before permitting
   // trailing prose. This works for mixed case and multiword place names.
-  const cityStatement=/\b(?:(?:facility|facilities|plant|factory|warehouse|operations|worksite|premises|office|site)(?: is| are)?(?: located| based| operational| active)?|located|based|operates?|operating|runs?)(?: (?:exclusively|only|solely|strictly))? (?:in|from) (?:(?:exclusively|only|solely) )?/g;
-  for(const sentence of body.split(/[.!?;]+/)) {
+  const cityStatement=/\b(?:(?:facility|facilities|campus|plant|factory|warehouse|operations|worksite|premises|office|site)(?: is| are)?(?: located| based| operational| active)?|located|based|operates?|operating|runs?)(?: (?:exclusively|only|solely|strictly))? (?:in|from) (?:(?:exclusively|only|solely) )?/g;
+  // A site may also be identified by a pre-nominal town, for example
+  // "on our [town] campus". Descriptive facility types carry no location.
+  const namedSite=/\b(?:at|on|in|inside|from|within) (?:our |the |this )?([a-z-]+(?: [a-z-]+){0,4}?) (?:campus|plant|facility|factory|warehouse|site|office)\b/g;
+  for(const sentence of sentences(body).flatMap(statementClauses)) {
     const normalized=address(sentence);
+    // Also check a named site used directly as the object of the
+    // operator, e.g. "our [town] manufacturing plant".
+    const namedObject=/\b(?:operates?|runs?) (?:our|the) ([a-z-]+(?: [a-z-]+){0,3}?) (?:manufacturing |production |industrial )?(?:plant|facility|campus|warehouse)\b/g;
+    for(const [,words] of [...normalized.matchAll(namedSite),...normalized.matchAll(namedObject)]) {
+      const place=words.replace(/(?:^| )(?:industrial|commercial|production|manufacturing|distribution|main|corporate|new|office|processing|assembly|large|small|regional|primary|only|current|modern|local|existing|first)$/,'').trim();
+      if(place && place!==locality && !/^(?:our|the|this|a|an|that)$/.test(place)) return conflict;
+    }
     if(/\b(?:facility|facilities|plant|factory|warehouse|operations|worksite|premises|office|site|located|based|operates?)(?: is| are)?(?: located| based)?(?: exclusively| only| solely)? outside\b/.test(normalized))
       return conflict;
     for(const match of normalized.matchAll(cityStatement)) {
@@ -235,7 +178,7 @@ function inspect(page,company) {
     const headings=siblings.filter(n=>/^h[1-6]$/.test(n.name));
     if(mentionsSite && headings.some(h=>!label(clean(h)) && !topicHeading(clean(h)))) return conflict;
     if(!previous || !/^(?:h[1-6]|p|strong)$/.test(previous.name) || !label(clean(previous))) continue;
-    if(!compatible(normalized,location)) return conflict;
+    if(!compatible(line,company.location)) return conflict;
     quotes.push(clean(previous)+' '+line);
   }
   // Each accepted quote has independently matched both the canonical
@@ -254,34 +197,62 @@ function matches(page,company) {
   return !!observation(page,company);
 }
 function same(a,b) {
-  return a.domain===b.domain && name(a.name,a.location)===name(b.name,b.location) &&
+  const business=name(a.name,a.location);
+  return !!business && !!a.domain && a.domain===b.domain && business===name(b.name,b.location) &&
     compatible(a.location,b.location);
 }
 
 // Only use paragraphs with an attributable subject. Never feed a flattened
 // directory to the loose first-person extractor. Keep the original document
 // for the premises check and the original bytes for snapshot verification.
+function speaker(company) {
+  const target=company && name(company.name || company.company,company.location);
+  return value=>!!target && name(value,company.location)===target;
+}
+
+// Visible first-party notices are negative evidence even when they are
+// outside the main content. Quoted third-party speech cannot testify for
+// the business. Never feed the removed regions to the positive extractor.
+function contradictoryNotice({doc,content},own) {
+  for(const quoted of DomUtils.findAll(n=>/^(?:blockquote|q|cite)$/.test(n.name),doc.children))
+    DomUtils.removeElement(quoted);
+  for(const region of DomUtils.findAll(n=>/^(?:footer|aside|nav|form)$/.test(n.name),doc.children)) {
+    for(const sentence of sentences(content(region).replace(/\s+/g,' '))) {
+      if(!classifyStatement(sentence,own).contradiction) continue;
+      const introduction=sentence.match(/^(.+?)\s+(?:has|have|is|are|was|closed|ceased|permanently)\b/i);
+      const owner=introduction?.[1].split(/['’]s\b/)[0];
+      if(!introduction || /\b(?:our|we|this|the|all|no|closed|permanently)\b/i.test(introduction[1]) ||
+        !own || own(owner)) return true;
+    }
+  }
+  return false;
+}
+
+function removeBoilerplate(doc) {
+  for(const node of DomUtils.findAll(n=>/^(?:nav|footer|aside|blockquote|q|cite|form|template)$/.test(n.name),doc.children))
+    DomUtils.removeElement(node);
+}
+
 function qualificationPage(html,company) {
   const page=visible(html);
   const association=inspect(page,company);
   const {doc,content}=page;
   const target=name(company.name,company.location);
-  const own=value=>name(value,company.location)===target;
+  const own=speaker(company);
   const ambiguous={association:{quote:null,conflict:true},body:'',fragments:[]};
-  if(association.conflict || !target) return ambiguous;
+  if(association.conflict || !target || contradictoryNotice(page,own)) return ambiguous;
 
   const section=/^(?:about(?: us)?|(?:business |office |visiting )?hours|contact(?: us)?|locations?|our (?:company|team|services|facilities|locations)|services|what we do)$/;
   // Footer identity was checked above, before removing boilerplate. It
   // cannot donate operational or buyer statements to the main content.
-  for(const node of DomUtils.findAll(n=>/^(?:nav|footer|aside|blockquote|q|cite|form|template)$/.test(n.name),doc.children))
-    DomUtils.removeElement(node);
+  removeBoilerplate(doc);
 
   // Preserve inline emphasis within a sentence. A break or a block boundary
   // ends the current fragment, even when the previous label lacks punctuation.
   const lines=[];
   let parts=[];
   function flush() {
-    const line=parts.join(' ').replace(/\s+/g,' ').trim();
+    const line=parts.join('').replace(/\s+/g,' ').trim();
     if(line) lines.push({line});
     parts=[];
   }
@@ -315,7 +286,6 @@ function qualificationPage(html,company) {
   flush();
 
   const fragments=[];
-  const actor=/^(.{1,160}?)\s+(?:operates?|owns?|runs?|manages?|awards?|purchases?|procures?|contracts? for|outsources?|issues?|seeks?|oversees?|provides?|offers?|is responsible for)\b/i;
   const role=/^(?:we|(?:our|the)(?: (?:facilities|maintenance|operations|purchasing|procurement))? (?:company|team|organization|manager|director|department|office))$/i;
   const claim=/\b(?:manufactur\w*|distribution|warehouse|facilit(?:y|ies)|plant|janitorial|cleaning|procurement|purchas\w*|vendors?|contracts?|rfps?|bids?|outsourc\w*)\b/i;
   // A short standalone name can introduce another speaker even if it ends
@@ -330,13 +300,12 @@ function qualificationPage(html,company) {
   const clause=/\s*(?:[,;:|–—()]|\s+-\s+|\s+(?:who|which|and|based in|located in|specializing in)\b)/i;
   const proper=value=>title.test(value) || /^[A-Z][\w&'’-]+\.?$/.test(value);
   const declaration=/\b(?:our|the) (?:registered |legal |trading )?(?:(?:business|company|organization|corporate|trade)(?:'s|’s)? )?name\s*(?:is\b|[:–—-])\s*(.+)/i;
-  const {classifyStatement,statementClauses}=require('./scoutQualificationPolarity');
   let possibleLabel=false;
   for(const {line,heading,boundary} of lines) {
     if(boundary) {possibleLabel=true;continue}
     if(!line) continue;
     if(own(line)) {possibleLabel=false;continue}
-    const lineAssessment=classifyStatement(line);
+    const lineAssessment=classifyStatement(line,own);
     if(lineAssessment.contradiction) return ambiguous;
     if(lineAssessment.accessOnly && !declaration.test(line)) continue;
     if(section.test(words(line)) || serviceTopic(line)) continue;
@@ -346,16 +315,16 @@ function qualificationPage(html,company) {
       if(!topicHeading(line)) possibleLabel=true;
       continue;
     }
-    const clauses=line.split(/(?<=[.!?])\s+/).flatMap(statementClauses);
+    const clauses=sentences(line).flatMap(statementClauses);
     for(const sentence of clauses) {
       if(own(sentence)) {possibleLabel=false;continue}
       const declared=declaration.exec(sentence)?.[1];
       if(declared && !own(declared) && !own(declared.split(clause)[0])) return ambiguous;
-      const assessment=classifyStatement(sentence);
+      const assessment=classifyStatement(sentence,own);
       if(assessment.accessOnly) continue;
-      const subject=actor.exec(sentence)?.[1];
+      const subject=relation(sentence)?.subject;
       const self=/^(?:we|our)\b/i.test(sentence);
-      const introduction=intro.exec(sentence)?.[1];
+      const introduction=assessment.current && /^we$/i.test(subject || '') ? null : intro.exec(sentence)?.[1];
       if(introduction) {
         const speaker=introduction.replace(/^(?:the |a |an )?(?:team|people|staff|employees|division|operators|crew) (?:at|of|from|for)\s+/i,'');
         const who=speaker.split(clause)[0].trim();
@@ -386,7 +355,7 @@ function qualificationPage(html,company) {
       !/^(?:we|our)\b/i.test(line) && !section.test(words(line));
   }
   const body=content(doc).replace(/\s+/g,' ').trim();
-  return {association,body,fragments};
+  return {association,body,fragments,own};
 }
 
 // Use the same statement boundaries for discovery, replay and admission.
@@ -396,8 +365,9 @@ function statements(page,url,domain) {
   const {extractFirstPartyBusinessObservations}=require('../utils/websiteFirstPartyBusinessEvidence');
   const sources=page.fragments.map(line=>({url,text:'<p>'+line.replace(/&/g,'&amp;')
     .replace(/</g,'&lt;').replace(/>/g,'&gt;')+'</p>'}));
-  const facts=extractFacilityBuyerStatements(sources,domain);
-  const quotes=sources.flatMap(source=>extractFirstPartyBusinessObservations([source],domain)||[]);
+  const facts=extractFacilityBuyerStatements(sources,domain,page.own);
+  const quotes=sources.flatMap(source=>extractFirstPartyBusinessObservations([source],domain)||[])
+    .filter(observation=>page.fragments.includes(observation.quote));
   return {facts,quotes};
 }
-module.exports={historicalPremises,postal,compatible,visible,words,city,address,name,displayName,inspect,bound,matches,observation,same,complete,qualificationPage,statements};
+module.exports={speaker,contradictoryNotice,removeBoilerplate,historicalPremises,postal,compatible,visible,words,city,address,name,displayName,inspect,bound,matches,observation,same,complete,qualificationPage,statements};

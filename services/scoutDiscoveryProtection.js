@@ -6,14 +6,19 @@ const identity=require('./scoutIntakeIdentity');
 // The original page receipt stores hash(placeId), including JSON quoting.
 const digest=value=>createHash('sha256').update(JSON.stringify(value)).digest('hex');
 
-function premisesKey(raw) {
+function businessFacts(raw) {
   const location=raw.location || raw.address || raw.formattedAddress;
-  const {key}=identity.postal(location);
-  if(!identity.complete(key)) return null;
   const name=identity.name(raw.name || raw.companyName || raw.company || raw.displayName?.text,location);
   const domain=require('./governedOutboundStore').ownershipDomain(raw.domain || raw.website || raw.website_url || raw.websiteUri);
   if(!name || !domain || !domain.includes('.')) return null;
-  return digest([name,domain,key]);
+  return {name,domain,location};
+}
+function premisesKey(raw) {
+  const facts=businessFacts(raw);
+  if(!facts) return null;
+  const {name,domain,location}=facts;
+  const {key}=identity.postal(location);
+  return key ? digest([name,domain,key]) : null;
 }
 
 // The lock protects only the short transactions that publish a new membership,
@@ -25,11 +30,26 @@ async function lock(db) {
 
 async function history(db,knownMembers) {
   const places=new Map(), businesses=new Map(), excluded=new Set(), attempted=new Set();
+  // An unresolved prior address can hold a matching business for
+  // reconciliation, but cannot establish equivalence or transfer work.
+  const uncertain=new Set();
+  function organization(raw) {
+    const facts=businessFacts(raw);
+    return facts && digest([facts.name,facts.domain]);
+  }
+  function rememberIncomplete(raw) {
+    const org=organization(raw);
+    if(org) uncertain.add(org);
+  }
   function observe(raw,place,key) {
     if(!place) return;
     if(key) places.set(place,key);
     const business=premisesKey(raw);
-    if(!business) return;
+    if(!business) {
+      rememberIncomplete(raw);
+      if(key && businessFacts(raw)) excluded.add(key);
+      return;
+    }
     let group=businesses.get(business);
     if(!group) businesses.set(business,group={ids:new Set(),extensions:new Set(),ambiguous:false});
     group.ids.add(place);
@@ -61,6 +81,7 @@ async function history(db,knownMembers) {
     if(payload?.candidateKey) excluded.add(payload.candidateKey);
     const business=payload && premisesKey(payload);
     if(business) heldBusinesses.add(business);
+    else if(payload) rememberIncomplete(payload);
   }
   for(const place of attempted) if(places.has(place)) excluded.add(places.get(place));
   const conflicts=new Map();
@@ -76,7 +97,7 @@ async function history(db,knownMembers) {
     // An already disputed ID cannot shed its hold by changing the listing.
     if(conflicts.has(place)) return conflicts.get(place);
     const business=premisesKey(raw);
-    if(!business) return null;
+    if(!business || uncertain.has(organization(raw))) return 'unresolved_premises';
     if(heldBusinesses.has(business)) return 'discovery_operator_review';
     const group=businesses.get(business);
     const {extension,ambiguous}=identity.postal(raw.location || raw.address || raw.formattedAddress);
@@ -114,6 +135,7 @@ async function ticketExclusions(db,tenant,onlyKeys=null) {
     }
     known.set(key,company);
     const ref={place:digest(ids[0]),candidateKey:key};
+    if(discovery.hold(raw,ref.place)) {excluded.add(key);continue}
     const result=policy.assess(ref,company);
     if(result.reason || (result.row && discovery.hold(result.row,ref.place))) excluded.add(key);
   }

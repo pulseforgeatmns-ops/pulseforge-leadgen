@@ -58,12 +58,13 @@ function receipt(a,decisionId) {
 
 // Keep the governed buyer categories (including a documented facility
 // operator). Apply the same polarity and provenance gate to stored evidence.
-function substantiveEvidence(evidence) {
+function substantiveEvidence(evidence,company) {
+  const own=require('./scoutIntakeIdentity').speaker(company);
   const substantive=evidence.filter(x=>x.kind!=='identity_observation');
   const rows=Q.normalizedEvidenceRows({evidence:substantive});
-  need(Q.hasSubstantiveBuyerEvidence(rows,{requireCurrentOperation:true}),
+  need(Q.hasSubstantiveBuyerEvidence(rows,{requireCurrentOperation:true,own}),
     'insufficient_verified');
-  return substantive.filter(x=>classifyStatement(x.statement).usable);
+  return substantive.filter(x=>classifyStatement(x.statement,own).usable);
 }
 
 function materialize(row, review, captures) {
@@ -118,14 +119,14 @@ function materialize(row, review, captures) {
     }
   }
   const evidence = records.map(({id,body})=>({id,...body}));
-  substantiveEvidence(evidence);
+  substantiveEvidence(evidence,row);
   return {records,evidence};
 }
 
 // Bind the new attribution check to the immutable evidence hash. Old
 // unscoped evidence cannot silently acquire this proof on promotion.
 function businessBinding(row) {
-  return hash(['scout_business_evidence_v5',row.id,row.company,row.domain,row.location]);
+  return hash(['scout_business_evidence_v6',row.id,row.company,row.domain,row.location]);
 }
 
 function requireCurrent(a, ctx, row, now) {
@@ -181,7 +182,7 @@ async function readCurrent(db,ctx,row,promotionId=null) {
       metadata.capturedAt===page.capturedAt &&
       id==='scout_source_'+hash(['10',row.id,page.sourceSystem,page.sourceRecordId,sha]);
   }),'source_changed');
-  substantiveEvidence(r.evidence);
+  substantiveEvidence(r.evidence,row);
   return {id:d.id,evidence:r.evidence,slot:hash([hash(row),d.record_hash])};
 }
 

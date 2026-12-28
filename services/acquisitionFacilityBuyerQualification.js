@@ -79,11 +79,11 @@ function isSourcedBuyerEvidence(item = {}) {
   return Boolean(item.source && item.statement && classifyStatement(item.statement).usable && buyerSignal(item));
 }
 
-function hasSubstantiveBuyerEvidence(evidence = [], {requireCurrentOperation=false} = {}) {
+function hasSubstantiveBuyerEvidence(evidence = [], {requireCurrentOperation=false,own} = {}) {
   let supported=0, current=false, buyer=false;
   for (const item of evidence) {
     if (!item.source || !item.statement) continue;
-    const claim=classifyStatement(item.statement);
+    const claim=classifyStatement(item.statement,own);
     if (claim.contradiction) return false;
     if (!claim.usable) continue;
     supported++;

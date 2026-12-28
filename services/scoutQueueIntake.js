@@ -114,11 +114,12 @@ function prepareDiscoveredPacket({candidate, originals, previousAuthority, scope
     pages.push({sourceUrl,capturedAt,snapshotSha256,sourceRecordId:'capture_'+hash([sourceUrl,capturedAt,snapshotSha256]),statements});
   }
   need(identity.bound(observed),'intake_identity');
-  const substantive=admission.substantiveEvidence(evidence);
+  const own=identity.speaker({name,location});
+  const substantive=admission.substantiveEvidence(evidence,{name,location});
   const segments=scope.eligibleSubsegments?.length ? scope.eligibleSubsegments : [scope.segment];
   const facility=require('../utils/anchorFacilityResearch');
   const website='https://'+domain+'/';
-  const fits=substantive.filter(x=>classifyStatement(x.statement).current).map(({statement:description})=>{
+  const fits=substantive.filter(x=>classifyStatement(x.statement,own).current).map(({statement:description})=>{
     const company={name,domain,location,description};
     const fit=facility.evaluateFacilityResearch({...company,website},{missionCities:scope.cities,missionSegments:segments});
     return fit.admitted ? {...company,vertical:fit.vertical} : null;
@@ -152,8 +153,9 @@ async function replay({company,pages,contact}, policyIntake = false) {
     }
     sources.push({...meta,sourceSystem:'company_website',statements:statements.map(statementHash)});
   }
-  const substantive=admission.substantiveEvidence(evidence);
-  if(policyIntake) need(substantive.some(x=>x.statement===company.description && classifyStatement(x.statement).current),'intake_identity');
+  const own=identity.speaker(company);
+  const substantive=admission.substantiveEvidence(evidence,company);
+  if(policyIntake) need(substantive.some(x=>x.statement===company.description && classifyStatement(x.statement,own).current),'intake_identity');
   const prefix=policyIntake ? require('../utils/scoutEnrichmentEligibility').POLICY_INTAKE_PREFIX
     : 'Operator-reviewed ordinary Scout intake.';
   let notes=B.mergeBusinessEvidenceIntoNotes(prefix,evidence).notes;

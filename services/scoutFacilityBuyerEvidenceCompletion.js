@@ -1,6 +1,6 @@
 'use strict';
 
-const { classifyStatement } = require('./scoutQualificationPolarity');
+const { classifyStatement, sentences } = require('./scoutQualificationPolarity');
 
 const axios = require('axios');
 const crypto = require('crypto');
@@ -131,26 +131,20 @@ function inferBuyerEvidenceKind(statement) {
   return 'facility_operator';
 }
 
-function htmlToSentences(html) {
-  const text = String(html || '')
-    .replace(/<(script|style|nav|footer)\b[^>]*>[\s\S]*?<\/\1>/gi, ' ')
-    .replace(/<[^>]+>/g, ' ')
-    .replace(/&nbsp;|&#160;/gi, ' ')
-    .replace(/&amp;/gi, '&')
-    .replace(/\s+/g, ' ')
-    .trim();
-  return text.split(/(?<=[.!?])\s+/).map((sentence) => sentence.trim()).filter(Boolean);
-}
-
-function extractFacilityBuyerStatements(pages, domain) {
+function extractFacilityBuyerStatements(pages, domain, own) {
   const statements = [];
   const seen = new Set();
   for (const page of pages) {
     if (normalizeDomain(page.url) !== domain) continue;
-    for (const sentence of htmlToSentences(page.text)) {
-      const claim = classifyStatement(sentence);
+    const identity = require('./scoutIntakeIdentity');
+    const visible = identity.visible(String(page.text || ''));
+    if (identity.contradictoryNotice(visible, own)) return [];
+    identity.removeBoilerplate(visible.doc);
+    const text = visible.content(visible.doc).replace(/\s+/g, ' ').trim();
+    for (const sentence of sentences(text)) {
+      const claim = classifyStatement(sentence, own);
       if (claim.contradiction) return [];
-      if (!claim.usable || sentence.length < 24 || !BUYER_SENTENCE_RE.test(sentence)) continue;
+      if (!claim.usable || sentence.length < 24 || (!claim.current && !BUYER_SENTENCE_RE.test(sentence))) continue;
       const normalized = sentence.slice(0, 400);
       const key = normalized.toLowerCase();
       if (seen.has(key)) continue;
