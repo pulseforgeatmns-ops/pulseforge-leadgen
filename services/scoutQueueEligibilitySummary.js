@@ -34,7 +34,7 @@ async function loadScoutCandidateWorkSummary(pool, tenantId) {
     const { rows } = await pool.query(
       `SELECT count(*)::int AS total,
               count(*) FILTER (WHERE claim_token IS NOT NULL AND lease_until > clock_timestamp())::int AS claimed,
-              count(*) FILTER (WHERE ${protection.dueSql(tenant,'NULL','$2')})::int AS due
+              count(${tenant==='10'?'DISTINCT w.candidate_key':'*'}) FILTER (WHERE ${protection.dueSql(tenant,'NULL','$2')})::int AS due
          FROM scout_candidate_work w
         WHERE tenant_id = $1`,
       [tenant,exclusions],

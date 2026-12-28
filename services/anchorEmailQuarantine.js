@@ -278,7 +278,7 @@ async function applyQuarantine(pool, input) {
     }));
   return result?.halted ? { ...result, outcome: 'UNKNOWN', retryAllowed: false, applied: false } : result;
 }
-module.exports = { RECOVERY_LOCK_KEY, DECISION_KEYS, normalizeDecision, decisionHash, validAttemptToken,
+module.exports = { verifiedQuarantine, RECOVERY_LOCK_KEY, DECISION_KEYS, normalizeDecision, decisionHash, validAttemptToken,
   requireQuarantine, assertNotQuarantined, assertCandidateNotQuarantined, assertPreContactNotQuarantined, assertQueueNotQuarantined,
   listUnresolved, classifyBlockingRows, inspectQuarantine, applyQuarantine, identityLockKeys,
   companyIdentity, authoritativeDomain };

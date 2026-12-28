@@ -282,6 +282,18 @@ function createCandidateTicketStore({ pool, tenantId, fingerprint, planVersion =
         LIMIT $6 FOR UPDATE SKIP LOCKED`, params);
       if (!due.rows.length) return [];
       const claims = [];
+      const lockedKeys = new Set();
+      if(tenant==='10') {
+        // Same provider lock as autonomous intake. Refresh the entire
+        // eligibility projection after the row and provider locks, not
+        // just the work state in this search fingerprint.
+        for(const {candidate_key:key} of due.rows) {
+          const guard=await db.query('SELECT pg_try_advisory_xact_lock(261024,hashtext($1)) AS acquired',[key]);
+          if(guard.rows[0].acquired) lockedKeys.add(key);
+        }
+        const refreshed=await protection.ticketExclusions(db,tenant,lockedKeys);
+        for(const key of refreshed) lockedKeys.delete(key);
+      }
       for (const { candidate_key: key } of due.rows) {
         // Recheck at a fresh READ COMMITTED snapshot after acquiring the work
         // row lock. transferQuery takes that same lock before adding members.
@@ -291,10 +303,7 @@ function createCandidateTicketStore({ pool, tenantId, fingerprint, planVersion =
           if (mixed.rows.length) continue;
         }
         if(tenant==='10') {
-          // A concurrent claim on a different fingerprint cannot see this
-          // row lock. Fence both by provider key, then refresh the snapshot.
-          const guard=await db.query('SELECT pg_try_advisory_xact_lock(261024,hashtext($1)) AS acquired',[key]);
-          if(!guard.rows[0].acquired) continue;
+          if(!lockedKeys.has(key)) continue;
           const check=await db.query(`SELECT ${protection.retiredPlace(tenant)} AS retired FROM scout_candidate_work w
             WHERE ${SCOPE_SQL} AND candidate_key=$5`,[...scope,key]);
           if(check.rows[0].retired) continue;

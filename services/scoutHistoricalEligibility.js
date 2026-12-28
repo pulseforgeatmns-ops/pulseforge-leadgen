@@ -1,0 +1,203 @@
+'use strict';
+
+// Tenant 10 only. Read a fresh, request-local projection for both the
+// scheduler and ticket store. Only IDs and reasons escape into receipts.
+const I=require('./scoutIntakeIdentity');
+const {ownershipNameKey:nameKey,ownershipDomain:host}=require('./governedOutboundStore');
+const {candidateKey}=require('./scoutCandidateTickets');
+const {hash}=require('./scoutBoundedAcquisitionBudget');
+const {parseCompletionState}=require('./scoutFacilityBuyerEvidenceCompletion');
+const {parseNotesPayload}=require('../utils/scoutUnenrichedQueueHygiene');
+const {POLICY_INTAKE_PREFIX}=require('../utils/scoutEnrichmentEligibility');
+
+function queueHold(row,identity) {
+  const notes=row.notes || '';
+  const research=parseCompletionState(notes);
+  if(research.autonomousExhausted) return 'queue_research_exhausted';
+  if(research.attempts || research.lastResearchAt || research.pathsAttempted.length || research.crawlComplete)
+    return 'queue_research_attempted';
+  // A broken or repeated marker cannot turn an existing decision into a
+  // pristine record. Only untouched discovery provenance can be carried on.
+  if(/operator[ _-]?(?:hold|review)|manual[ _-]?review/i.test(notes)) return 'queue_operator_review';
+  if(/business_evidence|buyer_evidence_completion/i.test(notes)) return 'queue_evidence_reconciliation_required';
+  if(/terminal|decision|pending_contact|suppressed|quarantine/i.test(notes)) return 'queue_prior_disposition';
+  const [intro,...markers]=notes.split('|').map(x=>x.trim());
+  if(intro && !/^(?:Discovered by Max-directed Scout inventory replenishment; no contact performed\.|Discovered; unfinished qualification|Unfinished discovery|Discovery)$/i.test(intro))
+    return 'queue_notes_unrecognized';
+  if(markers.length) {
+    const provenance=parseNotesPayload(notes,'discovery');
+    if(markers.length!==1 || !provenance) return 'queue_notes_unrecognized';
+    if((provenance.candidateKey && provenance.candidateKey!==identity.candidateKey) ||
+       ((provenance.placeId || provenance.place_id) && candidateKey(provenance)!==identity.candidateKey))
+      return 'queue_identity_uncertain';
+  }
+  return null;
+}
+
+function companyOf(raw) {
+  const location=raw.location || raw.address || raw.formattedAddress;
+  const name=I.displayName(raw.company || raw.name || raw.companyName || raw.displayName?.text,location);
+  const website=raw.website_url || raw.website || raw.websiteUri;
+  return {name,location,domain:host(raw.domain || website),website};
+}
+
+// An exact provider reference takes precedence over spelling. A single
+// shared field on two well-identified listings is not a candidate key.
+function related(company,row) {
+  const other=companyOf(row);
+  const name=I.name(other.name,other.location);
+  const sameName=name && (name===I.name(company.name,company.location) ||
+    (nameKey(other.name) && nameKey(other.name)===nameKey(company.name)));
+  const sameSite=other.location && I.address(other.location)===I.address(company.location);
+  const sameHost=other.domain && other.domain===company.domain;
+  if(!sameName && !sameSite && !sameHost) return false;
+  // Unresolved queue collisions must never authorize reuse. A pending
+  // admission also retains the existing reconciliation hold for aliases.
+  if(!name || !other.domain || !I.complete(other.location) || row.notes?.startsWith(POLICY_INTAKE_PREFIX))
+    return true;
+  return !!(sameSite && (sameName || sameHost) || sameName && sameHost);
+}
+
+const events=['scout_autonomous_candidate','scout_autonomous_identity_hold','scout_autonomous_candidate_rejected',
+  'scout_autonomous_admission','scout_autonomous_handoff','scout_autonomous_promotion',
+  'scout_queue_claim','scout_queue_promotion','scout_ordinary_intake'];
+
+// Preserve legacy queue references as well as the canonical key and
+// hash(placeId). Do not search free-form provider JSON for a lone domain.
+function references(value) {
+  if(!value) return [];
+  const id=value.placeId || value.place_id;
+  return [value.candidateKey,value.candidateId,value.candidate_id,value.queueId,value.slot,
+    value.identity?.candidateKey,value.identity?.place,typeof id==='string' && id ? hash(id) : null]
+    .filter(x=>typeof x==='string' || typeof x==='number').map(String);
+}
+// A historical reference can predate the provider ID. Use the complete
+// identity when present, and keep unlinked attempts on partial identities
+// unresolved. A different explicit key plus a common domain is not a match.
+function recordKeys(raw) {
+  const keys=[...references(raw),...references(raw?.candidate),...references(raw?.company)];
+  const candidates=[raw,raw?.company,raw?.candidate,raw?.identity].filter(v=>v && typeof v==='object');
+  for(const record of candidates) {
+    const {name,domain,location}=companyOf(record);
+    const business=typeof name==='string' && I.name(name,location);
+    if(business && domain) {
+      if(I.complete(location)) keys.push(JSON.stringify([business,domain,I.address(location)]));
+      else if(!keys.length) keys.push(JSON.stringify([business,domain]));
+    } else if(!keys.length && domain) keys.push('unresolved-domain:'+domain);
+    else if(!keys.length && business) keys.push('unresolved-name:'+business);
+  }
+  return keys;
+}
+function index(rows,keys) {
+  const map=new Map();
+  for(const row of rows) for(const key of keys(row)) {
+    if(!key) continue;
+    if(!map.has(key)) map.set(key,[]);
+    map.get(key).push(row);
+  }
+  return ids=>[...new Set(ids.flatMap(id=>map.get(id)||[]))];
+}
+function fields(raw) {
+  const c=companyOf(raw);
+  const name=I.name(c.name,c.location);
+  return [name && 'name:'+name,nameKey(c.name) && 'alias:'+nameKey(c.name),
+    c.domain && 'domain:'+c.domain,c.location && 'location:'+I.address(c.location)];
+}
+function identities(rows) {
+  const find=index(rows,r=>[...fields(r),...references(parseNotesPayload(r.notes||'','discovery'))]);
+  return (ids,company)=>find([...ids,...fields(company)]).filter(r=>
+    references(parseNotesPayload(r.notes||'','discovery')).some(k=>ids.includes(k)) || related(company,r));
+}
+
+async function loadEligibility(db) {
+  const rows=async(sql,params)=>(await db.query(sql,params)).rows;
+  const queue=identities(await rows('SELECT * FROM scout_unenriched WHERE client_id=10'));
+  const research=identities(await rows("SELECT * FROM scout_research_candidates WHERE tenant_id='10'"));
+  // Keep large unrelated payloads out of this lookup. In particular, a
+  // page receipt's candidates constitute discovery, not provider attempts.
+  const project=column=>`(SELECT jsonb_object_agg(k,${column}->k) FROM unnest(ARRAY[
+    'candidateKey','candidateId','candidate_id','queueId','slot','identity','placeId','place_id',
+    'company','companyName','candidate','name','domain','website','website_url','location','address','fence'
+  ]) k WHERE ${column} ? k)`;
+  const receipts=index(await rows(`SELECT id,event_type,${project('payload')} AS payload FROM acquisition_outbound_events
+    WHERE tenant_id='10' AND event_type=ANY($1::text[])`,[events]),row=>recordKeys(row.payload));
+  const decisions=index(await rows(`SELECT id,candidate_id,disposition,${project('record')} AS record
+    FROM acquisition_candidate_decisions WHERE tenant_id='10'`),row=>[row.candidate_id,...recordKeys(row.record)]);
+  const attempts=index(await rows(`SELECT id,provider,status,${project('usage')} AS usage
+    FROM api_usage_events WHERE tenant_id=10`),row=>recordKeys(row.usage));
+  const prior=await rows(`SELECT concat_ws(' ',organization_key,evidence,provenance) AS data
+    FROM anchor_trigger_event_records WHERE tenant_id='10'
+    UNION ALL SELECT payload::text FROM acquisition_mission_outbound_executions WHERE tenant_id='10'`);
+  const ownership=await rows("SELECT name,domain,website FROM companies WHERE client_id=10");
+  const leads=await rows(`SELECT l.business_name AS name,c.email FROM ao_leads l
+    LEFT JOIN ao_contacts c ON c.lead_id=l.id WHERE l.client_id=10
+    UNION ALL SELECT co.name,p.email FROM prospects p JOIN companies co ON co.id=p.company_id
+    WHERE p.client_id=10 AND co.client_id=10 AND (p.do_not_contact OR p.assigned_ao_id IS NOT NULL OR
+      p.closer_id IS NOT NULL OR p.last_contacted_at IS NOT NULL OR p.last_reply_at IS NOT NULL OR
+      EXISTS (SELECT 1 FROM ao_leads a WHERE a.client_id=10 AND a.crm_prospect_id=p.id) OR
+      EXISTS (SELECT 1 FROM ao_prospect_tasks t WHERE t.client_id=10 AND t.prospect_id=p.id) OR
+      EXISTS (SELECT 1 FROM touchpoints t WHERE t.client_id=10 AND t.prospect_id=p.id AND
+        t.action_type IN ('email_sent','sent','outbound_email','call','call_attempt','inbound_reply','reply','email_reply','reply_received')))`);
+  const suppressed=await rows(`SELECT l.email,to_jsonb(l)->>'candidate_id' AS candidate_id,c.name,c.domain,c.website
+    FROM acquisition_outbound_lifecycle l LEFT JOIN companies c ON c.client_id=10 AND c.id::text=l.company_id
+    WHERE l.tenant_id='10' AND l.suppressed=true`);
+  const quarantine=await rows("SELECT * FROM anchor_email_quarantines WHERE tenant_id='10'");
+  const {verifiedQuarantine}=require('./anchorEmailQuarantine');
+  const invalid=quarantine.some(q=>!verifiedQuarantine(q));
+  // Ownership and explicit suppression are distinct safety gates. These
+  // matches cannot transfer work or mark a different identity completed.
+  const aliasKeys=r=>[nameKey(r.name),host(r.domain),host(r.website),host(r.email),r.candidate_id];
+  const owned=index([...ownership,...leads],aliasKeys);
+  const blocked=index(suppressed,aliasKeys);
+
+  function assess(identity,company,{fence,verticals}={}) {
+    const canonical=[identity.place,identity.candidateKey].filter(Boolean);
+    const matches=queue(canonical,company),holds=research(canonical,company);
+    const trace={queueIds:matches.map(r=>String(r.id)),researchIds:holds.map(r=>String(r.id || r.domain))};
+    const hold=reason=>({reason,trace});
+    if(holds.length) return hold('research_reconciliation_required');
+    if(matches.length>1) return hold('ambiguous_queue_identity');
+    const row=matches[0];
+    if(row) {
+      if(!I.same(companyOf(row),company) || (row.website_url && host(row.website_url)!==company.domain))
+        return hold('queue_identity_uncertain');
+      const reason=queueHold(row,identity);
+      if(reason) return hold(reason);
+      if(row.source!=='max_buffer_replenishment' || row.enrichment_attempts!==0 || row.last_attempt_at ||
+        (verticals && !verticals.includes(row.vertical)) || (company.vertical && company.vertical!==row.vertical))
+        return hold('queue_not_untouched_eligible');
+    }
+    const keys=[...canonical,...trace.queueIds];
+    const words=I.name(company.name,company.location);
+    const lookup=[...keys,...recordKeys(company),JSON.stringify([words,company.domain]),
+      'unresolved-domain:'+company.domain,'unresolved-name:'+words];
+    const historical=receipts(lookup).filter(r=>!(fence && r.event_type==='scout_autonomous_candidate' && r.payload.fence===fence));
+    if(historical.length) {
+      trace.events=historical.map(({id,event_type})=>({id,event_type}));
+      if(historical.some(x=>/_(?:handoff|promotion)$/.test(x.event_type))) return hold('completed_promotion');
+      if(historical.some(x=>x.event_type==='scout_autonomous_admission')) return hold('completed_qualification');
+      return hold('prior_attempt_or_intake');
+    }
+    const decided=decisions(lookup);
+    if(decided.length) {
+      trace.decisions=decided.map(({id,disposition})=>({id,disposition}));
+      return hold('prior_queue_decision');
+    }
+    const used=attempts(lookup);
+    if(used.length) {
+      trace.providerAttempts=used.map(({id,provider,status})=>({id,provider,status}));
+      return hold('prior_provider_attempt');
+    }
+    if(prior.some(r=>r.data && (keys.some(k=>r.data.includes(k)) ||
+       (r.data.toLowerCase().includes(company.domain) && (' '+I.words(r.data)+' ').includes(' '+words+' '))))) return hold('trigger_or_execution_history');
+    if(invalid || quarantine.some(q=>keys.includes(q.candidate_id) ||
+      q.company_name_key===nameKey(company.name) || q.company_domain===company.domain))
+      return hold('quarantine');
+    const aliases=[...keys,nameKey(company.name),company.domain];
+    if(blocked(aliases).length) return hold('suppression');
+    if(owned(aliases).length) return hold('ownership');
+    return {trace,row};
+  }
+  return {assess};
+}
+module.exports={loadEligibility,queueHold,related,companyOf};

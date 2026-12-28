@@ -104,7 +104,7 @@ function prepareDiscoveredPacket({candidate, originals, previousAuthority, scope
       evidence.push({statement,kind,source:'company_website',source_url:sourceUrl,observed_at:capturedAt});
     }
     const identityObservation=association.quote;
-    if(!statements.length && text(identityObservation)) {
+    if(!statements.length && text(identityObservation) && !seen.has(words(identityObservation))) {
       statements.push(identityObservation);seen.add(words(identityObservation));
       evidence.push({statement:identityObservation,kind:'identity_observation',source:'company_website',source_url:sourceUrl,observed_at:capturedAt});
     }
@@ -114,11 +114,12 @@ function prepareDiscoveredPacket({candidate, originals, previousAuthority, scope
     pages.push({sourceUrl,capturedAt,snapshotSha256,sourceRecordId:'capture_'+hash([sourceUrl,capturedAt,snapshotSha256]),statements});
   }
   need(identity.bound(observed),'intake_identity');
-  need(Q.hasSubstantiveBuyerEvidence(Q.normalizedEvidenceRows({evidence})),'insufficient_verified');
+  const substantive=evidence.filter(x=>x.kind!=='identity_observation');
+  need(Q.hasSubstantiveBuyerEvidence(Q.normalizedEvidenceRows({evidence:substantive})),'insufficient_verified');
   const segments=scope.eligibleSubsegments?.length ? scope.eligibleSubsegments : [scope.segment];
   const facility=require('../utils/anchorFacilityResearch');
   const website='https://'+domain+'/';
-  const fits=evidence.map(({statement:description})=>{
+  const fits=substantive.map(({statement:description})=>{
     const company={name,domain,location,description};
     const fit=facility.evaluateFacilityResearch({...company,website},{missionCities:scope.cities,missionSegments:segments});
     return fit.admitted ? {...company,vertical:fit.vertical} : null;
@@ -143,7 +144,7 @@ async function replay({company,pages,contact}, policyIntake = false) {
     const {body,association}=originals[index];
     const {facts,quotes}=identity.statements(originals[index],page.sourceUrl,company.domain);
     for(const statement of statements) {
-      need(includes(body,statement),'provenance');
+      need(statement===association.quote || includes(body,statement),'provenance');
       const fact=facts.find(x=>x.statement===statement);
       const isIdentity=statement===association.quote;
       need(fact || isIdentity || quotes.some(x=>x.quote===statement),'provenance');
@@ -152,6 +153,9 @@ async function replay({company,pages,contact}, policyIntake = false) {
     }
     sources.push({...meta,sourceSystem:'company_website',statements:statements.map(statementHash)});
   }
+  const substantive=evidence.filter(x=>x.kind!=='identity_observation');
+  need(Q.hasSubstantiveBuyerEvidence(Q.normalizedEvidenceRows({evidence:substantive})),'insufficient_verified');
+  if(policyIntake) need(substantive.some(x=>x.statement===company.description),'intake_identity');
   const prefix=policyIntake ? require('../utils/scoutEnrichmentEligibility').POLICY_INTAKE_PREFIX
     : 'Operator-reviewed ordinary Scout intake.';
   let notes=B.mergeBusinessEvidenceIntoNotes(prefix,evidence).notes;

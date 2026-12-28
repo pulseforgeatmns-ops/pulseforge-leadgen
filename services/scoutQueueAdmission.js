@@ -98,7 +98,7 @@ function materialize(row, review, captures) {
         [x.tenantId,x.tenant_id,x.provenance?.tenantId].every(v=>v == null || v === '10') &&
         [x.candidateId,x.candidate_id,x.provenance?.candidateId].every(v=>v == null || v === row.id), 'identity');
       const body = {tenantId:'10',candidateId:row.id,statement:x.statement,source:p.sourceSystem,
-        sourceUrl:p.sourceUrl,observedAt,kind:fact?.kind || 'website_observation'};
+        sourceUrl:p.sourceUrl,observedAt,kind:fact?.kind || (association.quote===x.statement ? 'identity_observation' : 'website_observation')};
       const metadata = {paigeEvidenceStatus:'verified',verifiedBy:verifier,verifiedAt:review.verifiedAt,
         sourceSystem:p.sourceSystem,sourceRecordId:p.sourceRecordId,capturedAt:p.capturedAt,
         snapshotSha256:p.snapshotSha256,statementHash:sha,reviewHash:hash(review),
@@ -107,14 +107,15 @@ function materialize(row, review, captures) {
     }
   }
   const evidence = records.map(({id,body})=>({id,...body}));
-  need(Q.hasSubstantiveBuyerEvidence(Q.normalizedEvidenceRows({evidence})), 'insufficient_verified');
+  const substantive=evidence.filter(x=>x.kind!=='identity_observation');
+  need(Q.hasSubstantiveBuyerEvidence(Q.normalizedEvidenceRows({evidence:substantive})), 'insufficient_verified');
   return {records,evidence};
 }
 
 // Bind the new attribution check to the immutable evidence hash. Old
 // unscoped evidence cannot silently acquire this proof on promotion.
 function businessBinding(row) {
-  return hash(['scout_business_evidence_v2',row.id,row.company,row.domain,row.location]);
+  return hash(['scout_business_evidence_v3',row.id,row.company,row.domain,row.location]);
 }
 
 function requireCurrent(a, ctx, row, now) {
