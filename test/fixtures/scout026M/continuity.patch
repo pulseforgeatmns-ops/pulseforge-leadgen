@@ -1,0 +1,35 @@
+--- a/test/scoutReplenishmentReliabilityQueuePostgres.test.js
++++ b/test/scoutReplenishmentReliabilityQueuePostgres.test.js
+@@ -175,4 +175,9 @@
+   test('Independent 026E '+key,{timeout:120000},t=>fixture(t,true,false,'probe-e-'+key));
+ 
++const continuity=require('./helpers/scoutContinuousEligibility.cjs');
++for(const key of Object.keys(continuity.plan))
++  test('026M eligibility '+key,{timeout:120000},
++    t=>fixture(t,true,false,'probe-m-'+key));
++
+ async function fixture(t,intakeOnly,early=false,autonomous=false) {
+   const server = await startDisposablePostgres('scout-queue-');
+@@ -1254,4 +1259,6 @@
+       }
+     }
++    const control=probe && probe.startsWith('m-') &&
++      continuity.setup(probe.slice(2),{sub,q,maple,cedar,guard});
+     const fCase=probe && probe.startsWith('f-') && probe.slice(2);
+     const gCase=probe && probe.startsWith('g-') && probe.slice(2);
+@@ -1451,4 +1458,5 @@
+     sub.mock.method(web,'httpsTransport',async url=>{
+       fetched.push(url.href);
++      if(control) return control.page(url,fetched.length);
+       if(probe) {
+         if(eBatch) {
+@@ -1665,4 +1673,9 @@
+     if(probe) {
+       hunterRows=null;
++      if(control) {
++        duringLookup=control.lookup;
++        duringVerify=control.verify;
++        return control.run(tick,fetched,()=>({searches,hunter,bouncer}));
++      }
+       const result=await tick(0);
+       if(['after-failure','pending-action'].includes(probe)) await tryClaim(await transfer('new-search',maple.id));
