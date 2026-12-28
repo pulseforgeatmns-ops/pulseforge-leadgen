@@ -91,6 +91,18 @@ for (const key of ['same-id','different-ids','prior-review','in-flight','after-f
 test('SCOUT-P0-026C two consecutive verified businesses after five conflicting IDs, worker and authority replay',
   {timeout:120000},t=>fixture(t,true,false,'conversion'));
 
+// Independent 026C review. Each scenario uses the existing isolated scheduler and provider doubles.
+const checks026C = {
+  'clean':1, 'clean-footer':1, 'clean-emphasis':1,
+  'neighbor':0, 'neighbor-large':0, 'neighbor-label':0,
+  'suite-same':1, 'suite-different':0, 'suite-simple':0,
+  'floor-numeric':0, 'floor-words':0,
+  'prior-claims':1, 'prior-review-keys':1,
+  'aliases-suite':1, 'aliases-city':1, 'ticket-suite':0, 'ticket-city':0,
+};
+for(const key of Object.keys(checks026C))
+  test('Independent 026C '+key,{timeout:120000},t=>fixture(t,true,false,'probe-c-'+key));
+
 async function fixture(t,intakeOnly,early=false,autonomous=false) {
   const server = await startDisposablePostgres('scout-queue-');
   assert.equal(new URL(server.connectionString).hostname,'127.0.0.1');
@@ -1163,6 +1175,62 @@ async function fixture(t,intakeOnly,early=false,autonomous=false) {
           [{candidateKey:ticketAPI.candidateKey({placeId}),company:'Maple Works'}]);
       }
     }
+    const extraCase=probe && probe.startsWith('c-') && probe.slice(2);
+    const priorBatch=['prior-claims','prior-review-keys'].includes(extraCase);
+    const aliasBatch=['aliases-suite','aliases-city'].includes(extraCase);
+    let beforeWork;
+    const priorState=()=>q("SELECT * FROM scout_candidate_work WHERE tenant_id='10' ORDER BY candidate_key");
+    if(extraCase==='ticket-suite'||extraCase==='ticket-city') {
+      const add=async(fingerprint,raw)=>{
+        const store=ticketAPI.createCandidateTicketStore({pool:db,tenantId:'10',fingerprint,planVersion:'v1',ticketVersion:'v1'});
+        await q("INSERT INTO scout_query_checkpoints (tenant_id,search_fingerprint,query_key,plan_version,state,candidates) VALUES('10',$1,'query','v1','fetched',$2::jsonb)",
+          [fingerprint,JSON.stringify([raw])]);
+        await store.transferQuery('query');
+        return store;
+      };
+      const held={name:'Maple Works',domain:'one.example.org',placeId:'old-place',location:'44 Elm St Ste 7, Manchester, NH 03101'};
+      const store=await add('previous-search',held);
+      await q("INSERT INTO agent_actions(client_id,action_type,payload,status) VALUES(10,'scout_acquisition_operator_review',$1,'pending')",
+        [{candidateKey:ticketAPI.candidateKey(held),company:held.name}]);
+      assert.equal((await store.snapshot({dependencyKey:'earlier'})).due,0);
+      const changed=await add('new-search',{...held,placeId:'new-place',location:'44 Elm Street, Suite 7, Manchester, NH 03101',
+        name:extraCase==='ticket-city'?'Maple Works | Manchester, NH':held.name});
+      const summary=await require('../services/scoutQueueEligibilitySummary').loadScoutCandidateWorkSummary(db,10);
+      await tryClaim(changed);
+      const outbound=(await q('SELECT * FROM acquisition_outbound_items')).length;
+      sub.diagnostic('TICKET '+JSON.stringify({extraCase,summary,ticketResults,outbound,externalAttempts:guard.attempts()}));
+      assert.equal(guard.attempts(),0);
+      assert.equal(outbound,0);
+      assert.deepEqual([summary.due,ticketResults[0].due,ticketResults[0].claims],[0,0,0],'held alias became due or claimable');
+      return;
+    }
+    if(priorBatch) {
+      const batch=Array.from({length:5},(_,i)=>({...maple,id:'old-'+i,
+        displayName:{text:'Prior Works '+i},formattedAddress:(10+i)+' Main Street, Manchester, NH 03101',
+        websiteUri:website('old'+i)}));
+      const raws=batch.map(x=>({placeId:x.id,name:x.displayName.text,domain:new URL(x.websiteUri).hostname,location:x.formattedAddress}));
+      const store=ticketAPI.createCandidateTicketStore({pool:db,tenantId:'10',fingerprint:'previous-search',planVersion:'v1',ticketVersion:'v1'});
+      await q("INSERT INTO scout_query_checkpoints (tenant_id,search_fingerprint,query_key,plan_version,state,candidates) VALUES('10','previous-search','query','v1','fetched',$1::jsonb)",[JSON.stringify(raws)]);
+      await store.transferQuery('query');
+      if(extraCase==='prior-claims') {
+        assert.equal((await store.claimDue({dependencyKey:'previous-work'})).length,5);
+      } else {
+        for(const raw of raws) await q("INSERT INTO agent_actions(client_id,action_type,payload,status) VALUES(10,'scout_acquisition_operator_review',$1,'pending')",
+          [{candidateKey:ticketAPI.candidateKey(raw),company:raw.name}]);
+        assert.equal((await store.snapshot({dependencyKey:'test'})).due,0);
+      }
+      beforeWork=await priorState();
+      places.splice(0,places.length,...batch,cedar);
+    }
+    if(aliasBatch) {
+      // Only one variant adds the explicit city qualifier. All addresses have the same unit.
+      const batch=Array.from({length:5},(_,i)=>({...maple,id:'alias-'+i,
+        displayName:{text:i===0 && extraCase==='aliases-city'?'Maple Works | Manchester, NH':'Maple Works'},
+        formattedAddress:i===0?'44 Elm Street, Suite 7, Manchester, NH 03101':'44 Elm St Ste 7, Manchester, NH 03101'}));
+      places.splice(0,places.length,...batch,cedar);
+    }
+    if(extraCase && extraCase.startsWith('suite-')) maple.formattedAddress='44 Elm Street Suite 7-A, Manchester, NH 03101';
+    if(extraCase && extraCase.startsWith('floor-')) maple.formattedAddress='44 Elm Street Floor 1, Manchester, NH 03101';
     const conversion=autonomous==='conversion' && require('./helpers/scoutInventoryConversion.cjs');
     if(conversion) places.splice(0,places.length,...conversion.batch(maple,cedar));
     const regression=scenario && await binding.seed(q,scenario);
@@ -1182,6 +1250,27 @@ async function fixture(t,intakeOnly,early=false,autonomous=false) {
     sub.mock.method(web,'httpsTransport',async url=>{
       fetched.push(url.href);
       if(probe) {
+        if(extraCase && url.href!==cedar.websiteUri) {
+          const loc=maple.formattedAddress;
+          const buyer='Our facilities director manages janitorial contracts.';
+          const card='<section><h2>Maple Works</h2><address>'+loc+'</address></section>';
+          const valid='<p>Maple Works operates a manufacturing facility at '+loc+'. '+buyer+'</p>';
+          const neighbor=modifier=>card+'<p>Birch Machines operates a '+modifier+'manufacturing facility. '+buyer+'</p>';
+          const body={
+            'clean':valid,
+            'clean-footer':valid+'<footer><h2>Get in Touch</h2></footer>',
+            'clean-emphasis':valid.replace('manufacturing facility','<strong>manufacturing facility</strong>'),
+            'neighbor':neighbor(''),
+            'neighbor-large':neighbor('large '),
+            'neighbor-label':card+'<p><b>Birch Machines</b><br>We operate a manufacturing facility. '+buyer+'</p>',
+            'suite-same':valid+'<p>Our office is located in Suite 7-A.</p>',
+            'suite-different':valid+'<p>Our office is located in Suite 7-B.</p>',
+            'suite-simple':valid+'<p>Our office is located in Suite 8.</p>',
+            'floor-numeric':valid+'<p>Our facility is on the 2nd floor.</p>',
+            'floor-words':valid+'<p>Our facility is on the second floor.</p>',
+          }[extraCase];
+          return body?{status:200,body}:{status:503,body:'This held business must never be fetched'};
+        }
         if(probe==='in-flight' && fetched.length===1) await tryClaim(prior);
         if((aliases || failedFetch) && url.href===maple.websiteUri)
           return {status:503,body:'Synthetic unavailable source'};
@@ -1262,6 +1351,35 @@ async function fixture(t,intakeOnly,early=false,autonomous=false) {
       const evidence=(await q('SELECT body FROM knowledge_evidence')).map(r=>r.body.statement);
       sub.diagnostic('REVIEW '+JSON.stringify({probe,status:result.status,reason:result.reason,...counts,
         searches,hunter,bouncer,companies,fetched,rejected,ticketResults,evidence,externalAttempts:guard.attempts()}));
+      if(extraCase) {
+        const holds=await events('identity_hold');
+        const expected=checks026C[extraCase];
+        const proof=await q(`SELECT p.email_verified AS verified,c.name AS company,
+          (p.xmin=h.xmin AND c.xmin=h.xmin AND d.xmin=h.xmin AND o.xmin=h.xmin) AS atomic
+          FROM acquisition_outbound_events h
+          JOIN prospects p ON p.id::text=h.payload->>'prospectId'
+          JOIN companies c ON c.id=p.company_id
+          JOIN acquisition_candidate_decisions d ON d.id=h.payload->>'decisionId'
+          JOIN acquisition_outbound_events o ON o.event_type='scout_autonomous_outcome'
+            AND o.payload->>'fence'=h.payload->>'fence' AND o.payload->>'reason'='verified_internal_handoff'
+          WHERE h.event_type='scout_autonomous_handoff'`);
+        sub.diagnostic('PROOF '+JSON.stringify({extraCase,proof,holds:holds.map(h=>h.reason)}));
+        assert.equal(guard.attempts(),0);
+        assert.equal(counts.outbound,0);
+        assert.equal(searches,1);
+        if(priorBatch) assert.deepEqual(await priorState(),beforeWork,'previous work changed');
+        assert.equal(counts.admissions,expected,'admissions');
+        assert.equal(counts.prospects,expected,'prospects');
+        assert.equal(counts.handoffs,expected,'handoffs');
+        assert.deepEqual([hunter,bouncer],[expected,expected]);
+        assert.deepEqual(proof,expected?[{verified:true,company:priorBatch||aliasBatch?'Cedar Works':'Maple Works',atomic:true}]:[]);
+        if(priorBatch||aliasBatch) {
+          assert.deepEqual(fetched,[cedar.websiteUri,cedar.websiteUri],'only Cedar capture and replay');
+          assert.equal(counts.attempts,1,'only one eligible qualification attempt');
+          if(aliasBatch) assert.equal(new Set(holds.map(x=>x.identity.place)).size,5);
+        }
+        return;
+      }
       const expected=aliases || ['plain','floor-care','building-maintenance'].includes(probe)?1:0;
       assert.equal(guard.attempts(),0);
       assert.equal(counts.outbound,0);
