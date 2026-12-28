@@ -3,6 +3,7 @@
 // This module ALWAYS starts its own disposable local PostgreSQL instance. It
 // never accepts a connection string and never imports the application server.
 const { startDisposablePostgres } = require('./disposablePostgres');
+const { trackUnopenedPostgresPool, closePostgresFixture } = require('./closePostgresPool');
 const zlib = require('node:zlib');
 const crypto = require('node:crypto');
 const path = require('node:path');
@@ -48,12 +49,42 @@ function illustrativePhoto(index = 0) {
 async function createExeterPortalHarness() {
   const postgres = await startDisposablePostgres('exeter-portal-test-');
   const previous = { DATABASE_URL: process.env.DATABASE_URL, DATABASE_SSL: process.env.DATABASE_SSL };
-  process.env.DATABASE_URL = postgres.connectionString;
-  process.env.DATABASE_SSL = 'false';
-  for (const file of ['../../db', '../../middleware/auth', '../../services/anchorPortal', '../../utils/anchorPortalSchema', '../../routes/anchorPortal']) delete require.cache[require.resolve(file)];
-  const pool = require('../../db');
-  let server;
+  let pool, server, closing;
+
+  function close() {
+    return closing ??= shutdown();
+  }
+
+  async function shutdown() {
+    const errors = [];
+    try {
+      if (server?.listening) {
+        await new Promise((resolve, reject) => server.close(error => error ? reject(error) : resolve()));
+      }
+    } catch (error) {
+      errors.push(error);
+    }
+    try {
+      if (pool) await closePostgresFixture(pool, postgres);
+      else await postgres.stop();
+    } catch (error) {
+      errors.push(error);
+    } finally {
+      for (const [key, value] of Object.entries(previous)) {
+        if (value === undefined) delete process.env[key];
+        else process.env[key] = value;
+      }
+    }
+    if (errors.length === 1) throw errors[0];
+    if (errors.length) throw new AggregateError(errors, 'Exeter HTTP and database shutdown failed');
+  }
+
   try {
+    process.env.DATABASE_URL = postgres.connectionString;
+    process.env.DATABASE_SSL = 'false';
+    for (const file of ['../../db', '../../middleware/auth', '../../services/anchorPortal', '../../utils/anchorPortalSchema', '../../routes/anchorPortal']) delete require.cache[require.resolve(file)];
+    // Track the actual application pool before auth or schema preparation checks out a client.
+    pool = trackUnopenedPostgresPool(require('../../db'));
     await require('../../middleware/auth').ensureUsersTable();
     const schema = require('../../utils/anchorPortalSchema');
     await schema.ensureAnchorPortalSchema({ seedDemo: false });
@@ -95,7 +126,9 @@ async function createExeterPortalHarness() {
     app.post('/__test/logout', (req, res) => req.session.destroy(() => res.json({ ok: true })));
     app.use(express.static(path.join(__dirname, '../../public')));
     app.use(require('../../routes/anchorPortal'));
-    server = await new Promise(resolve => { const s = app.listen(0, '127.0.0.1', () => resolve(s)); });
+    await new Promise((resolve, reject) => {
+      server = app.listen(0, '127.0.0.1', error => error ? reject(error) : resolve());
+    });
     const base = `http://127.0.0.1:${server.address().port}`;
     async function login(identity) {
       const response = await fetch(`${base}/__test/session/${identity}`, { method: 'POST' });
@@ -106,14 +139,13 @@ async function createExeterPortalHarness() {
       const response = await fetch(`${base}${url}`, { method, headers: { Accept: 'application/json', ...(cookie ? { Cookie: cookie } : {}), ...(body ? { 'Content-Type': 'application/json' } : {}) }, body: body ? JSON.stringify(body) : undefined });
       return { status: response.status, body: await response.json() };
     }
-    return { postgres, pool, users, location, foreignLocation, unassignedLocation, visits, foreignVisit: foreignVisits[0], issues, base, login, request, async close() {
-      await new Promise(resolve => server.close(resolve)); await pool.end(); await postgres.stop();
-      for (const [key, value] of Object.entries(previous)) { if (value === undefined) delete process.env[key]; else process.env[key] = value; }
-    } };
+    return { postgres, pool, users, location, foreignLocation, unassignedLocation, visits, foreignVisit: foreignVisits[0], issues, base, login, request, close };
   } catch (error) {
-    if (server) await new Promise(resolve => server.close(resolve));
-    await pool.end(); await postgres.stop();
-    for (const [key, value] of Object.entries(previous)) { if (value === undefined) delete process.env[key]; else process.env[key] = value; }
+    try {
+      await close();
+    } catch (cleanupError) {
+      throw new AggregateError([error, cleanupError], 'Exeter setup and cleanup failed');
+    }
     throw error;
   }
 }
