@@ -128,6 +128,52 @@ function identities(rows) {
     references(parseNotesPayload(r.notes||'','discovery')).some(k=>ids.includes(k)) || related(company,r));
 }
 
+// The same exclusion-only representations apply before and after intake.
+// In particular a business digest can predate DNS or suite normalization.
+function historicalLookup(company,keys) {
+  const words=I.name(company.name,company.location);
+  const names=I.historicalNames(company.name,company.location);
+  const domains=historicalHosts(company.domain).map(domain=>({domain,digest:hash(domain)}));
+  const sites=I.historicalPremises(company.location,{includePartial:true});
+  const siteHashes=sites.map(site=>hash(site));
+  // Match the compound and the three-field receipt formats. Keep the
+  // full triple together, including the relationship to the same site.
+  const previous=names.flatMap(label=>{
+    const nameHash=hash(label);
+    return domains.flatMap(({domain,digest})=>sites.flatMap((site,i)=>[
+      hash([label,domain,site]),JSON.stringify([nameHash,digest,siteHashes[i]])]));
+  });
+  const lookup=[...keys,...recordKeys(company),
+    ...previous,
+    JSON.stringify([words,company.domain]),
+    'unresolved-domain:'+company.domain,'unresolved-name:'+words];
+  const facts=profile(company);
+  return {words,lookup,facts};
+}
+
+// Load only operator actions at in-flight boundaries. Reapplying the whole
+// prior-work policy here would reject this fence's own immutable receipts.
+async function loadOperatorReviews(db) {
+  const {rows}=await db.query(`SELECT payload FROM agent_actions
+    WHERE client_id=10 AND action_type='scout_acquisition_operator_review'`);
+  const find=historicalIndex(rows,r=>r.payload);
+  const keys=new Set(),incomplete=new Set();
+  for(const {payload} of rows) {
+    if(!payload) continue;
+    for(const key of [payload.candidateKey,payload.identity?.candidateKey])
+      if(key) keys.add(key);
+    const facts=profile(payload);
+    if(facts && !facts.site) incomplete.add(facts.organization);
+  }
+  function matches(raw,ids,known) {
+    if(!rows.length) return false;
+    if(ids.some(id=>keys.has(id))) return true;
+    const {lookup,facts}=known || historicalLookup(companyOf(raw),ids.filter(Boolean).map(String));
+    return incomplete.has(facts?.organization) || find(lookup,facts).length>0;
+  }
+  return {keys,matches};
+}
+
 async function loadEligibility(db) {
   const rows=async(sql,params)=>(await db.query(sql,params)).rows;
   const queue=identities(await rows('SELECT * FROM scout_unenriched WHERE client_id=10'));
@@ -143,8 +189,7 @@ async function loadEligibility(db) {
     WHERE tenant_id='10' AND event_type=ANY($1::text[])`,[events]),row=>row.payload);
   // Older reviews can have only a digest, with neither a current
   // membership nor an address. Use the same historical lookup as attempts.
-  const reviews=historicalIndex(await rows(`SELECT payload FROM agent_actions
-    WHERE client_id=10 AND action_type='scout_acquisition_operator_review'`),row=>row.payload);
+  const reviews=await loadOperatorReviews(db);
   const decisions=historicalIndex(await rows(`SELECT id,candidate_id,disposition,${project('record')} AS record
     FROM acquisition_candidate_decisions WHERE tenant_id='10'`),row=>row.record,row=>[row.candidate_id]);
   const attempts=historicalIndex(await rows(`SELECT id,provider,status,${project('usage')} AS usage
@@ -197,24 +242,8 @@ async function loadEligibility(db) {
         return hold('queue_not_untouched_eligible');
     }
     const keys=[...canonical,...trace.queueIds];
-    const words=I.name(company.name,company.location);
-    const names=I.historicalNames(company.name,company.location);
-    const domains=historicalHosts(company.domain).map(domain=>({domain,digest:hash(domain)}));
-    const sites=I.historicalPremises(company.location,{includePartial:true});
-    const siteHashes=sites.map(site=>hash(site));
-    // Match the compound and the three-field receipt formats. Keep the
-    // full triple together, including the relationship to the same site.
-    const previous=names.flatMap(label=>{
-      const nameHash=hash(label);
-      return domains.flatMap(({domain,digest})=>sites.flatMap((site,i)=>[
-        hash([label,domain,site]),JSON.stringify([nameHash,digest,siteHashes[i]])]));
-    });
-    const lookup=[...keys,...recordKeys(company),
-      ...previous,
-      JSON.stringify([words,company.domain]),
-      'unresolved-domain:'+company.domain,'unresolved-name:'+words];
-    const facts=profile(company);
-    if(reviews(lookup,facts).length) return hold('discovery_operator_review');
+    const {words,lookup,facts}=historicalLookup(company,keys);
+    if(reviews.matches(company,keys,{lookup,facts})) return hold('discovery_operator_review');
     const historical=receipts(lookup,facts).filter(r=>!(fence && r.event_type==='scout_autonomous_candidate' && r.payload.fence===fence));
     if(historical.length) {
       trace.events=historical.map(({id,event_type})=>({id,event_type}));
@@ -244,4 +273,4 @@ async function loadEligibility(db) {
   }
   return {assess};
 }
-module.exports={loadEligibility,queueHold,related,companyOf};
+module.exports={loadOperatorReviews,loadEligibility,queueHold,related,companyOf};

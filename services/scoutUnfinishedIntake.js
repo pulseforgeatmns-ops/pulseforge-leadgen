@@ -100,7 +100,7 @@ async function check(db,ctx,company,claim) {
   if(company.website && observedDomain!==company.domain) block('source_domain_reconciliation');
   const row=result.row;
   if(row) {
-    const hold=history.hold(row,identity.place,identity.candidateKey);
+    const hold=history.hold(row,identity.place,identity.candidateKey,row.id);
     if(hold) block(hold);
     // Lock and re-read before authorizing reuse. The policy snapshot may
     // have observed a different disposition while waiting for this lock.

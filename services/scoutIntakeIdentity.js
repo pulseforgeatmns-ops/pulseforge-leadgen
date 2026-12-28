@@ -340,7 +340,10 @@ function qualificationPage(html,company) {
       const authority=purchasingAuthority(sentence,own);
       const subject=authority?.actor || relation(sentence)?.subject;
       const self=/^(?:we|our)\b/i.test(sentence);
-      const introduction=assessment.current && /^we$/i.test(subject || '') ? null : intro.exec(sentence)?.[1];
+      // A parsed first-person predicate can describe a current site or
+      // purchasing responsibility. Keep identity checks for other introductions.
+      const firstPerson=(assessment.current || assessment.purchaser) && /^we$/i.test(subject || '');
+      const introduction=firstPerson ? null : intro.exec(sentence)?.[1];
       if(introduction) {
         const speaker=introduction.replace(/^(?:the |a |an )?(?:team|people|staff|employees|division|operators|crew) (?:at|of|from|for)\s+/i,'');
         const who=speaker.split(clause)[0].trim();

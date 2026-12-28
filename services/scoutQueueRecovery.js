@@ -154,13 +154,14 @@ async function paid(pool,a,claim,provider,contact,send,driver=fixed) {
       // The reservation commits before any transport. Recheck after waiting
       // on the provider policy lock, without leaving an open transaction.
       await locked(pool,async db => {
-        const {ctx}=await driver.refresh(db,a,claim,contact);
+        const {ctx,checkReviews}=await driver.refresh(db,a,claim,contact);
         const {rowCount} = await db.query(`SELECT id FROM api_usage_events u
           JOIN api_spend_policies p USING(provider)
           WHERE u.id=$1 AND u.status='reserved' AND u.tenant_id=10 AND u.provider=$2
             AND p.paused=false AND u.usage->>'cycleId'=$3`,[reservation.id,provider,claim.fence]);
         requireGate(rowCount === 1,'reservation');
         await driver.fence(db,a,claim,ctx);
+        if(driver!==fixed && claim.queueId) await checkReviews();
       });
       return reservation.id;
     },
@@ -242,7 +243,7 @@ async function outcome(db,claim,contactResolution,reason,halted = false,receipts
 
 async function promote(db,a,claim,contact,verification,resolution,progress,driver) {
   progress.stage = 'promotion_precheck';
-  const {ctx,row,evaluation,admissionId,qualificationRow,admittedAt} = await driver.refresh(db,a,claim,contact);
+  const {ctx,row,evaluation,admissionId,qualificationRow,admittedAt,checkReviews} = await driver.refresh(db,a,claim,contact);
   const control = require('./maxOutboundControlLoop');
   const inventory = () => control.loadCleanInventory(db,ctx.store,ctx.source,10,ctx.program.policy);
   const before = await inventory();
@@ -250,6 +251,7 @@ async function promote(db,a,claim,contact,verification,resolution,progress,drive
   // A query-only adapter keeps canonical company creation and all subsequent
   // writes on this exact transaction. No nested pool checkout or contact chain.
   const tx = {query:db.query.bind(db)};
+  if(driver!==fixed) await checkReviews();
   progress.stage = 'canonical_persistence';
   const result = await inside({provider:'research',authority:a.id,driver,db:tx,row:qualificationRow}, () =>
     require('../scripts/promoteUnenriched').promoteRecord(qualificationRow,{db:tx,loadClientConfig:async()=>ctx.cfg,
@@ -284,7 +286,11 @@ async function promote(db,a,claim,contact,verification,resolution,progress,drive
   await driver.event(db,claim,'handoff',{...receipts,destination:'clean_inventory',approvalRef:a.approvalRef});
   await driver.confirm(db,a,claim,row,admissionId,decision.id);
   await driver.fence(db,a,claim,ctx);
-  return outcome(db,claim,resolution,'verified_internal_handoff',false,receipts,driver);
+  const success=await outcome(db,claim,resolution,'verified_internal_handoff',false,receipts,driver);
+  // A new operator hold rolls back the entire promotion, including its
+  // proposed outcome. Previously committed usage remains intact.
+  if(driver!==fixed) await checkReviews();
+  return success;
 }
 
 function failureDetails(stage, err) {

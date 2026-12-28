@@ -114,7 +114,7 @@ async function storedAdmission(db,ctx,claim,promotionId=null) {
     (promotionId || hash(row)===binding.queueHash),'candidate_changed');
   const {place,candidateKey:key}=binding.identity;
   const history=await protection.history(db);
-  need(place && !history.hold(row,place,key),'discovery_identity');
+  need(place && !history.hold(row,place,key,row.id),'discovery_identity');
   const {rows:decisionsRows}=await db.query(`SELECT * FROM acquisition_candidate_decisions WHERE tenant_id='10'
     AND candidate_id=$1`,[row.id]);
   const decision=decisionsRows.find(x=>x.id===binding.decisionId);
@@ -132,15 +132,21 @@ async function storedAdmission(db,ctx,claim,promotionId=null) {
     records.every(r=>r.metadata?.businessBinding===admission.businessBinding(row)),'source_changed');
   const evidence=records.map(({id,body})=>({id,...body}));
   admission.substantiveEvidence(evidence,row);
-  return {row,evidence,admittedAt:decision.decided_at};
+  // Page and ticket writers serialize on the discovery lock. Reviews
+  // can commit independently while policy checks or inventory queries run.
+  const checkReviews=async()=>{
+    const reviews=await require('./scoutHistoricalEligibility').loadOperatorReviews(db);
+    need(!reviews.matches(row,[place,key,row.id]),'discovery_identity');
+  };
+  return {row,evidence,admittedAt:decision.decided_at,checkReviews};
 }
 
 async function refresh(db,a,claim,contact) {
   const ctx=await fence(db,a,claim);
   if(!claim.queueId) return {ctx};
-  const {row,evidence,admittedAt}=await storedAdmission(db,ctx,claim);
+  const {row,evidence,admittedAt,checkReviews}=await storedAdmission(db,ctx,claim);
   const checked=await P.evaluate(db,ctx,row,evidence,contact);
-  return {ctx,row,...checked,admissionId:claim.admissionId,admittedAt};
+  return {ctx,row,...checked,admissionId:claim.admissionId,admittedAt,checkReviews};
 }
 
 async function confirm(db,a,claim,row,admissionId,decisionId) {
@@ -150,7 +156,7 @@ async function confirm(db,a,claim,row,admissionId,decisionId) {
 }
 
 async function reserve(db,a,claim,contact,meta,provider) {
-  const {ctx}=await refresh(db,a,claim,contact);
+  const {ctx,checkReviews}=await refresh(db,a,claim,contact);
   need(Object.hasOwn(types,provider) && provider===meta.provider && String(meta.tenantId)==='10' &&
     meta.operation===types[provider] && (provider==='google_places' ? !claim.queueId :
       !!claim.queueId && (provider==='hunter' ? !contact : !!contact?.email)),'provider');
@@ -170,6 +176,7 @@ async function reserve(db,a,claim,contact,meta,provider) {
     ...(provider!=='google_places' && usage[provider]>=ledger.baseRequests ? {
       successorBudgetRef:ctx.reviewed.successorBudget.approvalRef,
     } : {})};
+  if(provider!=='google_places') await checkReviews();
   const id=await reserveApiCall({...meta,missionId:a.missionId,usage:identity,estimatedUsd:cost/1000000,
     requireRequestLimits:true,pricingBasis:'verified_request_upper_bound'},{client:db,existingSchemaOnly:true});
   await fence(db,a,claim,ctx);
@@ -264,11 +271,11 @@ function budgetRejected(err) {
 
 // The discovery lock is held only for a fresh preflight, never across
 // website I/O. A new conflicting observation cannot justify another read.
-async function sourcePreflight(db,a,claim,candidate) {
+async function sourcePreflight(db,a,claim,candidate,queueId) {
   const ctx=await fence(db,a,claim);
   await protection.lock(db);
   const {place,candidateKey:key}=candidate.identity;
-  const hold=(await protection.history(db)).hold(candidate,place,key);
+  const hold=(await protection.history(db)).hold(candidate,place,key,queueId);
   if(hold) {
     const error=require('./scoutBoundedAcquisitionBudget').error('scout_queue_intake_history');
     error.history={blockedBy:[hold]};
@@ -277,14 +284,14 @@ async function sourcePreflight(db,a,claim,candidate) {
   return ctx;
 }
 
-async function capture(pool,a,claim,candidate,scope) {
+async function capture(candidate,scope,beforeRead,previousAuthority) {
   const web=require('./scoutCommercialEvidenceCollection');
   const url=web.validatedUrl(candidate.website,candidate.domain);
   need(!url.search,'candidate_url');
   const urls=[url.href];
   const originals=[];
   for(const href of urls){
-    const {now}=await locked(pool,db=>sourcePreflight(db,a,claim,candidate));
+    const {now}=await beforeRead();
     const source=new URL(href);
     const response=await require('./scoutSourceFailure').read(web,source,{timeoutMs:8000,responseBytes:256*1024});
     originals.push({sourceUrl:href,html:response.body,capturedAt:now.toISOString()});
@@ -292,7 +299,7 @@ async function capture(pool,a,claim,candidate,scope) {
     // URL safety checks and a four-capture ceiling. No guessed locations,
     // directory evidence, redirects or paid location-detail requests.
     try {
-      intake.prepareDiscoveredPacket({candidate,originals,previousAuthority:a.id,scope,now});
+      intake.prepareDiscoveredPacket({candidate,originals,previousAuthority,scope,now});
       break;
     } catch(error) {
       if(!['scout_queue_intake_identity','scout_queue_insufficient_verified'].includes(error.code)) throw error;
@@ -398,9 +405,10 @@ async function select(pool,a,claim,buy) {
           // Check and reserve in the same fenced transaction. A competing
           // ticket claim must see this receipt or win before this check.
           try {
-            await intake.checkHistory(db,ctx,{name:intakeIdentity.displayName(companyName,address),
+            const reference=await intake.checkHistory(db,ctx,{name:intakeIdentity.displayName(companyName,address),
               domain,location:address,website},null,
               {stage:'first_party_qualification',fence:claim.fence,identity});
+            work.queueId=reference.queueId;
           } catch(error) {
             if(!error.history || !candidateErrors.has(error.code)) throw error;
             await event(db,claim,'candidate_rejected',{identity,reason:error.code,
@@ -429,12 +437,12 @@ async function select(pool,a,claim,buy) {
     const {candidate,sector}=work;
     try{
       const scope={...ctx.scope,cities:[sector.city]};
-      const originals=await capture(pool,a,claim,candidate,scope);
+      const beforeRead=()=>locked(pool,db=>sourcePreflight(db,a,claim,candidate,work.queueId));
+      const originals=await capture(candidate,scope,beforeRead,a.id);
       const packet=intake.prepareDiscoveredPacket({candidate,originals,previousAuthority:a.id,scope,now:new Date(originals.at(-1).capturedAt)});
       P.requireGate(packet.company.vertical===sector.vertical,'premises');
       // Fresh network replay must match the complete original before admission.
-      await locked(pool,db=>sourcePreflight(db,a,claim,candidate));
-      const verified=await intake.replay(packet,true);
+      const verified=await intake.replay(packet,true,beforeRead);
       return await locked(pool,db=>admit(db,a,claim,packet,verified,candidate));
     }catch(err){
       if(!candidateErrors.has(err.code) && !err.sourceFailure && err.code!=='scout_queue_autonomous_candidate_url') throw err;

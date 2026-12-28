@@ -65,9 +65,9 @@ function providerIndex() {
 
 async function history(db,knownMembers) {
   const providers=providerIndex();
-  const places=new Map(), businesses=businessIndex(), reviews=businessIndex();
+  const places=new Map(), businesses=businessIndex();
   const excluded=new Set(), attempted=new Set(), uncertain=new Set();
-  const observations=[],pendingReview=new Set();
+  const observations=[];
   function observe(raw,place,key) {
     const facts=profile(raw);
     providers.add(place,key,facts,raw);
@@ -103,23 +103,12 @@ async function history(db,knownMembers) {
     if(event.identity?.place) attempted.add(event.identity.place);
     if(event.identity?.candidateKey) excluded.add(event.identity.candidateKey);
   }
-  const {rows:actions}=await db.query(`SELECT payload FROM agent_actions
-    WHERE client_id=10 AND action_type='scout_acquisition_operator_review'`);
-  for(const {payload} of actions) {
-    if(payload?.candidateKey) {
-      excluded.add(payload.candidateKey);
-      pendingReview.add(payload.candidateKey);
-    }
-    if(!payload) continue;
-    const facts=profile(payload);
-    if(facts?.site) reviews.add(facts,payload);
-    else if(facts) uncertain.add(facts.organization);
-  }
+  const reviews=await require('./scoutHistoricalEligibility').loadOperatorReviews(db);
+  for(const key of reviews.keys) excluded.add(key);
   for(const place of attempted) if(places.has(place)) excluded.add(places.get(place));
 
   function reason(facts,place) {
     if(!facts?.site || uncertain.has(facts.organization)) return 'unresolved_premises';
-    if(!reviews.matches(facts).next().done) return 'discovery_operator_review';
     let disputed=false;
     for(const {relation,records} of businesses.matches(facts)) {
       if(relation!=='same') return relation;
@@ -138,10 +127,11 @@ async function history(db,knownMembers) {
     conflicts.set(place,conflict);
   }
   function aliasHold(raw,place) {
+    if(reviews.matches(raw,[place,places.get(place)])) return 'discovery_operator_review';
     return conflicts.get(place) || reason(profile(raw),place);
   }
-  function hold(raw,place,key) {
-    if(pendingReview.has(key || places.get(place))) return 'discovery_operator_review';
+  function hold(raw,place,key,queueId) {
+    if(reviews.matches(raw,[place,key || places.get(place),queueId])) return 'discovery_operator_review';
     const facts=profile(raw);
     return conflicts.get(place) || reason(facts,place) ||
       (providers.inconsistent(place,key,facts) ? 'conflicting_discovery_identity' : null);
@@ -177,7 +167,7 @@ async function ticketExclusions(db,tenant,onlyKeys=null) {
     const ref={place:digest(ids[0]),candidateKey:key};
     if(discovery.hold(raw,ref.place,key)) {excluded.add(key);continue}
     const result=policy.assess(ref,company);
-    if(result.reason || (result.row && discovery.hold(result.row,ref.place,key))) excluded.add(key);
+    if(result.reason || (result.row && discovery.hold(result.row,ref.place,key,result.row.id))) excluded.add(key);
   }
   return [...excluded];
 }

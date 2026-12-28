@@ -131,10 +131,16 @@ function prepareDiscoveredPacket({candidate, originals, previousAuthority, scope
   return packet;
 }
 
-async function replay({company,pages,contact}, policyIntake = false) {
+async function replay({company,pages,contact}, policyIntake = false, beforeRead) {
+  // A replay is a sequence of independent reads. The scheduler supplies
+  // a fresh fenced transaction per page, including any contact source.
+  const read=async page=>{
+    if(beforeRead) await beforeRead();
+    return review.replayPage(page,company.domain);
+  };
   const captures=[],evidence=[],sources=[],originals=[];
   for(const page of pages) {
-    const html=await review.replayPage(page,company.domain);
+    const html=await read(page);
     captures.push(html);
     const scoped=identity.qualificationPage(html,company);
     originals.push(scoped);
@@ -161,7 +167,7 @@ async function replay({company,pages,contact}, policyIntake = false) {
     : 'Operator-reviewed ordinary Scout intake.';
   let notes=B.mergeBusinessEvidenceIntoNotes(prefix,evidence).notes;
   if(contact) {
-    const {doc,content}=visible(await review.replayPage(contact,company.domain));
+    const {doc,content}=visible(await read(contact));
     // A rendered address or an explicit mail link must share one unambiguous
     // directory card with the printed name and role. Never derive an address.
     const emailPattern=/[a-z0-9._%+'-]+@[a-z0-9.-]+[.][a-z]{2,}/gi;

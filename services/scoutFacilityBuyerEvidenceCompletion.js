@@ -146,9 +146,9 @@ function extractFacilityBuyerStatements(pages, domain, own) {
       if (claim.contradiction) return [];
       // The topical filter indexes generic excerpts. A scoped, affirmative
       // cleaning decision can name a service or vendor without a contract.
-      const cleaningDecision = own?.premises && claim.purchaser && /\bcleaning\b/i.test(sentence);
+      const scopedDecision = own?.premises && claim.purchaser;
       if (!claim.usable || sentence.length < 24 ||
-          (!claim.current && !cleaningDecision && !BUYER_SENTENCE_RE.test(sentence))) continue;
+          (!claim.current && !scopedDecision && !BUYER_SENTENCE_RE.test(sentence))) continue;
       const normalized = sentence.slice(0, 400);
       const key = normalized.toLowerCase();
       if (seen.has(key)) continue;
