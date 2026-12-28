@@ -118,6 +118,19 @@ for(const key of Object.keys(review026D))
   test('Independent 026D '+key,{timeout:120000},t=>fixture(t,true,false,'probe-d-'+key));
 
 // Independent 026E. Separate restricted fixture per scenario. Every target uses a full identity card.
+// Independent 026F review. Values are expected verified handoffs, or due/claim counts for ticket probes.
+const review026F={
+  'batch-open':1,'batch-sunday':1,'batch-prior':1,'batch-alias':1,
+  'ticket-prior':0,'ticket-alias':0,'ticket-reverse':0,'ticket-distinct':1,
+  'cycle-prior':1,'cycle-alias':1,'cycle-reverse':1,'cycle-distinct':1,
+  'office-open':1,'office-sunday':1,'tours-required':1,'tours-optional':1,
+  'facility-running':1,'facility-closed':0,'facility-demolished':0,'facility-future':0,
+  'buyer-active':1,'buyer-negated':0,'buyer-zero':0,'buyer-absent':0,
+  'local':1,'remote':0,'only-local':1,'only-remote':0,
+};
+for(const key of Object.keys(review026F))
+  test('Independent 026F '+key,{timeout:120000},t=>fixture(t,true,false,'probe-f-'+key));
+
 const review026E={
   'batch-formatted':1, 'batch-digits':1, 'batch-identical':1, 'batch-extended':1,
   'full-street':1, 'short-same':1, 'short-different':0,
@@ -1210,19 +1223,23 @@ async function fixture(t,intakeOnly,early=false,autonomous=false) {
           [{candidateKey:ticketAPI.candidateKey({placeId}),company:'Maple Works'}]);
       }
     }
-    const eCase=probe && probe.startsWith('e-') && probe.slice(2);
+    const fCase=probe && probe.startsWith('f-') && probe.slice(2);
+    const eCase=fCase || (probe && probe.startsWith('e-') && probe.slice(2));
     const eBatch=eCase && eCase.startsWith('batch-');
-    const eProtected=eBatch && ['batch-identical','batch-extended'].includes(eCase);
+    const eProtected=eBatch && ['batch-identical','batch-extended','batch-prior','batch-alias'].includes(eCase);
     if(eBatch) {
       const firstFive=[maple,...['Alder','Elm','Pine','Aspen'].map((label,i)=>({
         ...maple,id:'new-'+i,websiteUri:website('site-'+i),displayName:{text:label+' Works'},
         formattedAddress:(60+i)+' Pine Street, Manchester, NH 03101',
       }))];
+      if(fCase && eProtected) for(const item of firstFive)
+        item.formattedAddress=item.formattedAddress.replace(' Street,',' Parkway,');
       places.splice(0,places.length,...firstFive,cedar);
       if(eProtected) {
         const previous=firstFive.map((item,i)=>({placeId:'prior-'+i,name:item.displayName.text,
           domain:new URL(item.websiteUri).hostname,
-          location:item.formattedAddress+(eCase==='batch-extended'?'-1234':'')}));
+          location:fCase==='batch-alias'?item.formattedAddress.replace(' Parkway,',' Pkwy,'):
+            item.formattedAddress+(eCase==='batch-extended'?'-1234':'')}));
         await q(`INSERT INTO scout_query_checkpoints
           (tenant_id,search_fingerprint,query_key,plan_version,state,candidates)
           VALUES('10','old-search','batch','v1','fetched',$1::jsonb)`,[JSON.stringify(previous)]);
@@ -1244,7 +1261,10 @@ async function fixture(t,intakeOnly,early=false,autonomous=false) {
     if(eCase && (eCycle || eCase.startsWith('ticket-'))) {
       const kind=eCase.split('-')[1];
       // Start with a real active ticket in a separate search, never a fabricated state.
+      if(fCase) maple.formattedAddress=maple.formattedAddress.replace(' Street,',kind==='reverse'?' Pkwy,':' Parkway,');
       const raw={placeId:'old-id',name:'Maple Works',domain:'one.example.org',location:maple.formattedAddress};
+      if(fCase && kind==='alias') raw.location=raw.location.replace(' Parkway,',' Pkwy,');
+      if(fCase && kind==='reverse') raw.location=raw.location.replace(' Pkwy,',' Parkway,');
       if(kind==='extended') raw.location+='-1234';
       if(kind==='distinct') Object.assign(raw,{name:'Delta Assembly',location:'16 Pine Road, Manchester, NH 03101'});
       const old=ticketAPI.createCandidateTicketStore({pool:db,tenantId:'10',fingerprint:'old-search',
@@ -1268,7 +1288,7 @@ async function fixture(t,intakeOnly,early=false,autonomous=false) {
         assert.deepEqual(await eRead(),eBefore);
         assert.equal(guard.attempts(),0);
         assert.equal(outbound,0);
-        const n=review026E[eCase];
+        const n=(fCase?review026F:review026E)[eCase];
         assert.deepEqual([summary.due,ticketResults[0].due,ticketResults[0].claims],[n,n,n]);
         return;
       }
@@ -1385,10 +1405,12 @@ async function fixture(t,intakeOnly,early=false,autonomous=false) {
           const item=places.find(x=>x.websiteUri===url.href);
           assert.ok(item);
           if(eProtected && item!==cedar) return {status:503,body:'Protected work must be skipped.'};
+          const hours=item!==cedar && ['batch-open','batch-sunday'].includes(fCase)?
+            '<p>Our office is '+(fCase==='batch-open'?'open':'closed')+' on Sundays.</p>':'';
           const area=eCase==='batch-digits'?'50000':'50,000';
           return {status:200,body:'<section><h2>'+item.displayName.text+'</h2><address>'+item.formattedAddress+
             '</address></section><p>We operate a manufacturing facility. Our facilities director manages janitorial contracts.</p>'+
-            (item===cedar?'':'<p>Our production area is '+area+' square feet.</p>')};
+            hours+(item===cedar?'':'<p>Our production area is '+area+' square feet.</p>')};
         }
         if(eCase && !eCycle) {
           assert.equal(url.href,maple.websiteUri);
@@ -1398,6 +1420,22 @@ async function fixture(t,intakeOnly,early=false,autonomous=false) {
           const both='<p>'+op+' '+buyer+'</p>';
           const text=line=>'<p>'+line+' '+buyer+'</p>';
           const body={
+            'office-open':both+'<p>Our office is open on Sundays.</p>',
+            'office-sunday':both+'<p>Our office is closed on Sundays.</p>',
+            'tours-required':both+'<p>An appointment is required for facility tours.</p>',
+            'tours-optional':both+'<p>No appointment is required for facility tours.</p>',
+            'facility-running':text('Our manufacturing facility opened in 2024.'),
+            'facility-closed':text('Our only manufacturing facility permanently closed in 2024.'),
+            'facility-demolished':text('Our only manufacturing facility was demolished in 2024.'),
+            'facility-future':text('Our first manufacturing facility will open in 2029.'),
+            'buyer-active':both,
+            'buyer-negated':'<p>'+op+' We have no facilities director or janitorial contracts.</p>',
+            'buyer-zero':'<p>'+op+' We have zero janitorial contracts and zero purchasing authority.</p>',
+            'buyer-absent':'<p>'+op+' Janitorial contracts and purchasing authority are absent.</p>',
+            'local':text('We operate a manufacturing facility in Manchester.'),
+            'remote':text('We operate a manufacturing facility in Nashua.'),
+            'only-local':text('We operate a manufacturing facility exclusively in Manchester.'),
+            'only-remote':text('We operate a manufacturing facility exclusively in Nashua.'),
             'full-street':text('We operate a manufacturing facility at '+maple.formattedAddress+'.'),
             'short-same':text('We operate a manufacturing facility at 44 Elm Street.'),
             'short-different':text('We operate a manufacturing facility at 85 Oak Road.'),
@@ -1553,7 +1591,7 @@ async function fixture(t,intakeOnly,early=false,autonomous=false) {
       sub.diagnostic('REVIEW '+JSON.stringify({probe,status:result.status,reason:result.reason,...counts,
         searches,hunter,bouncer,companies,fetched,rejected,ticketResults,evidence,externalAttempts:guard.attempts()}));
       if(eCase) {
-        const expected=review026E[eCase];
+        const expected=(fCase?review026F:review026E)[eCase];
         const proof=await q(`SELECT p.email_verified AS verified,c.name AS company,
           (p.xmin=h.xmin AND c.xmin=h.xmin AND d.xmin=h.xmin AND o.xmin=h.xmin) AS atomic
           FROM acquisition_outbound_events h
