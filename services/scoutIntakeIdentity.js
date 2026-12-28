@@ -22,7 +22,14 @@ function city(location) {
 }
 
 const ordinals='ground first second third fourth fifth sixth seventh eighth ninth tenth eleventh twelfth thirteenth fourteenth fifteenth sixteenth seventeenth eighteenth nineteenth twentieth'.split(' ');
-const ordinalFloor=new RegExp('\\b(\\d+(?:st|nd|rd|th)|'+ordinals.join('|')+') (?:floor|fl)\\b','g');
+const floorNumbers=new Map(ordinals.map((word,n)=>[word,n]));
+for(const [i,tens] of 'twenty thirty forty fifty sixty seventy eighty ninety'.split(' ').entries()) {
+  const base=(i+2)*10;
+  floorNumbers.set(tens.replace(/y$/,'ieth'),base);
+  for(let digit=1;digit<=9;digit++) floorNumbers.set(tens+' '+ordinals[digit],base+digit);
+}
+const ordinalFloor=new RegExp('\\b(\\d+(?:st|nd|rd|th)|'+
+  [...floorNumbers.keys()].join('|').replaceAll(' ','[ -]')+') (?:floor|fl)\\b','g');
 function address(value) {
   // Preserve internal hyphens. In particular 7-A and 7-B must never both
   // be tokenized as a bare 7. Normalize the floor before checking units.
@@ -31,7 +38,7 @@ function address(value) {
     .replace(/#\s*([a-z0-9]+)/g,' ste $1')
     .replace(/[‐‑‒–—]/g,'-').replace(/\b(\d{5})-(\d{4})\b/g,'$1 $2')
     .replace(/[^a-z0-9-]+/g,' ').trim()
-    .replace(ordinalFloor,(_,ordinal)=>'floor '+(/^\d/.test(ordinal)?parseInt(ordinal,10):ordinals.indexOf(ordinal)))
+    .replace(ordinalFloor,(_,ordinal)=>'floor '+(/^\d/.test(ordinal)?parseInt(ordinal,10):floorNumbers.get(ordinal.replace('-',' '))))
     .replace(/\bnew hampshire\b/g,'nh')
     .replace(/\bbldg\b/g,'building').replace(/\brm\b/g,'room').replace(/\bfl\b/g,'floor')
     .replace(/\bunited states(?: of america)?\b|\busa\b|\bus$/g,'')
@@ -92,9 +99,20 @@ function inspect(page,company) {
   const atoms=[];
   const blocks=new Set(['p','div','section','article','address','li','ul','ol','dl','dt','dd','table','tr','td',
     'header','footer','nav','aside','main','h1','h2','h3','h4','h5','h6','figure','blockquote','hr']);
+  // Only a leaf block may establish an identity. Unwrapped text on
+  // either side of that block can still contradict the premises.
+  const inlineUnits=[];
   function walk(node) {
-    let nested=false;
-    for(const child of node.children||[]) if(walk(child)) nested=true;
+    let nested=false,run=[];
+    const flush=()=>{
+      if(run.length) inlineUnits.push(...units(run.map(content).join(' ')));
+      run=[];
+    };
+    for(const child of node.children||[]) {
+      if(walk(child)) {nested=true;flush()}
+      else run.push(child);
+    }
+    if(nested) flush();
     if(!blocks.has(node.name)) return nested;
     if(!nested) atoms.push(node);
     return true;
@@ -102,7 +120,7 @@ function inspect(page,company) {
   walk(doc);
   const quotes=[];
   const expectedUnits=units(location,true);
-  const observedUnits=atoms.flatMap(node=>units(clean(node),node.name==='address'));
+  const observedUnits=inlineUnits.concat(atoms.flatMap(node=>units(clean(node),node.name==='address')));
   const physical=address(body);
   const addresses=atoms.filter(n=>n.name==='address');
   const street=location.split(' ').slice(0,2).join(' ');
@@ -216,13 +234,24 @@ function qualificationPage(html,company) {
   // A short standalone name can introduce another speaker even if it ends
   // in punctuation ("Birch Machines, Inc.") or has no semantic heading tag.
   const title=/^(?:[A-Z][\w&'’-]*[.,]?\s+){1,8}[A-Z][\w&'’-]*[.:]?$/;
+  const serviceTopic=value=>/^(?:floor care|building maintenance|floor cleaning)$/.test(words(value));
+  const shortLabel=/^[a-z][\w&'’-]* [a-z][\w&'’-]*[.:]$/i;
   let possibleLabel=false;
   for(const line of lines) {
-    if(own(line) || section.test(words(line))) {possibleLabel=false;continue}
+    if(own(line)) {possibleLabel=false;continue}
+    if(section.test(words(line)) || serviceTopic(line)) continue;
     for(const sentence of line.split(/(?<=[.!?])\s+/)) {
       if(own(sentence)) {possibleLabel=false;continue}
       const subject=actor.exec(sentence)?.[1];
       const self=/^(?:we|our)\b/i.test(sentence);
+      // First-person evidence inherits its speaker. An introduction by a
+      // different company or an intervening directory description breaks
+      // that association, even across an ordinary "About us" heading.
+      const intro=/^(?:we are|we['’]re|this is|welcome to) (.+)$/i.exec(sentence)?.[1];
+      if(intro && !own(intro) && (title.test(intro) || /^[A-Z][\w&'’-]+\.?$/.test(intro))) return ambiguous;
+      const named=/^(.{1,100}?)\s+(?:is|was|has|specializes in|manufactures)\b/i.exec(sentence)?.[1];
+      if(named && !own(named) && !serviceTopic(named) && !/^(?:our|the|this|it)\b/i.test(named) &&
+        (title.test(named) || claim.test(sentence) || /\blocated at\b/i.test(sentence))) return ambiguous;
       const marked=/^([^:]{1,100}):\s*(.+)$/.exec(sentence);
       if(marked && !own(marked[1]) && (claim.test(marked[2]) || /\b(?:we|our)\b/i.test(marked[2])))
         return ambiguous;
@@ -231,7 +260,8 @@ function qualificationPage(html,company) {
       // Do not extract "we" from the middle of an unbound label or quote.
       if(!self && /\bwe\b/i.test(sentence) && claim.test(sentence) && !own(marked?.[1])) return ambiguous;
       if(self || (subject && (role.test(subject) || own(subject)))) fragments.push(sentence);
-      possibleLabel=!self && !subject && title.test(sentence);
+      if(subject && own(subject)) possibleLabel=false;
+      else if(!self && !subject && (title.test(sentence) || shortLabel.test(sentence))) possibleLabel=true;
     }
     possibleLabel ||= line.length<=100 && !/[.!?]$/.test(line) && !/^\d/.test(line) &&
       !/^(?:we|our)\b/i.test(line) && !section.test(words(line));

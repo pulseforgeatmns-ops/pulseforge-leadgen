@@ -94,3 +94,35 @@ for(const [label,html] of [
     pages:[{...verified.sources[0],snapshotSha256}]},[html]),held);
   assert.equal(guard.attempts(),0);
 });
+
+for (const [label,intro] of [
+  ['first-person name change','<p>We are Birch Machines.</p>'],
+  ['descriptive introduction','<p>Birch Machines is a large manufacturer.</p>'],
+  ['label followed by a generic heading','<p><b>Birch Machines</b><br>Contact Us</p>'],
+  ['other company location','<p>Birch Machines is located at 17 Elm Street.</p>'],
+]) test('SCOUT-P0-026D do not inherit pronouns after '+label,()=>{
+  assert.throws(()=>packet(card()+intro+proof),{code:'scout_queue_intake_identity'});
+});
+test('SCOUT-P0-026D an introduction by the reviewed business retains its speaker',()=>{
+  assert.equal(packet(card()+'<p>We are Maple Works.</p>'+proof).company.name,name);
+});
+test('SCOUT-P0-026D check orphan text and inline fragments around address blocks for floor conflicts',()=>{
+  const location=address('Floor 1');
+  const message='Our office is on the second floor.';
+  for(const fragment of [message,'<span>'+message+'</span>','Our office is on the <b>second</b> floor.']) {
+    const html=card('Floor 1').replace('</section>',fragment+'</section>')+proof;
+    assert.equal(identity.matches(html,{name,location}),false,fragment);
+    assert.throws(()=>packet(html,'Floor 1'),{code:'scout_queue_intake_identity'});
+  }
+});
+test('SCOUT-P0-026D compound ordinal floors must retain the tens digit',()=>{
+  assert.equal(key(name,address('twenty-first floor')),key(name,address('Floor 21')));
+  assert.equal(key(name,address('twenty first floor')),key(name,address('21st Floor')));
+  assert.equal(identity.matches(card('Floor 1')+'<p>We are on the twenty-first floor.</p>',
+    {name,location:address('Floor 1')}),false);
+});
+test('SCOUT-P0-026D keep case-independent labels separate from ordinary service text',()=>{
+  assert.throws(()=>packet(card()+'<p><span>birch machines.</span></p>'+proof),{code:'scout_queue_intake_identity'});
+  const service='<p>Floor care is available at our manufacturing facility.</p><p>Building maintenance</p>';
+  assert.equal(packet(card()+service+proof).company.name,name);
+});
