@@ -125,6 +125,10 @@ async function loadEligibility(db) {
   ]) k WHERE ${column} ? k)`;
   const receipts=index(await rows(`SELECT id,event_type,${project('payload')} AS payload FROM acquisition_outbound_events
     WHERE tenant_id='10' AND event_type=ANY($1::text[])`,[events]),row=>recordKeys(row.payload));
+  // Older reviews can have only a digest, with neither a current
+  // membership nor an address. Use the same historical lookup as attempts.
+  const reviews=index(await rows(`SELECT payload->'identity' AS identity FROM agent_actions
+    WHERE client_id=10 AND action_type='scout_acquisition_operator_review' AND payload ? 'identity'`),recordKeys);
   const decisions=index(await rows(`SELECT id,candidate_id,disposition,${project('record')} AS record
     FROM acquisition_candidate_decisions WHERE tenant_id='10'`),row=>[row.candidate_id,...recordKeys(row.record)]);
   const attempts=index(await rows(`SELECT id,provider,status,${project('usage')} AS usage
@@ -150,7 +154,7 @@ async function loadEligibility(db) {
   const invalid=quarantine.some(q=>!verifiedQuarantine(q));
   // Ownership and explicit suppression are distinct safety gates. These
   // matches cannot transfer work or mark a different identity completed.
-  const aliasKeys=r=>[nameKey(r.name),host(r.domain),host(r.website),host(r.email),r.candidate_id];
+  const aliasKeys=r=>[nameKey(r.name),nameKey(I.name(r.name,r.location)),host(r.domain),host(r.website),host(r.email),r.candidate_id];
   const owned=index([...ownership,...leads],aliasKeys);
   const blocked=index(suppressed,aliasKeys);
 
@@ -173,12 +177,22 @@ async function loadEligibility(db) {
     }
     const keys=[...canonical,...trace.queueIds];
     const words=I.name(company.name,company.location);
-    const nameHash=hash(words),domainHash=hash(company.domain);
+    const names=I.historicalNames(company.name,company.location);
+    const domainHash=hash(company.domain);
+    const sites=I.historicalPremises(company.location);
+    const siteHashes=sites.map(site=>hash(site));
+    // Match the compound and the three-field receipt formats. Keep the
+    // full triple together, including the relationship to the same site.
+    const previous=names.flatMap(label=>{
+      const nameHash=hash(label);
+      return sites.flatMap((site,i)=>[
+        hash([label,company.domain,site]),JSON.stringify([nameHash,domainHash,siteHashes[i]])]);
+    });
     const lookup=[...keys,...recordKeys(company),
-      ...I.historicalPremises(company.location).flatMap(site=>[
-        hash([words,company.domain,site]),JSON.stringify([nameHash,domainHash,hash(site)])]),
+      ...previous,
       JSON.stringify([words,company.domain]),
       'unresolved-domain:'+company.domain,'unresolved-name:'+words];
+    if(reviews(lookup).length) return hold('discovery_operator_review');
     const historical=receipts(lookup).filter(r=>!(fence && r.event_type==='scout_autonomous_candidate' && r.payload.fence===fence));
     if(historical.length) {
       trace.events=historical.map(({id,event_type})=>({id,event_type}));
@@ -199,9 +213,9 @@ async function loadEligibility(db) {
     if(prior.some(r=>r.data && (keys.some(k=>r.data.includes(k)) ||
        (r.data.toLowerCase().includes(company.domain) && (' '+I.words(r.data)+' ').includes(' '+words+' '))))) return hold('trigger_or_execution_history');
     if(invalid || quarantine.some(q=>keys.includes(q.candidate_id) ||
-      q.company_name_key===nameKey(company.name) || q.company_domain===company.domain))
+      [nameKey(company.name),nameKey(words)].includes(q.company_name_key) || q.company_domain===company.domain))
       return hold('quarantine');
-    const aliases=[...keys,nameKey(company.name),company.domain];
+    const aliases=[...keys,nameKey(company.name),nameKey(words),company.domain];
     if(blocked(aliases).length) return hold('suppression');
     if(owned(aliases).length) return hold('ownership');
     return {trace,row};

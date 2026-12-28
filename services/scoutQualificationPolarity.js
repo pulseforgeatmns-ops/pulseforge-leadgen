@@ -1,5 +1,7 @@
 'use strict';
 
+const {operatingConflict}=require('./scoutPremises');
+
 // Claims are evaluated before truncation or assignment of an evidence kind.
 // A schedule describes access, a project describes intent, and neither is
 // evidence of operating a site. A contrary fact anywhere still vetoes use.
@@ -27,7 +29,9 @@ function sentences(text) {
     const after=input.slice(end+match[0].length-1,end+match[0].length+32);
     if(/\bsq\.$/i.test(before) && /^\s*ft\b/i.test(after)) continue;
     if(/\bsq\.\s*ft\.$/i.test(before) && /^\s*(?:[a-z-]+ ){0,2}(?:manufactur|production|industrial|facilit|plant|warehouse|factory|office|building)/i.test(after)) continue;
-    if(/\b(?:\d+[a-z]? [nsew]|ste|bldg|fl)\.$/i.test(before)) continue;
+    if(/\b(?:\d+[a-z]? (?:[nsew]|[ns]\.\s*[ew])|ste|bldg|fl)\.$/i.test(before)) continue;
+    if(/\b(?:[a-z]\.\s*){2,}$/i.test(before) && /^\s*(?:owns?|operates?|runs?|is|has|manufactures?)\b/i.test(after)) continue;
+    if(/\b[a-z]\.$/i.test(before) && /^\s*[a-z]\./i.test(after)) continue;
     result.push(input.slice(start,end).trim());
     start=match.index+match[0].length;
   }
@@ -37,8 +41,11 @@ function sentences(text) {
 
 // Bind a finite predicate to its grammatical subject. A participle in
 // "software for people operating ..." cannot be the main predicate.
-const predicate=/^(.{1,160}?)\s+(operate|operates|run|runs|manufacture|manufactures|produce|produces|assemble|assembles|fabricate|fabricates|own|owns|manage|manages|award|awards|purchase|purchases|procure|procures|contracts? for|outsource|outsources|issue|issues|seek|seeks|oversee|oversees|provide|provides|offer|offers|is responsible for)\b\s*(.*)$/i;
-const modifier=/\s+(?:currently|also|now|still|directly|actively|locally|proudly|jointly|presently|independently|successfully|primarily|exclusively|already|personally|regularly|continuously|routinely|today|ourselves|do|does)$/i;
+const verbs='operate|operates|run|runs|manufacture|manufactures|produce|produces|assemble|assembles|fabricate|fabricates|own|owns|manage|manages|award|awards|purchase|purchases|procure|procures|contracts? for|outsource|outsources|issue|issues|seek|seeks|oversee|oversees|provide|provides|offer|offers|is responsible for|ships?|delivers?|serves?|leases?|maintains?|designs?|builds?';
+const modifiers='currently|also|now|still|directly|actively|locally|proudly|jointly|presently|independently|successfully|primarily|exclusively|already|personally|regularly|continuously|routinely|today|ourselves|do|does';
+const predicate=new RegExp('^(.{1,160}?)\\s+('+verbs+')\\b(.*)$','i');
+const modifier=new RegExp('\\s+(?:'+modifiers+')$','i');
+const coordinate=new RegExp('(?:,\\s*(?:and )?| and )(?:(?:'+modifiers+') )*('+verbs+')\\b','gi');
 const progressive={operating:'operate',running:'run',manufacturing:'manufacture',assembling:'assemble',producing:'produce',fabricating:'fabricate'};
 function relation(line) {
   // Parse the auxiliary and participle as one predicate. An embedded
@@ -48,10 +55,26 @@ function relation(line) {
   const match=predicate.exec(main);
   if(!match) return null;
   // A relative-clause predicate does not determine the main speaker.
-  if(/\b(?:where|who|whose|which|that)\b/i.test(match[1])) return null;
+  if(/\b(?:where|who|whose|which|that)\b|\bto$/i.test(match[1])) return null;
   let subject=match[1];
   while(modifier.test(subject)) subject=subject.replace(modifier,'');
-  return {subject,verb:match[2].toLowerCase(),object:match[3]};
+  // Coordinate only another finite verb with no intervening subject.
+  // Preserve the source sentence. Distribute a shared trailing object
+  // backwards over bare verbs, never over a verb with its own object.
+  const predicates=[];
+  let verb=match[2].toLowerCase(), start=0;
+  const rest=match[3];
+  for(const next of rest.matchAll(coordinate)) {
+    const object=rest.slice(start,next.index).trim();
+    if(/\b(?:where|who|whose|which|that)\b/i.test(object)) break;
+    predicates.push({verb,object});
+    verb=next[1].toLowerCase();
+    start=next.index+next[0].length;
+  }
+  predicates.push({verb,object:rest.slice(start).trim()});
+  for(let i=predicates.length-2;i>=0;i--)
+    if(!predicates[i].object) predicates[i].object=predicates[i+1].object;
+  return {subject,predicates};
 }
 
 const serviceObject=/\b(?:software|simulat\w*|virtual|training|models?|consult\w*|advis\w*|directories|directory|vendors?|clients?|customers?|services?|tours?|visitors?|replicas?|designs?|plans?|their|other companies)\b/i;
@@ -66,15 +89,18 @@ function physicalObject(text) {
 function operation(line,own) {
   const claim=relation(line);
   if(claim) {
-    const {subject,verb,object}=claim;
+    const {subject,predicates}=claim;
     if(!/^(?:we|(?:our|the) (?:company|team|organization))$/i.test(subject) && !own(subject)) return false;
-    if(/^(?:operates?|runs?)$/.test(verb)) return physicalObject(object);
-    // Direct production must be at the speaker's physical premises. The
-    // product alone, a client site or a customer profile is insufficient.
-    if(/^(?:manufactures?|produces?|assembles?|fabricates?)$/.test(verb)) {
-      const place=/\b(?:at|in|inside|within|from) (?:our|this|the) (.+)/i.exec(object);
-      return !!place && !serviceObject.test(object.slice(0,place.index)) && physicalObject(place[1]);
-    }
+    return predicates.some(({verb,object})=>{
+      if(/^(?:operates?|runs?)$/.test(verb)) return physicalObject(object);
+      // Direct production must be at the speaker's physical premises. The
+      // product alone, a client site or a customer profile is insufficient.
+      if(/^(?:manufactures?|produces?|assembles?|fabricates?)$/.test(verb)) {
+        const place=/\b(?:at|in|inside|within|from) (?:our|this|the) (.+)/i.exec(object);
+        return !!place && !serviceObject.test(object.slice(0,place.index)) && physicalObject(place[1]);
+      }
+      return false;
+    });
   }
   const physicalSubject=/^(?:our|the|this)\s+(.+?)\s+(?:(?:has|have|is|are|remains?) )?(?:(?:currently|now|still) )?(?:operational|operating|running|active|operates|opened|reopened|in operation|in production)\b/i.exec(line);
   return !!physicalSubject && physicalObject(physicalSubject[1]);
@@ -90,11 +116,78 @@ function accessPolicy(line) {
   return accessSubject.test(line) && hours.test(line) && frequency.test(line);
 }
 
+// Interpret the subject and object of a change of site. Moving
+// merchandise or an unrelated desk is not relocation of the operator.
+const relocation=/\b(?:moved|relocated|transferred|relocating|moving)\b/gi;
+const physicalAsset=/\b(?:operations|production|manufacturing base|headquarters)\b/i;
+function displaced(line) {
+  const affected=text=>site.test(text) || physicalAsset.test(text);
+  // Each movement has a separate object. Include passive constructions
+  // and relative clauses even if a different item was moved earlier.
+  for(const clause of line.split(/\s+and\s+|,\s*/i)) {
+    for(const change of clause.matchAll(relocation)) {
+      const before=clause.slice(0,change.index).trim().replace(/(?: (?:since|now|recently|permanently))+$/i,'');
+      const after=clause.slice(change.index+change[0].length).trim().replace(/^(?:[a-z]+ly )+/i,'');
+      if(/^(?:to|from|out of|away|elsewhere|into|over to)\b/i.test(after) || !after || /^[.!?]/.test(after)) {
+        if(affected(before) || /^(?:we|our company)(?: have| has)?$/i.test(before)) return true;
+      } else if(affected(after.split(/\b(?:to|from|into|in|at)\b/i)[0])) return true;
+    }
+  }
+  return false;
+}
+
+// Check modifiers on both sides of each noun. A relative clause can
+// qualify a site even after its geographic complement. Using simulation
+// tools or manufacturing a product for simulations does not negate it.
+const siteMentions=new RegExp(site.source,'gi');
+const medium=/\b(?:simulations?|simulated|simulator|virtual|fictional|hypothetical|computer model|digital (?:twin|model|world|environment)|video game|vr)\b/i;
+const virtualPredicate=/^(?:(?:is|are|exists?|operates?|runs?|now|currently|only|solely|entirely|purely|exclusively|just|part of|in|inside|within|as|on|a|the|our|an|computer|digital|training|software) )*$/i;
+function virtualSite(line) {
+  if(!medium.test(line)) return false;
+  for(const noun of line.matchAll(siteMentions)) {
+    const head=line.slice(0,noun.index);
+    if(/\b(?:virtual|simulated|fictional|hypothetical)(?: [a-z-]+){0,3} $/i.test(head)) return true;
+    const tail=line.slice(noun.index+noun[0].length);
+    for(const part of tail.split(/\b(?:that|which|where)\b/i)) {
+      const qualifier=medium.exec(part);
+      if(qualifier && virtualPredicate.test(part.slice(0,qualifier.index).replace(/^[, ]+/,''))) return true;
+    }
+  }
+  return false;
+}
+
+const internalRole=/^(?:we|(?:our|the) (?:(?:facilities|maintenance|operations|purchasing|procurement) )?(?:company|team|organization|manager|director|department|office))$/i;
+const exclusive=/\b(?:exclusive(?:ly)?|sole(?:ly)?|only|alone|all|every|entire(?:ly)?)\b/i;
+const allocation=/\b(?:authority|control|rights?|responsibility|purchas\w*|procur\w*|authori[sz]ed|decisions?|awards?|awarded|contracts?|vendors?)\b/i;
+const externalParty=/\b(?:landlord|lessor|property owner|building owner|outside|external|third[- ]party|parent company|tenant|customer|client)\b/i;
+function purchasingControl(line,own) {
+  if(!procurement.test(line)) return null;
+  // In the passive voice, resolve the agent of the purchasing decision.
+  // A later "services provided by ..." names a supplier, not the buyer.
+  const assignment=/\b(?:delegat|assign|transfer|entrust)\w*\b([^.;]{0,120}?)\s+to\s+(.+)$/i.exec(line);
+  const destination=assignment && (!assignment[1] || procurement.test(assignment[1])) && assignment[2];
+  const passive=/\b(?:rests? with|belongs? to|lies? with|vested in|assigned to|delegated to|(?:held|controlled|managed|handled|awarded|approved|selected|made) (?:exclusively |solely )?by|authority is) (.+)$/i.exec(line);
+  const active=/^(.{1,100}?) (?:has|have|holds?|retains?|controls?|manages?|selects?|chooses?|awards?|purchases?|approves?|handles?|is|are|makes?)\b/i.exec(line);
+  // With a transfer the recipient controls the decision, regardless of
+  // whether the original grammatical subject was the reviewed business.
+  const holder=destination || passive?.[1] || active?.[1];
+  if(!holder) return null;
+  const actor=holder.split(/\s+(?:for|at|over)\s+/i)[0].replace(/[.,!?:]+$/,'')
+    .replace(/^(?:only|solely|exclusively) /i,'').replace(/(?: (?:alone|exclusively|solely|can|may|must))+$/i,'');
+  if(internalRole.test(actor) || own(actor)) return null;
+  if(allocation.test(line) && exclusive.test(line)) return 'contradiction';
+  return externalParty.test(actor) ? 'indirect' : null;
+}
+
 function classifyClaim(line,own) {
-  if(terminal.test(line)) return 'contradiction';
+  if(terminal.test(line) || displaced(line) || virtualSite(line) || operatingConflict(line,own.premises))
+    return 'contradiction';
+  const control=purchasingControl(line,own);
+  if(control==='contradiction') return control;
   const relevant=site.test(line) || procurement.test(line) || activity.test(line);
   if(accessPolicy(line)) return 'access';
   if(relevant && (denial.test(line) || /\b(?:closed|shut down)\b/i.test(line))) return 'contradiction';
+  if(control) return control;
   if(!relevant) return 'context';
   if(planned.test(line)) {
     if(site.test(line) && /\b(?:first|only|sole)\b/i.test(line)) return 'contradiction';
@@ -128,4 +221,4 @@ function classifyStatement(text,own=()=>false) {
 function contradictsQualification(text) {
   return classifyStatement(text).contradiction;
 }
-module.exports={classifyStatement,sentences,relation,statementClauses,contradictsQualification};
+module.exports={internalRole,classifyStatement,sentences,relation,statementClauses,contradictsQualification};

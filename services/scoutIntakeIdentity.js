@@ -1,6 +1,6 @@
 'use strict';
 
-const {classifyStatement,relation,sentences,statementClauses}=require('./scoutQualificationPolarity');
+const {internalRole,classifyStatement,relation,sentences,statementClauses}=require('./scoutQualificationPolarity');
 const {parseDocument,DomUtils}=require('htmlparser2');
 
 function visible(html) {
@@ -18,13 +18,25 @@ function visible(html) {
 // Conservative spelling equivalence, never fuzzy company or premises matching.
 const words = value => String(value || '').toLowerCase().replace(/&/g,' and ')
   .replace(/[^a-z0-9]+/g,' ').trim();
-const {address,city,postal,complete,compatible,historicalPremises,street,addressEnd}=require('./scoutPremises');
+const {parse,withoutDeliveryPostcodes,operatingConflict,address,city,postal,complete,compatible,historicalPremises,street,addressEnd}=require('./scoutPremises');
 
+// Keep legal designators at the end of a name separate from initials in
+// the business itself. The underlying listing and snapshot stay verbatim.
+const designators=['llc','inc','incorporated','corp','corporation','ltd'];
+const initials=designators.filter(x=>x.length<=4).map(x=>x.split('').join(' '));
+const terminalDesignator=new RegExp(' (?:'+[...designators,...initials].join('|')+')$');
 function name(value,location) {
   let result=words(value);
   const locality=city(location);
   if(locality) result=result.replace(new RegExp(' '+locality+'(?: nh| new hampshire)?$'),'');
-  return result.replace(/(?:\s+(?:llc|incorporated|inc|corporation|corp|ltd))+$/,'').replace(/\s+/g,' ').trim();
+  while(terminalDesignator.test(result)) result=result.replace(terminalDesignator,'');
+  return result;
+}
+// Exclusion-only forms for stored digests created before legal initials
+// were recognized. Never use a digest as permission to complete work.
+function historicalNames(value,location) {
+  const canonical=name(value,location);
+  return canonical?[canonical,...initials.map(suffix=>canonical+' '+suffix)]:[];
 }
 function displayName(value,location) {
   if(typeof value!=='string') return value;
@@ -112,7 +124,17 @@ function inspect(page,company) {
   // A five-digit measurement is not a postal address. Check actual
   // postal abbreviations and exclude quantities with measurement units.
   const postcode=/\b(?:ak|al|ar|as|az|ca|co|ct|dc|de|fl|ga|gu|hi|ia|id|il|in|ks|ky|la|ma|md|me|mi|mn|mo|mp|ms|mt|nc|nd|ne|nh|nj|nm|nv|ny|oh|ok|or|pa|pr|ri|sc|sd|tn|tx|ut|va|vi|vt|wa|wi|wv|wy) \d{5}\b(?! (?:sq|square|sf|ft|feet|acres|tons|pounds|kilograms|meters|parts|pieces)\b)/;
-  if(postcode.test(residual)) return conflict;
+  // Only corroborate a locality tied to this site. Never use a town
+  // and postal code as the business/address binding. Record extensions
+  // here too, so two captures cannot rely on different ZIP+4s.
+  const premises=parse(company.location);
+  const repeated=new RegExp('\\b(?:in|at|from|within) '+premises.municipality+
+    ' nh '+premises.zip+'(?: (\\d{4}))?(?= |$)','g');
+  const remaining=residual.replace(repeated,(_,ext)=>{
+    if(ext) extensions.add(ext);
+    return ' ';
+  });
+  if(extensions.size>1 || postcode.test(withoutDeliveryPostcodes(remaining))) return conflict;
   // A short reference may corroborate an independently bound site.
   // Never let it establish identity or hide a different street.
   const locality=city(company.location);
@@ -128,35 +150,9 @@ function inspect(page,company) {
       return conflict;
     if(following.startsWith('in ') && !atLocality(following.slice(3))) return conflict;
   }
-  // Resolve the location against the expected city before permitting
-  // trailing prose. This works for mixed case and multiword place names.
-  const cityStatement=/\b(?:(?:facility|facilities|campus|plant|factory|warehouse|operations|worksite|premises|office|site)(?: is| are)?(?: located| based| operational| active)?|located|based|operates?|operating|runs?)(?: (?:exclusively|only|solely|strictly))? (?:in|from) (?:(?:exclusively|only|solely) )?/g;
-  // A site may also be identified by a pre-nominal town, for example
-  // "on our [town] campus". Descriptive facility types carry no location.
-  const namedSite=/\b(?:at|on|in|inside|from|within) (?:our |the |this )?([a-z-]+(?: [a-z-]+){0,4}?) (?:campus|plant|facility|factory|warehouse|site|office)\b/g;
-  for(const sentence of sentences(body).flatMap(statementClauses)) {
-    const normalized=address(sentence);
-    // Also check a named site used directly as the object of the
-    // operator, e.g. "our [town] manufacturing plant".
-    const namedObject=/\b(?:operates?|runs?) (?:our|the) ([a-z-]+(?: [a-z-]+){0,3}?) (?:manufacturing |production |industrial )?(?:plant|facility|campus|warehouse)\b/g;
-    for(const [,words] of [...normalized.matchAll(namedSite),...normalized.matchAll(namedObject)]) {
-      const place=words.replace(/(?:^| )(?:industrial|commercial|production|manufacturing|distribution|main|corporate|new|office|processing|assembly|large|small|regional|primary|only|current|modern|local|existing|first)$/,'').trim();
-      if(place && place!==locality && !/^(?:our|the|this|a|an|that)$/.test(place)) return conflict;
-    }
-    if(/\b(?:facility|facilities|plant|factory|warehouse|operations|worksite|premises|office|site|located|based|operates?)(?: is| are)?(?: located| based)?(?: exclusively| only| solely)? outside\b/.test(normalized))
-      return conflict;
-    for(const match of normalized.matchAll(cityStatement)) {
-      const tail=normalized.slice(match.index+match[0].length);
-      if(/^(?:ste|unit|apt|room|floor|building)(?: |$)/.test(tail)) continue; // units checked above
-      if(/^\d+ (?:sq|square|sf|ft|feet|acres)\b/.test(tail)) continue;
-      if(!atLocality(tail)) return conflict;
-      const suffix=tail.slice(locality.length).trim().replace(/^nh(?: |$)/,'').replace(/^(?:only|exclusively|solely)(?: |$)/,'');
-      // A matching first word does not establish a longer locality. Accept
-      // a clause or the next sentence only after an exact town name.
-      if(suffix && !/^(?:that|which|where|who|with|since|for|serving|near|at|on|our|we|the|it|this|is|was|has|provides|employs|produces|manufactures|and (?:has|we|our|employs|produces|serves|operates))\b/.test(suffix))
-        return conflict;
-    }
-  }
+  // Check all visible operating references, even outside the section
+  // selected for affirmative evidence. The same check runs on stored claims.
+  if(sentences(body).flatMap(statementClauses).some(line=>operatingConflict(line,premises))) return conflict;
   for(const node of atoms) {
     const line=clean(node);
     if(!line || line.length>1000) continue;
@@ -207,7 +203,9 @@ function same(a,b) {
 // for the premises check and the original bytes for snapshot verification.
 function speaker(company) {
   const target=company && name(company.name || company.company,company.location);
-  return value=>!!target && name(value,company.location)===target;
+  const matches=value=>!!target && name(value,company.location)===target;
+  matches.premises=parse(company?.location);
+  return matches;
 }
 
 // Visible first-party notices are negative evidence even when they are
@@ -286,7 +284,7 @@ function qualificationPage(html,company) {
   flush();
 
   const fragments=[];
-  const role=/^(?:we|(?:our|the)(?: (?:facilities|maintenance|operations|purchasing|procurement))? (?:company|team|organization|manager|director|department|office))$/i;
+  const role=internalRole;
   const claim=/\b(?:manufactur\w*|distribution|warehouse|facilit(?:y|ies)|plant|janitorial|cleaning|procurement|purchas\w*|vendors?|contracts?|rfps?|bids?|outsourc\w*)\b/i;
   // A short standalone name can introduce another speaker even if it ends
   // in punctuation ("Birch Machines, Inc.") or has no semantic heading tag.
@@ -370,4 +368,4 @@ function statements(page,url,domain) {
     .filter(observation=>page.fragments.includes(observation.quote));
   return {facts,quotes};
 }
-module.exports={speaker,contradictoryNotice,removeBoilerplate,historicalPremises,postal,compatible,visible,words,city,address,name,displayName,inspect,bound,matches,observation,same,complete,qualificationPage,statements};
+module.exports={historicalNames,speaker,contradictoryNotice,removeBoilerplate,historicalPremises,postal,compatible,visible,words,city,address,name,displayName,inspect,bound,matches,observation,same,complete,qualificationPage,statements};

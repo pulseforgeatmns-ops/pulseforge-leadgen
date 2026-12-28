@@ -27,10 +27,16 @@ const longForms=new Map(Object.entries(suffixes).map(([long,short])=>[short,long
 const endings=[...new Set([...Object.keys(suffixes),...longForms.keys()])].join('|');
 const street=new RegExp('\\b(\\d+[a-z]? (?:[a-z0-9-]+ ){1,7}?)('+endings+')\\b(?! (?:ft|foot|feet|meters?|metres?|'+endings+')\\b)','g');
 const addressEnd=new RegExp('\\b(?:[a-z]{2} \\d{5}(?: \\d{4})?|'+endings+')$');
+// Resolve punctuated compounds before stripping punctuation. Neither a
+// building code nor a street named "N.E." is a directional component.
+const dotted='([ns])\\.\\s*([ew])\\b\\.?';
+const beforeName=new RegExp('\\b(\\d+[a-z]?\\s+)'+dotted+'(?=\\s+(?:[a-z0-9-]+\\s+){1,6}(?:'+endings+')\\b)','g');
+const afterType=new RegExp('\\b(\\d+[a-z]?\\s+(?:[a-z0-9-]+\\s+){1,7}(?:'+endings+')\\.?\\s+)'+dotted,'g');
 function normalize(value) {
   // Preserve internal hyphens. In particular 7-A and 7-B must never both
   // be tokenized as a bare 7. Normalize the floor before checking units.
   return String(value || '').toLowerCase().replace(/&/g,' and ')
+    .replace(beforeName,'$1$2$3').replace(afterType,'$1$2$3')
     .replace(/\b(suite|ste|unit|apt|room|rm|building|bldg|floor|fl)\.?\s*#\s*/g,'$1 ')
     .replace(/#\s*([a-z0-9]+)/g,' ste $1')
     .replace(/[‐‑‒–—]/g,'-').replace(/\b(\d{5})-(\d{4})\b/g,'$1 $2')
@@ -123,7 +129,14 @@ function historicalPremises(location) {
   if(!site) return [];
   const {number,pre,streetName,type,suffix,subaddress,municipality,state,zip,extension}=site;
   const variants=new Set();
-  const spellings=value=>value?[value,directions[value]]:[null];
+  function spellings(value) {
+    if(!value) return [null];
+    const short=directions[value];
+    if(short.length===1) return [value,short];
+    // Earlier writers split N.E. into two tokens, then expanded only
+    // the first one. Older still, neither token was expanded.
+    return [value,short,expanded.get(short[0])+' '+short[1],short[0]+' '+short[1]];
+  }
   for(const fields of orders(subaddress)) {
     for(const first of spellings(pre)) for(const last of spellings(suffix)) {
       for(const ending of new Set([type,longForms.get(type)])) {
@@ -135,4 +148,51 @@ function historicalPremises(location) {
   }
   return [...variants];
 }
-module.exports={parse,postal,address,complete,compatible,historicalPremises,city,street,addressEnd};
+// Location is a constraint on a physical predicate. A coordinated
+// shipping/service predicate may have its own destination. Analyze each
+// operating reference, including later predicates, before accepting it.
+const places='(?:campus|plant|facility|factory|warehouse|worksite|site|office|location|headquarters|premises)';
+const namedSite=new RegExp('\\b(?:at|on|in|inside|from|within) (?:our |the |this )?([a-z-]+(?: [a-z-]+){0,4}?) '+places+'\\b','g');
+const namedObject=new RegExp('\\b(?:operates?|runs?) (?:our|the) ([a-z-]+(?: [a-z-]+){0,3}?) '+places+'\\b','g');
+const cityStatement=new RegExp('\\b(?:(?:'+places+'|facilities|operations)(?: is| are)?(?: located| based| operational| active)?|located|based|operates?|operating|runs?)(?: (?:exclusively|only|solely|strictly))? (?:in|from|within|at) (?:(?:exclusively|only|solely) )?','g');
+const descriptors=/ (?:industrial|commercial|production|manufacturing|distribution|main|corporate|new|office|processing|assembly|large|small|regional|primary|only|current|modern|local|existing|first)$/;
+const nextClause=/^(?:that|which|where|who|with|since|for|serving|near|at|on|our|we|the|it|this|is|was|has|provides|employs|produces|manufactures|and (?:has|we|our|employs|produces|serves?|operates?|runs?|ships?|delivers?|offers?|suppl(?:y|ies)|sells?|distributes?|provides?))\b/;
+
+// Ignore only a postal destination explicitly governed by delivery
+// or service coverage. Never mask a numbered street or another site.
+const destination=/\b(?:ships?|delivers?|suppl(?:y|ies)|sends?|serves?) (?:[a-z-]+ ){0,4}?(?:to|in|throughout) (?:[a-z-]+ ){1,4}[a-z]{2} \d{5}(?: \d{4})?\b/g;
+function withoutDeliveryPostcodes(text) {
+  return text.replace(destination,phrase=>
+    /\b(?:plant|site|office|facility|factory|warehouse|location|headquarters|operate|run|located|and)\b/.test(phrase)
+      ? phrase : phrase.replace(/ [a-z]{2} \d{5}(?: \d{4})?$/,''));
+}
+function operatingConflict(text,site) {
+  if(!site) return false;
+  const normalized=address(text);
+  for(const [,part] of [...normalized.matchAll(namedSite),...normalized.matchAll(namedObject)]) {
+    let place=' '+part;
+    while(descriptors.test(place)) place=place.replace(descriptors,'');
+    place=place.trim();
+    if(place && place!==site.municipality && !/^(?:our|the|this|a|an|that)$/.test(place)) return true;
+  }
+  if(/\b(?:facility|facilities|plant|factory|warehouse|operations|worksite|premises|office|site|located|based|operates?)(?: is| are)?(?: located| based)?(?: exclusively| only| solely)? outside\b/.test(normalized)) return true;
+  for(const match of normalized.matchAll(cityStatement)) {
+    const tail=normalized.slice(match.index+match[0].length);
+    if(/^(?:ste|unit|apt|room|floor|building)(?: |$)/.test(tail)) continue;
+    if(/^\d+ (?:sq|square|sf|ft|feet|acres)\b/.test(tail)) continue;
+    // The full page inspector checks numbered streets and unit references.
+    // Named sites following "at our" were checked independently above.
+    if(/ at $/.test(match[0]) && /^(?:\d|(?:our|this|the|an?) )/.test(tail)) continue;
+    if(!tail.startsWith(site.municipality+' ') && tail!==site.municipality) return true;
+    let rest=tail.slice(site.municipality.length).trim();
+    const postal=/^nh(?: (\d{5})(?: (\d{4}))?)?(?: |$)/.exec(rest);
+    if(postal) {
+      if(postal[1] && postal[1]!==site.zip || postal[2] && site.extension && postal[2]!==site.extension) return true;
+      rest=rest.slice(postal[0].length);
+    }
+    rest=rest.replace(/^(?:only|exclusively|solely)(?: |$)/,'');
+    if(rest && !nextClause.test(rest)) return true;
+  }
+  return false;
+}
+module.exports={withoutDeliveryPostcodes,operatingConflict,parse,postal,address,complete,compatible,historicalPremises,city,street,addressEnd};

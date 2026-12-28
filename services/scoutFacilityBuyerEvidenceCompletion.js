@@ -240,7 +240,8 @@ async function acquireFacilityBuyerEvidence(candidate, context, { fetchPage, rep
     return finish('fetch_failed', null, failure.reason, { retryable: failure.retryable });
   }
 
-  const statements = extractFacilityBuyerStatements(pages, domain);
+  const identity = require('./scoutIntakeIdentity');
+  const statements = extractFacilityBuyerStatements(pages, domain, identity.speaker(candidate));
   if (!statements.length) return finish('no_evidence', null, 'no_buyer_evidence_found');
 
   return finish('evidence', { statements, crawl }, 'buyer_evidence_acquired');
