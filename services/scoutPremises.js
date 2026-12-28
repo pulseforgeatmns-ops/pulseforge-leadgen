@@ -184,7 +184,7 @@ const cityStatement=new RegExp('\\b(?:(?:'+places+'|facilities|operations) (?:is
   '(?:in|from|within|at|outside) '+update,'g');
 const addressDeclaration=new RegExp('\\b(?:address|location) (?:is )?'+update+'(?=\\d)','g');
 const descriptors=/ (?:industrial|commercial|production|manufacturing|distribution|main|corporate|new|office|processing|assembly|large|small|regional|primary|only|current|modern|local|existing|first)$/;
-const nextClause=/^(?:that|which|where|who|with|since|for|serving|near|at|on|our|we|the|it|this|is|was|has|provides|employs|produces|manufactures|and (?:has|we|our|employs|produces|serves?|operates?|runs?|ships?|delivers?|offers?|suppl(?:y|ies)|sells?|distributes?|provides?))\b/;
+const nextClause=/^(?:that|which|where|who|with|since|for|serving|near|at|on|our|we|the|it|this|is|are|was|has|provides|employs|produces|manufactures|and (?:has|we|our|employs?|assembles?|manufactures?|produces?|serves?|operates?|runs?|ships?|delivers?|offers?|suppl(?:y|ies)|sells?|distributes?|provides?))\b/;
 
 // Ignore only a postal destination explicitly governed by delivery
 // or service coverage. Never mask a numbered street or another site.
@@ -216,13 +216,17 @@ function localQualifier(value,site) {
   place=place.trim();
   return !place || /^(?:our|the|this|a|an|that)$/.test(place) || localReference(place,site);
 }
-function localBeneficiary(value,site) {
+// Names and geographic complements are separately constrained. A matching
+// town never establishes the identity of a business or a physical address.
+function localBeneficiary(value,site,own) {
+  const text=String(value).trim();
+  if(own(text)) return true;
   if(!site) return false;
-  const text=normalize(value);
-  const [label,where,extra]=text.split(/ (?:in|at) /);
-  if(extra) return false;
-  const match=siteObject.exec(label);
-  return !!match && localQualifier(match[1],site) && (!where || localReference(where,site));
+  const [subject,where,extra]=text.split(/\s+(?:in|at)\s+/i);
+  if(extra || (where && !localReference(normalize(where),site))) return false;
+  if(where && own(subject)) return true;
+  const match=siteObject.exec(normalize(subject));
+  return !!match && localQualifier(match[1],site);
 }
 
 function numberedConflict(tail,site) {

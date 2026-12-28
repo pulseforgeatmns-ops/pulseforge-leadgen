@@ -69,7 +69,7 @@ async function discovery(db,ctx,identity,company,matches,trace,block) {
   // Reconcile again after snapshot replay, while the admission transaction
   // still owns the lock. Discovery may have changed during the network read.
   const history=await protection.history(db,all);
-  const hold=history.hold(company,identity.place);
+  const hold=history.hold(company,identity.place,key);
   if(hold) block(hold);
   return history;
 }
@@ -100,7 +100,7 @@ async function check(db,ctx,company,claim) {
   if(company.website && observedDomain!==company.domain) block('source_domain_reconciliation');
   const row=result.row;
   if(row) {
-    const hold=history.hold(row,identity.place);
+    const hold=history.hold(row,identity.place,identity.candidateKey);
     if(hold) block(hold);
     // Lock and re-read before authorizing reuse. The policy snapshot may
     // have observed a different disposition while waiting for this lock.

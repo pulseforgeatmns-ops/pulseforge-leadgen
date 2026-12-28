@@ -21,7 +21,28 @@ independent() (
   test "$(git hash-object "$probe")" = a2b7b6c3a416567354fbe93e9d024d0c39b02ae5
   run --test-name-pattern='Independent 026K' "$probe"
 )
-case "${1:-independent}" in
+reconciliation() (
+  queue=test/scoutReplenishmentReliabilityQueuePostgres.test.js
+  patch=test/fixtures/scout026L/reconciliation.patch
+  test "$(git hash-object "$queue")" = 5c151eb513504f077186102a35442812dea20573
+  probe=$(mktemp test/late-026l-XXXXXXXX.cjs)
+  trap 'rm -f -- "$probe"' EXIT
+  patch --silent --batch --fuzz=0 --output="$probe" "$queue" < "$patch"
+  test "$(git hash-object "$probe")" = 80bdfaa52428f4113ff30e4b0c00e0a3be50475d
+  run --test-name-pattern='026L reconcile' "$probe"
+)
+supplemental() {
+  run test/scoutPurchasingScope.test.cjs test/scoutPageIdentity.test.cjs
+  reconciliation
+}
+case "${1:-all}" in
+  all)
+    bash test/helpers/runScout026K.sh all
+    supplemental
+    for n in 1 2; do independent; done ;;
+  published) bash test/helpers/runScout026K.sh all ;;
+  supplemental) supplemental ;;
+  reconciliation) reconciliation ;;
   independent) independent ;;
   *) exit 2 ;;
 esac

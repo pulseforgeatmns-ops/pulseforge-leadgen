@@ -1,0 +1,65 @@
+--- a/test/scoutReplenishmentReliabilityQueuePostgres.test.js
++++ b/test/scoutReplenishmentReliabilityQueuePostgres.test.js
+@@ -173,6 +173,10 @@
+ };
+ for(const key of Object.keys(review026E))
+   test('Independent 026E '+key,{timeout:120000},t=>fixture(t,true,false,'probe-e-'+key));
++
++for(const point of ['lookup','verify']) for(const change of ['same','domain','suite'])
++  test('026L reconcile '+change+' during '+point,{timeout:120000},
++    t=>fixture(t,true,false,'probe-l-'+point+'-'+change));
+ 
+ async function fixture(t,intakeOnly,early=false,autonomous=false) {
+   const server = await startDisposablePostgres('scout-queue-');
+@@ -1664,6 +1668,51 @@
+     }
+     if(probe) {
+       hunterRows=null;
++      if(probe.startsWith('l-')) {
++        const [,point,change]=probe.split('-');
++        const {hash}=require('../services/scoutBoundedAcquisitionBudget');
++        const id=require('../services/scoutIntakeIdentity');
++        const protect=require('../services/scoutDiscoveryProtection');
++        maple.formattedAddress=maple.formattedAddress.replace('Street,','Street Suite 32-A,');
++        let observed=0;
++        async function addObservation() {
++          const [{payload}]=await q("SELECT payload FROM acquisition_outbound_events WHERE event_type='scout_autonomous_page'");
++          const row=payload.candidates[0];
++          assert.equal(row.identity.place,hash(maple.id));
++          if(change==='domain') {
++            row.domain='new-operator.example.org';
++            row.website='https://'+row.domain+'/';
++          }
++          if(change==='suite') row.address=row.address.replace('32-A','32-B');
++          row.identity.domain=hash(row.domain);
++          row.identity.premises=hash(id.address(row.address));
++          row.identity.business=protect.premisesKey(row);
++          await q("INSERT INTO acquisition_outbound_events(id,tenant_id,program_id,event_type,payload) VALUES('late','10','other','scout_autonomous_page',$1)",
++            [{...payload,authority:'different'}]);
++          observed++;
++        }
++        if(point==='lookup') duringLookup=addObservation;
++        else duringVerify=addObservation;
++        let code=null;
++        try {await tick(0)} catch(e) {code=e.code; if(!code?.startsWith('scout_queue_')) throw e}
++        const events=async type=>(await q('SELECT payload FROM acquisition_outbound_events WHERE event_type=$1',
++          ['scout_autonomous_'+type])).map(x=>x.payload);
++        const proof={point,change,observed,code,searches,hunter,bouncer,
++          attempts:(await events('candidate')).length,admissions:(await events('admission')).length,
++          promotions:(await events('promotion')).length,handoffs:(await events('handoff')).length,
++          prospects:(await q('SELECT * FROM prospects')).length,outbound:(await q('SELECT * FROM acquisition_outbound_items')).length,
++          outcomes:(await events('outcome')).map(x=>x.reason),external:guard.attempts()};
++        sub.diagnostic('LATE '+JSON.stringify(proof));
++        assert.deepEqual([observed,searches,hunter,proof.attempts,proof.admissions],[1,1,1,1,1]);
++        const expected=Number(change==='same');
++        assert.equal(bouncer,expected || Number(point==='verify'));
++        assert.deepEqual([proof.promotions,proof.handoffs,proof.prospects,proof.outbound,proof.external],
++          [expected,expected,expected,0,0]);
++        assert.equal(proof.outcomes.length,1);
++        if(expected) assert.deepEqual(proof.outcomes,['verified_internal_handoff']);
++        else assert.match(proof.outcomes[0],/identity|discovery|candidate_changed/);
++        return;
++      }
+       const result=await tick(0);
+       if(['after-failure','pending-action'].includes(probe)) await tryClaim(await transfer('new-search',maple.id));
+       const events=async type=>(await q('SELECT payload FROM acquisition_outbound_events WHERE event_type=$1',

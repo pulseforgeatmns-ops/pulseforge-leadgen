@@ -102,12 +102,19 @@ async function fence(db,a,claim,context) {
 }
 
 async function storedAdmission(db,ctx,claim,promotionId=null) {
+  // Membership and saved pages can change while an external operation is
+  // in flight. Recheck under the writers' lock before contact reservations,
+  // canonical promotion and the final transaction confirmation.
+  await protection.lock(db);
   const [receipt]=await events(db,claim,'admission');
   const [row]=(await db.query('SELECT * FROM scout_unenriched WHERE client_id=10 AND id=$1 FOR UPDATE',[claim.queueId])).rows;
   const binding = receipt.payload;
   need(row && row.source==='max_buffer_replenishment' &&
     row.notes?.startsWith(require('../utils/scoutEnrichmentEligibility').POLICY_INTAKE_PREFIX) &&
     (promotionId || hash(row)===binding.queueHash),'candidate_changed');
+  const {place,candidateKey:key}=binding.identity;
+  const history=await protection.history(db);
+  need(place && !history.hold(row,place,key),'discovery_identity');
   const {rows:decisionsRows}=await db.query(`SELECT * FROM acquisition_candidate_decisions WHERE tenant_id='10'
     AND candidate_id=$1`,[row.id]);
   const decision=decisionsRows.find(x=>x.id===binding.decisionId);
@@ -222,7 +229,10 @@ async function nextWork(db,ctx,claim) {
     const {identity}=candidate;
     if(prior.has(identity.place)) continue;
     history ||= await protection.history(db);
-    const hold=history.hold(candidate,identity.place);
+    // Cross-ID disputes get their own receipts here. Same-ID differences
+    // go through the locked intake check below, after prior work and before
+    // reservation, preserving a more specific attempted-work exclusion.
+    const hold=history.aliasHold(candidate,identity.place);
     if(!hold) return {candidate,sector:payload.sector};
     // Separate receipts preserve each conflicting provider identity. These
     // are exclusions, never attempts or completed qualification work.
@@ -252,6 +262,21 @@ function budgetRejected(err) {
   return err?.code==='scout_queue_autonomous_budget_exhausted';
 }
 
+// The discovery lock is held only for a fresh preflight, never across
+// website I/O. A new conflicting observation cannot justify another read.
+async function sourcePreflight(db,a,claim,candidate) {
+  const ctx=await fence(db,a,claim);
+  await protection.lock(db);
+  const {place,candidateKey:key}=candidate.identity;
+  const hold=(await protection.history(db)).hold(candidate,place,key);
+  if(hold) {
+    const error=require('./scoutBoundedAcquisitionBudget').error('scout_queue_intake_history');
+    error.history={blockedBy:[hold]};
+    throw error;
+  }
+  return ctx;
+}
+
 async function capture(pool,a,claim,candidate,scope) {
   const web=require('./scoutCommercialEvidenceCollection');
   const url=web.validatedUrl(candidate.website,candidate.domain);
@@ -259,7 +284,7 @@ async function capture(pool,a,claim,candidate,scope) {
   const urls=[url.href];
   const originals=[];
   for(const href of urls){
-    const {now}=await locked(pool,db=>fence(db,a,claim));
+    const {now}=await locked(pool,db=>sourcePreflight(db,a,claim,candidate));
     const source=new URL(href);
     const response=await require('./scoutSourceFailure').read(web,source,{timeoutMs:8000,responseBytes:256*1024});
     originals.push({sourceUrl:href,html:response.body,capturedAt:now.toISOString()});
@@ -408,7 +433,7 @@ async function select(pool,a,claim,buy) {
       const packet=intake.prepareDiscoveredPacket({candidate,originals,previousAuthority:a.id,scope,now:new Date(originals.at(-1).capturedAt)});
       P.requireGate(packet.company.vertical===sector.vertical,'premises');
       // Fresh network replay must match the complete original before admission.
-      await locked(pool,db=>fence(db,a,claim));
+      await locked(pool,db=>sourcePreflight(db,a,claim,candidate));
       const verified=await intake.replay(packet,true);
       return await locked(pool,db=>admit(db,a,claim,packet,verified,candidate));
     }catch(err){
