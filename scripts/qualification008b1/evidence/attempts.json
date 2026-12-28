@@ -1,0 +1,2110 @@
+{
+  "before1440/diagnostic-1440": {
+    "identity": "cba0bb9d1cdf7c746203cc7306f77b6d3ca39456 fd88095810e685d495ed9bb8be456b1ab73df333",
+    "exit": 1,
+    "ms": 32116.183089,
+    "assertions": 335,
+    "failures": [
+      "exposed Reveal the selected record in Focus.",
+      "exposed Follow related company in Focus.",
+      "manual Focus exposed",
+      "exposed Reveal pinned Details in Explore.",
+      "visible pinned Details after render receipt"
+    ],
+    "cleanup": {
+      "stops": [
+        {
+          "exit": null,
+          "signal": "SIGTERM"
+        },
+        {
+          "exit": null,
+          "signal": "SIGTERM"
+        }
+      ],
+      "ownerClosed": true,
+      "runtimeClosed": true,
+      "postmasterActive": false,
+      "clusterRemoved": true,
+      "lockReleased": true,
+      "errors": []
+    },
+    "browserExited": true,
+    "residual": "",
+    "screenshots": {
+      "01-field.jpg": "13dcff0c73acbfe825c623d8b0efad97dca609260d308bfea1cf72bef3c8d762",
+      "02-brief.jpg": "22adddf5015bf84dca4cf12d3df90a4321693cedcd4963322a9a71cb598bd365",
+      "03-max.jpg": "de3c7d69a6a29a2c80d004b379e15afaebe653ed92147b2c5b00e537a99af3ac",
+      "04-objective.jpg": "aecd0c48b7fae923938edb09665175c2b181966888532e31e963e4041e98aaba",
+      "05-prospect.jpg": "2a6562b415e7dd535da46e0302ab5c352f069dbf045e820747322015ceea1682",
+      "06-company.jpg": "ef8a246efe66fc0897148988d5cf03cf1788db56cd665e4b1f1071190d2f9cb8",
+      "07-pins.jpg": "d78892fab7f732a8ed1812c1c767d78aa58e81f7dbe599d94df140c70286cf45",
+      "08-grounded.jpg": "763d5eafaa8b9d5c0e0aba3b2cb8d1112e6cfe1242f5a3488cc9c4b130105794",
+      "09-compare.jpg": "96caaa32cf5ce9f79567838a63735effc401f693a1b8844be6947a5e552a45b0",
+      "10-focus.jpg": "ae6283f9e219d44b24be784d391d8400155b45aa750f822c46ce3dd7f9815972",
+      "11-reveal.jpg": "268d3b06fb1911ee9f5d44a8800a67b58b70d505eff503d4a46183f3a6d4fa31",
+      "12-follow.jpg": "ae6283f9e219d44b24be784d391d8400155b45aa750f822c46ce3dd7f9815972",
+      "13-spatial.jpg": "263b9d403ebb88b74e3e7546db41a20d0abe1c3c1e451d844c922ced728c16e7",
+      "13b-manual-focus.jpg": "ae6283f9e219d44b24be784d391d8400155b45aa750f822c46ce3dd7f9815972",
+      "14-lock.jpg": "dc93059a4106b5abde6db54898c0587b95f91c416b80ece9baf79d0ae46f63cb",
+      "15-locked-reveal.jpg": "fb40868e0fc910dab6ae008e46f7dae85e1c058ae260687a90b6bd07da0a239c",
+      "15b-unlocked.jpg": "9962dcb441cb77a1b46aff6e20cb36b68a2b0a869e4a005053e61938c146a79d",
+      "16-added.jpg": "eb5c5c46828c2c84f1a402f566bbea3bd91b357b6edb397ee90f7a5d1dedded9",
+      "17-updated.jpg": "36563b74484e6cffc732cc5f764b19055e34421d96d9863298f52275810ee281",
+      "18-updated-field.jpg": "0e962dcc4f9e6d555406d7954a5f9cf780c34d9e290369fc2673028bab6f9bb2",
+      "19-unavailable.jpg": "ae48661cbd615e9b5e528a97c7d1848e4d4d51e416396b479be26c6104cc3a6c",
+      "20-unavailable-max.jpg": "87e6cceb5832c59bf1453447e3b3c6b15b5a9460de8ae328bf6ce01b5b58c29a",
+      "21-recovered.jpg": "0c93adaef31977c2f0a0bab543712056feb858a48dd9f19b0cdb845c685cf84a",
+      "22-recovered-max.jpg": "93bf23caa6795fe74c74f73eea55be757dcfc8af692d10db948507fd5a92966b",
+      "22b-content.jpg": "a397c27c712b54cef6bef10d735f12772b66971b349ae8536a5b2b513a29aa7f",
+      "23-lending.jpg": "24844d26285dee6b7bc46aa295df076d3d1854cfde74423b82470b3c59b55cfa",
+      "24-lending-brief.jpg": "68ea2d60d6ed5f9a97193e6e4c488b0c613e3181f4976a6457f95d6840fc3c84",
+      "25-lending-max.jpg": "7eea9bd28e14b183adec7e26aeef0054bc9379dbca84ee5b95270642fb20ecbd",
+      "26-return.jpg": "1859d956957b0372cfe9bdfb21d1736f2454b57a4a892b2356bbd2a2bc3078b6",
+      "27-return-brief.jpg": "f0a062ae0196d2689cac0a321ba82e13e45f55016e0dff2be7b260127c112b3b",
+      "28-restart.jpg": "46d7247c3cc37274a115f7bb2eef93e7825f235425639142d83e47c5d1a86a46",
+      "29-reauth.jpg": "46d7247c3cc37274a115f7bb2eef93e7825f235425639142d83e47c5d1a86a46"
+    },
+    "scripts": {
+      "business.cjs": "1c2d6ba9d3e41c7a561d9dbd65cfe96c3883d34e65cb7566e7213cb0f92a5585",
+      "journey.test.cjs": "4ccc0fec9b1ce5282176550de1168b5139733e6463b786dc80d92a95bd12e34e",
+      "run.sh": "6f19bb3b5ab1f6dd72b23cd71f74ee4de8302ce1a4794745c3a0177f79602581"
+    }
+  },
+  "before1180/diagnostic-1180": {
+    "identity": "cba0bb9d1cdf7c746203cc7306f77b6d3ca39456 fd88095810e685d495ed9bb8be456b1ab73df333",
+    "exit": 1,
+    "ms": 27581.188957,
+    "assertions": 335,
+    "failures": [
+      "exposed Reveal the selected record in Focus.",
+      "exposed Follow related company in Focus.",
+      "manual Focus exposed",
+      "exposed Reveal pinned Details in Explore.",
+      "visible pinned Details after render receipt"
+    ],
+    "cleanup": {
+      "stops": [
+        {
+          "exit": null,
+          "signal": "SIGTERM"
+        },
+        {
+          "exit": null,
+          "signal": "SIGTERM"
+        }
+      ],
+      "ownerClosed": true,
+      "runtimeClosed": true,
+      "postmasterActive": false,
+      "clusterRemoved": true,
+      "lockReleased": true,
+      "errors": []
+    },
+    "browserExited": true,
+    "residual": "",
+    "screenshots": {
+      "01-field.jpg": "c4373c1fbc1c0741d7003714dbf1a5e655ba1548fd5f8ef0f8f48cddc9df61d1",
+      "02-brief.jpg": "d4e0d6ca3c56c64be72e9508b3696bf3c0fc577b3fd4c2b4e6f116e7985585c6",
+      "03-max.jpg": "5145604e6c6612776a5372e7056955c2de0b693014b9dff67e7c475d12f2678a",
+      "04-objective.jpg": "78ff665f0ddbe4cc28fd8c04edfad9531f87c36e296004be01540344a3bdbd4d",
+      "05-prospect.jpg": "0ed99915674b22a294bed146d90da3dd0db5b304d0e368566e7717022d74000f",
+      "06-company.jpg": "9323d8234a84ad7bea1de51f0c07c46c394abfd176418f8f9c03e764b9b9647a",
+      "07-pins.jpg": "ceb3f6dc52620fc1e885af9bb24532d00976ef51667e00e87aa0da7027ae802b",
+      "08-grounded.jpg": "866a8eca72db48131e680d4068cae2e0de448c8e3fa993d6ad07295cc910dbf2",
+      "09-compare.jpg": "19c9a3cf55367dcb3fffbfc03cbac58d1b000a221548d551f5c01301acf5aed3",
+      "10-focus.jpg": "94ef6ceffddbe2b4ab7e3d92ccb8e3744131fbbd566c022f654e118cbb9c4ca1",
+      "11-reveal.jpg": "36e6cedaf7f222608678c96716c8dd4d84a1ba96fc93025b75906fe098a04e08",
+      "12-follow.jpg": "94ef6ceffddbe2b4ab7e3d92ccb8e3744131fbbd566c022f654e118cbb9c4ca1",
+      "13-spatial.jpg": "216b99b8864c79d1da8475a071bb5efeda2fbc49a2c751540a415e43c9243647",
+      "13b-manual-focus.jpg": "94ef6ceffddbe2b4ab7e3d92ccb8e3744131fbbd566c022f654e118cbb9c4ca1",
+      "14-lock.jpg": "7a38d062365f85abe97391361f29209398e0bc3e354c9816dd7fb3ca095095c4",
+      "15-locked-reveal.jpg": "1ea383aaa886e0a93c1fe3842c15e5cc1ff82bb6e5c11641763641ff81a27528",
+      "15b-unlocked.jpg": "d05e280c0beae356ee43126453a80b9b19155c9ef5980954b500bdef90d886e3",
+      "16-added.jpg": "9a5db2f9322eb78ffa905b97ce9175f0195878026d6bdb5f9c08edf41c6730f8",
+      "17-updated.jpg": "a9513bca6fea30b8c66e8ef8160071e8a212b598959a1ae09374d3b3843a626a",
+      "18-updated-field.jpg": "81c4540ca99682ad02442c584c09e2809c2aca1f116c401d942fd953a04ffe12",
+      "19-unavailable.jpg": "3e7f764b254d39abf8670c009bb2fc388ba602acbe8d04849344ec27d5d68ad0",
+      "20-unavailable-max.jpg": "c51c4189d4a3d6fcb64a7855d650e424aab898b544872d1859e182af1b49b55a",
+      "21-recovered.jpg": "13c98691ea5697830956226737562cc81d96f001894747082731bbf0df9e040c",
+      "22-recovered-max.jpg": "222e1cb15dc7d09b85b8fe0a0986be34c1107d58736799135fd97581d204ae22",
+      "22b-content.jpg": "46051cd68076dbe3f7724845ff869e0255c0c5ab43d28d5fe51187ff7d48c102",
+      "23-lending.jpg": "1c5ef9b50ae213e92d24aec0422f6511136c628c3729ceea2008996c7fbb2afd",
+      "24-lending-brief.jpg": "2085e591fd61b83fb7f9abf58a689e3dea64ae24e602ba5369bc17ddcc17f222",
+      "25-lending-max.jpg": "4549dbefeddf26a144ed7ae461a594892f52387c1e8ce689b1afe1da7d88a2b7",
+      "26-return.jpg": "c8ddf2b80853f9e9f250e8cc5f79bad0677f77fca7c903139107159312f2b8ff",
+      "27-return-brief.jpg": "10d2dca7ae32a788c4eefe29ee84e6ad5812a91094a9b899ac269db0e306ed4f",
+      "28-restart.jpg": "ee55fc03ef5af86293a2558e495f4db354abe3794bdfef4644abc754a640c696",
+      "29-reauth.jpg": "ee55fc03ef5af86293a2558e495f4db354abe3794bdfef4644abc754a640c696"
+    },
+    "scripts": {
+      "business.cjs": "1c2d6ba9d3e41c7a561d9dbd65cfe96c3883d34e65cb7566e7213cb0f92a5585",
+      "journey.test.cjs": "4ccc0fec9b1ce5282176550de1168b5139733e6463b786dc80d92a95bd12e34e",
+      "run.sh": "6f19bb3b5ab1f6dd72b23cd71f74ee4de8302ce1a4794745c3a0177f79602581"
+    }
+  },
+  "before900/diagnostic-900": {
+    "identity": "cba0bb9d1cdf7c746203cc7306f77b6d3ca39456 fd88095810e685d495ed9bb8be456b1ab73df333",
+    "exit": 1,
+    "ms": 26609.238525,
+    "assertions": 335,
+    "failures": [
+      "exposed Reveal the selected record in Focus.",
+      "exposed Follow related company in Focus.",
+      "manual Focus exposed",
+      "exposed Reveal pinned Details in Explore.",
+      "visible pinned Details after render receipt"
+    ],
+    "cleanup": {
+      "stops": [
+        {
+          "exit": null,
+          "signal": "SIGTERM"
+        },
+        {
+          "exit": null,
+          "signal": "SIGTERM"
+        }
+      ],
+      "ownerClosed": true,
+      "runtimeClosed": true,
+      "postmasterActive": false,
+      "clusterRemoved": true,
+      "lockReleased": true,
+      "errors": []
+    },
+    "browserExited": true,
+    "residual": "",
+    "screenshots": {
+      "01-field.jpg": "194a8d6e33d1997ccbd06f59ba0703fcbf9a8fccbc8d6e121f0df427d0874e91",
+      "02-brief.jpg": "5eb94c69e69afd8b2f2dd1e7f7ab6310586379b09deb78489b9c456cabba9b42",
+      "03-max.jpg": "752d73398870fae54cfcbf5780d32b6d6d8d84895cfd56d0fe3f2c1af8f2b3d6",
+      "04-objective.jpg": "eecc2327ec218bff0956c8394992d2b17a95ecacaaa331fc5ff38d5dc7b77688",
+      "05-prospect.jpg": "cc8524a3ccc94b5507286790974c8fd514d4d8ae0e6ec8a0f06199fc317bc6b6",
+      "06-company.jpg": "32286f25a5eeaec13218dfb35fd351ebdb46b5aa5f086aac9b1a52d93e8eae42",
+      "07-pins.jpg": "707ff1e9f3be8b3220715a50e6174d64fad20412616e21c196f4c68d23b4b0fa",
+      "08-grounded.jpg": "f26930b38ab0780896dd9fac098c6cf1bcb9ff45688f9e39184d2ce0e0cb21e8",
+      "09-compare.jpg": "c14e04e94d4a5de6ef4dab094212c4c6c9d0687ef1ad644c416e44dde33aaf9e",
+      "10-focus.jpg": "ed23cd7e9119010a3e92f4599e538d260cf7c545f1dc36adcafc36c4985e2db0",
+      "11-reveal.jpg": "707ff1e9f3be8b3220715a50e6174d64fad20412616e21c196f4c68d23b4b0fa",
+      "12-follow.jpg": "ed23cd7e9119010a3e92f4599e538d260cf7c545f1dc36adcafc36c4985e2db0",
+      "13-spatial.jpg": "75d17d57c0fcae626d7cab1ff76bcd2bdcfd0121ef130abdb285783e9c0a96b0",
+      "13b-manual-focus.jpg": "ed23cd7e9119010a3e92f4599e538d260cf7c545f1dc36adcafc36c4985e2db0",
+      "14-lock.jpg": "0e53a69627f7a7fcf4112e0bb9e8cadf7ef68dbd545ae4dab930be71cba7239c",
+      "15-locked-reveal.jpg": "eeec0e2d3bb9e82d8f8dd76d43088c7f9714c011e47c9dfd7ed76778a6f2958d",
+      "15b-unlocked.jpg": "05bf64b5a6d76bd687bd7e81deaafe156d29e352ee37985bb69aa3e7a8c53df4",
+      "16-added.jpg": "cd0fae20e9d99d6f1e0867414d9407e7eea7dbf97b14d4a7b023cffdd289f5a5",
+      "17-updated.jpg": "6c420005218980e3615d864fdf8941ec0db9b518b6e6d0c864af22a16bdb9f6a",
+      "18-updated-field.jpg": "f1f7b3ae9a488d51ab8cbee710b39bb8b1e644afc9a33be0ab77f57f40eb06f2",
+      "19-unavailable.jpg": "e76f7faf2f7cfeb319a207848658c930ebfb4355ed3c1c6f608750b4452d9cdd",
+      "20-unavailable-max.jpg": "d5c06f8670967de813fd3613e9e604c90d2e7606dd7f085a184e105a43b44afc",
+      "21-recovered.jpg": "6bf7e587a716ab9707a49f610d034d5b0bb8857d915b4c4ac26f46d002e29f4c",
+      "22-recovered-max.jpg": "d26fec154c5a31dcb5dce9536015bbc556969d9773736bacf28eb26ae99c073e",
+      "22b-content.jpg": "5538ca078c2865b305e3b4912dd1c2725adac7184a84bc5c9caa51342e1f36c1",
+      "23-lending.jpg": "50c94fc19f0139f30a9e9a9137c445e2efafa005aeaa3c15974c7ff636da9392",
+      "24-lending-brief.jpg": "04a4a6a9ec5c42b3723677c33ad5b536ee4501d852ccab38682a88a8a5bfc37b",
+      "25-lending-max.jpg": "d993cf1d7806589435bf012e6b1d27d01ec5358068846805d7ef26ffae0a16e2",
+      "26-return.jpg": "6ba87fee0c33836c56e0219fdca31cfaec6f5e2aab9a7534b507feaaf798a56c",
+      "27-return-brief.jpg": "bafe1641adcda8220f15626c01c116694dd337064b856308506875b691e45507",
+      "28-restart.jpg": "c454eb360cf665141aa2d62889c1fe180a4a211cfc9028fb8c1506ba51ec17df",
+      "29-reauth.jpg": "c454eb360cf665141aa2d62889c1fe180a4a211cfc9028fb8c1506ba51ec17df"
+    },
+    "scripts": {
+      "business.cjs": "1c2d6ba9d3e41c7a561d9dbd65cfe96c3883d34e65cb7566e7213cb0f92a5585",
+      "journey.test.cjs": "4ccc0fec9b1ce5282176550de1168b5139733e6463b786dc80d92a95bd12e34e",
+      "run.sh": "6f19bb3b5ab1f6dd72b23cd71f74ee4de8302ce1a4794745c3a0177f79602581"
+    }
+  },
+  "red900/diagnostic-900": {
+    "identity": "cba0bb9d1cdf7c746203cc7306f77b6d3ca39456 fd88095810e685d495ed9bb8be456b1ab73df333",
+    "exit": 1,
+    "ms": 17184.546433,
+    "assertions": 161,
+    "failures": [
+      "exposed Reveal the selected record in Focus.",
+      "exposed Follow related company in Focus.",
+      "manual Focus exposed",
+      "exposed Reveal pinned Details in Explore.",
+      "visible pinned Details after render receipt",
+      "10-focus readable title",
+      "10-focus full work surface",
+      "12-follow readable title",
+      "12-follow full work surface",
+      "13b-manual-focus readable title",
+      "13b-manual-focus full work surface",
+      "15-locked-reveal readable title",
+      "pointer Investigation",
+      "keyboard Details recovers heading",
+      "keyboard Investigation",
+      "pointer Details",
+      "resize 1440",
+      "resize 900",
+      "long content scrolls independently",
+      "Max Investigation true",
+      "Max Details true",
+      "Max Details false",
+      "collapsed work area",
+      "zero width",
+      "clipped ancestor",
+      "covered by other panel",
+      "transparent ancestor",
+      "hidden title",
+      "offscreen",
+      "only border",
+      "only breadcrumb",
+      "unreadable content",
+      "layout changed",
+      "unusable mode",
+      "detached",
+      "replaced",
+      "different title",
+      "changed pin identity",
+      "company title changed",
+      "mismatch panelId",
+      "one-use",
+      "wrong panel"
+    ],
+    "cleanup": {
+      "stops": [
+        {
+          "exit": null,
+          "signal": "SIGTERM"
+        }
+      ],
+      "ownerClosed": true,
+      "runtimeClosed": true,
+      "postmasterActive": false,
+      "clusterRemoved": true,
+      "lockReleased": true,
+      "errors": []
+    },
+    "browserExited": true,
+    "residual": "",
+    "screenshots": {
+      "01-field.jpg": "4e01d279bc4942ada5c5bee66c8ccc56b14515003392d519eabc9dfabd623ef6",
+      "02-brief.jpg": "5ad8b36f6e18f7c84cf8574da88088259be55d282001a9d8ebf0763fe74fd64d",
+      "03-max.jpg": "752d73398870fae54cfcbf5780d32b6d6d8d84895cfd56d0fe3f2c1af8f2b3d6",
+      "04-objective.jpg": "1c32f2683912d21335db7f4cf0bc227c39c6ff89e85a1a86b67e92be62790731",
+      "05-prospect.jpg": "65b0e0060b714b4448d4c9e50f38f8d0ee7c206ee39f229226411f478a0ead42",
+      "06-company.jpg": "0ce02dbef2436aaa5e7c8244744ca97beac7b7d65d840b87be5162e406e21a72",
+      "07-pins.jpg": "88a6ab66883d668bf5aa9ecf3feb17cb5b9849ad3df812df57078cc84b863230",
+      "08-grounded.jpg": "f26930b38ab0780896dd9fac098c6cf1bcb9ff45688f9e39184d2ce0e0cb21e8",
+      "09-compare.jpg": "c14e04e94d4a5de6ef4dab094212c4c6c9d0687ef1ad644c416e44dde33aaf9e",
+      "10-focus.jpg": "6ff712cadaf0d34b399c8d1d135c0e18a0c6725d0f42e03b45cf6f7245765dd0",
+      "11-reveal.jpg": "88a6ab66883d668bf5aa9ecf3feb17cb5b9849ad3df812df57078cc84b863230",
+      "12-follow.jpg": "6ff712cadaf0d34b399c8d1d135c0e18a0c6725d0f42e03b45cf6f7245765dd0",
+      "13-spatial.jpg": "19167b5edcb397cd8401bc8c2bcb66ce95b9f4c7420187ecd51c7e54be0b43c2",
+      "13b-manual-focus.jpg": "6ff712cadaf0d34b399c8d1d135c0e18a0c6725d0f42e03b45cf6f7245765dd0",
+      "14-lock.jpg": "8f45e11e63b6d4b4737a7d7ab06f0dfcc3b993a5bee4ce89a3337dc45f965d30",
+      "15-locked-reveal.jpg": "4fa1540da60ca113e7ca3993c565575f1b60e661fb847061b6f3f505a2cf028e",
+      "15b-unlocked.jpg": "b14564be89359f52dddc6f0d1dfe14e4efe472a306d924bc3fb6ef7100fb659c"
+    },
+    "scripts": {
+      "business.cjs": "1c2d6ba9d3e41c7a561d9dbd65cfe96c3883d34e65cb7566e7213cb0f92a5585",
+      "journey.test.cjs": "e996472526c3af84c0dff77894a4f5f45462df10d089f0ac14b0531d4ecb4a7e",
+      "run.sh": "6f278a4cb19dbc37b0e2b185415e37634f4bfd910b8821f9b722fb32a57dd4be"
+    }
+  },
+  "red1440/diagnostic-1440": {
+    "identity": "cba0bb9d1cdf7c746203cc7306f77b6d3ca39456 fd88095810e685d495ed9bb8be456b1ab73df333",
+    "exit": 1,
+    "ms": 18727.607682,
+    "assertions": 161,
+    "failures": [
+      "exposed Reveal the selected record in Focus.",
+      "exposed Follow related company in Focus.",
+      "manual Focus exposed",
+      "exposed Reveal pinned Details in Explore.",
+      "visible pinned Details after render receipt",
+      "10-focus readable title",
+      "10-focus full work surface",
+      "12-follow readable title",
+      "12-follow full work surface",
+      "13b-manual-focus readable title",
+      "13b-manual-focus full work surface",
+      "15-locked-reveal readable title",
+      "pointer Investigation",
+      "keyboard Investigation",
+      "resize 900",
+      "resize 1440",
+      "long content scrolls independently",
+      "Max Investigation true",
+      "Max Details false",
+      "collapsed work area",
+      "zero width",
+      "clipped ancestor",
+      "covered by other panel",
+      "transparent ancestor",
+      "hidden title",
+      "offscreen",
+      "only border",
+      "only breadcrumb",
+      "unreadable content",
+      "layout changed",
+      "unusable mode",
+      "detached",
+      "replaced",
+      "different title",
+      "changed pin identity",
+      "company title changed",
+      "mismatch panelId",
+      "one-use",
+      "wrong panel"
+    ],
+    "cleanup": {
+      "stops": [
+        {
+          "exit": null,
+          "signal": "SIGTERM"
+        }
+      ],
+      "ownerClosed": true,
+      "runtimeClosed": true,
+      "postmasterActive": false,
+      "clusterRemoved": true,
+      "lockReleased": true,
+      "errors": []
+    },
+    "browserExited": true,
+    "residual": "",
+    "screenshots": {
+      "01-field.jpg": "f0e2d8e1d120dbacf48988a203a58b28b208165be0e091239b596d62630c5074",
+      "02-brief.jpg": "64ab6180967a7c5218e5d6b7a8a0fe03b7d6a4073672eff2a0c7f28462cfacbb",
+      "03-max.jpg": "40c05aa4f066450dae5413f1929fbbfd37eb7e6d7556e5e315db54e7336eaf8f",
+      "04-objective.jpg": "f5add60973a6f4308889f170f9e352e916d87d71a32cd911fd98f73e1b9e3ca2",
+      "05-prospect.jpg": "ec4bc6d07132ed40ce60305d1c26c94e11db076f9e3905961132dacf5f2c9407",
+      "06-company.jpg": "d9df17bcd20a2d6f37c7381a7a5126937c7587e989981636a88b9d0d24eb2b84",
+      "07-pins.jpg": "9468a8efecef202b0dcb4f20c5215efad6e7ce2f8498f59ed2b6bd9c7934c99f",
+      "08-grounded.jpg": "b30e54b7fd44516b53f83eacfdfe714db295730795331faef06d6d95bcd022d5",
+      "09-compare.jpg": "9492129587e7d15430582b40e34da23b299b877b94cc13a52db0a83ee9c18738",
+      "10-focus.jpg": "4ed513cc061dd7f81299fce3a063947c6f2e16ac0bcb5070e570de0b93284a7e",
+      "11-reveal.jpg": "1c0ac2d5b0a9583f0a441110dc5d625cb5ff7568ea107464949e8182f2372d36",
+      "12-follow.jpg": "4ed513cc061dd7f81299fce3a063947c6f2e16ac0bcb5070e570de0b93284a7e",
+      "13-spatial.jpg": "bec0212af1c0765ade12fd6771686ff5216307d4f284e45fc4ea55d47ae92516",
+      "13b-manual-focus.jpg": "4ed513cc061dd7f81299fce3a063947c6f2e16ac0bcb5070e570de0b93284a7e",
+      "14-lock.jpg": "3a3957ba068f1e4e54313394ea8977980c88c1d3a655efa38e85b6e1479b2c0d",
+      "15-locked-reveal.jpg": "49305c5e9f3f24afb5185711ac8eaf45aa697e6176ab8b5fe75b7298fca96674",
+      "15b-unlocked.jpg": "7a551316ac03b826d793c19d911f19c0a1137da57628d8c853554ad9d5222727"
+    },
+    "scripts": {
+      "business.cjs": "1c2d6ba9d3e41c7a561d9dbd65cfe96c3883d34e65cb7566e7213cb0f92a5585",
+      "journey.test.cjs": "e996472526c3af84c0dff77894a4f5f45462df10d089f0ac14b0531d4ecb4a7e",
+      "run.sh": "6f278a4cb19dbc37b0e2b185415e37634f4bfd910b8821f9b722fb32a57dd4be"
+    }
+  },
+  "red1180/diagnostic-1180": {
+    "identity": "cba0bb9d1cdf7c746203cc7306f77b6d3ca39456 fd88095810e685d495ed9bb8be456b1ab73df333",
+    "exit": 1,
+    "ms": 17456.587784,
+    "assertions": 161,
+    "failures": [
+      "exposed Reveal the selected record in Focus.",
+      "exposed Follow related company in Focus.",
+      "manual Focus exposed",
+      "exposed Reveal pinned Details in Explore.",
+      "visible pinned Details after render receipt",
+      "10-focus readable title",
+      "10-focus full work surface",
+      "12-follow readable title",
+      "12-follow full work surface",
+      "13b-manual-focus readable title",
+      "13b-manual-focus full work surface",
+      "15-locked-reveal readable title",
+      "pointer Investigation",
+      "keyboard Investigation",
+      "resize 900",
+      "resize 1180",
+      "long content scrolls independently",
+      "Max Investigation true",
+      "Max Details false",
+      "collapsed work area",
+      "zero width",
+      "clipped ancestor",
+      "covered by other panel",
+      "transparent ancestor",
+      "hidden title",
+      "offscreen",
+      "only border",
+      "only breadcrumb",
+      "unreadable content",
+      "layout changed",
+      "unusable mode",
+      "detached",
+      "replaced",
+      "different title",
+      "changed pin identity",
+      "company title changed",
+      "mismatch panelId",
+      "one-use",
+      "wrong panel"
+    ],
+    "cleanup": {
+      "stops": [
+        {
+          "exit": null,
+          "signal": "SIGTERM"
+        }
+      ],
+      "ownerClosed": true,
+      "runtimeClosed": true,
+      "postmasterActive": false,
+      "clusterRemoved": true,
+      "lockReleased": true,
+      "errors": []
+    },
+    "browserExited": true,
+    "residual": "",
+    "screenshots": {
+      "01-field.jpg": "1053d2f049822c4d7bf8eef916439e466e85b92b179afa57213210a492d1b851",
+      "02-brief.jpg": "166fe339f341c620916c9a87c1790e058f5aeafc29b4191fadfde42829cc5f32",
+      "03-max.jpg": "5145604e6c6612776a5372e7056955c2de0b693014b9dff67e7c475d12f2678a",
+      "04-objective.jpg": "1513603787e15a642f52681c1c2d9b49bb3df03486b201fc46f48996786c227d",
+      "05-prospect.jpg": "a428f1fbb98b1a875acb21eb995feff067591741c4ab64368cad5814b42a6392",
+      "06-company.jpg": "b3d7ccabfd53754156f2319fe15f52ff5a89013976fa483c4e4d3db919a60a6d",
+      "07-pins.jpg": "8f8cde149858d4bf0dcd4b8f1af1bb6e504ffd7f7a13043225114ac0211b4999",
+      "08-grounded.jpg": "866a8eca72db48131e680d4068cae2e0de448c8e3fa993d6ad07295cc910dbf2",
+      "09-compare.jpg": "19c9a3cf55367dcb3fffbfc03cbac58d1b000a221548d551f5c01301acf5aed3",
+      "10-focus.jpg": "5f322471aff49a7cc4e7703878e2729e94d2ad9fc2c340029b8b8bfe41e3e976",
+      "11-reveal.jpg": "97bb22743216321613cc7c90c5aa0f0841bb462475d63e9f14b8fc1249cf328f",
+      "12-follow.jpg": "5f322471aff49a7cc4e7703878e2729e94d2ad9fc2c340029b8b8bfe41e3e976",
+      "13-spatial.jpg": "2b52e20e29ce66292139f8b108eda32d607567632853d0c129e009b1765f17b0",
+      "13b-manual-focus.jpg": "5f322471aff49a7cc4e7703878e2729e94d2ad9fc2c340029b8b8bfe41e3e976",
+      "14-lock.jpg": "344fecd1bded1ad42c4ccdb9fd5fd62a989454ffec620a225e80325d61ccf188",
+      "15-locked-reveal.jpg": "3ec66da5ce8810014ac080fc8bcb3f2ed048f6a2f1e941cb407ba8c109ee7338",
+      "15b-unlocked.jpg": "1c228234ed377edaaeba3cf1cffcf7b5ae987279153195a02132dc39cd880949"
+    },
+    "scripts": {
+      "business.cjs": "1c2d6ba9d3e41c7a561d9dbd65cfe96c3883d34e65cb7566e7213cb0f92a5585",
+      "journey.test.cjs": "e996472526c3af84c0dff77894a4f5f45462df10d089f0ac14b0531d4ecb4a7e",
+      "run.sh": "6f278a4cb19dbc37b0e2b185415e37634f4bfd910b8821f9b722fb32a57dd4be"
+    }
+  },
+  "trial900/diagnostic-900": {
+    "identity": "3bb4de9adf9970613102d51b9b3754c080f33550 0bbc1c26b4c01e5eb6ef87c1adc83d163c1ac5c8",
+    "exit": 1,
+    "ms": 20710.632699,
+    "assertions": 161,
+    "failures": [
+      "resize 1440",
+      "resize 900"
+    ],
+    "cleanup": {
+      "stops": [
+        {
+          "exit": null,
+          "signal": "SIGTERM"
+        }
+      ],
+      "ownerClosed": true,
+      "runtimeClosed": true,
+      "postmasterActive": false,
+      "clusterRemoved": true,
+      "lockReleased": true,
+      "errors": []
+    },
+    "browserExited": true,
+    "residual": "",
+    "screenshots": {
+      "01-field.jpg": "09cd0b7b30d591ed5b53d743c02b7432c32608fbd6db6d70b18b1c24431721cb",
+      "02-brief.jpg": "c08fcb847735bdfc4c69ee0fbf4caf4134c07e1dcd28ad80b54355c3e53d8edf",
+      "03-max.jpg": "752d73398870fae54cfcbf5780d32b6d6d8d84895cfd56d0fe3f2c1af8f2b3d6",
+      "04-objective.jpg": "c9bc03334cecae842c8e27839cb37063b9151519656cbf8efef8076445a6984c",
+      "05-prospect.jpg": "22f65f25fd7cf69667316a393135d0600c2b98aec3be4832528cc5755d5346bb",
+      "06-company.jpg": "8e7dc95f358a5e28c194178e7597f68118da85710d875f47ad16de806cc48340",
+      "07-pins.jpg": "60caf71ab152b5d7994342b8fc9e907e175e03ff00a1a53bf21b5bb72a187967",
+      "08-grounded.jpg": "f26930b38ab0780896dd9fac098c6cf1bcb9ff45688f9e39184d2ce0e0cb21e8",
+      "09-compare.jpg": "c14e04e94d4a5de6ef4dab094212c4c6c9d0687ef1ad644c416e44dde33aaf9e",
+      "10-focus.jpg": "fcee9c0a3c304ca0a899312fc4ffffcde9b5de7672c0bfe4c828a4ee1c4ec636",
+      "11-reveal.jpg": "a9dd2ccbae56d3af920b64586165bbb8fb1a4c95d2e839966bf0918219a06e02",
+      "12-follow.jpg": "acf5c3b5101dfb1f8d7700db2bbf47986dc4bf14fb0dbe651549e3967d495119",
+      "13-spatial.jpg": "029e4699d3f13bd8219ac9b4ba088c896b6994cbb4ca56d00b897d895a59ebaf",
+      "13b-manual-focus.jpg": "acf5c3b5101dfb1f8d7700db2bbf47986dc4bf14fb0dbe651549e3967d495119",
+      "14-lock.jpg": "d596d73d6354e73e5d66f0e1e6a55d3556897baea9c2a04d06fcc33675ca6edb",
+      "15-locked-reveal.jpg": "94cf0b81ab4d2923772d6848a4c09e50a47cc0599e1ba81f6a0aa25dda7d29cb"
+    },
+    "scripts": {
+      "business.cjs": "1c2d6ba9d3e41c7a561d9dbd65cfe96c3883d34e65cb7566e7213cb0f92a5585",
+      "journey.test.cjs": "e996472526c3af84c0dff77894a4f5f45462df10d089f0ac14b0531d4ecb4a7e",
+      "run.sh": "0a4120bc485d32afc6766d7cc4450b21d5b48db65d62a396043c4c2e5eef03a0"
+    }
+  },
+  "green900/diagnostic-900": {
+    "identity": "aa355df6f69846a21be12708ee816e8dec818b5a eb9274d7a8e79eb222c583c0327f16fff5b26e20",
+    "exit": 0,
+    "ms": 25062.527166,
+    "assertions": 161,
+    "failures": [],
+    "cleanup": {
+      "stops": [
+        {
+          "exit": null,
+          "signal": "SIGTERM"
+        }
+      ],
+      "ownerClosed": true,
+      "runtimeClosed": true,
+      "postmasterActive": false,
+      "clusterRemoved": true,
+      "lockReleased": true,
+      "errors": []
+    },
+    "browserExited": true,
+    "residual": "",
+    "screenshots": {
+      "01-field.jpg": "b22177b15a140dad80e3719b4b7c29946c81ca83cc67ee74ebc4b545e4d50852",
+      "02-brief.jpg": "76f9f1340bb0d492ebe3dfe6bb0a39531630e22b2d6849370d348b8690448c47",
+      "03-max.jpg": "752d73398870fae54cfcbf5780d32b6d6d8d84895cfd56d0fe3f2c1af8f2b3d6",
+      "04-objective.jpg": "405e1370d3ace57aed99f10664a29b0ca0b8a9dd0d86849d550db86b42cc64d1",
+      "05-prospect.jpg": "c6ce1b998e66c333f47d494fd935faaa013e15c4d872b91a8af16ea61d4bfd3d",
+      "06-company.jpg": "0f09d0af826c209487cc660a50abdec5a33b6ab785571ce32d9eebea84db9237",
+      "07-pins.jpg": "a6891a2ea0e884aed428e47058ffa04eb38ae6266d318273a13f648e47fc7b96",
+      "08-grounded.jpg": "f26930b38ab0780896dd9fac098c6cf1bcb9ff45688f9e39184d2ce0e0cb21e8",
+      "09-compare.jpg": "c14e04e94d4a5de6ef4dab094212c4c6c9d0687ef1ad644c416e44dde33aaf9e",
+      "10-focus.jpg": "de5262c2cd36567c8282c6c0fc206b170f9664185bec73e9684c7620976f8eed",
+      "11-reveal.jpg": "b70e4a38cac09c2d96b3390c0b57befd9aebe96ba15bcac0ea6808e30c2eee02",
+      "12-follow.jpg": "0620fc516f83e8ee97f44ef88c86b593004a099798890283ed3c1a5b6523fec2",
+      "13-spatial.jpg": "57ec494b5326684cc7daea911099706e96db690ae94412c22cf054a31b19bd6a",
+      "13b-manual-focus.jpg": "0620fc516f83e8ee97f44ef88c86b593004a099798890283ed3c1a5b6523fec2",
+      "14-lock.jpg": "22d00bb82b09239f91cbb1af5092df764604d61c2d134403cc2b85013f2294f4",
+      "15-locked-reveal.jpg": "ae4f3787c27d82ab9361aa287c2b4e63c76b3291d14d13127a7576d264708514"
+    },
+    "scripts": {
+      "business.cjs": "1c2d6ba9d3e41c7a561d9dbd65cfe96c3883d34e65cb7566e7213cb0f92a5585",
+      "journey.test.cjs": "e996472526c3af84c0dff77894a4f5f45462df10d089f0ac14b0531d4ecb4a7e",
+      "run.sh": "51dbb2d9759134403ea493455432dbb34d94c3ebdcaba194beaafdd9e73f4c4f"
+    }
+  },
+  "green1440/diagnostic-1440": {
+    "identity": "aa355df6f69846a21be12708ee816e8dec818b5a eb9274d7a8e79eb222c583c0327f16fff5b26e20",
+    "exit": 0,
+    "ms": 36660.115872,
+    "assertions": 161,
+    "failures": [],
+    "cleanup": {
+      "stops": [
+        {
+          "exit": null,
+          "signal": "SIGTERM"
+        }
+      ],
+      "ownerClosed": true,
+      "runtimeClosed": true,
+      "postmasterActive": false,
+      "clusterRemoved": true,
+      "lockReleased": true,
+      "errors": []
+    },
+    "browserExited": true,
+    "residual": "",
+    "screenshots": {
+      "01-field.jpg": "c71ad1fec0f3f48fb09f4bc220903ba3339acbdba3d92b40df08b0af40624760",
+      "02-brief.jpg": "75bbfbf20b94cbb3faf79762747f19ff2014815e6efe42feb97c1e92abeec447",
+      "03-max.jpg": "9434aa03804af22914e072b13550d4b2fb024e3919491469841dad9c9398193a",
+      "04-objective.jpg": "09379c75912091cff110f06a6fa8c03e30222eef095206c8d5ec9701a9ce1e34",
+      "05-prospect.jpg": "9ec012d2dd290f7b66fae2644316a46434076fc251a25e547ba39bc0a070b071",
+      "06-company.jpg": "0cbdd123da49b87554dba4e57afd366f329d37081509eb9500269a298b3e31bc",
+      "07-pins.jpg": "9e6ca3c7f7e9279cb9a8d243688944938d261516bacec24cd4179ac6f93a34c3",
+      "08-grounded.jpg": "845b8303256cbf3e688afd600cdab7c718a0cdaad37413ceb44128347ec79d53",
+      "09-compare.jpg": "03275a404e2bfeddb1e3c183ed7fb8ebe9a5712d657b5eed2278d80fae942cac",
+      "10-focus.jpg": "1560419bee3f5b126ef33f28c4dcdbe9eac36a5b22a2eddfb4532a1121a166d6",
+      "11-reveal.jpg": "cd61f9463c4d135b8f5dc463e6eeb3fb20108fd430f3276d1a078c44c128d508",
+      "12-follow.jpg": "49c5d8c8a9b0d74f19e5426d45641cd53b1aa74a79b145ed420bfa5532a0600a",
+      "13-spatial.jpg": "68b298680a1f0ad44b90741b35bde522d509094dd9b98938460a884c5e057914",
+      "13b-manual-focus.jpg": "49c5d8c8a9b0d74f19e5426d45641cd53b1aa74a79b145ed420bfa5532a0600a",
+      "14-lock.jpg": "6a8da5c8f1dfb2f7126e2380883c7c41fff818c85a3806342db9d4b3de9ea8ab",
+      "15-locked-reveal.jpg": "3958bd6cb3e52f7c441653c5bc836ce1379a3b1598b7cba059208cf59ff36509"
+    },
+    "scripts": {
+      "business.cjs": "1c2d6ba9d3e41c7a561d9dbd65cfe96c3883d34e65cb7566e7213cb0f92a5585",
+      "journey.test.cjs": "e996472526c3af84c0dff77894a4f5f45462df10d089f0ac14b0531d4ecb4a7e",
+      "run.sh": "51dbb2d9759134403ea493455432dbb34d94c3ebdcaba194beaafdd9e73f4c4f"
+    }
+  },
+  "green1180/diagnostic-1180": {
+    "identity": "aa355df6f69846a21be12708ee816e8dec818b5a eb9274d7a8e79eb222c583c0327f16fff5b26e20",
+    "exit": 0,
+    "ms": 32981.568522,
+    "assertions": 161,
+    "failures": [],
+    "cleanup": {
+      "stops": [
+        {
+          "exit": null,
+          "signal": "SIGTERM"
+        }
+      ],
+      "ownerClosed": true,
+      "runtimeClosed": true,
+      "postmasterActive": false,
+      "clusterRemoved": true,
+      "lockReleased": true,
+      "errors": []
+    },
+    "browserExited": true,
+    "residual": "",
+    "screenshots": {
+      "01-field.jpg": "6471ea6c4ff7f058803b927fbde8bfac522c9d1f9eb23c1de87443a2f154ef59",
+      "02-brief.jpg": "4d478509a01c11b692fd5f7782c2f9d727cce138bc1f7890bfc340ffbb270bf5",
+      "03-max.jpg": "5145604e6c6612776a5372e7056955c2de0b693014b9dff67e7c475d12f2678a",
+      "04-objective.jpg": "19c544eba6cb9a97c72fdcfde4a7410e5e1e8bc4a8d19fd1ff3b2e68d1597acb",
+      "05-prospect.jpg": "fff39688fc60e68b74d7854174538aa2518f2d068f3a1ac2385f42cab4f935ff",
+      "06-company.jpg": "46588fbda0c6281772fb58a565235c00526d077b912211d2ce36f88418950936",
+      "07-pins.jpg": "41a4aaf4da002154f6cc4ffb85467edca521fbb49d95ea9b0644d2cc1bdcbfe5",
+      "08-grounded.jpg": "866a8eca72db48131e680d4068cae2e0de448c8e3fa993d6ad07295cc910dbf2",
+      "09-compare.jpg": "19c9a3cf55367dcb3fffbfc03cbac58d1b000a221548d551f5c01301acf5aed3",
+      "10-focus.jpg": "d5cd356080625b59c432b4b56db7941911140ba433e84275078ea4bc2ae0faba",
+      "11-reveal.jpg": "feeb0f5ba2f89ebc2d73f1413ae02bf63fbc38a4c4a7a737c2c07c4c4209d297",
+      "12-follow.jpg": "1cda9e2c0a047909aad8d1ef247ededcf10f99b274310ea60d470e341765d6d9",
+      "13-spatial.jpg": "436779bca6acbd602a867ce8d5719a7c9762d1bd4f18727a7a6e11e67f5c3645",
+      "13b-manual-focus.jpg": "1cda9e2c0a047909aad8d1ef247ededcf10f99b274310ea60d470e341765d6d9",
+      "14-lock.jpg": "38a63e6b4b6935ec599eac4366fec80a88456562e0c969573b7245b53ea9f7c5",
+      "15-locked-reveal.jpg": "a160ea0de7d389dd322c87df8bf1a33556bc86dfc562bda8f1f9981c7fb1f117"
+    },
+    "scripts": {
+      "business.cjs": "1c2d6ba9d3e41c7a561d9dbd65cfe96c3883d34e65cb7566e7213cb0f92a5585",
+      "journey.test.cjs": "e996472526c3af84c0dff77894a4f5f45462df10d089f0ac14b0531d4ecb4a7e",
+      "run.sh": "51dbb2d9759134403ea493455432dbb34d94c3ebdcaba194beaafdd9e73f4c4f"
+    }
+  },
+  "final/1-1180": {
+    "identity": "aa355df6f69846a21be12708ee816e8dec818b5a eb9274d7a8e79eb222c583c0327f16fff5b26e20",
+    "exit": 0,
+    "ms": 54226.160472,
+    "assertions": 335,
+    "failures": [],
+    "cleanup": {
+      "stops": [
+        {
+          "exit": null,
+          "signal": "SIGTERM"
+        },
+        {
+          "exit": null,
+          "signal": "SIGTERM"
+        }
+      ],
+      "ownerClosed": true,
+      "runtimeClosed": true,
+      "postmasterActive": false,
+      "clusterRemoved": true,
+      "lockReleased": true,
+      "errors": []
+    },
+    "browserExited": true,
+    "residual": "",
+    "screenshots": {
+      "01-field.jpg": "6471ea6c4ff7f058803b927fbde8bfac522c9d1f9eb23c1de87443a2f154ef59",
+      "02-brief.jpg": "4d478509a01c11b692fd5f7782c2f9d727cce138bc1f7890bfc340ffbb270bf5",
+      "03-max.jpg": "5145604e6c6612776a5372e7056955c2de0b693014b9dff67e7c475d12f2678a",
+      "04-objective.jpg": "19c544eba6cb9a97c72fdcfde4a7410e5e1e8bc4a8d19fd1ff3b2e68d1597acb",
+      "05-prospect.jpg": "fff39688fc60e68b74d7854174538aa2518f2d068f3a1ac2385f42cab4f935ff",
+      "06-company.jpg": "46588fbda0c6281772fb58a565235c00526d077b912211d2ce36f88418950936",
+      "07-pins.jpg": "41a4aaf4da002154f6cc4ffb85467edca521fbb49d95ea9b0644d2cc1bdcbfe5",
+      "08-grounded.jpg": "866a8eca72db48131e680d4068cae2e0de448c8e3fa993d6ad07295cc910dbf2",
+      "09-compare.jpg": "19c9a3cf55367dcb3fffbfc03cbac58d1b000a221548d551f5c01301acf5aed3",
+      "10-focus.jpg": "d5cd356080625b59c432b4b56db7941911140ba433e84275078ea4bc2ae0faba",
+      "11-reveal.jpg": "feeb0f5ba2f89ebc2d73f1413ae02bf63fbc38a4c4a7a737c2c07c4c4209d297",
+      "12-follow.jpg": "1cda9e2c0a047909aad8d1ef247ededcf10f99b274310ea60d470e341765d6d9",
+      "13-spatial.jpg": "436779bca6acbd602a867ce8d5719a7c9762d1bd4f18727a7a6e11e67f5c3645",
+      "13b-manual-focus.jpg": "1cda9e2c0a047909aad8d1ef247ededcf10f99b274310ea60d470e341765d6d9",
+      "14-lock.jpg": "38a63e6b4b6935ec599eac4366fec80a88456562e0c969573b7245b53ea9f7c5",
+      "15-locked-reveal.jpg": "a160ea0de7d389dd322c87df8bf1a33556bc86dfc562bda8f1f9981c7fb1f117",
+      "16-added.jpg": "29cea697fc320d1c66c42b8a2b7edecf5541df36052a141c87ed869a11640f0d",
+      "17-updated.jpg": "a9513bca6fea30b8c66e8ef8160071e8a212b598959a1ae09374d3b3843a626a",
+      "18-updated-field.jpg": "7839bbce82a8fe2750f46d3f10c936725ed52bf7ba3c0907a293b615fd0bcf0a",
+      "19-unavailable.jpg": "37129ccd1eafd59547f19131a2726cbd0a1472efc3cfa92f5488fef4aeead606",
+      "20-unavailable-max.jpg": "c51c4189d4a3d6fcb64a7855d650e424aab898b544872d1859e182af1b49b55a",
+      "21-recovered.jpg": "b064aa1698726ac5e1ca8e20970754c94b03531f7f09f830f339cd418b63be9f",
+      "22-recovered-max.jpg": "d02a71883fa52f327bbf859923ef800de1c57e056eb435366d971d3c12b1c8b9",
+      "22b-content.jpg": "7105e6383d8478542677d91d7115a0cdd9eaee93a1a93f063d2a9df1575581f0",
+      "23-lending.jpg": "a0fb25e602c23c6cdcc0bc6617d30c0df38aaf8da6241cd38accd523396a81b7",
+      "24-lending-brief.jpg": "615aab67c9addf33642d8a3ba813ef836251ff5df984d32158d383f448373c40",
+      "25-lending-max.jpg": "4549dbefeddf26a144ed7ae461a594892f52387c1e8ce689b1afe1da7d88a2b7",
+      "26-return.jpg": "7f6ed829fa46aee0c3f112df4ecaf0974e7a6f1f0b596831d483211c229c1ba8",
+      "27-return-brief.jpg": "266f5876d9fb4cc17d30c320d34211e658f4a161afcd1330add31bbc994c2a93",
+      "28-restart.jpg": "ba917787d399e23efcc40323ba9b95b61992512b2d78ef2041d87452c7d85905",
+      "29-reauth.jpg": "ba917787d399e23efcc40323ba9b95b61992512b2d78ef2041d87452c7d85905"
+    },
+    "scripts": {
+      "business.cjs": "1c2d6ba9d3e41c7a561d9dbd65cfe96c3883d34e65cb7566e7213cb0f92a5585",
+      "journey.test.cjs": "4ccc0fec9b1ce5282176550de1168b5139733e6463b786dc80d92a95bd12e34e",
+      "run.sh": "51dbb2d9759134403ea493455432dbb34d94c3ebdcaba194beaafdd9e73f4c4f"
+    }
+  },
+  "final/1-1440": {
+    "identity": "aa355df6f69846a21be12708ee816e8dec818b5a eb9274d7a8e79eb222c583c0327f16fff5b26e20",
+    "exit": 0,
+    "ms": 56629.191668,
+    "assertions": 335,
+    "failures": [],
+    "cleanup": {
+      "stops": [
+        {
+          "exit": null,
+          "signal": "SIGTERM"
+        },
+        {
+          "exit": null,
+          "signal": "SIGTERM"
+        }
+      ],
+      "ownerClosed": true,
+      "runtimeClosed": true,
+      "postmasterActive": false,
+      "clusterRemoved": true,
+      "lockReleased": true,
+      "errors": []
+    },
+    "browserExited": true,
+    "residual": "",
+    "screenshots": {
+      "01-field.jpg": "c71ad1fec0f3f48fb09f4bc220903ba3339acbdba3d92b40df08b0af40624760",
+      "02-brief.jpg": "75bbfbf20b94cbb3faf79762747f19ff2014815e6efe42feb97c1e92abeec447",
+      "03-max.jpg": "9434aa03804af22914e072b13550d4b2fb024e3919491469841dad9c9398193a",
+      "04-objective.jpg": "09379c75912091cff110f06a6fa8c03e30222eef095206c8d5ec9701a9ce1e34",
+      "05-prospect.jpg": "9ec012d2dd290f7b66fae2644316a46434076fc251a25e547ba39bc0a070b071",
+      "06-company.jpg": "0cbdd123da49b87554dba4e57afd366f329d37081509eb9500269a298b3e31bc",
+      "07-pins.jpg": "9e6ca3c7f7e9279cb9a8d243688944938d261516bacec24cd4179ac6f93a34c3",
+      "08-grounded.jpg": "845b8303256cbf3e688afd600cdab7c718a0cdaad37413ceb44128347ec79d53",
+      "09-compare.jpg": "03275a404e2bfeddb1e3c183ed7fb8ebe9a5712d657b5eed2278d80fae942cac",
+      "10-focus.jpg": "1560419bee3f5b126ef33f28c4dcdbe9eac36a5b22a2eddfb4532a1121a166d6",
+      "11-reveal.jpg": "cd61f9463c4d135b8f5dc463e6eeb3fb20108fd430f3276d1a078c44c128d508",
+      "12-follow.jpg": "49c5d8c8a9b0d74f19e5426d45641cd53b1aa74a79b145ed420bfa5532a0600a",
+      "13-spatial.jpg": "68b298680a1f0ad44b90741b35bde522d509094dd9b98938460a884c5e057914",
+      "13b-manual-focus.jpg": "49c5d8c8a9b0d74f19e5426d45641cd53b1aa74a79b145ed420bfa5532a0600a",
+      "14-lock.jpg": "6a8da5c8f1dfb2f7126e2380883c7c41fff818c85a3806342db9d4b3de9ea8ab",
+      "15-locked-reveal.jpg": "3958bd6cb3e52f7c441653c5bc836ce1379a3b1598b7cba059208cf59ff36509",
+      "16-added.jpg": "f55fd2951eca4673eeb2ac82af64bb1a65744c3aee21086309cd00f85a0f48bc",
+      "17-updated.jpg": "42fc37b730da86d355a27028474a9d7dd48483520ba1ae425bac1ef7858dd116",
+      "18-updated-field.jpg": "e2a50e15d7df08e8f68e0569b059db40070ab321f77878b58bac65a142c757c8",
+      "19-unavailable.jpg": "56b20dfd3a997d9b8095d248fbba375140de7aa05f36cdd3b670ff89aadb278a",
+      "20-unavailable-max.jpg": "d1647761391aa251750eecc1d0ace9234c7b11584fa59be3defa9619ebc03dcd",
+      "21-recovered.jpg": "091076de64ec56bcc464f4a840014bedf9d563f1b8c9c2b48db620fe18856226",
+      "22-recovered-max.jpg": "98be7bc2267ae25af862d594ecd9af95d52fb4479ab2389755c08360908d05d9",
+      "22b-content.jpg": "35af03732230a04e04864198071502642af772302590de87438eee0a04a2b223",
+      "23-lending.jpg": "6e62d11a4d9f30a93309b51f2b8ac3e92d2c337964dd688659c458eaa8297d21",
+      "24-lending-brief.jpg": "0a3a7f80b04e97f6a4240646912d846c01f98e70441d4b811bfc45175c60d664",
+      "25-lending-max.jpg": "3efd1b330b16dc985db66c6b78d6d8c50f921b4d27790ba9100068c6acd94dde",
+      "26-return.jpg": "97d8eca90a46661a60e95a2cd4ee61fd4693a2be205004e85823f7fc6b01748c",
+      "27-return-brief.jpg": "18cac566def3e86e3bd2c2dedc6ac8ffc62fa0753813ad8603c5a19f7736205e",
+      "28-restart.jpg": "8ee18dbb073e9b1e66edf7ca9d6eca50063ef73dad042adc83da82907015cfd7",
+      "29-reauth.jpg": "8ee18dbb073e9b1e66edf7ca9d6eca50063ef73dad042adc83da82907015cfd7"
+    },
+    "scripts": {
+      "business.cjs": "1c2d6ba9d3e41c7a561d9dbd65cfe96c3883d34e65cb7566e7213cb0f92a5585",
+      "journey.test.cjs": "4ccc0fec9b1ce5282176550de1168b5139733e6463b786dc80d92a95bd12e34e",
+      "run.sh": "51dbb2d9759134403ea493455432dbb34d94c3ebdcaba194beaafdd9e73f4c4f"
+    }
+  },
+  "final/1-900": {
+    "identity": "aa355df6f69846a21be12708ee816e8dec818b5a eb9274d7a8e79eb222c583c0327f16fff5b26e20",
+    "exit": 0,
+    "ms": 40828.221697,
+    "assertions": 335,
+    "failures": [],
+    "cleanup": {
+      "stops": [
+        {
+          "exit": null,
+          "signal": "SIGTERM"
+        },
+        {
+          "exit": null,
+          "signal": "SIGTERM"
+        }
+      ],
+      "ownerClosed": true,
+      "runtimeClosed": true,
+      "postmasterActive": false,
+      "clusterRemoved": true,
+      "lockReleased": true,
+      "errors": []
+    },
+    "browserExited": true,
+    "residual": "",
+    "screenshots": {
+      "01-field.jpg": "68c5c7b94f5247bc6ace4f5dc57714a7cc0162ce3757b7cd2c135e22bdd196f5",
+      "02-brief.jpg": "7f272b2a071a80217f78a6fdbe3998fdde7dfd4efd344aa1a923666e3baf9a9f",
+      "03-max.jpg": "752d73398870fae54cfcbf5780d32b6d6d8d84895cfd56d0fe3f2c1af8f2b3d6",
+      "04-objective.jpg": "7c3fa37f1f5b4b573c0005d4c178e4fcdf119be168776414a91a0993135345b4",
+      "05-prospect.jpg": "751cbf64481cae3452e68b57702d3ba805f828f008afd9d3c6d3af823bec0ce5",
+      "06-company.jpg": "e386014c4a5458a7425fa2211ac2d95f46ebfc36b63a79245c36e89b2a0d76a5",
+      "07-pins.jpg": "77867aa6ca2ffd6c61c8e2d0f622487b5dc2f971b31b6388f2347c81a872d261",
+      "08-grounded.jpg": "f26930b38ab0780896dd9fac098c6cf1bcb9ff45688f9e39184d2ce0e0cb21e8",
+      "09-compare.jpg": "c14e04e94d4a5de6ef4dab094212c4c6c9d0687ef1ad644c416e44dde33aaf9e",
+      "10-focus.jpg": "7c9e8f32a3846d9371891cabe5a0c0de6ba5538f3bcc51e634d488af3e71b75c",
+      "11-reveal.jpg": "c2228a1b4784bc135ef2987f1766356d2a6caba7a5539d1eafe790d7fe6f89c9",
+      "12-follow.jpg": "99449713ce6e11db5d736b52e39375dfe4a381811669c688d60c6a7536680b17",
+      "13-spatial.jpg": "121c6eb5ae42b37c07e921195960353bc5fa0174a9eb2f7359c15212c3cb1503",
+      "13b-manual-focus.jpg": "99449713ce6e11db5d736b52e39375dfe4a381811669c688d60c6a7536680b17",
+      "14-lock.jpg": "efb5f131fa5fe934edc80bd92f82098abfe912fc47c1db40f94e73ba3ec603ef",
+      "15-locked-reveal.jpg": "383935320043b5277bf3c6bcb2856f33dfd62a2a0b3e8a49635ff77b0d48d907",
+      "16-added.jpg": "86d2c5286e4a12975c1d7a9390db55a84a043984581694d22c1c53e18019e346",
+      "17-updated.jpg": "41a9d40910fd0b62e045704952f0a19c79032cad26a4225bb1fdc14fc7cabd0d",
+      "18-updated-field.jpg": "08f97aa440866679c7575394993f13df13a4a0c2a7c06bf04abcf3b448ade4be",
+      "19-unavailable.jpg": "247f1c46d0c5e634d8656e1431f5aceac082a991cd72de94b8768f03b38f3298",
+      "20-unavailable-max.jpg": "715139f0fa65bc5455691f897c054b040be2f1a411876e58322d475423d085af",
+      "21-recovered.jpg": "219dac43231261dfde35f2ce39f7243cabcb15145606c69cc99bce2acf4dfb62",
+      "22-recovered-max.jpg": "b2b8e460f44c2f542267186c2d1e554aa90725ad8e992565390dd8708852102e",
+      "22b-content.jpg": "a55549a4eb3a1be88d4ff523dbab3642726748e82bc3fd68ed253a5d4e866ace",
+      "23-lending.jpg": "8cf47e079be3fdc02b8bac4db45f7757281a8b92b1cdda9793a7c1087a459945",
+      "24-lending-brief.jpg": "8c05a5a7246c569be4e01ab585c67e5004aedd6a9c0d20edbe6d2ed6ee14ebc8",
+      "25-lending-max.jpg": "d993cf1d7806589435bf012e6b1d27d01ec5358068846805d7ef26ffae0a16e2",
+      "26-return.jpg": "54b13c9acfa26160a9c8552245acecefce97f6ad395275b8fac9f02bbf23dab3",
+      "27-return-brief.jpg": "219dac43231261dfde35f2ce39f7243cabcb15145606c69cc99bce2acf4dfb62",
+      "28-restart.jpg": "3532f0376b434e54a9d9d42542a83fcd6e147888dd0b8b859b2f5bf624046def",
+      "29-reauth.jpg": "3532f0376b434e54a9d9d42542a83fcd6e147888dd0b8b859b2f5bf624046def"
+    },
+    "scripts": {
+      "business.cjs": "1c2d6ba9d3e41c7a561d9dbd65cfe96c3883d34e65cb7566e7213cb0f92a5585",
+      "journey.test.cjs": "4ccc0fec9b1ce5282176550de1168b5139733e6463b786dc80d92a95bd12e34e",
+      "run.sh": "51dbb2d9759134403ea493455432dbb34d94c3ebdcaba194beaafdd9e73f4c4f"
+    }
+  },
+  "final/2-1180": {
+    "identity": "aa355df6f69846a21be12708ee816e8dec818b5a eb9274d7a8e79eb222c583c0327f16fff5b26e20",
+    "exit": 0,
+    "ms": 46961.593774,
+    "assertions": 335,
+    "failures": [],
+    "cleanup": {
+      "stops": [
+        {
+          "exit": null,
+          "signal": "SIGTERM"
+        },
+        {
+          "exit": null,
+          "signal": "SIGTERM"
+        }
+      ],
+      "ownerClosed": true,
+      "runtimeClosed": true,
+      "postmasterActive": false,
+      "clusterRemoved": true,
+      "lockReleased": true,
+      "errors": []
+    },
+    "browserExited": true,
+    "residual": "",
+    "screenshots": {
+      "01-field.jpg": "e3322c6100c47a48a8f68487c28417d8b7e35476c8d37c93a531e9edc0d94ae6",
+      "02-brief.jpg": "43a097e9375af5ef099db654ace41f6cdc3ae6f9b5241fc34b5eb3de222f1350",
+      "03-max.jpg": "5145604e6c6612776a5372e7056955c2de0b693014b9dff67e7c475d12f2678a",
+      "04-objective.jpg": "85fe18b9ef229dd7c11fb8b84ffe7fa1dbda60e2163478554e3d45eeac241962",
+      "05-prospect.jpg": "2e76e6b405514e5c56fb03b1f1ebab978c6e51a0ec3c7c132509a8170e22e29e",
+      "06-company.jpg": "e9974747b716c01df43798485488f7a53cecb4c95d893cb747e363f64dc774d0",
+      "07-pins.jpg": "8970f708ec94f961d1a6ebe30f56d96f7b7e6e49aaf5a51d008773408134227f",
+      "08-grounded.jpg": "866a8eca72db48131e680d4068cae2e0de448c8e3fa993d6ad07295cc910dbf2",
+      "09-compare.jpg": "19c9a3cf55367dcb3fffbfc03cbac58d1b000a221548d551f5c01301acf5aed3",
+      "10-focus.jpg": "2f2083fe96e631a45a538f8ea6b581d78242b42747bf3abe03691bee6633de84",
+      "11-reveal.jpg": "1419d1f5aec57b7e10ca8d8032dc43add8dc2847fb26294a5d0aa6ade74c7c34",
+      "12-follow.jpg": "540f2b896cc8e10e3eef3b5a9a6809ebaf07263d300e30f0c4f47e5fcab2d25f",
+      "13-spatial.jpg": "d8f97fe20121d1623057915b1830b6fbde6285cf1ad21c53dde5fc4dcd2b0f54",
+      "13b-manual-focus.jpg": "540f2b896cc8e10e3eef3b5a9a6809ebaf07263d300e30f0c4f47e5fcab2d25f",
+      "14-lock.jpg": "21b918ee3575c54cdf02027bf902cd61895c075d1447f776658a8fc783b37a91",
+      "15-locked-reveal.jpg": "c1fe14a968f456c0cfeacd9d56a8e049ad56d790e07f73a8f4656314e84bb1fb",
+      "16-added.jpg": "484bf52f66a90085ce2ea764c88c417cebead5b3c9e70874f39e9cc7c6e8617c",
+      "17-updated.jpg": "d30834d0ea9f2381a3548234ca4ca65d5b3e027d36036ed7c21f72340b84fa69",
+      "18-updated-field.jpg": "3fcda3fe2a64590b3430e2449072ed873483f78bb85820369d9140ede625ca75",
+      "19-unavailable.jpg": "2a70b0b135835eb3f79a475e4aa2eda667e1449929727dda732cc4661d8f52a4",
+      "20-unavailable-max.jpg": "c51c4189d4a3d6fcb64a7855d650e424aab898b544872d1859e182af1b49b55a",
+      "21-recovered.jpg": "56d1dfacb3371febafdda796a49018eb1c7cb8f027fec68274c20a44a66b8e27",
+      "22-recovered-max.jpg": "a4ff80dea498531c67c6bb8fbece2bf8e1a530e1330e6947d564eea720949c0e",
+      "22b-content.jpg": "27c14ab692f72f590d0507d6c41d94efecebeefc85cbb98b548a27d4a655de39",
+      "23-lending.jpg": "e16b5d7eb8a6c1390c25c4b79d7f740735f6679941fdb115de980c78f4b4a009",
+      "24-lending-brief.jpg": "17ef94122f0eecc2bb77c760da8505678aa6b36b5e63373dcd30ac3af8122353",
+      "25-lending-max.jpg": "4549dbefeddf26a144ed7ae461a594892f52387c1e8ce689b1afe1da7d88a2b7",
+      "26-return.jpg": "d9b3bb858f8348e33366058a2be93e6b9cbae8bc4da9a7668da5c27979c1ce5e",
+      "27-return-brief.jpg": "fa28714bc0a4c71912daadedbb42c3d42440110bf1de198a0567cf34fb8cbcbd",
+      "28-restart.jpg": "f3f7f3b67a4d28c5418e6a44334d2d867e3f0ce8005797b43a21b835f89dc9fb",
+      "29-reauth.jpg": "f3f7f3b67a4d28c5418e6a44334d2d867e3f0ce8005797b43a21b835f89dc9fb"
+    },
+    "scripts": {
+      "business.cjs": "1c2d6ba9d3e41c7a561d9dbd65cfe96c3883d34e65cb7566e7213cb0f92a5585",
+      "journey.test.cjs": "4ccc0fec9b1ce5282176550de1168b5139733e6463b786dc80d92a95bd12e34e",
+      "run.sh": "51dbb2d9759134403ea493455432dbb34d94c3ebdcaba194beaafdd9e73f4c4f"
+    }
+  },
+  "final/2-1440": {
+    "identity": "aa355df6f69846a21be12708ee816e8dec818b5a eb9274d7a8e79eb222c583c0327f16fff5b26e20",
+    "exit": 0,
+    "ms": 45859.763232,
+    "assertions": 335,
+    "failures": [],
+    "cleanup": {
+      "stops": [
+        {
+          "exit": null,
+          "signal": "SIGTERM"
+        },
+        {
+          "exit": null,
+          "signal": "SIGTERM"
+        }
+      ],
+      "ownerClosed": true,
+      "runtimeClosed": true,
+      "postmasterActive": false,
+      "clusterRemoved": true,
+      "lockReleased": true,
+      "errors": []
+    },
+    "browserExited": true,
+    "residual": "",
+    "screenshots": {
+      "01-field.jpg": "03639f18b71bf09876a87981afcbb7ae8b4913082ac3318c9375828d78acf370",
+      "02-brief.jpg": "456ef7ae7d34c78e47183050281155f563ff223cbfac8f1ebffa8a130a3804c5",
+      "03-max.jpg": "fcb2e9ddeab60469deec5818839377bd191b47493153081652996a79021eedda",
+      "04-objective.jpg": "2557f978911ce7797b7ccb0cade0ca400eae8ead8122a1997d4b818e1191c2cb",
+      "05-prospect.jpg": "4a1661b06c0e2dfb118aa73ca1a46ebcb59235b5655f59df3123d09f924b9929",
+      "06-company.jpg": "7250f911195fad1b6990dad05884a6d1b97e989f4d9d17fd94ee3b85cbbbc575",
+      "07-pins.jpg": "a348d4a56b5a57f28329b3b6e43fb9c22c9b20864bb6554e73d3311fb762ff1e",
+      "08-grounded.jpg": "947a30a215d27b4c6f438387e0190a1a40964f08183016312df3d9402141d90b",
+      "09-compare.jpg": "d7bf3c5e1c121953bd12d4342273439b2270530f308f3b2b80fdf5624dd82312",
+      "10-focus.jpg": "ac2d822de6752e5e58acaea9152c57826d705178b83879fd647ea88929bcabe4",
+      "11-reveal.jpg": "5619c24337e96e76db5d200896b82e0bec7189f1e43b6f62758b1a34c0d72845",
+      "12-follow.jpg": "f594fb84c092783b7a1448060093981a48841aae4ad1218812bef6a791952eea",
+      "13-spatial.jpg": "693b4cbe48c34317c3effb7c47cd859a128bbcdbb7fe8114b4699fb22b3ffa8a",
+      "13b-manual-focus.jpg": "f594fb84c092783b7a1448060093981a48841aae4ad1218812bef6a791952eea",
+      "14-lock.jpg": "c3ad7f5b6c9b54013d77af399a88fc99b5c712f2f1938c9366f2b079336baa28",
+      "15-locked-reveal.jpg": "c13e8d5f122bfe1476fdd36dbe218aab0b25a27e34d708dde2c9b522eae81eb8",
+      "16-added.jpg": "3ab26d9c539a8e071dd6b7942e9bffef55f78c81f106f6699a62bf9b84640f18",
+      "17-updated.jpg": "42b4d0d12c5bc23ecfb64afb721ade32293785a680a99e6132ffce77b150d2e8",
+      "18-updated-field.jpg": "39b5893080199895b3cf349d6607c3d2525ac730780714b78181123c9939bff6",
+      "19-unavailable.jpg": "f04f258aff75ab68cc914b913d67cadd2c461561dec2c64ca67e87068700a1fb",
+      "20-unavailable-max.jpg": "ab3fb81c7e95c79545444b4202f39a3902b098cfa0aeec9eee963415c04f16b1",
+      "21-recovered.jpg": "00eba869725b4a2f13d45f9fbba64be778bd2d3516dba5a4ad889842463390db",
+      "22-recovered-max.jpg": "4033ca72ae38ddfbcbf48d7738b56d1d50edb8195b835b64ebcfa8e702fd01a8",
+      "22b-content.jpg": "871b134a0727da1f0527d93cdc4f405f1770184741601315cab7163308371a03",
+      "23-lending.jpg": "7d44200e02b0a4da3ed7528de68e856768fd81ec1b225029fa98b05bd8b36abb",
+      "24-lending-brief.jpg": "7660069c4748519b06edda33f2cc2b403a25d69c7032a101ca36e7bd9b356119",
+      "25-lending-max.jpg": "bc5a1332fd3cd7750d81b7d5f149868bff8d74a6a0ebe97a3f2c640a576551e8",
+      "26-return.jpg": "eced0e15500aee9963e58253f205095aecab03ddb8aacab016a87c5ecb8546b2",
+      "27-return-brief.jpg": "3bc144a16427e88e6530e6b706973580618f7b400c36dad025798d4c51048f36",
+      "28-restart.jpg": "07866d37d4c20cef1cc01f3bb68fa709ab36d985a90d115c74deee5ad221f671",
+      "29-reauth.jpg": "07866d37d4c20cef1cc01f3bb68fa709ab36d985a90d115c74deee5ad221f671"
+    },
+    "scripts": {
+      "business.cjs": "1c2d6ba9d3e41c7a561d9dbd65cfe96c3883d34e65cb7566e7213cb0f92a5585",
+      "journey.test.cjs": "4ccc0fec9b1ce5282176550de1168b5139733e6463b786dc80d92a95bd12e34e",
+      "run.sh": "51dbb2d9759134403ea493455432dbb34d94c3ebdcaba194beaafdd9e73f4c4f"
+    }
+  },
+  "final/2-900": {
+    "identity": "aa355df6f69846a21be12708ee816e8dec818b5a eb9274d7a8e79eb222c583c0327f16fff5b26e20",
+    "exit": 0,
+    "ms": 54327.894643,
+    "assertions": 335,
+    "failures": [],
+    "cleanup": {
+      "stops": [
+        {
+          "exit": null,
+          "signal": "SIGTERM"
+        },
+        {
+          "exit": null,
+          "signal": "SIGTERM"
+        }
+      ],
+      "ownerClosed": true,
+      "runtimeClosed": true,
+      "postmasterActive": false,
+      "clusterRemoved": true,
+      "lockReleased": true,
+      "errors": []
+    },
+    "browserExited": true,
+    "residual": "",
+    "screenshots": {
+      "01-field.jpg": "e6afa6b4f338ebdddb4a7e985e729fc2e4cbc78117193195018a70f8fa1043cb",
+      "02-brief.jpg": "4a874460a942e14c69af3b47a4d3981373eb15d3b051e4379a216ec1b5d56e66",
+      "03-max.jpg": "752d73398870fae54cfcbf5780d32b6d6d8d84895cfd56d0fe3f2c1af8f2b3d6",
+      "04-objective.jpg": "8d98e13507851f8b75ec1f61ec2913572452d8e07d0ab8764ec9d5e6684c6ddd",
+      "05-prospect.jpg": "88d8d4c9fe6cf2f2e8a9a57f6050e510dc12689bce2583666cfc311367c85af5",
+      "06-company.jpg": "febf0e7f599e8d4cc71ca5de0861104e688f161f381b8d4d0157d7020230f7f8",
+      "07-pins.jpg": "bf29f37dd585c958d1b7f39c1d8b5e6276b2579c207f4b6380cb041e79322b8b",
+      "08-grounded.jpg": "f26930b38ab0780896dd9fac098c6cf1bcb9ff45688f9e39184d2ce0e0cb21e8",
+      "09-compare.jpg": "c14e04e94d4a5de6ef4dab094212c4c6c9d0687ef1ad644c416e44dde33aaf9e",
+      "10-focus.jpg": "23b18d9525fa011ce9fb40e40ab39c52826e5bc26bdb9b287bd0ba4fa679ec80",
+      "11-reveal.jpg": "3dd886fb153778cd9f51f3f66aa300a5ef4c5d593679d13c1d676be5dcf16cc2",
+      "12-follow.jpg": "23d36f34aae80ed31c7d7b01c6b5ea2283b7944a510829d9ee0d131948d22ea8",
+      "13-spatial.jpg": "8d9f8960761bf7c9fc5ca4f812e79470b1a586b94f3bf49c81d60c26afc49f51",
+      "13b-manual-focus.jpg": "23d36f34aae80ed31c7d7b01c6b5ea2283b7944a510829d9ee0d131948d22ea8",
+      "14-lock.jpg": "07352a2a5165e30ee8de5cc01ae1f4778bcb5ca88458a110c254bac1d2dac7d6",
+      "15-locked-reveal.jpg": "094d417b9fc56671fd353e56df98184a0288747201909f074b58de16d1c8f213",
+      "16-added.jpg": "83809ed002a31f535a0fcf990bb7490cc61eb0e6934074ce059cac8569651c53",
+      "17-updated.jpg": "41a9d40910fd0b62e045704952f0a19c79032cad26a4225bb1fdc14fc7cabd0d",
+      "18-updated-field.jpg": "8967e5c80aba1afc2ef558648c97b05121b43b3d79da1e82a8ebfd79f62f7f50",
+      "19-unavailable.jpg": "e150b05e7e720681aa55a553febd9ba63fc85cab8e66941c53abb30ed2fec50a",
+      "20-unavailable-max.jpg": "715139f0fa65bc5455691f897c054b040be2f1a411876e58322d475423d085af",
+      "21-recovered.jpg": "5c1ceb28595c44001b53b0814e859a0a58dc91da222fb0fd64cb09d482d70b7f",
+      "22-recovered-max.jpg": "b2b8e460f44c2f542267186c2d1e554aa90725ad8e992565390dd8708852102e",
+      "22b-content.jpg": "910ad143fb2d6b0243efba0760aa73cc59f2bec95399824f14407de9cbc22d3a",
+      "23-lending.jpg": "fcb40bdc01b6308095836ec920b7c38c8347208ee31815e4b2ae6187608adb6e",
+      "24-lending-brief.jpg": "8c2c720bbd773de51d4b4e03bd6e6c1f1b39480fe047b3c7139c3bac9b926c9a",
+      "25-lending-max.jpg": "d993cf1d7806589435bf012e6b1d27d01ec5358068846805d7ef26ffae0a16e2",
+      "26-return.jpg": "020b9a8dc463ef94a4a5f54394a27f06a8911b0e7677ebe3573b069ff9618c08",
+      "27-return-brief.jpg": "5c1ceb28595c44001b53b0814e859a0a58dc91da222fb0fd64cb09d482d70b7f",
+      "28-restart.jpg": "b1b41f8e2baf8c380234d54976da658f094a6d052df4f27dc317cae9112bf670",
+      "29-reauth.jpg": "b1b41f8e2baf8c380234d54976da658f094a6d052df4f27dc317cae9112bf670"
+    },
+    "scripts": {
+      "business.cjs": "1c2d6ba9d3e41c7a561d9dbd65cfe96c3883d34e65cb7566e7213cb0f92a5585",
+      "journey.test.cjs": "4ccc0fec9b1ce5282176550de1168b5139733e6463b786dc80d92a95bd12e34e",
+      "run.sh": "51dbb2d9759134403ea493455432dbb34d94c3ebdcaba194beaafdd9e73f4c4f"
+    }
+  },
+  "firstProfile": {
+    "unit": 0,
+    "briefing": 0,
+    "context": 0,
+    "restricted": 0,
+    "identity": "3bb4de9adf9970613102d51b9b3754c080f33550 0bbc1c26b4c01e5eb6ef87c1adc83d163c1ac5c8",
+    "cleanup": {
+      "briefing/tablet/cleanup.json": "closed",
+      "briefing/desktop/cleanup.json": "closed",
+      "briefing/sources/cleanup.json": "closed",
+      "restricted/external/w900/cleanup.json": "closed",
+      "restricted/external/w1440/cleanup.json": "closed",
+      "restricted/external/control/cleanup.json": "closed",
+      "restricted/acceptance/cleanup.json": "closed",
+      "restricted/knowledge/cleanup.json": "closed",
+      "context/expanded-900/cleanup.json": "closed",
+      "context/expanded-1440/cleanup.json": "closed",
+      "context/history-contradictory/cleanup.json": "closed",
+      "context/history-duplicate/cleanup.json": "closed",
+      "context/history-missing/cleanup.json": "closed",
+      "context/ack/cleanup.json": "closed",
+      "context/recovery/cleanup.json": "closed",
+      "context/rebuild/cleanup.json": "closed",
+      "context/interrupted/cleanup.json": "closed",
+      "context/race/cleanup.json": "closed"
+    },
+    "unit/related.exit": 0,
+    "unit/operator.exit": 0,
+    "briefing/tablet.exit": 0,
+    "briefing/desktop.exit": 0,
+    "briefing/sources.exit": 0,
+    "restricted/external.exit": 0,
+    "restricted/external/validation.exit": 0,
+    "restricted/external/affected.exit": 0,
+    "restricted/external/w900.exit": 0,
+    "restricted/external/w1440.exit": 0,
+    "restricted/external/control.exit": 0,
+    "restricted/external/control/restricted.exit": 0,
+    "restricted/acceptance.exit": 0,
+    "cancellations": 8,
+    "restricted/tenants.exit": 0,
+    "restricted/knowledge.exit": 0
+  },
+  "profile": {
+    "unit": 0,
+    "briefing": 0,
+    "context": 0,
+    "restricted": 0,
+    "identity": "aa355df6f69846a21be12708ee816e8dec818b5a eb9274d7a8e79eb222c583c0327f16fff5b26e20",
+    "cleanup": {
+      "briefing/tablet/cleanup.json": "closed",
+      "briefing/desktop/cleanup.json": "closed",
+      "briefing/sources/cleanup.json": "closed",
+      "restricted/external/w900/cleanup.json": "closed",
+      "restricted/external/w1440/cleanup.json": "closed",
+      "restricted/external/control/cleanup.json": "closed",
+      "restricted/acceptance/cleanup.json": "closed",
+      "restricted/knowledge/cleanup.json": "closed",
+      "context/expanded-900/cleanup.json": "closed",
+      "context/expanded-1440/cleanup.json": "closed",
+      "context/history-contradictory/cleanup.json": "closed",
+      "context/history-duplicate/cleanup.json": "closed",
+      "context/history-missing/cleanup.json": "closed",
+      "context/ack/cleanup.json": "closed",
+      "context/recovery/cleanup.json": "closed",
+      "context/rebuild/cleanup.json": "closed",
+      "context/interrupted/cleanup.json": "closed",
+      "context/race/cleanup.json": "closed"
+    },
+    "unit/related.exit": 0,
+    "unit/operator.exit": 0,
+    "briefing/tablet.exit": 0,
+    "briefing/desktop.exit": 0,
+    "briefing/sources.exit": 0,
+    "restricted/external.exit": 0,
+    "restricted/external/validation.exit": 0,
+    "restricted/external/affected.exit": 0,
+    "restricted/external/w900.exit": 0,
+    "restricted/external/w1440.exit": 0,
+    "restricted/external/control.exit": 0,
+    "restricted/external/control/restricted.exit": 0,
+    "restricted/acceptance.exit": 0,
+    "cancellations": 8,
+    "restricted/tenants.exit": 0,
+    "restricted/knowledge.exit": 0
+  },
+  "extra900/diagnostic-900": {
+    "identity": "aa355df6f69846a21be12708ee816e8dec818b5a eb9274d7a8e79eb222c583c0327f16fff5b26e20",
+    "exit": 0,
+    "ms": 33959.461088,
+    "assertions": 125,
+    "failures": [],
+    "cleanup": {
+      "stops": [
+        {
+          "exit": null,
+          "signal": "SIGTERM"
+        }
+      ],
+      "ownerClosed": true,
+      "runtimeClosed": true,
+      "postmasterActive": false,
+      "clusterRemoved": true,
+      "lockReleased": true,
+      "errors": []
+    },
+    "browserExited": true,
+    "residual": "",
+    "screenshots": {
+      "13b-manual-focus.jpg": "998c9b2388c3cceead31a09265250033fd360f79d025af0d2e0b4d54d7017eca",
+      "07-pins.jpg": "bf29f37dd585c958d1b7f39c1d8b5e6276b2579c207f4b6380cb041e79322b8b",
+      "06-company.jpg": "ecae8235125a919ec0772bbf79c1c021d14e536ceb308bd91dcdfb0f4895cd45",
+      "08-grounded.jpg": "f26930b38ab0780896dd9fac098c6cf1bcb9ff45688f9e39184d2ce0e0cb21e8",
+      "11-reveal.jpg": "3dd886fb153778cd9f51f3f66aa300a5ef4c5d593679d13c1d676be5dcf16cc2",
+      "05-prospect.jpg": "88d8d4c9fe6cf2f2e8a9a57f6050e510dc12689bce2583666cfc311367c85af5",
+      "02-brief.jpg": "4a874460a942e14c69af3b47a4d3981373eb15d3b051e4379a216ec1b5d56e66",
+      "03-max.jpg": "752d73398870fae54cfcbf5780d32b6d6d8d84895cfd56d0fe3f2c1af8f2b3d6",
+      "09-compare.jpg": "c14e04e94d4a5de6ef4dab094212c4c6c9d0687ef1ad644c416e44dde33aaf9e",
+      "15-locked-reveal.jpg": "094d417b9fc56671fd353e56df98184a0288747201909f074b58de16d1c8f213",
+      "10-focus.jpg": "23b18d9525fa011ce9fb40e40ab39c52826e5bc26bdb9b287bd0ba4fa679ec80",
+      "14-lock.jpg": "07352a2a5165e30ee8de5cc01ae1f4778bcb5ca88458a110c254bac1d2dac7d6",
+      "04-objective.jpg": "8d98e13507851f8b75ec1f61ec2913572452d8e07d0ab8764ec9d5e6684c6ddd",
+      "13-spatial.jpg": "8d9f8960761bf7c9fc5ca4f812e79470b1a586b94f3bf49c81d60c26afc49f51",
+      "12-follow.jpg": "23d36f34aae80ed31c7d7b01c6b5ea2283b7944a510829d9ee0d131948d22ea8",
+      "01-field.jpg": "e6afa6b4f338ebdddb4a7e985e729fc2e4cbc78117193195018a70f8fa1043cb"
+    },
+    "scripts": {
+      "business.cjs": "1c2d6ba9d3e41c7a561d9dbd65cfe96c3883d34e65cb7566e7213cb0f92a5585",
+      "journey.test.cjs": "5067571cd19c1f80d44d4eb6c0b3a7a78e072d7f5507617eb9e65261c8ca8f49",
+      "surfaces.cjs": "054647edb414f71dd404d906f6d7d3787b38a9ad7887610382563a7bc4d92e03",
+      "run.sh": "51dbb2d9759134403ea493455432dbb34d94c3ebdcaba194beaafdd9e73f4c4f"
+    },
+    "checks": [
+      [
+        "seeded outbound",
+        true
+      ],
+      [
+        "startup physical",
+        true
+      ],
+      [
+        "startup sequences",
+        true
+      ],
+      [
+        "startup writes",
+        true
+      ],
+      [
+        "startup outbound",
+        true
+      ],
+      [
+        "arrival scoped cache",
+        true
+      ],
+      [
+        "arrival field summary",
+        true
+      ],
+      [
+        "arrival scope",
+        true
+      ],
+      [
+        "arrival source records",
+        true
+      ],
+      [
+        "arrival recommendations",
+        true
+      ],
+      [
+        "arrival approvals",
+        true
+      ],
+      [
+        "automatic field",
+        true
+      ],
+      [
+        "login and first load physical",
+        true
+      ],
+      [
+        "login and first load sequences",
+        true
+      ],
+      [
+        "login and first load writes",
+        true
+      ],
+      [
+        "login and first load outbound",
+        true
+      ],
+      [
+        "02-brief pipeline",
+        true
+      ],
+      [
+        "02-brief pending",
+        true
+      ],
+      [
+        "morning Max opening",
+        true
+      ],
+      [
+        "morning objective in Max",
+        true
+      ],
+      [
+        "brief evidence",
+        true
+      ],
+      [
+        "first Max physical",
+        true
+      ],
+      [
+        "first Max sequences",
+        true
+      ],
+      [
+        "first Max writes",
+        true
+      ],
+      [
+        "first Max outbound",
+        true
+      ],
+      [
+        "objective",
+        true
+      ],
+      [
+        "selected prospect",
+        true
+      ],
+      [
+        "company",
+        true
+      ],
+      [
+        "independent pins",
+        true
+      ],
+      [
+        "panels physical",
+        true
+      ],
+      [
+        "panels sequences",
+        true
+      ],
+      [
+        "panels writes",
+        true
+      ],
+      [
+        "panels outbound",
+        true
+      ],
+      [
+        "conversation Summarize the selected record.",
+        true
+      ],
+      [
+        "no unintended navigation Summarize the selected record.",
+        true
+      ],
+      [
+        "visible answer Summarize the selected record.",
+        true
+      ],
+      [
+        "citations Summarize the selected record.",
+        true
+      ],
+      [
+        "conversation Explain missing information for the selected record.",
+        true
+      ],
+      [
+        "no unintended navigation Explain missing information for the selected record.",
+        true
+      ],
+      [
+        "visible answer Explain missing information for the selected record.",
+        true
+      ],
+      [
+        "citations Explain missing information for the selected record.",
+        true
+      ],
+      [
+        "conversation Summarize pinned Details.",
+        true
+      ],
+      [
+        "no unintended navigation Summarize pinned Details.",
+        true
+      ],
+      [
+        "visible answer Summarize pinned Details.",
+        true
+      ],
+      [
+        "citations Summarize pinned Details.",
+        true
+      ],
+      [
+        "conversation Compare the selected record with pinned Investigation.",
+        true
+      ],
+      [
+        "no unintended navigation Compare the selected record with pinned Investigation.",
+        true
+      ],
+      [
+        "visible answer Compare the selected record with pinned Investigation.",
+        true
+      ],
+      [
+        "citations Compare the selected record with pinned Investigation.",
+        true
+      ],
+      [
+        "conversation Summarize the pinned record.",
+        true
+      ],
+      [
+        "no unintended navigation Summarize the pinned record.",
+        true
+      ],
+      [
+        "visible answer Summarize the pinned record.",
+        true
+      ],
+      [
+        "clarification Summarize the pinned record.",
+        true
+      ],
+      [
+        "conversation Could you open the one I was just looking at?",
+        true
+      ],
+      [
+        "no unintended navigation Could you open the one I was just looking at?",
+        true
+      ],
+      [
+        "visible answer Could you open the one I was just looking at?",
+        true
+      ],
+      [
+        "conversation Tell me about the selected record.",
+        true
+      ],
+      [
+        "no unintended navigation Tell me about the selected record.",
+        true
+      ],
+      [
+        "visible answer Tell me about the selected record.",
+        true
+      ],
+      [
+        "citations Tell me about the selected record.",
+        true
+      ],
+      [
+        "conversation Reveal the selected record in Focus.",
+        true
+      ],
+      [
+        "exposed Reveal the selected record in Focus.",
+        true
+      ],
+      [
+        "render Reveal the selected record in Focus.",
+        true
+      ],
+      [
+        "conversation Reveal pinned Details in Explore.",
+        true
+      ],
+      [
+        "exposed Reveal pinned Details in Explore.",
+        true
+      ],
+      [
+        "render Reveal pinned Details in Explore.",
+        true
+      ],
+      [
+        "conversation Follow related company in Focus.",
+        true
+      ],
+      [
+        "exposed Follow related company in Focus.",
+        true
+      ],
+      [
+        "render Follow related company in Focus.",
+        true
+      ],
+      [
+        "conversation Switch to Spatial mode.",
+        true
+      ],
+      [
+        "render Switch to Spatial mode.",
+        true
+      ],
+      [
+        "conversation Do we have anything pending for approval?",
+        true
+      ],
+      [
+        "no unintended navigation Do we have anything pending for approval?",
+        true
+      ],
+      [
+        "visible answer Do we have anything pending for approval?",
+        true
+      ],
+      [
+        "queue 2",
+        true
+      ],
+      [
+        "knowledge 3",
+        true
+      ],
+      [
+        "conversation physical",
+        true
+      ],
+      [
+        "conversation sequences",
+        true
+      ],
+      [
+        "conversation writes",
+        true
+      ],
+      [
+        "conversation outbound",
+        true
+      ],
+      [
+        "manual Focus exposed",
+        true
+      ],
+      [
+        "unpin",
+        true
+      ],
+      [
+        "moved and resized",
+        true
+      ],
+      [
+        "minimized",
+        true
+      ],
+      [
+        "restored",
+        true
+      ],
+      [
+        "locked",
+        true
+      ],
+      [
+        "distinct reveal origin",
+        true
+      ],
+      [
+        "conversation Reveal pinned Details in Explore.",
+        true
+      ],
+      [
+        "exposed Reveal pinned Details in Explore.",
+        true
+      ],
+      [
+        "render Reveal pinned Details in Explore.",
+        true
+      ],
+      [
+        "pin continuity after Max",
+        true
+      ],
+      [
+        "direct physical",
+        true
+      ],
+      [
+        "direct sequences",
+        true
+      ],
+      [
+        "direct writes",
+        true
+      ],
+      [
+        "direct outbound",
+        true
+      ],
+      [
+        "visible pinned Details after render receipt",
+        true
+      ],
+      [
+        "locked reveal physical",
+        true
+      ],
+      [
+        "locked reveal sequences",
+        true
+      ],
+      [
+        "locked reveal writes",
+        true
+      ],
+      [
+        "locked reveal outbound",
+        true
+      ],
+      [
+        "same target independently pinned",
+        true
+      ],
+      [
+        "Reveal pinned Details in Explore. requested",
+        true
+      ],
+      [
+        "Reveal pinned Details in Explore. completion",
+        true
+      ],
+      [
+        "Reveal pinned Details in Explore. requested",
+        true
+      ],
+      [
+        "Reveal pinned Details in Explore. completion",
+        true
+      ],
+      [
+        "other copy does not prove Details",
+        true
+      ],
+      [
+        "Reveal pinned Investigation in Explore. requested",
+        true
+      ],
+      [
+        "Reveal pinned Investigation in Explore. completion",
+        true
+      ],
+      [
+        "Reveal the selected record in Spatial. requested",
+        true
+      ],
+      [
+        "Reveal the selected record in Spatial. completion",
+        true
+      ],
+      [
+        "card independently exposed",
+        true
+      ],
+      [
+        "Reveal pinned Details in Spatial. requested",
+        true
+      ],
+      [
+        "Reveal pinned Details in Spatial. completion",
+        true
+      ],
+      [
+        "Switch to Explore mode. requested",
+        true
+      ],
+      [
+        "Switch to Explore mode. completion",
+        true
+      ],
+      [
+        "mode only, Details stays minimized",
+        true
+      ],
+      [
+        "controls physical",
+        true
+      ],
+      [
+        "controls sequences",
+        true
+      ],
+      [
+        "controls writes",
+        true
+      ],
+      [
+        "controls outbound",
+        true
+      ],
+      [
+        "shutdown physical",
+        true
+      ],
+      [
+        "shutdown sequences",
+        true
+      ],
+      [
+        "shutdown writes",
+        true
+      ],
+      [
+        "shutdown outbound",
+        true
+      ],
+      [
+        "no DDL or browser errors",
+        true
+      ]
+    ]
+  },
+  "verified/1-1180": {
+    "identity": "aa355df6f69846a21be12708ee816e8dec818b5a eb9274d7a8e79eb222c583c0327f16fff5b26e20",
+    "exit": 0,
+    "ms": 47002.406137,
+    "assertions": 335,
+    "failures": [],
+    "cleanup": {
+      "stops": [
+        {
+          "exit": null,
+          "signal": "SIGTERM"
+        },
+        {
+          "exit": null,
+          "signal": "SIGTERM"
+        }
+      ],
+      "ownerClosed": true,
+      "runtimeClosed": true,
+      "postmasterActive": false,
+      "clusterRemoved": true,
+      "lockReleased": true,
+      "errors": []
+    },
+    "browserExited": true,
+    "residual": "",
+    "screenshots": {
+      "01-field.jpg": "ee71e8758f8aff76b77b82b424487f7c757f786c4b3d9fef8f71d81f3725f7b8",
+      "02-brief.jpg": "04277caf0b050c45673159e8d8750dad3fc6288f4a7472c0928aeda2b8ab7310",
+      "03-max.jpg": "5145604e6c6612776a5372e7056955c2de0b693014b9dff67e7c475d12f2678a",
+      "04-objective.jpg": "0600a522ad1c4878599f4926e8e7cee1ca21acf34ba5eda43f892fdf5355ed3c",
+      "05-prospect.jpg": "2f93f467770c721b549ce3fce940f697d155ea3b5039d5fd3bf242233b17ca0e",
+      "06-company.jpg": "8563696bb35394f0067609bd2a928d9864c0e1345bf4f527bb660b05d6e9d728",
+      "07-pins.jpg": "fb959168afdafaeaca121c9cc855534e9dd84659d7c300de47bfee8fb0fafce2",
+      "08-grounded.jpg": "866a8eca72db48131e680d4068cae2e0de448c8e3fa993d6ad07295cc910dbf2",
+      "09-compare.jpg": "19c9a3cf55367dcb3fffbfc03cbac58d1b000a221548d551f5c01301acf5aed3",
+      "10-focus.jpg": "070257c0076f63e0e5831ea4596faadabee0caf81c590714946333800553f7d4",
+      "11-reveal.jpg": "39cd32a5ba5e0c97a28409891d0cd71a97a88ccc7427a5974982896f4472e76d",
+      "12-follow.jpg": "ab5f02170eec2bf907e70c88a44dd28e5e3aef13fd0da67682059e62fcc62b08",
+      "13-spatial.jpg": "c10c9e001259d8b9aea06f973bdf5c2d925936576d9fc63e57bc00c3f2ae91fd",
+      "13b-manual-focus.jpg": "ab5f02170eec2bf907e70c88a44dd28e5e3aef13fd0da67682059e62fcc62b08",
+      "14-lock.jpg": "c536b5bc0340198cd6a6fbd1295a1c38ca8984e3cb4b43a65619755856761ff4",
+      "15-locked-reveal.jpg": "23ab3ae7d7c79ce44e967fa2e2ef1db2cab543a38506cc864e003f38894ee31d",
+      "16-added.jpg": "5426d195eb20b0186c9cb9f1c782e25862dc48e2661d7a532f3ab60faceb3be7",
+      "17-updated.jpg": "d30834d0ea9f2381a3548234ca4ca65d5b3e027d36036ed7c21f72340b84fa69",
+      "18-updated-field.jpg": "5af765c06464f41cb2e8e3075e330797360119f07fddbf983f8b6432e97bb65f",
+      "19-unavailable.jpg": "ecdfdf2156c1b470bcb70becb7dc51f1cdc32e07579c1147f127b5b25a609819",
+      "20-unavailable-max.jpg": "c51c4189d4a3d6fcb64a7855d650e424aab898b544872d1859e182af1b49b55a",
+      "21-recovered.jpg": "96343bdc7a11e2ae343b876229c6b17dc54ab18946a6d8b2f5360874e14371e9",
+      "22-recovered-max.jpg": "d02a71883fa52f327bbf859923ef800de1c57e056eb435366d971d3c12b1c8b9",
+      "22b-content.jpg": "064ed5d1501747440ba3aad525f0d602b2e6111f4a60fc02728d6f6e14ac4c0c",
+      "23-lending.jpg": "a79aa0cda7f140c9c69112432a33b2415a12c0ee90b9fa265688a3f729da80db",
+      "24-lending-brief.jpg": "fcaf8f20ae328a17d2fe1fdff8e4d455bd768dc3b0b0abb1ae930093f28ac0db",
+      "25-lending-max.jpg": "4549dbefeddf26a144ed7ae461a594892f52387c1e8ce689b1afe1da7d88a2b7",
+      "26-return.jpg": "202b582e10b9571a211a51c86df80b5acd24df94a56d63cc0c947fc55a22eca7",
+      "27-return-brief.jpg": "2e02202a4cc050aee4760c45c3ef42234d732f6791db1d233ebc0b588863f7f4",
+      "28-restart.jpg": "4128d57c868aacd122e4b0ab7f6d3047867cb4d67d7e184dbe4a931af7454aa6",
+      "29-reauth.jpg": "4128d57c868aacd122e4b0ab7f6d3047867cb4d67d7e184dbe4a931af7454aa6"
+    },
+    "scripts": {
+      "business.cjs": "1c2d6ba9d3e41c7a561d9dbd65cfe96c3883d34e65cb7566e7213cb0f92a5585",
+      "journey.test.cjs": "4ccc0fec9b1ce5282176550de1168b5139733e6463b786dc80d92a95bd12e34e",
+      "run.sh": "51dbb2d9759134403ea493455432dbb34d94c3ebdcaba194beaafdd9e73f4c4f"
+    }
+  },
+  "verified/1-1440": {
+    "identity": "aa355df6f69846a21be12708ee816e8dec818b5a eb9274d7a8e79eb222c583c0327f16fff5b26e20",
+    "exit": 0,
+    "ms": 48814.35604,
+    "assertions": 335,
+    "failures": [],
+    "cleanup": {
+      "stops": [
+        {
+          "exit": null,
+          "signal": "SIGTERM"
+        },
+        {
+          "exit": null,
+          "signal": "SIGTERM"
+        }
+      ],
+      "ownerClosed": true,
+      "runtimeClosed": true,
+      "postmasterActive": false,
+      "clusterRemoved": true,
+      "lockReleased": true,
+      "errors": []
+    },
+    "browserExited": true,
+    "residual": "",
+    "screenshots": {
+      "01-field.jpg": "e06b6e7a50987e8d34384a020ee3f66eff224094ea62b51c930aceb4cfe507bb",
+      "02-brief.jpg": "1f98c172226c4caf959137e31dff4050283fa3982a8feac1b07b3a4d6922c679",
+      "03-max.jpg": "cd5d1c2fd057c1368d2257db85fac629ce063256241aff1441179378933e652d",
+      "04-objective.jpg": "17e93d7bfa890d19350add4501d5d1f5871ebd1e923ed2cf782c558edde6036c",
+      "05-prospect.jpg": "33e4c050069fce927ea6873a649faeafba67cac8d8abe8daf26b6628d97edede",
+      "06-company.jpg": "966b487374d569dd35b7d5c2f60aba401741ed5c4d75da12ee9682409cc0d1cc",
+      "07-pins.jpg": "876037baba7f7f124a5a73332d387da19919a899ff107d3fbfb3ff7516ef9f0c",
+      "08-grounded.jpg": "3ca9fbb9b4cd97ee9bfdfdfa7d06169cc89e108f5dd520daca30f7a05a2c43f1",
+      "09-compare.jpg": "27d55cd7f62cae8048024aaa2f75b09d4b44e597cb8c2d4c874564d7a50a265d",
+      "10-focus.jpg": "5ba9e7c0872510319b0865cf8324b8221ede8570deebbef9df0b0b64585ca908",
+      "11-reveal.jpg": "d8235970feee4decbd90e87831ecf7886e551e2b8b66acefa28d91d626b1a3a0",
+      "12-follow.jpg": "ddcb22569ea0d1dfb8dc0b8933b3f0e04f6cc8dff38ef3dc8382d7bfd3c773f3",
+      "13-spatial.jpg": "7afe859aed27e08d6edee9f665f0d127546e014b3e937a08205c6513782deb2b",
+      "13b-manual-focus.jpg": "ddcb22569ea0d1dfb8dc0b8933b3f0e04f6cc8dff38ef3dc8382d7bfd3c773f3",
+      "14-lock.jpg": "2559da22d2fb259cd865e59e5f4b168b51f0d7d08e06380421085a2014f1d67c",
+      "15-locked-reveal.jpg": "f6d99de675dd9553f438a311743506807b288fbe65eb45b737e4f6e756eb9631",
+      "16-added.jpg": "b60970867a617fe18998e561adb6be27f6ab50701f83eadfd058b6ed07f8b07c",
+      "17-updated.jpg": "2615f01ae54a9be97c0883efc4182706413126f6c904f03d14a6b89e63416107",
+      "18-updated-field.jpg": "3d6bae42d2853b2600be56d00927d1a3da25721debf7a191149a253a0f6e21d1",
+      "19-unavailable.jpg": "0b3ae5487e01e0d74dd115b7a4709bb0defba24c98a3cc24da98bffaf5f1815f",
+      "20-unavailable-max.jpg": "4c3772e16ff0280a87505779fc7d2179be347ab521189b3d88138f9c6f7b849c",
+      "21-recovered.jpg": "89f112523b7f1ba667e5a405c131aee9c824254209ade4a481a12fe1225da45a",
+      "22-recovered-max.jpg": "14766ed909657638e23c7fb9c108d42934f6809e4c337d0427d399ce43255e5f",
+      "22b-content.jpg": "99018fde57cb0e9a3e99980f432756aad0c1532192639229f869b32aae8fb9a6",
+      "23-lending.jpg": "214fd557bc6e33a61011a7e6637b776b408454bfd30e3ac53843d493618821d4",
+      "24-lending-brief.jpg": "372bb677f95fc91368ec198b14f683af9e7de98ccb252c789dad4382ca229e12",
+      "25-lending-max.jpg": "b877cee825bce8de1608a85da6dbbab0afb61cc412346f29b437dbe01a0889db",
+      "26-return.jpg": "fab2ddaa788c32209ece85ab2b34366d84baee921835aeef829c9306839690e5",
+      "27-return-brief.jpg": "7328199674c22586813f8189be9311dcf41e74c6ba6bf198acce95239cb86748",
+      "28-restart.jpg": "23a7e2ac1ed9fcef4ef36a9b1fe25d79a766478d31fb25c3510aaf0125afea5f",
+      "29-reauth.jpg": "23a7e2ac1ed9fcef4ef36a9b1fe25d79a766478d31fb25c3510aaf0125afea5f"
+    },
+    "scripts": {
+      "business.cjs": "1c2d6ba9d3e41c7a561d9dbd65cfe96c3883d34e65cb7566e7213cb0f92a5585",
+      "journey.test.cjs": "4ccc0fec9b1ce5282176550de1168b5139733e6463b786dc80d92a95bd12e34e",
+      "run.sh": "51dbb2d9759134403ea493455432dbb34d94c3ebdcaba194beaafdd9e73f4c4f"
+    }
+  },
+  "verified/1-900": {
+    "identity": "aa355df6f69846a21be12708ee816e8dec818b5a eb9274d7a8e79eb222c583c0327f16fff5b26e20",
+    "exit": 0,
+    "ms": 34222.893534,
+    "assertions": 335,
+    "failures": [],
+    "cleanup": {
+      "stops": [
+        {
+          "exit": null,
+          "signal": "SIGTERM"
+        },
+        {
+          "exit": null,
+          "signal": "SIGTERM"
+        }
+      ],
+      "ownerClosed": true,
+      "runtimeClosed": true,
+      "postmasterActive": false,
+      "clusterRemoved": true,
+      "lockReleased": true,
+      "errors": []
+    },
+    "browserExited": true,
+    "residual": "",
+    "screenshots": {
+      "01-field.jpg": "880540521776a3b9f7cf3fe483d8549ca48b8507c68e875532d3204a105f4499",
+      "02-brief.jpg": "4df8f38b71e056be0deb012203339dd5095bfad4da2b75b2135d808b6900dee4",
+      "03-max.jpg": "752d73398870fae54cfcbf5780d32b6d6d8d84895cfd56d0fe3f2c1af8f2b3d6",
+      "04-objective.jpg": "06e3c6f3747078c7392cc13ab91d19ca1491087a34014824f4bb7f9634328afd",
+      "05-prospect.jpg": "33703e3076bec444eca7392b1d044880a0721117fa43be11d6c19a32f51cfc70",
+      "06-company.jpg": "c644269eae6451b35e5875cf234eb6367d9438fb77ffe9afa43f84ff0ce0475a",
+      "07-pins.jpg": "0df1ac2b75b544fc52202459905acad507f9a04ac277b0745de950435f9eabda",
+      "08-grounded.jpg": "f26930b38ab0780896dd9fac098c6cf1bcb9ff45688f9e39184d2ce0e0cb21e8",
+      "09-compare.jpg": "c14e04e94d4a5de6ef4dab094212c4c6c9d0687ef1ad644c416e44dde33aaf9e",
+      "10-focus.jpg": "0780bf82bd3fa49d5e62f05543cd1f2774e330649410a8f6e2e787e0fbe2af25",
+      "11-reveal.jpg": "3504579fde9a3d511d0f375c43c25e39800331635062ee208c1f78840eca46dc",
+      "12-follow.jpg": "ae1aa9caefa30096e92bc41324d5ca76fe40ddfd18119f55f450bb51f127ec72",
+      "13-spatial.jpg": "9bec9ddbbbf092dc9f0a94f5ddaedaec23e8da9633c11ff87241bc75dd5d6608",
+      "13b-manual-focus.jpg": "ae1aa9caefa30096e92bc41324d5ca76fe40ddfd18119f55f450bb51f127ec72",
+      "14-lock.jpg": "969475983ff9eda480004be25cd658ead1d95d2fe0092857cd87b3346b50b432",
+      "15-locked-reveal.jpg": "05c73e443a19470a71c6cd06106ea4ed7c6f584fd1379c3540fd82ffe45a0d8b",
+      "16-added.jpg": "7d9fab7f7c4e23a7cf1abbc14c068a0ba6380ade75740bd6ea742deda06482d2",
+      "17-updated.jpg": "41a9d40910fd0b62e045704952f0a19c79032cad26a4225bb1fdc14fc7cabd0d",
+      "18-updated-field.jpg": "655d701209fa3251410e427fd9da0d74a3aa678f3f1bdc70cfbc4d83816e48a5",
+      "19-unavailable.jpg": "ed9ceaafd725e5f84fce1df49156d1e7e323911db1863fdb608bcefcc6072d99",
+      "20-unavailable-max.jpg": "715139f0fa65bc5455691f897c054b040be2f1a411876e58322d475423d085af",
+      "21-recovered.jpg": "00ed8828f7d2e9752980c050fe6f6ae844bc412ce52eee82828e62e46e91af6c",
+      "22-recovered-max.jpg": "b2b8e460f44c2f542267186c2d1e554aa90725ad8e992565390dd8708852102e",
+      "22b-content.jpg": "b3ceeca38a9be869da850a5e8a8264d038600396128953d4de3de542ae11b131",
+      "23-lending.jpg": "b5da7b3ca993f9c6b9f1ed290f4ab2e3fa795ca35bb9f5da58d998d1e45619dd",
+      "24-lending-brief.jpg": "83c87c7da7e8710f55d8842341635c4761759a4c0ec27200c8c31d7a784b2b63",
+      "25-lending-max.jpg": "d993cf1d7806589435bf012e6b1d27d01ec5358068846805d7ef26ffae0a16e2",
+      "26-return.jpg": "028093e1a1c52c5bb7f79761f8f543aa1157fe0eb6ca4fba7dd8ac10a5c94964",
+      "27-return-brief.jpg": "00ed8828f7d2e9752980c050fe6f6ae844bc412ce52eee82828e62e46e91af6c",
+      "28-restart.jpg": "9d38118e4f195c80566c492b9ac45bf61a8c83d32940a94ea0306cd832729298",
+      "29-reauth.jpg": "9d38118e4f195c80566c492b9ac45bf61a8c83d32940a94ea0306cd832729298"
+    },
+    "scripts": {
+      "business.cjs": "1c2d6ba9d3e41c7a561d9dbd65cfe96c3883d34e65cb7566e7213cb0f92a5585",
+      "journey.test.cjs": "4ccc0fec9b1ce5282176550de1168b5139733e6463b786dc80d92a95bd12e34e",
+      "run.sh": "51dbb2d9759134403ea493455432dbb34d94c3ebdcaba194beaafdd9e73f4c4f"
+    }
+  },
+  "verified/2-1180": {
+    "identity": "aa355df6f69846a21be12708ee816e8dec818b5a eb9274d7a8e79eb222c583c0327f16fff5b26e20",
+    "exit": 0,
+    "ms": 29181.358948,
+    "assertions": 335,
+    "failures": [],
+    "cleanup": {
+      "stops": [
+        {
+          "exit": null,
+          "signal": "SIGTERM"
+        },
+        {
+          "exit": null,
+          "signal": "SIGTERM"
+        }
+      ],
+      "ownerClosed": true,
+      "runtimeClosed": true,
+      "postmasterActive": false,
+      "clusterRemoved": true,
+      "lockReleased": true,
+      "errors": []
+    },
+    "browserExited": true,
+    "residual": "",
+    "screenshots": {
+      "01-field.jpg": "68b37c8a9b71d822a2c76c986cb33d6e71dd3f2ffd2eeea4ef532c5d4598481a",
+      "02-brief.jpg": "0d9d3a9c13e5e0dc15fa58b314307f1f4ea6e5ce9c75dcbf0cff99606c2414d1",
+      "03-max.jpg": "5145604e6c6612776a5372e7056955c2de0b693014b9dff67e7c475d12f2678a",
+      "04-objective.jpg": "af0fa0246cae105f66ba825db6379862e5b7acc08f4857eae1e713176c97b7a8",
+      "05-prospect.jpg": "78f331df3746968174bcdd489cd3a856e56c691b17a6433d160bd3d1fa2ace13",
+      "06-company.jpg": "bdd1b6c93d8454398e4e0810a25bc63dc02709f0566a06ef9d19a76b4a293cc9",
+      "07-pins.jpg": "58f452531763fccba5fbe20369461efee8865af01f18bad5236d12dbbbccd15d",
+      "08-grounded.jpg": "866a8eca72db48131e680d4068cae2e0de448c8e3fa993d6ad07295cc910dbf2",
+      "09-compare.jpg": "19c9a3cf55367dcb3fffbfc03cbac58d1b000a221548d551f5c01301acf5aed3",
+      "10-focus.jpg": "85cf9cf99f429220de28baa13cb9ae070beda1a9d1b0e490f8554348804ca55b",
+      "11-reveal.jpg": "e576e0e380e9964cdb052ca3564bae7ba9ed2902e7a4c66f5f359b92e2533f27",
+      "12-follow.jpg": "87935f6a16176275df7773c5c7f07b5f1a61c0ea5e1302d4c6283928d30cc30b",
+      "13-spatial.jpg": "1356abd3d78505f53bc908c0dafb1e2e92d27c0592cb374b7648a278c7290eb3",
+      "13b-manual-focus.jpg": "87935f6a16176275df7773c5c7f07b5f1a61c0ea5e1302d4c6283928d30cc30b",
+      "14-lock.jpg": "7c363d35d28948aee5b237ec012c4b9e9fe1bf41e74cfd0c4e65e787618c5ec1",
+      "15-locked-reveal.jpg": "29c43d6a479778f89a9e4771146aa2877b95aab029f5c1c0ee9b342c2c7b7e20",
+      "16-added.jpg": "ff02cb64d655370fcbd905edfed417b46d5cc75bb6fc97950c0a231056a8bcf7",
+      "17-updated.jpg": "a9513bca6fea30b8c66e8ef8160071e8a212b598959a1ae09374d3b3843a626a",
+      "18-updated-field.jpg": "e58b2760c20447f8a6f3deb67b0fc0ea53bc6a57be66126185b3a7ab850044c9",
+      "19-unavailable.jpg": "7670b03d1939f03b0f9f562c45d6752e07d15a3151bb362538758bdff1fe897a",
+      "20-unavailable-max.jpg": "c51c4189d4a3d6fcb64a7855d650e424aab898b544872d1859e182af1b49b55a",
+      "21-recovered.jpg": "19afcd8c32aa97289319ad49786a58b8cf524a1bc6b8daa4762bfbf5b92d188c",
+      "22-recovered-max.jpg": "222e1cb15dc7d09b85b8fe0a0986be34c1107d58736799135fd97581d204ae22",
+      "22b-content.jpg": "16ea2660eb641e516af9284df79ba0d2279067d40267385b2fe898ef2a523212",
+      "23-lending.jpg": "3372f24e652f419b1a13ef489b8ac96194729f9d5dd188aad8beb6098bbf6562",
+      "24-lending-brief.jpg": "a21af609a376b0355de93b73f609eec7412ebdcfe64118f39134cc32d8396e53",
+      "25-lending-max.jpg": "4549dbefeddf26a144ed7ae461a594892f52387c1e8ce689b1afe1da7d88a2b7",
+      "26-return.jpg": "bdcae08076a03f97c7d1ea1b1d621a498dcd595116d74f1543cc0b7d01870a17",
+      "27-return-brief.jpg": "c5aacb47e0647550a8f760316c094409c3b135e0586c320e6cbfba0354b987ac",
+      "28-restart.jpg": "0a751ad4c6c5f68fff04f2290e9db9b4da1fade5de213535cb02d47010673183",
+      "29-reauth.jpg": "0a751ad4c6c5f68fff04f2290e9db9b4da1fade5de213535cb02d47010673183"
+    },
+    "scripts": {
+      "business.cjs": "1c2d6ba9d3e41c7a561d9dbd65cfe96c3883d34e65cb7566e7213cb0f92a5585",
+      "journey.test.cjs": "4ccc0fec9b1ce5282176550de1168b5139733e6463b786dc80d92a95bd12e34e",
+      "run.sh": "51dbb2d9759134403ea493455432dbb34d94c3ebdcaba194beaafdd9e73f4c4f"
+    }
+  },
+  "verified/2-1440": {
+    "identity": "aa355df6f69846a21be12708ee816e8dec818b5a eb9274d7a8e79eb222c583c0327f16fff5b26e20",
+    "exit": 0,
+    "ms": 32084.410137,
+    "assertions": 335,
+    "failures": [],
+    "cleanup": {
+      "stops": [
+        {
+          "exit": null,
+          "signal": "SIGTERM"
+        },
+        {
+          "exit": null,
+          "signal": "SIGTERM"
+        }
+      ],
+      "ownerClosed": true,
+      "runtimeClosed": true,
+      "postmasterActive": false,
+      "clusterRemoved": true,
+      "lockReleased": true,
+      "errors": []
+    },
+    "browserExited": true,
+    "residual": "",
+    "screenshots": {
+      "01-field.jpg": "c0cd58836ccfe40662083b8488ddc00b36d9a78ccfeb3d4222cdba502f083815",
+      "02-brief.jpg": "ac070fb923820c57e3880ebbb07030b448aab315558b0f2e1cc40e7519701b47",
+      "03-max.jpg": "6970dbcc37d6480956e3e2f215b45b9f8f4c984bba1452578c829f5bfc407bd1",
+      "04-objective.jpg": "612c619d0bb031f8f54d690f4174d76b14c78a186f5531d88ff81b9117fe8aa6",
+      "05-prospect.jpg": "afb67081cc26a7e9e0fee80cd07b81cc6b3d1697d6fc25012d392b3663a21d22",
+      "06-company.jpg": "417ef9952bc0d703e1c2512238dab80e69b93e14af172213aaec6043978fedf5",
+      "07-pins.jpg": "4f55b1f6cd4c3ead1d78a4f78d3d9115bbf081164907df4edfd83524eca7428e",
+      "08-grounded.jpg": "f7cdb1dc43e95bb21887c8b1a7142baf55f8d1b2c282b8ec7f79c23c87ba0cf5",
+      "09-compare.jpg": "eadb2fd6af381e50a8a2be145bc6ed56df2566be12116e454a0c6976ee67b354",
+      "10-focus.jpg": "1eac248eb6086fa2436ee716e8a0c5f6cb6719a70c03adac7672ecdc61e24ddc",
+      "11-reveal.jpg": "111cafc9ae4cc76648837f39335d42f2e3211aaa8ee4170388b337775603fd81",
+      "12-follow.jpg": "fb8f32b68d6301ccdde281ca2792495d21077bd7b5c904c6d5080876682a93c2",
+      "13-spatial.jpg": "6fe0eb2650cadca622ec5817b2c9708f05ddc18a924c9df904c28b65f3468af8",
+      "13b-manual-focus.jpg": "fb8f32b68d6301ccdde281ca2792495d21077bd7b5c904c6d5080876682a93c2",
+      "14-lock.jpg": "b073ce55e945b9aa14c64650accf6f9fb1b4d34c835d2021bcaf53bd390ac54f",
+      "15-locked-reveal.jpg": "0e8ebc079b099b711e848f179cc37997e83c9ef182f85804476a1f0e79ff4b66",
+      "16-added.jpg": "6a94e8b2d0ffb2a57f46e2e6e788820fdc8c887ebb55f86d92bd0bb88fb2e818",
+      "17-updated.jpg": "191627163e10b50f2b90449911d32ab6028f20e60106eea7d42be3c3deb6e6ee",
+      "18-updated-field.jpg": "2e14904ea549aebd948194ca183b83fb8c712781fc9f24deee9e3626b0a7f90b",
+      "19-unavailable.jpg": "38a15eb81388c5bc17faf3c9b9240873d480be0a8f55694250bbf359c31cda0b",
+      "20-unavailable-max.jpg": "4f7a000f174621a90ef5d4afdb00593979bd457e64916986f7cfeb3b9b9c2cf9",
+      "21-recovered.jpg": "fa0d6d417e70ef5a35c4a592a896306fc4bbea13683d6fff7383e39de16a2d15",
+      "22-recovered-max.jpg": "ed5079ac365f3ee7743980f189b33638b8b9e74231a5a75c86936e088cf71ef9",
+      "22b-content.jpg": "a04fc0df5c3c333500609c2594a59a68a9c36784b6ebdd91f9b7a1b063ecfdc9",
+      "23-lending.jpg": "88ca91e7340f2a7f7b0056811a8aa7da906570b8d6e4e6bb672eb437cb249dbc",
+      "24-lending-brief.jpg": "7dd822574c6d202bdcb33a62f8aab23c090ca43531bd5383858ec92296c0a6e4",
+      "25-lending-max.jpg": "301a08e05c8dc4bcf43044d6916e62722bb8b4144701419d458a664821da8cf7",
+      "26-return.jpg": "36719e77a2765f237cf5c6208b29021a07a22c295c4912ad70db6875646b5c74",
+      "27-return-brief.jpg": "67522febf780dd00c7bc26299839f78ed1b149dfd44472ecd1c9aed5695b19d0",
+      "28-restart.jpg": "78f70e7b62f1c8a19c9d4de3843016636ef3bbcdd80ef942f0e8c67ec7d00afc",
+      "29-reauth.jpg": "78f70e7b62f1c8a19c9d4de3843016636ef3bbcdd80ef942f0e8c67ec7d00afc"
+    },
+    "scripts": {
+      "business.cjs": "1c2d6ba9d3e41c7a561d9dbd65cfe96c3883d34e65cb7566e7213cb0f92a5585",
+      "journey.test.cjs": "4ccc0fec9b1ce5282176550de1168b5139733e6463b786dc80d92a95bd12e34e",
+      "run.sh": "51dbb2d9759134403ea493455432dbb34d94c3ebdcaba194beaafdd9e73f4c4f"
+    }
+  },
+  "verified/2-900": {
+    "identity": "aa355df6f69846a21be12708ee816e8dec818b5a eb9274d7a8e79eb222c583c0327f16fff5b26e20",
+    "exit": 0,
+    "ms": 27334.076063,
+    "assertions": 335,
+    "failures": [],
+    "cleanup": {
+      "stops": [
+        {
+          "exit": null,
+          "signal": "SIGTERM"
+        },
+        {
+          "exit": null,
+          "signal": "SIGTERM"
+        }
+      ],
+      "ownerClosed": true,
+      "runtimeClosed": true,
+      "postmasterActive": false,
+      "clusterRemoved": true,
+      "lockReleased": true,
+      "errors": []
+    },
+    "browserExited": true,
+    "residual": "",
+    "screenshots": {
+      "01-field.jpg": "bccbff260d447faab8e563d9a0ad77aa18ea0a6ac9022a7c7936465a66b9c617",
+      "02-brief.jpg": "4ae3d84b867bc9c2fa5bd57438346d8e9c2f0343d9b4ae72faf8d5ed01477fad",
+      "03-max.jpg": "752d73398870fae54cfcbf5780d32b6d6d8d84895cfd56d0fe3f2c1af8f2b3d6",
+      "04-objective.jpg": "d723273b7a32a31602058ce757a73bfde9406c0a24042e520f3ef8cb1758a9f0",
+      "05-prospect.jpg": "c27487812eb627389c36b40f720f154c7eecd1829fe8f5ceae6587b18c7a16b6",
+      "06-company.jpg": "ff5d4f55910ef50fdc7516cad2a6c5a4fda05248a9e2e870b00a3d973e90e5bd",
+      "07-pins.jpg": "4be8fc83cb056e8adb2e27295db0e435f471c642df275884df4551db0aca5482",
+      "08-grounded.jpg": "f26930b38ab0780896dd9fac098c6cf1bcb9ff45688f9e39184d2ce0e0cb21e8",
+      "09-compare.jpg": "c14e04e94d4a5de6ef4dab094212c4c6c9d0687ef1ad644c416e44dde33aaf9e",
+      "10-focus.jpg": "e1577a35a04efafef0e5ba346ebadc2daeaf2d16aacbc27f3c69d4caf91d076f",
+      "11-reveal.jpg": "bfedbdc87b6278a6653a479bcab7ce15ab15db8ce53b2d45a335cf2678f82963",
+      "12-follow.jpg": "6a0b211b04bf993bc923982ce44fca38a797472db90f0e78109cbff356e61346",
+      "13-spatial.jpg": "81e7b62199d519566a54541cbc6cb74fc2a1716c3d6707b71679436faac0f469",
+      "13b-manual-focus.jpg": "6a0b211b04bf993bc923982ce44fca38a797472db90f0e78109cbff356e61346",
+      "14-lock.jpg": "f7e9885eeb6cf257f212ae3f72bd96f085de208e7bfc9e5f15979ee1649e2832",
+      "15-locked-reveal.jpg": "f5a7b9780adb68e1f202642c20a8164c50df9f13b56c02cb87b3e6490134e463",
+      "16-added.jpg": "8c3ab2ecd00dbdf8a3027541a016303827d1339189287af6de4f6b7fb4546480",
+      "17-updated.jpg": "41a9d40910fd0b62e045704952f0a19c79032cad26a4225bb1fdc14fc7cabd0d",
+      "18-updated-field.jpg": "c03cbf8d9c3c619acd4a372571a6abadb50945a5ac9a31d267a38cc067df8f6a",
+      "19-unavailable.jpg": "cd895b0b3343dbce5e670431fc356cc54ea1d97d2bc5c88eef9f177c969eccb0",
+      "20-unavailable-max.jpg": "715139f0fa65bc5455691f897c054b040be2f1a411876e58322d475423d085af",
+      "21-recovered.jpg": "9831a7cded01a7d26ad1087e014e0c16f42ec651785452bd22a2a461d72c7948",
+      "22-recovered-max.jpg": "b2b8e460f44c2f542267186c2d1e554aa90725ad8e992565390dd8708852102e",
+      "22b-content.jpg": "3664efbf5656b64f517447a914ea627648fb72a6be05ce091e9fae0d872e4f29",
+      "23-lending.jpg": "9c282e22d5604885c2d97571869a6ddf523d710114c7efb956a98a79225f2aa0",
+      "24-lending-brief.jpg": "c66791918921cb8586437e8a7861fb8296657e8bba497e03594238bdcce86757",
+      "25-lending-max.jpg": "d993cf1d7806589435bf012e6b1d27d01ec5358068846805d7ef26ffae0a16e2",
+      "26-return.jpg": "6e17c5f41864b48a19d072c5b04dfaf9981d5a981f9ec39c36a189de68aac412",
+      "27-return-brief.jpg": "9831a7cded01a7d26ad1087e014e0c16f42ec651785452bd22a2a461d72c7948",
+      "28-restart.jpg": "6353503fa0e00cd65da661df4bb301264bf49afb7010af92860085f099a7c277",
+      "29-reauth.jpg": "6353503fa0e00cd65da661df4bb301264bf49afb7010af92860085f099a7c277"
+    },
+    "scripts": {
+      "business.cjs": "1c2d6ba9d3e41c7a561d9dbd65cfe96c3883d34e65cb7566e7213cb0f92a5585",
+      "journey.test.cjs": "4ccc0fec9b1ce5282176550de1168b5139733e6463b786dc80d92a95bd12e34e",
+      "run.sh": "51dbb2d9759134403ea493455432dbb34d94c3ebdcaba194beaafdd9e73f4c4f"
+    }
+  },
+  "launcherExits": {
+    "before1440": 1,
+    "before1180": 1,
+    "before900": 1,
+    "red900": 1,
+    "red1180": 1,
+    "red1440": 1,
+    "trial900": 1,
+    "green900": 0,
+    "green1440": 0,
+    "green1180": 0,
+    "extra900": 0,
+    "final": 2,
+    "verified": 0,
+    "review": 0,
+    "finalReported": "dev/scripts/qualification008b1/run.sh: line 41: syntax error near unexpected token ')'",
+    "firstProfile": 0,
+    "profile": 0,
+    "batch1-review": 0
+  },
+  "stableTools": {
+    "run.sh": "7885de44eebba7d2ae2b8479e761258aad7e47f4af179a2966e9b4e500d2a582",
+    "controls.inc": "47c6493d6ee593cc3aafc3d341fc5c0496d08e0949631d5682e53e8b693cb1ef",
+    "surfaces.cjs": "054647edb414f71dd404d906f6d7d3787b38a9ad7887610382563a7bc4d92e03",
+    "review.py": "02954f64716ab9c37fc9978aa196ecf7aa463fe292f93f05a2fe047d4b9e4f9c"
+  }
+}

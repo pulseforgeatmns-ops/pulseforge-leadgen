@@ -1,0 +1,836 @@
+[
+  {
+    "lane": "1-1440",
+    "exit": 0,
+    "tap": {
+      "tests": 1,
+      "pass": 1,
+      "fail": 0,
+      "cancelled": 0,
+      "skipped": 0,
+      "todo": 0
+    },
+    "issues": [],
+    "phases": [
+      {
+        "phase": "setup",
+        "ms": 3646,
+        "interactions": 0
+      },
+      {
+        "phase": "A",
+        "ms": 2540,
+        "interactions": 7
+      },
+      {
+        "phase": "B",
+        "ms": 1177,
+        "interactions": 11
+      },
+      {
+        "phase": "C",
+        "ms": 7459,
+        "interactions": 37
+      },
+      {
+        "phase": "D",
+        "ms": 2932,
+        "interactions": 22
+      },
+      {
+        "phase": "E",
+        "ms": 8214,
+        "interactions": 34
+      },
+      {
+        "phase": "F",
+        "ms": 5532,
+        "interactions": 29
+      },
+      {
+        "phase": "G",
+        "ms": 10664,
+        "interactions": 24
+      },
+      {
+        "phase": "cleanup",
+        "ms": 474,
+        "interactions": 0
+      }
+    ],
+    "actions": 164,
+    "navigation": [
+      {
+        "question": "Reveal the selected record in Focus.",
+        "mode": "focus",
+        "target": "1:prospect:20000000-0000-4000-8000-000000000001",
+        "completion": true,
+        "front": true
+      },
+      {
+        "question": "Reveal pinned Details in Explore.",
+        "mode": "explore",
+        "target": "1:prospect:20000000-0000-4000-8000-000000000001",
+        "completion": true,
+        "front": true
+      },
+      {
+        "question": "Follow related company in Focus.",
+        "mode": "focus",
+        "target": "1:company:10000000-0000-4000-8000-000000000001",
+        "completion": true,
+        "front": true
+      },
+      {
+        "question": "Switch to Spatial mode.",
+        "mode": "spatial",
+        "target": "1:prospect:20000000-0000-4000-8000-000000000001",
+        "completion": true,
+        "front": null
+      },
+      {
+        "question": "Reveal pinned Details in Explore.",
+        "mode": "explore",
+        "target": "1:prospect:20000000-0000-4000-8000-000000000001",
+        "completion": true,
+        "front": true
+      }
+    ],
+    "sql": {
+      "queries": 1849,
+      "ddl": 0,
+      "failures": {
+        "POST /api/v1/max/workspace/open 42P01 content_outcomes": 5,
+        "GET /api/v1/command-deck 42703 pending_comments": 1,
+        "POST /api/v1/max/workspace/ask 42703 pending_comments": 1,
+        "POST /api/clients/active 42P01 content_outcomes": 2,
+        "GET /api/clients/1/workspace 42P01 content_outcomes": 1
+      }
+    },
+    "effects": {
+      "UPDATE clients": 1,
+      "UPDATE users": 3,
+      "INSERT session": 17,
+      "UPDATE session": 272,
+      "INSERT discovery_profiles": 8,
+      "INSERT command_deck_domain_priority": 8,
+      "INSERT operator_contexts": 2,
+      "INSERT operator_context_rebuild_events": 2,
+      "DELETE session": 1
+    },
+    "denied": 40,
+    "cleanup": {
+      "stops": [
+        {
+          "exit": null,
+          "signal": "SIGTERM"
+        },
+        {
+          "exit": null,
+          "signal": "SIGTERM"
+        }
+      ],
+      "ownerClosed": true,
+      "runtimeClosed": true,
+      "postmasterActive": false,
+      "clusterRemoved": true,
+      "lockReleased": true,
+      "errors": []
+    }
+  },
+  {
+    "lane": "1-1180",
+    "exit": 0,
+    "tap": {
+      "tests": 1,
+      "pass": 1,
+      "fail": 0,
+      "cancelled": 0,
+      "skipped": 0,
+      "todo": 0
+    },
+    "issues": [],
+    "phases": [
+      {
+        "phase": "setup",
+        "ms": 4258,
+        "interactions": 0
+      },
+      {
+        "phase": "A",
+        "ms": 2794,
+        "interactions": 7
+      },
+      {
+        "phase": "B",
+        "ms": 1323,
+        "interactions": 11
+      },
+      {
+        "phase": "C",
+        "ms": 8100,
+        "interactions": 37
+      },
+      {
+        "phase": "D",
+        "ms": 2914,
+        "interactions": 22
+      },
+      {
+        "phase": "E",
+        "ms": 7297,
+        "interactions": 34
+      },
+      {
+        "phase": "F",
+        "ms": 4871,
+        "interactions": 29
+      },
+      {
+        "phase": "G",
+        "ms": 7537,
+        "interactions": 24
+      },
+      {
+        "phase": "cleanup",
+        "ms": 680,
+        "interactions": 0
+      }
+    ],
+    "actions": 164,
+    "navigation": [
+      {
+        "question": "Reveal the selected record in Focus.",
+        "mode": "focus",
+        "target": "1:prospect:20000000-0000-4000-8000-000000000001",
+        "completion": true,
+        "front": true
+      },
+      {
+        "question": "Reveal pinned Details in Explore.",
+        "mode": "explore",
+        "target": "1:prospect:20000000-0000-4000-8000-000000000001",
+        "completion": true,
+        "front": true
+      },
+      {
+        "question": "Follow related company in Focus.",
+        "mode": "focus",
+        "target": "1:company:10000000-0000-4000-8000-000000000001",
+        "completion": true,
+        "front": true
+      },
+      {
+        "question": "Switch to Spatial mode.",
+        "mode": "spatial",
+        "target": "1:prospect:20000000-0000-4000-8000-000000000001",
+        "completion": true,
+        "front": null
+      },
+      {
+        "question": "Reveal pinned Details in Explore.",
+        "mode": "explore",
+        "target": "1:prospect:20000000-0000-4000-8000-000000000001",
+        "completion": true,
+        "front": true
+      }
+    ],
+    "sql": {
+      "queries": 1849,
+      "ddl": 0,
+      "failures": {
+        "POST /api/v1/max/workspace/open 42P01 content_outcomes": 5,
+        "GET /api/v1/command-deck 42703 pending_comments": 1,
+        "POST /api/v1/max/workspace/ask 42703 pending_comments": 1,
+        "POST /api/clients/active 42P01 content_outcomes": 2,
+        "GET /api/clients/1/workspace 42P01 content_outcomes": 1
+      }
+    },
+    "effects": {
+      "UPDATE clients": 1,
+      "UPDATE users": 3,
+      "INSERT session": 17,
+      "UPDATE session": 272,
+      "INSERT discovery_profiles": 8,
+      "INSERT command_deck_domain_priority": 8,
+      "INSERT operator_contexts": 2,
+      "INSERT operator_context_rebuild_events": 2,
+      "DELETE session": 1
+    },
+    "denied": 40,
+    "cleanup": {
+      "stops": [
+        {
+          "exit": null,
+          "signal": "SIGTERM"
+        },
+        {
+          "exit": null,
+          "signal": "SIGTERM"
+        }
+      ],
+      "ownerClosed": true,
+      "runtimeClosed": true,
+      "postmasterActive": false,
+      "clusterRemoved": true,
+      "lockReleased": true,
+      "errors": []
+    }
+  },
+  {
+    "lane": "1-900",
+    "exit": 0,
+    "tap": {
+      "tests": 1,
+      "pass": 1,
+      "fail": 0,
+      "cancelled": 0,
+      "skipped": 0,
+      "todo": 0
+    },
+    "issues": [],
+    "phases": [
+      {
+        "phase": "setup",
+        "ms": 3440,
+        "interactions": 0
+      },
+      {
+        "phase": "A",
+        "ms": 1839,
+        "interactions": 7
+      },
+      {
+        "phase": "B",
+        "ms": 1082,
+        "interactions": 11
+      },
+      {
+        "phase": "C",
+        "ms": 5881,
+        "interactions": 37
+      },
+      {
+        "phase": "D",
+        "ms": 1880,
+        "interactions": 22
+      },
+      {
+        "phase": "E",
+        "ms": 5356,
+        "interactions": 34
+      },
+      {
+        "phase": "F",
+        "ms": 3719,
+        "interactions": 29
+      },
+      {
+        "phase": "G",
+        "ms": 6596,
+        "interactions": 24
+      },
+      {
+        "phase": "cleanup",
+        "ms": 353,
+        "interactions": 0
+      }
+    ],
+    "actions": 164,
+    "navigation": [
+      {
+        "question": "Reveal the selected record in Focus.",
+        "mode": "focus",
+        "target": "1:prospect:20000000-0000-4000-8000-000000000001",
+        "completion": true,
+        "front": true
+      },
+      {
+        "question": "Reveal pinned Details in Explore.",
+        "mode": "explore",
+        "target": "1:prospect:20000000-0000-4000-8000-000000000001",
+        "completion": true,
+        "front": true
+      },
+      {
+        "question": "Follow related company in Focus.",
+        "mode": "focus",
+        "target": "1:company:10000000-0000-4000-8000-000000000001",
+        "completion": true,
+        "front": true
+      },
+      {
+        "question": "Switch to Spatial mode.",
+        "mode": "spatial",
+        "target": "1:prospect:20000000-0000-4000-8000-000000000001",
+        "completion": true,
+        "front": null
+      },
+      {
+        "question": "Reveal pinned Details in Explore.",
+        "mode": "explore",
+        "target": "1:prospect:20000000-0000-4000-8000-000000000001",
+        "completion": true,
+        "front": true
+      }
+    ],
+    "sql": {
+      "queries": 1849,
+      "ddl": 0,
+      "failures": {
+        "POST /api/v1/max/workspace/open 42P01 content_outcomes": 5,
+        "GET /api/v1/command-deck 42703 pending_comments": 1,
+        "POST /api/v1/max/workspace/ask 42703 pending_comments": 1,
+        "POST /api/clients/active 42P01 content_outcomes": 2,
+        "GET /api/clients/1/workspace 42P01 content_outcomes": 1
+      }
+    },
+    "effects": {
+      "UPDATE clients": 1,
+      "UPDATE users": 3,
+      "INSERT session": 17,
+      "UPDATE session": 272,
+      "INSERT discovery_profiles": 8,
+      "INSERT command_deck_domain_priority": 8,
+      "INSERT operator_contexts": 2,
+      "INSERT operator_context_rebuild_events": 2,
+      "DELETE session": 1
+    },
+    "denied": 40,
+    "cleanup": {
+      "stops": [
+        {
+          "exit": null,
+          "signal": "SIGTERM"
+        },
+        {
+          "exit": null,
+          "signal": "SIGTERM"
+        }
+      ],
+      "ownerClosed": true,
+      "runtimeClosed": true,
+      "postmasterActive": false,
+      "clusterRemoved": true,
+      "lockReleased": true,
+      "errors": []
+    }
+  },
+  {
+    "lane": "2-1440",
+    "exit": 0,
+    "tap": {
+      "tests": 1,
+      "pass": 1,
+      "fail": 0,
+      "cancelled": 0,
+      "skipped": 0,
+      "todo": 0
+    },
+    "issues": [],
+    "phases": [
+      {
+        "phase": "setup",
+        "ms": 3545,
+        "interactions": 0
+      },
+      {
+        "phase": "A",
+        "ms": 1939,
+        "interactions": 7
+      },
+      {
+        "phase": "B",
+        "ms": 987,
+        "interactions": 11
+      },
+      {
+        "phase": "C",
+        "ms": 4478,
+        "interactions": 37
+      },
+      {
+        "phase": "D",
+        "ms": 1839,
+        "interactions": 22
+      },
+      {
+        "phase": "E",
+        "ms": 4667,
+        "interactions": 34
+      },
+      {
+        "phase": "F",
+        "ms": 3350,
+        "interactions": 29
+      },
+      {
+        "phase": "G",
+        "ms": 6381,
+        "interactions": 24
+      },
+      {
+        "phase": "cleanup",
+        "ms": 342,
+        "interactions": 0
+      }
+    ],
+    "actions": 164,
+    "navigation": [
+      {
+        "question": "Reveal the selected record in Focus.",
+        "mode": "focus",
+        "target": "1:prospect:20000000-0000-4000-8000-000000000001",
+        "completion": true,
+        "front": true
+      },
+      {
+        "question": "Reveal pinned Details in Explore.",
+        "mode": "explore",
+        "target": "1:prospect:20000000-0000-4000-8000-000000000001",
+        "completion": true,
+        "front": true
+      },
+      {
+        "question": "Follow related company in Focus.",
+        "mode": "focus",
+        "target": "1:company:10000000-0000-4000-8000-000000000001",
+        "completion": true,
+        "front": true
+      },
+      {
+        "question": "Switch to Spatial mode.",
+        "mode": "spatial",
+        "target": "1:prospect:20000000-0000-4000-8000-000000000001",
+        "completion": true,
+        "front": null
+      },
+      {
+        "question": "Reveal pinned Details in Explore.",
+        "mode": "explore",
+        "target": "1:prospect:20000000-0000-4000-8000-000000000001",
+        "completion": true,
+        "front": true
+      }
+    ],
+    "sql": {
+      "queries": 1849,
+      "ddl": 0,
+      "failures": {
+        "POST /api/v1/max/workspace/open 42P01 content_outcomes": 5,
+        "GET /api/v1/command-deck 42703 pending_comments": 1,
+        "POST /api/v1/max/workspace/ask 42703 pending_comments": 1,
+        "POST /api/clients/active 42P01 content_outcomes": 2,
+        "GET /api/clients/1/workspace 42P01 content_outcomes": 1
+      }
+    },
+    "effects": {
+      "UPDATE clients": 1,
+      "UPDATE users": 3,
+      "INSERT session": 17,
+      "UPDATE session": 272,
+      "INSERT discovery_profiles": 8,
+      "INSERT command_deck_domain_priority": 8,
+      "INSERT operator_contexts": 2,
+      "INSERT operator_context_rebuild_events": 2,
+      "DELETE session": 1
+    },
+    "denied": 40,
+    "cleanup": {
+      "stops": [
+        {
+          "exit": null,
+          "signal": "SIGTERM"
+        },
+        {
+          "exit": null,
+          "signal": "SIGTERM"
+        }
+      ],
+      "ownerClosed": true,
+      "runtimeClosed": true,
+      "postmasterActive": false,
+      "clusterRemoved": true,
+      "lockReleased": true,
+      "errors": []
+    }
+  },
+  {
+    "lane": "2-1180",
+    "exit": 0,
+    "tap": {
+      "tests": 1,
+      "pass": 1,
+      "fail": 0,
+      "cancelled": 0,
+      "skipped": 0,
+      "todo": 0
+    },
+    "issues": [],
+    "phases": [
+      {
+        "phase": "setup",
+        "ms": 3020,
+        "interactions": 0
+      },
+      {
+        "phase": "A",
+        "ms": 1608,
+        "interactions": 7
+      },
+      {
+        "phase": "B",
+        "ms": 1003,
+        "interactions": 11
+      },
+      {
+        "phase": "C",
+        "ms": 4342,
+        "interactions": 37
+      },
+      {
+        "phase": "D",
+        "ms": 1709,
+        "interactions": 22
+      },
+      {
+        "phase": "E",
+        "ms": 4138,
+        "interactions": 34
+      },
+      {
+        "phase": "F",
+        "ms": 3028,
+        "interactions": 29
+      },
+      {
+        "phase": "G",
+        "ms": 5954,
+        "interactions": 24
+      },
+      {
+        "phase": "cleanup",
+        "ms": 318,
+        "interactions": 0
+      }
+    ],
+    "actions": 164,
+    "navigation": [
+      {
+        "question": "Reveal the selected record in Focus.",
+        "mode": "focus",
+        "target": "1:prospect:20000000-0000-4000-8000-000000000001",
+        "completion": true,
+        "front": true
+      },
+      {
+        "question": "Reveal pinned Details in Explore.",
+        "mode": "explore",
+        "target": "1:prospect:20000000-0000-4000-8000-000000000001",
+        "completion": true,
+        "front": true
+      },
+      {
+        "question": "Follow related company in Focus.",
+        "mode": "focus",
+        "target": "1:company:10000000-0000-4000-8000-000000000001",
+        "completion": true,
+        "front": true
+      },
+      {
+        "question": "Switch to Spatial mode.",
+        "mode": "spatial",
+        "target": "1:prospect:20000000-0000-4000-8000-000000000001",
+        "completion": true,
+        "front": null
+      },
+      {
+        "question": "Reveal pinned Details in Explore.",
+        "mode": "explore",
+        "target": "1:prospect:20000000-0000-4000-8000-000000000001",
+        "completion": true,
+        "front": true
+      }
+    ],
+    "sql": {
+      "queries": 1849,
+      "ddl": 0,
+      "failures": {
+        "POST /api/v1/max/workspace/open 42P01 content_outcomes": 5,
+        "GET /api/v1/command-deck 42703 pending_comments": 1,
+        "POST /api/v1/max/workspace/ask 42703 pending_comments": 1,
+        "POST /api/clients/active 42P01 content_outcomes": 2,
+        "GET /api/clients/1/workspace 42P01 content_outcomes": 1
+      }
+    },
+    "effects": {
+      "UPDATE clients": 1,
+      "UPDATE users": 3,
+      "INSERT session": 17,
+      "UPDATE session": 272,
+      "INSERT discovery_profiles": 8,
+      "INSERT command_deck_domain_priority": 8,
+      "INSERT operator_contexts": 2,
+      "INSERT operator_context_rebuild_events": 2,
+      "DELETE session": 1
+    },
+    "denied": 40,
+    "cleanup": {
+      "stops": [
+        {
+          "exit": null,
+          "signal": "SIGTERM"
+        },
+        {
+          "exit": null,
+          "signal": "SIGTERM"
+        }
+      ],
+      "ownerClosed": true,
+      "runtimeClosed": true,
+      "postmasterActive": false,
+      "clusterRemoved": true,
+      "lockReleased": true,
+      "errors": []
+    }
+  },
+  {
+    "lane": "2-900",
+    "exit": 0,
+    "tap": {
+      "tests": 1,
+      "pass": 1,
+      "fail": 0,
+      "cancelled": 0,
+      "skipped": 0,
+      "todo": 0
+    },
+    "issues": [],
+    "phases": [
+      {
+        "phase": "setup",
+        "ms": 2666,
+        "interactions": 0
+      },
+      {
+        "phase": "A",
+        "ms": 1579,
+        "interactions": 7
+      },
+      {
+        "phase": "B",
+        "ms": 972,
+        "interactions": 11
+      },
+      {
+        "phase": "C",
+        "ms": 4086,
+        "interactions": 37
+      },
+      {
+        "phase": "D",
+        "ms": 1487,
+        "interactions": 22
+      },
+      {
+        "phase": "E",
+        "ms": 3629,
+        "interactions": 34
+      },
+      {
+        "phase": "F",
+        "ms": 2951,
+        "interactions": 29
+      },
+      {
+        "phase": "G",
+        "ms": 5834,
+        "interactions": 24
+      },
+      {
+        "phase": "cleanup",
+        "ms": 365,
+        "interactions": 0
+      }
+    ],
+    "actions": 164,
+    "navigation": [
+      {
+        "question": "Reveal the selected record in Focus.",
+        "mode": "focus",
+        "target": "1:prospect:20000000-0000-4000-8000-000000000001",
+        "completion": true,
+        "front": true
+      },
+      {
+        "question": "Reveal pinned Details in Explore.",
+        "mode": "explore",
+        "target": "1:prospect:20000000-0000-4000-8000-000000000001",
+        "completion": true,
+        "front": true
+      },
+      {
+        "question": "Follow related company in Focus.",
+        "mode": "focus",
+        "target": "1:company:10000000-0000-4000-8000-000000000001",
+        "completion": true,
+        "front": true
+      },
+      {
+        "question": "Switch to Spatial mode.",
+        "mode": "spatial",
+        "target": "1:prospect:20000000-0000-4000-8000-000000000001",
+        "completion": true,
+        "front": null
+      },
+      {
+        "question": "Reveal pinned Details in Explore.",
+        "mode": "explore",
+        "target": "1:prospect:20000000-0000-4000-8000-000000000001",
+        "completion": true,
+        "front": true
+      }
+    ],
+    "sql": {
+      "queries": 1849,
+      "ddl": 0,
+      "failures": {
+        "POST /api/v1/max/workspace/open 42P01 content_outcomes": 5,
+        "GET /api/v1/command-deck 42703 pending_comments": 1,
+        "POST /api/v1/max/workspace/ask 42703 pending_comments": 1,
+        "POST /api/clients/active 42P01 content_outcomes": 2,
+        "GET /api/clients/1/workspace 42P01 content_outcomes": 1
+      }
+    },
+    "effects": {
+      "UPDATE clients": 1,
+      "UPDATE users": 3,
+      "INSERT session": 17,
+      "UPDATE session": 272,
+      "INSERT discovery_profiles": 8,
+      "INSERT command_deck_domain_priority": 8,
+      "INSERT operator_contexts": 2,
+      "INSERT operator_context_rebuild_events": 2,
+      "DELETE session": 1
+    },
+    "denied": 40,
+    "cleanup": {
+      "stops": [
+        {
+          "exit": null,
+          "signal": "SIGTERM"
+        },
+        {
+          "exit": null,
+          "signal": "SIGTERM"
+        }
+      ],
+      "ownerClosed": true,
+      "runtimeClosed": true,
+      "postmasterActive": false,
+      "clusterRemoved": true,
+      "lockReleased": true,
+      "errors": []
+    }
+  }
+]

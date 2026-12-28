@@ -27,14 +27,21 @@ runner=Path(folder,'run.sh')
 s=change(runner.read_text(),'root=$(git -C "$here" rev-parse --show-toplevel)','root='+quote(root))
 s=change(s,'cba0bb9d1cdf7c746203cc7306f77b6d3ca39456',pin)
 runner.write_text(change(s,'fd88095810e685d495ed9bb8be456b1ab73df333',tree))
-if mode=='controls':
+if mode in ('controls','alternates'):
     # A separate diagnostic test shares B's authenticated setup and exact steps A–D.
     test=Path(folder,'journey.test.cjs')
     prefix,tail=test.read_text().split(" step('E');")
     prefix=change(prefix,'shots.push({name,layout});','shots.push({name,layout,visibility:await page.evaluate(measure)});')
-    test.write_text(prefix+Path(here,'controls.cjs').read_text())
+    controls=Path(here,'controls.inc').read_text()
+    if mode=='alternates':
+        Path(folder,'surfaces.cjs').write_bytes(Path(here,'surfaces.cjs').read_bytes())
+        controls=controls[:controls.index(' const exposed =')]+'''
+ await require('./surfaces.cjs')({
+   page, first, inv, pin, key, click, check, selection, receipts, detect, asked, submit, ready, frame, thread, visible, details
+ });
+ await snap('controls');'''+controls.split(" await snap('controls');")[1]
+    test.write_text(prefix+controls)
 elif mode!='journey': raise ValueError(mode)
 PY
 shift 2
-exec_args=("$@")
-bash "$driver/run.sh" "${exec_args[@]}"
+bash "$driver/run.sh" "$@"
