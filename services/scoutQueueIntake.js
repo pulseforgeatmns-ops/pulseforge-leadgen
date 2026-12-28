@@ -201,14 +201,18 @@ async function checkHistory(db,ctx,company,contact,unfinished=null) {
   const {rows}=await db.query(
     "SELECT company,domain,website_url,location FROM scout_unenriched WHERE client_id=10 " +
     "UNION ALL SELECT company,domain,website_url,location FROM scout_research_candidates WHERE tenant_id='10' " +
-    "UNION ALL SELECT coalesce(raw_candidate->>'name',raw_candidate->>'company'),raw_candidate->>'domain'," +
-    "coalesce(raw_candidate->>'website',raw_candidate->>'website_url'),raw_candidate->>'location' " +
+    "UNION ALL SELECT coalesce(raw_candidate->>'name',raw_candidate->>'company',raw_candidate->>'companyName',raw_candidate#>>'{displayName,text}'),raw_candidate->>'domain'," +
+    "coalesce(raw_candidate->>'website',raw_candidate->>'website_url',raw_candidate->>'websiteUri')," +
+    "coalesce(raw_candidate->>'location',raw_candidate->>'address',raw_candidate->>'formattedAddress') " +
     "FROM scout_candidate_memberships WHERE tenant_id='10'");
   const sameDomain=v=>{
     const d=host(v);
     return d && (d===domain || d.endsWith('.'+domain) || domain.endsWith('.'+d));
   };
-  need(!rows.some(x=>nameKey(x.company)===key || sameDomain(x.domain) || sameDomain(x.website_url) ||
+  // This operator-only path has no Place ID or authorized unfinished
+  // stage. Apply the common collision check and retain its stricter vetoes.
+  const {related}=require('./scoutHistoricalEligibility');
+  need(!rows.some(x=>related(company,x) || nameKey(x.company)===key || sameDomain(x.domain) || sameDomain(x.website_url) ||
     (x.location && words(x.location)===words(location))),'intake_history');
   const hit=await db.query("SELECT 1 FROM ("+
     "SELECT record::text AS data FROM acquisition_candidate_decisions WHERE tenant_id='10' UNION ALL "+
@@ -251,6 +255,7 @@ async function scope(db,packet,manager,lock) {
   need(facility.admitted && facility.vertical===company.vertical &&
     ctx.verticals.includes(company.vertical),'premises');
   if(lock) {
+    await require('./scoutDiscoveryProtection').lock(db);
     for (const key of ['10:domain:'+company.domain,'10:name:'+company.name.toLowerCase()].sort())
       await db.query('SELECT pg_advisory_xact_lock(261023,hashtext($1))',[key]);
   }

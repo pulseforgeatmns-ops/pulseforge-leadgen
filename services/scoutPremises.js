@@ -75,8 +75,9 @@ function components(start,type,post,tail) {
   }
   const subaddress=['building','floor','occupancy'].map(k=>parts.get(k)).filter(Boolean);
   const streetName=names.join(' '), suffix=expanded.get(post);
-  const line=join(number,pre,streetName,type,suffix,...subaddress);
-  return {number,pre,streetName,type,suffix,subaddress,line};
+  const base=join(number,pre,streetName,type,suffix);
+  const line=join(base,...subaddress);
+  return {number,pre,streetName,type,suffix,subaddress,line,base,parts:Object.fromEntries(parts)};
 }
 
 // In visible text only normalize the street portion. A card or candidate
@@ -109,10 +110,26 @@ function postal(location) {
   return site ? {key:site.key,extension:site.extension,ambiguous:false} :
     {key:null,extension:null,ambiguous:true};
 }
+// Equality is a stricter condition than a collision. Never let a missing
+// suite, floor or building act as a wildcard for qualification or reuse.
+// A pair of explicit, different identifiers separates two physical sites.
+function compareSites(left,right) {
+  if(!left || !right) return 'unresolved_premises';
+  if(left.base!==right.base || left.municipality!==right.municipality ||
+     left.state!==right.state || left.zip!==right.zip) return 'distinct';
+  let partial=false;
+  for(const kind of ['building','floor','occupancy']) {
+    const a=left.parts[kind],b=right.parts[kind];
+    if(a===b) continue;
+    if(a && b && a.split(' ')[1]!==b.split(' ')[1]) return 'distinct';
+    partial=true;
+  }
+  if(partial) return 'unresolved_premises_precision';
+  if(left.extension && right.extension && left.extension!==right.extension) return 'unresolved_postal_extension';
+  return 'same';
+}
 function compatible(a,b) {
-  const left=parse(a),right=parse(b);
-  return !!(left && right && left.key===right.key &&
-    (!left.extension || !right.extension || left.extension===right.extension));
+  return compareSites(parse(a),parse(b))==='same';
 }
 
 function orders(fields) {
@@ -124,7 +141,7 @@ function orders(fields) {
 // component order were canonical. At most three typed subaddress fields
 // are accepted, bounding the permutation count at six. Never use these
 // renderings to authorize a merge or to rewrite a receipt.
-function historicalPremises(location) {
+function historicalPremises(location,{includePartial=false}={}) {
   const site=parse(location);
   if(!site) return [];
   const {number,pre,streetName,type,suffix,subaddress,municipality,state,zip,extension}=site;
@@ -137,7 +154,12 @@ function historicalPremises(location) {
     // the first one. Older still, neither token was expanded.
     return [value,short,expanded.get(short[0])+' '+short[1],short[0]+' '+short[1]];
   }
-  for(const fields of orders(subaddress)) {
+  // An exclusion lookup can test a known address against less precise
+  // digests. Never emit partial keys for the candidate itself, or two
+  // explicitly distinct suites would collide through the shared building.
+  const sets=includePartial ? subaddress.reduce((all,part)=>
+    [...all,...all.map(subset=>[...subset,part])],[[]]) : [subaddress];
+  for(const fields of sets.flatMap(orders)) {
     for(const first of spellings(pre)) for(const last of spellings(suffix)) {
       for(const ending of new Set([type,longForms.get(type)])) {
         const key=join(number,first,streetName,ending,last,...fields,municipality,state,zip);
@@ -151,7 +173,7 @@ function historicalPremises(location) {
 // Location is a constraint on a physical predicate. A coordinated
 // shipping/service predicate may have its own destination. Analyze each
 // operating reference, including later predicates, before accepting it.
-const places='(?:campus|plant|facility|factory|warehouse|worksite|site|office|location|headquarters|premises)';
+const places='(?:branches|branch|campus|plant|facility|factory|warehouse|worksite|site|office|location|headquarters|premises)';
 const namedSite=new RegExp('\\b(?:at|on|in|inside|from|within) (?:our |the |this )?([a-z-]+(?: [a-z-]+){0,4}?) '+places+'\\b','g');
 const namedObject=new RegExp('\\b(?:operates?|runs?) (?:our|the) ([a-z-]+(?: [a-z-]+){0,3}?) '+places+'\\b','g');
 const cityStatement=new RegExp('\\b(?:(?:'+places+'|facilities|operations)(?: is| are)?(?: located| based| operational| active)?|located|based|operates?|operating|runs?)(?: (?:exclusively|only|solely|strictly))? (?:in|from|within|at) (?:(?:exclusively|only|solely) )?','g');
@@ -163,7 +185,7 @@ const nextClause=/^(?:that|which|where|who|with|since|for|serving|near|at|on|our
 const destination=/\b(?:ships?|delivers?|suppl(?:y|ies)|sends?|serves?) (?:[a-z-]+ ){0,4}?(?:to|in|throughout) (?:[a-z-]+ ){1,4}[a-z]{2} \d{5}(?: \d{4})?\b/g;
 function withoutDeliveryPostcodes(text) {
   return text.replace(destination,phrase=>
-    /\b(?:plant|site|office|facility|factory|warehouse|location|headquarters|operate|run|located|and)\b/.test(phrase)
+    /\b(?:branches|branch|plant|site|office|facility|factory|warehouse|location|headquarters|operate|run|located|and)\b/.test(phrase)
       ? phrase : phrase.replace(/ [a-z]{2} \d{5}(?: \d{4})?$/,''));
 }
 function operatingConflict(text,site) {
@@ -175,7 +197,7 @@ function operatingConflict(text,site) {
     place=place.trim();
     if(place && place!==site.municipality && !/^(?:our|the|this|a|an|that)$/.test(place)) return true;
   }
-  if(/\b(?:facility|facilities|plant|factory|warehouse|operations|worksite|premises|office|site|located|based|operates?)(?: is| are)?(?: located| based)?(?: exclusively| only| solely)? outside\b/.test(normalized)) return true;
+  if(/\b(?:branch|branches|facility|facilities|plant|factory|warehouse|operations|worksite|premises|office|site|located|based|operates?)(?: is| are)?(?: located| based)?(?: exclusively| only| solely)? outside\b/.test(normalized)) return true;
   for(const match of normalized.matchAll(cityStatement)) {
     const tail=normalized.slice(match.index+match[0].length);
     if(/^(?:ste|unit|apt|room|floor|building)(?: |$)/.test(tail)) continue;
@@ -195,4 +217,4 @@ function operatingConflict(text,site) {
   }
   return false;
 }
-module.exports={withoutDeliveryPostcodes,operatingConflict,parse,postal,address,complete,compatible,historicalPremises,city,street,addressEnd};
+module.exports={compareSites,withoutDeliveryPostcodes,operatingConflict,parse,postal,address,complete,compatible,historicalPremises,city,street,addressEnd};

@@ -5,6 +5,7 @@ const I=require('./scoutIntakeIdentity');
 const protection=require('./scoutDiscoveryProtection');
 const {candidateKey}=require('./scoutCandidateTickets');
 const {ownershipDomain:host}=require('./governedOutboundStore');
+const {companyOf}=require('./scoutBusinessIdentity');
 const {hash}=require('./scoutBoundedAcquisitionBudget');
 const {loadEligibility,queueHold,related}=require('./scoutHistoricalEligibility');
 
@@ -57,11 +58,9 @@ async function discovery(db,ctx,identity,company,matches,trace,block) {
   // An untouched ticket still needs consistent identifying facts. A stable
   // provider ID binds the history even when all of those facts have changed.
   for(const {raw_candidate:raw} of members) {
-    const label=raw.company || raw.name || raw.companyName || raw.displayName?.text;
-    const site=raw.domain || raw.website_url || raw.website || raw.websiteUri;
-    const location=raw.location || raw.address || raw.formattedAddress;
+    const {name:label,domain,location,website}=companyOf(raw);
     if((label && I.name(label,location || company.location)!==I.name(company.name,company.location)) ||
-       (site && host(site)!==company.domain) ||
+       ((raw.domain || website) && domain!==company.domain) || (website && host(website)!==company.domain) ||
        (location && !I.compatible(location,company.location))) block('conflicting_discovery_identity');
   }
   const actions=await db.query(`SELECT 1 FROM agent_actions WHERE client_id=10

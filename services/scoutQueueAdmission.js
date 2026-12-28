@@ -58,16 +58,29 @@ function receipt(a,decisionId) {
 
 // Keep the governed buyer categories (including a documented facility
 // operator). Apply the same polarity and provenance gate to stored evidence.
-function substantiveEvidence(evidence,company) {
+// Only the server's pre-existing sealed review can supply a supplemental
+// qualification row. Its original evidence policy still requires verified
+// sources and a current operator. A packet cannot set this private marker.
+const sealedReview=Symbol('sealedReview');
+function reviewPolicy(row,qualificationRow,ctx) {
+  if(!ctx.predecessorCycle || ctx.window || row.notes===qualificationRow.notes) return null;
+  // qualificationRow has already verified the sealed queue hash, the
+  // supplement and retained notes. Bind this choice to that same revision.
+  const key=require('./scoutQueueRecoveryPolicy').subjectKey(row.id);
+  const spec=require('../config/scoutQueueReview.json')[key];
+  need(spec?.supplement && spec.queueHash===hash(row),'selection');
+  return sealedReview;
+}
+function substantiveEvidence(evidence,company,policy) {
   const own=require('./scoutIntakeIdentity').speaker(company);
   const substantive=evidence.filter(x=>x.kind!=='identity_observation');
   const rows=Q.normalizedEvidenceRows({evidence:substantive});
-  need(Q.hasSubstantiveBuyerEvidence(rows,{requireCurrentOperation:true,own}),
+  need(Q.hasSubstantiveBuyerEvidence(rows,{requireCurrentOperation:true,requirePurchaser:policy!==sealedReview,own}),
     'insufficient_verified');
   return substantive.filter(x=>classifyStatement(x.statement,own).usable);
 }
 
-function materialize(row, review, captures) {
+function materialize(row, review, captures, policy) {
   const domain = resolveOfficialEnrichmentDomain(row);
   const notes = H.extractQualificationEvidenceFromNotes(row.notes);
   const records = [], seen = new Set(), identities = new Set();
@@ -119,14 +132,14 @@ function materialize(row, review, captures) {
     }
   }
   const evidence = records.map(({id,body})=>({id,...body}));
-  substantiveEvidence(evidence,row);
+  substantiveEvidence(evidence,row,policy);
   return {records,evidence};
 }
 
 // Bind the new attribution check to the immutable evidence hash. Old
 // unscoped evidence cannot silently acquire this proof on promotion.
 function businessBinding(row) {
-  return hash(['scout_business_evidence_v7',row.id,row.company,row.domain,row.location]);
+  return hash(['scout_business_evidence_v8',row.id,row.company,row.domain,row.location]);
 }
 
 function requireCurrent(a, ctx, row, now) {
@@ -182,7 +195,8 @@ async function readCurrent(db,ctx,row,promotionId=null) {
       metadata.capturedAt===page.capturedAt &&
       id==='scout_source_'+hash(['10',row.id,page.sourceSystem,page.sourceRecordId,sha]);
   }),'source_changed');
-  substantiveEvidence(r.evidence,row);
+  const qualified=require('./scoutQueueReview').qualificationRow(row,ctx);
+  substantiveEvidence(r.evidence,row,reviewPolicy(row,qualified,ctx));
   return {id:d.id,evidence:r.evidence,slot:hash([hash(row),d.record_hash])};
 }
 
@@ -226,7 +240,7 @@ async function processAdmission(pool, packet, approval=null, actor=null) {
       require('./scoutQueueReview').assertAdmissible(row,review,expiresAt,ctx);
     }
     const {qualificationRow} = P.preliminary(row,ctx);
-    const {records,evidence} = materialize(qualificationRow,review,captures);
+    const {records,evidence} = materialize(qualificationRow,review,captures,reviewPolicy(row,qualificationRow,ctx));
     const plan = {...ctx.keys,candidateId:row.id,queueHash:hash(row),release:process.env.RENDER_GIT_COMMIT,
       operation,expiresAt,review,evidenceHash:hash(records)};
     need(instant(expiresAt)>now && /^[0-9a-f]{40}$/.test(plan.release),'expiry');

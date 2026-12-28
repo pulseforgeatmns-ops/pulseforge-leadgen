@@ -46,6 +46,15 @@ const modifiers='currently|also|now|still|directly|actively|locally|proudly|join
 const predicate=new RegExp('^(.{1,160}?)\\s+('+verbs+')\\b(.*)$','i');
 const modifier=new RegExp('\\s+(?:'+modifiers+')$','i');
 const coordinate=new RegExp('(?:,\\s*(?:and )?| and )(?:(?:'+modifiers+') )*('+verbs+')\\b','gi');
+function subjectWithoutModifiers(value) {
+  let subject=value.trim();
+  while(modifier.test(subject)) subject=subject.replace(modifier,'');
+  return subject;
+}
+// A purpose, result or embedded predicate breaks control by the main
+// subject. A later "and operate" can belong to the embedded actor.
+// Limit the boundary to what precedes the predicate or physical site.
+const subordinate=/\b(?:where|who|whose|which|that|so|because|when|while|how|help(?:s|ing)?|enabl(?:es?|ing)|allow(?:s|ing)?|let(?:s|ting)?|can|could|may|must|will|would|should|might)\b|\bto\s+(?:own|run|operate|manage|build|manufacture|assist|support|teach|train|guide)\b/i;
 const progressive={operating:'operate',running:'run',manufacturing:'manufacture',assembling:'assemble',producing:'produce',fabricating:'fabricate'};
 function relation(line) {
   // Parse the auxiliary and participle as one predicate. An embedded
@@ -56,8 +65,7 @@ function relation(line) {
   if(!match) return null;
   // A relative-clause predicate does not determine the main speaker.
   if(/\b(?:where|who|whose|which|that)\b|\bto$/i.test(match[1])) return null;
-  let subject=match[1];
-  while(modifier.test(subject)) subject=subject.replace(modifier,'');
+  const subject=subjectWithoutModifiers(match[1]);
   // Coordinate only another finite verb with no intervening subject.
   // Preserve the source sentence. Distribute a shared trailing object
   // backwards over bare verbs, never over a verb with its own object.
@@ -66,7 +74,7 @@ function relation(line) {
   const rest=match[3];
   for(const next of rest.matchAll(coordinate)) {
     const object=rest.slice(start,next.index).trim();
-    if(/\b(?:where|who|whose|which|that)\b/i.test(object)) break;
+    if(subordinate.test(object)) break;
     predicates.push({verb,object});
     verb=next[1].toLowerCase();
     start=next.index+next[0].length;
@@ -97,7 +105,9 @@ function operation(line,own) {
       // product alone, a client site or a customer profile is insufficient.
       if(/^(?:manufactures?|produces?|assembles?|fabricates?)$/.test(verb)) {
         const place=/\b(?:at|in|inside|within|from) (?:our|this|the) (.+)/i.exec(object);
-        return !!place && !serviceObject.test(object.slice(0,place.index)) && physicalObject(place[1]);
+        if(!place) return false;
+        const product=object.slice(0,place.index);
+        return !subordinate.test(product) && !serviceObject.test(product) && physicalObject(place[1]);
       }
       return false;
     });
@@ -158,31 +168,42 @@ function virtualSite(line) {
 
 const internalRole=/^(?:we|(?:our|the) (?:(?:facilities|maintenance|operations|purchasing|procurement) )?(?:company|team|organization|manager|director|department|office))$/i;
 const exclusive=/\b(?:exclusive(?:ly)?|sole(?:ly)?|only|alone|all|every|entire(?:ly)?)\b/i;
-const allocation=/\b(?:authority|control|rights?|responsibility|purchas\w*|procur\w*|authori[sz]ed|decisions?|awards?|awarded|contracts?|vendors?)\b/i;
+const allocation=/\b(?:authority|control|rights?|responsibility|janitorial|cleaning|purchas\w*|procur\w*|authori[sz]ed|decisions?|awards?|awarded|contracts?|vendors?)\b/i;
 const externalParty=/\b(?:landlord|lessor|property owner|building owner|outside|external|third[- ]party|parent company|tenant|customer|client)\b/i;
-function purchasingControl(line,own) {
+// Resolve the decision maker once for both extraction and vetoes.
+// Match the decision predicate, not a supplier in "provided by ...".
+const passiveDecision=new RegExp('\\b(?:is|are) (?:(?:'+modifiers+'|only|solely) )*(?:held|controlled|managed|handled|awarded|approved|selected|made|purchased|procured|overseen|chosen) (?:(?:'+modifiers+'|solely|only) )*by (.+)$','i');
+const activeDecision=/^(.{1,160}?) (has|have|holds?|retains?|controls?|manages?|selects?|chooses?|awards?|purchases?|procures?|approves?|handles?|oversees?|is|are|makes?|buys?|outsources?|contracts? for)\b/i;
+// The decision must be for this business. A provider managing clients'
+// contracts is not evidence of its own procurement at the reviewed site.
+const beneficiary=/\b(?:for|on behalf of) (?:(?:our|the|other|their) )?(?:clients?|customers?|tenants?|other businesses|other companies)\b|\b(?:clients?|customers?|tenants?)['’]s?\s/i;
+function purchasingAuthority(line,own) {
   if(!procurement.test(line)) return null;
-  // In the passive voice, resolve the agent of the purchasing decision.
-  // A later "services provided by ..." names a supplier, not the buyer.
   const assignment=/\b(?:delegat|assign|transfer|entrust)\w*\b([^.;]{0,120}?)\s+to\s+(.+)$/i.exec(line);
   const destination=assignment && (!assignment[1] || procurement.test(assignment[1])) && assignment[2];
-  const passive=/\b(?:rests? with|belongs? to|lies? with|vested in|assigned to|delegated to|(?:held|controlled|managed|handled|awarded|approved|selected|made) (?:exclusively |solely )?by|authority is) (.+)$/i.exec(line);
-  const active=/^(.{1,100}?) (?:has|have|holds?|retains?|controls?|manages?|selects?|chooses?|awards?|purchases?|approves?|handles?|is|are|makes?)\b/i.exec(line);
-  // With a transfer the recipient controls the decision, regardless of
-  // whether the original grammatical subject was the reviewed business.
+  const passive=passiveDecision.exec(line) ||
+    /\b(?:rests? with|belongs? to|lies? with|vested in|assigned to|delegated to|authority is) (.+)$/i.exec(line);
+  const active=activeDecision.exec(line);
   const holder=destination || passive?.[1] || active?.[1];
   if(!holder) return null;
-  const actor=holder.split(/\s+(?:for|at|over)\s+/i)[0].replace(/[.,!?:]+$/,'')
-    .replace(/^(?:only|solely|exclusively) /i,'').replace(/(?: (?:alone|exclusively|solely|can|may|must))+$/i,'');
-  if(internalRole.test(actor) || own(actor)) return null;
-  if(allocation.test(line) && exclusive.test(line)) return 'contradiction';
-  return externalParty.test(actor) ? 'indirect' : null;
+  const actor=subjectWithoutModifiers(holder.split(/\s+(?:for|at|over)\s+/i)[0].replace(/[.,!?:]+$/,'')
+    .replace(/^(?:only|solely|exclusively) /i,'').replace(/(?: (?:alone|solely|can|may|must))+$/i,''));
+  if(internalRole.test(actor) || own(actor)) {
+    if(beneficiary.test(line)) return {veto:'indirect'};
+    if(!destination && !passive && /^(?:is|are|makes?)$/i.test(active[2]) &&
+       !/\b(?:responsible|authori[sz]ed|authority|decisions?|in charge|buyer)\b/i.test(line)) return null;
+    return {actor};
+  }
+  if(allocation.test(line) && exclusive.test(line)) return {veto:'contradiction'};
+  if(passive || destination || externalParty.test(actor)) return {veto:'indirect'};
+  return null;
 }
 
 function classifyClaim(line,own) {
   if(terminal.test(line) || displaced(line) || virtualSite(line) || operatingConflict(line,own.premises))
     return 'contradiction';
-  const control=purchasingControl(line,own);
+  const authority=purchasingAuthority(line,own);
+  const control=authority?.veto;
   if(control==='contradiction') return control;
   const relevant=site.test(line) || procurement.test(line) || activity.test(line);
   if(accessPolicy(line)) return 'access';
@@ -196,7 +217,7 @@ function classifyClaim(line,own) {
   if(/\b(?:previously|historically|operated|ran|was operating|were operating)\b/i.test(line)) return 'noncurrent';
   if(operation(line,own)) return 'operation';
   if(site.test(line) && serviceObject.test(line) && !procurement.test(line)) return 'indirect';
-  if(procurement.test(line)) return 'buyer';
+  if(authority?.actor && allocation.test(line)) return 'buyer';
   return 'context';
 }
 
@@ -215,10 +236,11 @@ function classifyStatement(text,own=()=>false) {
   return {
     contradiction,usable,
     current:usable && claims.includes('operation'),
+    purchaser:usable && claims.includes('buyer'),
     accessOnly:claims.length>0 && claims.every(kind=>kind==='access'),
   };
 }
 function contradictsQualification(text) {
   return classifyStatement(text).contradiction;
 }
-module.exports={internalRole,classifyStatement,sentences,relation,statementClauses,contradictsQualification};
+module.exports={purchasingAuthority,internalRole,classifyStatement,sentences,relation,statementClauses,contradictsQualification};

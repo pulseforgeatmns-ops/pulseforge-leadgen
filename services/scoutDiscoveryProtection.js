@@ -6,19 +6,10 @@ const identity=require('./scoutIntakeIdentity');
 // The original page receipt stores hash(placeId), including JSON quoting.
 const digest=value=>createHash('sha256').update(JSON.stringify(value)).digest('hex');
 
-function businessFacts(raw) {
-  const location=raw.location || raw.address || raw.formattedAddress;
-  const name=identity.name(raw.name || raw.companyName || raw.company || raw.displayName?.text,location);
-  const domain=require('./governedOutboundStore').ownershipDomain(raw.domain || raw.website || raw.website_url || raw.websiteUri);
-  if(!name || !domain || !domain.includes('.')) return null;
-  return {name,domain,location};
-}
+const {companyOf,profile,businessIndex}=require('./scoutBusinessIdentity');
 function premisesKey(raw) {
-  const facts=businessFacts(raw);
-  if(!facts) return null;
-  const {name,domain,location}=facts;
-  const {key}=identity.postal(location);
-  return key ? digest([name,domain,key]) : null;
+  const facts=profile(raw);
+  return facts?.site ? digest([facts.name,facts.domain,facts.site.key]) : null;
 }
 
 // The lock protects only the short transactions that publish a new membership,
@@ -29,33 +20,22 @@ async function lock(db) {
 }
 
 async function history(db,knownMembers) {
-  const places=new Map(), businesses=new Map(), excluded=new Set(), attempted=new Set();
-  // An unresolved prior address can hold a matching business for
-  // reconciliation, but cannot establish equivalence or transfer work.
-  const uncertain=new Set();
-  function organization(raw) {
-    const facts=businessFacts(raw);
-    return facts && digest([facts.name,facts.domain]);
-  }
-  function rememberIncomplete(raw) {
-    const org=organization(raw);
-    if(org) uncertain.add(org);
-  }
+  const places=new Map(), businesses=businessIndex(), reviews=businessIndex();
+  const excluded=new Set(), attempted=new Set(), uncertain=new Set();
+  const observations=[];
   function observe(raw,place,key) {
     if(!place) return;
     if(key) places.set(place,key);
-    const business=premisesKey(raw);
-    if(!business) {
-      rememberIncomplete(raw);
-      if(key && businessFacts(raw)) excluded.add(key);
+    const facts=profile(raw);
+    if(!facts?.site) {
+      if(facts) {
+        uncertain.add(facts.organization);
+        if(key) excluded.add(key);
+      }
       return;
     }
-    let group=businesses.get(business);
-    if(!group) businesses.set(business,group={ids:new Set(),extensions:new Set(),ambiguous:false});
-    group.ids.add(place);
-    const postal=identity.postal(raw.location || raw.address || raw.formattedAddress);
-    if(postal.extension) group.extensions.add(postal.extension);
-    group.ambiguous ||= postal.ambiguous || group.extensions.size>1;
+    businesses.add(facts,place);
+    observations.push({facts,place});
   }
   // Membership gives identity and provenance. Only attempt receipts, ticket
   // state and operator actions tell us whether a stage may run.
@@ -76,41 +56,43 @@ async function history(db,knownMembers) {
   }
   const {rows:actions}=await db.query(`SELECT payload FROM agent_actions
     WHERE client_id=10 AND action_type='scout_acquisition_operator_review'`);
-  const heldBusinesses=new Set();
   for(const {payload} of actions) {
     if(payload?.candidateKey) excluded.add(payload.candidateKey);
-    const business=payload && premisesKey(payload);
-    if(business) heldBusinesses.add(business);
-    else if(payload) rememberIncomplete(payload);
+    if(!payload) continue;
+    const facts=profile(payload);
+    if(facts?.site) reviews.add(facts,payload);
+    else if(facts) uncertain.add(facts.organization);
   }
   for(const place of attempted) if(places.has(place)) excluded.add(places.get(place));
-  const conflicts=new Map();
-  for(const [business,{ids,ambiguous}] of businesses) {
-    if(ids.size===1 && !ambiguous && !heldBusinesses.has(business)) continue;
-    for(const place of ids) {
-      if(places.has(place)) excluded.add(places.get(place));
-      conflicts.set(place,heldBusinesses.has(business)?'discovery_operator_review':
-        ambiguous?'unresolved_postal_extension':'unresolved_provider_identity');
+
+  function reason(facts,place) {
+    if(!facts?.site || uncertain.has(facts.organization)) return 'unresolved_premises';
+    if(!reviews.matches(facts).next().done) return 'discovery_operator_review';
+    let disputed=false;
+    for(const {relation,records} of businesses.matches(facts)) {
+      if(relation!=='same') return relation;
+      if(records.size>1 || !records.has(place)) disputed=true;
     }
+    return disputed ? 'unresolved_provider_identity' : null;
+  }
+  // Preserve the conflict against each observed ID even if the current
+  // listing is edited. Membership by itself is never a completed stage.
+  const conflicts=new Map();
+  for(const {facts,place} of observations) {
+    const conflict=reason(facts,place);
+    if(!conflict) continue;
+    if(places.has(place)) excluded.add(places.get(place));
+    conflicts.set(place,conflict);
   }
   function hold(raw,place) {
-    // An already disputed ID cannot shed its hold by changing the listing.
-    if(conflicts.has(place)) return conflicts.get(place);
-    const business=premisesKey(raw);
-    if(!business || uncertain.has(organization(raw))) return 'unresolved_premises';
-    if(heldBusinesses.has(business)) return 'discovery_operator_review';
-    const group=businesses.get(business);
-    const {extension,ambiguous}=identity.postal(raw.location || raw.address || raw.formattedAddress);
-    if(ambiguous || group?.ambiguous || (extension && group?.extensions.size && !group.extensions.has(extension)))
-      return 'unresolved_postal_extension';
-    return group && !group.ids.has(place) ? 'unresolved_provider_identity' : null;
+    return conflicts.get(place) || reason(profile(raw),place);
   }
   return {hold,excluded:[...excluded]};
 }
 
 async function ticketExclusions(db,tenant,onlyKeys=null) {
   if(tenant!=='10') return [];
-  const {loadEligibility,companyOf,related}=require('./scoutHistoricalEligibility');
+  const {loadEligibility,related}=require('./scoutHistoricalEligibility');
   const {ownershipDomain}=require('./governedOutboundStore');
   const {candidateKey}=require('./scoutCandidateTickets');
   const members=(await db.query("SELECT candidate_key,raw_candidate FROM scout_candidate_memberships WHERE tenant_id='10'")).rows;

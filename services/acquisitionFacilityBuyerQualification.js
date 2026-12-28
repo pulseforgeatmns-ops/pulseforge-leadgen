@@ -79,7 +79,7 @@ function isSourcedBuyerEvidence(item = {}) {
   return Boolean(item.source && item.statement && classifyStatement(item.statement).usable && buyerSignal(item));
 }
 
-function hasSubstantiveBuyerEvidence(evidence = [], {requireCurrentOperation=false,own} = {}) {
+function hasSubstantiveBuyerEvidence(evidence = [], {requireCurrentOperation=false,requirePurchaser=false,own} = {}) {
   let supported=0, current=false, buyer=false;
   for (const item of evidence) {
     if (!item.source || !item.statement) continue;
@@ -88,7 +88,9 @@ function hasSubstantiveBuyerEvidence(evidence = [], {requireCurrentOperation=fal
     if (!claim.usable) continue;
     supported++;
     current ||= claim.current;
-    buyer ||= buyerSignal(item);
+    // Governed intake requires a decision maker as well as an operator.
+    // Two operational excerpts (or a facility_operator tag) cannot supply it.
+    buyer ||= buyerSignal(item) && (!requirePurchaser || claim.purchaser);
   }
   return supported >= 2 && buyer && (!requireCurrentOperation || current);
 }

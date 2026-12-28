@@ -3,6 +3,8 @@
 // Tenant 10 only. Read a fresh, request-local projection for both the
 // scheduler and ticket store. Only IDs and reasons escape into receipts.
 const I=require('./scoutIntakeIdentity');
+const {companyOf,profile,businessIndex}=require('./scoutBusinessIdentity');
+const {parse,compareSites}=require('./scoutPremises');
 const {ownershipNameKey:nameKey,ownershipDomain:host}=require('./governedOutboundStore');
 const {candidateKey}=require('./scoutCandidateTickets');
 const {hash}=require('./scoutBoundedAcquisitionBudget');
@@ -34,13 +36,6 @@ function queueHold(row,identity) {
   return null;
 }
 
-function companyOf(raw) {
-  const location=raw.location || raw.address || raw.formattedAddress;
-  const name=I.displayName(raw.company || raw.name || raw.companyName || raw.displayName?.text,location);
-  const website=raw.website_url || raw.website || raw.websiteUri;
-  return {name,location,domain:host(raw.domain || website),website};
-}
-
 // An exact provider reference takes precedence over spelling. A single
 // shared field on two well-identified listings is not a candidate key.
 function related(company,row) {
@@ -48,14 +43,16 @@ function related(company,row) {
   const name=I.name(other.name,other.location);
   const sameName=name && (name===I.name(company.name,company.location) ||
     (nameKey(other.name) && nameKey(other.name)===nameKey(company.name)));
-  const site=I.postal(other.location).key;
-  const sameSite=site && site===I.postal(company.location).key;
+  const relation=compareSites(parse(other.location),parse(company.location));
+  const sameSite=relation!=='distinct' && relation!=='unresolved_premises';
   const sameHost=other.domain && other.domain===company.domain;
   if(!sameName && !sameSite && !sameHost) return false;
   // Unresolved queue collisions must never authorize reuse. A pending
   // admission also retains the existing reconciliation hold for aliases.
   if(!name || !other.domain || !I.complete(other.location) || row.notes?.startsWith(POLICY_INTAKE_PREFIX))
     return true;
+  // A legacy queue row without an independent provider reference cannot
+  // prove relocation or authorize reuse at another address.
   return !!(sameSite && (sameName || sameHost) || sameName && sameHost);
 }
 
@@ -101,6 +98,23 @@ function index(rows,keys) {
   }
   return ids=>[...new Set(ids.flatMap(id=>map.get(id)||[]))];
 }
+// Stable references, older digests and structured facts coexist. Keep
+// conservative partial-site matches out of the exact-key namespace.
+function historicalIndex(rows,value,extra=()=>[]) {
+  const exact=index(rows,row=>[...extra(row),...recordKeys(value(row))]);
+  const sites=businessIndex();
+  for(const row of rows) {
+    const raw=value(row);
+    for(const part of [raw,raw?.candidate,raw?.company,raw?.identity]) {
+      if(part && typeof part==='object') sites.add(profile(part),row);
+    }
+  }
+  return (keys,facts)=>{
+    const hits=new Set(exact(keys));
+    for(const {records} of sites.matches(facts)) for(const row of records) hits.add(row);
+    return [...hits];
+  };
+}
 function fields(raw) {
   const c=companyOf(raw);
   const name=I.name(c.name,c.location);
@@ -121,18 +135,19 @@ async function loadEligibility(db) {
   // page receipt's candidates constitute discovery, not provider attempts.
   const project=column=>`(SELECT jsonb_object_agg(k,${column}->k) FROM unnest(ARRAY[
     'candidateKey','candidateId','candidate_id','queueId','slot','identity','placeId','place_id',
-    'company','companyName','candidate','name','domain','website','website_url','location','address','fence'
+    'company','companyName','candidate','name','domain','website','website_url','location','address','fence',
+    'formattedAddress','displayName','websiteUri'
   ]) k WHERE ${column} ? k)`;
-  const receipts=index(await rows(`SELECT id,event_type,${project('payload')} AS payload FROM acquisition_outbound_events
-    WHERE tenant_id='10' AND event_type=ANY($1::text[])`,[events]),row=>recordKeys(row.payload));
+  const receipts=historicalIndex(await rows(`SELECT id,event_type,${project('payload')} AS payload FROM acquisition_outbound_events
+    WHERE tenant_id='10' AND event_type=ANY($1::text[])`,[events]),row=>row.payload);
   // Older reviews can have only a digest, with neither a current
   // membership nor an address. Use the same historical lookup as attempts.
-  const reviews=index(await rows(`SELECT payload->'identity' AS identity FROM agent_actions
-    WHERE client_id=10 AND action_type='scout_acquisition_operator_review' AND payload ? 'identity'`),recordKeys);
-  const decisions=index(await rows(`SELECT id,candidate_id,disposition,${project('record')} AS record
-    FROM acquisition_candidate_decisions WHERE tenant_id='10'`),row=>[row.candidate_id,...recordKeys(row.record)]);
-  const attempts=index(await rows(`SELECT id,provider,status,${project('usage')} AS usage
-    FROM api_usage_events WHERE tenant_id=10`),row=>recordKeys(row.usage));
+  const reviews=historicalIndex(await rows(`SELECT payload FROM agent_actions
+    WHERE client_id=10 AND action_type='scout_acquisition_operator_review'`),row=>row.payload);
+  const decisions=historicalIndex(await rows(`SELECT id,candidate_id,disposition,${project('record')} AS record
+    FROM acquisition_candidate_decisions WHERE tenant_id='10'`),row=>row.record,row=>[row.candidate_id]);
+  const attempts=historicalIndex(await rows(`SELECT id,provider,status,${project('usage')} AS usage
+    FROM api_usage_events WHERE tenant_id=10`),row=>row.usage);
   const prior=await rows(`SELECT concat_ws(' ',organization_key,evidence,provenance) AS data
     FROM anchor_trigger_event_records WHERE tenant_id='10'
     UNION ALL SELECT payload::text FROM acquisition_mission_outbound_executions WHERE tenant_id='10'`);
@@ -179,7 +194,7 @@ async function loadEligibility(db) {
     const words=I.name(company.name,company.location);
     const names=I.historicalNames(company.name,company.location);
     const domainHash=hash(company.domain);
-    const sites=I.historicalPremises(company.location);
+    const sites=I.historicalPremises(company.location,{includePartial:true});
     const siteHashes=sites.map(site=>hash(site));
     // Match the compound and the three-field receipt formats. Keep the
     // full triple together, including the relationship to the same site.
@@ -192,20 +207,21 @@ async function loadEligibility(db) {
       ...previous,
       JSON.stringify([words,company.domain]),
       'unresolved-domain:'+company.domain,'unresolved-name:'+words];
-    if(reviews(lookup).length) return hold('discovery_operator_review');
-    const historical=receipts(lookup).filter(r=>!(fence && r.event_type==='scout_autonomous_candidate' && r.payload.fence===fence));
+    const facts=profile(company);
+    if(reviews(lookup,facts).length) return hold('discovery_operator_review');
+    const historical=receipts(lookup,facts).filter(r=>!(fence && r.event_type==='scout_autonomous_candidate' && r.payload.fence===fence));
     if(historical.length) {
       trace.events=historical.map(({id,event_type})=>({id,event_type}));
       if(historical.some(x=>/_(?:handoff|promotion)$/.test(x.event_type))) return hold('completed_promotion');
       if(historical.some(x=>x.event_type==='scout_autonomous_admission')) return hold('completed_qualification');
       return hold('prior_attempt_or_intake');
     }
-    const decided=decisions(lookup);
+    const decided=decisions(lookup,facts);
     if(decided.length) {
       trace.decisions=decided.map(({id,disposition})=>({id,disposition}));
       return hold('prior_queue_decision');
     }
-    const used=attempts(lookup);
+    const used=attempts(lookup,facts);
     if(used.length) {
       trace.providerAttempts=used.map(({id,provider,status})=>({id,provider,status}));
       return hold('prior_provider_attempt');

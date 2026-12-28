@@ -1,6 +1,6 @@
 'use strict';
 
-const {internalRole,classifyStatement,relation,sentences,statementClauses}=require('./scoutQualificationPolarity');
+const {purchasingAuthority,internalRole,classifyStatement,relation,sentences,statementClauses}=require('./scoutQualificationPolarity');
 const {parseDocument,DomUtils}=require('htmlparser2');
 
 function visible(html) {
@@ -24,7 +24,8 @@ const {parse,withoutDeliveryPostcodes,operatingConflict,address,city,postal,comp
 // the business itself. The underlying listing and snapshot stay verbatim.
 const designators=['llc','inc','incorporated','corp','corporation','ltd'];
 const initials=designators.filter(x=>x.length<=4).map(x=>x.split('').join(' '));
-const terminalDesignator=new RegExp(' (?:'+[...designators,...initials].join('|')+')$');
+const expandedForms=['limited liability company','limited'];
+const terminalDesignator=new RegExp(' (?:'+[...designators,...initials,...expandedForms].join('|')+')$');
 function name(value,location) {
   let result=words(value);
   const locality=city(location);
@@ -36,7 +37,7 @@ function name(value,location) {
 // were recognized. Never use a digest as permission to complete work.
 function historicalNames(value,location) {
   const canonical=name(value,location);
-  return canonical?[canonical,...initials.map(suffix=>canonical+' '+suffix)]:[];
+  return canonical?[canonical,...[...initials,...expandedForms].map(suffix=>canonical+' '+suffix)]:[];
 }
 function displayName(value,location) {
   if(typeof value!=='string') return value;
@@ -78,10 +79,7 @@ function inspect(page,company) {
   const none={quote:null,conflict:false};
   const conflict={quote:null,conflict:true};
   if(!business || !complete(company.location)) return none;
-  const label=value=>{
-    const exact=words(value).replace(/(?:\s+(?:llc|incorporated|inc|corporation|corp|ltd))+$/,'');
-    return exact===business || name(value,company.location)===business;
-  };
+  const label=value=>name(value,company.location)===business;
   const clean=n=>content(n).replace(/\s+/g,' ').trim();
   const atoms=[];
   const blocks=new Set(['p','div','section','article','address','li','ul','ol','dl','dt','dd','table','tr','td',
@@ -208,6 +206,23 @@ function speaker(company) {
   return matches;
 }
 
+const clause=/\s*(?:[,;:|–—()]|\s+-\s+|\s+(?:who|which|and|based in|located in|specializing in)\b)/i;
+const declaration=/\b(?:our|the) (?:registered |legal |trading )?(?:(?:business|company|organization|corporate|trade)(?:'s|’s)? )?name\s*(?:is\b|[:–—-])\s*(.+)/i;
+const affiliation=/\b(?:on behalf of|the team at|our company is|we represent|we work for)\s+(.+)/i;
+function conflictingDeclaration(sentence,own) {
+  for(const part of statementClauses(sentence)) {
+    const declared=declaration.exec(part)?.[1] || affiliation.exec(part)?.[1];
+    if(declared && (!own || (!own(declared) && !own(declared.split(clause)[0])))) return true;
+    // "We are operating ..." is an activity, not a declaration of name.
+    const introduction=/\b(?:we are|we['’]re|this is|welcome to|here at)\s+(.+)/i.exec(part)?.[1];
+    if(!introduction) continue;
+    const label=introduction.split(clause)[0].trim();
+    if(/^(?:the |an? |our |your |open\b|closed\b|currently\b|operating\b|based\b|located\b)/i.test(label)) continue;
+    if(/^[A-Z][\w&'’-]*(?: [A-Z][\w&'’.-]*){1,8}[.!]?$/.test(label) && !own?.(label)) return true;
+  }
+  return false;
+}
+
 // Visible first-party notices are negative evidence even when they are
 // outside the main content. Quoted third-party speech cannot testify for
 // the business. Never feed the removed regions to the positive extractor.
@@ -216,6 +231,7 @@ function contradictoryNotice({doc,content},own) {
     DomUtils.removeElement(quoted);
   for(const region of DomUtils.findAll(n=>/^(?:footer|aside|nav|form)$/.test(n.name),doc.children)) {
     for(const sentence of sentences(content(region).replace(/\s+/g,' '))) {
+      if(conflictingDeclaration(sentence,own)) return true;
       if(!classifyStatement(sentence,own).contradiction) continue;
       const introduction=sentence.match(/^(.+?)\s+(?:has|have|is|are|was|closed|ceased|permanently)\b/i);
       const owner=introduction?.[1].split(/['’]s\b/)[0];
@@ -295,16 +311,14 @@ function qualificationPage(html,company) {
   // name can establish its own scope, but a topic cannot restore a lost
   // one. Treat descriptive introductions as labels before extracting facts.
   const intro=/\b(?:we are|we['’]re|this is|welcome to|meet|introducing|here at)\s+(.+)/i;
-  const clause=/\s*(?:[,;:|–—()]|\s+-\s+|\s+(?:who|which|and|based in|located in|specializing in)\b)/i;
   const proper=value=>title.test(value) || /^[A-Z][\w&'’-]+\.?$/.test(value);
-  const declaration=/\b(?:our|the) (?:registered |legal |trading )?(?:(?:business|company|organization|corporate|trade)(?:'s|’s)? )?name\s*(?:is\b|[:–—-])\s*(.+)/i;
   let possibleLabel=false;
   for(const {line,heading,boundary} of lines) {
     if(boundary) {possibleLabel=true;continue}
     if(!line) continue;
     if(own(line)) {possibleLabel=false;continue}
     const lineAssessment=classifyStatement(line,own);
-    if(lineAssessment.contradiction) return ambiguous;
+    if(lineAssessment.contradiction || sentences(line).some(value=>conflictingDeclaration(value,own))) return ambiguous;
     if(lineAssessment.accessOnly && !declaration.test(line)) continue;
     if(section.test(words(line)) || serviceTopic(line)) continue;
     if(heading) {
@@ -316,11 +330,10 @@ function qualificationPage(html,company) {
     const clauses=sentences(line).flatMap(statementClauses);
     for(const sentence of clauses) {
       if(own(sentence)) {possibleLabel=false;continue}
-      const declared=declaration.exec(sentence)?.[1];
-      if(declared && !own(declared) && !own(declared.split(clause)[0])) return ambiguous;
       const assessment=classifyStatement(sentence,own);
       if(assessment.accessOnly) continue;
-      const subject=relation(sentence)?.subject;
+      const authority=purchasingAuthority(sentence,own);
+      const subject=authority?.actor || relation(sentence)?.subject;
       const self=/^(?:we|our)\b/i.test(sentence);
       const introduction=assessment.current && /^we$/i.test(subject || '') ? null : intro.exec(sentence)?.[1];
       if(introduction) {
@@ -330,8 +343,6 @@ function qualificationPage(html,company) {
         else if(speaker!==introduction || proper(who) || !/^(?:a|an|the|your|our|proud|committed|based|located|dedicated|here|ready|open)\b/i.test(who))
           return ambiguous;
       }
-      const affiliation=/\b(?:on behalf of|the team at|our company is|we represent|we work for)\s+(.+)/i.exec(sentence);
-      if(affiliation && !own(affiliation[1].split(clause)[0])) return ambiguous;
       const lead=sentence.split(clause)[0].trim();
       if(lead!==sentence && proper(lead) && !own(lead) && !role.test(lead) && !self) possibleLabel=true;
       const named=/^(.{1,100}?)\s+(?:is|was|has|specializes in|manufactures)\b/i.exec(sentence)?.[1];
