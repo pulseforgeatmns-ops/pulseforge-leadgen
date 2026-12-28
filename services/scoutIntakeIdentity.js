@@ -1,6 +1,6 @@
 'use strict';
 
-const {purchasingAuthority,internalRole,classifyStatement,relation,sentences,statementClauses}=require('./scoutQualificationPolarity');
+const {continuesScope,purchasingAuthority,internalRole,classifyStatement,relation,sentences,statementClauses}=require('./scoutQualificationPolarity');
 const {hostKey:host}=require('./scoutHostIdentity');
 const {parseDocument,DomUtils}=require('htmlparser2');
 
@@ -207,6 +207,7 @@ function same(a,b) {
 function speaker(company) {
   const target=company && name(company.name || company.company,company.location);
   const matches=value=>!!target && name(value,company.location)===target;
+  matches.business=target;
   matches.premises=parse(company?.location);
   return matches;
 }
@@ -272,7 +273,9 @@ function qualificationPage(html,company) {
   let parts=[];
   function flush() {
     const line=parts.join('').replace(/\s+/g,' ').trim();
-    if(line) lines.push({line});
+    const prior=lines.at(-1);
+    if(line && prior?.line && !prior.heading && continuesScope(prior.line,line)) prior.line+=' '+line;
+    else if(line) lines.push({line});
     parts=[];
   }
   // Inherit a speaker across a list of first-person statements only.

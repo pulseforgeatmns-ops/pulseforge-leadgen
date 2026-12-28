@@ -233,9 +233,14 @@ async function persistOperatorReviewAction(db, clientId, packagePayload) {
   if (!db?.query || !packagePayload?.candidateKey) return { created: false, reason: 'invalid_input' };
   const title = `Scout AO review: ${packagePayload.company || packagePayload.domain || 'candidate'}`;
   const description = packagePayload.unresolvedQuestion || 'Autonomous Scout evidence exhausted; acquisition judgment required.';
+  // Both the ticket callback and direct pool callers use this statement.
+  // Its transaction locks therefore span the insert even in autocommit.
+  const ordering = require('./scoutReviewOrdering');
   const { rows } = await db.query(`
+    WITH ${ordering.lockQuery}
     INSERT INTO agent_actions (created_by, action_type, title, description, payload, status, client_id)
     SELECT 'scout', $1, $2, $3, $4::jsonb, 'pending', $5
+    FROM (SELECT count(*) FROM review_locks) AS ordered
     WHERE NOT EXISTS (
       SELECT 1 FROM agent_actions a
       WHERE a.client_id = $5 AND a.action_type = $1 AND a.status = 'pending'
@@ -251,6 +256,7 @@ async function persistOperatorReviewAction(db, clientId, packagePayload) {
     clientId,
     packagePayload.candidateKey,
     LIFECYCLE_VERSION,
+    ordering.reviewKeys(clientId, packagePayload),
   ]);
   return { created: rows.length > 0, actionId: rows[0]?.id || null };
 }

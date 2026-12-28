@@ -137,7 +137,7 @@ async function run(key,{sub,runtime,q,maple,cedar,guard,tick,fetched,hook,verify
   assert.deepEqual(pending,plan.cancel?[]:[{client_id:tenant,payload:{...packet,actionType:lifecycle.OPERATOR_ACTION_TYPE}}]);
   if(plan.abort) assert.equal(forcedError,'22012');
   assert.equal(order,plan.first?'early-review':plan.open?'promotion-waited':plan.independent?'independent':'writer-waited');
-  const winner=Number(!plan.abort && !plan.first && (!plan.open || plan.cancel));
+  const winner=Number(!plan.abort && !plan.first && (!plan.open || Boolean(plan.cancel)));
   assert.deepEqual([record.prospects,record.companies,record.promotions,record.handoffs,record.successes],Array(5).fill(winner));
   assert.deepEqual(proof,winner?[{verified:true,atomic:true}]:[]);
 }

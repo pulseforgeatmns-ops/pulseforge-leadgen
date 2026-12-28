@@ -287,9 +287,11 @@ async function promote(db,a,claim,contact,verification,resolution,progress,drive
   await driver.confirm(db,a,claim,row,admissionId,decision.id);
   await driver.fence(db,a,claim,ctx);
   const success=await outcome(db,claim,resolution,'verified_internal_handoff',false,receipts,driver);
-  // A new operator hold rolls back the entire promotion, including its
-  // proposed outcome. Previously committed usage remains intact.
-  if(driver!==fixed) await checkReviews();
+  // Order only the final decision, after all provider I/O. A review
+  // that won must be visible in a fresh snapshot. Otherwise the writer
+  // waits until COMMIT or ROLLBACK of this entire provisional outcome.
+  if(driver!==fixed) await checkReviews(true);
+  else await require('./scoutReviewOrdering').confirmQueue(db,row,claim.slot);
   return success;
 }
 

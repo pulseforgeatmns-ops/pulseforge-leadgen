@@ -17,6 +17,16 @@ const frequency=/\b(?:week(?:end|day)s?|(?:mon|tues|wednes|thurs|fri|satur|sun)d
 const visiting=/\b(?:appointments?|tours?|reservations?|visits?|visitors?|visiting|admission|entry|access)\b/i;
 const hours=/\b(?:open|closed|closes?|closure|shut down|hours|unavailable)\b/i;
 const accessSubject=/^(?:we(?: are|['’]re)? (?:temporarily |currently )?(?:open|closed|shut|require|welcome|allow)|(?:our|the|an?|no|all) (?:(?:manufacturing|production|main|front|business|visitor|facility|plant|office) )?(?:facilit(?:y|ies)|office|plant|factory|warehouse|site|hours|appointments?|tours?|reservations?|visits?|visitors?|public|entrance|access)|visitors?|visits?|appointments?|tours?|office|facility|plant|open|closed|temporarily)\b/i;
+// A subjectless restriction belongs to the preceding decision. Keep it
+// intact across contrast markers, punctuation and visible block boundaries.
+const contrast='(?:(?:and|but|yet|whereas|while|however|though)[, ]+)?';
+const reference='(?:(?:it|these|those|they|this|(?:the|those|these|such|this|that) (?:services?|purchases?|agreements?|contracts?|work)) (?:is|are|apply|applies) )?';
+const limit='(?:only|solely|exclusively|strictly|just|specifically|entirely)';
+const scope=contrast+reference+'((?:'+limit+' )*(?:for|at|on behalf of|limited to|restricted to|to serve)|'+limit+' in)';
+const scopeStart=new RegExp('^'+scope+'\\b','i');
+function continuesScope(previous,next) {
+  return procurement.test(previous) && scopeStart.test(next.trim());
+}
 // Split at real sentence boundaries without breaking measurements into
 // independent facts. The returned slices retain the source punctuation.
 function sentences(text) {
@@ -27,6 +37,7 @@ function sentences(text) {
     const end=match.index+1;
     const before=input.slice(Math.max(0,end-24),end);
     const after=input.slice(end+match[0].length-1,end+match[0].length+32);
+    if(continuesScope(input.slice(start,end),input.slice(end+match[0].length-1))) continue;
     if(/\bsq\.$/i.test(before) && /^\s*ft\b/i.test(after)) continue;
     if(/\b(?:ltd|inc|corp)\.$/i.test(before) && /^\s*(?:is|are|has|have|operates?|runs?|manages?|purchases?)\b/i.test(after)) continue;
     if(/\bsq\.\s*ft\.$/i.test(before) && /^\s*(?:[a-z-]+ ){0,2}(?:manufactur|production|industrial|facilit|plant|warehouse|factory|office|building)/i.test(after)) continue;
@@ -43,7 +54,7 @@ function sentences(text) {
 // Bind a finite predicate to its grammatical subject. A participle in
 // "software for people operating ..." cannot be the main predicate.
 const verbs='operate|operates|run|runs|manufacture|manufactures|produce|produces|assemble|assembles|fabricate|fabricates|own|owns|manage|manages|award|awards|purchase|purchases|procure|procures|contracts? for|outsource|outsources|issue|issues|seek|seeks|oversee|oversees|provide|provides|offer|offers|is responsible for|ships?|delivers?|serves?|leases?|maintains?|designs?|builds?';
-const modifiers='currently|also|now|still|directly|actively|locally|proudly|jointly|presently|independently|successfully|primarily|exclusively|already|personally|regularly|continuously|routinely|today|ourselves|do|does';
+const modifiers='currently|also|now|still|directly|actively|locally|proudly|jointly|presently|independently|successfully|primarily|exclusively|already|personally|regularly|annually|weekly|monthly|quarterly|yearly|continuously|routinely|today|ourselves|do|does';
 const predicate=new RegExp('^(.{1,160}?)\\s+('+verbs+')\\b(.*)$','i');
 const modifier=new RegExp('\\s+(?:'+modifiers+')$','i');
 const coordinate=new RegExp('(?:,\\s*(?:and )?| and )(?:(?:'+modifiers+') )*('+verbs+')\\b','gi');
@@ -173,8 +184,9 @@ const allocation=/\b(?:authority|control|rights?|responsibility|janitorial|clean
 const externalParty=/\b(?:landlord|lessor|property owner|building owner|outside|external|third[- ]party|parent company|tenant|customer|client)\b/i;
 // Resolve the decision maker once for both extraction and vetoes.
 // Match the decision predicate, not a supplier in "provided by ...".
-const passiveDecision=new RegExp('\\b(?:is|are) (?:(?:'+modifiers+'|only|solely) )*(?<action>held|signed|hired|engaged|outsourced|controlled|managed|handled|awarded|approved|selected|made|purchased|procured|overseen|chosen) (?:(?:'+modifiers+'|solely|only) )*by (?<actor>.+)$','i');
-const activeDecision=/^(.{1,160}?) (has|have|holds?|retains?|controls?|manages?|selects?|chooses?|awards?|purchases?|procures?|approves?|handles?|oversees?|is|are|makes?|buys?|outsources?|signs?|hires?|engages?|contracts? (?:for|with))\b/i;
+const passiveDecision=new RegExp('\\b(?:is|are) (?:(?:'+modifiers+'|only|solely) )*(?<action>held|bought|renewed|negotiated|signed|hired|engaged|outsourced|controlled|managed|handled|awarded|approved|selected|made|purchased|procured|overseen|chosen) (?:(?:'+modifiers+'|solely|only) )*by (?<actor>.+)$','i');
+const decisionVerb=/(has|have|holds?|retains?|controls?|manages?|selects?|chooses?|awards?|purchases?|procures?|approves?|handles?|oversees?|is|are|makes?|buys?|outsources?|signs?|hires?|engages?|renews?|negotiates?|contracts? (?:for|with))\b/i;
+const activeDecision=new RegExp('^(.{1,160}?) '+decisionVerb.source,'i');
 // The decision must be for this business. A provider managing clients'
 // contracts is not evidence of its own procurement at the reviewed site.
 const beneficiary=/\b(?:for|on behalf of) (?:(?:our|the|other|their) )?(?:clients?|customers?|tenants?|other businesses|other companies)\b|\b(?:clients?|customers?|tenants?)['’]s?\s/i;
@@ -191,23 +203,26 @@ const control='(?:purchasing|procurement|buying)(?: (?:authority|decisions?|righ
 const servicePhrase=new RegExp('^'+service+'(?: (services?))?(?: ('+instrument+'|'+supplier+'|'+control+'))?$','i');
 const delegation=/^(?:(?:the )?(?:only party |sole |exclusive |solely |exclusively )?)(?:(?:purchasing |procurement )?(?:responsible|responsibility|in charge|authori[sz]ed|authority|control|rights?) (?:over|to|for|of) )/i;
 const delegatedAction=/^(?:purchas(?:e|ing)|procur(?:e|ing)|buy(?:ing)?|outsourc(?:e|ing)|manag(?:e|ing)|select(?:ing)?|choos(?:e|ing)|hir(?:e|ing)|sign(?:ing)?|award(?:ing)?|approv(?:e|ing)|engag(?:e|ing)) /i;
-const determiner=/^(?:(?:all|our|the|a|an|its|own|outside|external|independent|third[- ]party) )+/i;
+const determiner=/^(?:(?:all|our|the|a|an|its|own|outside|external|independent|local|licensed|qualified|professional|experienced|certified|third[- ]party) )+/i;
 function purchaseComplement(text) {
   return text.replace(delegatedAction,'').replace(determiner,'');
 }
 const supplied=/\b(?:supplied|provided|delivered|performed) by\b/i;
-function beneficiaryScope(line,object,passive,own) {
+function beneficiaryScope(line,object,passive,own,targets) {
   if(beneficiary.test(line)) return 'indirect';
   // The decision predicate has already been parsed. Inspect its object
   // once for either voice so ownership cannot depend on a second verb list.
   const owner=/^(?:all )?(.+?)['’]s?\s/i.exec(object);
+  if(owner) targets.push(owner[1]);
   if(owner && !localBeneficiary(owner[1],own.premises,own))
     return own.premises ? 'indirect' : 'context';
   const clauses=passive ? [line.slice(0,passive.index),passive.groups.actor] : [line];
   for(const clause of clauses) {
     for(const part of clause.split(/\b(?:for|at|on behalf of)\s+/i).slice(1)) {
       const target=part.split(supplied)[0].trim().replace(/[.,!?]+$/,'');
-      if(servicePhrase.test(purchaseComplement(target)) || /^(?:us|ourselves|our (?:own )?(?:company|business|organization))$/i.test(target)) continue;
+      if(servicePhrase.test(purchaseComplement(target))) continue;
+      targets.push(target);
+      if(/^(?:us|ourselves|our (?:own )?(?:company|business|organization))$/i.test(target)) continue;
       if(localBeneficiary(target,own.premises,own)) continue;
       // Unscoped evidence indexing may retain an excerpt for later review.
       // It cannot attest a buyer until the business and site are known.
@@ -221,15 +236,14 @@ function beneficiaryScope(line,object,passive,own) {
 const contractObject=new RegExp('^'+instrument+'$','i');
 const vendorObject=new RegExp('^'+supplier+'$','i');
 const serviceObjectOfPurchase=/\b(?:janitorial|cleaning|maintenance)\b/i;
-const acquisition=/^(?:buys?|purchases?|procures?|outsources?|contracts? (?:for|with)|purchased|procured|outsourced|buying|purchasing|procuring|outsourcing)$/i;
+const acquisition=/^(?:bought|buys?|purchases?|procures?|outsources?|contracts? (?:for|with)|purchased|procured|outsourced|buying|purchasing|procuring|outsourcing)$/i;
 const hiring=/^(?:hires?|hired|hiring|engages?|engaged|engaging|contracts? with)$/i;
 const staffing=/\b(?:staff(?:ing)?|employees?|personnel|technicians?|workers?|headcount|jobs?|positions?|division|department|team|business unit|workforce)\b/i;
 const outward=/\b(?:to (?:provide|deliver|supply|perform|sell|service|serve)|(?:to|with) (?:(?:the|our|other|their) )?(?:clients?|tenants?|customers?|businesses|companies)|their (?:offices?|facilit(?:y|ies)|sites?|premises))\b/i;
-function decisionObject(object,active,passive,own) {
+function decisionObject(object,verb,own) {
   if(outward.test(object)) return false;
   // Match the same predicate in either voice. Strip only a validated
   // possessive and the supplier/destination, never an unrelated purchase.
-  const verb=passive ? passive.groups.action : active?.[2];
   let phrase=object.replace(/^(?:all )?.+?['’]s?\s/i,'')
     .split(/\s+(?:at|on behalf of|from)\s+/i)[0].replace(/[.,!?]+$/,'').trim();
   if(/^outsourc/i.test(verb)) phrase=phrase.split(/ to /i)[0];
@@ -261,7 +275,51 @@ function decisionObject(object,active,passive,own) {
   return (acquisition.test(action) && (!!services || !withParty)) ||
     (delegated && /\b(?:purchasing|procurement|buying) (?:authority|responsibility|rights?|control)\b/i.test(object));
 }
-function purchasingAuthority(line,own) {
+// Parse on a working copy only. Neither this normalization nor distribution
+// of a shared verb/object is allowed to rewrite an evidence excerpt.
+const cadence=/\s+(?:(?:on (?:an? )?)?(?:daily|weekly|monthly|quarterly|annual|yearly|recurring)(?: basis)?|annually|regularly|(?:once|twice) (?:a|per) (?:day|week|month|quarter|year)|every (?:other )?(?:day|week|month|quarter|year))(?=$|[.,!?]| (?:for|at|from|and|on behalf of)\b)/gi;
+const constraint=new RegExp('(?:\\s*[,.;:—–(]\\s*|\\s+)'+scope+'\\s+','gi');
+function decisionText(excerpt) {
+  return excerpt.replace(cadence,'').replace(constraint,(_,restriction)=>{
+    const prep=/(on behalf of|at|for)$/i.exec(restriction)?.[1] || 'for';
+    return ' '+prep+' ';
+  }).replace(/\)(?=[.!?]?$)/,'');
+}
+const coordinatedAction=new RegExp('^(?:(?:'+modifiers+') )*'+decisionVerb.source,'i');
+function purchaseItems(phrase,action,passive,own) {
+  // Keep complements and scope separate. A merchant supplying a service
+  // cannot donate that service to the purchase of a different object.
+  const items=[];
+  const parts=phrase.split(/,\s*(?:and\s+)?|(?:^|\s+)and\s+/i);
+  let pending=[],verb=action,subordinate=false;
+  for(const [i,part] of parts.entries()) {
+    let object=part.trim();
+    if(i && !passive) {
+      const next=coordinatedAction.exec(object);
+      if(next) {
+        verb=next[1];
+        subordinate=false;
+        object=object.slice(next[0].length).trim();
+      } else if(/^(?:sell|provide|supply|perform|offer|deliver|lease|rent|service)s?\b/i.test(object)) {
+        // Do not carry a purchase across a change of transaction direction.
+        break;
+      }
+    }
+    // A list attached to the supplier describes its offerings. Only a
+    // new procurement predicate can switch the subject back to the buyer.
+    if(subordinate) continue;
+    subordinate=/\bfrom\b.+\b(?:of|that|which|who|selling|supplying|providing|offering)\b/i.test(object);
+    if(!object) {pending.push(verb);continue}
+    for(const decision of [...pending,verb]) {
+      if(decisionObject(object,decision,own)) items.push({action:decision,object});
+    }
+    pending=[];
+  }
+  return items;
+}
+
+function purchasingAuthority(excerpt,own) {
+  const line=decisionText(excerpt);
   if(!procurement.test(line)) return null;
   const assignment=/\b(?:delegat|assign|transfer|entrust)\w*\b([^.;]{0,120}?)\s+to\s+(.+)$/i.exec(line);
   const destination=assignment && (!assignment[1] || procurement.test(assignment[1])) && assignment[2];
@@ -276,18 +334,21 @@ function purchasingAuthority(line,own) {
     const phrase=passive ? line.slice(0,passive.index) :
       destination ? assignment[1] : line.slice(active[0].length);
     const object=phrase.split(supplied)[0].trim();
-    const veto=beneficiaryScope(line,object,passive,own);
+    const targets=[];
+    const veto=beneficiaryScope(line,object,passive,own,targets);
     if(veto) return {veto};
     if(!destination && !passive && /^(?:is|are|makes?)$/i.test(active[2]) &&
        !/\b(?:responsible|authori[sz]ed|authority|decisions?|in charge|buyer)\b/i.test(line)) return null;
-    if(!decisionObject(object,active,passive,own)) {
+    const verb=passive ? passive.groups.action : active?.[2];
+    const decisions=outward.test(object) ? [] : purchaseItems(object,verb,passive,own);
+    if(!decisions.length) {
       // An operational fact can still support the site. Exclude staffing
       // and service offerings from the buyer extractor without discarding
       // independent contextual evidence used in deferred research.
       return object && (staffing.test(object) || serviceObjectOfPurchase.test(object))
         ? {veto:'indirect'} : null;
     }
-    return {actor};
+    return {business:own.business,actor,decisions,targets,premises:own.premises,excerpt};
   }
   if(allocation.test(line) && exclusive.test(line)) return {veto:'contradiction'};
   if(passive || destination || externalParty.test(actor)) return {veto:'indirect'};
@@ -319,8 +380,24 @@ function classifyClaim(line,own) {
 // Keep the original excerpts. A neighboring actor separated by a clause
 // boundary must independently satisfy the page's speaker rules.
 function statementClauses(text) {
-  return String(text || '').split(/\s*;\s*|\s+(?:but|whereas|while|however)\s+|(?:,\s*|\s+and\s+)(?=(?:we|our|they|their)\b|[\w'’ -]{1,64} (?:operates|manages|purchases|owns|runs)\b)/i)
-    .map(line=>line.trim()).filter(Boolean);
+  const input=String(text || '');
+  const boundary=/\s*;\s*|\s+(?:but|whereas|while|however)\s+|(?:,\s*|\s+and\s+)(?=(?:we|our|they|their)\b|[\w'’ -]{1,64} (?:operates|manages|purchases|owns|runs)\b)/gi;
+  const clauses=[];
+  let start=0;
+  for(const match of input.matchAll(boundary)) {
+    const part=input.slice(start,match.index).trim();
+    const next=match.index+match[0].length;
+    // A coordinated beneficiary must not be promoted to a new subject.
+    const tail=input.slice(next);
+    if(/\b(?:for|at|on behalf of)\b/i.test(part) && /^(?:our|their)\b/i.test(tail) &&
+       !activeDecision.test(tail)) continue;
+    if(continuesScope(part,tail) ||
+       (procurement.test(input) && coordinatedAction.test(input.slice(next)))) continue;
+    if(part) clauses.push(part);
+    start=next;
+  }
+  clauses.push(input.slice(start).trim());
+  return clauses.filter(Boolean);
 }
 
 function classifyStatement(text,own=()=>false) {
@@ -338,4 +415,4 @@ function classifyStatement(text,own=()=>false) {
 function contradictsQualification(text) {
   return classifyStatement(text).contradiction;
 }
-module.exports={purchasingAuthority,internalRole,classifyStatement,sentences,relation,statementClauses,contradictsQualification};
+module.exports={continuesScope,purchasingAuthority,internalRole,classifyStatement,sentences,relation,statementClauses,contradictsQualification};

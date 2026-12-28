@@ -149,7 +149,10 @@ function extractFacilityBuyerStatements(pages, domain, own) {
       const scopedDecision = own?.premises && claim.purchaser;
       if (!claim.usable || sentence.length < 24 ||
           (!claim.current && !scopedDecision && !BUYER_SENTENCE_RE.test(sentence))) continue;
-      const normalized = sentence.slice(0, 400);
+      // A clipped purchase can lose its limiting beneficiary. Never use
+      // a prefix as evidence when the complete excerpt cannot be retained.
+      if (sentence.length > 400) continue;
+      const normalized = sentence;
       const key = normalized.toLowerCase();
       if (seen.has(key)) continue;
       seen.add(key);

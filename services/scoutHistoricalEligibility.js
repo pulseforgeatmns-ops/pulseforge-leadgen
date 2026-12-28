@@ -273,4 +273,4 @@ async function loadEligibility(db) {
   }
   return {assess};
 }
-module.exports={loadOperatorReviews,loadEligibility,queueHold,related,companyOf};
+module.exports={historicalLookup,recordKeys,loadOperatorReviews,loadEligibility,queueHold,related,companyOf};

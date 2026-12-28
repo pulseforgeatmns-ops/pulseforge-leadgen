@@ -134,7 +134,8 @@ async function storedAdmission(db,ctx,claim,promotionId=null) {
   admission.substantiveEvidence(evidence,row);
   // Page and ticket writers serialize on the discovery lock. Reviews
   // can commit independently while policy checks or inventory queries run.
-  const checkReviews=async()=>{
+  const checkReviews=async(final=false)=>{
+    if(final) await require('./scoutReviewOrdering').lockPromotion(db,10,row,[place,key,row.id]);
     const reviews=await require('./scoutHistoricalEligibility').loadOperatorReviews(db);
     need(!reviews.matches(row,[place,key,row.id]),'discovery_identity');
   };

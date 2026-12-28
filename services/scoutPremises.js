@@ -224,7 +224,7 @@ function localBeneficiary(value,site,own) {
   if(!site) return false;
   const [subject,where,extra]=text.split(/\s+(?:in|at)\s+/i);
   if(extra || (where && !localReference(normalize(where),site))) return false;
-  if(where && own(subject)) return true;
+  if((where && own(subject)) || /^our (?:own )?offices$/i.test(subject)) return true;
   const match=siteObject.exec(normalize(subject));
   return !!match && localQualifier(match[1],site);
 }
@@ -241,8 +241,12 @@ function numberedConflict(tail,site) {
 function operatingConflict(text,site) {
   if(!site) return false;
   const normalized=address(text);
-  for(const [,part] of [...normalized.matchAll(namedSite),...normalized.matchAll(namedObject)]) {
-    if(!localQualifier(part,site)) return true;
+  for(const [reference,part] of [...normalized.matchAll(namedSite),...normalized.matchAll(namedObject)]) {
+    // A supplier can precede a destination. Check the destination itself,
+    // retaining any actual geographic qualifier on the facility.
+    const place=reference.startsWith('from ') ?
+      part.replace(/^(?:an? |our |the )?(?:supplier|vendor|contractor|provider) for (?:our |the |this )?/,'') : part;
+    if(!localQualifier(place,site)) return true;
   }
   for(const match of [...normalized.matchAll(cityStatement),...normalized.matchAll(addressDeclaration)]) {
     const tail=normalized.slice(match.index+match[0].length);

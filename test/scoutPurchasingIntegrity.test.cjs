@@ -132,3 +132,21 @@ test('026N never clip a sentence into an apparently unrestricted purchase',()=>{
   const facts=extractFacilityBuyerStatements([{url:website,text:'<p>'+line+'</p>'}],domain,speaker);
   assert.deepEqual(facts,[]);
 });
+
+// Restrictions may refer to the purchase from the following clause.
+for(const line of [
+  'We buy cleaning services, but those services are only for our customers.',
+  'We purchase cleaning services. These are exclusively for our Dover facility.',
+  'We buy janitorial services but the contract is restricted to our clients.',
+  'We purchase cleaning services but only in Dover.',
+  'We buy cleaning services, but solely to serve clients.',
+  'We purchase cleaning services for this facility and our clients.',
+  'We purchase janitorial services for our facility and our Dover branch.',
+  'We purchase equipment from a company selling tools and cleaning services.',
+  'We buy equipment from a supplier of chemicals and janitorial services.',
+]) scenario(line,false);
+for(const line of [
+  'We buy janitorial services, but those services are only for our Manchester facility.',
+  'We purchase cleaning services. These are exclusively for our Manchester facility.',
+  'We buy supplies from a vendor of equipment and procure janitorial services.',
+]) scenario(line,true);
