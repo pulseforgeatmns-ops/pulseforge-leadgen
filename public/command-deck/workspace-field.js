@@ -202,10 +202,16 @@
   function paintGeometry() {
     if (!active?.model) return;
     const a = active, mode = a.options.state.mode;
+    // Focus uses the whole work area, even for a floating Details panel.
+    // Project into the existing geometry engine without editing saved bounds.
     const panels = a.state.panels.map(item => ({ ...item,
+      maximized: item.maximized || (mode === 'focus' && item.id === 'details'),
       minimized: item.minimized || (mode === 'focus' && item.id === 'investigation') }));
     const fieldMode = mode === 'focus' ? 'hidden' : mode === 'spatial' ? 'expanded' : a.state.fieldMode;
-    const layout = window.LivingWorkspaceGeometry.workspaceGeometry({ ...a.state, fieldMode, panels, focused: a.focused }, a.area.clientWidth, a.area.clientHeight);
+    // clientWidth/clientHeight round fractional CSS pixels at the clipping edge.
+    const bounds = mode === 'focus' ? a.area.getBoundingClientRect() : null;
+    const layout = window.LivingWorkspaceGeometry.workspaceGeometry({ ...a.state, fieldMode, panels, focused: a.focused },
+      bounds?.width ?? a.area.clientWidth, bounds?.height ?? a.area.clientHeight);
     a.area.dataset.fieldMode = fieldMode;
     a.fieldElement.hidden = fieldMode === 'hidden'; rectangle(a.fieldElement, layout.field);
     for (const item of panels) {
@@ -266,6 +272,7 @@
   function paint() {
     const a = active;
     if (!a?.model) return;
+    const enteringFocus = a.options.state.mode === 'focus' && a.root.dataset.workspaceView !== 'focus';
     a.root.dataset.workspaceView = a.options.state.mode;
     a.fieldDock.value = a.state.fieldDock; a.ratio.value = String(Math.round(a.state.fieldRatio * 100));
     a.fieldDock.disabled = a.ratio.disabled = a.options.state.layoutLocked;
@@ -281,7 +288,7 @@
       const pinned = id === 'details' ? (!a.options.state.following ? a.options.state.pinnedId : null) : a.investigationPin;
       const item = a.options.objects.find(record => record.id === (pinned || selected?.id));
       if (id === 'investigation' && pinned && !item) a.investigationPin = null;
-      const scroll = panel.body.scrollTop;
+      const scroll = enteringFocus && id === 'details' ? 0 : panel.body.scrollTop;
       panel.body.replaceChildren(id === 'details' ? (item ? a.options.detailFor(item) : domainDetail()) : investigation(item));
       panel.body.scrollTop = scroll;
       panel.element.dataset.recordId = item?.id || '';

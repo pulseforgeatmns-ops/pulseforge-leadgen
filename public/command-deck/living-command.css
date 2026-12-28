@@ -171,9 +171,9 @@
 .lw-related { border-top:1px solid #465272; margin-top:13px; padding-top:10px; }
 .lw-related h4 { margin:0 0 7px; font-size:11px; }
 .lw-related-link { padding:6px 9px; border:1px solid #687ba7; border-radius:6px; background:#1b3152; color:#e6eefb; cursor:pointer; }
-.lw-canonical-layer[data-mode=focus] { display:grid; align-content:start; }
-.lw-canonical-layer[data-mode=focus] .lw-detail { margin:0; max-width:none; min-height:330px; padding:28px; }
-.lw-canonical-layer[data-mode=focus] .lw-detail h3 { font-size:clamp(22px,3vw,32px); }
+.lw-canonical-layer:not(.lw-field-root)[data-mode=focus] { display:grid; align-content:start; }
+.lw-canonical-layer:not(.lw-field-root)[data-mode=focus] .lw-detail { margin:0; max-width:none; min-height:330px; padding:28px; }
+.lw-canonical-layer:not(.lw-field-root)[data-mode=focus] .lw-detail h3 { font-size:clamp(22px,3vw,32px); }
 .lw-active[data-lw-mode=focus] .lc-layout { grid-template-columns:minmax(0,1fr); }
 .lw-active[data-lw-mode=focus] .lc-brief { display:none; }
 .lw-spatial-plane { position:relative; width:100%; }
