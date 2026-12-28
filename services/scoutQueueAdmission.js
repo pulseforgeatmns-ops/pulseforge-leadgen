@@ -8,8 +8,6 @@ const { operatorAllowlist, authorizeObjectiveAdmission } = require('./maxReliabi
 const verifier = 'scout_source_replay_v1';
 const { hash, error, transaction } = require('./scoutBoundedAcquisitionBudget');
 const { statementHash } = require('./paigeGovernancePolicy');
-const { extractFacilityBuyerStatements } = require('./scoutFacilityBuyerEvidenceCompletion');
-const { extractFirstPartyBusinessObservations } = require('../utils/websiteFirstPartyBusinessEvidence');
 const { normalizeDomain, resolveOfficialEnrichmentDomain } = require('../utils/canonicalEmailEligibility');
 const H = require('../utils/scoutUnenrichedQueueHygiene');
 const Q = require('./acquisitionFacilityBuyerQualification');
@@ -78,10 +76,8 @@ function materialize(row, review, captures) {
   }
   need(identity.bound(observations.map(x=>x.association)),'intake_identity');
   for (const [i,p] of review.pages.entries()) {
-    const {association,html}=observations[i];
-    const pages = [{url:p.sourceUrl,text:html}];
-    const facts = extractFacilityBuyerStatements(pages,domain);
-    const quotes = extractFirstPartyBusinessObservations(pages,domain) || [];
+    const {association}=observations[i];
+    const {facts,quotes}=identity.statements(observations[i],p.sourceUrl,domain);
     for (const sha of p.statements) {
       const hits = notes.filter(x=>statementHash(x.statement) === sha);
       need(!seen.has(sha) && hits.length === 1, 'statement');
@@ -118,7 +114,7 @@ function materialize(row, review, captures) {
 // Bind the new attribution check to the immutable evidence hash. Old
 // unscoped evidence cannot silently acquire this proof on promotion.
 function businessBinding(row) {
-  return hash(['scout_business_evidence_v1',row.id,row.company,row.domain,row.location]);
+  return hash(['scout_business_evidence_v2',row.id,row.company,row.domain,row.location]);
 }
 
 function requireCurrent(a, ctx, row, now) {

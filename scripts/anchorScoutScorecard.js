@@ -121,9 +121,17 @@ const QUERIES = {
           AND e.payload->>'fence'=c.payload->>'fence') AS attempted_identities,
       CASE WHEN h.id IS NOT NULL THEN 1 ELSE 0 END AS completed_identities,
       (SELECT coalesce(jsonb_agg(jsonb_build_object('identity',e.payload->'identity',
+          'reason',e.payload->'reason','history',e.payload->'history')
+          ORDER BY e.created_at,e.id),'[]'::jsonb) FROM acquisition_outbound_events e
+        WHERE e.tenant_id=c.tenant_id AND e.payload->>'fence'=c.payload->>'fence'
+          AND (e.event_type='scout_autonomous_identity_hold' OR
+            (e.event_type='scout_autonomous_candidate_rejected' AND e.payload->>'attempted'='false'))
+        ) AS eligibility_exclusions,
+      (SELECT coalesce(jsonb_agg(jsonb_build_object('identity',e.payload->'identity',
           'reason',e.payload->'reason','history',e.payload->'history','failure',e.payload->'failure')
           ORDER BY e.created_at,e.id),'[]'::jsonb) FROM acquisition_outbound_events e
         WHERE e.tenant_id=c.tenant_id AND e.event_type='scout_autonomous_candidate_rejected'
+          AND e.payload->>'attempted' IS DISTINCT FROM 'false'
           AND e.payload->>'fence'=c.payload->>'fence') AS candidate_rejections
     FROM acquisition_outbound_events c
     LEFT JOIN acquisition_outbound_events o ON o.tenant_id=c.tenant_id AND o.program_id=c.program_id

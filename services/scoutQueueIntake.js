@@ -18,7 +18,6 @@ const {statementHash}=require('./paigeGovernancePolicy');
 const {actor,targetingHash}=require('../config/scoutQueueSuccessor');
 const {resolveOfficialEnrichmentDomain}=require('../utils/canonicalEmailEligibility');
 const {resolveFacilityBuyerContacts}=require('../utils/contactRoleMatching');
-const {extractFirstPartyBusinessObservations}=require('../utils/websiteFirstPartyBusinessEvidence');
 const Q=require('./acquisitionFacilityBuyerQualification');
 const fresh=require('../utils/freshConfirmation');
 
@@ -90,11 +89,10 @@ function prepareDiscoveredPacket({candidate, originals, previousAuthority, scope
     const url=require('./scoutCommercialEvidenceCollection').validatedUrl(sourceUrl,domain);
     need(url.href===sourceUrl && !url.search,'source_domain');
     urls.add(sourceUrl);
-    const {body,association,html:scoped}=identity.qualificationPage(html,{name,location});
+    const scoped=identity.qualificationPage(html,{name,location});
+    const {body,association}=scoped;
     need(!association.conflict,'intake_identity');
-    const source={url:sourceUrl,text:scoped};
-    const facts=B.extractFacilityBuyerStatements([source],domain);
-    const quotes=extractFirstPartyBusinessObservations([source],domain) || [];
+    const {facts,quotes}=identity.statements(scoped,sourceUrl,domain);
     const statements=[];
     // A location directory can establish premises without making a buyer
     // claim. Keep its original capture; substantive qualification still needs
@@ -137,17 +135,18 @@ async function replay({company,pages,contact}, policyIntake = false) {
     const html=await review.replayPage(page,company.domain);
     captures.push(html);
     const scoped=identity.qualificationPage(html,company);
-    originals.push({...scoped.association,body:scoped.body,html:scoped.html});
+    originals.push(scoped);
   }
-  need(identity.bound(originals) && originals.some(x=>includes(x.body,company.description)),'intake_identity');
+  need(identity.bound(originals.map(x=>x.association)) && originals.some(x=>includes(x.body,company.description)),'intake_identity');
   for(const [index,page] of pages.entries()) {
     const {statements,...meta}=page;
-    const association=originals[index],{body,html}=association;
-    const facts=B.extractFacilityBuyerStatements([{url:page.sourceUrl,text:html}],company.domain);
+    const {body,association}=originals[index];
+    const {facts,quotes}=identity.statements(originals[index],page.sourceUrl,company.domain);
     for(const statement of statements) {
       need(includes(body,statement),'provenance');
       const fact=facts.find(x=>x.statement===statement);
       const isIdentity=statement===association.quote;
+      need(fact || isIdentity || quotes.some(x=>x.quote===statement),'provenance');
       evidence.push({source:'company_website',source_url:page.sourceUrl,sourceRecordId:page.sourceRecordId,
         observed_at:page.capturedAt,statement,kind:fact?.kind||(isIdentity?'identity_observation':'website_observation')});
     }

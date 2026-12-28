@@ -5,8 +5,8 @@ const { randomUUID } = require('node:crypto');
 const { hash, transaction } = require('./scoutBoundedAcquisitionBudget');
 const { resolveOfficialEnrichmentDomain } = require('../utils/canonicalEmailEligibility');
 const { reserveApiCall } = require('../utils/apiSpendControl');
-const { ownershipNameKey } = require('./governedOutboundStore');
 const { candidateKey } = require('./scoutCandidateTickets');
+const intakeIdentity = require('./scoutIntakeIdentity');
 const protection = require('./scoutDiscoveryProtection');
 const { currentAuthority, authorize, lock, prices, searchTerm, handledSearches,
   requireSharedRequestLimits } = require('./scoutAutonomousAuthority');
@@ -178,8 +178,8 @@ function listing(raw,sector) {
   try {official=require('./scoutCommercialEvidenceCollection').validatedUrl(website,domain)}
   catch {return null}
   if (official.search) return null;
-  const name=ownershipNameKey(companyName);
-  const location=address.toLowerCase().replace(/[^a-z0-9]+/g,' ').trim();
+  const name=intakeIdentity.name(companyName,address);
+  const location=intakeIdentity.address(address);
   if (!name || !location) return null;
   const identity={candidateKey:candidateKey({placeId:id}),place:hash(id),domain:hash(domain),name:hash(name),premises:hash(location)};
   return {identity,companyName,address,website:official.href,domain,businessStatus:raw.businessStatus};
@@ -273,9 +273,9 @@ async function capture(pool,a,claim,candidate,scope) {
       for(const link of links) {
         let target;
         try {target=web.validatedUrl(new URL(link.attribs.href,source).href,candidate.domain)} catch {continue}
-        const city=require('./scoutIntakeIdentity').words(candidate.address.split(',')[1]);
+        const city=intakeIdentity.city(candidate.address);
         const locationPath=/(?:locations?|contact|facilit(?:y|ies))/i.test(target.pathname) ||
-          (city && require('./scoutIntakeIdentity').words(target.pathname).includes(city));
+          (city && intakeIdentity.words(target.pathname).includes(city));
         if(target.search || urls.includes(target.href) || !locationPath) continue;
         urls.push(target.href);
         if(urls.length===4) break;
@@ -350,19 +350,35 @@ async function select(pool,a,claim,buy) {
       const ctx=await fence(db,a,claim);
       const work=await nextWork(db,ctx,claim);
       if(work.candidate) {
-        const {identity}=work.candidate;
+        const {identity,companyName,domain,address,website}=work.candidate;
         // A new provider ID may still point at an already owned facility.
         // Record the exclusion against its own ID and leave its work untouched.
         const owned=await db.query(`SELECT 1 FROM acquisition_outbound_events a
           JOIN acquisition_outbound_events h ON h.tenant_id=a.tenant_id
             AND h.payload->>'fence'=a.payload->>'fence' AND h.event_type='scout_autonomous_handoff'
           WHERE a.tenant_id='10' AND a.event_type='scout_autonomous_admission'
-            AND a.payload#>>'{identity,domain}'=$1 AND a.payload#>>'{identity,premises}'=$2 LIMIT 1`,
-        [identity.domain,identity.premises]);
+            AND a.payload#>>'{identity,domain}'=$1 AND a.payload#>>'{identity,premises}'=ANY($2::text[]) LIMIT 1`,
+        // Older discovery receipts hashed the street spelling verbatim.
+        [identity.domain,[identity.premises,hash(intakeIdentity.address(address)),
+          hash(address.toLowerCase().replace(/[^a-z0-9]+/g,' ').trim())]]);
         if(owned.rowCount) {
           await event(db,claim,'identity_hold',{identity,reason:'prior_handoff_same_domain_and_premises'});
           work.held=true;
-        } else await event(db,claim,'candidate',{identity});
+        } else {
+          // Check and reserve in the same fenced transaction. A competing
+          // ticket claim must see this receipt or win before this check.
+          try {
+            await intake.checkHistory(db,ctx,{name:intakeIdentity.displayName(companyName,address),
+              domain,location:address,website},null,
+              {stage:'first_party_qualification',fence:claim.fence,identity});
+          } catch(error) {
+            if(!error.history || !candidateErrors.has(error.code)) throw error;
+            await event(db,claim,'candidate_rejected',{identity,reason:error.code,
+              stage:'eligibility',attempted:false,history:error.history});
+            work.held=true;
+          }
+          if(!work.held) await event(db,claim,'candidate',{identity});
+        }
       }
       return {ctx,work};
     });
@@ -383,12 +399,6 @@ async function select(pool,a,claim,buy) {
     const {candidate,sector}=work;
     try{
       const scope={...ctx.scope,cities:[sector.city]};
-      await locked(pool,async db=>{
-        const latest=await fence(db,a,claim);
-        await intake.checkHistory(db,latest,{name:candidate.companyName,domain:candidate.domain,
-          location:candidate.address,website:candidate.website},null,
-        {stage:'first_party_qualification',fence:claim.fence,identity:candidate.identity});
-      });
       const originals=await capture(pool,a,claim,candidate,scope);
       const packet=intake.prepareDiscoveredPacket({candidate,originals,previousAuthority:a.id,scope,now:new Date(originals.at(-1).capturedAt)});
       P.requireGate(packet.company.vertical===sector.vertical,'premises');

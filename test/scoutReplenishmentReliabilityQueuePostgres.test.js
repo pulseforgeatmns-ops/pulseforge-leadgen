@@ -103,6 +103,9 @@ const checks026C = {
 for(const key of Object.keys(checks026C))
   test('Independent 026C '+key,{timeout:120000},t=>fixture(t,true,false,'probe-c-'+key));
 
+test('SCOUT-P0-026D mixed durable dispositions before Cedar under competing workers',
+  {timeout:120000},t=>fixture(t,true,false,'durable'));
+
 async function fixture(t,intakeOnly,early=false,autonomous=false) {
   const server = await startDisposablePostgres('scout-queue-');
   assert.equal(new URL(server.connectionString).hostname,'127.0.0.1');
@@ -489,6 +492,7 @@ async function fixture(t,intakeOnly,early=false,autonomous=false) {
       "INSERT INTO ao_leads SELECT 1,10,company,null FROM scout_unenriched ORDER BY id LIMIT 1",
       "INSERT INTO acquisition_outbound_lifecycle SELECT '10',null,true,'dnc','alex.rivera@'||domain FROM scout_unenriched ORDER BY id LIMIT 1",
       "INSERT INTO anchor_email_quarantines VALUES ('10','unverifiable')",
+      "UPDATE knowledge_evidence SET metadata=metadata-'businessBinding'",
       "UPDATE knowledge_evidence SET metadata='{}'",
       "UPDATE knowledge_evidence SET metadata=jsonb_set(metadata,'{paigeEvidenceStatus}','\"revoked\"')",
       "UPDATE acquisition_outbound_programs SET policy='{\"changed\":true}'",
@@ -1129,6 +1133,12 @@ async function fixture(t,intakeOnly,early=false,autonomous=false) {
         businessStatus:'OPERATIONAL',formattedAddress:'12 Elm Street, Boston, MA 02108'},
       {id:'credential-place',displayName:{text:'Bad URL Works'},websiteUri:'https://user:fixture-secret@bad-url.example.org/',
         businessStatus:'OPERATIONAL',formattedAddress:'12 Main Street, Manchester, NH 03101'});
+    // Held Works no longer counts as an attempted qualification. Include a
+    // fresh, misleading first-party page to keep three real day-one attempts.
+    if(autonomous==='history') places.splice(2,0,{
+      id:'foreign-operator',displayName:{text:'Hazel Works'},websiteUri:website('hazel'),
+      businessStatus:'OPERATIONAL',formattedAddress:'85 Oak Road, Manchester, NH 03101',
+    });
     const probe=autonomous.startsWith('probe-') && autonomous.slice(6);
     const aliases=['same-id','different-ids'].includes(probe);
     const failedFetch=['in-flight','after-failure'].includes(probe);
@@ -1233,6 +1243,9 @@ async function fixture(t,intakeOnly,early=false,autonomous=false) {
     if(extraCase && extraCase.startsWith('floor-')) maple.formattedAddress='44 Elm Street Floor 1, Manchester, NH 03101';
     const conversion=autonomous==='conversion' && require('./helpers/scoutInventoryConversion.cjs');
     if(conversion) places.splice(0,places.length,...conversion.batch(maple,cedar));
+    const durable=autonomous==='durable' && await require('./helpers/scoutDurableDispositions.cjs')({
+      db,q,places,maple,cedar,website,ticketAPI,
+    });
     const regression=scenario && await binding.seed(q,scenario);
     if(regression) places.splice(0,places.length,...regression.batch);
     let searches=0;
@@ -1291,6 +1304,9 @@ async function fixture(t,intakeOnly,early=false,autonomous=false) {
       const row=places.find(p=>p.websiteUri===url.href) || (autonomous==='history' &&
         places.find(p=>new URL(p.websiteUri).hostname===url.hostname));
       assert.ok(row);
+      if(autonomous==='history' && url.hostname==='hazel.example.org')
+        return {status:200,body:'<section><h2>Hazel Works</h2><address>'+row.formattedAddress+
+          '</address></section><p><b>Other Operator</b><br>We operate a manufacturing facility. Our facilities director manages janitorial contracts.</p>'};
       if(autonomous==='history' && url.hostname==='rejected-source.example.org')
         return {status:503,body:'Synthetic unavailable source'};
       if(autonomous==='history' && url.hostname==='one.example.org') {
@@ -1331,6 +1347,10 @@ async function fixture(t,intakeOnly,early=false,autonomous=false) {
       await assert.rejects(recovery.runAutonomousScheduled(db),{code:'scout_queue_autonomous_shared_request_policy'});
       assert.equal((await q("SELECT 1 FROM acquisition_outbound_events WHERE event_type='scout_autonomous_claim'")).length,0);
       await q("UPDATE api_spend_policies SET monthly_request_limit=200 WHERE provider='google_places'");
+    }
+    if(durable) {
+      hunterRows=null;
+      return durable({sub,tick,fetched,counts:()=>[searches,hunter,bouncer]});
     }
     if(conversion) {
       hunterRows=null;
@@ -1473,6 +1493,13 @@ async function fixture(t,intakeOnly,early=false,autonomous=false) {
     [...(bouncerHistory===2 ? [{provider:'bouncer',n:1}] : []),{provider:'hunter',n:3}]);
     const scores=await q(QUERIES.autonomousRecovery,[10,7]);
     if(autonomous==='history') {
+      const [exclusion]=scores[0].eligibility_exclusions;
+      assert.equal(scores[0].eligibility_exclusions.length,1);
+      assert.deepEqual(exclusion.history.blockedBy,['research_reconciliation_required']);
+      assert.equal(exclusion.identity.candidateKey,ticketAPI.candidateKey({placeId:'place-0'}));
+      assert.equal(fetched.filter(x=>x===website('hazel')).length,1);
+      assert.ok(scores[0].candidate_rejections.some(x=>x.reason==='scout_queue_intake_identity'));
+      assert.equal((await q("SELECT 1 FROM acquisition_outbound_events WHERE event_type='scout_autonomous_candidate' AND payload#>>'{identity,place}'=$1",[exclusion.identity.place])).length,0);
       assert.deepEqual(scores.map(x=>x.completed_identities),[0,1,1,0,0]);
       assert.deepEqual(scores.map(x=>x.attempted_identities),[3,1,1,0,0]);
       assert.equal(scores[0].candidate_rejections.length,2);

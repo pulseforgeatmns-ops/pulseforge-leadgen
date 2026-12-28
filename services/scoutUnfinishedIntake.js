@@ -85,7 +85,7 @@ async function discovery(db,ctx,identity,company,matches,trace,block) {
     const label=raw.company || raw.name || raw.companyName;
     const site=raw.domain || raw.website_url || raw.website;
     const location=raw.location || raw.address;
-    if((label && I.name(label,company.location)!==I.name(company.name,company.location)) ||
+    if((label && I.name(label,location || company.location)!==I.name(company.name,company.location)) ||
        (site && host(site)!==company.domain) ||
        (location && I.address(location)!==I.address(company.location))) block('conflicting_discovery_identity');
   }
@@ -112,7 +112,9 @@ async function check(db,ctx,company,claim) {
     const domain=host(value);
     return domain && (domain===company.domain || domain.endsWith('.'+company.domain) || company.domain.endsWith('.'+domain));
   };
+  const normalizedName=I.name(company.name,company.location);
   const matches=row=>nameKey(row.company || row.name || row.companyName)===nameKey(company.name) ||
+    I.name(row.company || row.name || row.companyName,row.location || row.address)===normalizedName ||
     sameDomain(row.domain) || sameDomain(row.website_url || row.website) ||
     ((row.location || row.address) && I.address(row.location || row.address)===I.address(company.location));
   const sameDiscovery=row=>{
@@ -160,21 +162,21 @@ async function check(db,ctx,company,claim) {
     "strpos(' '||regexp_replace(lower(data),'[^a-z0-9]+',' ','g')||' ',' '||$2||' ')>0";
   const decisions=await db.query(`SELECT id,disposition FROM
     (SELECT id,disposition,record::text AS data FROM acquisition_candidate_decisions WHERE tenant_id='10') d
-    WHERE ${identityPredicate}`,[company.domain,I.words(company.name)]);
+    WHERE ${identityPredicate}`,[company.domain,normalizedName]);
   if(decisions.rowCount) {trace.decisions=decisions.rows;block('prior_decision')}
   const prior=await db.query(`SELECT 1 FROM (
     SELECT concat_ws(' ',organization_key,evidence,provenance) AS data FROM anchor_trigger_event_records WHERE tenant_id='10'
     UNION ALL SELECT payload::text FROM acquisition_mission_outbound_executions WHERE tenant_id='10'
   ) h WHERE strpos(lower(data),$1)>0 OR
     strpos(' '||regexp_replace(lower(data),'[^a-z0-9]+',' ','g')||' ',' '||$2||' ')>0
-    LIMIT 1`,[company.domain,I.words(company.name)]);
+    LIMIT 1`,[company.domain,normalizedName]);
   if(prior.rowCount) block('trigger_or_execution_history');
   const attempts=await db.query(`SELECT id,provider,status FROM
     (SELECT id,provider,status,usage::text AS data,usage FROM api_usage_events WHERE tenant_id=10) p
     WHERE usage->>'slot'=ANY($3::text[]) OR usage->>'queueId'=ANY($3::text[]) OR
       usage->>'candidateId'=ANY($3::text[]) OR usage->>'candidateKey'=ANY($3::text[])
       OR usage#>>'{identity,place}'=ANY($3::text[]) OR ${identityPredicate}`,
-  [company.domain,I.words(company.name),[...trace.queueIds,...keys]]);
+  [company.domain,normalizedName,[...trace.queueIds,...keys]]);
   if(attempts.rowCount) {trace.providerAttempts=attempts.rows;block('prior_provider_attempt')}
   // Queue quarantine checks bind an actual row. New queue identities are
   // checked by P.evaluate in the same admission transaction, before any paid

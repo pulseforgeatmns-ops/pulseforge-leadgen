@@ -21,7 +21,20 @@ const batches={
   mixed:[renamed,exhausted,crossed,unresolved,one,one,two,two,renamed,exhausted],
 };
 
+// Two existing exclusions used to be counted as attempts. Exercise the
+// original six distinct attempts with two additional first-party conflicts.
+const wrongSuite=listing('compound','Cypress Works','compound',94);
+wrongSuite.formattedAddress='94 Elm Street Suite 7-A, Manchester, NH 03101';
+const wrongFloor=listing('ordinal','Spruce Works','ordinal',95);
+wrongFloor.formattedAddress='95 Elm Street Floor 1, Manchester, NH 03101';
+batches.mixed.splice(2,0,wrongSuite,wrongFloor);
+
 function directory(url) {
+  for(const [place,conflict] of [[wrongSuite,'in Suite 7-B'],[wrongFloor,'on the second floor']]) {
+    if(url.href===place.websiteUri) return {status:200,body:'<p>'+place.displayName.text+
+      ' operates a manufacturing facility at '+place.formattedAddress+'. Our facilities director manages janitorial contracts.</p>'+
+      '<p>Our office is '+conflict+'.</p>'};
+  }
   if(url.hostname!=='crossed.example.org') return null;
   return {status:200,body:url.pathname==='/' ?
     '<p>We operate a manufacturing facility. Our facilities director manages janitorial contracts.</p><a href="/locations">Locations</a>' :
@@ -95,6 +108,14 @@ async function seed(q,scenario) {
     }
     if(mixed) {
       const attempted=await events('candidate');
+      const keys=places=>places.map(p=>candidateKey({placeId:p.id})).sort();
+      const preflight=held.filter(x=>x.attempted===false);
+      assert.deepEqual(preflight.map(x=>x.identity.candidateKey).sort(),keys([renamed,exhausted]));
+      assert.deepEqual(attempted.map(x=>x.identity.candidateKey).sort(),keys([wrongSuite,wrongFloor,crossed,unresolved,one,two]));
+      for(const place of [wrongSuite,wrongFloor]) {
+        assert.equal(fetched.filter(x=>x===place.websiteUri).length,1);
+        assert.ok(held.some(x=>x.identity.candidateKey===candidateKey({placeId:place.id}) && x.reason==='scout_queue_intake_identity'));
+      }
       assert.equal(attempted.length,6);
       assert.equal(new Set(attempted.map(x=>x.identity.place)).size,6);
       assert.equal(new Set(admissions.map(x=>x.queueId)).size,3);

@@ -14,39 +14,50 @@ function visible(html) {
 // Conservative spelling equivalence, never fuzzy company or premises matching.
 const words = value => String(value || '').toLowerCase().replace(/&/g,' and ')
   .replace(/[^a-z0-9]+/g,' ').trim();
+// Match the locality at the state/postal end. Commas before the city
+// can separate any number of building, floor and suite designators.
+function city(location) {
+  const tail=/,\s*([a-z][a-z .'-]*?)(?:,\s*|\s+)(?:nh|new hampshire)\s+\d{5}(?:-\d{4})?(?:,\s*(?:us|usa|united states(?: of america)?))?\s*$/i;
+  return words(tail.exec(String(location || ''))?.[1]);
+}
+
+const ordinals='ground first second third fourth fifth sixth seventh eighth ninth tenth eleventh twelfth thirteenth fourteenth fifteenth sixteenth seventeenth eighteenth nineteenth twentieth'.split(' ');
+const ordinalFloor=new RegExp('\\b(\\d+(?:st|nd|rd|th)|'+ordinals.join('|')+') (?:floor|fl)\\b','g');
 function address(value) {
-  return words(String(value || '').replace(/\b(suite|ste|unit|apt|room|rm|building|bldg|floor|fl)\.?\s*#\s*/gi,'$1 ')
-    .replace(/#\s*([a-z0-9]+)/gi,' ste $1')).replace(/\bnew hampshire\b/g,'nh')
+  // Preserve internal hyphens. In particular 7-A and 7-B must never both
+  // be tokenized as a bare 7. Normalize the floor before checking units.
+  return String(value || '').toLowerCase().replace(/&/g,' and ')
+    .replace(/\b(suite|ste|unit|apt|room|rm|building|bldg|floor|fl)\.?\s*#\s*/g,'$1 ')
+    .replace(/#\s*([a-z0-9]+)/g,' ste $1')
+    .replace(/[‐‑‒–—]/g,'-').replace(/\b(\d{5})-(\d{4})\b/g,'$1 $2')
+    .replace(/[^a-z0-9-]+/g,' ').trim()
+    .replace(ordinalFloor,(_,ordinal)=>'floor '+(/^\d/.test(ordinal)?parseInt(ordinal,10):ordinals.indexOf(ordinal)))
+    .replace(/\bnew hampshire\b/g,'nh')
     .replace(/\bbldg\b/g,'building').replace(/\brm\b/g,'room').replace(/\bfl\b/g,'floor')
-    .replace(/\bunited states(?: of america)?\b|\busa\b/g,'')
+    .replace(/\bunited states(?: of america)?\b|\busa\b|\bus$/g,'')
     .replace(/\b(street|road|avenue|boulevard|drive|lane|highway|suite)\b/g,
       word=>({street:'st',road:'rd',avenue:'ave',boulevard:'blvd',drive:'dr',lane:'ln',highway:'hwy',suite:'ste'})[word])
     .replace(/\s+/g,' ').trim();
 }
 function name(value,location) {
   let result=words(value);
-  // A listing's explicit city/state qualifier is not part of its trade name.
-  const city=words(String(location || '').split(',')[1]);
-  if(city) result=result.replace(new RegExp(' (?:'+city+' )(?:nh|new hampshire)$'),'');
-  if(city) result=result.replace(new RegExp(' '+city+'$'),'');
+  const locality=city(location);
+  if(locality) result=result.replace(new RegExp(' '+locality+'(?: nh| new hampshire)?$'),'');
   return result.replace(/(?:\s+(?:llc|incorporated|inc|corporation|corp|ltd))+$/,'').replace(/\s+/g,' ').trim();
 }
 function displayName(value,location) {
   if(typeof value!=='string') return value;
   const parts=value.split('|');
-  const city=words(String(location || '').split(',')[1]);
-  if(parts.length===2 && city && ['nh','new hampshire'].some(state=>words(parts[1])===city+' '+state))
+  const locality=city(location);
+  if(parts.length===2 && locality && ['nh','new hampshire'].some(state=>words(parts[1])===locality+' '+state))
     return parts[0].trim();
   return value;
 }
 
-// A word following "floor" or "building" is often a service, not a unit.
-// Keep identifiers (including single letters) and ordinal floors. Only
-// interpret a named unit on its own address line or in an address element.
 function units(value, addressLine=false) {
   const normalized=address(value);
   const result=[];
-  for(const match of normalized.matchAll(/\b(ste|unit|apt|floor|fl|room|rm|building|bldg) ([a-z0-9]+)\b/g)) {
+  for(const match of normalized.matchAll(/\b(ste|unit|apt|floor|room|building) ([a-z0-9]+(?:-[a-z0-9]+)*)\b/g)) {
     const [,kind,id]=match;
     const preceding=normalized.slice(0,match.index).trim();
     const followsAddress=/\b(?:[a-z]{2} \d{5}(?: \d{4})?|st|rd|ave|blvd|ln|way|dr|hwy)$/.test(preceding);
@@ -58,9 +69,6 @@ function units(value, addressLine=false) {
       ((addressLine || followsAddress || normalized===match[0]) && !/^(?:care|maintenance|cleaning|services|management|operations|team|staff)$/.test(id)))
       result.push(kind+' '+id);
   }
-  for(const match of normalized.matchAll(/\b(\d+)(?:st|nd|rd|th) (?:floor|fl)\b/g)) result.push('floor '+match[1]);
-  if(/^(?:ground|first|second|third|fourth|fifth|sixth|seventh|eighth|ninth|tenth) floor$/.test(normalized))
-    result.push(normalized);
   return result;
 }
 
@@ -78,7 +86,7 @@ function inspect(page,company) {
   if(!business || !complete(location)) return none;
   const label=value=>{
     const exact=words(value).replace(/(?:\s+(?:llc|incorporated|inc|corporation|corp|ltd))+$/,'');
-    return exact===business || words(value)===words(company.name);
+    return exact===business || name(value,company.location)===business;
   };
   const clean=n=>content(n).replace(/\s+/g,' ').trim();
   const atoms=[];
@@ -142,51 +150,106 @@ function same(a,b) {
     address(a.location)===address(b.location);
 }
 
-// Select evidence before sentence extraction. Otherwise the last line of
-// one directory entry gets concatenated with the first sentence of the next.
-// The full visible page remains authoritative for premises contradictions.
+// Only use paragraphs with an attributable subject. Never feed a flattened
+// directory to the loose first-person extractor. Keep the original document
+// for the premises check and the original bytes for snapshot verification.
 function qualificationPage(html,company) {
   const page=visible(html);
   const association=inspect(page,company);
   const {doc,content}=page;
   const target=name(company.name,company.location);
-  const label=node=>name(content(node),company.location)===target;
+  const own=value=>name(value,company.location)===target;
+  const ambiguous={association:{quote:null,conflict:true},body:'',fragments:[]};
+  if(association.conflict || !target) return ambiguous;
+
   const section=/^(?:about(?: us)?|contact(?: us)?|locations?|our (?:company|team|services|facilities|locations)|services|what we do)$/;
-  const heading=node=>/^(?:h[1-6]|strong|dt)$/.test(node.name) &&
-    (label(node) || !section.test(words(content(node))));
+  const heading=node=>/^(?:h[1-6]|dt)$/.test(node.name) && !section.test(words(content(node)));
   const container=node=>/^(?:article|section|li|tr|div|aside)$/.test(node.name);
-  const cards=DomUtils.findAll(container,doc.children);
-  for(const node of cards) {
+  const label=node=>own(content(node));
+  for(const node of DomUtils.findAll(n=>/^(?:nav|footer|aside|blockquote|q|cite|form|template)$/.test(n.name),doc.children))
+    DomUtils.removeElement(node);
+
+  for(const node of DomUtils.findAll(container,doc.children)) {
     const headings=node.children.filter(heading);
-    const own=headings.some(label);
+    const ownHeading=headings.some(label);
     const other=headings.some(h=>!label(h));
     const siblings=node.parent?.children?.filter(container) || [];
     const grouped=siblings.length>1 && siblings.some(s=>s.children.some(heading) ||
       s.children.some(child=>child.name==='address'));
     const includesPremises=association.quote && content(node).replace(/\s+/g,' ').includes(association.quote);
-    // A statement like "we operate" inherits only its own entry's subject.
-    if((other && !own) || (grouped && !own && !includesPremises)) {
+    if(ownHeading && other) return ambiguous;
+    if(other || (grouped && !ownHeading && !includesPremises)) {
+      // Deleting the label alone would leave its following pronouns in
+      // the parent. A mixed directory needs a self-contained target card.
+      const parent=node.parent;
+      if(parent?.children.some(child=>!container(child) && !heading(child) &&
+        /\b(?:we|our|the (?:facilities|operations|procurement))\b/i.test(content(child)))) return ambiguous;
       DomUtils.removeElement(node);
-    } else if(own && other) return {association:{conflict:true,quote:null},body:'',html:''};
-  }
-  // Standalone headings have no card boundary. Do not inherit an unrelated
-  // heading's first-person statements, even on an otherwise official page.
-  const ambiguous={association:{quote:null,conflict:true},body:'',html:''};
-  if(DomUtils.findAll(heading,doc.children).some(h=>!label(h))) return ambiguous;
-  // A neighboring operator or purchaser may be named in a later sentence
-  // without any heading. Check subjects before flattening the DOM.
-  const action=/^([^.!?]{1,100}?)\s+(?:operates|owns|runs|manages|awards|purchases|procures|contracts for|outsources|issues|seeks)\s+(?:an? |the )?(?:manufacturing|distribution|commercial|industrial|production|warehouse|facilit(?:y|ies)|plant|janitorial|cleaning|maintenance|vendors?|contracts?|rfps?|bids?)\b/i;
-  const role=/^(?:our|the)(?: (?:facilities|maintenance|operations|purchasing|procurement))? (?:company|team|organization|manager|director|department|office)$/i;
-  const block=node=>/^(?:p|li|div|td|dd|article|section|body|main|address|header|aside|footer|h[1-6])$/.test(node.name);
-  for(const node of [doc,...DomUtils.findAll(block,doc.children)]) {
-    const prose=node.children.map(child=>block(child)?'\n':content(child)).join(' ');
-    for(const sentence of prose.split(/\n|[.!?]\s+/)) {
-      const subject=action.exec(sentence.trim().replace(/\s+/g,' '));
-      if(subject && !role.test(subject[1]) && name(subject[1],company.location)!==target) return ambiguous;
     }
   }
+  if(DomUtils.findAll(heading,doc.children).some(h=>!label(h))) return ambiguous;
+
+  // Preserve inline emphasis within a sentence. A break or a block boundary
+  // ends the current fragment, even when the previous label lacks punctuation.
+  const lines=[];
+  let parts=[];
+  function flush() {
+    const line=parts.join(' ').replace(/\s+/g,' ').trim();
+    if(line) lines.push(line);
+    parts=[];
+  }
+  function walk(node) {
+    if(node.type==='text') {parts.push(node.data);return}
+    const boundary=/^(?:br|hr|p|li|div|td|th|tr|dd|dt|article|section|body|main|address|header|h[1-6])$/.test(node.name);
+    if(boundary) flush();
+    if(!/^(?:address|h[1-6]|dt|head)$/.test(node.name))
+      for(const child of node.children||[]) walk(child);
+    if(boundary) flush();
+  }
+  walk(doc);
+  flush();
+
+  const fragments=[];
+  const actor=/^(.{1,160}?)\s+(?:operates?|owns?|runs?|manages?|awards?|purchases?|procures?|contracts? for|outsources?|issues?|seeks?|oversees?|provides?|offers?|is responsible for)\b/i;
+  const role=/^(?:we|(?:our|the)(?: (?:facilities|maintenance|operations|purchasing|procurement))? (?:company|team|organization|manager|director|department|office))$/i;
+  const claim=/\b(?:manufactur\w*|distribution|warehouse|facilit(?:y|ies)|plant|janitorial|cleaning|procurement|purchas\w*|vendors?|contracts?|rfps?|bids?|outsourc\w*)\b/i;
+  // A short standalone name can introduce another speaker even if it ends
+  // in punctuation ("Birch Machines, Inc.") or has no semantic heading tag.
+  const title=/^(?:[A-Z][\w&'’-]*[.,]?\s+){1,8}[A-Z][\w&'’-]*[.:]?$/;
+  let possibleLabel=false;
+  for(const line of lines) {
+    if(own(line) || section.test(words(line))) {possibleLabel=false;continue}
+    for(const sentence of line.split(/(?<=[.!?])\s+/)) {
+      if(own(sentence)) {possibleLabel=false;continue}
+      const subject=actor.exec(sentence)?.[1];
+      const self=/^(?:we|our)\b/i.test(sentence);
+      const marked=/^([^:]{1,100}):\s*(.+)$/.exec(sentence);
+      if(marked && !own(marked[1]) && (claim.test(marked[2]) || /\b(?:we|our)\b/i.test(marked[2])))
+        return ambiguous;
+      if(subject && !role.test(subject) && !own(subject) && claim.test(sentence)) return ambiguous;
+      if(possibleLabel && (self || role.test(subject || ''))) return ambiguous;
+      // Do not extract "we" from the middle of an unbound label or quote.
+      if(!self && /\bwe\b/i.test(sentence) && claim.test(sentence) && !own(marked?.[1])) return ambiguous;
+      if(self || (subject && (role.test(subject) || own(subject)))) fragments.push(sentence);
+      possibleLabel=!self && !subject && title.test(sentence);
+    }
+    possibleLabel ||= line.length<=100 && !/[.!?]$/.test(line) && !/^\d/.test(line) &&
+      !/^(?:we|our)\b/i.test(line) && !section.test(words(line));
+  }
   const body=content(doc).replace(/\s+/g,' ').trim();
-  if(association.quote && !body.includes(association.quote)) return {association:{quote:null,conflict:true},body:'',html:''};
-  return {association,body,html:doc.children.map(n=>DomUtils.getOuterHTML(n,{encodeEntities:false})).join(' ')};
+  if(association.quote && !body.includes(association.quote)) return ambiguous;
+  return {association,body,fragments};
 }
-module.exports={visible,words,address,name,displayName,inspect,bound,matches,observation,same,complete,qualificationPage};
+
+// Use the same statement boundaries for discovery, replay and admission.
+// Neither extractor can join a heading or address to the next business.
+function statements(page,url,domain) {
+  const {extractFacilityBuyerStatements}=require('./scoutFacilityBuyerEvidenceCompletion');
+  const {extractFirstPartyBusinessObservations}=require('../utils/websiteFirstPartyBusinessEvidence');
+  const sources=page.fragments.map(line=>({url,text:'<p>'+line.replace(/&/g,'&amp;')
+    .replace(/</g,'&lt;').replace(/>/g,'&gt;')+'</p>'}));
+  const facts=extractFacilityBuyerStatements(sources,domain);
+  const quotes=sources.flatMap(source=>extractFirstPartyBusinessObservations([source],domain)||[]);
+  return {facts,quotes};
+}
+module.exports={visible,words,city,address,name,displayName,inspect,bound,matches,observation,same,complete,qualificationPage,statements};
