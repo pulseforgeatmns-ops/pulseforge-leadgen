@@ -214,7 +214,13 @@ function localQualifier(value,site) {
   let place=' '+value;
   while(descriptors.test(place)) place=place.replace(descriptors,'');
   place=place.trim();
-  return !place || /^(?:our|the|this|a|an|that)$/.test(place) || localReference(place,site);
+  return !place || /^(?:our|the|this|a|an|that)$/.test(place) || (!!site && localReference(place,site));
+}
+// A generic site description can survive indexing, but cannot attest
+// identity. Geographic qualifiers require a resolved site to compare.
+function genericSite(value) {
+  const match=siteObject.exec(normalize(value));
+  return !!match && localQualifier(match[1],null);
 }
 // Names and geographic complements are separately constrained. A matching
 // town never establishes the identity of a business or a physical address.
@@ -264,4 +270,4 @@ function operatingConflict(text,site) {
   }
   return false;
 }
-module.exports={localBeneficiary,compareSites,withoutDeliveryPostcodes,operatingConflict,parse,postal,address,complete,compatible,historicalPremises,city,street,addressEnd};
+module.exports={genericSite,localBeneficiary,compareSites,withoutDeliveryPostcodes,operatingConflict,parse,postal,address,complete,compatible,historicalPremises,city,street,addressEnd};

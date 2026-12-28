@@ -122,3 +122,28 @@ for(const line of [
   'We purchase cleaning services. Those services are solely for an undisclosed party.',
   'We hire contractors to clean our facility. This is only for another company.',
 ]) check(line,false);
+
+// The preliminary queue and rationale checks index unscoped excerpts.
+// Retaining context cannot replace a bound decision for the reviewed site.
+const Q=repo('./services/acquisitionFacilityBuyerQualification');
+const hygiene=repo('./utils/scoutUnenrichedQueueHygiene');
+for(const [line,local] of [
+  ['We hire a professional cleaning firm to clean our warehouse.',true],
+  ['We hire a local janitorial company to clean our facility.',true],
+  ['We engage a cleaning company to clean our plant.',true],
+  ['We hire a qualified cleaning firm to clean this site.',true],
+  ['We hire a professional cleaning firm to clean our other branch.',false],
+  ['We hire a local janitorial company to clean their offices.',false],
+  ['We hire a cleaning company to clean our customers’ facilities.',false],
+  ['We hire a local cleaning company to supply cleaning chemicals.',false],
+]) test('026O queue indexing and bound decision '+line,()=>{
+  const rows=[evidence(operation),evidence(line)];
+  assert.equal(classifyStatement(line).purchaser,false);
+  assert.equal(classifyStatement(line,own).purchaser,local);
+  assert.equal(Q.hasSubstantiveBuyerEvidence(rows,{requirePurchaser:true}),false);
+  assert.equal(Q.hasSubstantiveBuyerEvidence(rows,{requirePurchaser:true,own}),local);
+  assert.equal(Q.hasSubstantiveBuyerEvidence(Q.normalizedEvidenceRows({evidence:rows})),local);
+  const notes=' | business_evidence: '+JSON.stringify({evidence:rows});
+  assert.equal(hygiene.deferPaidVerificationBeforeBouncer({client_id:10,notes})===null,local);
+  assert.equal(guard.attempts(),0);
+});

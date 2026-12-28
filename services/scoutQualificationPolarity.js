@@ -1,6 +1,6 @@
 'use strict';
 
-const {operatingConflict,localBeneficiary}=require('./scoutPremises');
+const {operatingConflict,localBeneficiary,genericSite}=require('./scoutPremises');
 
 // Claims are evaluated before truncation or assignment of an evidence kind.
 // A schedule describes access, a project describes intent, and neither is
@@ -267,8 +267,12 @@ function decisionObject(object,verb,own) {
   const target=head.replace(/ (?:exclusively|solely|only)$/i,'').replace(determiner,'');
   if(staffing.test(target)) return false;
   const cleaning=cleanerTask.exec(target);
-  if(cleaning && hiring.test(action))
+  if(cleaning && hiring.test(action)) {
+    // As with a "for" complement, an unbound destination can supply
+    // context to preliminary indexing, never a purchasing decision.
+    if(!own.premises && genericSite(cleaning[1])) return null;
     return localBeneficiary(cleaning[1],own.premises,own);
+  }
   if(hiring.test(action) && cleaningFirm.test(target)) return true;
   const direct=servicePhrase.exec(target);
   const indirect=complement && servicePhrase.exec(purchaseComplement(complement));
@@ -335,7 +339,9 @@ function purchaseItems(phrase,action,passive,own) {
     subordinate=/\bfrom\b.+\b(?:of|that|which|who|selling|supplying|providing|offering)\b/i.test(object);
     if(!object) {pending.push(verb);continue}
     for(const decision of [...pending,verb]) {
-      if(decisionObject(object,decision,own)) items.push({action:decision,object});
+      const accepted=decisionObject(object,decision,own);
+      if(accepted===null) return null;
+      if(accepted) items.push({action:decision,object});
     }
     pending=[];
   }
@@ -365,6 +371,7 @@ function purchasingAuthority(excerpt,own) {
        !/\b(?:responsible|authori[sz]ed|authority|decisions?|in charge|buyer)\b/i.test(line)) return null;
     const verb=passive ? passive.groups.action : active?.[2];
     const decisions=outward.test(object) ? [] : purchaseItems(object,verb,passive,own);
+    if(decisions===null) return {veto:'context'};
     if(!decisions.length) {
       // An operational fact can still support the site. Exclude staffing
       // and service offerings from the buyer extractor without discarding
