@@ -144,7 +144,11 @@ function extractFacilityBuyerStatements(pages, domain, own) {
     for (const sentence of sentences(text)) {
       const claim = classifyStatement(sentence, own);
       if (claim.contradiction) return [];
-      if (!claim.usable || sentence.length < 24 || (!claim.current && !BUYER_SENTENCE_RE.test(sentence))) continue;
+      // The topical filter indexes generic excerpts. A scoped, affirmative
+      // cleaning decision can name a service or vendor without a contract.
+      const cleaningDecision = own?.premises && claim.purchaser && /\bcleaning\b/i.test(sentence);
+      if (!claim.usable || sentence.length < 24 ||
+          (!claim.current && !cleaningDecision && !BUYER_SENTENCE_RE.test(sentence))) continue;
       const normalized = sentence.slice(0, 400);
       const key = normalized.toLowerCase();
       if (seen.has(key)) continue;

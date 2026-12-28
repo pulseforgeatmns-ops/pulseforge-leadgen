@@ -157,3 +157,21 @@ test('026L v9 proof cannot certify the current purchase decision',()=>{
   const old=repo('./services/scoutBoundedAcquisitionBudget').hash(['scout_business_evidence_v9',row.id,name,domain,location]);
   assert.notEqual(admission.businessBinding(row),old);
 });
+
+// Every recognized decision predicate must check the beneficiary of its
+// object. Changing the verb or inserting a modifier must not change ownership.
+for(const statement of [
+  owner=>'We hold '+owner+"' janitorial contracts.",
+  owner=>'We have '+owner+'’ cleaning contracts.',
+  owner=>'We retain '+owner+'’ cleaning contracts.',
+  owner=>'We award '+owner+"' janitorial contracts.",
+  owner=>'We buy '+owner+'’ cleaning services.',
+  owner=>'We procure '+owner+"' janitorial services.",
+  owner=>'We choose '+owner+'’ cleaning vendors.',
+  owner=>'We outsource '+owner+"' cleaning services.",
+  owner=>'Our facilities manager directly approves all '+owner+'’ cleaning contracts.',
+  owner=>'All '+owner+"' janitorial contracts are held by our facilities manager.",
+]) {
+  purchasingCase(statement(name),true);
+  purchasingCase(statement('Harbor Products'),false);
+}

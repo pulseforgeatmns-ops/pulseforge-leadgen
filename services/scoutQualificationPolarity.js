@@ -183,14 +183,13 @@ const beneficiary=/\b(?:for|on behalf of) (?:(?:our|the|other|their) )?(?:client
 // separate from the decision maker and beneficiary.
 const purchasedObject=/^(?:the |our )?(?:(?:purchasing|procuring|managing|selecting|outsourcing) )?(?:janitorial|cleaning|maintenance)(?: (?:cleaning|services?|contracts?|vendors?|purchasing|procurement|bids?))*$/i;
 const supplied=/\b(?:supplied|provided|delivered|performed) by\b/i;
-function beneficiaryScope(line,passive,own) {
+function beneficiaryScope(line,object,passive,own) {
   if(beneficiary.test(line)) return 'indirect';
-  const possessive=/\b(?:manages?|selects?|approves?|oversees?|purchases?|controls?|handles?) (.{1,100}?)['’]s? (?:janitorial|cleaning|facilities|purchasing|procurement)\b/i.exec(line);
-  const owner=passive && /^(?:all )?(.{1,100}?)['’]s? (?:janitorial|cleaning|facilities|purchasing|procurement)\b/i.exec(line);
-  for(const match of [possessive,owner]) {
-    if(match && !localBeneficiary(match[1],own.premises,own))
-      return own.premises ? 'indirect' : 'context';
-  }
+  // The decision predicate has already been parsed. Inspect its object
+  // once for either voice so ownership cannot depend on a second verb list.
+  const owner=/^(?:all )?(.+?)['’]s?\s/i.exec(object);
+  if(owner && !localBeneficiary(owner[1],own.premises,own))
+    return own.premises ? 'indirect' : 'context';
   const clauses=passive ? [line.slice(0,passive.index),passive[1]] : [line];
   for(const clause of clauses) {
     for(const part of clause.split(/\b(?:for|at|on behalf of)\s+/i).slice(1)) {
@@ -212,10 +211,7 @@ const serviceObjectOfPurchase=/\b(?:janitorial|cleaning|maintenance)\b/i;
 const buyingVerb=/^(?:buy|buys|purchases?|procures?|outsources?|contracts? for|purchased|procured)$/i;
 const controlObject=/\b(?:purchasing|procurement|buying)(?: (?:authority|decisions?|rights?|responsibility|control))?\b/i;
 const staffing=/\b(?:staff(?:ing)?|employees?|personnel|technicians?|workers?|headcount|jobs?|positions?|division|department|team|business unit|workforce)\b/i;
-function decisionObject(line,active,passive,destination) {
-  const phrase=passive ? line.slice(0,passive.index) :
-    destination ? line : line.slice(active[0].length);
-  const object=phrase.split(supplied)[0].trim();
+function decisionObject(object,active,passive) {
   const subject=object.split(/\s+(?:for|at|on behalf of)\s+/i)[0];
   if(staffing.test(subject)) return false;
   const verb=passive ? passive[0].split(/\s+by\s+/i)[0] : active?.[2];
@@ -240,15 +236,17 @@ function purchasingAuthority(line,own) {
   const actor=subjectWithoutModifiers(holder.split(/\s+(?:for|at|over|on behalf of)\s+/i)[0].replace(/[.,!?:]+$/,'')
     .replace(/^(?:only|solely|exclusively) /i,'').replace(/(?: (?:alone|solely|can|may|must))+$/i,''));
   if(internalRole.test(actor) || own(actor)) {
-    const veto=beneficiaryScope(line,passive,own);
+    const phrase=passive ? line.slice(0,passive.index) :
+      destination ? assignment[1] : line.slice(active[0].length);
+    const object=phrase.split(supplied)[0].trim();
+    const veto=beneficiaryScope(line,object,passive,own);
     if(veto) return {veto};
     if(!destination && !passive && /^(?:is|are|makes?)$/i.test(active[2]) &&
        !/\b(?:responsible|authori[sz]ed|authority|decisions?|in charge|buyer)\b/i.test(line)) return null;
-    if(!decisionObject(line,active,passive,destination)) {
+    if(!decisionObject(object,active,passive)) {
       // An operational fact can still support the site. Exclude staffing
       // and service offerings from the buyer extractor without discarding
       // independent contextual evidence used in deferred research.
-      const object=passive ? line.slice(0,passive.index) : active && line.slice(active[0].length);
       return object && (staffing.test(object) || serviceObjectOfPurchase.test(object))
         ? {veto:'indirect'} : null;
     }
