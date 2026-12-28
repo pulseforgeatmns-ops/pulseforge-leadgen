@@ -151,10 +151,18 @@
       const body = node('div', 'panel-body');
       const resize = button('↘', () => {}, 'resize'); resize.setAttribute('aria-label', `Resize ${id} panel; use arrow keys`);
       panel.append(header, body, resize); panels.append(panel);
-      const tab = button(id === 'details' ? 'Details' : 'Investigation', () => update(() => {
-        state.panels.find(item => item.id === id).minimized = false; active.focused = id;
-        if (active.options.state.mode === 'spatial') active.options.setMode('explore');
-      }, true)); dock.append(tab);
+      const tab = button(id === 'details' ? 'Details' : 'Investigation', () => {
+        if (!alive()) return;
+        const item = state.panels.find(value => value.id === id);
+        if (item.minimized || active.options.state.mode === 'spatial') {
+          // Only the existing manual restore is a persistent layout operation.
+          update(() => {
+            item.minimized = false;
+            if (active.options.state.mode === 'spatial') active.options.setMode('explore');
+          }, true);
+        }
+        foreground(id);
+      }); dock.append(tab);
       panelNodes.set(id, { element: panel, body, title, pin, docking, minimize, resize, tab });
       gesture(title, id, false); gesture(resize, id, true);
     }
@@ -224,6 +232,19 @@
     }
     a.field.render(a.model, { ...a.state, selected: a.options.state.selectedId, maxOpen: false,
       entityQuery: a.search.value, entityDomain: 'all', nodeBudget: 24, lastObjectiveId: null });
+  }
+
+  // Stacking and reading position are transient. Never restore, move or
+  // repin a panel in order to complete a conversational request.
+  function foreground(id, recordId) {
+    const a = active, panel = a?.panelNodes.get(id);
+    if (!panel || (recordId && panel.element.dataset.recordId !== recordId)
+      || a.state.panels.find(p => p.id === id).minimized
+      || a.options.state.mode === 'spatial'
+      || (a.options.state.mode === 'focus' && id !== 'details')) return;
+    a.focused = id;
+    paintGeometry();
+    panel.body.scrollTo(0, 0);
   }
 
   function recordsForDomain() {
@@ -331,5 +352,5 @@
           dock: a.state.panels.find(item => item.id === id).dock };
       }) };
   }
-  window.LivingWorkspaceField = Object.freeze({ render, reset, describe });
+  window.LivingWorkspaceField = Object.freeze({ render, reset, describe, foreground });
 }());

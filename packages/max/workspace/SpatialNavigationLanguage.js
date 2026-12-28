@@ -52,6 +52,7 @@ function navigateSpatialLanguage(question, raw, conversationId) {
   if (!selected.ok) return turn('Choose an available selected record before requesting workspace navigation.', 'unavailable');
   const normalized = value => String(value || '').trim().replace(/\s+/g, ' ').toLowerCase();
   const mode = parsed.mode || context.presentation.mode;
+  let panelId;
   let intent = { type: 'reveal_canonical_detail', targetId: selectedId, mode };
   if (parsed.kind === 'mode') intent = { type: 'set_workspace_presentation', mode: parsed.mode };
   if (parsed.kind === 'pinned') {
@@ -61,6 +62,9 @@ function navigateSpatialLanguage(question, raw, conversationId) {
         : reference === normalized(panel.record.id) || reference === normalized(panel.record.title)));
     const matches = [...new Map(candidates.map(panel => [panel.record.id, panel.record])).values()];
     if (matches.length !== 1) return turn('Which pinned record do you mean? Specify Details, Investigation, or a unique canonical name or ID.', 'clarification_required');
+    // Keep an explicit surface constraint even when both panels pin the
+    // same record. It can only narrow a successful canonical resolution.
+    if (['details', 'investigation'].includes(reference)) panelId = reference;
     intent = { type: 'reveal_canonical_detail', targetId: matches[0].id, mode };
   }
   if (parsed.kind === 'related') {
@@ -73,6 +77,6 @@ function navigateSpatialLanguage(question, raw, conversationId) {
   }
   const result = resolveLivingWorkspaceNavigation({ projection, selectedId, scope, intent });
   if (!result.uiAction) return turn(result.prose, result.metadata.navigationStatus);
-  return turn(result.prose, 'requested', { ...result.uiAction, conversationId });
+  return turn(result.prose, 'requested', { ...result.uiAction, conversationId, ...(panelId ? { panelId } : {}) });
 }
 module.exports = { navigateSpatialLanguage, parseSpatialNavigation };
