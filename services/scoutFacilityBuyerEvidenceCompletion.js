@@ -1,6 +1,6 @@
 'use strict';
 
-const { contradictsQualification } = require('./scoutQualificationPolarity');
+const { classifyStatement } = require('./scoutQualificationPolarity');
 
 const axios = require('axios');
 const crypto = require('crypto');
@@ -139,7 +139,7 @@ function htmlToSentences(html) {
     .replace(/&amp;/gi, '&')
     .replace(/\s+/g, ' ')
     .trim();
-  return text.split(/(?<=[.!?])\s+/).map((sentence) => sentence.trim()).filter((sentence) => sentence.length >= 24);
+  return text.split(/(?<=[.!?])\s+/).map((sentence) => sentence.trim()).filter(Boolean);
 }
 
 function extractFacilityBuyerStatements(pages, domain) {
@@ -148,8 +148,9 @@ function extractFacilityBuyerStatements(pages, domain) {
   for (const page of pages) {
     if (normalizeDomain(page.url) !== domain) continue;
     for (const sentence of htmlToSentences(page.text)) {
-      if (GENERIC_MARKETING_RE.test(sentence) && !BUYER_SENTENCE_RE.test(sentence)) continue;
-      if (!BUYER_SENTENCE_RE.test(sentence) || contradictsQualification(sentence)) continue;
+      const claim = classifyStatement(sentence);
+      if (claim.contradiction) return [];
+      if (!claim.usable || sentence.length < 24 || !BUYER_SENTENCE_RE.test(sentence)) continue;
       const normalized = sentence.slice(0, 400);
       const key = normalized.toLowerCase();
       if (seen.has(key)) continue;
@@ -502,6 +503,6 @@ module.exports = {
   attemptBuyerEvidenceCompletionBeforeBouncer,
   inferBuyerEvidenceKind,
   shouldAttemptResearch,
-  isUsefulBuyerStatement: (statement) => !contradictsQualification(statement) && BUYER_SENTENCE_RE.test(statement) && !GENERIC_MARKETING_RE.test(statement),
+  isUsefulBuyerStatement: (statement) => classifyStatement(statement).usable && BUYER_SENTENCE_RE.test(statement) && !GENERIC_MARKETING_RE.test(statement),
   isSourcedBuyerEvidence,
 };

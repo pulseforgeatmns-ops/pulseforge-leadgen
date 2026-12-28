@@ -10,6 +10,7 @@ const { hash, error, transaction } = require('./scoutBoundedAcquisitionBudget');
 const { statementHash } = require('./paigeGovernancePolicy');
 const { normalizeDomain, resolveOfficialEnrichmentDomain } = require('../utils/canonicalEmailEligibility');
 const H = require('../utils/scoutUnenrichedQueueHygiene');
+const {classifyStatement}=require('./scoutQualificationPolarity');
 const Q = require('./acquisitionFacilityBuyerQualification');
 const decisions = require('./acquisitionCandidateDecision');
 const operation = 'scout_queue_contact_verify_promote_internal_v1';
@@ -59,8 +60,10 @@ function receipt(a,decisionId) {
 // operator). Apply the same polarity and provenance gate to stored evidence.
 function substantiveEvidence(evidence) {
   const substantive=evidence.filter(x=>x.kind!=='identity_observation');
-  need(Q.hasSubstantiveBuyerEvidence(Q.normalizedEvidenceRows({evidence:substantive})), 'insufficient_verified');
-  return substantive;
+  const rows=Q.normalizedEvidenceRows({evidence:substantive});
+  need(Q.hasSubstantiveBuyerEvidence(rows,{requireCurrentOperation:true}),
+    'insufficient_verified');
+  return substantive.filter(x=>classifyStatement(x.statement).usable);
 }
 
 function materialize(row, review, captures) {
@@ -122,7 +125,7 @@ function materialize(row, review, captures) {
 // Bind the new attribution check to the immutable evidence hash. Old
 // unscoped evidence cannot silently acquire this proof on promotion.
 function businessBinding(row) {
-  return hash(['scout_business_evidence_v4',row.id,row.company,row.domain,row.location]);
+  return hash(['scout_business_evidence_v5',row.id,row.company,row.domain,row.location]);
 }
 
 function requireCurrent(a, ctx, row, now) {

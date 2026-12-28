@@ -1,6 +1,6 @@
 'use strict';
 
-const { contradictsQualification } = require('./scoutQualificationPolarity');
+const { classifyStatement } = require('./scoutQualificationPolarity');
 
 const { persistDecision, buildRecord, latestDecision } = require('./acquisitionCandidateDecision');
 const { checkScopedEvidence } = require('./paigeGovernancePolicy');
@@ -69,18 +69,28 @@ function normalizedEvidenceRows(row = {}) {
   return dedupeEvidence(out);
 }
 
-function isSourcedBuyerEvidence(item = {}) {
-  if (!item.source || !item.statement || contradictsQualification(item.statement)) return false;
+function buyerSignal(item) {
   if (BUYER_EVIDENCE_KINDS.has(item.kind)) return true;
   if (item.kind === 'facility_buyer' && /google_places|places/i.test(item.source)) return false;
   return BUYER_STATEMENT_RE.test(item.statement);
 }
 
-function hasSubstantiveBuyerEvidence(evidence = []) {
-  const sourced = evidence.filter((e) => e.source && e.statement);
-  if (sourced.some((e) => contradictsQualification(e.statement))) return false;
-  const buyerSourced = sourced.filter(isSourcedBuyerEvidence);
-  return sourced.length >= 2 && buyerSourced.length >= 1;
+function isSourcedBuyerEvidence(item = {}) {
+  return Boolean(item.source && item.statement && classifyStatement(item.statement).usable && buyerSignal(item));
+}
+
+function hasSubstantiveBuyerEvidence(evidence = [], {requireCurrentOperation=false} = {}) {
+  let supported=0, current=false, buyer=false;
+  for (const item of evidence) {
+    if (!item.source || !item.statement) continue;
+    const claim=classifyStatement(item.statement);
+    if (claim.contradiction) return false;
+    if (!claim.usable) continue;
+    supported++;
+    current ||= claim.current;
+    buyer ||= buyerSignal(item);
+  }
+  return supported >= 2 && buyer && (!requireCurrentOperation || current);
 }
 
 function rationaleSupported(record = {}, evidence = []) {

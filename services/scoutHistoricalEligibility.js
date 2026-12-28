@@ -169,7 +169,8 @@ async function loadEligibility(db) {
     }
     const keys=[...canonical,...trace.queueIds];
     const words=I.name(company.name,company.location);
-    const lookup=[...keys,...recordKeys(company),hash([words,company.domain,I.postal(company.location).key]),
+    const lookup=[...keys,...recordKeys(company),
+      ...I.historicalPremises(company.location).map(site=>hash([words,company.domain,site])),
       JSON.stringify([words,company.domain]),
       'unresolved-domain:'+company.domain,'unresolved-name:'+words];
     const historical=receipts(lookup).filter(r=>!(fence && r.event_type==='scout_autonomous_candidate' && r.payload.fence===fence));

@@ -362,7 +362,7 @@ async function select(pool,a,claim,buy) {
           WHERE a.tenant_id='10' AND a.event_type='scout_autonomous_admission'
             AND a.payload#>>'{identity,domain}'=$1 AND a.payload#>>'{identity,premises}'=ANY($2::text[]) LIMIT 1`,
         // Older discovery receipts hashed the street spelling verbatim.
-        [identity.domain,[identity.premises,hash(intakeIdentity.address(address)),hash(intakeIdentity.postal(address).key),
+        [identity.domain,[identity.premises,...intakeIdentity.historicalPremises(address).map(site=>hash(site)),
           hash(address.toLowerCase().replace(/[^a-z0-9]+/g,' ').trim())]]);
         if(owned.rowCount) {
           await event(db,claim,'identity_hold',{identity,reason:'prior_handoff_same_domain_and_premises'});
