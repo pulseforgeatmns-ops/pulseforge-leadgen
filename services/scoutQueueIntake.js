@@ -5,7 +5,8 @@
 const {DomUtils}=require('htmlparser2');
 const {createHash}=require('node:crypto');
 const {hash,transaction}=require('./scoutBoundedAcquisitionBudget');
-const {ownershipNameKey:nameKey,ownershipDomain:host}=require('./governedOutboundStore');
+const {ownershipNameKey:nameKey}=require('./governedOutboundStore');
+const {hostKey:host}=require('./scoutHostIdentity');
 const {classifyInventoryOwnership,OWNERSHIP_KINDS}=require('./outboundInventory');
 const P=require('./scoutQueueRecoveryPolicy');
 const {classifyStatement}=require('./scoutQualificationPolarity');
@@ -188,7 +189,9 @@ async function replay({company,pages,contact}, policyIntake = false) {
 }
 
 async function checkHistory(db,ctx,company,contact,unfinished=null) {
-  const {name,domain,location,website}=company;
+  const {name,location,website}=company;
+  const domain=host(company.domain);
+  need(domain,'intake_identity');
   const own=await classifyInventoryOwnership(ctx.store,{company:name,domain,website,location,email:contact?.email},
     {clientId:10,policy:ctx.program.policy});
   if(own.kind!==OWNERSHIP_KINDS.CLEAR) {
@@ -256,7 +259,7 @@ async function scope(db,packet,manager,lock) {
     ctx.verticals.includes(company.vertical),'premises');
   if(lock) {
     await require('./scoutDiscoveryProtection').lock(db);
-    for (const key of ['10:domain:'+company.domain,'10:name:'+company.name.toLowerCase()].sort())
+    for (const key of ['10:domain:'+host(company.domain),'10:name:'+company.name.toLowerCase()].sort())
       await db.query('SELECT pg_advisory_xact_lock(261023,hashtext($1))',[key]);
   }
   await checkHistory(db,ctx,company,packet.contact);

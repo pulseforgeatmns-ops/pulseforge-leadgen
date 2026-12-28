@@ -1,6 +1,7 @@
 'use strict';
 
 const {purchasingAuthority,internalRole,classifyStatement,relation,sentences,statementClauses}=require('./scoutQualificationPolarity');
+const {hostKey:host}=require('./scoutHostIdentity');
 const {parseDocument,DomUtils}=require('htmlparser2');
 
 function visible(html) {
@@ -163,6 +164,9 @@ function inspect(page,company) {
       const prefix=base.slice(0,-expected.key.length).trim();
       const subject=prefix.replace(/ (?:is located at|operates (?:an? |the )?(?:(?:manufacturing|distribution|commercial|industrial|production|office|warehouse) )?(?:facility|plant|warehouse|office|center) at|located at)$/,'');
       if(label(subject)) quotes.push(first);
+      // A matching address restatement corroborates the card but cannot
+      // independently bind a first-person pronoun to the business.
+      else if(/^our (?:current |operating |physical )?address is (?:(?:now|currently|presently) )?(?:at )?$/.test(prefix+' ')) continue;
       else if(mentionsSite && !/^(?:we|our (?:company|facility|office|plant)) (?:operate\b.* at|is located at|are located at)$/.test(prefix))
         return conflict;
     }
@@ -191,8 +195,9 @@ function matches(page,company) {
   return !!observation(page,company);
 }
 function same(a,b) {
+  const domain=host(a.domain);
   const business=name(a.name,a.location);
-  return !!business && !!a.domain && a.domain===b.domain && business===name(b.name,b.location) &&
+  return !!business && !!domain && domain===host(b.domain) && business===name(b.name,b.location) &&
     compatible(a.location,b.location);
 }
 

@@ -4,14 +4,14 @@
 // ID. Only the ticket store derives that ID from the provider reference.
 const I=require('./scoutIntakeIdentity');
 const {parse,compareSites}=require('./scoutPremises');
-const {ownershipDomain}=require('./governedOutboundStore');
+const {hostKey:host}=require('./scoutHostIdentity');
 
 function companyOf(raw) {
   const location=raw.location || raw.address || raw.formattedAddress;
   const label=typeof raw.company==='string' && raw.company || raw.name || raw.companyName || raw.displayName?.text;
   const name=I.displayName(label,location);
   const website=raw.website_url || raw.website || raw.websiteUri;
-  return {name,location,domain:ownershipDomain(raw.domain || website),website};
+  return {name,location,domain:host(raw.domain || website),website};
 }
 
 function profile(raw) {

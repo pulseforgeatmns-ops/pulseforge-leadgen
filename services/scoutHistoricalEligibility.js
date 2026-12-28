@@ -5,7 +5,8 @@
 const I=require('./scoutIntakeIdentity');
 const {companyOf,profile,businessIndex}=require('./scoutBusinessIdentity');
 const {parse,compareSites}=require('./scoutPremises');
-const {ownershipNameKey:nameKey,ownershipDomain:host}=require('./governedOutboundStore');
+const {ownershipNameKey:nameKey}=require('./governedOutboundStore');
+const {hostKey:host,historicalHosts}=require('./scoutHostIdentity');
 const {candidateKey}=require('./scoutCandidateTickets');
 const {hash}=require('./scoutBoundedAcquisitionBudget');
 const {parseCompletionState}=require('./scoutFacilityBuyerEvidenceCompletion');
@@ -45,7 +46,7 @@ function related(company,row) {
     (nameKey(other.name) && nameKey(other.name)===nameKey(company.name)));
   const relation=compareSites(parse(other.location),parse(company.location));
   const sameSite=relation!=='distinct' && relation!=='unresolved_premises';
-  const sameHost=other.domain && other.domain===company.domain;
+  const sameHost=other.domain && other.domain===host(company.domain);
   if(!sameName && !sameSite && !sameHost) return false;
   // Unresolved queue collisions must never authorize reuse. A pending
   // admission also retains the existing reconciliation hold for aliases.
@@ -174,10 +175,12 @@ async function loadEligibility(db) {
   const blocked=index(suppressed,aliasKeys);
 
   function assess(identity,company,{fence,verticals}={}) {
+    company={...company,domain:host(company.domain)};
     const canonical=[identity.place,identity.candidateKey].filter(Boolean);
     const matches=queue(canonical,company),holds=research(canonical,company);
     const trace={queueIds:matches.map(r=>String(r.id)),researchIds:holds.map(r=>String(r.id || r.domain))};
     const hold=reason=>({reason,trace});
+    if(!company.domain) return hold('unresolved_domain');
     if(holds.length) return hold('research_reconciliation_required');
     if(matches.length>1) return hold('ambiguous_queue_identity');
     const row=matches[0];
@@ -186,6 +189,9 @@ async function loadEligibility(db) {
         return hold('queue_identity_uncertain');
       const reason=queueHold(row,identity);
       if(reason) return hold(reason);
+      // An equivalent hostname is evidence for exclusion. It does not
+      // authorize rewriting a stored domain or switching a signed URL.
+      if(row.domain!==company.domain) return hold('queue_source_domain_reconciliation');
       if(row.source!=='max_buffer_replenishment' || row.enrichment_attempts!==0 || row.last_attempt_at ||
         (verticals && !verticals.includes(row.vertical)) || (company.vertical && company.vertical!==row.vertical))
         return hold('queue_not_untouched_eligible');
@@ -193,15 +199,15 @@ async function loadEligibility(db) {
     const keys=[...canonical,...trace.queueIds];
     const words=I.name(company.name,company.location);
     const names=I.historicalNames(company.name,company.location);
-    const domainHash=hash(company.domain);
+    const domains=historicalHosts(company.domain).map(domain=>({domain,digest:hash(domain)}));
     const sites=I.historicalPremises(company.location,{includePartial:true});
     const siteHashes=sites.map(site=>hash(site));
     // Match the compound and the three-field receipt formats. Keep the
     // full triple together, including the relationship to the same site.
     const previous=names.flatMap(label=>{
       const nameHash=hash(label);
-      return sites.flatMap((site,i)=>[
-        hash([label,company.domain,site]),JSON.stringify([nameHash,domainHash,siteHashes[i]])]);
+      return domains.flatMap(({domain,digest})=>sites.flatMap((site,i)=>[
+        hash([label,domain,site]),JSON.stringify([nameHash,digest,siteHashes[i]])]));
     });
     const lookup=[...keys,...recordKeys(company),
       ...previous,
@@ -229,7 +235,7 @@ async function loadEligibility(db) {
     if(prior.some(r=>r.data && (keys.some(k=>r.data.includes(k)) ||
        (r.data.toLowerCase().includes(company.domain) && (' '+I.words(r.data)+' ').includes(' '+words+' '))))) return hold('trigger_or_execution_history');
     if(invalid || quarantine.some(q=>keys.includes(q.candidate_id) ||
-      [nameKey(company.name),nameKey(words)].includes(q.company_name_key) || q.company_domain===company.domain))
+      [nameKey(company.name),nameKey(words)].includes(q.company_name_key) || host(q.company_domain)===company.domain))
       return hold('quarantine');
     const aliases=[...keys,nameKey(company.name),nameKey(words),company.domain];
     if(blocked(aliases).length) return hold('suppression');

@@ -1,5 +1,7 @@
 'use strict';
 
+const {hostKey,historicalHosts}=require('./scoutHostIdentity');
+
 const { AsyncLocalStorage } = require('node:async_hooks');
 const { randomUUID } = require('node:crypto');
 const { hash, transaction } = require('./scoutBoundedAcquisitionBudget');
@@ -183,7 +185,7 @@ function listing(raw,sector) {
   const name=intakeIdentity.name(companyName,address);
   const location=intakeIdentity.address(address);
   if (!name || !location) return null;
-  const identity={candidateKey:candidateKey({placeId:id}),place:hash(id),domain:hash(domain),name:hash(name),premises:hash(location),
+  const identity={candidateKey:candidateKey({placeId:id}),place:hash(id),domain:hash(hostKey(domain)),name:hash(name),premises:hash(location),
     business:protection.premisesKey({name:companyName,domain,address})};
   return {identity,companyName,address,website:official.href,domain,businessStatus:raw.businessStatus};
 }
@@ -299,7 +301,7 @@ function assertIntakeScope(db,ctx,company,verified) {
 async function admit(db,a,claim,packet,verified,candidate) {
   const ctx=await fence(db,a,claim);
   const company={...packet.company,website:'https://'+packet.company.domain+'/'};
-  for(const key of ['10:domain:'+company.domain,'10:name:'+company.name.toLowerCase()].sort())
+  for(const key of ['10:domain:'+hostKey(company.domain),'10:name:'+company.name.toLowerCase()].sort())
     await db.query('SELECT pg_advisory_xact_lock(261023,hashtext($1))',[key]);
   const existing=await intake.checkHistory(db,ctx,company,null,
     {stage:'first_party_qualification',fence:claim.fence,identity:candidate.identity});
@@ -360,9 +362,9 @@ async function select(pool,a,claim,buy) {
           JOIN acquisition_outbound_events h ON h.tenant_id=a.tenant_id
             AND h.payload->>'fence'=a.payload->>'fence' AND h.event_type='scout_autonomous_handoff'
           WHERE a.tenant_id='10' AND a.event_type='scout_autonomous_admission'
-            AND a.payload#>>'{identity,domain}'=$1 AND a.payload#>>'{identity,premises}'=ANY($2::text[]) LIMIT 1`,
+            AND a.payload#>>'{identity,domain}'=ANY($1::text[]) AND a.payload#>>'{identity,premises}'=ANY($2::text[]) LIMIT 1`,
         // Older discovery receipts hashed the street spelling verbatim.
-        [identity.domain,[identity.premises,...intakeIdentity.historicalPremises(address).map(site=>hash(site)),
+        [[identity.domain,...historicalHosts(domain).map(d=>hash(d))],[identity.premises,...intakeIdentity.historicalPremises(address).map(site=>hash(site)),
           hash(address.toLowerCase().replace(/[^a-z0-9]+/g,' ').trim())]]);
         if(owned.rowCount) {
           await event(db,claim,'identity_hold',{identity,reason:'prior_handoff_same_domain_and_premises'});

@@ -21,7 +21,16 @@ independent() (
   test "$(git hash-object "$probe")" = c3c244815f8388a49e609e7497e5c0a947026bc4
   run --test-name-pattern='Independent 026J' "$probe"
 )
-case "${1:-independent}" in
+supplemental() {
+  run test/scoutBeneficiaryBinding.test.cjs test/scoutHostProtection.test.cjs
+}
+case "${1:-all}" in
+  all)
+    bash test/helpers/runScout026J.sh all
+    supplemental
+    for n in 1 2; do independent; done ;;
+  published) bash test/helpers/runScout026J.sh all ;;
+  supplemental) supplemental ;;
   independent) independent ;;
   *) exit 2 ;;
 esac

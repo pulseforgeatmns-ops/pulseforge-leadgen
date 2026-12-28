@@ -139,7 +139,7 @@ function materialize(row, review, captures, policy) {
 // Bind the new attribution check to the immutable evidence hash. Old
 // unscoped evidence cannot silently acquire this proof on promotion.
 function businessBinding(row) {
-  return hash(['scout_business_evidence_v8',row.id,row.company,row.domain,row.location]);
+  return hash(['scout_business_evidence_v9',row.id,row.company,row.domain,row.location]);
 }
 
 function requireCurrent(a, ctx, row, now) {

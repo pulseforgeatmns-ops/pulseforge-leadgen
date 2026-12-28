@@ -1,6 +1,6 @@
 'use strict';
 
-const {operatingConflict}=require('./scoutPremises');
+const {operatingConflict,localBeneficiary}=require('./scoutPremises');
 
 // Claims are evaluated before truncation or assignment of an evidence kind.
 // A schedule describes access, a project describes intent, and neither is
@@ -28,6 +28,7 @@ function sentences(text) {
     const before=input.slice(Math.max(0,end-24),end);
     const after=input.slice(end+match[0].length-1,end+match[0].length+32);
     if(/\bsq\.$/i.test(before) && /^\s*ft\b/i.test(after)) continue;
+    if(/\b(?:ltd|inc|corp)\.$/i.test(before) && /^\s*(?:is|are|has|have|operates?|runs?|manages?|purchases?)\b/i.test(after)) continue;
     if(/\bsq\.\s*ft\.$/i.test(before) && /^\s*(?:[a-z-]+ ){0,2}(?:manufactur|production|industrial|facilit|plant|warehouse|factory|office|building)/i.test(after)) continue;
     if(/\b(?:\d+[a-z]? (?:[nsew]|[ns]\.\s*[ew])|ste|bldg|fl)\.$/i.test(before)) continue;
     if(/\b(?:[a-z]\.\s*){2,}$/i.test(before) && /^\s*(?:owns?|operates?|runs?|is|has|manufactures?)\b/i.test(after)) continue;
@@ -177,6 +178,32 @@ const activeDecision=/^(.{1,160}?) (has|have|holds?|retains?|controls?|manages?|
 // The decision must be for this business. A provider managing clients'
 // contracts is not evidence of its own procurement at the reviewed site.
 const beneficiary=/\b(?:for|on behalf of) (?:(?:our|the|other|their) )?(?:clients?|customers?|tenants?|other businesses|other companies)\b|\b(?:clients?|customers?|tenants?)['’]s?\s/i;
+// A "for" complement can name the object of procurement, an organization
+// or a site. Check both sides of the passive verb and keep supplier phrases
+// separate from the decision maker and beneficiary.
+const purchasedObject=/^(?:the |our )?(?:(?:purchasing|procuring|managing|selecting|outsourcing) )?(?:janitorial|cleaning|maintenance)(?: (?:cleaning|services?|contracts?|vendors?|purchasing|procurement|bids?))*$/i;
+const supplied=/\b(?:supplied|provided|delivered|performed) by\b/i;
+function beneficiaryScope(line,passive,own) {
+  if(beneficiary.test(line)) return 'indirect';
+  const possessive=/\b(?:manages?|selects?|approves?|oversees?|purchases?|controls?|handles?) (.{1,100}?)['’]s (?:janitorial|cleaning|facilities|purchasing|procurement)\b/i.exec(line);
+  const owner=passive && /^(?:all )?(.{1,100}?)['’]s (?:janitorial|cleaning|facilities|purchasing|procurement)\b/i.exec(line);
+  for(const match of [possessive,owner]) {
+    if(match && !own(match[1]) && !localBeneficiary(match[1],own.premises))
+      return own.premises ? 'indirect' : 'context';
+  }
+  const clauses=passive ? [line.slice(0,passive.index),passive[1]] : [line];
+  for(const clause of clauses) {
+    for(const part of clause.split(/\b(?:for|at|on behalf of)\s+/i).slice(1)) {
+      const target=part.split(supplied)[0].trim().replace(/[.,!?]+$/,'');
+      if(purchasedObject.test(target) || /^(?:us|ourselves|our (?:own )?(?:company|business|organization))$/i.test(target)) continue;
+      if(own(target) || localBeneficiary(target,own.premises)) continue;
+      // Unscoped evidence indexing may retain an excerpt for later review.
+      // It cannot attest a buyer until the business and site are known.
+      return own.premises ? 'indirect' : 'context';
+    }
+  }
+  return null;
+}
 function purchasingAuthority(line,own) {
   if(!procurement.test(line)) return null;
   const assignment=/\b(?:delegat|assign|transfer|entrust)\w*\b([^.;]{0,120}?)\s+to\s+(.+)$/i.exec(line);
@@ -186,10 +213,11 @@ function purchasingAuthority(line,own) {
   const active=activeDecision.exec(line);
   const holder=destination || passive?.[1] || active?.[1];
   if(!holder) return null;
-  const actor=subjectWithoutModifiers(holder.split(/\s+(?:for|at|over)\s+/i)[0].replace(/[.,!?:]+$/,'')
+  const actor=subjectWithoutModifiers(holder.split(/\s+(?:for|at|over|on behalf of)\s+/i)[0].replace(/[.,!?:]+$/,'')
     .replace(/^(?:only|solely|exclusively) /i,'').replace(/(?: (?:alone|solely|can|may|must))+$/i,''));
   if(internalRole.test(actor) || own(actor)) {
-    if(beneficiary.test(line)) return {veto:'indirect'};
+    const veto=beneficiaryScope(line,passive,own);
+    if(veto) return {veto};
     if(!destination && !passive && /^(?:is|are|makes?)$/i.test(active[2]) &&
        !/\b(?:responsible|authori[sz]ed|authority|decisions?|in charge|buyer)\b/i.test(line)) return null;
     return {actor};

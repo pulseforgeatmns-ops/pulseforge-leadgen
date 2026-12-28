@@ -173,10 +173,16 @@ function historicalPremises(location,{includePartial=false}={}) {
 // Location is a constraint on a physical predicate. A coordinated
 // shipping/service predicate may have its own destination. Analyze each
 // operating reference, including later predicates, before accepting it.
-const places='(?:branches|branch|campus|plant|facility|factory|warehouse|worksite|site|office|location|headquarters|premises)';
-const namedSite=new RegExp('\\b(?:at|on|in|inside|from|within) (?:our |the |this )?([a-z-]+(?: [a-z-]+){0,4}?) '+places+'\\b','g');
-const namedObject=new RegExp('\\b(?:operates?|runs?) (?:our|the) ([a-z-]+(?: [a-z-]+){0,3}?) '+places+'\\b','g');
-const cityStatement=new RegExp('\\b(?:(?:'+places+'|facilities|operations)(?: is| are)?(?: located| based| operational| active)?|located|based|operates?|operating|runs?)(?: (?:exclusively|only|solely|strictly))? (?:in|from|within|at) (?:(?:exclusively|only|solely) )?','g');
+const places='(?:branches|branch|campus|plant|facility|factory|warehouse|worksite|site|office|location|headquarters|premises|address)';
+const qualifier='([a-z0-9-]+(?: [a-z0-9-]+){0,7}?)';
+const namedSite=new RegExp('\\b(?:at|on|in|inside|from|within) (?:our |the |this )?'+qualifier+' '+places+'\\b','g');
+const namedObject=new RegExp('\\b(?:operates?|runs?) (?:our|the) '+qualifier+' '+places+'\\b','g');
+const siteObject=new RegExp('^(?:our |the |this )?(.*?) ?'+places+'$');
+const update='(?:(?:now|currently|presently|today|exclusively|only|solely|strictly) )*';
+const cityStatement=new RegExp('\\b(?:(?:'+places+'|facilities|operations) (?:is |are )?'+update+
+  '(?:located |based |operational |active )?|(?:located|based|operates?|operating|runs?) )'+update+
+  '(?:in|from|within|at|outside) '+update,'g');
+const addressDeclaration=new RegExp('\\b(?:address|location) (?:is )?'+update+'(?=\\d)','g');
 const descriptors=/ (?:industrial|commercial|production|manufacturing|distribution|main|corporate|new|office|processing|assembly|large|small|regional|primary|only|current|modern|local|existing|first)$/;
 const nextClause=/^(?:that|which|where|who|with|since|for|serving|near|at|on|our|we|the|it|this|is|was|has|provides|employs|produces|manufactures|and (?:has|we|our|employs|produces|serves?|operates?|runs?|ships?|delivers?|offers?|suppl(?:y|ies)|sells?|distributes?|provides?))\b/;
 
@@ -188,33 +194,66 @@ function withoutDeliveryPostcodes(text) {
     /\b(?:branches|branch|plant|site|office|facility|factory|warehouse|location|headquarters|operate|run|located|and)\b/.test(phrase)
       ? phrase : phrase.replace(/ [a-z]{2} \d{5}(?: \d{4})?$/,''));
 }
+// A local reference can corroborate an already bound address. Its town
+// must be complete, and every state or postal component present must agree.
+// normalize() maps the supported full state name to the postal abbreviation.
+function localReference(text,site,allowClause=false) {
+  if(!site || (text!==site.municipality && !text.startsWith(site.municipality+' '))) return false;
+  const tail=text.slice(site.municipality.length).trim();
+  if(allowClause && nextClause.test(tail)) return true;
+  const postal=/^(?:([a-z]{2})(?: |$))?(?:(\d{5})(?: (\d{4}))?(?: |$))?/.exec(tail);
+  const [,state,zip,extension]=postal;
+  if((state && state!==site.state) || (zip && zip!==site.zip) ||
+     (extension && site.extension && extension!==site.extension)) return false;
+  // Only an independent continuation may follow a location. Never accept
+  // a longer town, foreign state or contradictory postal code by prefix.
+  const rest=tail.slice(postal[0].length);
+  return !rest || (allowClause && (/^(?:only|exclusively|solely)$/.test(rest) || nextClause.test(rest)));
+}
+function localQualifier(value,site) {
+  let place=' '+value;
+  while(descriptors.test(place)) place=place.replace(descriptors,'');
+  place=place.trim();
+  return !place || /^(?:our|the|this|a|an|that)$/.test(place) || localReference(place,site);
+}
+function localBeneficiary(value,site) {
+  if(!site) return false;
+  const text=normalize(value);
+  const [label,where,extra]=text.split(/ (?:in|at) /);
+  if(extra) return false;
+  const match=siteObject.exec(label);
+  return !!match && localQualifier(match[1],site) && (!where || localReference(where,site));
+}
+
+function numberedConflict(tail,site) {
+  const match=tail.matchAll(numbered).next().value;
+  if(!match || match.index!==0) return true;
+  const reference=components(...match.slice(1));
+  if(!reference || reference.base!==site.base ||
+     reference.subaddress.some(part=>!site.subaddress.includes(part))) return true;
+  const rest=tail.slice(match[0].length).trim();
+  return !!rest && !nextClause.test(rest) && !localReference(rest,site,true);
+}
 function operatingConflict(text,site) {
   if(!site) return false;
   const normalized=address(text);
   for(const [,part] of [...normalized.matchAll(namedSite),...normalized.matchAll(namedObject)]) {
-    let place=' '+part;
-    while(descriptors.test(place)) place=place.replace(descriptors,'');
-    place=place.trim();
-    if(place && place!==site.municipality && !/^(?:our|the|this|a|an|that)$/.test(place)) return true;
+    if(!localQualifier(part,site)) return true;
   }
-  if(/\b(?:branch|branches|facility|facilities|plant|factory|warehouse|operations|worksite|premises|office|site|located|based|operates?)(?: is| are)?(?: located| based)?(?: exclusively| only| solely)? outside\b/.test(normalized)) return true;
-  for(const match of normalized.matchAll(cityStatement)) {
+  for(const match of [...normalized.matchAll(cityStatement),...normalized.matchAll(addressDeclaration)]) {
     const tail=normalized.slice(match.index+match[0].length);
+    if(/ outside /.test(match[0])) return true;
     if(/^(?:ste|unit|apt|room|floor|building)(?: |$)/.test(tail)) continue;
     if(/^\d+ (?:sq|square|sf|ft|feet|acres)\b/.test(tail)) continue;
-    // The full page inspector checks numbered streets and unit references.
-    // Named sites following "at our" were checked independently above.
-    if(/ at $/.test(match[0]) && /^(?:\d|(?:our|this|the|an?) )/.test(tail)) continue;
-    if(!tail.startsWith(site.municipality+' ') && tail!==site.municipality) return true;
-    let rest=tail.slice(site.municipality.length).trim();
-    const postal=/^nh(?: (\d{5})(?: (\d{4}))?)?(?: |$)/.exec(rest);
-    if(postal) {
-      if(postal[1] && postal[1]!==site.zip || postal[2] && site.extension && postal[2]!==site.extension) return true;
-      rest=rest.slice(postal[0].length);
+    if(/^\d/.test(tail)) {
+      if(numberedConflict(tail,site)) return true;
+      continue;
     }
-    rest=rest.replace(/^(?:only|exclusively|solely)(?: |$)/,'');
-    if(rest && !nextClause.test(rest)) return true;
+    // A named site is checked above. Locality alone cannot substitute
+    // for a complete independent business/address binding.
+    if(/^(?:our|this|the|an?) /.test(tail)) continue;
+    if(!localReference(tail,site,true)) return true;
   }
   return false;
 }
-module.exports={compareSites,withoutDeliveryPostcodes,operatingConflict,parse,postal,address,complete,compatible,historicalPremises,city,street,addressEnd};
+module.exports={localBeneficiary,compareSites,withoutDeliveryPostcodes,operatingConflict,parse,postal,address,complete,compatible,historicalPremises,city,street,addressEnd};

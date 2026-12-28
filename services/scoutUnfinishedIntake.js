@@ -4,7 +4,7 @@ const P=require('./scoutQueueRecoveryPolicy');
 const I=require('./scoutIntakeIdentity');
 const protection=require('./scoutDiscoveryProtection');
 const {candidateKey}=require('./scoutCandidateTickets');
-const {ownershipDomain:host}=require('./governedOutboundStore');
+const {hostKey:host}=require('./scoutHostIdentity');
 const {companyOf}=require('./scoutBusinessIdentity');
 const {hash}=require('./scoutBoundedAcquisitionBudget');
 const {loadEligibility,queueHold,related}=require('./scoutHistoricalEligibility');
@@ -85,6 +85,9 @@ async function check(db,ctx,company,claim) {
     const error=require('./scoutBoundedAcquisitionBudget').error('scout_queue_'+code);
     error.history=trace;throw error;
   };
+  const observedDomain=company.domain;
+  company={...company,domain:host(observedDomain)};
+  if(!company.domain || (company.website && host(company.website)!==company.domain)) block('conflicting_discovery_identity');
   const matches=row=>related(company,row);
   const history=await discovery(db,ctx,claim.identity,company,matches,trace,block);
   const identity={...claim.identity,candidateKey:trace.candidateKey};
@@ -92,6 +95,9 @@ async function check(db,ctx,company,claim) {
   const result=policy.assess(identity,company,{fence:claim.fence,verticals:ctx.verticals});
   Object.assign(trace,result.trace);
   if(result.reason) block(result.reason);
+  // Source replay and packet validation require the exact official host.
+  // Never spend a read on an alias that cannot satisfy that requirement.
+  if(company.website && observedDomain!==company.domain) block('source_domain_reconciliation');
   const row=result.row;
   if(row) {
     const hold=history.hold(row,identity.place);

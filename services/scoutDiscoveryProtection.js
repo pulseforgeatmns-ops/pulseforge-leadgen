@@ -93,7 +93,7 @@ async function history(db,knownMembers) {
 async function ticketExclusions(db,tenant,onlyKeys=null) {
   if(tenant!=='10') return [];
   const {loadEligibility,related}=require('./scoutHistoricalEligibility');
-  const {ownershipDomain}=require('./governedOutboundStore');
+  const {hostKey:host}=require('./scoutHostIdentity');
   const {candidateKey}=require('./scoutCandidateTickets');
   const members=(await db.query("SELECT candidate_key,raw_candidate FROM scout_candidate_memberships WHERE tenant_id='10'")).rows;
   const discovery=await history(db,members);
@@ -106,7 +106,7 @@ async function ticketExclusions(db,tenant,onlyKeys=null) {
     const ids=[raw.placeId,raw.place_id].filter(x=>typeof x==='string' && x);
     const company=companyOf(raw);
     if(!ids.length || unresolved.some(m=>related(company,m.raw_candidate)) || ids.some(x=>x!==ids[0]) || candidateKey(raw)!==key ||
-       (raw.domain && company.website && ownershipDomain(company.website)!==company.domain)) {
+       (raw.domain && company.website && host(company.website)!==company.domain)) {
       excluded.add(key);
       continue;
     }
