@@ -40,11 +40,16 @@ test('026O isolated pending review transactions',{timeout:90000},async t=>{
   const local=new URL(server.connectionString);
   assert.equal(local.hostname,'127.0.0.1');
   const setup=createTrackedPostgresPool({connectionString:local.href});
-  t.after(()=>closePostgresFixture(setup,server));
   const q=async (sql,args)=>(await setup.query(sql,args)).rows;
-  await q("CREATE TABLE agent_actions(id UUID PRIMARY KEY DEFAULT gen_random_uuid(),created_by text,action_type text NOT NULL,"+
-    "title text NOT NULL,description text NOT NULL,payload jsonb,status text DEFAULT 'pending',client_id int,created_at timestamptz DEFAULT now())");
-  const pool=await repo('./test/helpers/scoutOrdinaryIntake.cjs').restrictedRuntime(t,local,q);
+  let pool;
+  try {
+    await q("CREATE TABLE agent_actions(id UUID PRIMARY KEY DEFAULT gen_random_uuid(),created_by text,action_type text NOT NULL,"+
+      "title text NOT NULL,description text NOT NULL,payload jsonb,status text DEFAULT 'pending',client_id int,created_at timestamptz DEFAULT now())");
+    pool=await repo('./test/helpers/scoutOrdinaryIntake.cjs').restrictedRuntime(t,local,q);
+  } finally {
+    // Node runs after hooks in registration order. Close runtime first.
+    t.after(()=>closePostgresFixture(setup,server));
+  }
   const rows=()=>q("SELECT id,payload,client_id FROM agent_actions WHERE status='pending'");
   async function scenario(label,run) {
     await t.test(label,async sub=>{
@@ -165,6 +170,33 @@ test('026O isolated pending review transactions',{timeout:90000},async t=>{
       await assert.rejects(ticket(db),{code:'scout_operator_review_unconfirmed'});
     } finally {await db.query('ROLLBACK');db.release()}
     assert.equal((await rows()).length,1);
+  });
+
+  await scenario('direct candidate reference survives changed observations',async()=>{
+    await facility(pool,{...base,candidateKey:key});
+    assert.ok((await loadOperatorReviews(pool)).matches(other,[key]));
+  });
+  await scenario('queue provenance retains both ticket and Place digest',async()=>{
+    await facility(pool,{...base,notes:notes+' | discovery: '+JSON.stringify({placeId:place})});
+    const holds=await loadOperatorReviews(pool);
+    assert.ok(holds.matches(other,[key]));
+    assert.ok(holds.matches(other,[repo('./services/scoutBoundedAcquisitionBudget').hash(place)]));
+  });
+  await scenario('contradictory provider identities stay unresolved',async()=>{
+    await assert.rejects(facility(pool,{...base,place_id:place,placeId:'different'}),{code:'scout_operator_review_unconfirmed'});
+    assert.equal((await rows()).length,0);
+  });
+  await scenario('durable references survive repeated queue observations',async()=>{
+    await facility(pool,{...base,id:'first-queue'});
+    await facility(pool,{...base,id:'second-queue'});
+    assert.equal((await rows()).length,1);
+    const holds=await loadOperatorReviews(pool);
+    for(const id of ['first-queue','second-queue']) assert.ok(holds.matches(other,[id]));
+  });
+  await scenario('identical profile remains scoped to the requested tenant',async()=>{
+    await ticket(pool,base,11);
+    assert.equal((await loadOperatorReviews(pool,10)).matches(alias,[key]),false);
+    assert.ok((await loadOperatorReviews(pool,11)).matches(alias,[key]));
   });
 
   const actions={

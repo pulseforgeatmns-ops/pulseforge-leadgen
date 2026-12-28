@@ -356,7 +356,10 @@ function qualificationPage(html,company) {
       }
       const lead=sentence.split(clause)[0].trim();
       if(lead!==sentence && proper(lead) && !own(lead) && !role.test(lead) && !self) possibleLabel=true;
-      const named=/^(.{1,100}?)\s+(?:is|was|has|specializes in|manufactures)\b/i.exec(sentence)?.[1];
+      // A dependent restriction can have its own copula. Resolve the
+      // speaker on the scoped predicate, retaining the source for all
+      // visible declarations, contradicting evidence and stored quotes.
+      const named=/^(.{1,100}?)\s+(?:is|was|has|specializes in|manufactures)\b/i.exec(authority?.predicate || sentence)?.[1];
       if(named && !own(named) && !serviceTopic(named) && !/^(?:our|the|this|it)\b/i.test(named) &&
         (title.test(named) || claim.test(sentence) || /\blocated at\b/i.test(sentence))) return ambiguous;
       const marked=/^([^:]{1,100}):\s*(.+)$/.exec(sentence);

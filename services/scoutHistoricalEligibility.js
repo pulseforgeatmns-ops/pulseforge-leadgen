@@ -66,7 +66,7 @@ const events=['scout_autonomous_candidate','scout_autonomous_identity_hold','sco
 function references(value) {
   if(!value) return [];
   const id=value.placeId || value.place_id;
-  return [value.candidateKey,value.candidateId,value.candidate_id,value.queueId,value.slot,
+  return [value.candidateKey,value.reviewTicketKey,value.candidateId,value.candidate_id,value.queueId,value.slot,
     value.identity?.candidateKey,value.identity?.place,value.identity?.business,typeof id==='string' && id ? hash(id) : null]
     .filter(x=>typeof x==='string' || typeof x==='number').map(String);
 }
@@ -75,6 +75,9 @@ function references(value) {
 // unresolved. A different explicit key plus a common domain is not a match.
 function recordKeys(raw) {
   const keys=[...references(raw),...references(raw?.candidate),...references(raw?.company)];
+  // Additional references are exclusion-only. They cannot assign work.
+  if(Array.isArray(raw?.reviewReferences))
+    keys.push(...raw.reviewReferences.filter(ref=>typeof ref==='string' && ref));
   const ref=raw?.identity;
   if(ref?.name && ref.domain && ref.premises)
     keys.push(JSON.stringify([ref.name,ref.domain,ref.premises]));
@@ -153,14 +156,14 @@ function historicalLookup(company,keys) {
 
 // Load only operator actions at in-flight boundaries. Reapplying the whole
 // prior-work policy here would reject this fence's own immutable receipts.
-async function loadOperatorReviews(db) {
+async function loadOperatorReviews(db,tenant=10) {
   const {rows}=await db.query(`SELECT payload FROM agent_actions
-    WHERE client_id=10 AND action_type='scout_acquisition_operator_review'`);
+    WHERE client_id=$1 AND action_type='scout_acquisition_operator_review'`,[tenant]);
   const find=historicalIndex(rows,r=>r.payload);
   const keys=new Set(),incomplete=new Set();
   for(const {payload} of rows) {
     if(!payload) continue;
-    for(const key of [payload.candidateKey,payload.identity?.candidateKey])
+    for(const key of [payload.candidateKey,payload.reviewTicketKey,payload.identity?.candidateKey])
       if(key) keys.add(key);
     const facts=profile(payload);
     if(facts && !facts.site) incomplete.add(facts.organization);

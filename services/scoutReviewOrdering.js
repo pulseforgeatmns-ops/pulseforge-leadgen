@@ -47,7 +47,15 @@ function orderedLocks(parameter,shared) {
     CROSS JOIN review_wait ORDER BY k
   )`;
 }
-const lockQuery=orderedLocks('$8',false);
+// Capture the transaction owning the exclusive locks. Subsequent
+// pending-row reads and writes require this same transaction ID.
+async function lockReview(db,tenant,request) {
+  const keys=reviewKeys(tenant,request);
+  const {rows:[state]}=await db.query(`WITH ${orderedLocks('$1',false)}
+    SELECT CASE WHEN count(*)>0 AND current_setting('transaction_isolation')='read committed'
+                THEN pg_current_xact_id()::text END AS xid FROM review_locks`,[keys]);
+  return state?.xid ?? null;
+}
 
 async function lockPromotion(db,tenant,row,ids) {
   const {lookup,facts}=historicalLookup(companyOf(row),ids.filter(Boolean).map(String));
@@ -70,4 +78,4 @@ async function confirmQueue(db,row,slot) {
   if((await loadOperatorReviews(db)).matches(row,ids))
     throw Object.assign(Error('Pending operator review'),{code:'scout_queue_operator_review'});
 }
-module.exports={lockQuery,reviewKeys,lockPromotion,confirmQueue};
+module.exports={lockReview,reviewKeys,lockPromotion,confirmQueue};

@@ -3,7 +3,6 @@
 const { classifyStatement, sentences } = require('./scoutQualificationPolarity');
 
 const axios = require('axios');
-const crypto = require('crypto');
 const {
   crawlWebsite,
   normalizeDomain,
@@ -322,8 +321,19 @@ async function acquireFacilityResearchAdmissionEvidence(candidate, context, { fe
     { classificationAdmitted: true, crawl });
 }
 
-function domainCandidateKey(domain) {
-  return crypto.createHash('sha256').update(`10:${String(domain || '').toLowerCase()}`).digest('hex');
+function reviewSubject(record, notes) {
+  const { facilityKey, unconfirmed } = require('./scoutPendingReview');
+  const discovery = parseNotesPayload(notes, 'discovery') || {};
+  const places = new Set([discovery.placeId, discovery.place_id, record.placeId, record.place_id].filter(Boolean));
+  const [placeId] = places;
+  const keys = new Set([discovery.candidateKey, record.candidateKey, record._scoutWorkMeta?.candidateKey,
+    placeId && require('./scoutCandidateTickets').candidateKey({placeId})].filter(Boolean));
+  if (places.size > 1 || keys.size > 1 || (placeId && typeof placeId !== 'string') ||
+      [...keys].some(key => typeof key !== 'string' || !key.trim())) throw unconfirmed();
+  const company = { name: record.company, domain: record.domain || record.website_url,
+    location: record.location, vertical: record.vertical, queueId: record.id, placeId };
+  company._operatorReviewCandidateKey = keys.size ? [...keys][0] : facilityKey(10, company);
+  return company;
 }
 
 function shouldAttemptResearch(state) {
@@ -450,14 +460,9 @@ async function attemptBuyerEvidenceCompletionBeforeBouncer(db, record, {
     telemetry.qualificationStillDeferred += 1;
     bumpReason(telemetry, deferral.reason || 'qualification_evidence_deferred');
     if (completionPayload.autonomousExhausted && deferral.reason === 'qualification_evidence_deferred') {
+      const company = reviewSubject(record, notes);
       const operatorPackage = buildOperatorReviewPackage({
-        company: {
-          name: record.company,
-          domain: record.domain,
-          location: record.location,
-          vertical: record.vertical,
-          _operatorReviewCandidateKey: domainCandidateKey(record.domain),
-        },
+        company,
         admissionContext: {
           ...admissionContext,
           tenantId: '10',
@@ -478,9 +483,14 @@ async function attemptBuyerEvidenceCompletionBeforeBouncer(db, record, {
             : null,
         },
       });
-      if (db?.query) {
-        await persistOperatorReviewAction(db, 10, operatorPackage);
+      const { unconfirmed } = require('./scoutPendingReview');
+      if (Number(clientId) !== 10 || Number(admissionContext.tenantId ?? 10) !== 10) throw unconfirmed();
+      if (record.id != null) operatorPackage.queueId = record.id;
+      if (company.placeId) {
+        operatorPackage.identity = { place: require('./scoutBoundedAcquisitionBudget').hash(company.placeId) };
       }
+      const persisted = await persistOperatorReviewAction(db, 10, operatorPackage);
+      if (!persisted?.actionId || typeof persisted.created !== 'boolean') throw unconfirmed();
       bumpReason(telemetry, 'operator_review_required');
       deferral = { reason: 'operator_review_required', terminalize: false };
     }

@@ -17,15 +17,24 @@ const frequency=/\b(?:week(?:end|day)s?|(?:mon|tues|wednes|thurs|fri|satur|sun)d
 const visiting=/\b(?:appointments?|tours?|reservations?|visits?|visitors?|visiting|admission|entry|access)\b/i;
 const hours=/\b(?:open|closed|closes?|closure|shut down|hours|unavailable)\b/i;
 const accessSubject=/^(?:we(?: are|['’]re)? (?:temporarily |currently )?(?:open|closed|shut|require|welcome|allow)|(?:our|the|an?|no|all) (?:(?:manufacturing|production|main|front|business|visitor|facility|plant|office) )?(?:facilit(?:y|ies)|office|plant|factory|warehouse|site|hours|appointments?|tours?|reservations?|visits?|visitors?|public|entrance|access)|visitors?|visits?|appointments?|tours?|office|facility|plant|open|closed|temporarily)\b/i;
-// A subjectless restriction belongs to the preceding decision. Keep it
-// intact across contrast markers, punctuation and visible block boundaries.
+// A limiting phrase can resume the prior decision through a pronoun,
+// a quantified noun phrase or an elliptical predicate. Recognize the
+// reference before splitting a page, sentence or coordinated clause.
 const contrast='(?:(?:and|but|yet|whereas|while|however|though)[, ]+)?';
-const reference='(?:(?:it|these|those|they|this|(?:the|those|these|such|this|that) (?:services?|purchases?|agreements?|contracts?|work)) (?:is|are|apply|applies) )?';
+const quantifier='(?:(?:all|both|each|either|some|none|most|any)(?: of)? )?';
+const subject='(?:it|they|this|that|these|those|(?:our|the|those|these|such|this|that|their) '+
+  '(?:services?|purchases?|agreements?|contracts?|orders?|arrangements?|decisions?|contractors?|work))';
+const reference='(?:'+quantifier+subject+' (?:is|are|apply|applies|remain|remains) '+
+  '|(?:we|it|they|he|she) (?:do|does) (?:so|this|that|it) )?';
 const limit='(?:only|solely|exclusively|strictly|just|specifically|entirely)';
-const scope=contrast+reference+'((?:'+limit+' )*(?:for|at|on behalf of|limited to|restricted to|to serve)|'+limit+' in)';
+const scope=contrast+reference+'((?:'+limit+' )*(?:for|at|on behalf of|limited to|restricted to|to serve|to benefit|to support|to cover)|'+limit+' in)';
+// A reference to an unresolved destination cannot stand as a separate
+// unrelated sentence and leave behind an unqualified affirmative prefix.
+const targetVerb='(?:benefits?|serves?|covers?|appl(?:y|ies) (?:'+limit+' )*to|supports?)';
+const dependent=new RegExp('^'+contrast+'(?:'+quantifier+subject+' '+targetVerb+' |(?:we|it|they) (?:do|does) (?:so|this|that)\\b)','i');
 const scopeStart=new RegExp('^'+scope+'\\b','i');
 function continuesScope(previous,next) {
-  return procurement.test(previous) && scopeStart.test(next.trim());
+  return procurement.test(previous) && (scopeStart.test(next.trim()) || dependent.test(next.trim()));
 }
 // Split at real sentence boundaries without breaking measurements into
 // independent facts. The returned slices retain the source punctuation.
@@ -240,6 +249,9 @@ const acquisition=/^(?:bought|buys?|purchases?|procures?|outsources?|contracts? 
 const hiring=/^(?:hires?|hired|hiring|engages?|engaged|engaging|contracts? with)$/i;
 const staffing=/\b(?:staff(?:ing)?|employees?|personnel|technicians?|workers?|headcount|jobs?|positions?|division|department|team|business unit|workforce)\b/i;
 const outward=/\b(?:to (?:provide|deliver|supply|perform|sell|service|serve)|(?:to|with) (?:(?:the|our|other|their) )?(?:clients?|tenants?|customers?|businesses|companies)|their (?:offices?|facilit(?:y|ies)|sites?|premises))\b/i;
+const cleaner='(?:'+supplier+'|compan(?:y|ies)|firms?)';
+const cleanerTask=new RegExp('^(?:'+service+' )?'+cleaner+' to clean (.+)$','i');
+const cleaningFirm=new RegExp('^'+service+' (?:compan(?:y|ies)|firms?)$','i');
 function decisionObject(object,verb,own) {
   if(outward.test(object)) return false;
   // Match the same predicate in either voice. Strip only a validated
@@ -254,9 +266,10 @@ function decisionObject(object,verb,own) {
   const [head,complement]=phrase.split(/\s+for\s+/i);
   const target=head.replace(/ (?:exclusively|solely|only)$/i,'').replace(determiner,'');
   if(staffing.test(target)) return false;
-  const cleaning=/^(\w+) to clean (.+)$/i.exec(target);
-  if(cleaning && hiring.test(action) && vendorObject.test(cleaning[1]))
-    return localBeneficiary(cleaning[2],own.premises,own);
+  const cleaning=cleanerTask.exec(target);
+  if(cleaning && hiring.test(action))
+    return localBeneficiary(cleaning[1],own.premises,own);
+  if(hiring.test(action) && cleaningFirm.test(target)) return true;
   const direct=servicePhrase.exec(target);
   const indirect=complement && servicePhrase.exec(purchaseComplement(complement));
   // A bare vendor or contract needs an explicit service complement.
@@ -277,10 +290,20 @@ function decisionObject(object,verb,own) {
 }
 // Parse on a working copy only. Neither this normalization nor distribution
 // of a shared verb/object is allowed to rewrite an evidence excerpt.
-const cadence=/\s+(?:(?:on (?:an? )?)?(?:daily|weekly|monthly|quarterly|annual|yearly|recurring)(?: basis)?|annually|regularly|(?:once|twice) (?:a|per) (?:day|week|month|quarter|year)|every (?:other )?(?:day|week|month|quarter|year))(?=$|[.,!?]| (?:for|at|from|and|on behalf of)\b)/gi;
-const constraint=new RegExp('(?:\\s*[,.;:—–(]\\s*|\\s+)'+scope+'\\s+','gi');
+const ones='(?:one|two|three|four|five|six|seven|eight|nine)';
+const interval='(?:[1-9][0-9]*|'+ones+'|ten|eleven|twelve|(?:thir|four|fif|six|seven|eigh|nine)teen|'+
+  '(?:twenty|thirty|forty|fifty|sixty|seventy|eighty|ninety)(?:[ -]'+ones+')?)';
+const period='(?:day|week|month|quarter|year)';
+const cadence=new RegExp('\\s+(?:(?:on (?:an? )?)?(?:daily|weekly|monthly|quarterly|annual|yearly|recurring)(?: basis)?'+
+  '|annually|regularly|(?:once|twice|'+interval+' times) (?:a|per) '+period+
+  '|(?:(?:once|twice) )?(?:every|each) (?:(?:other|'+interval+') )?'+period+'s?)'+
+  '(?=$|[.,!?;]| (?:for|at|from|and|on behalf of)\\b)','gi');
+const boundary='(?:\\s*[,.;:—–(]\\s*|\\s+)';
+const constraint=new RegExp(boundary+scope+'\\s+','gi');
+const allocationTarget=new RegExp(boundary+contrast+quantifier+subject+
+  ' '+targetVerb+'\\s+','gi');
 function decisionText(excerpt) {
-  return excerpt.replace(cadence,'').replace(constraint,(_,restriction)=>{
+  return excerpt.replace(cadence,'').replace(allocationTarget,' for ').replace(constraint,(_,restriction)=>{
     const prep=/(on behalf of|at|for)$/i.exec(restriction)?.[1] || 'for';
     return ' '+prep+' ';
   }).replace(/\)(?=[.!?]?$)/,'');
@@ -290,7 +313,8 @@ function purchaseItems(phrase,action,passive,own) {
   // Keep complements and scope separate. A merchant supplying a service
   // cannot donate that service to the purchase of a different object.
   const items=[];
-  const parts=phrase.split(/,\s*(?:and\s+)?|(?:^|\s+)and\s+/i);
+  const list=/^both .+\band\b/i.test(phrase) ? phrase.slice(5) : phrase;
+  const parts=list.split(/,\s*(?:and\s+)?|(?:^|\s+)and\s+/i);
   let pending=[],verb=action,subordinate=false;
   for(const [i,part] of parts.entries()) {
     let object=part.trim();
@@ -348,7 +372,7 @@ function purchasingAuthority(excerpt,own) {
       return object && (staffing.test(object) || serviceObjectOfPurchase.test(object))
         ? {veto:'indirect'} : null;
     }
-    return {business:own.business,actor,decisions,targets,premises:own.premises,excerpt};
+    return {business:own.business,actor,decisions,targets,premises:own.premises,predicate:line,excerpt};
   }
   if(allocation.test(line) && exclusive.test(line)) return {veto:'contradiction'};
   if(passive || destination || externalParty.test(actor)) return {veto:'indirect'};
