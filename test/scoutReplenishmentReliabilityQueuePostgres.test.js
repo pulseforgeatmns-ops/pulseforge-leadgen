@@ -119,6 +119,21 @@ for(const key of Object.keys(review026D))
 
 // Independent 026E. Separate restricted fixture per scenario. Every target uses a full identity card.
 // Independent 026F review. Values are expected verified handoffs, or due/claim counts for ticket probes.
+// Independent 026H. A scheduled 1 requires exactly one atomic handoff for the correct
+// business, 0 withholds it. A ticket 1 permits exactly one new claim, 0 permits none.
+// Every case runs with a pristine restricted database. Existing probes are unchanged.
+const review026H={
+  'batch-simple':1,'batch-joint':1,'batch-suffix':1,'batch-dotted':1,
+  'ticket-suffix':0,'ticket-dotted':0,'ticket-compass':0,'ticket-west':1,
+  'cycle-suffix':1,'cycle-dotted':1,'cycle-compass':1,'cycle-west':1,
+  'simple':1,'joint':1,'local-shipping':1,'local-postal':1,'conflicting-postal':0,
+  'location-here':1,'location-elsewhere':0,'headquarters-here':1,'headquarters-elsewhere':0,
+  'moved-body':0,'moved-footer':0,'buyer-inside':1,'buyer-landlord':0,'buyer-footer':0,
+  'physical-output':1,'simulation-only':0,
+};
+for(const key of Object.keys(review026H))
+  test('Independent 026H '+key,{timeout:120000},t=>fixture(t,true,false,'probe-h-'+key));
+
 // Independent 026G. Expected handoffs for scheduled probes and new claims for ticket probes.
 // Explicit expected operators prevent a protected success from standing in for a different business.
 const review026G={
@@ -1240,9 +1255,10 @@ async function fixture(t,intakeOnly,early=false,autonomous=false) {
     }
     const fCase=probe && probe.startsWith('f-') && probe.slice(2);
     const gCase=probe && probe.startsWith('g-') && probe.slice(2);
-    const eCase=gCase || fCase || (probe && probe.startsWith('e-') && probe.slice(2));
+    const hCase=probe && probe.startsWith('h-') && probe.slice(2);
+    const eCase=hCase || gCase || fCase || (probe && probe.startsWith('e-') && probe.slice(2));
     const eBatch=eCase && eCase.startsWith('batch-');
-    const eProtected=eBatch && ['batch-identical','batch-extended','batch-prior','batch-alias','batch-matched','batch-direction'].includes(eCase);
+    const eProtected=eBatch && ['batch-identical','batch-extended','batch-prior','batch-alias','batch-matched','batch-direction','batch-suffix','batch-dotted'].includes(eCase);
     if(eBatch) {
       const firstFive=[maple,...['Alder','Elm','Pine','Aspen'].map((label,i)=>({
         ...maple,id:'new-'+i,websiteUri:website('site-'+i),displayName:{text:label+' Works'},
@@ -1254,7 +1270,8 @@ async function fixture(t,intakeOnly,early=false,autonomous=false) {
         item.formattedAddress=item.formattedAddress.replace(' ',' North ');
       places.splice(0,places.length,...firstFive,cedar);
       if(eProtected) {
-        const previous=firstFive.map((item,i)=>({placeId:'prior-'+i,name:item.displayName.text,
+        const previous=firstFive.map((item,i)=>({placeId:'prior-'+i,
+          name:item.displayName.text+(hCase?(hCase==='batch-dotted'?', L.L.C.':', LLC'):''),
           domain:new URL(item.websiteUri).hostname,
           location:gCase==='batch-direction'?item.formattedAddress.replace(' North ',' N '):
             fCase==='batch-alias'?item.formattedAddress.replace(' Parkway,',' Pkwy,'):
@@ -1269,7 +1286,7 @@ async function fixture(t,intakeOnly,early=false,autonomous=false) {
       }
     }
     const eCycle=eCase && eCase.startsWith('cycle-');
-    const eHeld=eCycle && eCase!=='cycle-distinct' && gCase!=='cycle-south';
+    const eHeld=eCycle && eCase!=='cycle-distinct' && gCase!=='cycle-south' && hCase!=='cycle-west';
     const eRead=()=>q("SELECT * FROM scout_candidate_work WHERE tenant_id='10' AND search_fingerprint='old-search'");
     let eBefore;
     if(eProtected) {
@@ -1285,7 +1302,13 @@ async function fixture(t,intakeOnly,early=false,autonomous=false) {
         maple.formattedAddress=kind==='units'?'44 Elm Street, Building 2, Suite 7-A, Manchester, NH 03101':
           maple.formattedAddress.replace(' Elm ',kind==='reversed'?' N Elm ':' North Elm ');
       }
+      if(hCase && ['compass','west'].includes(kind))
+        maple.formattedAddress=maple.formattedAddress.replace(' Elm ',' Northeast Elm ');
       const raw={placeId:'old-id',name:'Maple Works',domain:'one.example.org',location:maple.formattedAddress};
+      if(hCase && kind==='suffix') raw.name+=', LLC';
+      if(hCase && kind==='dotted') raw.name+=', L.L.C.';
+      if(hCase && kind==='compass') raw.location=raw.location.replace(' Northeast ',' N.E. ');
+      if(hCase && kind==='west') raw.location=raw.location.replace(' Northeast ',' Northwest ');
       if(gCase && kind==='direction') raw.location=raw.location.replace(' North ',' N ');
       if(gCase && kind==='reversed') raw.location=raw.location.replace(' N ',' North ');
       if(gCase && kind==='south') raw.location=raw.location.replace(' North ',' South ');
@@ -1315,7 +1338,7 @@ async function fixture(t,intakeOnly,early=false,autonomous=false) {
         assert.deepEqual(await eRead(),eBefore);
         assert.equal(guard.attempts(),0);
         assert.equal(outbound,0);
-        const n=(gCase?review026G:fCase?review026F:review026E)[eCase];
+        const n=(hCase?review026H:gCase?review026G:fCase?review026F:review026E)[eCase];
         assert.deepEqual([summary.due,ticketResults[0].due,ticketResults[0].claims],[n,n,n]);
         return;
       }
@@ -1434,7 +1457,8 @@ async function fixture(t,intakeOnly,early=false,autonomous=false) {
           if(eProtected && item!==cedar) return {status:503,body:'Protected work must be skipped.'};
           const hours=item!==cedar && ['batch-open','batch-sunday'].includes(fCase)?
             '<p>Our office is '+(fCase==='batch-open'?'open':'closed')+' on Sundays.</p>':'';
-          const adverb=gCase==='batch-currently' && item!==cedar?'currently ':'';
+          const adverb=hCase==='batch-joint' && item!==cedar?'own and ':
+            gCase==='batch-currently' && item!==cedar?'currently ':'';
           const area=eCase==='batch-digits'?'50000':'50,000';
           return {status:200,body:'<section><h2>'+item.displayName.text+'</h2><address>'+item.formattedAddress+
             '</address></section><p>We '+adverb+'operate a manufacturing facility. Our facilities director manages janitorial contracts.</p>'+
@@ -1448,6 +1472,22 @@ async function fixture(t,intakeOnly,early=false,autonomous=false) {
           const both='<p>'+op+' '+buyer+'</p>';
           const text=line=>'<p>'+line+' '+buyer+'</p>';
           const body={
+            'simple':both,
+            'joint':text('We own and operate a manufacturing facility.'),
+            'local-shipping':text('We operate a manufacturing facility in Manchester and ship nationwide.'),
+            'local-postal':text('We operate a manufacturing facility in Manchester, NH 03101.'),
+            'conflicting-postal':text('We operate a manufacturing facility in Manchester, NH 03103.'),
+            'location-here':text('We operate a manufacturing facility at our Manchester location.'),
+            'location-elsewhere':text('We operate a manufacturing facility at our Nashua location.'),
+            'headquarters-here':text('We operate a manufacturing facility at our Manchester headquarters.'),
+            'headquarters-elsewhere':text('We operate a manufacturing facility at our Nashua headquarters.'),
+            'moved-body':both+'<p>We have moved our only manufacturing facility to Nashua.</p>',
+            'moved-footer':both+'<footer>We have moved our only manufacturing facility to Nashua.</footer>',
+            'buyer-inside':'<p>'+op+' Our facilities director has exclusive purchasing authority for janitorial services.</p>',
+            'buyer-landlord':'<p>'+op+' Our landlord has exclusive purchasing authority for janitorial services.</p>',
+            'buyer-footer':both+'<footer>Our landlord has exclusive purchasing authority for janitorial services.</footer>',
+            'physical-output':text('We operate a manufacturing facility that produces precision tools.'),
+            'simulation-only':text('We operate a manufacturing facility that exists only in a simulation.'),
             'operator':both,
             'operator-currently':text('We currently operate a manufacturing facility.'),
             'area-long':text('We operate a 50,000 square foot manufacturing facility.'),
@@ -1637,7 +1677,7 @@ async function fixture(t,intakeOnly,early=false,autonomous=false) {
       sub.diagnostic('REVIEW '+JSON.stringify({probe,status:result.status,reason:result.reason,...counts,
         searches,hunter,bouncer,companies,fetched,rejected,ticketResults,evidence,externalAttempts:guard.attempts()}));
       if(eCase) {
-        const expected=(gCase?review026G:fCase?review026F:review026E)[eCase];
+        const expected=(hCase?review026H:gCase?review026G:fCase?review026F:review026E)[eCase];
         const proof=await q(`SELECT p.email_verified AS verified,c.name AS company,
           (p.xmin=h.xmin AND c.xmin=h.xmin AND d.xmin=h.xmin AND o.xmin=h.xmin) AS atomic
           FROM acquisition_outbound_events h
