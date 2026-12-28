@@ -52,6 +52,7 @@ async function verify(originals) {
   return {packet,row,spec};
 }
 const valid=[
+  ['same worksite city without state',[section(),'<p>Our only manufacturing plant is in Manchester.</p>'+copy]],
   ['footer association', [copy+'<footer><h3>'+name+'</h3><address>'+address+'</address></footer>']],
   ['identical premises in two representations',[section()+copy+section(repeated)]],
   ['topic heading',[section()+'<main><h2>Production capabilities</h2>'+copy+'</main>']],

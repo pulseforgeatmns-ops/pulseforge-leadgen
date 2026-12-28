@@ -142,6 +142,10 @@ function inspect(page,company) {
   const cityStatement=/\b(?:facility|facilities|plant|factory|warehouse|operations)(?: is| are)?(?: located| based)? in ([A-Z][a-z'-]+(?: [A-Z][a-z'-]+){0,3})(?=\s*[,;.!?]|$)/g;
   for(const match of body.matchAll(cityStatement)) {
     const locality=words(match[1]).replace(/ new hampshire$/,'');
+    // A unit abbreviation can also end in a period. Unit consistency
+    // has already been checked above, including the full identifier.
+    if(/^(?:ste|suite|fl|floor|bldg|building|rm|room|unit|apt)$/.test(locality) &&
+       /^\s*\.?\s*#?\s*[a-z0-9]+(?:-[a-z0-9]+)*\b/i.test(body.slice(match.index+match[0].length))) continue;
     if(locality!==city(company.location)) return conflict;
   }
   for(const node of atoms) {
