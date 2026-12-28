@@ -106,6 +106,17 @@ for(const key of Object.keys(checks026C))
 test('SCOUT-P0-026D mixed durable dispositions before Cedar under competing workers',
   {timeout:120000},t=>fixture(t,true,false,'durable'));
 
+// Independent 026D review. Each case gets an isolated restricted-runtime fixture.
+const review026D={
+  'single':1, 'footer-only':1, 'repeat-footer':1, 'different-footer':0, 'topic-heading':1,
+  'two-pages':1, 'other-address-first':0, 'other-address-last':0,
+  'self':1, 'other-business':0,
+  'ticket-fresh':1, 'ticket-operator':0, 'ticket-reject':0, 'ticket-usage':0, 'ticket-terminal':0,
+  'cycle-reject':1, 'cycle-usage':1, 'cycle-terminal':1,
+};
+for(const key of Object.keys(review026D))
+  test('Independent 026D '+key,{timeout:120000},t=>fixture(t,true,false,'probe-d-'+key));
+
 async function fixture(t,intakeOnly,early=false,autonomous=false) {
   const server = await startDisposablePostgres('scout-queue-');
   assert.equal(new URL(server.connectionString).hostname,'127.0.0.1');
@@ -1185,6 +1196,35 @@ async function fixture(t,intakeOnly,early=false,autonomous=false) {
           [{candidateKey:ticketAPI.candidateKey({placeId}),company:'Maple Works'}]);
       }
     }
+    const reviewCase=probe && probe.startsWith('d-') && probe.slice(2);
+    const pairedCycle=reviewCase && reviewCase.startsWith('cycle-');
+    if(reviewCase && (pairedCycle || reviewCase.startsWith('ticket-'))) {
+      // Supply the exact same protected canonical identity to both entry points.
+      // Decision uses the same format as the published mixed-disposition test.
+      const candidateKey=ticketAPI.candidateKey({placeId:maple.id});
+      const kind=reviewCase.split('-')[1];
+      if(kind==='operator') await q("INSERT INTO agent_actions(client_id,action_type,payload,status) VALUES(10,'scout_acquisition_operator_review',$1,'pending')",[{candidateKey}]);
+      if(kind==='reject') await q("INSERT INTO acquisition_candidate_decisions(id,tenant_id,candidate_id,disposition,record,record_hash) VALUES('historical','10',$1,'reject','{}','historical')",[candidateKey]);
+      if(kind==='usage') await q(`INSERT INTO api_usage_events(id,tenant_id,provider,agent_name,operation,status,reserved_usd,pricing_basis,usage)
+        VALUES(gen_random_uuid(),10,'hunter','fixture','domain_search','ok',0.0245,'fixture',$1)`,
+        [{candidateKey,day:'2026-12-17',authority:'historic'}]);
+      if(kind==='terminal') await q(`INSERT INTO scout_unenriched(client_id,company,domain,website_url,location,vertical,source,enrichment_attempts,notes)
+        VALUES(10,'Maple Works','one.example.org',$1,$2,'manufacturer','max_buffer_replenishment',1,$3)`,
+        [maple.websiteUri,maple.formattedAddress,'Discovery | discovery: '+JSON.stringify({placeId:maple.id,candidateKey})+' | queue_terminal: {"reason":"exhausted"}']);
+      const store=await transfer('fresh-fingerprint',maple.id);
+      if(!pairedCycle) {
+        const summary=await require('../services/scoutQueueEligibilitySummary').loadScoutCandidateWorkSummary(db,10);
+        await tryClaim(store);
+        const outbound=(await q("SELECT * FROM acquisition_outbound_items")).length;
+        sub.diagnostic('D_TICKET '+JSON.stringify({reviewCase,summary,ticketResults,outbound,externalAttempts:guard.attempts()}));
+        assert.equal(guard.attempts(),0);
+        assert.equal(outbound,0);
+        const n=review026D[reviewCase];
+        assert.deepEqual([summary.due,ticketResults[0].due,ticketResults[0].claims],[n,n,n]);
+        return;
+      }
+      places.push(cedar);
+    }
     const extraCase=probe && probe.startsWith('c-') && probe.slice(2);
     const priorBatch=['prior-claims','prior-review-keys'].includes(extraCase);
     const aliasBatch=['aliases-suite','aliases-city'].includes(extraCase);
@@ -1263,6 +1303,32 @@ async function fixture(t,intakeOnly,early=false,autonomous=false) {
     sub.mock.method(web,'httpsTransport',async url=>{
       fetched.push(url.href);
       if(probe) {
+        if(reviewCase && url.href!==cedar.websiteUri) {
+          const loc=maple.formattedAddress;
+          const other='85 Oak Road, Nashua, NH 03060';
+          const card=at=>'<section><h2>Maple Works</h2><address>'+at+'</address></section>';
+          const buyer='Our facilities director manages janitorial contracts.';
+          const operations='We operate a manufacturing facility.';
+          const proof='<p>'+operations+' '+buyer+'</p>';
+          const foreign='<p>We operate a manufacturing facility at '+other+'. '+buyer+'</p>';
+          const verified='<p>Maple Works operates a manufacturing facility at '+loc+'. '+buyer+'</p>';
+          const intro=who=>card(loc)+'<p>We are '+who+', a leading manufacturer. '+operations+' '+buyer+'</p>';
+          const link='<a href="/locations">Locations</a>';
+          const first=url.pathname==='/';
+          const body={
+            'single':verified,
+            'footer-only':proof+'<footer>'+card(loc)+'</footer>',
+            'repeat-footer':verified+'<footer><address>'+loc+'</address></footer>',
+            'different-footer':verified+'<footer><address>'+other+'</address></footer>',
+            'topic-heading':'<h1>Maple Works</h1><h2>Capabilities</h2>'+verified,
+            'two-pages':first?proof+link:card(loc),
+            'other-address-first':first?foreign+link:card(loc),
+            'other-address-last':first?card(loc)+link:foreign,
+            'self':intro('Maple Works'),
+            'other-business':intro('Birch Machines'),
+          }[reviewCase];
+          return {status:200,body:body||verified};
+        }
         if(extraCase && url.href!==cedar.websiteUri) {
           const loc=maple.formattedAddress;
           const buyer='Our facilities director manages janitorial contracts.';
@@ -1371,6 +1437,32 @@ async function fixture(t,intakeOnly,early=false,autonomous=false) {
       const evidence=(await q('SELECT body FROM knowledge_evidence')).map(r=>r.body.statement);
       sub.diagnostic('REVIEW '+JSON.stringify({probe,status:result.status,reason:result.reason,...counts,
         searches,hunter,bouncer,companies,fetched,rejected,ticketResults,evidence,externalAttempts:guard.attempts()}));
+      if(reviewCase) {
+        const expected=review026D[reviewCase];
+        const proof=await q(`SELECT p.email_verified AS verified,c.name AS company,
+          (p.xmin=h.xmin AND c.xmin=h.xmin AND d.xmin=h.xmin AND o.xmin=h.xmin) AS atomic
+          FROM acquisition_outbound_events h
+          JOIN prospects p ON p.id::text=h.payload->>'prospectId'
+          JOIN companies c ON c.id=p.company_id
+          JOIN acquisition_candidate_decisions d ON d.id=h.payload->>'decisionId'
+          JOIN acquisition_outbound_events o ON o.event_type='scout_autonomous_outcome'
+            AND o.payload->>'fence'=h.payload->>'fence' AND o.payload->>'reason'='verified_internal_handoff'
+          WHERE h.event_type='scout_autonomous_handoff'`);
+        const exclusions=(await events('candidate_rejected')).filter(x=>x.attempted===false).map(x=>x.history.blockedBy);
+        sub.diagnostic('D_PROOF '+JSON.stringify({reviewCase,proof,exclusions}));
+        assert.equal(guard.attempts(),0);
+        assert.equal(counts.outbound,0);
+        assert.equal(searches,1);
+        assert.equal(counts.admissions,expected,'admissions');
+        assert.deepEqual([counts.prospects,counts.handoffs,hunter,bouncer],[expected,expected,expected,expected]);
+        assert.deepEqual(proof,expected?[{verified:true,company:pairedCycle?'Cedar Works':'Maple Works',atomic:true}]:[]);
+        if(pairedCycle) {
+          assert.equal(counts.attempts,1);
+          assert.equal(exclusions.length,1);
+          assert.deepEqual(fetched,[cedar.websiteUri,cedar.websiteUri]);
+        }
+        return;
+      }
       if(extraCase) {
         const holds=await events('identity_hold');
         const expected=checks026C[extraCase];
