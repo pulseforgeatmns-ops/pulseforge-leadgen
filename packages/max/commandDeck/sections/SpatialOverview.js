@@ -105,8 +105,8 @@ function buildDomainSnapshot(domainId, signals, model, presentation) {
     return {
       title: isPrivateLending ? 'Market monitoring' : 'Content intelligence',
       metrics: [
-        metric('Recommendations', signals.pendingCount || 0),
-        metric('Needs decision', pending.filter((item) => item.requiresOperatorDecision).length),
+        metric('Recommendations', signals.pendingCount),
+        metric('Needs decision', signals.pendingCount === null ? null : pending.filter((item) => item.requiresOperatorDecision).length),
       ],
     };
   }
@@ -154,7 +154,7 @@ async function composeSpatialOverview(input = {}) {
     missions,
     priorityQueue: model.priorityQueue || [],
     watchAlerts: model.watchAlerts || [],
-    pendingRecommendations: input.pendingRecommendations || [],
+    pendingRecommendations: input.pendingRecommendations,
     activeObjectives: input.activeObjectives || [],
     operatorBrief: input.operatorBrief || model.operatorBrief || null,
     hlaDomain,

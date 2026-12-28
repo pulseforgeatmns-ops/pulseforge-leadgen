@@ -79,8 +79,14 @@ async function tableColumns(tableName) {
   return tableColumnCache.get(tableName);
 }
 
-function ensureProspectSetterAssignmentSchema() {
+function ensureProspectSetterAssignmentSchema(db = pool, { ownerPreparation = false } = {}) {
   if (require('../utils/runtimeSchema').managedSchema()) return Promise.resolve();
+  if (process.env.PF_PREPARED_RUNTIME_SCHEMA === '1') {
+    return require('../utils/preparedRuntimeSchema').requireColumns(db, 'prospects',
+      ['assigned_setter_id']);
+  }
+  if (ownerPreparation) return db.query(`ALTER TABLE prospects
+    ADD COLUMN IF NOT EXISTS assigned_setter_id INTEGER REFERENCES users(id)`);
   if (!prospectSetterAssignmentSchemaPromise) {
     prospectSetterAssignmentSchemaPromise = pool.query(`
       ALTER TABLE prospects
@@ -93,8 +99,16 @@ function ensureProspectSetterAssignmentSchema() {
   return prospectSetterAssignmentSchemaPromise;
 }
 
-function ensureAgentLogStatusSchema() {
+function ensureAgentLogStatusSchema(db = pool, { ownerPreparation = false } = {}) {
   if (require('../utils/runtimeSchema').managedSchema()) return Promise.resolve();
+  if (process.env.PF_PREPARED_RUNTIME_SCHEMA === '1') {
+    return require('../utils/preparedRuntimeSchema').requireConstraint(db, 'agent_log',
+      'agent_log_status_check');
+  }
+  if (ownerPreparation) return db.query(`ALTER TABLE agent_log
+    DROP CONSTRAINT IF EXISTS agent_log_status_check,
+    ADD CONSTRAINT agent_log_status_check
+      CHECK (status IN ('success', 'failed', 'skipped', 'pending', 'completed', 'posted', 'in_progress'))`);
   if (!agentLogStatusSchemaPromise) {
     agentLogStatusSchemaPromise = pool.query(`
       ALTER TABLE agent_log
@@ -109,8 +123,29 @@ function ensureAgentLogStatusSchema() {
   return agentLogStatusSchemaPromise;
 }
 
-function ensureLinkedInSlotTestSchema() {
+function ensureLinkedInSlotTestSchema(db = pool, { ownerPreparation = false } = {}) {
   if (require('../utils/runtimeSchema').managedSchema()) return Promise.resolve();
+  if (process.env.PF_PREPARED_RUNTIME_SCHEMA === '1') {
+    const ready = require('../utils/preparedRuntimeSchema');
+    return ready.requireColumns(db, 'pending_comments',
+      ['slot', 'format', 'posted_at', 'stats'])
+      .then(() => ready.requireConstraint(db, 'pending_comments', 'pending_comments_slot_check'));
+  }
+  if (ownerPreparation) return (async () => {
+    await db.query(`ALTER TABLE pending_comments
+      ADD COLUMN IF NOT EXISTS slot INTEGER,
+      ADD COLUMN IF NOT EXISTS format TEXT,
+      ADD COLUMN IF NOT EXISTS posted_at TIMESTAMPTZ,
+      ADD COLUMN IF NOT EXISTS stats JSONB`);
+    await db.query(`DO $$ BEGIN
+      IF NOT EXISTS (SELECT 1 FROM pg_constraint
+        WHERE conname = 'pending_comments_slot_check'
+          AND conrelid = 'pending_comments'::regclass) THEN
+        ALTER TABLE pending_comments ADD CONSTRAINT pending_comments_slot_check
+          CHECK (slot IS NULL OR slot IN (1, 2));
+      END IF;
+    END $$;`);
+  })();
   if (!linkedinSlotTestSchemaPromise) {
     linkedinSlotTestSchemaPromise = (async () => {
       await pool.query(`
@@ -294,6 +329,14 @@ router.post('/api/clients/active', requireOperator, async (req, res) => {
     const active = clients.find(c => Number(c.id) === Number(clientId));
     if (!active) {
       return res.status(404).json({ error: 'Client not found' });
+    }
+    if (String(req.session?.active_client_id) !== String(clientId)) {
+      try {
+        await require('../utils/sessionLifecycle').invalidateReviewChallengesForSession(
+          req, 'invalidated_tenant');
+      } catch {
+        return res.status(503).json({ error: 'review_challenge_invalidation_unavailable' });
+      }
     }
     req.session.active_client_id = clientId;
     let workspace = null;
@@ -3101,4 +3144,9 @@ router.get(['/api/mira/context', '/api/mira/context/:secret'], requireMiraContex
   }
 });
 
+router.prepareRuntimeSchema = async (db = pool, options = {}) => {
+  await ensureProspectSetterAssignmentSchema(db, options);
+  await ensureAgentLogStatusSchema(db, options);
+  await ensureLinkedInSlotTestSchema(db, options);
+};
 module.exports = router;

@@ -1,0 +1,79 @@
+{
+  "target": "d7d147040dc14c1d8b4d46c055c6a7459b84a801 c63f29e6d28062bffced95a85d81136f0758514a",
+  "attempts": {
+    "baseZ": {
+      "rawExit": 128,
+      "lanes": {}
+    },
+    "baseZ2": {
+      "rawExit": 0,
+      "lanes": {
+        "acceptance": 0,
+        "external": 0,
+        "knowledge": 0,
+        "tenants": 0
+      }
+    },
+    "red1": {
+      "rawExit": 1,
+      "lanes": {
+        "desktop": 0,
+        "sources": 1,
+        "tablet": 0
+      }
+    },
+    "red2": {
+      "rawExit": 1,
+      "lanes": {
+        "desktop": 1,
+        "sources": 1,
+        "tablet": 1
+      }
+    },
+    "red3": {
+      "rawExit": 1,
+      "lanes": {
+        "desktop": 1,
+        "sources": 1,
+        "tablet": 1
+      }
+    },
+    "red4": {
+      "rawExit": 1,
+      "lanes": {
+        "desktop": 1,
+        "sources": 1,
+        "tablet": 1
+      }
+    }
+  },
+  "independent": [
+    {
+      "id": 1,
+      "campaigns": 0,
+      "pending": 0,
+      "recs": 0,
+      "sites": 0,
+      "blueprints": 0,
+      "business": 0
+    },
+    {
+      "id": 10,
+      "campaigns": 2,
+      "pending": 2,
+      "recs": 2,
+      "sites": 1,
+      "blueprints": 1,
+      "business": 1
+    },
+    {
+      "id": 110,
+      "campaigns": 1,
+      "pending": 1,
+      "recs": 1,
+      "sites": 2,
+      "blueprints": 1,
+      "business": 0
+    }
+  ]
+}

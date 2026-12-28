@@ -1,0 +1,366 @@
+TAP version 13
+# disposable-postgres server_version=18.7 (Debian 18.7-1.pgdg13+5) major=18 expected=18 suite=workspace007x-
+# Subtest: 008A | independent source truth through restricted Express
+    # Subtest: physical versions, sequences, protected and outbound history
+    not ok 1 - physical versions, sequences, protected and outbound history
+      ---
+      duration_ms: 92.070397
+      type: 'test'
+      location: 'scripts/qualification008a/brief.test.cjs:215:11'
+      failureType: 'testCodeFailure'
+      error: |-
+        Expected values to be strictly deep-equal:
+        + actual - expected
+
+        + [
+        +   'command_deck_domain_priority'
+        + ]
+        - []
+
+      code: 'ERR_ASSERTION'
+      name: 'AssertionError'
+      expected:
+      actual:
+        0: 'command_deck_domain_priority'
+      operator: 'deepStrictEqual'
+      stack: |-
+        TestContext.<anonymous> (scripts/qualification008a/brief.test.cjs:135:12)
+        process.processTicksAndRejections (node:internal/process/task_queues:103:5)
+        async Test.run (node:internal/test_runner/test:1054:7)
+        async TestContext.<anonymous> (scripts/qualification008a/brief.test.cjs:215:3)
+        async Test.run (node:internal/test_runner/test:1054:7)
+        async startSubtestAfterBootstrap (node:internal/test_runner/harness:296:3)
+      ...
+    # Subtest: unbound outcomes never borrow publication outcomes or report zero
+    not ok 2 - unbound outcomes never borrow publication outcomes or report zero
+      ---
+      duration_ms: 1.899469
+      type: 'test'
+      location: 'scripts/qualification008a/brief.test.cjs:216:11'
+      failureType: 'testCodeFailure'
+      error: |-
+        Expected values to be strictly deep-equal:
+        + actual - expected
+
+          {
+        +   count: 0,
+        +   status: 'Empty'
+        -   count: null,
+        -   status: 'Unavailable'
+          }
+
+      code: 'ERR_ASSERTION'
+      name: 'AssertionError'
+      expected:
+        status: 'Unavailable'
+        count: ~
+      actual:
+        status: 'Empty'
+        count: 0
+      operator: 'deepStrictEqual'
+      stack: |-
+        TestContext.<anonymous> (scripts/qualification008a/brief.test.cjs:217:12)
+        Test.runInAsyncScope (node:async_hooks:214:14)
+        Test.run (node:internal/test_runner/test:1047:25)
+        Test.start (node:internal/test_runner/test:944:17)
+        TestContext.test (node:internal/test_runner/test:373:20)
+        TestContext.<anonymous> (scripts/qualification008a/brief.test.cjs:216:11)
+        process.processTicksAndRejections (node:internal/process/task_queues:103:5)
+        async Test.run (node:internal/test_runner/test:1054:7)
+        async startSubtestAfterBootstrap (node:internal/test_runner/harness:296:3)
+      ...
+    # Subtest: campaign loss is not zero on any authenticated surface
+    not ok 3 - campaign loss is not zero on any authenticated surface
+      ---
+      duration_ms: 0.818806
+      type: 'test'
+      location: 'scripts/qualification008a/brief.test.cjs:220:11'
+      failureType: 'testCodeFailure'
+      error: |-
+        active
+        + actual - expected
+
+          {
+        +   count: 0,
+        +   status: 'Empty'
+        -   count: null,
+        -   status: 'Unavailable'
+          }
+
+      code: 'ERR_ASSERTION'
+      name: 'AssertionError'
+      expected:
+        status: 'Unavailable'
+        count: ~
+      actual:
+        status: 'Empty'
+        count: 0
+      operator: 'deepStrictEqual'
+      stack: |-
+        TestContext.<anonymous> (scripts/qualification008a/brief.test.cjs:221:62)
+        Test.runInAsyncScope (node:async_hooks:214:14)
+        Test.run (node:internal/test_runner/test:1047:25)
+        Test.start (node:internal/test_runner/test:944:17)
+        TestContext.test (node:internal/test_runner/test:373:20)
+        TestContext.<anonymous> (scripts/qualification008a/brief.test.cjs:220:11)
+        process.processTicksAndRejections (node:internal/process/task_queues:103:5)
+        async Test.run (node:internal/test_runner/test:1054:7)
+        async startSubtestAfterBootstrap (node:internal/test_runner/harness:296:3)
+      ...
+    # Subtest: missing intelligence cannot start onboarding or unlock Max
+    not ok 4 - missing intelligence cannot start onboarding or unlock Max
+      ---
+      duration_ms: 0.717779
+      type: 'test'
+      location: 'scripts/qualification008a/brief.test.cjs:225:11'
+      failureType: 'testCodeFailure'
+      error: |-
+        Expected values to be strictly equal:
+        + actual - expected
+
+        + 'Not Started'
+        - 'Unavailable'
+
+      code: 'ERR_ASSERTION'
+      name: 'AssertionError'
+      expected: 'Unavailable'
+      actual: 'Not Started'
+      operator: 'strictEqual'
+      stack: |-
+        TestContext.<anonymous> (scripts/qualification008a/brief.test.cjs:226:12)
+        Test.runInAsyncScope (node:async_hooks:214:14)
+        Test.run (node:internal/test_runner/test:1047:25)
+        Test.start (node:internal/test_runner/test:944:17)
+        TestContext.test (node:internal/test_runner/test:373:20)
+        TestContext.<anonymous> (scripts/qualification008a/brief.test.cjs:225:11)
+        process.processTicksAndRejections (node:internal/process/task_queues:103:5)
+        async Test.run (node:internal/test_runner/test:1054:7)
+        async startSubtestAfterBootstrap (node:internal/test_runner/harness:296:3)
+      ...
+    # Subtest: interrupted and denied reads retain independent positive evidence
+    not ok 5 - interrupted and denied reads retain independent positive evidence
+      ---
+      duration_ms: 0.663522
+      type: 'test'
+      location: 'scripts/qualification008a/brief.test.cjs:239:11'
+      failureType: 'testCodeFailure'
+      error: |-
+        42501
+        + actual - expected
+
+        + undefined
+        - {
+        -   count: null,
+        -   status: 'Unavailable'
+        - }
+
+      code: 'ERR_ASSERTION'
+      name: 'AssertionError'
+      expected:
+        status: 'Unavailable'
+        count: ~
+      operator: 'deepStrictEqual'
+      stack: |-
+        TestContext.<anonymous> (scripts/qualification008a/brief.test.cjs:242:14)
+        Test.runInAsyncScope (node:async_hooks:214:14)
+        Test.run (node:internal/test_runner/test:1047:25)
+        Test.start (node:internal/test_runner/test:944:17)
+        TestContext.test (node:internal/test_runner/test:373:20)
+        TestContext.<anonymous> (scripts/qualification008a/brief.test.cjs:239:11)
+        process.processTicksAndRejections (node:internal/process/task_queues:103:5)
+        async Test.run (node:internal/test_runner/test:1054:7)
+        async startSubtestAfterBootstrap (node:internal/test_runner/harness:296:3)
+      ...
+    # Subtest: both orders, empty, scoped recovery, restart and lifecycle floor
+    ok 6 - both orders, empty, scoped recovery, restart and lifecycle floor
+      ---
+      duration_ms: 0.708716
+      type: 'test'
+      ...
+    # Subtest: same Max conversation refreshes source status on each question
+    not ok 7 - same Max conversation refreshes source status on each question
+      ---
+      duration_ms: 0.370603
+      type: 'test'
+      location: 'scripts/qualification008a/brief.test.cjs:257:11'
+      failureType: 'testCodeFailure'
+      error: |-
+        Expected values to be strictly deep-equal:
+        + actual - expected
+
+        + undefined
+        - {
+        -   count: null,
+        -   status: 'Unavailable'
+        - }
+
+      code: 'ERR_ASSERTION'
+      name: 'AssertionError'
+      expected:
+        status: 'Unavailable'
+        count: ~
+      operator: 'deepStrictEqual'
+      stack: |-
+        TestContext.<anonymous> (scripts/qualification008a/brief.test.cjs:259:12)
+        Test.runInAsyncScope (node:async_hooks:214:14)
+        Test.run (node:internal/test_runner/test:1047:25)
+        Test.start (node:internal/test_runner/test:944:17)
+        TestContext.test (node:internal/test_runner/test:373:20)
+        TestContext.<anonymous> (scripts/qualification008a/brief.test.cjs:257:11)
+        process.processTicksAndRejections (node:internal/process/task_queues:103:5)
+        async Test.run (node:internal/test_runner/test:1054:7)
+        async startSubtestAfterBootstrap (node:internal/test_runner/harness:296:3)
+      ...
+    # Subtest: pending comments, legitimate zero and unavailable Max answer
+    not ok 8 - pending comments, legitimate zero and unavailable Max answer
+      ---
+      duration_ms: 0.787835
+      type: 'test'
+      location: 'scripts/qualification008a/brief.test.cjs:264:11'
+      failureType: 'testCodeFailure'
+      error: |-
+        Expected values to be strictly equal:
+
+        undefined !== 2
+
+      code: 'ERR_ASSERTION'
+      name: 'AssertionError'
+      expected: 2
+      operator: 'strictEqual'
+      stack: |-
+        TestContext.<anonymous> (scripts/qualification008a/brief.test.cjs:268:12)
+        Test.runInAsyncScope (node:async_hooks:214:14)
+        Test.run (node:internal/test_runner/test:1047:25)
+        Test.start (node:internal/test_runner/test:944:17)
+        TestContext.test (node:internal/test_runner/test:373:20)
+        TestContext.<anonymous> (scripts/qualification008a/brief.test.cjs:264:11)
+        process.processTicksAndRejections (node:internal/process/task_queues:103:5)
+        async Test.run (node:internal/test_runner/test:1054:7)
+        async startSubtestAfterBootstrap (node:internal/test_runner/harness:296:3)
+      ...
+    # Subtest: unavailable recommendations have no false zero or steady summary
+    not ok 9 - unavailable recommendations have no false zero or steady summary
+      ---
+      duration_ms: 1.166256
+      type: 'test'
+      location: 'scripts/qualification008a/brief.test.cjs:273:11'
+      failureType: 'testCodeFailure'
+      error: |-
+        Expected values to be strictly deep-equal:
+        + actual - expected
+
+          [
+        +   0,
+        +   0
+        -   null,
+        -   null
+          ]
+
+      code: 'ERR_ASSERTION'
+      name: 'AssertionError'
+      expected:
+        0: ~
+        1: ~
+      actual:
+        0: 0
+        1: 0
+      operator: 'deepStrictEqual'
+      stack: |-
+        TestContext.<anonymous> (scripts/qualification008a/brief.test.cjs:276:14)
+        Test.runInAsyncScope (node:async_hooks:214:14)
+        Test.run (node:internal/test_runner/test:1047:25)
+        Test.start (node:internal/test_runner/test:944:17)
+        TestContext.test (node:internal/test_runner/test:373:20)
+        TestContext.<anonymous> (scripts/qualification008a/brief.test.cjs:273:11)
+        process.processTicksAndRejections (node:internal/process/task_queues:103:5)
+        async Test.run (node:internal/test_runner/test:1054:7)
+        async startSubtestAfterBootstrap (node:internal/test_runner/harness:296:3)
+      ...
+    # Subtest: recommended direction and exact tenant-client scope
+    not ok 10 - recommended direction and exact tenant-client scope
+      ---
+      duration_ms: 0.878404
+      type: 'test'
+      location: 'scripts/qualification008a/brief.test.cjs:281:11'
+      failureType: 'testCodeFailure'
+      error: |-
+        Expected values to be strictly deep-equal:
+        + actual - expected
+
+          [
+        +   'Content recommendation',
+        +   'Content recommendation',
+        +   'Content recommendation'
+        -   'Check the comparison',
+        -   'Review the field guide'
+          ]
+
+      code: 'ERR_ASSERTION'
+      name: 'AssertionError'
+      expected:
+        0: 'Check the comparison'
+        1: 'Review the field guide'
+      actual:
+        0: 'Content recommendation'
+        1: 'Content recommendation'
+        2: 'Content recommendation'
+      operator: 'deepStrictEqual'
+      stack: |-
+        TestContext.<anonymous> (scripts/qualification008a/brief.test.cjs:283:14)
+        Test.runInAsyncScope (node:async_hooks:214:14)
+        Test.run (node:internal/test_runner/test:1047:25)
+        Test.start (node:internal/test_runner/test:944:17)
+        TestContext.test (node:internal/test_runner/test:373:20)
+        TestContext.<anonymous> (scripts/qualification008a/brief.test.cjs:281:11)
+        process.processTicksAndRejections (node:internal/process/task_queues:103:5)
+        async Test.run (node:internal/test_runner/test:1054:7)
+        async startSubtestAfterBootstrap (node:internal/test_runner/harness:296:3)
+      ...
+    # Subtest: Sketch distinguishes unavailable from empty and scoped binding
+    not ok 11 - Sketch distinguishes unavailable from empty and scoped binding
+      ---
+      duration_ms: 0.523503
+      type: 'test'
+      location: 'scripts/qualification008a/brief.test.cjs:287:11'
+      failureType: 'testCodeFailure'
+      error: |-
+        Expected values to be strictly equal:
+        + actual - expected
+
+        + undefined
+        - 'Unavailable'
+
+      code: 'ERR_ASSERTION'
+      name: 'AssertionError'
+      expected: 'Unavailable'
+      operator: 'strictEqual'
+      stack: |-
+        TestContext.<anonymous> (scripts/qualification008a/brief.test.cjs:288:12)
+        Test.runInAsyncScope (node:async_hooks:214:14)
+        Test.run (node:internal/test_runner/test:1047:25)
+        Test.start (node:internal/test_runner/test:944:17)
+        TestContext.test (node:internal/test_runner/test:373:20)
+        TestContext.<anonymous> (scripts/qualification008a/brief.test.cjs:287:11)
+        process.processTicksAndRejections (node:internal/process/task_queues:103:5)
+        async Test.run (node:internal/test_runner/test:1054:7)
+        async startSubtestAfterBootstrap (node:internal/test_runner/harness:296:3)
+      ...
+    1..11
+not ok 1 - 008A | independent source truth through restricted Express
+  ---
+  duration_ms: 10761.418827
+  type: 'test'
+  location: 'scripts/qualification008a/brief.test.cjs:151:23'
+  failureType: 'subtestsFailed'
+  error: '10 subtests failed'
+  code: 'ERR_TEST_FAILURE'
+  ...
+1..1
+# tests 12
+# suites 0
+# pass 1
+# fail 11
+# cancelled 0
+# skipped 0
+# todo 0
+# duration_ms 10874.836133

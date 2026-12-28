@@ -44,6 +44,10 @@ async function getAccessToken() {
 // ── SCHEMA MIGRATION ───────────────────────────────────────────────────
 async function ensureSchema() {
   if (require('./utils/runtimeSchema').managedSchema()) return;
+  if (process.env.PF_PREPARED_RUNTIME_SCHEMA === '1') {
+    return require('./utils/preparedRuntimeSchema').requireColumns(pool,
+      'companies', ['last_review_check']);
+  }
   await pool.query(
     `ALTER TABLE companies ADD COLUMN IF NOT EXISTS last_review_check TIMESTAMPTZ`
   );
@@ -337,7 +341,7 @@ async function main() {
   console.log(`[Vera] Done — ${totalNew} new reviews, ${totalDrafted} drafts saved.`);
 }
 
-module.exports = { run: main };
+module.exports = { run: main, ensureSchema };
 
 if (require.main === module) {
   main().catch(async err => {

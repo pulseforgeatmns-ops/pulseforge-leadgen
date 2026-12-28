@@ -1,0 +1,1152 @@
+{
+  "desktop": {
+    "browser": {
+      "blank": {
+        "approvals": "↗\nProspects\n2 new in the last 24 hours. 2 warm and 0 booked in your open pipeline.\n2 open\n◎\nGoogle Ads\nGoogle Ads data is unavailable for this workspace. Ask me to check the connection.\nUnavailable\n◇\nNeeds your approval\nNo content is waiting for approval.\n0 pending\n◎\nRecord outcome\nReport a real-world lifecycle or revenue outcome with preview before anything changes.\nGoverned",
+        "clients": "CLIENT OBJECTIVES\n1\nTRACKED OBJECTIVES\n1\nNEEDS ATTENTION\nWHAT MAX SEES\n1 needs attention\nSynthetic Objective One\nCLIENT OBJECTIVES\nSynthetic Objective One\nACTIVE",
+        "content": "CONTENT INTELLIGENCE\n0\nRECOMMENDATIONS\n0\nNEEDS DECISION\nWHAT MAX SEES\nContent channels monitored",
+        "note": "Content steady"
+      },
+      "blocked": [
+        "net::ERR_FAILED",
+        "net::ERR_FAILED",
+        "net::ERR_FAILED",
+        "net::ERR_FAILED",
+        "net::ERR_FAILED",
+        "net::ERR_FAILED",
+        "net::ERR_FAILED",
+        "net::ERR_FAILED"
+      ],
+      "errors": [],
+      "full": {
+        "approvals": "↗\nProspects\n2 new in the last 24 hours. 2 warm and 0 booked in your open pipeline.\n2 open\n◎\nGoogle Ads\nGoogle Ads data is unavailable for this workspace. Ask me to check the connection.\nUnavailable\n◇\nNeeds your approval\n2 content items are ready for your review.\n2 pending\n◎\nRecord outcome\nReport a real-world lifecycle or revenue outcome with preview before anything changes.\nGoverned",
+        "clients": "CLIENT OBJECTIVES\n1\nTRACKED OBJECTIVES\n1\nNEEDS ATTENTION\nWHAT MAX SEES\n1 needs attention\nSynthetic Objective Ten\nCLIENT OBJECTIVES\nSynthetic Objective Ten\nACTIVE\nOpen Sketch Studio",
+        "content": "CONTENT INTELLIGENCE\n2\nRECOMMENDATIONS\n2\nNEEDS DECISION\nWHAT MAX SEES\nPaige has a recommendation\nRECOMMENDATIONS\nReview the field guide\nPENDING\nCheck the comparison\nREFINED",
+        "note": "2 recommendations ready"
+      },
+      "missing": {
+        "approvals": "↗\nProspects\n2 new in the last 24 hours. 2 warm and 0 booked in your open pipeline.\n2 open\n◎\nGoogle Ads\nGoogle Ads data is unavailable for this workspace. Ask me to check the connection.\nUnavailable\n◇\nNeeds your approval\nThe content approval queue is temporarily unavailable.\nUnavailable\n◎\nRecord outcome\nReport a real-world lifecycle or revenue outcome with preview before anything changes.\nGoverned",
+        "clients": "CLIENT OBJECTIVES\n1\nTRACKED OBJECTIVES\n1\nNEEDS ATTENTION\nWHAT MAX SEES\n1 needs attention\nSynthetic Objective Ten\nCLIENT OBJECTIVES\nSynthetic Objective Ten\nACTIVE\nSketch site information unavailable",
+        "content": "WHAT MAX SEES\nContent recommendations unavailable",
+        "note": "Content recommendations unavailable"
+      },
+      "restored": {
+        "approvals": "↗\nProspects\n2 new in the last 24 hours. 2 warm and 0 booked in your open pipeline.\n2 open\n◎\nGoogle Ads\nGoogle Ads data is unavailable for this workspace. Ask me to check the connection.\nUnavailable\n◇\nNeeds your approval\n2 content items are ready for your review.\n2 pending\n◎\nRecord outcome\nReport a real-world lifecycle or revenue outcome with preview before anything changes.\nGoverned",
+        "clients": "CLIENT OBJECTIVES\n1\nTRACKED OBJECTIVES\n1\nNEEDS ATTENTION\nWHAT MAX SEES\n1 needs attention\nSynthetic Objective Ten\nCLIENT OBJECTIVES\nSynthetic Objective Ten\nACTIVE\nOpen Sketch Studio",
+        "content": "CONTENT INTELLIGENCE\n2\nRECOMMENDATIONS\n2\nNEEDS DECISION\nWHAT MAX SEES\nPaige has a recommendation\nRECOMMENDATIONS\nReview the field guide\nPENDING\nCheck the comparison\nREFINED",
+        "note": "2 recommendations ready"
+      },
+      "version": "Chrome/156.0.8078.79",
+      "viewport": {
+        "height": 900,
+        "width": 1440
+      }
+    },
+    "home-initial": {
+      "data": {
+        "action": "Begin Client Intelligence",
+        "body": "Let's begin by understanding your business.\n\nThe first step is completing Client Intelligence.\n\nEverything I learn from you becomes the foundation for prospecting, reasoning, and recommendations.",
+        "text": "WorkspaceProvisionedBusiness BlueprintNot StartedAIMNo DocumentsProspects2Campaigns0Knowledge0OutcomesUnavailable",
+        "visibleActions": [
+          "Begin Client Intelligence"
+        ]
+      },
+      "homeErrors": [
+        "request blocked before transport cdn.jsdelivr.net"
+      ]
+    },
+    "home-missing": {
+      "data": {
+        "action": null,
+        "body": "Your onboarding status is temporarily unavailable. Please check again later.",
+        "text": "WorkspaceProvisionedBusiness BlueprintUnavailableAIMNo DocumentsProspects2CampaignsUnavailableKnowledge0OutcomesUnavailable",
+        "visibleActions": []
+      },
+      "homeErrors": [
+        "request blocked before transport cdn.jsdelivr.net",
+        "request blocked before transport cdn.jsdelivr.net"
+      ]
+    }
+  },
+  "observations": {
+    "cancelled": {
+      "active_client_id": 10,
+      "blueprint": {
+        "approved": true,
+        "present": true
+      },
+      "cta": {
+        "href": "/aim",
+        "label": "Open Acquisition Intelligence"
+      },
+      "error": null,
+      "gates": {
+        "aim": {
+          "key": "no_documents",
+          "label": "No Documents"
+        },
+        "blueprintApproved": true,
+        "cta": {
+          "href": "/aim",
+          "label": "Open Acquisition Intelligence"
+        },
+        "failure": {
+          "code": "no_aim",
+          "message": "Your Acquisition Intelligence\nModel has not been published."
+        },
+        "max": {
+          "code": "max_locked",
+          "message": "I don't know enough yet.\n\nComplete Client Intelligence\nand publish your Acquisition\nIntelligence Model first.",
+          "unlocked": false
+        },
+        "maxUnlocked": false,
+        "outreach": {
+          "checks": {
+            "aimPublished": false,
+            "campaignApproved": false,
+            "domainHealthy": false,
+            "prospectApproved": false,
+            "sendingCapacityAvailable": false
+          },
+          "message": "AIM is not published. No prospect has been approved. Domain is not healthy. Sending capacity is not available. Campaign is not approved.",
+          "missing": [
+            "aimPublished",
+            "prospectApproved",
+            "domainHealthy",
+            "sendingCapacityAvailable",
+            "campaignApproved"
+          ],
+          "unlocked": false
+        },
+        "passwordChangeRequired": false,
+        "scoutUnlocked": false
+      },
+      "greeting": null,
+      "knowledge": [],
+      "lifecycle": {
+        "label": "Campaign Active",
+        "stage": "campaign_active"
+      },
+      "message": null,
+      "mission": null,
+      "ok": true,
+      "publishedAim": null,
+      "reasoning": {
+        "hasBlueprint": true,
+        "hasMission": false,
+        "hasPublishedAim": false,
+        "hasTenant": true,
+        "hasUser": true,
+        "hasWorkspace": true,
+        "knowledgeCount": 0,
+        "readyForOnboarding": false
+      },
+      "runtime": {
+        "aim": "No Documents",
+        "blueprint": "Approved",
+        "campaigns": null,
+        "knowledge": 0,
+        "outcomes": null,
+        "prospects": 2,
+        "workspace": "Provisioned"
+      },
+      "spec": "SPEC-115",
+      "status": {
+        "aim": {
+          "inProgress": false,
+          "present": false,
+          "published": false,
+          "status": "No Published AIM"
+        },
+        "campaigns": {
+          "count": null,
+          "status": "Unavailable"
+        },
+        "clientIntelligence": {
+          "approved": true,
+          "present": true,
+          "status": "Approved"
+        },
+        "knowledge": {
+          "count": 0,
+          "status": "Empty"
+        },
+        "memory": {
+          "count": 0,
+          "status": "Empty"
+        },
+        "missions": {
+          "count": 0,
+          "status": "Empty"
+        },
+        "needsOnboarding": false,
+        "outcomes": {
+          "count": null,
+          "status": "Unavailable"
+        },
+        "prospects": {
+          "count": 2,
+          "status": "Present"
+        }
+      },
+      "tenant": {
+        "active": true,
+        "business_name": "Anchor Cleaning",
+        "country": null,
+        "email": null,
+        "enabled_agents": [
+          "scout"
+        ],
+        "id": 10,
+        "industry": "Commercial Cleaning",
+        "logo_url": null,
+        "name": "Synthetic Tenant",
+        "notes": null,
+        "phone": null,
+        "primary_contact": null,
+        "slug": "cleaning-co",
+        "team_size": null,
+        "timezone": null,
+        "vertical": "commercial_cleaning",
+        "vertical_label": "Commercial Cleaning",
+        "website": null
+      },
+      "tenantId": "10",
+      "user": {
+        "client_id": 1,
+        "id": 73,
+        "role": "admin"
+      },
+      "workspace": {
+        "aim_namespace": "a",
+        "campaign_namespace": "c",
+        "client_id": 10,
+        "knowledge_namespace": "k",
+        "lifecycle": "campaign_active",
+        "memory_namespace": "s",
+        "mission_namespace": "m",
+        "origin": "operator",
+        "outcome_namespace": "o",
+        "platform_knowledge_isolated": true,
+        "prospect_namespace": "p",
+        "provisioned_at": "2026-12-27T21:47:50.375Z",
+        "tenant_key": "z10"
+      }
+    },
+    "cie": {
+      "same": true,
+      "status": {
+        "campaigns": {
+          "count": null,
+          "status": "Unavailable"
+        },
+        "clientIntelligence": {
+          "approved": null,
+          "present": null,
+          "status": "Unavailable"
+        },
+        "knowledge": {
+          "count": 0,
+          "status": "Empty"
+        },
+        "outcomes": {
+          "count": null,
+          "status": "Unavailable"
+        }
+      },
+      "text": "Your Business Blueprint is temporarily unavailable. I cannot verify its approval or contents right now."
+    },
+    "denied": {
+      "active_client_id": 10,
+      "blueprint": {
+        "approved": true,
+        "present": true
+      },
+      "cta": {
+        "href": "/aim",
+        "label": "Open Acquisition Intelligence"
+      },
+      "error": null,
+      "gates": {
+        "aim": {
+          "key": "no_documents",
+          "label": "No Documents"
+        },
+        "blueprintApproved": true,
+        "cta": {
+          "href": "/aim",
+          "label": "Open Acquisition Intelligence"
+        },
+        "failure": {
+          "code": "no_aim",
+          "message": "Your Acquisition Intelligence\nModel has not been published."
+        },
+        "max": {
+          "code": "max_locked",
+          "message": "I don't know enough yet.\n\nComplete Client Intelligence\nand publish your Acquisition\nIntelligence Model first.",
+          "unlocked": false
+        },
+        "maxUnlocked": false,
+        "outreach": {
+          "checks": {
+            "aimPublished": false,
+            "campaignApproved": false,
+            "domainHealthy": false,
+            "prospectApproved": false,
+            "sendingCapacityAvailable": false
+          },
+          "message": "AIM is not published. No prospect has been approved. Domain is not healthy. Sending capacity is not available. Campaign is not approved.",
+          "missing": [
+            "aimPublished",
+            "prospectApproved",
+            "domainHealthy",
+            "sendingCapacityAvailable",
+            "campaignApproved"
+          ],
+          "unlocked": false
+        },
+        "passwordChangeRequired": false,
+        "scoutUnlocked": false
+      },
+      "greeting": null,
+      "knowledge": [],
+      "lifecycle": {
+        "label": "Campaign Active",
+        "stage": "campaign_active"
+      },
+      "message": null,
+      "mission": null,
+      "ok": true,
+      "publishedAim": null,
+      "reasoning": {
+        "hasBlueprint": true,
+        "hasMission": false,
+        "hasPublishedAim": false,
+        "hasTenant": true,
+        "hasUser": true,
+        "hasWorkspace": true,
+        "knowledgeCount": 0,
+        "readyForOnboarding": false
+      },
+      "runtime": {
+        "aim": "No Documents",
+        "blueprint": "Approved",
+        "campaigns": null,
+        "knowledge": 0,
+        "outcomes": null,
+        "prospects": 2,
+        "workspace": "Provisioned"
+      },
+      "spec": "SPEC-115",
+      "status": {
+        "aim": {
+          "inProgress": false,
+          "present": false,
+          "published": false,
+          "status": "No Published AIM"
+        },
+        "campaigns": {
+          "count": null,
+          "status": "Unavailable"
+        },
+        "clientIntelligence": {
+          "approved": true,
+          "present": true,
+          "status": "Approved"
+        },
+        "knowledge": {
+          "count": 0,
+          "status": "Empty"
+        },
+        "memory": {
+          "count": 0,
+          "status": "Empty"
+        },
+        "missions": {
+          "count": 0,
+          "status": "Empty"
+        },
+        "needsOnboarding": false,
+        "outcomes": {
+          "count": null,
+          "status": "Unavailable"
+        },
+        "prospects": {
+          "count": 2,
+          "status": "Present"
+        }
+      },
+      "tenant": {
+        "active": true,
+        "business_name": "Anchor Cleaning",
+        "country": null,
+        "email": null,
+        "enabled_agents": [
+          "scout"
+        ],
+        "id": 10,
+        "industry": "Commercial Cleaning",
+        "logo_url": null,
+        "name": "Synthetic Tenant",
+        "notes": null,
+        "phone": null,
+        "primary_contact": null,
+        "slug": "cleaning-co",
+        "team_size": null,
+        "timezone": null,
+        "vertical": "commercial_cleaning",
+        "vertical_label": "Commercial Cleaning",
+        "website": null
+      },
+      "tenantId": "10",
+      "user": {
+        "client_id": 1,
+        "id": 73,
+        "role": "admin"
+      },
+      "workspace": {
+        "aim_namespace": "a",
+        "campaign_namespace": "c",
+        "client_id": 10,
+        "knowledge_namespace": "k",
+        "lifecycle": "campaign_active",
+        "memory_namespace": "s",
+        "mission_namespace": "m",
+        "origin": "operator",
+        "outcome_namespace": "o",
+        "platform_knowledge_isolated": true,
+        "prospect_namespace": "p",
+        "provisioned_at": "2026-12-27T21:47:50.375Z",
+        "tenant_key": "z10"
+      }
+    },
+    "during": {
+      "same": true,
+      "status": {
+        "campaigns": {
+          "count": null,
+          "status": "Unavailable"
+        },
+        "clientIntelligence": {
+          "approved": null,
+          "present": null,
+          "status": "Unavailable"
+        },
+        "knowledge": {
+          "count": 0,
+          "status": "Empty"
+        },
+        "outcomes": {
+          "count": null,
+          "status": "Unavailable"
+        }
+      },
+      "text": "Selected record: Ben Ten [10:prospect:20000000-0000-4000-8000-000000000010]. Source: prospect_workspace / 20000000-0000-4000-8000-000000000010. Stored type: prospect; state: follow_up; lifecycle status: follow_up; stage: follow_up. Projection verification status: unsupported. Recorded uncertainty: no entries supplied (not proof of certainty). Missing-information markers: no entries supplied (not proof of completeness).\n\nOnly the current canonical projection is used. Unprojected facts and verified outcomes remain unavailable. Stored verification or completion does not establish operational readiness, eligibility, approval, execution or delivery."
+    },
+    "missing": {
+      "cta": null,
+      "gates": {
+        "aim": {
+          "key": "no_documents",
+          "label": "No Documents"
+        },
+        "blueprintApproved": false,
+        "cta": null,
+        "failure": {
+          "code": "blueprint_unavailable",
+          "message": "Client Intelligence status is temporarily unavailable."
+        },
+        "max": {
+          "code": "max_locked",
+          "message": "I don't know enough yet.\n\nComplete Client Intelligence\nand publish your Acquisition\nIntelligence Model first.",
+          "unlocked": false
+        },
+        "maxUnlocked": false,
+        "outreach": {
+          "checks": {
+            "aimPublished": false,
+            "campaignApproved": false,
+            "domainHealthy": false,
+            "prospectApproved": false,
+            "sendingCapacityAvailable": false
+          },
+          "message": "AIM is not published. No prospect has been approved. Domain is not healthy. Sending capacity is not available. Campaign is not approved.",
+          "missing": [
+            "aimPublished",
+            "prospectApproved",
+            "domainHealthy",
+            "sendingCapacityAvailable",
+            "campaignApproved"
+          ],
+          "unlocked": false
+        },
+        "passwordChangeRequired": false,
+        "scoutUnlocked": false
+      },
+      "greeting": null,
+      "life": "campaign_active",
+      "reasoning": {
+        "hasBlueprint": null,
+        "hasMission": false,
+        "hasPublishedAim": false,
+        "hasTenant": true,
+        "hasUser": true,
+        "hasWorkspace": true,
+        "knowledgeCount": 0,
+        "readyForOnboarding": false
+      },
+      "runtime": {
+        "aim": "No Documents",
+        "blueprint": "Unavailable",
+        "campaigns": null,
+        "knowledge": 0,
+        "outcomes": null,
+        "prospects": 2,
+        "workspace": "Provisioned"
+      },
+      "status": {
+        "aim": {
+          "inProgress": false,
+          "present": false,
+          "published": false,
+          "status": "No Published AIM"
+        },
+        "campaigns": {
+          "count": null,
+          "status": "Unavailable"
+        },
+        "clientIntelligence": {
+          "approved": null,
+          "present": null,
+          "status": "Unavailable"
+        },
+        "knowledge": {
+          "count": 0,
+          "status": "Empty"
+        },
+        "memory": {
+          "count": 0,
+          "status": "Empty"
+        },
+        "missions": {
+          "count": 0,
+          "status": "Empty"
+        },
+        "needsOnboarding": false,
+        "outcomes": {
+          "count": null,
+          "status": "Unavailable"
+        },
+        "prospects": {
+          "count": 2,
+          "status": "Present"
+        }
+      }
+    },
+    "mixed": {
+      "cta": null,
+      "gates": {
+        "aim": {
+          "key": "no_documents",
+          "label": "No Documents"
+        },
+        "blueprintApproved": false,
+        "cta": null,
+        "failure": {
+          "code": "blueprint_unavailable",
+          "message": "Client Intelligence status is temporarily unavailable."
+        },
+        "max": {
+          "code": "max_locked",
+          "message": "I don't know enough yet.\n\nComplete Client Intelligence\nand publish your Acquisition\nIntelligence Model first.",
+          "unlocked": false
+        },
+        "maxUnlocked": false,
+        "outreach": {
+          "checks": {
+            "aimPublished": false,
+            "campaignApproved": false,
+            "domainHealthy": false,
+            "prospectApproved": false,
+            "sendingCapacityAvailable": false
+          },
+          "message": "AIM is not published. No prospect has been approved. Domain is not healthy. Sending capacity is not available. Campaign is not approved.",
+          "missing": [
+            "aimPublished",
+            "prospectApproved",
+            "domainHealthy",
+            "sendingCapacityAvailable",
+            "campaignApproved"
+          ],
+          "unlocked": false
+        },
+        "passwordChangeRequired": false,
+        "scoutUnlocked": false
+      },
+      "greeting": null,
+      "life": "campaign_active",
+      "reasoning": {
+        "hasBlueprint": null,
+        "hasMission": false,
+        "hasPublishedAim": false,
+        "hasTenant": true,
+        "hasUser": true,
+        "hasWorkspace": true,
+        "knowledgeCount": 0,
+        "readyForOnboarding": false
+      },
+      "runtime": {
+        "aim": "No Documents",
+        "blueprint": "Unavailable",
+        "campaigns": 2,
+        "knowledge": 0,
+        "outcomes": null,
+        "prospects": 2,
+        "workspace": "Provisioned"
+      },
+      "status": {
+        "aim": {
+          "inProgress": false,
+          "present": false,
+          "published": false,
+          "status": "No Published AIM"
+        },
+        "campaigns": {
+          "count": 2,
+          "status": "Present"
+        },
+        "clientIntelligence": {
+          "approved": null,
+          "present": null,
+          "status": "Unavailable"
+        },
+        "knowledge": {
+          "count": 0,
+          "status": "Empty"
+        },
+        "memory": {
+          "count": 0,
+          "status": "Empty"
+        },
+        "missions": {
+          "count": 0,
+          "status": "Empty"
+        },
+        "needsOnboarding": false,
+        "outcomes": {
+          "count": null,
+          "status": "Unavailable"
+        },
+        "prospects": {
+          "count": 2,
+          "status": "Present"
+        }
+      }
+    },
+    "noQueue": {
+      "meta": {
+        "total": null
+      },
+      "same": true,
+      "status": {
+        "campaigns": {
+          "count": null,
+          "status": "Unavailable"
+        },
+        "clientIntelligence": {
+          "approved": null,
+          "present": null,
+          "status": "Unavailable"
+        },
+        "knowledge": {
+          "count": 0,
+          "status": "Empty"
+        },
+        "outcomes": {
+          "count": null,
+          "status": "Unavailable"
+        }
+      },
+      "text": "The content approval queue is temporarily unavailable. I cannot confirm the pending count."
+    },
+    "posts": {
+      "meta": {
+        "facebook": 1,
+        "google_business": 0,
+        "linkedin": 1,
+        "other": 0,
+        "total": 2
+      },
+      "same": true,
+      "status": {
+        "campaigns": {
+          "count": 2,
+          "status": "Present"
+        },
+        "clientIntelligence": {
+          "approved": true,
+          "present": true,
+          "status": "Approved"
+        },
+        "knowledge": {
+          "count": 0,
+          "status": "Empty"
+        },
+        "outcomes": {
+          "count": null,
+          "status": "Unavailable"
+        }
+      },
+      "text": "Pending operator approval items for Synthetic Tenant:\n- Social drafts (pending_comments): 2\n- Facebook: 1\n- LinkedIn: 1\nNext action: open Approvals or ask about Paige pending posts by channel."
+    },
+    "restart": {
+      "cta": {
+        "href": "/aim",
+        "label": "Open Acquisition Intelligence"
+      },
+      "gates": {
+        "aim": {
+          "key": "no_documents",
+          "label": "No Documents"
+        },
+        "blueprintApproved": true,
+        "cta": {
+          "href": "/aim",
+          "label": "Open Acquisition Intelligence"
+        },
+        "failure": {
+          "code": "no_aim",
+          "message": "Your Acquisition Intelligence\nModel has not been published."
+        },
+        "max": {
+          "code": "max_locked",
+          "message": "I don't know enough yet.\n\nComplete Client Intelligence\nand publish your Acquisition\nIntelligence Model first.",
+          "unlocked": false
+        },
+        "maxUnlocked": false,
+        "outreach": {
+          "checks": {
+            "aimPublished": false,
+            "campaignApproved": false,
+            "domainHealthy": false,
+            "prospectApproved": false,
+            "sendingCapacityAvailable": false
+          },
+          "message": "AIM is not published. No prospect has been approved. Domain is not healthy. Sending capacity is not available. Campaign is not approved.",
+          "missing": [
+            "aimPublished",
+            "prospectApproved",
+            "domainHealthy",
+            "sendingCapacityAvailable",
+            "campaignApproved"
+          ],
+          "unlocked": false
+        },
+        "passwordChangeRequired": false,
+        "scoutUnlocked": false
+      },
+      "greeting": null,
+      "life": "campaign_active",
+      "reasoning": {
+        "hasBlueprint": true,
+        "hasMission": false,
+        "hasPublishedAim": false,
+        "hasTenant": true,
+        "hasUser": true,
+        "hasWorkspace": true,
+        "knowledgeCount": 0,
+        "readyForOnboarding": false
+      },
+      "runtime": {
+        "aim": "No Documents",
+        "blueprint": "Approved",
+        "campaigns": 2,
+        "knowledge": 0,
+        "outcomes": null,
+        "prospects": 2,
+        "workspace": "Provisioned"
+      },
+      "status": {
+        "aim": {
+          "inProgress": false,
+          "present": false,
+          "published": false,
+          "status": "No Published AIM"
+        },
+        "campaigns": {
+          "count": 2,
+          "status": "Present"
+        },
+        "clientIntelligence": {
+          "approved": true,
+          "present": true,
+          "status": "Approved"
+        },
+        "knowledge": {
+          "count": 0,
+          "status": "Empty"
+        },
+        "memory": {
+          "count": 0,
+          "status": "Empty"
+        },
+        "missions": {
+          "count": 0,
+          "status": "Empty"
+        },
+        "needsOnboarding": false,
+        "outcomes": {
+          "count": null,
+          "status": "Unavailable"
+        },
+        "prospects": {
+          "count": 2,
+          "status": "Present"
+        }
+      }
+    },
+    "returned": {
+      "same": true,
+      "status": {
+        "campaigns": {
+          "count": 2,
+          "status": "Present"
+        },
+        "clientIntelligence": {
+          "approved": true,
+          "present": true,
+          "status": "Approved"
+        },
+        "knowledge": {
+          "count": 0,
+          "status": "Empty"
+        },
+        "outcomes": {
+          "count": null,
+          "status": "Unavailable"
+        }
+      },
+      "text": "Selected record: Ben Ten [10:prospect:20000000-0000-4000-8000-000000000010]. Source: prospect_workspace / 20000000-0000-4000-8000-000000000010. Stored type: prospect; state: follow_up; lifecycle status: follow_up; stage: follow_up. Projection verification status: unsupported. Recorded uncertainty: no entries supplied (not proof of certainty). Missing-information markers: no entries supplied (not proof of completeness).\n\nOnly the current canonical projection is used. Unprojected facts and verified outcomes remain unavailable. Stored verification or completion does not establish operational readiness, eligibility, approval, execution or delivery."
+    },
+    "sessionOnly": {
+      "campaigns": {
+        "count": null,
+        "status": "Unavailable"
+      },
+      "clientIntelligence": {
+        "approved": null,
+        "present": null,
+        "status": "Unavailable"
+      },
+      "knowledge": {
+        "count": 0,
+        "status": "Empty"
+      },
+      "outcomes": {
+        "count": null,
+        "status": "Unavailable"
+      }
+    },
+    "sessionRecovered": {
+      "campaigns": {
+        "count": 2,
+        "status": "Present"
+      },
+      "clientIntelligence": {
+        "approved": true,
+        "present": true,
+        "status": "Approved"
+      },
+      "knowledge": {
+        "count": 0,
+        "status": "Empty"
+      },
+      "outcomes": {
+        "count": null,
+        "status": "Unavailable"
+      }
+    },
+    "visit0": {
+      "cta": {
+        "href": "/client-intel",
+        "label": "Begin Client Intelligence"
+      },
+      "gates": {
+        "aim": {
+          "key": "no_documents",
+          "label": "No Documents"
+        },
+        "blueprintApproved": false,
+        "cta": {
+          "href": "/client-intel",
+          "label": "Begin Client Intelligence"
+        },
+        "failure": {
+          "code": "no_blueprint",
+          "message": "Client Intelligence\nhas not been completed."
+        },
+        "max": {
+          "code": "max_locked",
+          "message": "I don't know enough yet.\n\nComplete Client Intelligence\nand publish your Acquisition\nIntelligence Model first.",
+          "unlocked": false
+        },
+        "maxUnlocked": false,
+        "outreach": {
+          "checks": {
+            "aimPublished": false,
+            "campaignApproved": false,
+            "domainHealthy": false,
+            "prospectApproved": false,
+            "sendingCapacityAvailable": false
+          },
+          "message": "AIM is not published. No prospect has been approved. Domain is not healthy. Sending capacity is not available. Campaign is not approved.",
+          "missing": [
+            "aimPublished",
+            "prospectApproved",
+            "domainHealthy",
+            "sendingCapacityAvailable",
+            "campaignApproved"
+          ],
+          "unlocked": false
+        },
+        "passwordChangeRequired": false,
+        "scoutUnlocked": false
+      },
+      "greeting": null,
+      "life": "prospecting_active",
+      "reasoning": {
+        "hasBlueprint": false,
+        "hasMission": false,
+        "hasPublishedAim": false,
+        "hasTenant": true,
+        "hasUser": true,
+        "hasWorkspace": false,
+        "knowledgeCount": 0,
+        "readyForOnboarding": true
+      },
+      "runtime": {
+        "aim": "No Documents",
+        "blueprint": "Not Started",
+        "campaigns": 0,
+        "knowledge": 0,
+        "outcomes": null,
+        "prospects": 2,
+        "workspace": "Provisioned"
+      },
+      "status": {
+        "aim": {
+          "inProgress": false,
+          "present": false,
+          "published": false,
+          "status": "No Published AIM"
+        },
+        "campaigns": {
+          "count": 0,
+          "status": "Empty"
+        },
+        "clientIntelligence": {
+          "approved": false,
+          "present": false,
+          "status": "Not Started"
+        },
+        "knowledge": {
+          "count": 0,
+          "status": "Empty"
+        },
+        "memory": {
+          "count": 0,
+          "status": "Empty"
+        },
+        "missions": {
+          "count": 0,
+          "status": "Empty"
+        },
+        "needsOnboarding": false,
+        "outcomes": {
+          "count": null,
+          "status": "Unavailable"
+        },
+        "prospects": {
+          "count": 2,
+          "status": "Present"
+        }
+      }
+    },
+    "visit1": {
+      "cta": {
+        "href": "/aim",
+        "label": "Open Acquisition Intelligence"
+      },
+      "gates": {
+        "aim": {
+          "key": "no_documents",
+          "label": "No Documents"
+        },
+        "blueprintApproved": true,
+        "cta": {
+          "href": "/aim",
+          "label": "Open Acquisition Intelligence"
+        },
+        "failure": {
+          "code": "no_aim",
+          "message": "Your Acquisition Intelligence\nModel has not been published."
+        },
+        "max": {
+          "code": "max_locked",
+          "message": "I don't know enough yet.\n\nComplete Client Intelligence\nand publish your Acquisition\nIntelligence Model first.",
+          "unlocked": false
+        },
+        "maxUnlocked": false,
+        "outreach": {
+          "checks": {
+            "aimPublished": false,
+            "campaignApproved": false,
+            "domainHealthy": false,
+            "prospectApproved": false,
+            "sendingCapacityAvailable": false
+          },
+          "message": "AIM is not published. No prospect has been approved. Domain is not healthy. Sending capacity is not available. Campaign is not approved.",
+          "missing": [
+            "aimPublished",
+            "prospectApproved",
+            "domainHealthy",
+            "sendingCapacityAvailable",
+            "campaignApproved"
+          ],
+          "unlocked": false
+        },
+        "passwordChangeRequired": false,
+        "scoutUnlocked": false
+      },
+      "greeting": null,
+      "life": "campaign_active",
+      "reasoning": {
+        "hasBlueprint": true,
+        "hasMission": false,
+        "hasPublishedAim": false,
+        "hasTenant": true,
+        "hasUser": true,
+        "hasWorkspace": true,
+        "knowledgeCount": 0,
+        "readyForOnboarding": false
+      },
+      "runtime": {
+        "aim": "No Documents",
+        "blueprint": "Approved",
+        "campaigns": 2,
+        "knowledge": 0,
+        "outcomes": null,
+        "prospects": 2,
+        "workspace": "Provisioned"
+      },
+      "status": {
+        "aim": {
+          "inProgress": false,
+          "present": false,
+          "published": false,
+          "status": "No Published AIM"
+        },
+        "campaigns": {
+          "count": 2,
+          "status": "Present"
+        },
+        "clientIntelligence": {
+          "approved": true,
+          "present": true,
+          "status": "Approved"
+        },
+        "knowledge": {
+          "count": 0,
+          "status": "Empty"
+        },
+        "memory": {
+          "count": 0,
+          "status": "Empty"
+        },
+        "missions": {
+          "count": 0,
+          "status": "Empty"
+        },
+        "needsOnboarding": false,
+        "outcomes": {
+          "count": null,
+          "status": "Unavailable"
+        },
+        "prospects": {
+          "count": 2,
+          "status": "Present"
+        }
+      }
+    }
+  },
+  "tablet": {
+    "browser": {
+      "blank": {
+        "approvals": "↗\nProspects\n2 new in the last 24 hours. 2 warm and 0 booked in your open pipeline.\n2 open\n◎\nGoogle Ads\nGoogle Ads data is unavailable for this workspace. Ask me to check the connection.\nUnavailable\n◇\nNeeds your approval\nNo content is waiting for approval.\n0 pending\n◎\nRecord outcome\nReport a real-world lifecycle or revenue outcome with preview before anything changes.\nGoverned",
+        "clients": "CLIENT OBJECTIVES\n1\nTRACKED OBJECTIVES\n1\nNEEDS ATTENTION\nWHAT MAX SEES\n1 needs attention\nSynthetic Objective One\nCLIENT OBJECTIVES\nSynthetic Objective One\nACTIVE",
+        "content": "CONTENT INTELLIGENCE\n0\nRECOMMENDATIONS\n0\nNEEDS DECISION\nWHAT MAX SEES\nContent channels monitored",
+        "note": "Content steady"
+      },
+      "blocked": [
+        "net::ERR_FAILED",
+        "net::ERR_FAILED",
+        "net::ERR_FAILED",
+        "net::ERR_FAILED",
+        "net::ERR_FAILED",
+        "net::ERR_FAILED",
+        "net::ERR_FAILED",
+        "net::ERR_FAILED"
+      ],
+      "errors": [],
+      "full": {
+        "approvals": "↗\nProspects\n2 new in the last 24 hours. 2 warm and 0 booked in your open pipeline.\n2 open\n◎\nGoogle Ads\nGoogle Ads data is unavailable for this workspace. Ask me to check the connection.\nUnavailable\n◇\nNeeds your approval\n2 content items are ready for your review.\n2 pending\n◎\nRecord outcome\nReport a real-world lifecycle or revenue outcome with preview before anything changes.\nGoverned",
+        "clients": "CLIENT OBJECTIVES\n1\nTRACKED OBJECTIVES\n1\nNEEDS ATTENTION\nWHAT MAX SEES\n1 needs attention\nSynthetic Objective Ten\nCLIENT OBJECTIVES\nSynthetic Objective Ten\nACTIVE\nOpen Sketch Studio",
+        "content": "CONTENT INTELLIGENCE\n2\nRECOMMENDATIONS\n2\nNEEDS DECISION\nWHAT MAX SEES\nPaige has a recommendation\nRECOMMENDATIONS\nReview the field guide\nPENDING\nCheck the comparison\nREFINED",
+        "note": "2 recommendations ready"
+      },
+      "missing": {
+        "approvals": "↗\nProspects\n2 new in the last 24 hours. 2 warm and 0 booked in your open pipeline.\n2 open\n◎\nGoogle Ads\nGoogle Ads data is unavailable for this workspace. Ask me to check the connection.\nUnavailable\n◇\nNeeds your approval\nThe content approval queue is temporarily unavailable.\nUnavailable\n◎\nRecord outcome\nReport a real-world lifecycle or revenue outcome with preview before anything changes.\nGoverned",
+        "clients": "CLIENT OBJECTIVES\n1\nTRACKED OBJECTIVES\n1\nNEEDS ATTENTION\nWHAT MAX SEES\n1 needs attention\nSynthetic Objective Ten\nCLIENT OBJECTIVES\nSynthetic Objective Ten\nACTIVE\nSketch site information unavailable",
+        "content": "WHAT MAX SEES\nContent recommendations unavailable",
+        "note": "Content recommendations unavailable"
+      },
+      "restored": {
+        "approvals": "↗\nProspects\n2 new in the last 24 hours. 2 warm and 0 booked in your open pipeline.\n2 open\n◎\nGoogle Ads\nGoogle Ads data is unavailable for this workspace. Ask me to check the connection.\nUnavailable\n◇\nNeeds your approval\n2 content items are ready for your review.\n2 pending\n◎\nRecord outcome\nReport a real-world lifecycle or revenue outcome with preview before anything changes.\nGoverned",
+        "clients": "CLIENT OBJECTIVES\n1\nTRACKED OBJECTIVES\n1\nNEEDS ATTENTION\nWHAT MAX SEES\n1 needs attention\nSynthetic Objective Ten\nCLIENT OBJECTIVES\nSynthetic Objective Ten\nACTIVE\nOpen Sketch Studio",
+        "content": "CONTENT INTELLIGENCE\n2\nRECOMMENDATIONS\n2\nNEEDS DECISION\nWHAT MAX SEES\nPaige has a recommendation\nRECOMMENDATIONS\nReview the field guide\nPENDING\nCheck the comparison\nREFINED",
+        "note": "2 recommendations ready"
+      },
+      "version": "Chrome/156.0.8078.79",
+      "viewport": {
+        "height": 700,
+        "width": 900
+      }
+    },
+    "home-initial": {
+      "data": {
+        "action": "Begin Client Intelligence",
+        "body": "Let's begin by understanding your business.\n\nThe first step is completing Client Intelligence.\n\nEverything I learn from you becomes the foundation for prospecting, reasoning, and recommendations.",
+        "text": "WorkspaceProvisionedBusiness BlueprintNot StartedAIMNo DocumentsProspects2Campaigns0Knowledge0OutcomesUnavailable",
+        "visibleActions": [
+          "Begin Client Intelligence"
+        ]
+      },
+      "homeErrors": [
+        "request blocked before transport cdn.jsdelivr.net"
+      ]
+    },
+    "home-missing": {
+      "data": {
+        "action": null,
+        "body": "Your onboarding status is temporarily unavailable. Please check again later.",
+        "text": "WorkspaceProvisionedBusiness BlueprintUnavailableAIMNo DocumentsProspects2CampaignsUnavailableKnowledge0OutcomesUnavailable",
+        "visibleActions": []
+      },
+      "homeErrors": [
+        "request blocked before transport cdn.jsdelivr.net",
+        "request blocked before transport cdn.jsdelivr.net"
+      ]
+    }
+  },
+  "target": "dbf35214c4f48e6ece9f83d5a5704c51a6e6338d 9185d5444a875b94b8fb62ed6c5a04ea336d97cd"
+}

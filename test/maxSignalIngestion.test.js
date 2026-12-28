@@ -18,6 +18,7 @@ function memoryDb() {
     calls,
     async query(sql, params = []) {
       calls.push({ sql, params });
+      if (/SELECT 1 FROM prospects/.test(sql)) return { rows: [{ '?column?': 1 }] };
       if (/INSERT INTO prospect_signal_events/.test(sql)) {
         const id = params[0];
         if (signalKeys.has(id)) return { rows: [] };

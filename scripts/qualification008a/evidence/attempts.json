@@ -1,0 +1,141 @@
+{
+  "baseZ": {
+    "exit": 128,
+    "lanes": {},
+    "pin": "d7d147040dc14c1d8b4d46c055c6a7459b84a801 c63f29e6d28062bffced95a85d81136f0758514a"
+  },
+  "baseZ2": {
+    "exit": 0,
+    "lanes": {
+      "acceptance.exit": 0,
+      "external.exit": 0,
+      "external/affected.exit": 0,
+      "external/control.exit": 0,
+      "external/control/restricted.exit": 0,
+      "external/validation.exit": 0,
+      "external/w1440.exit": 0,
+      "external/w900.exit": 0,
+      "knowledge.exit": 0,
+      "tenants.exit": 0
+    },
+    "pin": "d7d147040dc14c1d8b4d46c055c6a7459b84a801 c63f29e6d28062bffced95a85d81136f0758514a"
+  },
+  "baseop": {
+    "exit": 0,
+    "lanes": {
+      "operator.exit": 0,
+      "related.exit": 0
+    },
+    "pin": "d7d147040dc14c1d8b4d46c055c6a7459b84a801 c63f29e6d28062bffced95a85d81136f0758514a"
+  },
+  "final/briefing": {
+    "exit": 0,
+    "lanes": {
+      "desktop.exit": 0,
+      "sources.exit": 0,
+      "tablet.exit": 0
+    },
+    "pin": "dbf35214c4f48e6ece9f83d5a5704c51a6e6338d 9185d5444a875b94b8fb62ed6c5a04ea336d97cd"
+  },
+  "final/context": {
+    "exit": 0,
+    "lanes": {
+      "ack": 0,
+      "expanded-1440": 0,
+      "expanded-900": 0,
+      "history-contradictory": 0,
+      "history-duplicate": 0,
+      "history-missing": 0,
+      "interrupted": 0,
+      "race": 0,
+      "rebuild": 0,
+      "recovery": 0
+    },
+    "pin": "dbf35214c4f48e6ece9f83d5a5704c51a6e6338d 9185d5444a875b94b8fb62ed6c5a04ea336d97cd"
+  },
+  "final/restricted": {
+    "exit": 0,
+    "lanes": {
+      "acceptance.exit": 0,
+      "external.exit": 0,
+      "external/affected.exit": 0,
+      "external/control.exit": 0,
+      "external/control/restricted.exit": 0,
+      "external/validation.exit": 0,
+      "external/w1440.exit": 0,
+      "external/w900.exit": 0,
+      "knowledge.exit": 0,
+      "tenants.exit": 0
+    },
+    "pin": "dbf35214c4f48e6ece9f83d5a5704c51a6e6338d 9185d5444a875b94b8fb62ed6c5a04ea336d97cd"
+  },
+  "final/unit": {
+    "exit": 0,
+    "lanes": {
+      "operator.exit": 0,
+      "related.exit": 0
+    },
+    "pin": "dbf35214c4f48e6ece9f83d5a5704c51a6e6338d 9185d5444a875b94b8fb62ed6c5a04ea336d97cd"
+  },
+  "green1": {
+    "exit": 1,
+    "lanes": {
+      "desktop.exit": 0,
+      "sources.exit": 1,
+      "tablet.exit": 0
+    },
+    "pin": "4f934ec53729e2e82a84d6848fb279832fd6de53 bc210c97e0569b977be33934d0c0c34e8f479597"
+  },
+  "green2": {
+    "exit": 1,
+    "lanes": {
+      "desktop.exit": 0,
+      "sources.exit": 1,
+      "tablet.exit": 0
+    },
+    "pin": "b3e1b57a8abd255ee4a17d3e0d89010fda23fbc4 7d0491664ee88649495c366b551a7f3f3d1df339"
+  },
+  "outer-login-shells": {
+    "briefing+context": 1,
+    "detail": "All qualification launchers exited 0. Host clear_console logout hook. See README.",
+    "noop-child": 0,
+    "traced-noop": 1,
+    "unit+restricted": 1
+  },
+  "red1": {
+    "exit": 1,
+    "lanes": {
+      "desktop.exit": 0,
+      "sources.exit": 1,
+      "tablet.exit": 0
+    },
+    "pin": "d7d147040dc14c1d8b4d46c055c6a7459b84a801 c63f29e6d28062bffced95a85d81136f0758514a"
+  },
+  "red2": {
+    "exit": 1,
+    "lanes": {
+      "desktop.exit": 1,
+      "sources.exit": 1,
+      "tablet.exit": 1
+    },
+    "pin": "d7d147040dc14c1d8b4d46c055c6a7459b84a801 c63f29e6d28062bffced95a85d81136f0758514a"
+  },
+  "red3": {
+    "exit": 1,
+    "lanes": {
+      "desktop.exit": 1,
+      "sources.exit": 1,
+      "tablet.exit": 1
+    },
+    "pin": "d7d147040dc14c1d8b4d46c055c6a7459b84a801 c63f29e6d28062bffced95a85d81136f0758514a"
+  },
+  "red4": {
+    "exit": 1,
+    "lanes": {
+      "desktop.exit": 1,
+      "sources.exit": 1,
+      "tablet.exit": 1
+    },
+    "pin": "d7d147040dc14c1d8b4d46c055c6a7459b84a801 c63f29e6d28062bffced95a85d81136f0758514a"
+  }
+}

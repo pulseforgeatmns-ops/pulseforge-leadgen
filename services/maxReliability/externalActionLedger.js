@@ -206,23 +206,42 @@ function createExternalActionLedger(pool, options = {}) {
         : [tenantId, idempotencyKey, actionKind, fingerprint, input.missionId || null, input.subjectRef || null,
           input.provider || null, input.providerIdempotencyKey || null, correlationId, ownerToken, now()]
     ).catch((err) => ({ r7: r7Block(err) }));
-    if (inserted.r7) return inserted.r7;
-    if (inserted.rows[0]) {
+    // A speculative INSERT can lose on the subject index even for the
+    // identical key. Read the durable winner before deciding which race won.
+    // Never enter the reclaim UPDATE on the strength of this collision.
+    const subjectCollision = inserted.r7;
+    if (!subjectCollision && inserted.rows[0]) {
       await audit(inserted.rows[0], 'claimed', null, STATES.CLAIMED);
       return { outcome: CLAIM_OUTCOMES.CLAIMED, ownerToken, receipt: receiptFromRow(inserted.rows[0]) };
     }
 
     const existing = await load(tenantId, idempotencyKey);
-    if (!existing) {
-      // Deleted between the conflict and the read — refuse rather than guess.
-      return { outcome: CLAIM_OUTCOMES.BLOCKED, code: BLOCK_CODES.IN_PROGRESS, receipt: null };
-    }
-    if (existing.request_fingerprint !== fingerprint || existing.action_kind !== actionKind) {
+    const missionId = input.missionId == null ? null : String(input.missionId);
+    const subjectRef = input.subjectRef == null ? null : String(input.subjectRef);
+    if (existing && (existing.request_fingerprint !== fingerprint || existing.action_kind !== actionKind)) {
       await audit(existing, 'claim_rejected_fingerprint_mismatch', existing.state, existing.state,
         { offeredFingerprint: shortHash(fingerprint) });
       return { outcome: CLAIM_OUTCOMES.BLOCKED, code: BLOCK_CODES.KEY_REUSED, receipt: receiptFromRow(existing) };
     }
+    if (existing && (existing.mission_id !== missionId || existing.subject_ref !== subjectRef)) {
+      return { outcome: CLAIM_OUTCOMES.BLOCKED, code: BLOCK_CODES.KEY_REUSED, receipt: null };
+    }
+    if (subjectCollision && (!existing || RECLAIMABLE.has(existing.state))) {
+      // A released same-key row cannot establish who owns the subject.
+      const blocker = missionId && subjectRef && await findBlockingForSubject({
+        tenantId, actionKind, missionId, subjectRef, excludeKey: idempotencyKey,
+      });
+      return blocker ? subjectCollision
+        : { outcome: CLAIM_OUTCOMES.BLOCKED, code: BLOCK_CODES.IN_PROGRESS, receipt: null };
+    }
+    if (!existing) {
+      // Deleted between the conflict and the read — refuse rather than guess.
+      return { outcome: CLAIM_OUTCOMES.BLOCKED, code: BLOCK_CODES.IN_PROGRESS, receipt: null };
+    }
     if (REPLAYABLE.has(existing.state)) {
+      if (subjectCollision && (!missionId || !subjectRef || !existing.provider_ref?.trim())) {
+        return { outcome: CLAIM_OUTCOMES.BLOCKED, code: BLOCK_CODES.OUTCOME_UNKNOWN, receipt: null };
+      }
       return { outcome: CLAIM_OUTCOMES.REPLAY, receipt: receiptFromRow(existing) };
     }
     if (UNRESOLVED.has(existing.state)) {

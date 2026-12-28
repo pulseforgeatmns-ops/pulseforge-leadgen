@@ -98,8 +98,8 @@ function requireManagerWrite(req, res, next) {
   });
 }
 
-function ensureSetterSchema() {
-  return require('../utils/setterSchema').ensureSetterSchema(pool);
+function ensureSetterSchema(db = pool, options) {
+  return require('../utils/setterSchema').ensureSetterSchema(db, options);
 }
 
 function scoreBand(score) {
@@ -1566,6 +1566,9 @@ router.post(['/api/activity', '/activity'], requireSetterWrite, async (req, res)
   }
 });
 
-ensureSetterSchema().catch(err => console.error('[startup] setter schema error:', err.message));
+if (!globalThis.__pfSchemaPreparationEntryPoint) {
+  ensureSetterSchema().catch(err => console.error('[startup] setter schema error:', err.message));
+}
 
+router.prepareRuntimeSchema = ensureSetterSchema;
 module.exports = router;

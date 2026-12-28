@@ -189,6 +189,9 @@ function createPostgresStore(pool) {
   const db = pool || require('../db');
   return {
     kind: 'postgres',
+    rebuild(input, tenantId, clientId, trigger, condition) {
+      return rebuildInTransaction(db, input, tenantId, clientId, trigger, condition);
+    },
     async upsert(row) {
       const result = await db.query(
         `INSERT INTO operator_contexts (
@@ -204,6 +207,8 @@ function createPostgresStore(pool) {
           last_rebuild_trigger = EXCLUDED.last_rebuild_trigger,
           last_rebuild_at = EXCLUDED.last_rebuild_at,
           updated_at = NOW()
+        WHERE operator_contexts.id = EXCLUDED.id
+          AND operator_contexts.version = EXCLUDED.version - 1
         RETURNING *`,
         [
           row.id || null,
@@ -216,16 +221,21 @@ function createPostgresStore(pool) {
           row.createdAt || null,
         ]
       );
+      if (result.rowCount !== 1) {
+        throw new OperatorContextError('context_changed', 'Operator context changed during rebuild', 409);
+      }
       return mapContextRow(result.rows[0]);
     },
-    async get(tenantId, clientId) {
+    async get(tenantId, clientId, { forUpdate = false } = {}) {
       const result = await db.query(
-        `SELECT * FROM operator_contexts
+        `SELECT *, last_rebuild_at::text AS event_time FROM operator_contexts
          WHERE tenant_id = $1 AND client_id = $2
-         LIMIT 1`,
+         LIMIT 1 ${forUpdate ? 'FOR UPDATE' : ''}`,
         [String(tenantId), Number(clientId)]
       );
-      return mapContextRow(result.rows[0]);
+      const row = result.rows[0];
+      if (row || forUpdate) await verifyHistory(db, tenantId, clientId, row, forUpdate);
+      return mapContextRow(row);
     },
     async insertRebuildEvent(event) {
       await db.query(
@@ -286,6 +296,27 @@ function createPostgresStore(pool) {
       }));
     },
   };
+}
+
+// Events are append-only for the runtime. A reader verifies the exact version
+// it read. A writer also refuses to build over orphaned or newer history.
+async function verifyHistory(db, tenantId, clientId, row, forUpdate) {
+  const { rows } = await db.query(
+    `SELECT version, trigger, context_version_before,
+            rebuilt_at = $4::timestamptz AS same_time
+       FROM operator_context_rebuild_events
+      WHERE tenant_id = $1 AND client_id = $2
+        AND ($3::int IS NULL OR version ${forUpdate ? '>=' : '='} $3)
+      LIMIT 2`,
+    [String(tenantId), Number(clientId), row?.version ?? null, row?.event_time ?? null]
+  );
+  if (!row && rows.length === 0) return;
+  const [event] = rows;
+  if (!row || row.version < 1 || rows.length !== 1 || event.version !== row.version ||
+      event.trigger !== row.last_rebuild_trigger || !event.same_time ||
+      event.context_version_before !== (row.version === 1 ? null : row.version - 1)) {
+    throw new OperatorContextError('context_history_invalid', 'Operator context history is inconsistent', 500);
+  }
 }
 
 function resolveStore(opts = {}) {
@@ -634,7 +665,7 @@ async function assembleOperatorContext(input = {}) {
  * @param {object} input
  * @returns {Promise<object>}
  */
-async function rebuildOperatorContext(input = {}) {
+async function rebuildOperatorContext(input = {}, condition = null) {
   const tenantId = String(input.tenantId || input.clientId || '').trim();
   const clientId = asClientId(input.clientId ?? tenantId);
   const trigger = input.trigger || REBUILD_TRIGGERS.MANUAL;
@@ -644,7 +675,15 @@ async function rebuildOperatorContext(input = {}) {
     throw new OperatorContextError('invalid_client', 'tenantId and clientId are required');
   }
 
+  if (store.kind === 'postgres') {
+    return store.rebuild(input, tenantId, clientId, trigger, condition);
+  }
   const existing = await store.get(tenantId, clientId);
+  const { row } = await persistContext(store, input, tenantId, clientId, trigger, existing);
+  return row;
+}
+
+async function persistContext(store, input, tenantId, clientId, trigger, existing) {
   const context = await assembleOperatorContext(input);
   const version = existing ? Number(existing.version) + 1 : 1;
   const rebuiltAt = nowIso();
@@ -660,7 +699,7 @@ async function rebuildOperatorContext(input = {}) {
     createdAt: existing && existing.createdAt ? existing.createdAt : rebuiltAt,
   });
 
-  await store.insertRebuildEvent({
+  const event = await store.insertRebuildEvent({
     id: newId(),
     tenantId,
     clientId,
@@ -671,7 +710,71 @@ async function rebuildOperatorContext(input = {}) {
     metadata: input.metadata || {},
   });
 
-  return row;
+  return { row, event };
+}
+
+// Never replay a write after a lost COMMIT response. A new connection must
+// find our exact event and its matching current version before we report it.
+async function inspectCommit(pool, { row, event }) {
+  try {
+    const { rows } = await pool.query(
+      `SELECT e.id, e.trigger = c.last_rebuild_trigger AND e.rebuilt_at = c.last_rebuild_at
+              AND e.context_version_before IS NOT DISTINCT FROM $5::int AS matches
+         FROM operator_context_rebuild_events e
+         JOIN operator_contexts c USING (tenant_id, client_id, version)
+        WHERE c.tenant_id = $1 AND c.client_id = $2 AND c.id = $3 AND c.version = $4
+        LIMIT 2`,
+      [row.tenantId, row.clientId, row.id, row.version, event.contextVersionBefore]
+    );
+    if (rows.length === 1 && rows[0].id === event.id && rows[0].matches) return row;
+  } catch (_) {
+    // Failure to inspect a possibly committed write is also indeterminate.
+  }
+  throw new OperatorContextError('context_commit_unknown', 'Operator context commit outcome unknown', 503);
+}
+
+async function rebuildInTransaction(pool, input, tenantId, clientId, trigger, condition) {
+  const client = await pool.connect();
+  let discard = false;
+  let pair;
+  try {
+    await client.query('BEGIN ISOLATION LEVEL READ COMMITTED');
+    // Row locks alone cannot serialize an absent row. The next statement
+    // gets a fresh snapshot after the prior writer releases this key.
+    await client.query(
+      "SELECT pg_advisory_xact_lock(hashtext('operator_contexts:' || $1::text), $2::int)",
+      [tenantId, clientId]
+    );
+    const store = createPostgresStore(client);
+    const existing = await store.get(tenantId, clientId, { forUpdate: true });
+    if (condition && existing && existing.version !== condition.previousVersion) {
+      await client.query('ROLLBACK');
+      return existing;
+    }
+
+    // Assemble after serialization and reuse the checked-out connection
+    // even with a one-client pool. Keep injected stores and readers intact.
+    const pinned = {
+      ...input,
+      ...(input.pool ? { pool: client } : {}),
+      objectiveOpts: { ...input.objectiveOpts, pool: client },
+      cieOpts: { ...input.cieOpts, pool: client },
+    };
+    pair = await persistContext(store, pinned, tenantId, clientId, trigger, existing);
+    try {
+      const tag = await client.query('COMMIT');
+      if (tag.command === 'COMMIT') return pair.row;
+    } catch (_) {
+      // Connection failure after submitting COMMIT is not proof of rollback.
+      discard = true;
+    }
+  } catch (err) {
+    try { await client.query('ROLLBACK'); } catch (_) { discard = true; }
+    throw err;
+  } finally {
+    client.release(discard);
+  }
+  return inspectCommit(pool, pair);
 }
 
 /**
@@ -702,14 +805,14 @@ async function loadOperatorContext(input = {}) {
       tenantId,
       clientId,
       trigger: REBUILD_TRIGGERS.INITIAL,
-    });
+    }, { previousVersion: null });
   } else if (stale && input.rebuildIfStale) {
     row = await rebuildOperatorContext({
       ...input,
       tenantId,
       clientId,
       trigger: REBUILD_TRIGGERS.SESSION_STALE,
-    });
+    }, { previousVersion: row.version });
   }
 
   return row;

@@ -77,6 +77,9 @@ function normalizeContext(raw) {
   // Never invent these; only pass through when the caller supplied them.
   // ContextEnvelope remains a carrier — no SQL/data access here.
   const passthroughKeys = [
+    // Server-resolved, read-only spatial context; HTTP handlers rehydrate it.
+    'livingWorkspaceSelection',
+    'spatialWorkspace',
     'campaignId',
     'campaign_id',
     'interviewId',

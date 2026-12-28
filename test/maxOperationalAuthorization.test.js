@@ -56,6 +56,7 @@ function fixture() {
     '../utils/requestIdentity': identity });
   const scoped = { resolveMaxOperationalScope };
   const decision = source('routes/maxDecisionExecution.js', { express, '../middleware/auth': auth,
+    '../packages/max/decisionExecution/store/completeness': require('../packages/max/decisionExecution/store/completeness'),
     '../db': db, '../utils/maxOperationalAuthorization': scoped,
     '../services/maxDecisionExecutionService': {
       evaluateDecision: async id => { calls.push(['evaluate', id]); return {}; },

@@ -119,11 +119,10 @@ router.get('/api/v1/tenant/context', requireOperator, async (req, res) => {
     const context = resolveMaxPromptContext({
       tenant: snapshot.client,
       tenantId,
+      clientIntelligence: snapshot.status.clientIntelligence,
       blueprint: snapshot.status.clientIntelligence.present ? { present: true } : null,
       publishedAim: snapshot.publishedAim,
-      knowledge: snapshot.status.knowledge.count
-        ? { count: snapshot.status.knowledge.count }
-        : [],
+      knowledge: snapshot.status.knowledge.count === 0 ? [] : snapshot.status.knowledge,
       mission: snapshot.status.missions.count
         ? { count: snapshot.status.missions.count }
         : null,
@@ -182,6 +181,14 @@ router.post('/api/v1/tenant/activate', requireOperator, async (req, res) => {
     const active = allowed.find((c) => Number(c.id) === Number(clientId));
     if (!active) {
       return res.status(404).json({ error: 'tenant_not_found', message: 'Client not found' });
+    }
+    if (String(req.session?.active_client_id) !== String(clientId)) {
+      try {
+        await require('../utils/sessionLifecycle').invalidateReviewChallengesForSession(
+          req, 'invalidated_tenant');
+      } catch {
+        return res.status(503).json({ error: 'review_challenge_invalidation_unavailable' });
+      }
     }
     activateTenant(req.session, clientId);
     const snapshot = await getTenantWorkspace({ pool, clientId });

@@ -705,6 +705,10 @@ async function loadApprovedClientIntelligence(input = {}) {
     }
   } catch (err) {
     if (input.propagateLoadErrors) throw err;
+    if (err.code !== 'not_found') {
+      console.warn('[client-intelligence] Blueprint lookup unavailable', err.code || 'read_failed');
+      return { summary: null, attachment: buildClientIntelligenceAttachment(null), clientId, unavailable: true };
+    }
     blueprint = null;
   }
 
@@ -2624,7 +2628,9 @@ async function maybeHandleClientIntelligenceTurn(input = {}) {
   }
 
   if (!approvedBlueprint) {
-    const prose = formatMissingAnswer();
+    const prose = pre.unavailable
+      ? 'Your Business Blueprint is temporarily unavailable. I cannot verify its approval or contents right now.'
+      : formatMissingAnswer();
     const structured = workspaceStructured(
       prose,
       [],
@@ -2632,14 +2638,14 @@ async function maybeHandleClientIntelligenceTurn(input = {}) {
         unavailable: ['approved_blueprint'],
         clientFacingReasoning: [],
         internalReasoning: [
-          'No approved Business Blueprint for this authenticated client.',
+          pre.unavailable ? 'Approved Blueprint lookup failed.' : 'No approved Business Blueprint for this authenticated client.',
           'Fail closed — do not invent client facts (SPEC-098/103).',
         ],
         confidence: 0.95,
       }
     );
     return {
-      reason: 'client_intelligence_missing',
+      reason: pre.unavailable ? 'client_intelligence_unavailable' : 'client_intelligence_missing',
       handled: true,
       prose,
       structured,

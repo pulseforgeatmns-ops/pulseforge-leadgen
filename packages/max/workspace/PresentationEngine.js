@@ -117,6 +117,16 @@ class PresentationEngine {
     }
 
     const metadata = structured.metadata || {};
+    if (metadata.spatialNavigation === true) {
+      return { prose: structured.answer, structured, metadata: { ...metadata,
+        presentation: 'spatial_navigation_requested' }, presentation: 'spatial_navigation_requested' };
+    }
+    // Canonical spatial facts and their limits must survive verbatim. This
+    // explicit read never invokes a model writer or borrows briefing evidence.
+    if (metadata.spatialInvestigation === true) {
+      return { prose: structured.answer, structured, metadata: { ...metadata,
+        presentation: 'spatial_investigation' }, presentation: 'spatial_investigation' };
+    }
     // Record citations and calculated positions must survive presentation exactly.
     if (metadata.recordIntelligence === true) {
       return { prose: structured.answer, structured, metadata: { ...metadata,

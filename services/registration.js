@@ -255,6 +255,16 @@ function createPostgresRegistrationStore(pool) {
 
 async function ensureRegistrationSchema(pool = defaultPool) {
   if (require('../utils/runtimeSchema').managedSchema()) {
+    return pool.query('UPDATE users SET email_verified = TRUE WHERE email_verified IS NULL');
+  }
+  if (process.env.PF_PREPARED_RUNTIME_SCHEMA === '1') {
+    const { requireColumns } = require('../utils/preparedRuntimeSchema');
+    await ensureTenantWorkspaceSchema(pool);
+    await requireColumns(pool, 'users', ['phone', 'email_verified', 'email_verified_at']);
+    await requireColumns(pool, 'account_verification_tokens', [
+      'id', 'user_id', 'token_hash', 'expires_at', 'used_at', 'created_at',
+    ]);
+    // Existing records still require the reconciliation below.
     await pool.query('UPDATE users SET email_verified = TRUE WHERE email_verified IS NULL');
     return;
   }

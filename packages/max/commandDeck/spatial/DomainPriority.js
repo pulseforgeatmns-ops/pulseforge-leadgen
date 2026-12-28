@@ -154,7 +154,7 @@ function collectDomainSignals(input = {}) {
         ? highestPriority(contentCandidates)
         : PRIORITY_STATES.NORMAL,
       pendingRecommendations: contentPending,
-      pendingCount: contentPending.length,
+      pendingCount: input.pendingRecommendations === null ? null : contentPending.length,
     },
     clients: {
       priority: clientsCandidates.length
@@ -372,6 +372,10 @@ function buildDomainSummary(domainId, signals) {
   }
 
   if (domainId === DOMAIN_IDS.CONTENT) {
+    if (signals.pendingCount === null) {
+      const message = 'Content recommendations unavailable';
+      return { lines: [message], compressed: message };
+    }
     const pending = signals.pendingCount || 0;
     const lines = [];
     if (pending > 0) {
@@ -498,6 +502,7 @@ function buildDomainDrawer(domainId, signals) {
         status: o.status,
         summary: o.summary || null,
         sketchStudio: o.sketchStudio || null,
+        sketchStatus: o.sketchStatus,
       })),
     };
   }

@@ -66,9 +66,11 @@ const { ensureSignalSchema } = require('./packages/signal-v1');
 
 const app  = express();
 const PORT = process.env.PORT || 3000;
+let clientsStartupReady = false;
 
 // Render readiness endpoint for the real API, independent of session and portal middleware.
 app.get('/healthz', async (_req, res) => {
+  if (!clientsStartupReady) return res.status(503).send('startup unavailable');
   try {
     await pool.query('SELECT 1');
     res.status(200).send('ok');
@@ -86,13 +88,18 @@ const anchorPortalReadiness = createAnchorPortalReadiness({
 // Mount before session, body parsing, static assets and all portal route handlers.
 app.use(anchorPortalReadiness.middleware);
 const { runClientsStartup } = require('./utils/clientsStartup');
-runClientsStartup({
+Promise.resolve(runClientsStartup({
   ensureClientArchitecture,
   ensureEmmettAutosendSchema,
   enforceMiraClientState,
   ensureAoFieldSchema,
   ensureAoProspectRoutingSchema,
   ensureAoCrmSchema,
+})).then(result => {
+  clientsStartupReady = result === true;
+}, () => {
+  // The process stays unready if startup rejects. Ordinary phase failures
+  // are already logged by runClientsStartup with sanitized SQLSTATEs.
 });
 ensureCloserSchema().catch(err => console.error('[closer] init error:', err.message));
 ensureScoutExpansionTables().catch(err => console.error('[scoutExpansion] init error:', err.message));
@@ -109,8 +116,11 @@ require('./utils/apiSpendControl').ensureApiUsageSchema().catch(() => console.wa
 ensureSignalSchema(pool).catch(err => console.error('[signal-v1] schema init error:', err.message));
 if (process.env.PF_DISABLE_BACKGROUND_WORKERS === '1') {
   console.log('[startup] background workers disabled for Render API cutover');
-  if (process.env.SCOUT_P0_AUTONOMOUS_ENABLED === 'true') startAnchorUnenrichedEnrichmentScheduler({ autonomous: true });
-  else if (process.env.SCOUT_P0_QUEUE_ENABLED === 'true') startAnchorUnenrichedEnrichmentScheduler({ queueOnly: true });
+  const scoutAutonomousEnabled = process.env.SCOUT_P0_AUTONOMOUS_ENABLED === 'true';
+  const scoutFixedQueueEnabled = process.env.SCOUT_P0_QUEUE_ENABLED === 'true';
+  if (scoutAutonomousEnabled !== scoutFixedQueueEnabled) {
+    startAnchorUnenrichedEnrichmentScheduler(scoutAutonomousEnabled ? { autonomous: true } : { queueOnly: true });
+  }
 } else {
   require('./services/signalV1ShadowScheduler').startSignalV1ShadowScheduler();
   require('./services/signalOperator/optionalController').startOptionalPilotController();
@@ -587,10 +597,13 @@ app.post('/login', async (req, res) => {
   res.redirect('/login?error=1');
 });
 
-app.get('/logout', (req, res) => {
+app.get('/logout', async (req, res) => {
   // Deleting the store row ends remembered and ordinary sessions alike.
   const done = () => { res.clearCookie('connect.sid', { path: '/', httpOnly: true, sameSite: 'lax' }); res.redirect('/login'); };
   if (!req.session) return done();
+  try {
+    await sessionLifecycle.invalidateReviewChallengesForSession(req, 'invalidated_session');
+  } catch { /* Destroying the session still makes its challenges unusable. */ }
   req.session.destroy(() => done());
 });
 
@@ -1033,7 +1046,16 @@ function extractDomain(url) {
 function delay(ms) { return new Promise(r => setTimeout(r, ms)); }
 
 // ── START ─────────────────────────────────────────────────────────────
-const { ensureAgentActionsTable } = require('./utils/agentActionsSchema');
+async function ensureAgentActionsTable() {
+  if (process.env.PF_PREPARED_RUNTIME_SCHEMA === '1') {
+    await require('./utils/preparedRuntimeSchema').requireColumns(pool, 'agent_actions', [
+      'id', 'created_by', 'action_type', 'title', 'description', 'payload',
+      'status', 'executed_at', 'result', 'created_at',
+    ]);
+    return;
+  }
+  return require('./utils/agentActionsSchema').ensureAgentActionsTable(pool);
+}
 
 try {
   app.listen(PORT, '0.0.0.0', async () => {

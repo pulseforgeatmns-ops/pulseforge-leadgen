@@ -1441,6 +1441,7 @@ body.light-mode .ask-max-answer { color: var(--text-primary); }
   gap: 0.65rem;
   align-items: center;
 }
+.client-home-cta[hidden], .client-home-secondary[hidden] { display: none; }
 .client-home-cta {
   display: inline-flex;
   align-items: center;
@@ -2853,7 +2854,7 @@ body.viewer-role .prospect-pipeline-card { cursor: pointer; }
         what you offer, where you're trying to go, and what still needs to be understood.
       </div>
       <div class="client-home-actions" id="clientHomeActions">
-        <a class="client-home-cta" id="clientHomeCta" href="/client-intel">Begin Client Intelligence</a>
+        <a class="client-home-cta" id="clientHomeCta" href="/client-intel" hidden>Begin Client Intelligence</a>
         <a class="client-home-secondary" id="clientHomeSecondary" href="/client-intel" hidden>My Business</a>
       </div>
       <div class="client-home-runtime" id="clientHomeRuntime" hidden></div>
@@ -4162,9 +4163,9 @@ function renderClientRuntime(runtime) {
     ['Business Blueprint', runtime.blueprint || 'Not Started'],
     ['AIM', runtime.aim || 'No Published AIM'],
     ['Prospects', String(runtime.prospects ?? 0)],
-    ['Campaigns', String(runtime.campaigns ?? 0)],
+    ['Campaigns', String(runtime.campaigns ?? 'Unavailable')],
     ['Knowledge', String(runtime.knowledge ?? 0)],
-    ['Outcomes', String(runtime.outcomes ?? 0)],
+    ['Outcomes', String(runtime.outcomes ?? 'Unavailable')],
   ];
   el.hidden = false;
   el.innerHTML = rows.map(function(row) {
@@ -4172,7 +4173,9 @@ function renderClientRuntime(runtime) {
   }).join('');
 }
 
+let clientHomeRead = 0;
 async function loadClientHomeOnboarding() {
+  const read = ++clientHomeRead;
   const titleEl = document.getElementById('clientHomeTitle');
   const bodyEl = document.getElementById('clientHomeBody');
   const ctaEl = document.getElementById('clientHomeCta');
@@ -4181,6 +4184,8 @@ async function loadClientHomeOnboarding() {
   const eyebrowEl = document.getElementById('clientHomeEyebrow');
   if (!titleEl || !ctaEl) return;
 
+  ctaEl.hidden = true;
+  if (secondaryEl) secondaryEl.hidden = true;
   const company = clientWorkspaceLabel();
   let onboarding = null;
   let workspaceMe = null;
@@ -4202,13 +4207,25 @@ async function loadClientHomeOnboarding() {
   } catch (_err) {
     workspaceMe = null;
   }
+  if (read !== clientHomeRead) return;
   if (workspaceMe && workspaceMe.runtime) renderClientRuntime(workspaceMe.runtime);
+  else document.getElementById('clientHomeRuntime').hidden = true;
 
   const state = onboarding?.onboardingState || 'none';
   const interviewId = onboarding?.interviewId || null;
   const gates = workspaceMe && workspaceMe.gates;
   const greeting = workspaceMe && workspaceMe.greeting;
 
+  if (!workspaceMe || workspaceMe.status?.clientIntelligence?.status === 'Unavailable' || !onboarding) {
+    if (eyebrowEl) eyebrowEl.textContent = company;
+    titleEl.textContent = 'Client Intelligence';
+    if (bodyEl) bodyEl.textContent = 'Your onboarding status is temporarily unavailable. Please check again later.';
+    ctaEl.hidden = true;
+    if (secondaryEl) secondaryEl.hidden = true;
+    if (metaEl) metaEl.hidden = true;
+    return;
+  }
+  ctaEl.hidden = false;
   if (state === 'none') {
     if (eyebrowEl) eyebrowEl.textContent = 'Welcome to PulseForge';
     titleEl.textContent = (greeting && greeting.greeting) || ('Welcome, ' + company + '.');

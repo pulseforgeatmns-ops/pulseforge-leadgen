@@ -363,12 +363,28 @@ function buildAttributionRow(record = {}, ctx = {}) {
   };
 }
 
-async function ensurePlacesAttributionSchema(db = pool) {
+async function ensurePlacesAttributionSchema(db = pool, { ownerPreparation = false } = {}) {
   if (require('./runtimeSchema').managedSchema()) return;
-  const cached = schemaCacheFor(db);
+  const cached = ownerPreparation ? null : schemaCacheFor(db);
   if (cached) return cached;
 
   const ready = (async () => {
+    if (process.env.PF_PREPARED_RUNTIME_SCHEMA === '1') {
+      const check = require('./preparedRuntimeSchema');
+      await check.requireColumns(db, 'places_api_requests', [
+        'id', 'caller', 'feature', 'mission_id', 'tenant_id', 'execution_id',
+        'trigger_mode', 'endpoint', 'is_autocomplete', 'is_nearby_search',
+        'is_find_place', 'cost_class', 'http_status', 'google_status',
+        'latency_ms', 'created_at', ...SCHEMA_COLUMNS.map(([name]) => name),
+      ]);
+      for (const name of [
+        'places_api_requests_created_at_idx', 'places_api_requests_feature_idx',
+        'places_api_requests_endpoint_idx', 'places_api_requests_mission_id_idx',
+        'places_api_requests_normalized_query_idx',
+        'places_api_requests_hypothesis_id_idx',
+      ]) await check.requireIndex(db, 'places_api_requests', name);
+      return;
+    }
     await db.query(`
       CREATE TABLE IF NOT EXISTS places_api_requests (
         id BIGSERIAL PRIMARY KEY,
@@ -413,7 +429,7 @@ async function ensurePlacesAttributionSchema(db = pool) {
     `);
   })();
 
-  setSchemaCache(db, ready);
+  if (!ownerPreparation) setSchemaCache(db, ready);
   return ready;
 }
 

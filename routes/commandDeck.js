@@ -20,6 +20,7 @@ const {
 } = require('../utils/clientContext');
 const { getMaxRuntime } = require('../utils/maxRuntime');
 const { buildOperatorBrief } = require('../services/commandDeckOperatorBrief');
+const { buildLivingWorkspaceProjection } = require('../services/livingWorkspaceProjection');
 const { buildLivingCommandBrief, resolveLivingGoogleAds } = require('../services/livingCommandBrief');
 // Authenticated, tenant-scoped review-only routes; no new server entrypoint.
 router.use(require('./clarity'));
@@ -76,6 +77,13 @@ router.get('/api/v1/command-deck', requireDashboardRead, async (req, res) => {
         error: 'client_id required',
         message: 'Command Deck requires an active client context',
       });
+    }
+
+    // Resolve and authorize before existing deck assembly. Bind the projection
+    // to this request's authenticated tenant, never to later session changes.
+    const livingWorkspace = await buildLivingWorkspaceProjection({ req, pool: require('../db') });
+    if (livingWorkspace.tenantId !== String(clientId)) {
+      return res.status(403).json({ error: 'living_workspace_forbidden' });
     }
 
     const period = normalizePeriod(req.query.period);
@@ -168,11 +176,13 @@ router.get('/api/v1/command-deck', requireDashboardRead, async (req, res) => {
       pool: require('../db'),
       googleAds: await resolveLivingGoogleAds({ clientId, pool: require('../db'), operatorBrief }),
     });
+    model.livingWorkspace = livingWorkspace;
 
     res.set('Cache-Control', 'no-store');
     return res.json(model);
   } catch (err) {
     console.error('[command-deck]', err);
+    if (err?.status === 403) return res.status(403).json({ error: 'living_workspace_forbidden' });
     return res.status(500).json({
       error: 'command_deck_compose_failed',
       message: err && err.message ? String(err.message) : 'compose failed',
@@ -204,7 +214,7 @@ function normalizePeriod(value) {
  */
 async function buildSpatialContext(clientId, req, operatorBrief = null) {
   const tenantId = String(clientId);
-  let pendingRecommendations = [];
+  let pendingRecommendations = null;
   let activeObjectives = [];
   let storedPriorities = new Map();
   let acquisitionIntelligence = null;
@@ -224,17 +234,19 @@ async function buildSpatialContext(clientId, req, operatorBrief = null) {
     const store = createPostgresStore();
     const recs = await store.listRecommendations({
       tenantId,
+      clientId: Number(clientId),
       status: 'pending',
       limit: 5,
     });
     const refined = await store.listRecommendations({
       tenantId,
+      clientId: Number(clientId),
       status: 'refined',
       limit: 5,
     });
     pendingRecommendations = [...recs, ...refined].map((r) => ({
       id: r.id,
-      title: r.title || r.summary,
+      title: r.recommendedDirection || r.title || r.summary,
       summary: r.summary,
       status: r.status,
       channel: r.channel || (r.metadata && r.metadata.channel) || null,
@@ -261,10 +273,12 @@ async function buildSpatialContext(clientId, req, operatorBrief = null) {
         for (const row of rows) sites.set(row.objective_id, [...(sites.get(row.objective_id) || []), row.site_id]);
         activeObjectives = activeObjectives.map(o => {
           const linked = sites.get(String(o.id)) || [];
-          return linked.length === 1 ? { ...o, sketchStudio:{ objectiveId:String(o.id), siteId:linked[0] } } : o;
+          return linked.length === 1
+            ? { ...o, sketchStatus: 'Present', sketchStudio: { objectiveId: String(o.id), siteId: linked[0] } }
+            : { ...o, sketchStatus: linked.length ? 'Ambiguous' : 'Empty' };
         });
       } catch (error) {
-        // Phase 2 schema is not assumed to exist in every environment.
+        activeObjectives = activeObjectives.map(o => ({ ...o, sketchStatus: 'Unavailable' }));
         console.warn('[command-deck] Sketch site bindings unavailable:', error.message);
       }
     }
@@ -296,6 +310,7 @@ async function buildSpatialContext(clientId, req, operatorBrief = null) {
       tenantId,
       domainId: input.domainId,
       computedPriority: input.computed,
+      initializeOnly: input.domainId === 'content' && pendingRecommendations === null,
       reason: input.reason,
       evidenceRefs: input.evidenceRefs,
       stored: storedPriorities,

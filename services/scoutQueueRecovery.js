@@ -24,7 +24,16 @@ function allows(provider,tenant) {
 }
 function isPromoting(row,db) {
   const s = scope.getStore();
-  return allows('research','10') && s.db === db && s.row === row;
+  return allows('research','10') && s.db === db && s.row === row &&
+    s.claim.authority === s.authority && s.claim.queueId === row.id &&
+    s.qualificationRow.id === row.id && !!s.admissionId;
+}
+
+// Never accept a qualification override from promotion options. Only the
+// transaction currently holding the admitted row may read this projection.
+function promotionEvidence(row,db) {
+  requireGate(isPromoting(row,db),'promotion_binding');
+  return scope.getStore().qualificationRow;
 }
 async function inside(s,fn) {
   s.open = true;
@@ -137,8 +146,10 @@ async function reserve(db, a, claim, contact, meta, provider) {
 const fixed = {
   currentAuthority: () => P.authority().id,
   refresh, fence, reserve, event,
-  async confirm(db,a,claim,row,admissionId,decisionId) {
-    const last = await require('./scoutQueueAdmission').readCurrent(db,await P.authorize(db,a),row,decisionId);
+  async confirm(db,a,claim,row,admissionId,decisionId,qualificationRow) {
+    const current = await P.authorize(db,a);
+    const last = await require('./scoutQueueAdmission').readCurrent(db,current,row,decisionId);
+    requireGate(hash(P.preliminary(row,current).qualificationRow)===hash(qualificationRow),'source_changed');
     requireGate(last.slot===claim.slot && last.id===admissionId,'admission_changed');
   },
 };
@@ -249,10 +260,12 @@ async function promote(db,a,claim,contact,verification,resolution,progress,drive
   await driver.fence(db,a,claim,ctx);
   // A query-only adapter keeps canonical company creation and all subsequent
   // writes on this exact transaction. No nested pool checkout or contact chain.
-  const tx = {query:db.query.bind(db)};
+  const tx = Object.freeze({query:db.query.bind(db)});
+  const promotion = {provider:'research',authority:a.id,driver,db:tx,claim,admissionId,
+    row:Object.freeze(row),qualificationRow:Object.freeze(qualificationRow)};
   progress.stage = 'canonical_persistence';
-  const result = await inside({provider:'research',authority:a.id,driver,db:tx,row:qualificationRow}, () =>
-    require('../scripts/promoteUnenriched').promoteRecord(qualificationRow,{db:tx,loadClientConfig:async()=>ctx.cfg,
+  const result = await inside(promotion, () =>
+    require('../scripts/promoteUnenriched').promoteRecord(row,{db:tx,loadClientConfig:async()=>ctx.cfg,
       enrich:async()=>contact,verify:async email=>{
         requireGate(email === contact.email,'address_changed');
         return verification;
@@ -282,7 +295,7 @@ async function promote(db,a,claim,contact,verification,resolution,progress,drive
   const receipts = {prospectId,companyId:ids.companyId,decisionId:decision.id,admissionId};
   await driver.event(db,claim,'promotion',receipts);
   await driver.event(db,claim,'handoff',{...receipts,destination:'clean_inventory',approvalRef:a.approvalRef});
-  await driver.confirm(db,a,claim,row,admissionId,decision.id);
+  await driver.confirm(db,a,claim,row,admissionId,decision.id,qualificationRow);
   await driver.fence(db,a,claim,ctx);
   return outcome(db,claim,resolution,'verified_internal_handoff',false,receipts,driver);
 }
@@ -358,4 +371,4 @@ async function runClaim(pool,a,original,driver) {
     throw err;
   }
 }
-module.exports = { runScheduled, runAutonomousScheduled, allows, isPromoting };
+module.exports = { runScheduled, runAutonomousScheduled, allows, isPromoting, promotionEvidence };

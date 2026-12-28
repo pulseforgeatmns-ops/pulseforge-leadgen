@@ -11,51 +11,50 @@ const {
 const { PostgresStateStore } = require('../packages/max/stateIngestion');
 const { PostgresAttentionStore } = require('../packages/max/attention/store/postgresStore');
 
-async function createStores(clientId, db = pool, { withAttention = true } = {}) {
-  const stateStore = new PostgresStateStore(db, { clientId });
-  await stateStore.init();
-  const decisionStore = new PostgresDecisionStore(db, { clientId });
-  await decisionStore.init();
-  let attentionStore = null;
-  if (withAttention) {
-    attentionStore = new PostgresAttentionStore(db, { clientId });
-    await attentionStore.init();
-  }
-  return { stateStore, decisionStore, attentionStore };
+const { withAttentionTransaction } = require('../packages/max/attention/transaction');
+
+function stores(clientId, db, withAttention) {
+  return {
+    stateStore: new PostgresStateStore(db, {clientId}),
+    decisionStore: new PostgresDecisionStore(db, {clientId, checkCompleteness:true}),
+    attentionStore: withAttention ? new PostgresAttentionStore(db, {clientId}) : null,
+  };
+}
+
+// Schema helpers can contain transaction boundaries. Finish initialization
+// before checkout. The decision adapters here only perform local store work.
+async function localDecision(clientId, db, withAttention, work) {
+  for (const store of Object.values(stores(clientId, db, withAttention))) await store?.init();
+  return withAttentionTransaction(db, async tx => {
+    await tx.query('SELECT pg_advisory_xact_lock(20261218,$1::int)', [clientId]);
+    const result = await work(stores(clientId, tx, withAttention));
+    // A caught SQL error leaves a failed transaction. COMMIT alone could
+    // silently return ROLLBACK to the caller.
+    await tx.query('SELECT 1');
+    return result;
+  });
 }
 
 async function evaluateDecision(clientId, body = {}, { db = pool } = {}) {
-  const { stateStore, decisionStore, attentionStore } = await createStores(clientId, db);
   const trigger = body.trigger || {
     type: body.trigger_type || body.triggerType,
     payload: body.payload || body.trigger_payload || {},
   };
-  return evaluateOperationalDecision({
-    clientId,
-    trigger,
-    stateStore,
-    decisionStore,
-    attentionStore,
+  return localDecision(clientId, db, true, adapters => evaluateOperationalDecision({
+    clientId, trigger, ...adapters,
     now: body.now ? new Date(body.now) : new Date(),
     policy: body.policy || {},
-  });
+  }));
 }
 
 async function runExpectationDecisionScan(clientId, { db = pool, now = new Date() } = {}) {
-  const { stateStore, decisionStore } = await createStores(clientId, db);
-  return scanExpectationTriggers({ clientId, stateStore, decisionStore, now });
+  return localDecision(clientId, db, false, adapters =>
+    scanExpectationTriggers({clientId, ...adapters, now}));
 }
 
 async function afterIngestionDecisions(clientId, ingestionResult, { db = pool, now = new Date() } = {}) {
-  const { stateStore, decisionStore, attentionStore } = await createStores(clientId, db);
-  return reevaluateOnIngestion({
-    clientId,
-    stateStore,
-    decisionStore,
-    attentionStore,
-    ingestionResult,
-    now,
-  });
+  return localDecision(clientId, db, true, adapters =>
+    reevaluateOnIngestion({clientId, ...adapters, ingestionResult, now}));
 }
 
 module.exports = {

@@ -238,7 +238,20 @@ async function maybeHandleOperatorStatusQuery(input = {}) {
     return null;
   }
 
-  const routed = await routeStatusQuery(classification, input);
+  let routed;
+  try {
+    routed = await routeStatusQuery(classification, input);
+  } catch (error) {
+    if (classification.action !== STATUS_QUERY_ACTIONS.READ_PENDING_OPERATOR_APPROVAL_ITEMS) throw error;
+    console.warn('[operator-status] pending items unavailable', error.code || 'read_failed');
+    routed = {
+      prose: 'The content approval queue is temporarily unavailable. I cannot confirm the pending count.',
+      structuredMeta: {
+        intent: classification.type, domain: classification.domain, action: classification.action,
+        mutates_mission_state: false, pendingCounts: { total: null }, unavailable: ['pending_comments'],
+      },
+    };
+  }
   if (!routed) return null;
 
   const structured = buildStructuredResponse({

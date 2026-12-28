@@ -186,6 +186,13 @@ router.get('/api/v1/client-intel/onboarding', requireOperator, async (req, res) 
     noStore(res);
     return res.json(result);
   } catch (err) {
+    if (['42P01', '42703', '42501', '57014'].includes(err.code)) {
+      console.warn('[client-intel] onboarding read unavailable', err.code);
+      noStore(res);
+      return res.status(503).json({
+        error: 'onboarding_unavailable', message: 'Client Intelligence status is temporarily unavailable.',
+      });
+    }
     return sendError(res, err);
   }
 });

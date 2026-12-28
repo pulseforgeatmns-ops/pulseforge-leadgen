@@ -65,6 +65,16 @@
   let pendingCalibration = null;
   /** @type {number|null} */
   let calibrationTimer = null;
+  // Presentation state lives in this existing canvas controller. Canonical
+  // records remain server-owned and are never copied into browser storage.
+  let canonicalProjection = null;
+  let canonicalTenant = null;
+  let canonicalScope = null;
+  let canonicalState = null;
+  let companyDetail = null;
+  // Dormant Max navigation boundary. Live session binding is intentionally absent.
+  let canonicalNavigationIdentity = null;
+  let suppressCanonicalClick = false;
 
   const handlers = {
     onDiscussMax: null,
@@ -99,6 +109,10 @@
     els.explainBody = document.getElementById('cdPriorityExplainBody');
     els.recentSelect = document.getElementById('cdRecentConversations');
     els.askInput = document.getElementById('cdAskInput');
+    els.canonical = document.getElementById('cdCanonicalLayer');
+    els.modes = document.getElementById('cdWorkspaceModes');
+    els.pin = document.getElementById('cdWorkspacePin');
+    els.lock = document.getElementById('cdWorkspaceLock');
   }
 
   function esc(value) {
@@ -338,6 +352,9 @@
 
   function renderMaxAnchor(overview) {
     const copy = synthesizeMaxCopy(overview);
+    const max = document.getElementById('cdSpatialMax');
+    if (max) max.dataset.attention = String((overview.domains || [])
+      .some(domain => domain.priority === 'urgent' || domain.priority === 'elevated'));
     if (els.maxHeadline) {
       els.maxHeadline.textContent = copy.headline || 'Max';
     }
@@ -990,6 +1007,8 @@
             <li>
               <span class="cd-domain-item-title">${esc(o.title)}</span>
               <span class="cd-domain-item-meta">${esc(o.status)}</span>
+              ${o.sketchStatus === 'Unavailable' ? '<span>Sketch site information unavailable</span>' : ''}
+              ${o.sketchStatus === 'Ambiguous' ? '<span>Multiple Sketch sites linked</span>' : ''}
               ${o.sketchStudio ? `<button type="button" class="cd-domain-item-action" data-sketch-objective="${esc(o.sketchStudio.objectiveId)}" data-sketch-site="${esc(o.sketchStudio.siteId)}">Open Sketch Studio</button>` : ''}
             </li>`
             )
@@ -1051,7 +1070,7 @@
     }
     if (!options.silent) {
       try {
-        localStorage.setItem('pulseforge.commandDeck.viewMode', listView ? 'list' : 'spatial');
+        if (canonicalScope) localStorage.setItem(`${canonicalScope}:domainView`, listView ? 'list' : 'spatial');
       } catch (_) {
         /* ignore */
       }
@@ -1063,18 +1082,531 @@
 
   function restoreViewPreference() {
     try {
-      const pref = localStorage.getItem('pulseforge.commandDeck.viewMode');
-      if (pref === 'list') setListView(true, { silent: true });
+      const pref = canonicalScope ? localStorage.getItem(`${canonicalScope}:domainView`) : null;
+      setListView(pref === 'list', { silent: true });
     } catch (_) {
       /* ignore */
     }
+  }
+
+  function canonicalObjects() {
+    if (!canonicalProjection) return [];
+    const tenant = String(canonicalProjection.tenantId);
+    return (Array.isArray(canonicalProjection.objects) ? canonicalProjection.objects : [])
+      .filter(item => item && typeof item.id === 'string' && String(item.tenantId) === tenant);
+  }
+
+  function canonicalById(id) {
+    return canonicalObjects().find(item => item.id === id) || null;
+  }
+
+  function defaultCanonicalState() {
+    return { mode: 'explore', selectedId: null, following: true, pinnedId: null,
+      layoutLocked: false, positions: {} };
+  }
+
+  function readCanonicalPreference(scope) {
+    if (!scope) return defaultCanonicalState();
+    try {
+      const value = JSON.parse(localStorage.getItem(scope) || 'null');
+      if (!value || typeof value !== 'object') return defaultCanonicalState();
+      return {
+        mode: ['explore', 'focus', 'spatial'].includes(value.mode) ? value.mode : 'explore',
+        selectedId: typeof value.selectedId === 'string' ? value.selectedId : null,
+        following: value.following !== false,
+        pinnedId: typeof value.pinnedId === 'string' ? value.pinnedId : null,
+        layoutLocked: value.layoutLocked === true,
+        positions: value.positions && typeof value.positions === 'object' && !Array.isArray(value.positions)
+          ? value.positions : {},
+      };
+    } catch (_) { return defaultCanonicalState(); }
+  }
+
+  function saveCanonicalPreference() {
+    if (!canonicalScope || !canonicalState) return;
+    const ids = new Set(canonicalObjects().map(item => item.id));
+    const positions = Object.fromEntries(Object.entries(canonicalState.positions)
+      .filter(([id, point]) => ids.has(id) && point && Number.isFinite(point.x)
+        && Number.isFinite(point.y) && point.x >= 0 && point.x <= 100 && point.y >= 0 && point.y <= 100));
+    try {
+      localStorage.setItem(canonicalScope, JSON.stringify({
+        mode: canonicalState.mode, selectedId: canonicalState.selectedId,
+        following: canonicalState.following, pinnedId: canonicalState.pinnedId,
+        layoutLocked: canonicalState.layoutLocked, positions,
+      }));
+    } catch (_) { /* presentation preferences are optional */ }
+  }
+
+  function el(tag, className, value) {
+    const node = document.createElement(tag);
+    if (className) node.className = className;
+    if (value != null) node.textContent = String(value);
+    return node;
+  }
+
+  function objectLabel(item) {
+    return ({ strategic_objective: 'Strategic objective', executable_mission: 'AMO mission',
+      prospect: 'Prospect', company: 'Company' })[item.type] || String(item.type || 'Record').replaceAll('_', ' ');
+  }
+
+  function objectTitle(item) {
+    return item.title || `Untitled ${objectLabel(item).toLowerCase()}`;
+  }
+
+  function selectCanonical(id) {
+    if (!canonicalById(id)) return;
+    const focusedInside = els.canonical?.contains(document.activeElement);
+    canonicalState.selectedId = id;
+    saveCanonicalPreference();
+    paintCanonical();
+    if (focusedInside) {
+      const card = [...els.canonical.querySelectorAll('[data-object-id]')]
+        .find(node => node.dataset.objectId === id && node.getClientRects().length);
+      const target = card || els.canonical.querySelector('.lw-detail h3');
+      if (target && !card) target.tabIndex = -1;
+      target?.focus({ preventScroll: true });
+    }
+  }
+
+  function setCanonicalMode(mode) {
+    if (!canonicalState || !['explore', 'focus', 'spatial'].includes(mode)) return;
+    canonicalState.mode = mode;
+    saveCanonicalPreference();
+    paintCanonical();
+  }
+
+  function companyFor(prospect, ref) {
+    if (prospect.type !== 'prospect' || ref?.type !== 'company'
+      || canonicalProjection.sources?.prospects?.status !== 'available'
+      || !Array.isArray(canonicalProjection.relatedCompanies)) return null;
+    const matches = canonicalProjection.relatedCompanies.filter(target => target?.id === ref.id);
+    if (matches.length !== 1) return null;
+    const [target] = matches;
+    const source = target.source;
+    if (target.type !== 'company' || target.tenantId !== canonicalTenant
+      || typeof target.name !== 'string' || !target.name.trim()
+      || source?.system !== 'prospect_workspace' || source.provenance !== 'stored_record'
+      || typeof source.recordId !== 'string' || !source.recordId.trim()
+      || target.id !== `${canonicalTenant}:company:${source.recordId}`) return null;
+    return target;
+  }
+
+  function renderCompanyDetail(prospect, company) {
+    const detail = el('section', 'lw-detail lw-company-detail');
+    const heading = el('h3', '', company.name);
+    heading.tabIndex = -1;
+    const back = el('button', 'lw-related-link lw-company-back', 'Back to prospect');
+    back.type = 'button';
+    back.addEventListener('click', () => {
+      if (!back.isConnected) return;
+      companyDetail = null;
+      paintCanonical();
+      [...els.canonical.querySelectorAll('.lw-company-link')]
+        .find(link => link.dataset.companyId === company.id)?.focus();
+    });
+    detail.append(el('p', 'lw-kicker', 'Company'), heading,
+      el('p', 'lw-source', `Linked from prospect ${objectTitle(prospect)} · CRM company record`), back);
+    return detail;
+  }
+
+  function detailFor(item) {
+    if (companyDetail?.prospectId === item.id) {
+      const company = companyFor(item, companyDetail.ref);
+      if (company) return renderCompanyDetail(item, company);
+    }
+    const detail = el('section', 'lw-detail');
+    detail.append(el('p', 'lw-kicker', objectLabel(item)), el('h3', '', objectTitle(item)));
+    const state = item.lifecycle?.status || item.state || 'Unavailable';
+    detail.append(el('p', 'lw-state', `${state}${item.lifecycle?.stage ? ` · ${item.lifecycle.stage}` : ''}`));
+    detail.append(el('p', 'lw-source', `Source: ${item.source?.system || 'unavailable'} · ${item.source?.provenance || 'unavailable'}`));
+    detail.append(el('p', 'lw-verification', item.verification === 'verified' ? 'Verified' : 'Verification unavailable'));
+    for (const value of item.uncertainty || []) detail.append(el('p', 'lw-uncertain', `Uncertain: ${value.replaceAll('_', ' ')}`));
+    for (const value of item.missing || []) detail.append(el('p', 'lw-missing', `Missing: ${value.replaceAll('_', ' ')}`));
+    const related = Array.isArray(item.related) ? item.related : [];
+    if (related.length) {
+      const group = el('div', 'lw-related');
+      group.append(el('h4', '', 'Related records'));
+      for (const ref of related) {
+        const company = companyFor(item, ref);
+        if (company) {
+          const button = el('button', 'lw-related-link lw-company-link', `View company: ${company.name}`);
+          button.type = 'button';
+          button.dataset.companyId = company.id;
+          const model = canonicalProjection;
+          button.addEventListener('click', () => {
+            if (!button.isConnected || canonicalProjection !== model) return;
+            companyDetail = { prospectId: item.id, ref };
+            paintCanonical();
+            els.canonical.querySelector('.lw-company-detail h3')?.focus();
+          });
+          group.append(button);
+          continue;
+        }
+        const target = canonicalById(ref?.id);
+        if (target && String(target.tenantId) === canonicalTenant) {
+          const button = el('button', 'lw-related-link', objectTitle(target));
+          button.type = 'button';
+          button.addEventListener('click', () => selectCanonical(target.id));
+          group.append(button);
+        } else {
+          group.append(el('p', 'lw-missing', 'Related record unavailable in this workspace view'));
+        }
+      }
+      detail.append(group);
+    }
+    return detail;
+  }
+
+  function cardFor(item, spatial = false, index = 0, columns = 3, planeHeight = 520) {
+    const card = el('button', spatial ? 'lw-object lw-object-spatial' : 'lw-object');
+    card.type = 'button';
+    card.dataset.objectId = item.id;
+    card.setAttribute('aria-pressed', String(canonicalState.selectedId === item.id));
+    card.append(el('span', 'lw-object-type', objectLabel(item)), el('strong', '', objectTitle(item)),
+      el('small', '', item.state || 'State unavailable'));
+    if (item.verification === 'verified') card.append(el('span', 'lw-object-verified', 'Verified'));
+    if (item.uncertainty?.length || item.missing?.length) card.append(el('span', 'lw-object-uncertain', 'Details incomplete'));
+    card.addEventListener('click', () => {
+      if (suppressCanonicalClick) { suppressCanonicalClick = false; return; }
+      selectCanonical(item.id);
+    });
+    if (spatial) {
+      const point = canonicalState.positions[item.id] || {
+        x: 5 + (index % columns) * (columns === 2 ? 46 : 30),
+        y: (38 + Math.floor(index / columns) * 162) / planeHeight * 100,
+      };
+      card.style.left = `${Math.max(2, Math.min(82, Number(point.x) || 2))}%`;
+      card.style.top = `${Math.max(5, Math.min(90, Number(point.y) || 5))}%`;
+      card.addEventListener('pointerdown', event => beginCanonicalDrag(event, card, item.id));
+    }
+    return card;
+  }
+
+  function beginCanonicalDrag(event, card, id) {
+    if (canonicalState.layoutLocked || event.button !== 0) return;
+    const plane = card.parentElement;
+    const rect = plane.getBoundingClientRect();
+    const origin = { x: event.clientX, y: event.clientY,
+      left: parseFloat(card.style.left), top: parseFloat(card.style.top) };
+    let moved = false;
+    card.setPointerCapture(event.pointerId);
+    const move = next => {
+      if (Math.abs(next.clientX - origin.x) + Math.abs(next.clientY - origin.y) > 4) moved = true;
+      if (!moved) return;
+      card.style.left = `${Math.max(2, Math.min(82, origin.left + (next.clientX - origin.x) / rect.width * 100))}%`;
+      card.style.top = `${Math.max(5, Math.min(90, origin.top + (next.clientY - origin.y) / rect.height * 100))}%`;
+    };
+    const end = () => {
+      card.removeEventListener('pointermove', move);
+      card.removeEventListener('pointerup', end);
+      card.removeEventListener('pointercancel', end);
+      if (!moved) return;
+      suppressCanonicalClick = true;
+      window.setTimeout(() => { suppressCanonicalClick = false; }, 0);
+      canonicalState.positions[id] = { x: parseFloat(card.style.left), y: parseFloat(card.style.top) };
+      saveCanonicalPreference();
+    };
+    card.addEventListener('pointermove', move);
+    card.addEventListener('pointerup', end);
+    card.addEventListener('pointercancel', end);
+  }
+
+  function paintCanonical() {
+    if (!canonicalProjection || !els.canonical || !canonicalState) return;
+    const objects = canonicalObjects();
+    const selected = canonicalById(canonicalState.selectedId);
+    const inspected = canonicalState.following ? selected : canonicalById(canonicalState.pinnedId);
+    const detailObject = canonicalState.mode === 'focus' ? selected : inspected;
+    if (companyDetail && companyDetail.prospectId !== detailObject?.id) companyDetail = null;
+    document.body.classList.add('lw-active');
+    els.deck.hidden = false;
+    els.canonical.hidden = false;
+    els.canonical.dataset.mode = canonicalState.mode;
+    document.body.dataset.lwMode = canonicalState.mode;
+    if (els.modes) {
+      els.modes.hidden = false;
+      els.modes.querySelectorAll('[data-lw-mode]').forEach(button => {
+        button.setAttribute('aria-pressed', String(button.dataset.lwMode === canonicalState.mode));
+      });
+    }
+    if (els.pin) {
+      els.pin.hidden = !selected;
+      els.pin.textContent = canonicalState.following ? 'Pin details' : 'Follow selection';
+      els.pin.setAttribute('aria-pressed', String(!canonicalState.following));
+    }
+    if (els.lock) {
+      els.lock.hidden = canonicalState.mode !== 'spatial';
+      els.lock.textContent = canonicalState.layoutLocked ? 'Unlock layout' : 'Lock layout';
+      els.lock.setAttribute('aria-pressed', String(canonicalState.layoutLocked));
+    }
+    if (window.LivingWorkspaceField) {
+      if (els.lock) els.lock.hidden = false;
+      // The field owns its own accessible list view; keep the legacy domain
+      // toggle out of this composition rather than hiding the whole canvas.
+      if (els.viewToggle) els.viewToggle.hidden = true;
+      window.LivingWorkspaceField.render({ root: els.canonical,
+        projection: canonicalProjection, overview: activeOverview,
+        scope: canonicalScope, state: canonicalState, objects,
+        detailFor, select: selectCanonical, setMode: setCanonicalMode,
+        savePreference: saveCanonicalPreference, repaint: paintCanonical });
+      return;
+    }
+    els.canonical.replaceChildren();
+    const unavailable = Object.entries(canonicalProjection.sources || {})
+      .filter(([, source]) => source?.status !== 'available')
+      .map(([name, source]) => `${name}: ${source?.status || 'unavailable'}`);
+    if (unavailable.length) els.canonical.append(el('p', 'lw-source-status', unavailable.join(' · ')));
+    if (!objects.length) {
+      els.canonical.append(el('p', 'lw-empty', 'No canonical objects available for this workspace view.'));
+      return;
+    }
+    if (canonicalState.mode === 'focus') {
+      els.canonical.append(selected ? detailFor(selected) : el('p', 'lw-empty', 'Select a record in Explore or Spatial to focus it.'));
+      return;
+    }
+    const field = el('div', canonicalState.mode === 'spatial' ? 'lw-spatial-plane' : 'lw-explore-grid');
+    const columns = window.innerWidth <= 1100 ? 2 : 3;
+    const planeHeight = Math.max(520, Math.ceil(objects.length / columns) * 162 + 45);
+    if (canonicalState.mode === 'spatial') field.style.minHeight = `${planeHeight}px`;
+    for (const [index, item] of objects.entries()) field.append(cardFor(item,
+      canonicalState.mode === 'spatial', index, columns, planeHeight));
+    els.canonical.append(field);
+    if (inspected) els.canonical.append(detailFor(inspected));
+  }
+
+  function renderCanonical(projection, { operatorId = null, activeTenant = null } = {}) {
+    if (!els.deck) bindElements();
+    companyDetail = null;
+    canonicalNavigationIdentity = null;
+    if (!projection || !/^[1-9]\d*$/.test(String(projection.tenantId))
+      || (activeTenant != null && String(projection.tenantId) !== String(activeTenant))) {
+      resetCanonical(); return false;
+    }
+    const tenant = String(projection.tenantId);
+    const scope = operatorId != null && String(operatorId).trim()
+      ? `pulseforge.commandDeck.presentation.v1:${encodeURIComponent(String(operatorId))}:${tenant}:one-canvas`
+      : null;
+    if (tenant !== canonicalTenant || scope !== canonicalScope || !canonicalState) {
+      canonicalTenant = tenant;
+      canonicalScope = scope;
+      canonicalState = readCanonicalPreference(scope);
+      restoreViewPreference();
+    }
+    canonicalProjection = projection;
+    if (!canonicalById(canonicalState.selectedId)) canonicalState.selectedId = null;
+    if (!canonicalById(canonicalState.pinnedId)) {
+      canonicalState.pinnedId = null; canonicalState.following = true;
+    }
+    paintCanonical();
+    renderRecentConversations();
+    return true;
+  }
+
+  function resetCanonical() {
+    window.LivingWorkspaceField?.reset();
+    canonicalProjection = null; canonicalTenant = null; canonicalScope = null;
+    companyDetail = null;
+    canonicalState = null; canonicalNavigationIdentity = null; suppressCanonicalClick = false;
+    document.body.classList.remove('lw-active');
+    delete document.body.dataset.lwMode;
+    if (els.canonical) { els.canonical.hidden = true; els.canonical.replaceChildren(); }
+    if (els.modes) els.modes.hidden = true;
+    if (els.pin) els.pin.hidden = true;
+    if (els.lock) els.lock.hidden = true;
+    if (els.viewToggle) els.viewToggle.hidden = false;
+  }
+
+  function bindCanonicalNavigationIdentity(identity) {
+    if (!canonicalProjection || !canonicalScope || !identity
+      || String(identity.tenantId) !== canonicalTenant
+      || !String(identity.actorId || '').trim()
+      || !canonicalScope.includes(`:${encodeURIComponent(String(identity.actorId))}:${canonicalTenant}:`)
+      || !Number.isSafeInteger(identity.requestGeneration)
+      || identity.requestGeneration < 0
+      || !Number.isSafeInteger(identity.sessionGeneration)
+      || identity.sessionGeneration < 0
+      || (identity.conversationId != null && (typeof identity.conversationId !== 'string'
+        || !identity.conversationId || identity.conversationId.length > 160))) return false;
+    if (identity.conversationId && canonicalNavigationIdentity?.conversationId === identity.conversationId
+      && (identity.sessionGeneration < canonicalNavigationIdentity.sessionGeneration
+        || (identity.sessionGeneration === canonicalNavigationIdentity.sessionGeneration
+          && identity.requestGeneration <= canonicalNavigationIdentity.requestGeneration))) return false;
+    canonicalNavigationIdentity = { tenantId: canonicalTenant,
+      actorId: String(identity.actorId), requestGeneration: identity.requestGeneration,
+      sessionGeneration: identity.sessionGeneration,
+      ...(identity.conversationId ? { conversationId: String(identity.conversationId),
+        snapshot: JSON.stringify(window.SpatialDeck.getCanonicalSelectionContext()) } : {}) };
+    return true;
+  }
+
+  function canonicalNavigationCurrent(action) {
+    const bound = canonicalNavigationIdentity;
+    return bound && action && action.type === 'reveal_canonical_object'
+      && String(action.tenantId) === bound.tenantId && String(action.actorId) === bound.actorId
+      && action.requestGeneration === bound.requestGeneration && action.sessionGeneration === bound.sessionGeneration
+      && action.conversationId === bound.conversationId
+      && (!bound.conversationId || bound.snapshot === JSON.stringify(window.SpatialDeck.getCanonicalSelectionContext()));
+  }
+
+  // Use layout coordinates throughout. An overflowing descendant can have
+  // positive text rects even when its complete scrollport has collapsed.
+  function exposedBounds(node) {
+    if (!node?.isConnected) return null;
+    const box = node.getBoundingClientRect();
+    let left = Math.max(0, box.left), right = Math.min(innerWidth, box.right);
+    let top = Math.max(0, box.top), bottom = Math.min(innerHeight, box.bottom);
+    for (let p = node; p; p = p.parentElement) {
+      const css = getComputedStyle(p);
+      if (p.hidden || p.inert || css.display === 'none' || css.visibility !== 'visible'
+        || css.contentVisibility === 'hidden' || Number(css.opacity) === 0) return null;
+      if (css.overflowX === 'visible' && css.overflowY === 'visible') continue;
+      const r = p.getBoundingClientRect();
+      if (css.overflowX !== 'visible') {
+        left = Math.max(left, r.left + p.clientLeft);
+        right = Math.min(right, r.left + p.clientLeft + p.clientWidth);
+      }
+      if (css.overflowY !== 'visible') {
+        top = Math.max(top, r.top + p.clientTop);
+        bottom = Math.min(bottom, r.top + p.clientTop + p.clientHeight);
+      }
+    }
+    return right > left && bottom > top ? { left, top, right, bottom } : null;
+  }
+
+  function readableText(node, expected, owner = node) {
+    const clip = exposedBounds(node);
+    if (!clip || !node.textContent.trim() || (expected && node.textContent !== expected)) return false;
+    const css = getComputedStyle(node);
+    if (parseFloat(css.fontSize) === 0 || /, 0\)$/.test(css.webkitTextFillColor || css.color)) return false;
+    // Sample actual glyph lines, not the empty center of a full-width block.
+    const range = document.createRange();
+    range.selectNodeContents(node);
+    const lines = [...range.getClientRects()].filter(r => r.width && r.height);
+    return lines.length > 0 && lines.every(r =>
+      r.top + r.height * .2 >= clip.top && r.bottom - r.height * .2 <= clip.bottom
+      && [.08, .3, .5, .7, .92].every(f => {
+        const x = r.left + r.width * f;
+        return x >= clip.left && x < clip.right && owner.contains(document.elementFromPoint(x, r.top + r.height / 2));
+      }));
+  }
+
+  function usableSurface(node) {
+    const box = exposedBounds(node);
+    if (!box || box.right - box.left < 48 || box.bottom - box.top < 32) return false;
+    const points = [.25, .5, .75];
+    return points.filter(x => points.some(y => node.contains(document.elementFromPoint(
+      box.left + x * (box.right - box.left), box.top + y * (box.bottom - box.top))))).length >= 2;
+  }
+
+  // Return an ephemeral witness for the *same* presentation at acknowledgement.
+  // No DOM references or geometry are exported in the conversation receipt.
+  function canonicalNavigationVisible(action) {
+    const root = els.canonical, mode = canonicalState?.mode;
+    const field = root.classList.contains('lw-field-root');
+    if (!mode || root.dataset.mode !== mode || (field && root.dataset.workspaceView !== mode)
+      || (action.mode && mode !== action.mode)
+      || canonicalState.selectedId !== (action.anchorId || action.targetId)
+      || !usableSurface(field ? root.querySelector('.work-area') : root)) return null;
+    const witness = (surface, heading, content) => {
+      const { x, y, width, height } = surface.getBoundingClientRect();
+      return { surface, heading, content, layout: [x, y, width, height].join(',') };
+    };
+    if (action.presentationOnly) {
+      const candidates = field ? root.querySelectorAll(mode === 'spatial' ? '#lwBusinessCanvas, #lwBusinessList' :
+        mode === 'focus' ? '.panel-body' : '#lwBusinessCanvas, #lwBusinessList, .panel-body') : [root];
+      const surface = [...candidates].find(usableSurface);
+      return surface ? witness(surface) : null;
+    }
+    const item = canonicalById(canonicalState.selectedId);
+    if (!item) return null;
+    const ref = action.anchorId && item.related?.find(r => r.id === action.targetId);
+    const company = ref && companyFor(item, ref);
+    if (action.anchorId && (!company || companyDetail?.prospectId !== item.id
+      || companyDetail.ref.id !== company.id)) return null;
+    if (action.panelId && !window.LivingWorkspaceField?.describe()?.panels.some(p =>
+      p.id === action.panelId && p.pinned && p.visible && p.recordId === item.id)) return null;
+    for (const section of root.querySelectorAll('.lw-detail, .lw-investigation')) {
+      const panel = section.closest('[data-panel-id]');
+      const investigation = section.classList.contains('lw-investigation');
+      if (field && panel?.dataset.recordId !== item.id) continue;
+      if (action.panelId && panel?.dataset.panelId !== action.panelId) continue;
+      if (Boolean(company) !== section.classList.contains('lw-company-detail')) continue;
+      if (!field && mode !== 'focus' && !canonicalState.following && canonicalState.pinnedId !== item.id) continue;
+      const heading = section.querySelector(investigation ? 'h2' : 'h3');
+      const content = section.querySelector(investigation ? 'h2 + p' : company ? '.lw-source' : '.lw-state');
+      const surface = panel?.querySelector('.panel-body') || section;
+      const title = company ? company.name : investigation ? item.title || 'Untitled record' : objectTitle(item);
+      if (usableSurface(surface) && readableText(heading, title) && readableText(content)
+        && (!company || content.textContent === `Linked from prospect ${objectTitle(item)} · CRM company record`)) {
+        return witness(surface, heading, content);
+      }
+    }
+    if (action.panelId || action.anchorId || mode === 'focus') return null;
+    for (const card of root.querySelectorAll('[data-object-id][aria-pressed=true]')) {
+      const heading = card.querySelector('strong') || card;
+      if (card.dataset.objectId === item.id && usableSurface(card)
+        && readableText(heading, objectTitle(item), card)) return witness(card, heading);
+    }
+    return null;
+  }
+
+  function consumeCanonicalNavigation(action) {
+    const bound = canonicalNavigationIdentity;
+    const anchor = action?.anchorId && canonicalById(action.anchorId);
+    const related = anchor?.related?.find(ref => ref.id === action.targetId);
+    if (!canonicalNavigationCurrent(action) || bound.acknowledged
+      || !canonicalState || !(action.anchorId ? anchor && companyFor(anchor, related) : canonicalById(action.targetId))
+      || (action.mode != null && !['explore', 'focus', 'spatial'].includes(action.mode))) return null;
+    const field = window.LivingWorkspaceField;
+    if (action.panelId && (action.presentationOnly || action.anchorId || !field?.describe()?.panels.some(
+      p => p.id === action.panelId && p.pinned && p.recordId === action.targetId))) return null;
+    if ((anchor && anchor.id !== canonicalState.selectedId)
+      || (action.presentationOnly && action.targetId !== canonicalState.selectedId)) return null;
+    if (!action.presentationOnly) companyDetail = null;
+    if (action.mode) setCanonicalMode(action.mode);
+    selectCanonical(action.anchorId || action.targetId);
+    if (anchor) { companyDetail = { prospectId: anchor.id, ref: related }; paintCanonical(); }
+    if (field && !action.presentationOnly) {
+      const recordId = action.anchorId || action.targetId;
+      const panelId = action.panelId || (anchor ? 'details' :
+        field.describe()?.panels.find(p => p.recordId === recordId && p.visible)?.id);
+      if (panelId) field.foreground(panelId, recordId);
+    }
+    if (bound.conversationId) bound.snapshot = JSON.stringify(window.SpatialDeck.getCanonicalSelectionContext());
+    bound.witness = canonicalNavigationVisible(action);
+    const receipt = bound.witness ? { status: 'surface_rendered', type: action.type,
+      tenantId: bound.tenantId, actorId: bound.actorId, targetId: action.targetId, mode: canonicalState.mode,
+      presentationOnly: Boolean(action.presentationOnly),
+      ...(action.panelId ? { panelId: action.panelId } : {}),
+      ...(action.anchorId ? { anchorId: action.anchorId } : {}),
+      ...(bound.conversationId ? { conversationId: bound.conversationId } : {}),
+      requestGeneration: bound.requestGeneration, sessionGeneration: bound.sessionGeneration } : null;
+    bound.receipt = receipt && Object.freeze(receipt);
+    return receipt;
+  }
+
+  function matchCanonicalNavigationReceipt(action, receipt) {
+    const bound = canonicalNavigationIdentity;
+    if (!canonicalNavigationCurrent(action) || !receipt || bound.receipt !== receipt || bound.acknowledged
+      || receipt.status !== 'surface_rendered' || receipt.type !== action.type
+      || receipt.targetId !== action.targetId || receipt.mode !== action.mode
+      || receipt.presentationOnly !== Boolean(action.presentationOnly)
+      || String(receipt.tenantId) !== bound.tenantId || receipt.actorId !== bound.actorId
+      || receipt.requestGeneration !== bound.requestGeneration || receipt.sessionGeneration !== bound.sessionGeneration
+      || receipt.conversationId !== bound.conversationId || receipt.anchorId !== action.anchorId
+      || receipt.panelId !== action.panelId) return false;
+    const current = canonicalNavigationVisible(action);
+    bound.receipt = null;
+    if (!current || !Object.keys(current).every(k => current[k] === bound.witness[k])) return false;
+    bound.acknowledged = true;
+    return true;
   }
 
   function renderRecentConversations() {
     if (!els.recentSelect) return;
     let entries = [];
     try {
-      entries = JSON.parse(localStorage.getItem('pulseforge.max.recentConversations') || '[]');
+      entries = canonicalScope ? JSON.parse(localStorage.getItem(`${canonicalScope}:recentConversations`) || '[]') : [];
     } catch (_) {
       entries = [];
     }
@@ -1093,10 +1625,10 @@
   }
 
   function recordConversation(title) {
-    if (!title) return;
+    if (!title || !canonicalScope) return;
     let entries = [];
     try {
-      entries = JSON.parse(localStorage.getItem('pulseforge.max.recentConversations') || '[]');
+      entries = JSON.parse(localStorage.getItem(`${canonicalScope}:recentConversations`) || '[]');
     } catch (_) {
       entries = [];
     }
@@ -1107,7 +1639,7 @@
     });
     entries = entries.slice(0, 12);
     try {
-      localStorage.setItem('pulseforge.max.recentConversations', JSON.stringify(entries));
+      localStorage.setItem(`${canonicalScope}:recentConversations`, JSON.stringify(entries));
     } catch (_) {
       /* ignore */
     }
@@ -1135,6 +1667,7 @@
           renderDomains(activeOverview.domains || []);
           renderConnections(activeOverview.domains || []);
         }
+        if (canonicalProjection && canonicalState?.mode === 'spatial') paintCanonical();
       }, 120);
     });
   }
@@ -1189,6 +1722,31 @@
     if (els.viewToggle) {
       els.viewToggle.addEventListener('click', () => setListView(!listView));
     }
+    if (els.modes) {
+      els.modes.addEventListener('click', event => {
+        const button = event.target.closest('[data-lw-mode]');
+        if (button) setCanonicalMode(button.dataset.lwMode);
+      });
+    }
+    if (els.pin) els.pin.addEventListener('click', () => {
+      if (!canonicalState || !canonicalById(canonicalState.selectedId)) return;
+      canonicalState.following = !canonicalState.following;
+      canonicalState.pinnedId = canonicalState.following ? null : canonicalState.selectedId;
+      saveCanonicalPreference(); paintCanonical();
+    });
+    if (els.lock) els.lock.addEventListener('click', () => {
+      if (!canonicalState) return;
+      canonicalState.layoutLocked = !canonicalState.layoutLocked;
+      saveCanonicalPreference(); paintCanonical();
+    });
+    const max = document.getElementById('cdSpatialMax');
+    const openMax = () => handlers.onAskMax?.({ page: 'command-deck', context: 'living_workspace' });
+    if (max) {
+      max.addEventListener('click', openMax);
+      max.addEventListener('keydown', event => {
+        if (event.key === 'Enter' || event.key === ' ') { event.preventDefault(); openMax(); }
+      });
+    }
 
     document.querySelectorAll('[data-cd-domain-close]').forEach((node) => {
       node.addEventListener('click', closeDomainDrawer);
@@ -1218,6 +1776,26 @@
   window.SpatialDeck = {
     init,
     render,
+    renderCanonical,
+    resetCanonical,
+    bindCanonicalNavigationIdentity,
+    consumeCanonicalNavigation,
+    matchCanonicalNavigationReceipt,
+    isCanonicalNavigationCurrent: action => canonicalNavigationCurrent(action) && !canonicalNavigationIdentity.acknowledged,
+    invalidateCanonicalNavigation: () => { canonicalNavigationIdentity = null; },
+    getCanonicalSelectionContext: () => {
+      if (!canonicalProjection || !canonicalState || !canonicalTenant) return null;
+      const field = window.LivingWorkspaceField?.describe();
+      if (!field) return null;
+      if (companyDetail) {
+        const panel = field.panels.find(item => item.id === 'details' && item.recordId === companyDetail.prospectId);
+        const prospect = canonicalById(companyDetail.prospectId);
+        if (panel && prospect && companyFor(prospect, companyDetail.ref)) panel.relatedCompanyId = companyDetail.ref.id;
+      }
+      return { version: 'living_workspace_selection.v1', tenantId: canonicalTenant,
+        selectedId: canonicalById(canonicalState.selectedId)?.id || null,
+        mode: canonicalState.mode, layoutLocked: Boolean(canonicalState.layoutLocked), ...field };
+    },
     hide,
     clear,
     openDomainDrawer,

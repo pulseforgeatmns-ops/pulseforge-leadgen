@@ -8,6 +8,17 @@ const defaultPool = require('../db');
 
 async function ensureEmmettOutboundSchema(pool = defaultPool) {
   if (require('../utils/runtimeSchema').managedSchema()) return;
+  if (process.env.PF_PREPARED_RUNTIME_SCHEMA === '1') {
+    const { requireColumns } = require('../utils/preparedRuntimeSchema');
+    for (const table of ['emmett_send_plans', 'emmett_governor_acks',
+      'emmett_outbound_outcomes', 'emmett_outbound_learning']) {
+      await requireColumns(pool, table, ['id', 'tenant_id', 'payload', 'created_at']);
+    }
+    await requireColumns(pool, 'emmett_send_plans', [
+      'local_date', 'status', 'approved_capacity', 'approved_by',
+    ]);
+    return;
+  }
   await pool.query(`
     CREATE TABLE IF NOT EXISTS emmett_send_plans (
       id TEXT PRIMARY KEY,

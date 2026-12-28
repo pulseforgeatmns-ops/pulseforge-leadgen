@@ -4,18 +4,23 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const vm = require('node:vm');
 const { runClientsStartup, PHASES } = require('../utils/clientsStartup');
-function loadContext(query) {
+function loadContext(query, { prepared = false } = {}) {
   const module = { exports: {} };
-  vm.runInNewContext(fs.readFileSync(require.resolve('../utils/clientContext'), 'utf8'), {
+  const context = vm.createContext({
+    process: { env: Object.freeze({ PF_PREPARED_RUNTIME_SCHEMA: prepared ? '1' : '0' }) },
     module, exports: module.exports,
     require(name) {
       if (name === '../db') return { query };
-      if (name === './runtimeSchema') return require('../utils/runtimeSchema');
+      if (name === './runtimeSchema') return { managedSchema: () => false };
+      if (name === './preparedRuntimeSchema') return require('../utils/preparedRuntimeSchema');
       if (name === './canonicalVerticals') return { ensureCanonicalVerticalConstraint: async () => {} };
       throw new Error('Unexpected import');
     },
   });
-  return module.exports.ensureClientArchitecture;
+  vm.runInContext(fs.readFileSync(require.resolve('../utils/clientContext'), 'utf8'), context);
+  const ensure = module.exports.ensureClientArchitecture;
+  ensure.fixtureColumns = vm.runInContext("['id', ...CLIENT_COLUMNS.map(([name]) => name)]", context);
+  return ensure;
 }
 function deferred() {
   let resolve, reject;
@@ -45,6 +50,26 @@ test('failure clears shared state without automatic retry', async () => {
   assert.ok((await results).every(r => r.status === 'rejected' && r.reason === failure));
   assert.equal(starts, 1); await ensure(); assert.equal(starts, 2);
 });
+test('prepared clients perform read-only checks and refuse a missing prerequisite', async () => {
+  let missing = false;
+  const checked = [];
+  const ensure = loadContext(async (sql, args) => {
+    assert.match(sql, /^\s*SELECT\b/i);
+    if (sql.includes('pg_attribute')) {
+      const [table] = args;
+      checked.push(table);
+      const names = table === 'public.clients' ? ensure.fixtureColumns : ['client_id'];
+      return { rows: names.filter(name => !missing || name !== 'slug').map(attname => ({ attname })) };
+    }
+    assert.match(sql, /pg_constraint|FROM clients WHERE id = 1/);
+    return { rows: [{}] };
+  }, { prepared: true });
+  await ensure();
+  assert.ok(checked.includes('public.prospects'));
+  missing = true;
+  await assert.rejects(ensure(), /prepared_schema_missing: clients.slug/);
+});
+
 function recorder() {
   const events = [];
   return { events, logger: { log: (...args) => events.push(args), error: (...args) => events.push(args) } };

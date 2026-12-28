@@ -16,6 +16,19 @@ function defaultPool() {
 
 async function ensurePreparedCadenceAnnotationSchema(pool = defaultPool()) {
   if (require('../utils/runtimeSchema').managedSchema()) return;
+  if (process.env.PF_PREPARED_RUNTIME_SCHEMA === '1') {
+    const ready = require('../utils/preparedRuntimeSchema');
+    await ready.requireColumns(pool, 'acquisition_mission_prepared_cadence_annotations', [
+      'id', 'mission_id', 'tenant_id', 'execution_record_id',
+      'prepared_artifact_revision', 'outreach_sequence', 'source',
+      'backfilled_at', 'created_at',
+    ]);
+    for (const index of ['acquisition_mission_prepared_cadence_ann_exec_uidx',
+      'acquisition_mission_prepared_cadence_ann_mission_idx']) {
+      await ready.requireNamedIndex(pool, index);
+    }
+    return;
+  }
   await pool.query(`
     CREATE TABLE IF NOT EXISTS acquisition_mission_prepared_cadence_annotations (
       id TEXT PRIMARY KEY,

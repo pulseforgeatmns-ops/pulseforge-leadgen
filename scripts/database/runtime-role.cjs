@@ -72,16 +72,36 @@ async function provision(db, database, apply = false) {
   }
 }
 
+async function installEmmettMarker(db, database) {
+  await db.query('BEGIN');
+  try {
+    await db.query("SET LOCAL lock_timeout='3s'");
+    const { rows: [target] } = await db.query(`
+      SELECT current_database() AS name, datdba=current_user::regrole::oid AS owner
+      FROM pg_database WHERE datname=current_database()`);
+    if (target.name !== database || !target.owner) throw Error('Wrong target or owner');
+    await verify(db, false);
+    await installOperations(db, ROLE, { emmettMarkerOnly: true });
+    await verify(db, false, true);
+    await db.query('COMMIT');
+  } catch (error) {
+    await db.query('ROLLBACK');
+    throw error;
+  }
+}
+
 async function main() {
   const [action, database, ...rest] = process.argv.slice(2);
-  if (!['--plan','--apply','--initialize'].includes(action) || !database || rest.length ||
+  if (!['--plan','--apply','--initialize','--install-emmett-marker'].includes(action) || !database || rest.length ||
       process.env.PF_DB_RUNTIME_ROLE || !process.env.DATABASE_URL || process.env.RENDER_SERVICE_ID) {
     throw Error('Use the offline operator environment and name the target database');
   }
   const pool = require('../../db');
   const db = await pool.connect();
   try {
-    if (action === '--initialize') {
+    if (action === '--install-emmett-marker') {
+      await installEmmettMarker(db, database);
+    } else if (action === '--initialize') {
       const { rowCount } = await db.query(`SELECT FROM pg_database WHERE datname=current_database()
         AND datname=$1 AND datdba=current_user::regrole::oid`, [database]);
       if (!rowCount) throw Error('Wrong initialization target');
@@ -98,4 +118,4 @@ if (require.main === module) main().catch(e => {
   console.error('Database operation failed', e.code || 'precondition');
   process.exitCode = 1;
 });
-module.exports = { provision };
+module.exports = { provision, installEmmettMarker };

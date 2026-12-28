@@ -78,6 +78,18 @@ function MISSION_FINGERPRINT_SQL(col) {
 
 async function ensureAcquisitionMissionSchema(pool = defaultPool()) {
   if (require('../utils/runtimeSchema').managedSchema()) return;
+  if (process.env.PF_PREPARED_RUNTIME_SCHEMA === '1') {
+    const ready = require('../utils/preparedRuntimeSchema');
+    for (const table of [
+      'acquisition_missions', 'acquisition_mission_events',
+      'acquisition_mission_contributions', 'acquisition_mission_observations',
+      'acquisition_mission_outcomes', 'acquisition_mission_learning',
+    ]) await ready.requireColumns(pool, table, ['id', 'tenant_id']);
+    await ready.requireColumns(pool, 'acquisition_mission_observations', ['payload']);
+    await ensureOutcomeLearningSchema(pool);
+    await ensureObserveReactionSchema(pool);
+    return;
+  }
   await pool.query(`
     CREATE TABLE IF NOT EXISTS acquisition_missions (
       id TEXT PRIMARY KEY,
@@ -170,6 +182,22 @@ async function ensureAcquisitionMissionSchema(pool = defaultPool()) {
 
 async function ensureObserveReactionSchema(pool = defaultPool()) {
   if (require('../utils/runtimeSchema').managedSchema()) return;
+  if (process.env.PF_PREPARED_RUNTIME_SCHEMA === '1') {
+    const ready = require('../utils/preparedRuntimeSchema');
+    await ready.requireColumns(pool, 'acquisition_mission_observe_reactions', [
+      'id', 'mission_id', 'tenant_id', 'observation_id', 'evaluation_kind',
+      'evaluation_sequence', 'reevaluation_trigger_kind', 'reevaluation_trigger_id',
+      'supersedes_reaction_id', 'payload',
+    ]);
+    await ready.requireColumns(pool, 'acquisition_mission_candidate_observe_state',
+      ['mission_id', 'prospect_id', 'tenant_id', 'disposition', 'payload']);
+    for (const index of ['acquisition_mission_observe_reactions_initial_uidx',
+      'acquisition_mission_observe_reactions_reeval_uidx',
+      'acquisition_mission_observe_reactions_mission_idx']) {
+      await ready.requireNamedIndex(pool, index);
+    }
+    return;
+  }
   await pool.query(`
     CREATE TABLE IF NOT EXISTS acquisition_mission_observe_reactions (
       id TEXT PRIMARY KEY,
@@ -258,6 +286,14 @@ async function ensureObserveReactionSchema(pool = defaultPool()) {
 
 async function ensureOutcomeLearningSchema(pool = defaultPool()) {
   if (require('../utils/runtimeSchema').managedSchema()) return;
+  if (process.env.PF_PREPARED_RUNTIME_SCHEMA === '1') {
+    const { requireColumns } = require('../utils/preparedRuntimeSchema');
+    for (const table of ['acquisition_mission_predictions',
+      'acquisition_mission_outcome_evaluations', 'acquisition_mission_outcome_learnings']) {
+      await requireColumns(pool, table, ['id', 'tenant_id', 'mission_id', 'payload']);
+    }
+    return;
+  }
   await pool.query(`
     CREATE TABLE IF NOT EXISTS acquisition_mission_predictions (
       id TEXT PRIMARY KEY,
@@ -947,6 +983,17 @@ async function persistOutcomeLearning(row, pool = defaultPool()) {
 
 async function ensureExecutionAuditSchema(pool = defaultPool()) {
   if (require('../utils/runtimeSchema').managedSchema()) return;
+  if (process.env.PF_PREPARED_RUNTIME_SCHEMA === '1') {
+    const ready = require('../utils/preparedRuntimeSchema');
+    await ready.requireColumns(pool, 'acquisition_mission_execution_audit', [
+      'id', 'transaction_id', 'mission_id', 'tenant_id', 'commit_status', 'payload', 'at',
+    ]);
+    for (const index of ['acquisition_mission_execution_audit_txn_idx',
+      'acquisition_mission_execution_audit_mission_idx']) {
+      await ready.requireNamedIndex(pool, index);
+    }
+    return;
+  }
   await pool.query(`
     CREATE TABLE IF NOT EXISTS acquisition_mission_execution_audit (
       id TEXT PRIMARY KEY,

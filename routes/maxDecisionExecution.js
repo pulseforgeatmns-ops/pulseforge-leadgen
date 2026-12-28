@@ -1,5 +1,6 @@
 'use strict';
 
+const { incompleteSql, requireComplete } = require('../packages/max/decisionExecution/store/completeness');
 const express = require('express');
 const router = express.Router();
 const { requireAuth, requireRole } = require('../middleware/auth');
@@ -73,13 +74,15 @@ router.get('/api/v1/max/decisions/:id/receipt', requireDecisionWrite, async (req
       return res.status(400).json({ error: 'client_id_required' });
     }
     const { rows } = await pool.query(
-      `SELECT id, rationale, execution_status, verification_status, receipt_summary, owner, reevaluate_after, created_at
+      `SELECT id, rationale, execution_status, verification_status, receipt_summary, owner, reevaluate_after, created_at, (${incompleteSql}) AS incomplete
        FROM max_operational_decisions WHERE id = $1 AND client_id = $2`,
       [req.params.id, clientId]
     );
     if (!rows[0]) {
       return res.status(404).json({ error: 'decision_not_found' });
     }
+    requireComplete(rows[0]);
+    delete rows[0].incomplete;
     return res.json({ ok: true, decision: rows[0] });
   } catch (error) {
     if (error.statusCode) return res.status(error.statusCode).json({ error: error.code });

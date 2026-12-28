@@ -42,9 +42,23 @@ async function reportAnalyticsRun({ runId, attempts, successes, skipped = 0, err
 
 // ── SCHEMA ────────────────────────────────────────────────────────────────────
 
-async function ensureSchema() {
+async function ensureSchema(db = pool) {
   if (require('./utils/runtimeSchema').managedSchema()) return;
-  await pool.query(`
+  if (process.env.PF_PREPARED_RUNTIME_SCHEMA === '1') {
+    const ready = require('./utils/preparedRuntimeSchema');
+    await ready.requireColumns(db, 'post_analytics', [
+      'id', 'pending_id', 'company_id', 'channel', 'published_at',
+      'client_id', 'buffer_metrics_updated_at', 'reach', 'impressions',
+      'metrics_fetched_at', 'content_type', 'likes', 'comments', 'shares',
+      'clicks', 'engagement_rate', 'post_day_of_week', 'post_hour',
+    ]);
+    await ready.requireColumns(db, 'content_performance_summary', [
+      'id', 'company_id', 'channel', 'content_type', 'post_count',
+      'measured_count', 'avg_impressions', 'updated_at',
+    ]);
+    return;
+  }
+  await db.query(`
     CREATE TABLE IF NOT EXISTS post_analytics (
       id                 UUID PRIMARY KEY DEFAULT gen_random_uuid(),
       pending_id         UUID UNIQUE REFERENCES pending_comments(id),
@@ -69,11 +83,11 @@ async function ensureSchema() {
       created_at         TIMESTAMPTZ DEFAULT NOW()
     )
   `);
-  await pool.query(`ALTER TABLE post_analytics ADD COLUMN IF NOT EXISTS client_id INTEGER REFERENCES clients(id) DEFAULT 1`);
-  await pool.query(`ALTER TABLE post_analytics ADD COLUMN IF NOT EXISTS buffer_metrics_updated_at TIMESTAMPTZ`);
-  await pool.query(`ALTER TABLE post_analytics ADD COLUMN IF NOT EXISTS reach INT DEFAULT 0`);
-  await pool.query(`ALTER TABLE post_analytics ADD COLUMN IF NOT EXISTS impressions INT DEFAULT 0`);
-  await pool.query(`
+  await db.query(`ALTER TABLE post_analytics ADD COLUMN IF NOT EXISTS client_id INTEGER REFERENCES clients(id) DEFAULT 1`);
+  await db.query(`ALTER TABLE post_analytics ADD COLUMN IF NOT EXISTS buffer_metrics_updated_at TIMESTAMPTZ`);
+  await db.query(`ALTER TABLE post_analytics ADD COLUMN IF NOT EXISTS reach INT DEFAULT 0`);
+  await db.query(`ALTER TABLE post_analytics ADD COLUMN IF NOT EXISTS impressions INT DEFAULT 0`);
+  await db.query(`
     CREATE TABLE IF NOT EXISTS content_performance_summary (
       id                  UUID PRIMARY KEY DEFAULT gen_random_uuid(),
       company_id          UUID REFERENCES companies(id),
@@ -93,19 +107,23 @@ async function ensureSchema() {
       UNIQUE (company_id, channel, content_type)
     )
   `);
-  await pool.query(`ALTER TABLE content_performance_summary ADD COLUMN IF NOT EXISTS measured_count INT DEFAULT 0`);
-  await pool.query(`ALTER TABLE content_performance_summary ADD COLUMN IF NOT EXISTS avg_impressions NUMERIC(8,2) DEFAULT 0`);
+  await db.query(`ALTER TABLE content_performance_summary ADD COLUMN IF NOT EXISTS measured_count INT DEFAULT 0`);
+  await db.query(`ALTER TABLE content_performance_summary ADD COLUMN IF NOT EXISTS avg_impressions NUMERIC(8,2) DEFAULT 0`);
 }
 
 function ensureBufferMetricsSchema() {
   if (require('./utils/runtimeSchema').managedSchema()) return Promise.resolve();
   if (!bufferMetricsSchemaPromise) {
-    bufferMetricsSchemaPromise = pool.query(`
+    const action = process.env.PF_PREPARED_RUNTIME_SCHEMA === '1'
+      ? require('./utils/preparedRuntimeSchema').requireColumns(pool,
+        'post_analytics', ['buffer_metrics_updated_at', 'reach', 'impressions'])
+      : pool.query(`
       ALTER TABLE post_analytics
         ADD COLUMN IF NOT EXISTS buffer_metrics_updated_at TIMESTAMPTZ,
         ADD COLUMN IF NOT EXISTS reach INT DEFAULT 0,
         ADD COLUMN IF NOT EXISTS impressions INT DEFAULT 0
-    `).catch(err => {
+    `);
+    bufferMetricsSchemaPromise = action.catch(err => {
       bufferMetricsSchemaPromise = null;
       throw err;
     });
@@ -542,6 +560,8 @@ async function run() {
 
 module.exports = {
   run,
+  ensureSchema,
+  ensureBufferMetricsSchema,
   fetchBufferMetrics,
   buildBufferMetricsQuery,
   mapBufferPostMetrics,

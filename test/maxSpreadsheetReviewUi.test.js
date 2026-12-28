@@ -88,16 +88,64 @@ test('non-approvers have no save control; full evidence is escaped and held rows
 
 function extracted(file, start, end) { const source = readFileSync(file, 'utf8'); return source.slice(source.indexOf(start), source.indexOf(end, source.indexOf(start))); }
 for (const surface of ['ao', 'deck']) test(`${surface}: actual text submission routes pending Save and no-save through review, never generic chat`, async () => {
-  const { review, calls } = harness();
+  const { review, calls, messages } = harness();
   const motionClasses = new Set();
-  const context = { window: {}, document: { body: { classList: { add: name => motionClasses.add(name), remove: name => motionClasses.delete(name) } } }, spreadsheetReview: review, pendingComposerAttachments: [], mxPendingComposerFiles: [], pendingVoiceReview: null, wizardSessionId: null, workspaceAskInFlight: false, messageInput: { value: '' }, addMsg() {}, appendOperatorMessage() {}, appendSystemMessage() {}, resetAskInput() {}, els: { mxAskSend: { disabled: false } }, console: { info() {} }, askMaxFreeform: () => { throw new Error('generic chat must not run'); } };
+  let genericCalls = 0;
+  function unexpectedChat() {
+    genericCalls++;
+    throw new Error('generic chat must not run');
+  }
+  const context = {
+    window: { PulseforgeReviewNavigation: { begin: () => 1, routeText: unexpectedChat } },
+    document: { body: { classList: { add: name => motionClasses.add(name), remove: name => motionClasses.delete(name) } } },
+    spreadsheetReview: review, pendingComposerAttachments: [], mxPendingComposerFiles: [],
+    pendingVoiceReview: null, wizardSessionId: null, workspaceAskInFlight: false,
+    workspaceOpening: false, workspaceGeneration: 1, workspaceActor: () => '1:admin:active',
+    workspaceContext: { page: 'command-deck', tenantId: String(scope().tenant_id) },
+    workspaceSessionId: proposal().conversationId, messageInput: { value: '' },
+    addMsg() {}, appendOperatorMessage() {}, appendSystemMessage() {}, resetAskInput() {},
+    els: { mxAskSend: { disabled: false } }, console: { info() {} },
+    askMaxFreeform: unexpectedChat, apiRequest: unexpectedChat,
+  };
   vm.createContext(context);
   const fn = surface === 'ao' ? extracted('public/ao-dashboard.html', 'async function sendMessage(text)', 'async function startNewConversation()') : extracted('public/command-deck/command-deck.js', '  async function askWorkspace(question)', '  function inviteAskMax(');
   vm.runInContext(fn, context);
   const submit = surface === 'ao' ? context.sendMessage : context.askWorkspace;
+  if (surface === 'deck') {
+    for (const guard of ['workspaceOpening', 'workspaceAskInFlight']) {
+      context[guard] = true;
+      context.els.mxAskSend.disabled = true;
+      await submit('Save');
+      assert.equal(calls.length, 0, guard);
+      assert.equal(context[guard], true);
+      assert.equal(context.els.mxAskSend.disabled, true);
+      assert.equal(motionClasses.has('lc-thinking'), false);
+      context[guard] = false;
+      context.els.mxAskSend.disabled = false;
+    }
+  }
+  function checkIdle() {
+    assert.equal(genericCalls, 0);
+    assert.equal(context.workspaceAskInFlight, false);
+    assert.equal(context.els.mxAskSend.disabled, false);
+    assert.equal(context.messageInput.value, '');
+  }
+  if (surface === 'ao') context.messageInput.value = 'Do not save those updates yet';
   await submit('Do not save those updates yet'); assert.equal(calls.length, 0);
   assert.equal(motionClasses.has('lc-thinking'), false);
+  assert.match(messages.at(-1), /^Nothing saved/);
+  checkIdle();
+  if (surface === 'ao') context.messageInput.value = 'Save';
   await submit('Save'); assert.equal(calls.length, 1);
+  checkIdle();
+  assert.equal(calls[0].url, '/api/v1/max/spreadsheet/proposals/proposal-1/commit');
+  assert.equal(calls[0].opts.method, 'POST');
+  assert.equal(calls[0].opts.credentials, 'same-origin');
+  assert.deepEqual(JSON.parse(calls[0].opts.body), {
+    conversation_id: 'conversation-1', ao_id: 7, source_hash: 'sha256', proposal_digest: 'digest-1',
+    operation_ids: ['op-1'], idempotency_key: 'stable-key', text: 'approve selected operations',
+  });
+  assert.equal(review.hasPending(), true, 'held rows remain visible');
   assert.equal(motionClasses.has('lc-thinking'), false);
 });
 

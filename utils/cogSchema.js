@@ -42,6 +42,22 @@ CREATE INDEX IF NOT EXISTS idx_cog_domain_results_domain ON cog_domain_results (
 
 async function ensureCogSchema(pool) {
   if (require('./runtimeSchema').managedSchema()) return;
+  if (process.env.PF_PREPARED_RUNTIME_SCHEMA === '1') {
+    const ready = require('./preparedRuntimeSchema');
+    await ready.requireColumns(pool, 'cog_runs', [
+      'id', 'suite_id', 'suite_version', 'cog_version', 'status',
+      'started_at', 'completed_at', 'overall_score', 'metadata',
+    ]);
+    await ready.requireColumns(pool, 'cog_domain_results', [
+      'id', 'run_id', 'domain_id', 'status', 'score', 'review_status',
+      'duration_ms', 'transcript', 'failures', 'behavior_results',
+    ]);
+    for (const index of ['idx_cog_runs_suite_started',
+      'idx_cog_domain_results_run', 'idx_cog_domain_results_domain']) {
+      await ready.requireNamedIndex(pool, index);
+    }
+    return;
+  }
   await pool.query(COG_RESULTS_DDL);
 }
 

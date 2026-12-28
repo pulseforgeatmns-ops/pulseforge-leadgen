@@ -63,9 +63,23 @@ function buildAlertBody({ agent, clientId, runId, attempts, errorSample, timesta
   ].join('\n');
 }
 
-async function ensureAgentObservabilitySchema() {
+async function ensureAgentObservabilitySchema(db = pool) {
   if (require('./runtimeSchema').managedSchema()) return;
-  await pool.query(`
+  if (process.env.PF_PREPARED_RUNTIME_SCHEMA === '1') {
+    const ready = require('./preparedRuntimeSchema');
+    await ready.requireColumns(db, 'agent_run_health', [
+      'id', 'agent', 'client_id', 'run_id', 'attempts', 'successes',
+      'skipped', 'state', 'error_sample', 'created_at',
+    ]);
+    await ready.requireColumns(db, 'agent_alert_dispatches', [
+      'id', 'agent', 'client_id', 'run_id', 'channel', 'attempts',
+      'sent', 'suppressed', 'failure_reason', 'sent_at', 'created_at',
+    ]);
+    for (const index of ['idx_agent_run_health_agent_client_created',
+      'idx_agent_alert_dispatches_cooldown']) await ready.requireNamedIndex(db, index);
+    return;
+  }
+  await db.query(`
     CREATE TABLE IF NOT EXISTS agent_run_health (
       id BIGSERIAL PRIMARY KEY,
       agent TEXT NOT NULL,
@@ -80,12 +94,12 @@ async function ensureAgentObservabilitySchema() {
     )
   `);
 
-  await pool.query(`
+  await db.query(`
     CREATE INDEX IF NOT EXISTS idx_agent_run_health_agent_client_created
     ON agent_run_health (agent, client_id, created_at DESC)
   `);
 
-  await pool.query(`
+  await db.query(`
     CREATE TABLE IF NOT EXISTS agent_alert_dispatches (
       id BIGSERIAL PRIMARY KEY,
       agent TEXT NOT NULL,
@@ -102,7 +116,7 @@ async function ensureAgentObservabilitySchema() {
     )
   `);
 
-  await pool.query(`
+  await db.query(`
     CREATE INDEX IF NOT EXISTS idx_agent_alert_dispatches_cooldown
     ON agent_alert_dispatches (agent, client_id, sent_at DESC)
     WHERE sent = TRUE

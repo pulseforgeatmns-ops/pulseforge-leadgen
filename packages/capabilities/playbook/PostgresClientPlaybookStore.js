@@ -54,7 +54,17 @@ class PostgresClientPlaybookStore {
 
   async ensureSchema() {
     if (this._ensured) return;
-    await this._pool.query(ENSURE_SQL);
+    if (process.env.PF_PREPARED_RUNTIME_SCHEMA === '1') {
+      const ready = require('../../../utils/preparedRuntimeSchema');
+      await ready.requireColumns(this._pool, 'client_playbooks', [
+        'id', 'version', 'client_id', 'name', 'status', 'target_markets',
+        'outreach_sequence', 'created_at', 'updated_at',
+      ]);
+      for (const index of ['client_playbooks_client_idx',
+        'client_playbooks_status_idx', 'client_playbooks_name_idx']) {
+        await ready.requireNamedIndex(this._pool, index);
+      }
+    } else await this._pool.query(ENSURE_SQL);
     this._ensured = true;
   }
 

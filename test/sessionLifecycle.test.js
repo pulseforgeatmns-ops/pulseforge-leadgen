@@ -264,9 +264,9 @@ test('every sign-in path rotates the session before authenticating it', () => {
     'both email-verification sign-ins rotate first');
   // Deactivation, role/tenant change, reset and deletion revoke all sessions; self password change keeps only its own.
   const users = source('routes/users.js');
-  assert.match(users, /updated\.active !== existing\.active \|\| updated\.role !== existing\.role[\s\S]{0,120}revokeUserSessions\(pool, updated\.id\)/);
-  assert.equal((users.match(/revokeUserSessions\(pool, req\.params\.id\)/g) || []).length, 2);
-  assert.match(source('routes/pilotOnboarding.js'), /revokeUserSessions\(pool, userId, \{ exceptSid: req\.sessionID \|\| null \}\)/);
+  assert.match(users, /updated\.active !== existing\.active \|\| updated\.role !== existing\.role[\s\S]{0,160}revokeUserSessions\(\s*pool, updated\.id,/);
+  assert.equal((users.match(/revokeUserSessions\(pool, req\.params\.id,/g) || []).length, 2);
+  assert.match(source('routes/pilotOnboarding.js'), /revokeUserSessions\(pool, userId, \{ exceptSid: req\.sessionID \|\| null,/);
 });
 
 test('skipRepeatSave collapses duplicate authenticated saves when only cookie rolling changes', () => {

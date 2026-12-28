@@ -24,11 +24,12 @@ const {
   resolveActiveTenantId,
   NO_ACTIVE_CLIENT,
 } = require('../packages/max/workspace/TenantContextResolver');
-const { getTenantWorkspace } = require('../services/tenantWorkspace');
+const { getTenantWorkspace, loadTenantBriefing } = require('../services/tenantWorkspace');
 const {
   maxAcquisitionReply,
 } = require('../services/pilotOnboarding');
 const { loadPublishedAimForClient } = require('../services/aicPersistence');
+const { hydrateLivingWorkspaceMaxContext } = require('../services/livingWorkspaceMaxContext');
 
 const requireDashboardRead = [
   requireAuth,
@@ -59,17 +60,19 @@ router.post(
         });
       }
 
-      const envelope = {
+      let envelope = {
         ...(req.body || {}),
         tenantId: String(tenantId),
       };
+      envelope = await hydrateLivingWorkspaceMaxContext(req, envelope, tenantId);
       try {
         const snapshot = await getTenantWorkspace({ clientId: tenantId });
         envelope.tenantWorkspace = snapshot.status;
         envelope.tenant = snapshot.client;
         envelope.tenantName = snapshot.client && snapshot.client.name;
       } catch (_err) {
-        /* workspace snapshot is additive */
+        // An unavailable snapshot must not leave a browser-supplied count in place.
+        envelope.tenantWorkspace = { knowledge: { status: 'Unavailable', count: null } };
       }
       if (
         req.body &&
@@ -91,7 +94,7 @@ router.post(
       return res.json(result);
     } catch (err) {
       console.error('[max-workspace] open:', err);
-      const status = /required|must be one of/i.test(err.message) ? 400 : 500;
+      const status = err.statusCode || err.status || (/required|must be one of/i.test(err.message) ? 400 : 500);
       return res.status(status).json({
         error: 'workspace_open_failed',
         message: err && err.message ? String(err.message) : 'open failed',
@@ -123,6 +126,9 @@ router.post(
       if (!question) {
         return res.status(400).json({ error: 'Question is required' });
       }
+      const spatialContext = req.body?.context?.livingWorkspaceSelection != null;
+      const hydratedContext = await hydrateLivingWorkspaceMaxContext(req, req.body?.context || null, tenantId);
+      if (spatialContext) req.body = { ...req.body, context: hydratedContext };
 
       // Shared backend owner for typed review requests and explicit UI navigation.
       // Resolve before mission context; this never performs an approval or action.
@@ -211,7 +217,7 @@ router.post(
         bodyKeys: req.body && typeof req.body === 'object' ? Object.keys(req.body) : [],
       });
 
-      let context = req.body?.context || null;
+      let context = hydratedContext;
       if (context) {
         if (
           context.tenantId != null &&
@@ -227,8 +233,9 @@ router.post(
 
       const max = await getWorkspaceRuntime();
 
+      let existing;
       if (req.body?.sessionId) {
-        let existing = max.workspace?.sessions?.get(req.body.sessionId);
+        existing = max.workspace?.sessions?.get(req.body.sessionId);
         if (!existing && max.workspace?.recoverConversationSession) {
           const recovery = await max.workspace.recoverConversationSession({ tenantId, sessionId: req.body.sessionId });
           if (recovery?.reason === 'tenant_mismatch') {
@@ -250,6 +257,14 @@ router.post(
         }
       }
 
+      // Re-resolve authenticated evidence without replacing the selection
+      // on a session-only follow-up. Discard browser-supplied status.
+      if (context) {
+        context.tenantWorkspace = await loadTenantBriefing(tenantId);
+      } else if (existing?.context && String(existing.context.tenantId) === String(tenantId)) {
+        existing.context.tenantWorkspace = await loadTenantBriefing(tenantId);
+      }
+
       let result = await max.askWorkspace({
         sessionId: req.body?.sessionId || null,
         question,
@@ -263,7 +278,7 @@ router.post(
       return res.json(result);
     } catch (err) {
       console.error('[max-workspace] ask:', err);
-      const status = err.statusCode || (/required|Unknown workspace/i.test(err.message)
+      const status = err.statusCode || err.status || (/required|Unknown workspace/i.test(err.message)
         ? 400
         : 500);
       return res.status(status).json({

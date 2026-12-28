@@ -4,7 +4,7 @@ const test = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const {startDisposablePostgres} = require('./helpers/disposablePostgres');
-const {createTrackedPostgresPool,closePostgresFixture} = require('./helpers/closePostgresPool');
+const {createTrackedPostgresPool,closePostgresPool,closePostgresFixture} = require('./helpers/closePostgresPool');
 const P = require('../services/scoutQueueRecoveryPolicy');
 const recovery = require('../services/scoutQueueRecovery');
 const {assertResearchProviderAllowed} = require('../utils/anchorResearchProviderPause');
@@ -83,13 +83,14 @@ async function fixture(t,intakeOnly,early=false,autonomous=false) {
     for (const k of Object.keys(process.env)) if (!(k in saved)) delete process.env[k];
     Object.assign(process.env,saved);
   });
-  const local=new URL(server.connectionString);
-  if(intakeOnly) {
-    // Give only this loopback disposable cluster the name checked by containment().
-    const client=new (require('pg').Client)({connectionString:local.href});
-    await client.connect();
-    try {await client.query('CREATE DATABASE pulseforge_production')} finally {await client.end()}
-    local.pathname='/pulseforge_production';
+  // Only inside the fresh loopback cluster. Exercise the actual database-name guard.
+  const local = new URL(server.connectionString);
+  if (intakeOnly || process.env.PF_006J_ROUND === '1') {
+    const bootstrap = createTrackedPostgresPool({connectionString:local.href});
+    try {
+      await bootstrap.query('CREATE DATABASE pulseforge_production');
+      local.pathname='/pulseforge_production';
+    } finally { await closePostgresPool(bootstrap); }
   }
   const pool = createTrackedPostgresPool({connectionString:local.href});
   t.after(()=>closePostgresFixture(pool,server));
@@ -589,11 +590,49 @@ async function fixture(t,intakeOnly,early=false,autonomous=false) {
     const initial=sub.mock.method(globalThis,'setTimeout',()=>({unref(){}}));
     startAnchorUnenrichedEnrichmentScheduler({queueOnly:true});
     timer.mock.restore();initial.mock.restore();
-    sub.mock.method(shared,'connect',db.connect);
+    const promotions = require('../scripts/promoteUnenriched');
+    const promote = promotions.promoteRecord;
+    const {isQueuePromotion} = require('../utils/anchorResearchProviderPause');
+    const transactions = [];
+    let active = false, boundCalls = 0;
+    const checkout = async () => {
+      assert.equal(active,false,'promotion must not check out another client');
+      const client = await db.connect();
+      const statements = [];
+      transactions.push(statements);
+      return {...client,query(sql,args) {
+        statements.push(sql.trim());
+        return client.query(sql,args);
+      }};
+    };
+    sub.mock.method(promotions,'promoteRecord', async (row,opts) => {
+      active = true;
+      try {
+        assert.equal(isQueuePromotion(row,opts.db),true);
+        for (const [source,adapter] of [[{...row},opts.db],[row,{query:opts.db.query}]]) {
+          assert.equal(isQueuePromotion(source,adapter),false);
+          await assert.rejects(promote(source,{...opts,db:adapter,queueOnly:true,pinned:true,inTransaction:true}),
+            /promotion_requires_pinned_pool/);
+        }
+        boundCalls++;
+        return await promote(row,opts);
+      } finally { active = false; }
+    });
+    sub.mock.method(shared,'connect',checkout);
+
     sub.mock.method(shared,'query',db.query);
     sub.mock.timers.setTime(Date.parse(time));
     await calls[0].fn();
     await calls[0].fn();
+    assert.equal(boundCalls,1);
+    const writes = transactions.filter(sql=>sql.some(s=>/^INSERT INTO prospects/i.test(s)));
+    assert.equal(writes.length,1);
+    const [sql] = writes;
+    assert.deepEqual(sql.filter(s=>/^(BEGIN|ROLLBACK|COMMIT)/i.test(s)),['BEGIN','COMMIT']);
+    assert.equal(sql.at(-1),'COMMIT');
+    assert.equal(sql.filter(s=>/^UPDATE scout_unenriched/i.test(s)).length,1);
+    assert.ok(sql.some(s=>/^INSERT INTO acquisition_candidate_decisions/i.test(s)));
+    assert.equal(sql.some(s=>/^(DELETE|ALTER|CREATE|GRANT)/i.test(s)),false);
     const [score]=await q(QUERIES.queueRecovery,[10,7]);
     assert.equal(score?.status,'replenished');
     assert.equal(score.internal_handoff,true);
@@ -673,6 +712,7 @@ async function fixture(t,intakeOnly,early=false,autonomous=false) {
   await t.test('zero contacts, missing titles, incidental roles and unusable addresses remain distinguishable',async()=>{
     for (const [rows,usableEmails,withTitles,roleMatches] of [
       [[],0,0,0],
+      [[['director','Facilities Director']],0,1,1],
       [[['facilities.research',null]],1,0,0],
       [[['lee','Junior Operations Manager'],['pat','Sales Operations Manager'],['jo','Maintenance Technician']],3,3,0],
       [[[null,'Owner'],['info','Facilities Director'],['riley','Plant Mgr','generic']],0,3,3],
@@ -750,6 +790,36 @@ async function fixture(t,intakeOnly,early=false,autonomous=false) {
       await checkReceipt(blocked?'blocked':'zero_yield',reason,verification);
       assert.equal((await q('SELECT * FROM prospects')).length,0);
       assert.doesNotMatch(JSON.stringify(await q('SELECT * FROM verifier_call_log')),/private-/);
+    }
+  });
+  await t.test('terminal failure and final evidence revocation roll back only the promotion transaction',async()=>{
+    for (const terminal of [true,false]) {
+      await reset();
+      const before = await q('SELECT * FROM scout_unenriched ORDER BY id');
+      if (terminal) {
+        await q("ALTER TABLE scout_unenriched ADD CONSTRAINT refuse_terminal CHECK(notes NOT LIKE '%queue_terminal:%')");
+      } else {
+        await q(`CREATE FUNCTION invalidate_source() RETURNS trigger LANGUAGE plpgsql AS $$
+          BEGIN UPDATE knowledge_evidence SET metadata='{}'; RETURN NEW; END $$;
+          CREATE TRIGGER revoke_after_handoff AFTER INSERT ON acquisition_outbound_events
+          FOR EACH ROW WHEN (NEW.event_type='scout_queue_handoff') EXECUTE FUNCTION invalidate_source()`);
+      }
+      try {
+        await assert.rejects(run(), {code:terminal ? '23514' : /scout_queue_.*source_changed/});
+      } finally {
+        await q(terminal ? 'ALTER TABLE scout_unenriched DROP CONSTRAINT refuse_terminal' :
+          'DROP TRIGGER revoke_after_handoff ON acquisition_outbound_events; DROP FUNCTION invalidate_source()');
+      }
+      assert.deepEqual(await q('SELECT * FROM scout_unenriched ORDER BY id'),before);
+      for (const table of ['companies','prospects','acquisition_outbound_items']) {
+        assert.deepEqual(await q('SELECT * FROM '+table),[]);
+      }
+      assert.deepEqual(await q('SELECT * FROM acquisition_candidate_decisions WHERE prospect_id IS NOT NULL'),[]);
+      assert.deepEqual(await q("SELECT * FROM acquisition_outbound_events WHERE event_type IN ('scout_queue_handoff','scout_queue_promotion')"),[]);
+      assert.equal((await q("SELECT * FROM api_usage_events WHERE status='ok'")).length,2);
+      assert.deepEqual(await run(),{status:'already_claimed'});
+      assert.equal((await q('SELECT * FROM api_usage_events')).length,2);
+      assert.deepEqual([hunter,bouncer],[1,1]);
     }
   });
   await t.test('daily, provider and aggregate caps count every durable reservation',async()=>{
@@ -929,6 +999,11 @@ async function fixture(t,intakeOnly,early=false,autonomous=false) {
     assert.equal(Number(cost.micros),63000);
     assert.equal((await q("SELECT * FROM acquisition_outbound_events WHERE event_type='scout_queue_handoff'")).length,2);
     assert.equal((await q('SELECT * FROM acquisition_outbound_items')).length,0);
+  });
+  if (process.env.PF_006J_ROUND === '1') await t.test('006J single operator HTTP admission', async sub=>{
+    await reset({admit:false,count:2});
+    await require('./helpers/admission006j.cjs')(sub,{q,local,batch,time});
+    assert.equal(hunter+bouncer,0);
   });
   await t.test('consecutive sealed windows reuse manager approval and never reset the ledger',sealed);
   async function autonomousFixture(sub){
@@ -1245,7 +1320,23 @@ async function fixture(t,intakeOnly,early=false,autonomous=false) {
       INSERT INTO tenant_outreach_messages VALUES(13,'tom_9c1d4737b41a4f2cd5d63860','OUTBOUND','failed','ESOCKET',null,null,'{}');
       CREATE TABLE scout_research_candidates(tenant_id text,company text,domain text,website_url text,location text,notes text);
       CREATE TABLE scout_candidate_memberships(tenant_id text,raw_candidate jsonb)`);
+    // The reduced mailbox receipt is never sufficient without the original
+    // sent execution and its unique delivery, even after mission rollover.
+    const executionId='amo_send_2c89d45b-755a-4212-b359-45ee4365b67e';
+    await q(`ALTER TABLE acquisition_mission_outbound_executions
+      ADD COLUMN prepared_artifact_revision text, ADD COLUMN provider text,
+      ADD COLUMN provider_message_id text, ADD COLUMN execution_approval_contribution_id text;
+      CREATE TABLE acquisition_mission_provider_events(
+        id text,execution_record_id text,tenant_id text,mission_id text,prospect_id text,
+        prepared_artifact_revision text,provider text,provider_message_id text,event_type text)`);
+    await q(`INSERT INTO acquisition_mission_outbound_executions
+      (id,tenant_id,mission_id,prospect_id,prepared_artifact_revision,provider,
+        provider_message_id,execution_approval_contribution_id,status)
+      VALUES($1,'10',$2,'buyer','revision','brevo','<fixture>','approval','sent')`,[executionId,predecessor]);
+    await q(`INSERT INTO acquisition_mission_provider_events
+      VALUES('link',$1,'10',$2,'buyer','revision','brevo','<fixture>','delivered')`,[executionId,predecessor]);
     sub.mock.method(canary,'receipt',async store=>({
+      retryAllowed:false,revision:'revision',brevoMessageId:'<fixture>',approvalId:'approval',
       programMode:(await store.one('SELECT mode FROM acquisition_outbound_programs WHERE id=$1',[retired])).mode,
       authority:'consumed',attempts:1,canonicalSends:1,accepted:true,events:{delivered:1},
       executionId:'amo_send_2c89d45b-755a-4212-b359-45ee4365b67e'}));
@@ -1307,6 +1398,33 @@ async function fixture(t,intakeOnly,early=false,autonomous=false) {
       }
     }
     await cliRun('apply',null,digest);
+    // A write-time evidence change must abort even if the plan was valid.
+    async function lateChange(action) {
+      const before=await snapshot();
+      // Change the evidence through an independent fixture-owner session.
+      // The actual transition retains the restricted login and real SQL.
+      const connect=db.connect;
+      let changed=0;
+      db.connect=async()=>{
+        const c=await connect();
+        return {...c,async query(sql,args){
+          const result=await c.query(sql,args);
+          if(/UPDATE acquisition_outbound_programs SET mode/i.test(sql)){
+            await q("UPDATE acquisition_mission_provider_events SET id='replaced'");
+            changed++;
+          }
+          return result;
+        }};
+      };
+      try {
+        await assert.rejects(action(),{code:'scout_queue_canary'});
+        assert.equal(changed,1);
+        assert.equal(await snapshot(),before);
+      } finally {
+        db.connect=connect;
+        await q("UPDATE acquisition_mission_provider_events SET id='link'");
+      }
+    }
     const first=packets[0];
     await enter(first,(await processAdmission(db,first)).planHash);
     const subjects=[originalKey];
@@ -1329,13 +1447,15 @@ async function fixture(t,intakeOnly,early=false,autonomous=false) {
     if(intakeOnly){dayAt(days[1]);assert.equal((await run()).reason,'email_unresolved')}
     if(early) return exerciseClosure();
     async function exerciseClosure() {
+      const releaseA='a'.repeat(40), releaseB='b'.repeat(40), releaseC='c'.repeat(40);
+      assert.equal(bootstrap.release,releaseA);
       // Different binaries for the original claims and this disabled deployment.
       const held={previousAuthority:source};
       const preview=()=>cliRun('plan-close',held);
       const close=d=>cliRun('apply-close',held,d);
       await assert.rejects(preview(),{code:'scout_queue_controls'});
       off();
-      env.RENDER_GIT_COMMIT='b'.repeat(40);
+      env.RENDER_GIT_COMMIT=releaseB;
       dayAt(days[1],'22:14');
       await assert.rejects(preview(),{code:'scout_queue_closure_time'});
       dayAt(days[2],'22:00');
@@ -1350,6 +1470,8 @@ async function fixture(t,intakeOnly,early=false,autonomous=false) {
       await q("INSERT INTO acquisition_outbound_events SELECT (jsonb_populate_record(null::acquisition_outbound_events,$1)).*",[missing]);
       const outcome=original.find(x=>x.event_type==='scout_queue_outcome');
       const later=original.find(x=>x.event_type==='scout_queue_claim' && x.payload.index===1);
+      assert.deepEqual(original.filter(x=>x.event_type==='scout_queue_claim').map(x=>x.payload.release),
+        [releaseA,releaseA]);
       const restore=async row=>q('UPDATE acquisition_outbound_events SET payload=$1 WHERE id=$2',[row.payload,row.id]);
       await q("UPDATE acquisition_outbound_events SET payload=payload||'{\"halted\":true}' WHERE id=$1",[outcome.id]);
       await assert.rejects(preview(),{code:'scout_queue_prior_hold'});
@@ -1366,6 +1488,7 @@ async function fixture(t,intakeOnly,early=false,autonomous=false) {
       assert.deepEqual(before.observedDays,days.slice(0,2));
       assert.deepEqual(before.unobservedDays,days.slice(2));
       await assert.rejects(close('0'.repeat(64)),{code:'scout_queue_proposal'});
+      await lateChange(()=>close(before.digest));
       const attempts=await Promise.allSettled([close(before.digest),close(before.digest)]);
       assert.equal(attempts.filter(r=>r.status==='fulfilled').length,1);
       const result=attempts.find(r=>r.status==='fulfilled').value;
@@ -1388,7 +1511,7 @@ async function fixture(t,intakeOnly,early=false,autonomous=false) {
       arm(bootstrap);
       await assert.rejects(run(),{code:'scout_queue_program'});
       off();
-      env.RENDER_GIT_COMMIT='b'.repeat(40);
+      env.RENDER_GIT_COMMIT=releaseB;
       dayAt('2026-12-20','16:01');
       env.SCOUT_ANCHOR_FACILITY_RECOVERY_ENABLED='true';
       env.EMMETT_AUTOSEND_ENABLED='false';
@@ -1396,7 +1519,14 @@ async function fixture(t,intakeOnly,early=false,autonomous=false) {
       const intake=require('../services/maxOutboundControlLoop').intakeOrdinaryCandidate;
       const {scope}=await P.binding(db,source);
       const reviews=[];
-      let closureReleaseReceipt;
+      assert.equal(seal.payload.release,releaseB);
+      let closureReleaseReceipt, firstRow, originalBytes;
+      const receipts=async()=> (await runtime.query(`SELECT * FROM acquisition_outbound_events
+        WHERE tenant_id='10' AND event_type='scout_ordinary_intake' ORDER BY id`)).rows;
+      const bytes=async()=> (await runtime.query('SELECT to_jsonb(e)::text AS body FROM acquisition_outbound_events e WHERE id=$1',
+        [closureReleaseReceipt.id])).rows[0].body;
+      const queueRows=async domain=>(await runtime.query(
+        'SELECT * FROM scout_unenriched WHERE client_id=10 AND domain=$1',[domain])).rows;
       const discoveries=[
         {companyName:'Maple Works',website:'https://maple-works.example.org/',address:'14 Elm Street, Manchester, NH 03101',
           premise:'manufacturing facility'},
@@ -1406,6 +1536,7 @@ async function fixture(t,intakeOnly,early=false,autonomous=false) {
           premise:'manufacturing facility'},
       ];
       for(const [index,candidate] of discoveries.entries()){
+        const n=index+3;
         const sourceUrl=candidate.website;
         const body='<html><body><p>'+candidate.companyName+' operates a '+candidate.premise+' at '+candidate.address+
           '.</p><p>Our facilities director manages janitorial contracts.</p></body></html>';
@@ -1413,24 +1544,136 @@ async function fixture(t,intakeOnly,early=false,autonomous=false) {
         const packet=prepareDiscoveredPacket({candidate,originals:[{
           sourceUrl,html:body,capturedAt:'2026-12-20T08:00:00Z',
         }],previousAuthority:source,scope,now:new Date(time)});
-        const {planHash}=await intake(db,packet,null,manager);
+        const {planHash,packet:ignored,applied:pending,...plan}=await intake(db,packet,null,manager);
+        assert.equal(plan.release,n===3?releaseB:releaseC);
+        assert.equal(queueHash(plan),planHash);
+        if(n===4){
+          const stale=queueHash({...plan,release:releaseB});
+          await q('UPDATE "session" SET sess=$2 WHERE sid=$1',[manager.sessionId,
+            {freshConfirmation:{...fresh.marker(actor,'scout_queue_intake'),planHash:stale}}]);
+          for(const hash of [stale,planHash])
+            await assert.rejects(intake(db,packet,{planHash:hash},manager),{code:'scout_queue_confirmation'});
+        }
         const marker={...fresh.marker(actor,'scout_queue_intake'),planHash};
         await q(`INSERT INTO "session" VALUES($1,now()+interval '1 hour',$2)
           ON CONFLICT(sid) DO UPDATE SET sess=EXCLUDED.sess`,[manager.sessionId,{freshConfirmation:marker}]);
+        if(n===5){
+          const url=packet.pages[0].sourceUrl;
+          const captured=html.get(url);
+          html.set(url,captured+' changed');
+          try {
+            await assert.rejects(intake(db,packet,{planHash},manager),{code:'scout_queue_source_changed'});
+          } finally { html.set(url,captured); }
+          assert.deepEqual(await queueRows(packet.company.domain),[]);
+          assert.equal((await receipts()).length,2);
+          await assert.rejects(intake(db,packet,{planHash},manager),{code:'scout_queue_confirmation'});
+          await q('UPDATE "session" SET sess=$2 WHERE sid=$1',[manager.sessionId,
+            {freshConfirmation:{...fresh.marker(actor,'scout_queue_intake'),planHash}}]);
+        }
+        if(n===4) {
+          // Reject the receipt after insertion, then require fresh confirmation.
+          await q(`ALTER TABLE acquisition_outbound_events ADD CONSTRAINT reject_receipt
+            CHECK(event_type<>'scout_ordinary_intake') NOT VALID`);
+          try {
+            await assert.rejects(intake(db,packet,{planHash},manager),{code:'23514'});
+            assert.equal((await q('SELECT id FROM scout_unenriched WHERE domain=$1',[packet.company.domain])).length,0);
+            assert.equal((await q("SELECT id FROM acquisition_outbound_events WHERE payload->>'planHash'=$1",[planHash])).length,0);
+            await assert.rejects(intake(db,packet,{planHash},manager),{code:'scout_queue_confirmation'});
+          } finally {
+            await q('ALTER TABLE acquisition_outbound_events DROP CONSTRAINT reject_receipt');
+          }
+          await q('UPDATE "session" SET sess=$2 WHERE sid=$1',[manager.sessionId,
+            {freshConfirmation:{...fresh.marker(actor,'scout_queue_intake'),planHash}}]);
+        }
+        if(n===3) {
+          // Lose the acknowledgement only after the writer's actual COMMIT.
+          let lost=0;
+          const interrupted={...db,async connect(){
+            const c=await db.connect();
+            let inserting=false;
+            return {...c,async query(sql,args){
+              const result=await c.query(sql,args);
+              if(/INSERT INTO scout_unenriched/i.test(sql)) inserting=true;
+              if(inserting && sql==='COMMIT'){
+                lost++;
+                throw new Error('synthetic_lost_ack');
+              }
+              return result;
+            }};
+          }};
+          await assert.rejects(intake(interrupted,packet,{planHash},manager),{code:'bounded_commit_uncertain'});
+          assert.equal(lost,1);
+          const inspect=async()=>runtime.query(`SELECT e.payload->'review' AS review
+            FROM acquisition_outbound_events e JOIN scout_unenriched s
+            ON s.id::text=e.payload->>'queueId' AND s.client_id=10
+            WHERE e.tenant_id='10' AND e.event_type='scout_ordinary_intake'
+            AND e.payload->>'planHash'=$1`,[planHash]);
+          const durable=await inspect();
+          assert.equal(durable.rowCount,1);
+          await assert.rejects(intake(db,packet,{planHash},manager),{code:'scout_queue_intake_history'});
+          assert.deepEqual((await inspect()).rows,durable.rows);
+          const events=await receipts();
+          const rows=await queueRows(packet.company.domain);
+          assert.equal(events.length,1);
+          assert.equal(rows.length,1);
+          [closureReleaseReceipt]=events;
+          [firstRow]=rows;
+          const proof=closureReleaseReceipt.payload;
+          assert.equal(proof.release,seal.payload.release);
+          assert.equal(proof.planHash,planHash);
+          assert.equal(proof.queueId,firstRow.id);
+          assert.equal(proof.company,firstRow.company);
+          assert.equal(proof.domain,firstRow.domain);
+          assert.equal(proof.review.queueHash,queueHash(firstRow));
+          assert.deepEqual(proof.review,durable.rows[0].review);
+          originalBytes=await bytes();
+          reviews.push(durable.rows[0].review);
+          env.RENDER_GIT_COMMIT=releaseC;
+          continue;
+        }
         const receipt=await intake(db,packet,{planHash},manager);
         reviews.push(receipt.review);
-        if(index===0){
-          [closureReleaseReceipt]=await q("SELECT * FROM acquisition_outbound_events WHERE event_type='scout_ordinary_intake'");
-          assert.equal(closureReleaseReceipt.payload.release,seal.payload.release);
-          env.RENDER_GIT_COMMIT='b'.repeat(40);
-        }
+        const events=await receipts();
+        assert.equal(events.length,n-2);
+        const current=events.filter(e=>e.payload.planHash===planHash);
+        assert.equal(current.length,1);
+        assert.equal(current[0].payload.release,releaseC);
+        assert.deepEqual(current[0].payload.review,receipt.review);
       }
       const next={...held,start:'2026-12-21',reviews};
+      const counts=async()=> (await runtime.query(`SELECT
+        (SELECT count(*) FROM api_usage_events) reservations,
+        (SELECT count(*) FROM acquisition_outbound_items) outbound,
+        (SELECT count(*) FROM scout_unenriched) queued,
+        (SELECT count(*) FROM acquisition_outbound_events) events`)).rows;
+      const beforePlan=await counts();
+      sub.diagnostic('006U mixed-release planning after verified A/B/C intake');
       const manifest=await cliRun('plan-window',next);
+      assert.equal(manifest.release,releaseC);
+      assert.deepEqual(await counts(),beforePlan);
+      assert.equal(await bytes(),originalBytes);
+      env.RENDER_GIT_COMMIT='d'.repeat(40);
+      await assert.rejects(cliRun('plan-window',next),{code:'scout_queue_intake_receipt'});
+      env.RENDER_GIT_COMMIT=releaseC;
+      const ctx=await P.binding(db,source);
+      const {requireReceipt}=require('../services/scoutQueueIntake');
+      const check=({program=ctx.program,keys=ctx.keys,row=firstRow,item=reviews[0],
+        previous=closureReleaseReceipt.payload.previous,origin=releaseB})=>
+        requireReceipt(runtime,{program,keys},row,item,previous,origin);
+      await check({});
+      for(const patch of [{program:{...ctx.program,mode:'shadow'}},{program:{...ctx.program,id:'other'}},
+        {keys:{...ctx.keys,tenantId:'13'}},{previous:'f'.repeat(64)},{origin:null},{origin:releaseA},
+        {row:{...firstRow,id:'0'}},{item:reviews[1]}])
+        await assert.rejects(check(patch),{code:'scout_queue_intake_receipt'});
+      assert.deepEqual(await counts(),beforePlan);
       assert.deepEqual(manifest.requested,{hunter:3,bouncer:3,maxMicros:94500});
       assert.deepEqual(manifest.days,['2026-12-21','2026-12-22','2026-12-23','2026-12-24','2026-12-25']);
       assert.equal(manifest.expiresAt,'2026-12-25T22:15:00.000Z');
       const applied=await cliRun('apply-window',next,manifest.digest);
+      assert.equal(applied.release,releaseC);
+      assert.equal((await P.binding(db)).window.release,releaseC);
+      assert.equal(await bytes(),originalBytes);
+      assert.equal((await receipts()).length,3);
       assert.deepEqual((await q('SELECT * FROM acquisition_outbound_events WHERE id=$1',
         [closureReleaseReceipt.id]))[0],closureReleaseReceipt);
       sub.mock.timers.enable({apis:['Date'],now:Date.parse(time)});
@@ -1568,6 +1811,7 @@ async function fixture(t,intakeOnly,early=false,autonomous=false) {
       const keys=manifest.orderedSubjects;
       const apply=(x,d)=>cliRun('apply-window',x,d);
       if(keys.length>1) await assert.rejects(apply({...input,reviews:input.reviews.slice().reverse()},manifest.digest),{code:'scout_queue_proposal'});
+      await lateChange(()=>apply(input,manifest.digest));
       const applied=await apply(input,manifest.digest);
       assert.equal(applied.executionAuthorized,false);
       assert.deepEqual((await review.subjects(db)).map(x=>x.key),keys);

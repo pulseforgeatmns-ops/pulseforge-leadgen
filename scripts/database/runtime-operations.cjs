@@ -10,7 +10,53 @@ const spreadsheetTables = [
   'max_spreadsheet_contacts','max_spreadsheet_suppressions','max_spreadsheet_relationships',
 ];
 
+const quarantineLock = {
+  signature: 'pf_runtime_lock_quarantine(text)', result: 'boolean',
+  body: `SELECT EXISTS (SELECT 1 FROM public.anchor_email_quarantines
+    WHERE tenant_id='10' AND decision_hash=$1 AND id='quarantine_' || $1
+      AND $1 ~ '^[0-9a-f]{64}$' FOR SHARE)`,
+};
+
+const emmettMarker = {
+  signature: 'pf_runtime_emmett_autosend_marker_present()', result: 'boolean',
+  body: `SELECT EXISTS (
+  SELECT 1 FROM ONLY public.emmett_schema_migrations
+  WHERE name = '2026-07-02-enable-anchor-autosend'
+)`,
+};
+
+async function assertEmmettMarkerRelation(db, role) {
+  const { rows: [relation] } = await db.query(`
+    SELECT c.relkind='r' AND c.relowner=d.datdba AND NOT (
+      c.relrowsecurity OR c.relforcerowsecurity OR c.relhassubclass OR c.relhasrules
+      OR EXISTS (SELECT FROM pg_inherits WHERE inhrelid=c.oid)
+    ) AND (
+      SELECT count(*)=2 AND count(*) FILTER (WHERE a.attnotnull AND
+        ((a.attname='name' AND a.atttypid='text'::regtype
+          AND a.attcollation=(SELECT typcollation FROM pg_type WHERE oid='text'::regtype))
+         OR (a.attname='applied_at' AND a.atttypid='timestamptz'::regtype)))=2
+      FROM pg_attribute a WHERE a.attrelid=c.oid AND a.attnum>0 AND NOT a.attisdropped
+    ) AND EXISTS (
+      SELECT FROM pg_constraint k JOIN pg_attribute a ON a.attrelid=k.conrelid
+      WHERE k.conrelid=c.oid AND k.contype='p' AND k.convalidated
+        AND a.attname='name' AND k.conkey=ARRAY[a.attnum]
+    ) AND NOT has_table_privilege($1,c.oid,'SELECT,INSERT,UPDATE,DELETE,TRUNCATE,REFERENCES,TRIGGER,MAINTAIN')
+      AND NOT has_any_column_privilege($1,c.oid,'SELECT,INSERT,UPDATE,REFERENCES') AS valid
+    FROM pg_class c JOIN pg_database d ON d.datname=current_database()
+    WHERE c.oid=to_regclass('public.emmett_schema_migrations')`, [role]);
+  if (!relation?.valid) throw Error('Untrusted Emmett marker relation');
+}
+
+async function requireEmmettMarker(db) {
+  const { rows } = await db.query(
+    'SELECT public.pf_runtime_emmett_autosend_marker_present() AS present');
+  if (rows.length !== 1 || rows[0]?.present !== true) {
+    throw Error('prepared_schema_missing: emmett_schema_migrations.autosend');
+  }
+}
+
 const operations = [
+  quarantineLock,
   {
     signature: 'pf_runtime_lock_spreadsheet()', result: 'void',
     // Same statement, order and mode as the original importer. Locks remain
@@ -49,13 +95,14 @@ const operations = [
 
 async function inspectOperations(db, role) {
   const missing = [], approved = [];
-  const guarded = ['knowledge_evidence', 'knowledge_edges', 'scout_queue', 'activity_log'];
+  let markerPresent = false;
+  const guarded = ['knowledge_evidence', 'knowledge_edges', 'scout_queue', 'activity_log', 'anchor_email_quarantines'];
   const { rows: unsafe } = await db.query(`SELECT relname FROM pg_class
     WHERE relnamespace='public'::regnamespace AND relname=ANY($1::text[])
       AND (relkind<>'r' OR relrowsecurity OR relforcerowsecurity OR relhassubclass OR relhasrules
         OR relowner<>(SELECT datdba FROM pg_database WHERE datname=current_database()))`,[guarded]);
   if (unsafe.length) throw Error('Owner operation requires owner-controlled ordinary tables without RLS, inheritance or rules');
-  for (const op of operations) {
+  for (const op of [...operations, emmettMarker]) {
     const { rows: [fn] } = await db.query(`
       SELECT p.oid, p.prosecdef AND p.proowner=d.datdba AND p.prokind='f'
         AND p.prolang=(SELECT oid FROM pg_language WHERE lanname='sql')
@@ -64,20 +111,45 @@ async function inspectOperations(db, role) {
         AND NOT p.proisstrict AND p.proparallel='u' AND p.prosqlbody IS NULL AND p.prosrc=$3 AND p.pronargdefaults=0
         AND NOT EXISTS (SELECT FROM aclexplode(coalesce(p.proacl,acldefault('f',p.proowner))) x
           WHERE x.grantee<>p.proowner AND (x.grantee IS DISTINCT FROM r.oid OR x.is_grantable))
-        AND has_function_privilege(r.oid,p.oid,'EXECUTE') AS valid
+        AND has_function_privilege(r.oid,p.oid,'EXECUTE')
+        AND (NOT $5::boolean OR (
+          NOT p.proleakproof AND p.proargnames IS NULL AND p.prosupport=0
+          AND p.procost=100 AND p.prorows=0 AND p.pronargs=0
+          AND EXISTS (SELECT FROM aclexplode(p.proacl) x
+            WHERE x.grantee=r.oid AND x.grantor=d.datdba AND x.privilege_type='EXECUTE')
+        )) AS valid
       FROM pg_proc p JOIN pg_database d ON d.datname=current_database()
       LEFT JOIN pg_roles r ON r.rolname=$4
-      WHERE p.oid=to_regprocedure($1)`, ['public.'+op.signature, op.result, op.body, role]);
-    if (!fn) missing.push(op.signature);
-    else if (!fn.valid) throw Error('Untrusted runtime operation: ' + op.signature);
-    else approved.push(fn.oid);
+      WHERE p.oid=to_regprocedure($1)`, ['public.'+op.signature, op.result, op.body, role, op === emmettMarker]);
+    if (!fn) {
+      if (op !== emmettMarker) missing.push(op.signature);
+      continue;
+    }
+    if (!fn.valid) throw Error('Untrusted runtime operation: ' + op.signature);
+    if (op === emmettMarker) {
+      await assertEmmettMarkerRelation(db, role);
+      markerPresent = true;
+    }
+    approved.push(fn.oid);
   }
-  return { missing, approved };
+  return { missing, approved, markerPresent };
 }
 
-async function installOperations(db, role) {
-  const { missing } = await inspectOperations(db, role);
-  for (const {signature, result, body} of operations) {
+async function installOperations(db, role, { quarantineOnly = false, emmettMarkerOnly = false } = {}) {
+  if (emmettMarkerOnly) {
+    if (quarantineOnly || role !== 'pulseforge_runtime') throw Error('Invalid Emmett marker installation');
+    const { rows: [owner] } = await db.query(`
+      SELECT datdba=current_user::regrole::oid AND current_user=session_user AS valid
+      FROM pg_database WHERE datname=current_database()`);
+    if (!owner?.valid) throw Error('Database owner required for Emmett marker installation');
+    // Requires the offline caller's transaction and serializes owner installs.
+    await db.query('LOCK TABLE ONLY public.emmett_schema_migrations IN SHARE ROW EXCLUSIVE MODE');
+    await assertEmmettMarkerRelation(db, role);
+  }
+  const { missing, markerPresent } = await inspectOperations(db, role);
+  const selected = emmettMarkerOnly ? [emmettMarker] : quarantineOnly ? [quarantineLock] : operations;
+  if (emmettMarkerOnly && !markerPresent) missing.push(emmettMarker.signature);
+  for (const {signature, result, body} of selected) {
     if (!missing.includes(signature)) continue;
     // Called inside the grant transaction. No replacement of existing
     // functions and no externally visible PUBLIC execution interval.
@@ -87,4 +159,4 @@ async function installOperations(db, role) {
       GRANT EXECUTE ON FUNCTION public.${signature} TO ${require('pg').escapeIdentifier(role)}`);
   }
 }
-module.exports = { inspectOperations, installOperations, spreadsheetTables };
+module.exports = { inspectOperations, installOperations, requireEmmettMarker, spreadsheetTables };

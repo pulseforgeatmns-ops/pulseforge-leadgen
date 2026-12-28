@@ -188,8 +188,17 @@ async function liveBindings(db, manifest, { lock = true } = {}) {
     fail('research_only_other_authority_open');
   // The permanent quarantine is a precondition. It is never resolved, classified,
   // drained or bypassed: the decision record must still exist exactly.
-  if (lock) await db.query("SELECT decision_hash FROM anchor_email_quarantines WHERE tenant_id='10' AND decision_hash=$1 FOR SHARE",
-    [manifest.quarantineDecisionHash]);
+  if (lock) {
+    const { rows: [identity] } = await db.query('SELECT current_user AS principal');
+    if (identity.principal === require('../scripts/database/runtime-policy.cjs').ROLE) {
+      const { rows: [binding] } = await db.query('SELECT public.pf_runtime_lock_quarantine($1) AS locked',
+        [manifest.quarantineDecisionHash]);
+      if (!binding?.locked) fail('research_only_quarantine_binding_missing');
+    } else {
+      await db.query("SELECT decision_hash FROM anchor_email_quarantines WHERE tenant_id='10' AND decision_hash=$1 FOR SHARE",
+        [manifest.quarantineDecisionHash]);
+    }
+  }
   await require('./anchorEmailQuarantine').requireQuarantine(db, manifest.quarantineDecisionHash);
   const program = await one(db, `SELECT ${PROGRAM_COLUMNS} FROM acquisition_outbound_programs WHERE tenant_id='10' AND id=$1${share}`,
     [manifest.programId], 'research_only_program_changed');

@@ -22,20 +22,27 @@ test('mobile/desktop candles, marker taps, notes, intervals, offline poll recove
  const zone=require('./helpers/signalDashboardZoneFixtures').researchFixture().zone;assert.ok(zone);
  for(const key of ['history','head'])await s.put('cursor','*',key,{key,exhausted:true,caughtUp:true,knownAt:later(2400000),occurredAt:later(2400000)});
  const service=new DashboardService(s,{now:()=>new Date(later(2400000)),zoneStore:{latest:async()=>[zone]}});let offline=false,expired=false,polls=0,headChecking=false;
- const app=express();app.use(express.json());app.use(express.static(path.resolve(__dirname,'../public')));
+ const journey=require('./helpers/zoneJourney.cjs').zoneJourney(t,zone);
+ const app=express();app.use(express.json());app.use(express.static(path.resolve(__dirname,'../public')));journey.track(app);
  app.get('/signal-v1/positions',(_req,res)=>res.sendFile(path.resolve(__dirname,'../public/signal-positions.html')));
  app.get('/api/v1/signal/positions',async(_req,res)=>res.json(await service.positions()));
  app.get('/signal-v1/positions/:ca',(_req,res)=>res.sendFile(path.resolve(__dirname,'../public/signal-positions.html')));
- app.get('/api/v1/signal/stream/:ca',async(_req,res)=>{polls++;if(expired)return res.sendStatus(401);if(offline)return res.sendStatus(503);const p=structuredClone(await service.detail(CA));if(headChecking){p.coverage.headCaughtUp=false;for(const key of ['realizedCash','totalPnl']){p.accounting[key].value=null;p.quoteAccounting[key].value=null;}}return res.json(p);});
+ app.get('/api/v1/signal/stream/:ca',async(_req,res)=>{polls++;if(expired)return res.sendStatus(401);if(offline)return res.sendStatus(503);const p=structuredClone(await service.detail(CA));if(headChecking){p.coverage.headCaughtUp=false;for(const key of ['realizedCash','totalPnl']){p.accounting[key].value=null;p.quoteAccounting[key].value=null;}}
+   await journey.stream(p);
+   if(!res.destroyed)res.json(p);
+ });
  app.get('/api/v1/signal/positions/:ca/candles',async(req,res)=>res.json(await service.candles(CA,req.query.interval)));
- app.get('/api/v1/signal/positions/:ca/zones/:zoneId',(_req,res)=>res.json({events:[zone],mode:'PAPER_OBSERVATION'}));
  app.post('/api/v1/signal/positions/:ca/annotations',async(req,res)=>res.json({annotation:await service.annotate(CA,req.body.text,'7')}));
- const server=app.listen(0,'127.0.0.1');await new Promise(r=>server.once('listening',r));t.after(()=>new Promise(r=>server.close(r)));
+ const server=app.listen(0,'127.0.0.1');journey.setup(server);await require('node:events').once(server,'listening');
  const executablePath=process.env.PUPPETEER_EXECUTABLE_PATH||undefined,restricted=executablePath?.includes('headless-shell');
- const browser=await require('puppeteer').launch({executablePath,headless:true,pipe:Boolean(restricted),args:['--no-sandbox','--disable-dev-shm-usage','--disable-backgrounding-occluded-windows','--disable-background-timer-throttling','--disable-renderer-backgrounding',...(restricted?['--no-process-singleton','--disable-breakpad','--disable-crash-reporter','--single-process','--no-zygote']:[])]});t.after(()=>browser.close());
- const page=await browser.newPage(),errors=[];page.setDefaultTimeout(10000);await page.emulateTimezone('America/New_York');page.on('pageerror',e=>{errors.push(e.message);t.diagnostic('Browser script error: '+e.message);});await page.setRequestInterception(true);page.on('request',r=>new URL(r.url()).hostname==='127.0.0.1'?r.continue():r.abort());
+ const page=await journey.launch(require('puppeteer'),{executablePath,headless:true,pipe:Boolean(restricted),args:['--no-sandbox','--disable-dev-shm-usage','--disable-backgrounding-occluded-windows','--disable-background-timer-throttling','--disable-renderer-backgrounding',...(restricted?['--no-process-singleton','--disable-breakpad','--disable-crash-reporter','--single-process','--no-zygote']:[])]});
+ const errors=journey.errors;page.setDefaultTimeout(10000);await page.emulateTimezone('America/New_York');page.on('pageerror',e=>{errors.push(e.message);t.diagnostic('Browser script error: '+e.message);});await page.setRequestInterception(true);page.on('request',r=>new URL(r.url()).hostname==='127.0.0.1'?r.continue():r.abort());
  // Speed only the browser polling timer; providers are fixture-backed.
- await page.evaluateOnNewDocument(()=>{const original=window.setTimeout;window.setTimeout=(fn,ms,...args)=>original(fn,ms===10000||ms===20000||ms===40000||ms===60000?250:ms,...args);});
+ await page.evaluateOnNewDocument(()=>{
+   const original=window.setTimeout;
+   window.setTimeout=(fn,ms,...args)=>original(fn,
+     fn?.name==='load' && [10000,20000,40000,60000].includes(ms) ? 250 : ms,...args);
+ });
  await page.evaluateOnNewDocument(()=>{let Chart;Object.defineProperty(window,'SignalCandleChart',{get:()=>Chart,set:C=>{Chart=class extends C{constructor(...args){super(...args);window.__qaChart=this;}};}});});
  await page.setViewport({width:375,height:812,isMobile:true,hasTouch:true});await page.goto(`http://127.0.0.1:${server.address().port}/signal-v1/positions/${CA}`);
  await page.waitForFunction(()=>document.querySelector('#chartQuality').textContent.includes('PARTIAL'));
@@ -57,7 +64,7 @@ test('mobile/desktop candles, marker taps, notes, intervals, offline poll recove
  assert.match(await page.$eval('.zone-reason-modal',e=>e.textContent),/A new completed five-minute candle below/);
  await clickSelector(page, '.zone-reason-modal button[aria-label="Close zone explanation"]');await page.waitForFunction(()=>!document.querySelector('.zone-reason-modal'));
  await page.click('#showZones');await page.waitForFunction(()=>!document.querySelector('.research-zone-band'));await page.click('#showZones');
- await page.$eval('#zoneCards .technical-details',e=>e.open=true);await page.click('#zoneCards .technical-details button');await page.waitForSelector('#zoneCards .technical-details pre');const historyPoll=polls;await page.waitForFunction(n=>window.__qaChart&&document.querySelector('#zoneCards .technical-details pre')&&document.querySelector('#zoneCards .technical-details').open,{},historyPoll);await page.waitForFunction(()=>document.querySelector('#zoneCards .technical-details pre')?.textContent.includes('PAPER_OBSERVATION'),{timeout:15000});while(polls<=historyPoll)await new Promise(r=>setTimeout(r,50));assert.equal(await page.$eval('#zoneCards .technical-details',e=>e.open&&Boolean(e.querySelector('pre'))),true);
+ await journey.exercise();
  await page.type('#researchAmount','20');assert.match(await page.$eval('#exposureResult',e=>e.textContent),/30 USDC|30.00 USDC/);
  headChecking=true;await page.waitForFunction(()=>document.querySelector('#summary').textContent.includes('LAST VERIFIED'));headChecking=false;await page.waitForFunction(()=>!document.querySelector('#summary').textContent.includes('LAST VERIFIED'));
  await page.click('#intervals button:nth-child(3)');await page.waitForFunction(()=>document.querySelector('#intervals button:nth-child(3)').getAttribute('aria-pressed')==='true');
@@ -66,7 +73,7 @@ test('mobile/desktop candles, marker taps, notes, intervals, offline poll recove
  await page.click('#eventFilters button[data-filter="trades"]');assert.match(await page.$eval('#timeline',e=>e.textContent),/Bought tokens/);assert.doesNotMatch(await page.$eval('#timeline',e=>e.textContent),/Risk changed to/);await page.click('#eventFilters button[data-filter="all"]');
  await page.type('#note','Recovered principal <script>alert(1)</script>');await page.click('#noteForm button');await page.waitForFunction(()=>document.querySelector('#noteStatus').textContent.includes('saved'));assert.equal((await s.list('annotation',CA)).length,1);assert.equal(await page.$('#timeline script'),null);
  const n=polls;offline=true;await page.waitForFunction(()=>document.querySelector('#connection').textContent.includes('unavailable'));offline=false;await page.waitForFunction(()=>document.querySelector('#connection').textContent.includes('Connected'));assert.ok(polls>n+1);
- fs.mkdirSync('/tmp/signal-dashboard-qa',{recursive:true});await page.evaluate(()=>scrollTo({top:0,behavior:'instant'}));await page.screenshot({path:'/tmp/signal-dashboard-qa/mobile.png',fullPage:true});await page.screenshot({path:'/tmp/signal-dashboard-qa/mobile-top.png'});
+ const shots=fs.mkdtempSync(path.join(require('node:os').tmpdir(),'signal-dashboard-qa-'));await page.evaluate(()=>scrollTo({top:0,behavior:'instant'}));await page.screenshot({path:shots+'/mobile.png',fullPage:true});await page.screenshot({path:shots+'/mobile-top.png'});
  await page.setViewport({width:1280,height:900});
  await page.waitForFunction(() => !document.querySelector('#position').hidden
    && document.querySelector('#summary .metric')
@@ -81,7 +88,7 @@ test('mobile/desktop candles, marker taps, notes, intervals, offline poll recove
  t.diagnostic('Desktop chart state: '+JSON.stringify(chartState));
  assert.ok(chartState.containerWidth>0,'desktop chart container has positive width');
  assert.ok(chartState.canvasRects.some(rect=>rect.width>0),'desktop chart renders a canvas');
- assert.ok(chartState.chartTimes>0,'desktop chart retains candle timestamps');await page.screenshot({path:'/tmp/signal-dashboard-qa/desktop.png',fullPage:true});await scrollSelectorIntoView(page, '#market-chart');const chartShot=await page.$('#market-chart');assert.ok(chartShot);await chartShot.screenshot({path:'/tmp/signal-dashboard-qa/chart-desktop.png'});await page.screenshot({path:'/tmp/signal-dashboard-qa/desktop-top.png'});
+ assert.ok(chartState.chartTimes>0,'desktop chart retains candle timestamps');await page.screenshot({path:shots+'/desktop.png',fullPage:true});await scrollSelectorIntoView(page, '#market-chart');const chartShot=await page.$('#market-chart');assert.ok(chartShot);await chartShot.screenshot({path:shots+'/chart-desktop.png'});await page.screenshot({path:shots+'/desktop-top.png'});
  expired=true;await page.waitForFunction(()=>document.querySelector('#connection').textContent.includes('Session expired'));expired=false;
  await page.goto(`http://127.0.0.1:${server.address().port}/signal-v1/positions`);await page.waitForSelector('.position-card');
  assert.match(await page.$eval('#portfolioSummary',e=>e.textContent),/Value still held|Money received back|Original money at risk/);
@@ -90,6 +97,6 @@ test('mobile/desktop candles, marker taps, notes, intervals, offline poll recove
  await clickSelector(page, '#positionFilters button[data-filter="closed"]');
  await page.waitForFunction(() => /No positions match/.test(document.querySelector('#positions')?.textContent || ''));
  await page.click('#positionFilters button[data-filter="holding"]');await page.waitForSelector('.position-card');
- await page.setViewport({width:375,height:812,isMobile:true,hasTouch:true});await page.waitForSelector('.position-card');await page.evaluate(()=>scrollTo({top:0,behavior:'instant'}));assert.equal(await page.$eval('body',e=>e.scrollWidth<=375),true);await page.screenshot({path:'/tmp/signal-dashboard-qa/home-mobile.png',fullPage:true});
- await page.setViewport({width:1440,height:1000});await page.waitForSelector('.position-card');await page.evaluate(()=>scrollTo({top:0,behavior:'instant'}));await page.screenshot({path:'/tmp/signal-dashboard-qa/home-desktop.png',fullPage:true});assert.deepEqual(errors,[]);
+ await page.setViewport({width:375,height:812,isMobile:true,hasTouch:true});await page.waitForSelector('.position-card');await page.evaluate(()=>scrollTo({top:0,behavior:'instant'}));assert.equal(await page.$eval('body',e=>e.scrollWidth<=375),true);await page.screenshot({path:shots+'/home-mobile.png',fullPage:true});
+ await page.setViewport({width:1440,height:1000});await page.waitForSelector('.position-card');await page.evaluate(()=>scrollTo({top:0,behavior:'instant'}));await page.screenshot({path:shots+'/home-desktop.png',fullPage:true});assert.deepEqual(errors,[]);journey.complete();
 });

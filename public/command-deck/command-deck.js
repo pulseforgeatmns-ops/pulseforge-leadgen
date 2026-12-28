@@ -41,6 +41,11 @@
   let workspaceSessionId = null;
   /** @type {object|null} */
   let workspaceContext = null;
+  let workspaceGeneration = 0;
+  let workspaceActorId = null;
+  let workspaceOpening = false;
+  let workspacePendingAsk = null;
+  let workspaceNavigationSequence = 0;
   /** @type {Element|null} */
   let workspaceLastFocus = null;
   /** @type {object|null} */
@@ -1677,11 +1682,18 @@
     return active == null || String(tenantIdFromModel(model)) === active;
   }
 
-  function withoutCachedClarity(model) {
-    if (!model?.livingBrief) return model;
-    const livingBrief = { ...model.livingBrief };
-    delete livingBrief.clarity;
-    return { ...model, livingBrief };
+  function forBriefingCache(model) {
+    if (!model) return model;
+    const cached = { ...model };
+    if (model.livingBrief) {
+      cached.livingBrief = { ...model.livingBrief };
+      delete cached.livingBrief.clarity;
+    }
+    if (model.livingWorkspace) {
+      cached.livingWorkspace = { ...model.livingWorkspace };
+      delete cached.livingWorkspace.relatedCompanies;
+    }
+    return cached;
   }
 
   function readCache() {
@@ -1690,7 +1702,7 @@
       if (!raw) return null;
       const cached = JSON.parse(raw);
       // Scrub older cache entries too. Source evidence is never offline fallback.
-      cached.model = withoutCachedClarity(cached.model);
+      cached.model = forBriefingCache(cached.model);
       sessionStorage.setItem(CACHE_KEY, JSON.stringify(cached));
       if (!activeDeckTenantId() || !deckMatchesActiveTenant(cached.model)) return null;
       return cached;
@@ -1705,7 +1717,7 @@
         CACHE_KEY,
         JSON.stringify({
           savedAt: new Date().toISOString(),
-          model: withoutCachedClarity(model),
+          model: forBriefingCache(model),
         })
       );
     } catch (_err) {
@@ -1784,7 +1796,7 @@
 
   function showError(options = {}) {
     window.LivingCommand?.unavailable();
-    const hasCache = Boolean(readCache() && readCache().model);
+    const hasCache = !options.identityMissing && Boolean(readCache()?.model);
     els.error.hidden = false;
     els.error.innerHTML = `
       <h2>Today's briefing is unavailable.</h2>
@@ -1798,7 +1810,8 @@
       </div>
     `;
     els.error.querySelector('[data-cd-action="retry"]')?.addEventListener('click', () => {
-      loadDeck({ force: true });
+      if (options.identityMissing) return window.location.reload();
+      requestDeck({ force: true });
     });
     els.error.querySelector('[data-cd-action="view-last"]')?.addEventListener('click', () => {
       const cached = readCache();
@@ -1910,7 +1923,7 @@
             body: JSON.stringify({ status: 'resolved' }),
           });
           if (!res.ok) throw new Error('Resolve failed');
-          await loadDeck({ force: true });
+          await requestDeck({ force: true });
         } catch (err) {
           console.error('[command-deck] resolve', err);
           setStatus('Could not resolve escalation');
@@ -2680,9 +2693,9 @@
 
     let selectedEntity =
       (payload && payload.selectedEntity) || focus.selectedEntity || null;
-    const companyId =
+    let companyId =
       (payload && payload.companyId) || focus.companyId || null;
-    const recommendationId =
+    let recommendationId =
       (payload && payload.recommendationId) || focus.recommendationId || null;
 
     if (!selectedEntity) {
@@ -2729,6 +2742,13 @@
       }
     }
 
+    const spatialSelection = (!payload?.page || payload.page === 'command-deck') && !payload?.companyId && !payload?.recommendationId
+      ? window.SpatialDeck?.getCanonicalSelectionContext?.() : null;
+    if (spatialSelection) {
+      const item = model.livingWorkspace?.objects?.find(value => value.id === spatialSelection.selectedId);
+      selectedEntity = item ? { id: item.id, type: item.type, name: item.title || 'Untitled record' } : null;
+      companyId = null; recommendationId = null;
+    }
     return {
       page,
       tenantId: String(tenantIdFromModel(model) || 'unknown'),
@@ -2743,6 +2763,7 @@
       deck: model,
       asOf: (briefing && briefing.generatedAt) || (model.meta && model.meta.generatedAt) || null,
       trail: (focus.trail || []).slice(),
+      ...(spatialSelection ? { livingWorkspaceSelection: spatialSelection } : {}),
     };
   }
 
@@ -2826,7 +2847,13 @@
   }
 
   async function openWorkspace(context, options = {}) {
-    if (!els.workspace) return;
+    if (!els.workspace || workspaceOpening) return;
+    const previous = workspaceContext;
+    const resume = workspaceSessionId && previous?.tenantId === context.tenantId
+      && previous?.livingWorkspaceSelection && context.livingWorkspaceSelection
+      && workspaceActorId === workspaceActor();
+    const token = { generation: ++workspaceGeneration, tenantId: context.tenantId,
+      actorId: workspaceActor() };
     workspaceLastFocus = document.activeElement;
     workspaceContext = context;
 
@@ -2845,8 +2872,8 @@
 
     els.workspace.hidden = false;
     document.body.style.overflow = 'hidden';
-    if (els.mxThread) els.mxThread.innerHTML = '';
-    if (els.mxSuggestions) els.mxSuggestions.innerHTML = '';
+    if (!resume && els.mxThread) els.mxThread.innerHTML = '';
+    if (!resume && els.mxSuggestions) els.mxSuggestions.innerHTML = '';
     if (els.mxSwitch) {
       els.mxSwitch.hidden = true;
       els.mxSwitch.textContent = '';
@@ -2856,11 +2883,24 @@
     announce('Max intelligence workspace opened.');
     window.requestAnimationFrame(() => autoGrowAskInput());
 
+    if (resume) {
+      if (els.mxAskSend) els.mxAskSend.disabled = workspaceAskInFlight;
+      if (options.initialQuestion) await askWorkspace(options.initialQuestion);
+      else els.mxAskInput?.focus();
+      return;
+    }
+    workspaceSessionId = null; workspaceActorId = token.actorId;
+    workspaceOpening = true;
+    if (els.mxAskSend) els.mxAskSend.disabled = true;
+
     try {
       const opened = await apiRequest('/api/v1/max/workspace/open', {
         method: 'POST',
         body: context,
       });
+      if (!currentWorkspaceToken(token)) return;
+      workspaceOpening = false;
+      if (els.mxAskSend) els.mxAskSend.disabled = false;
       workspaceSessionId = opened.sessionId;
       workspaceContext = opened.context || context;
       setContextLabel(workspaceContext);
@@ -2884,6 +2924,9 @@
         els.mxAskInput?.focus();
       }
     } catch (err) {
+      if (!currentWorkspaceToken(token)) return;
+      workspaceOpening = false;
+      if (els.mxAskSend) els.mxAskSend.disabled = false;
       console.error('[max-workspace]', err);
       appendSystemMessage(
         'Max could not open with the current context. ' +
@@ -2891,6 +2934,17 @@
       );
       announce('Max workspace failed to open.');
     }
+  }
+
+  function workspaceActor() {
+    const user = window.PulseforgeShell?.context?.user;
+    return `${user?.id || ''}:${user?.role || ''}:${user?.active === false ? 'inactive' : 'active'}`;
+  }
+
+  function currentWorkspaceToken(token) {
+    return token.generation === workspaceGeneration
+      && String(token.tenantId) === String(activeDeckTenantId() || workspaceContext?.tenantId)
+      && token.actorId === workspaceActor();
   }
 
   function setContextLabel(context) {
@@ -2908,7 +2962,13 @@
   }
 
   function closeWorkspace(preserveNavigation = false) {
+    workspaceGeneration += 1;
+    workspaceOpening = false;
+    document.body.classList.remove('lc-thinking');
+    els.mxThread?.querySelectorAll('[data-max-reveal="1"]').forEach(node => node.remove());
+    if (els.mxAskSend) els.mxAskSend.disabled = workspaceAskInFlight;
     if (!preserveNavigation) window.PulseforgeReviewNavigation?.invalidate();
+    if (!preserveNavigation) window.SpatialDeck?.invalidateCanonicalNavigation?.();
     if (!els.workspace || els.workspace.hidden) return;
     els.workspace.hidden = true;
     document.body.style.overflow = '';
@@ -4113,7 +4173,7 @@
             );
             announce(`Mission ${action.replace(/_/g, ' ')} recorded.`);
             await openMissionWorkspace(missionId);
-            loadDeck({ force: true });
+            requestDeck({ force: true });
           } catch (err) {
             announce(err.message || 'Review failed');
           }
@@ -4181,7 +4241,7 @@
             );
             announce('Retrying Discovery.');
             await openMissionWorkspace(missionId);
-            loadDeck({ force: true });
+            requestDeck({ force: true });
           } catch (err) {
             announce(err.message || 'Retry failed');
           }
@@ -4195,7 +4255,7 @@
             );
             announce('Mission cancelled.');
             await openMissionWorkspace(missionId);
-            loadDeck({ force: true });
+            requestDeck({ force: true });
           } catch (err) {
             announce(err.message || 'Cancel failed');
           }
@@ -4238,7 +4298,7 @@
             );
             announce('Prospect list imported. Mission resumed.');
             await openMissionWorkspace(missionId);
-            loadDeck({ force: true });
+            requestDeck({ force: true });
           } catch (err) {
             if (importError) {
               importError.hidden = false;
@@ -4399,6 +4459,8 @@
     );
     const prose = stripReasoningMarker(rawProse);
     const meta = presentation || {};
+    const current = () => typeof meta.isCurrent !== 'function' || meta.isCurrent();
+    if (!current()) return null;
     const div = document.createElement('div');
     div.className = 'mx-msg';
     div.setAttribute('aria-busy', 'true');
@@ -4430,6 +4492,7 @@
     scrollMxThread();
 
     const finishSupporting = () => {
+      if (!current()) return;
       const reasoningHtml =
         metadata.showReasoningDisclosure === true
           ? renderReasoningDisclosure(metadata.reasoningEvidence)
@@ -4478,10 +4541,12 @@
       reducedMotion: prefersReducedMotion(),
       clearThinking: meta.clearThinking,
       setText: (partial) => {
+        if (!current()) return;
         visual.textContent = partial;
         scrollMxThread();
       },
       onComplete: async () => {
+        if (!current()) return;
         body.textContent = prose;
         finishSupporting();
       },
@@ -4807,7 +4872,21 @@
     const q = String(question || '').trim();
     const hasAttachments = mxPendingComposerFiles.length > 0;
     if (!q && !hasAttachments) return;
-    if (workspaceAskInFlight) return;
+    if (workspaceAskInFlight || workspaceOpening) return;
+    if (workspaceContext?.livingWorkspaceSelection) {
+      const selection = window.SpatialDeck?.getCanonicalSelectionContext?.();
+      if (!selection || String(selection.tenantId) !== String(workspaceContext.tenantId)) {
+        appendSystemMessage('The selected workspace context is unavailable. Reopen Max after the workspace loads.');
+        return;
+      }
+      const selected = currentModel?.livingWorkspace?.objects?.find(item => item.id === selection.selectedId);
+      workspaceContext = { ...workspaceContext, livingWorkspaceSelection: selection, spatialWorkspace: undefined,
+        selectedEntity: selected ? { id: selected.id, type: selected.type, name: selected.title || 'Untitled record' } : null,
+        companyId: null, recommendationId: null };
+      setContextLabel(workspaceContext);
+    }
+    const workspaceToken = { generation: workspaceGeneration, tenantId: workspaceContext?.tenantId,
+      actorId: workspaceActor() };
     workspaceAskInFlight = true;
     const reviewToken = window.PulseforgeReviewNavigation?.begin();
     document.body.classList.add('lc-thinking');
@@ -4845,6 +4924,18 @@
       return;
     }
 
+    const requestOwner = {};
+    workspacePendingAsk = requestOwner;
+    let navigationToken = null;
+    if (workspaceContext?.livingWorkspaceSelection && window.SpatialDeck?.bindCanonicalNavigationIdentity) {
+      navigationToken = { tenantId: String(workspaceContext.tenantId),
+        actorId: String(window.PulseforgeShell?.context?.user?.id || ''),
+        requestGeneration: ++workspaceNavigationSequence, sessionGeneration: workspaceGeneration,
+        conversationId: workspaceSessionId };
+      workspaceContext = { ...workspaceContext, livingWorkspaceNavigation: {
+        requestGeneration: navigationToken.requestGeneration, sessionGeneration: navigationToken.sessionGeneration } };
+      if (!window.SpatialDeck.bindCanonicalNavigationIdentity(navigationToken)) navigationToken = null;
+    }
     const Cadence = window.MaxInteractionCadence;
     const startedAtMs = Date.now();
     const provisionalWeight = Cadence
@@ -4887,6 +4978,9 @@
           context: workspaceContext,
         },
       });
+      if (!currentWorkspaceToken(workspaceToken)) return;
+      if (result.uiAction?.type === 'reveal_canonical_object'
+        && (!navigationToken || result.sessionId !== navigationToken.conversationId)) return;
       console.info('[mission-objective-len]', {
         stage: 'frontend_request_payload',
         chars: q.length,
@@ -4912,7 +5006,30 @@
         provisionalWeight,
         operatorText: q,
         clearThinking: () => thinking.clear(),
+        isCurrent: () => currentWorkspaceToken(workspaceToken),
       });
+      if (!currentWorkspaceToken(workspaceToken)) return;
+      if (result.uiAction?.type === 'reveal_canonical_object') {
+        const action = result.uiAction;
+        // Close the existing modal to expose the actual canvas; keep this same
+        // conversation. Other closes/reopens and tenant changes still fence it.
+        closeWorkspace(true);
+        workspaceToken.generation = workspaceGeneration;
+        const receipt = await Promise.resolve(window.SpatialDeck?.consumeCanonicalNavigation(action));
+        if (!currentWorkspaceToken(workspaceToken) || workspaceSessionId !== navigationToken.conversationId
+          || workspaceNavigationSequence !== navigationToken.requestGeneration) return;
+        if (!window.SpatialDeck?.isCanonicalNavigationCurrent(action)) return;
+        if (window.SpatialDeck?.matchCanonicalNavigationReceipt(action, receipt)) {
+          const message = action.presentationOnly ? `Workspace mode rendered: ${receipt.mode}.`
+            : `Workspace record rendered: ${receipt.targetId} (${receipt.mode}).`;
+          appendSystemMessage(message); announce(message);
+          document.dispatchEvent(new CustomEvent('pulseforge:workspace-navigation-rendered', { detail: receipt }));
+        } else {
+          const message = 'Workspace navigation could not be confirmed. No successful reveal is acknowledged.';
+          appendSystemMessage(message); announce(message);
+        }
+        return;
+      }
       if (
         result.mission &&
         result.mission.operatorProspectList &&
@@ -4939,19 +5056,23 @@
       }
       renderSuggestions(result.suggestions || []);
       if (result.route === 'mission' || (result.mission && result.mission.id)) {
-        loadDeck({ force: true });
+        requestDeck({ force: true });
       }
     } catch (err) {
       thinking.clear();
+      if (!currentWorkspaceToken(workspaceToken)) return;
       console.error('[max-workspace] ask', err);
       appendSystemMessage(
         'I could not complete that investigation. ' + (err.message || 'Try again.')
       );
     } finally {
-      workspaceAskInFlight = false;
-      document.body.classList.remove('lc-thinking');
-      if (els.mxAskSend) els.mxAskSend.disabled = false;
-      els.mxAskInput?.focus();
+      if (workspacePendingAsk === requestOwner) {
+        workspacePendingAsk = null;
+        workspaceAskInFlight = false;
+        document.body.classList.remove('lc-thinking');
+        if (els.mxAskSend) els.mxAskSend.disabled = workspaceOpening;
+        if (currentWorkspaceToken(workspaceToken)) els.mxAskInput?.focus();
+      }
     }
   }
 
@@ -4994,8 +5115,13 @@
   }
 
   function renderSpatialOverview(model) {
-    if (!window.SpatialDeck || !model.spatialOverview) return false;
-    const rendered = window.SpatialDeck.render(model.spatialOverview);
+    if (!window.SpatialDeck) return false;
+    const domainRendered = model.spatialOverview ? window.SpatialDeck.render(model.spatialOverview) : false;
+    const canonicalRendered = model.livingWorkspace ? window.SpatialDeck.renderCanonical(model.livingWorkspace, {
+      operatorId: window.PulseforgeShell?.context?.user?.id ?? null,
+      activeTenant: activeDeckTenantId(),
+    }) : false;
+    const rendered = domainRendered || canonicalRendered;
     if (!rendered) return false;
 
     document.body.classList.add('cd-living-deck');
@@ -5200,8 +5326,12 @@
       const payload = await apiRequest(
         `/api/v1/intelligence/live?${qs.toString()}`
       );
-      if (generation !== deckLoadGeneration || requestTenant !== activeDeckTenantId()
-        || (payload.deck && !deckMatchesActiveTenant(payload.deck))) return;
+      if (!window.PulseforgeDeckResponseGuard.accepts({
+        generation, currentGeneration: deckLoadGeneration, requestTenant,
+        activeTenant: activeDeckTenantId(),
+        modelTenant: payload.deck ? tenantIdFromModel(payload.deck) : requestTenant,
+        projectionTenant: payload.deck?.livingWorkspace?.tenantId,
+      })) return;
       if (payload.cursor) liveCursor = payload.cursor;
 
       if (payload.notifications && payload.notifications.length) {
@@ -5222,6 +5352,10 @@
         // snapshot, with its original timestamp, only within the same tenant.
         if (!next.livingBrief && currentModel?.livingBrief && String(tenantIdFromModel(next)) === String(currentModel.livingBrief.clientId)) {
           next.livingBrief = currentModel.livingBrief;
+        }
+        if (!next.livingWorkspace && currentModel?.livingWorkspace
+          && String(tenantIdFromModel(next)) === String(currentModel.livingWorkspace.tenantId)) {
+          next.livingWorkspace = currentModel.livingWorkspace;
         }
         if (next.live && next.live.cursor) liveCursor = next.live.cursor;
         writeCache(next);
@@ -5268,9 +5402,7 @@
     hideError();
     window.LivingCommand?.render(model);
     const operatorMode = Boolean(model.operatorBrief);
-    const spatialMode = model.spatialOverview && window.SpatialDeck
-      ? window.SpatialDeck.render(model.spatialOverview)
-      : false;
+    const spatialMode = renderSpatialOverview(model);
     if (!operatorMode && !spatialMode) {
       renderMorningBrief(model);
       renderHighestLeverage(model);
@@ -5279,8 +5411,6 @@
       appendEvolutionFootnotes(model);
     } else if (operatorMode) {
       renderOperations(model, { secondary: true });
-    } else if (spatialMode && model.spatialOverview) {
-      window.SpatialDeck.render(model.spatialOverview);
     }
 
     [els.spatialDeck, els.morning, els.hla, els.todayChanges, els.needsJake, els.mikeNext, els.commandRail, els.aoDrillDown, els.operations, els.jake, els.mike, els.actionCards, els.secondary, els.queue].forEach((el) => {
@@ -5301,19 +5431,53 @@
     announce('Intelligence updated quietly.');
   }
 
+  // The shell publishes context after resolving /api/me and any operator
+  // selection. A client account need not have a tenant selector.
+  let domReady = document.readyState !== 'loading';
+  let shellReady = window.PulseforgeShell?.context !== undefined;
+  let initialLoadHandled = false;
+
+  function startInitialDeck() {
+    if (!domReady || !shellReady || initialLoadHandled) return;
+    requestDeck();
+  }
+
+  function requestDeck(options = {}) {
+    if (!domReady || !shellReady) return;
+    // A refresh or tenant change that got here first owns the initial load.
+    initialLoadHandled = true;
+    // /api/me authenticates the session. Some read-only shell contexts
+    // have a role but no operator ID for persisting layout preferences.
+    const user = window.PulseforgeShell?.context?.user;
+    if (!user?.role || user.active === false || !activeDeckTenantId()) {
+      deckLoadGeneration += 1;
+      currentModel = null;
+      clearSections();
+      setStatus('');
+      showError({ identityMissing: true });
+      return;
+    }
+    return loadDeck(options);
+  }
+
   async function loadDeck(options = {}) {
     const generation = ++deckLoadGeneration;
+    const requestTenant = activeDeckTenantId();
     currentModel = null;
     setStatus(options.force ? 'Retrying…' : 'Assembling today’s briefing…');
     hideError();
     clearSections();
     try {
       const model = await fetchCommandDeck();
-      if (generation !== deckLoadGeneration || !deckMatchesActiveTenant(model)) return;
+      if (!window.PulseforgeDeckResponseGuard.accepts({
+        generation, currentGeneration: deckLoadGeneration, requestTenant,
+        activeTenant: activeDeckTenantId(), modelTenant: tenantIdFromModel(model),
+        projectionTenant: model.livingWorkspace?.tenantId,
+      })) return;
       writeCache(model);
       renderModel(model);
     } catch (err) {
-      if (generation !== deckLoadGeneration) return;
+      if (generation !== deckLoadGeneration || requestTenant !== activeDeckTenantId()) return;
       console.error('[command-deck]', err);
       setStatus('');
       showError();
@@ -5492,13 +5656,18 @@
   function invalidateWorkspaceForTenantChange() {
     deckLoadGeneration += 1;
     liveCursor = '';
+    window.SpatialDeck?.resetCanonical();
     clearSections();
     currentModel = null;
-    workspaceSessionId = null;
-    workspaceContext = null;
-    if (els.workspace && !els.workspace.hidden) {
-      closeWorkspace();
-    }
+    invalidateMaxContext();
+  }
+
+  function invalidateMaxContext() {
+    workspacePendingAsk = null; workspaceAskInFlight = false;
+    workspaceGeneration += 1; workspaceSessionId = null; workspaceContext = null; workspaceActorId = null;
+    closeWorkspace();
+    els.mxThread?.replaceChildren(); els.mxSuggestions?.replaceChildren();
+    if (els.mxContextLabel) els.mxContextLabel.textContent = '';
   }
 
   async function onTenantChanged() {
@@ -5507,13 +5676,18 @@
     mxPendingComposerFiles = []; renderMxComposerChips();
     spreadsheetReview.loadScope().catch(err => appendSystemMessage(err.message));
     try {
-      await loadDeck();
+      await requestDeck();
     } catch (err) {
       console.error('[command-deck] tenant reload failed:', err);
     }
   }
 
-  document.addEventListener('pulseforge:shell-ready', applyClientCommandDeckPresentation);
+  document.addEventListener('pulseforge:shell-ready', () => {
+    if (workspaceActorId && workspaceActorId !== workspaceActor()) invalidateMaxContext();
+    shellReady = true;
+    applyClientCommandDeckPresentation();
+    startInitialDeck();
+  });
   document.addEventListener('pulseforge:living-ask', event => {
     if (!currentModel) return;
     openWorkspaceFromAction({ page: 'command-deck', context: 'daily_brief', prompt: String(event.detail?.prompt || '') });
@@ -5522,11 +5696,12 @@
     openWorkspaceFromAction({ page:'command-deck', context:'sketch_objective',
       objectiveId:event.detail?.objectiveId });
   });
-  document.addEventListener('pulseforge:living-refresh', () => loadDeck({ force: true }));
-  document.addEventListener('pulseforge:content-reviewed', () => loadDeck({ force: true }));
+  document.addEventListener('pulseforge:living-refresh', () => requestDeck({ force: true }));
+  document.addEventListener('pulseforge:content-reviewed', () => requestDeck({ force: true }));
   document.addEventListener('pulseforge:review-will-render', () => closeWorkspace(true));
   document.addEventListener('pulseforge:tenant-changed', applyClientCommandDeckPresentation);
   document.addEventListener('pulseforge:tenant-changed', onTenantChanged);
+  document.addEventListener('pulseforge:tenant-changing', invalidateMaxContext);
   window.PulseforgeMaxWorkspaceSession = Object.freeze({ currentId: () => workspaceSessionId });
   if (window.PulseforgeShell) applyClientCommandDeckPresentation();
 
@@ -5552,9 +5727,11 @@
     });
   }
 
-  if (document.readyState === 'loading') {
-    document.addEventListener('DOMContentLoaded', () => loadDeck());
-  } else {
-    loadDeck();
+  if (!domReady) {
+    document.addEventListener('DOMContentLoaded', () => {
+      domReady = true;
+      startInitialDeck();
+    }, { once: true });
   }
+  startInitialDeck();
 })();

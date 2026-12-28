@@ -18,19 +18,37 @@ const amo = require('../../packages/acquisition-mission');
 
 function loadRouter(auth, runtime, guard) {
   const deny = guard.deny;
+  const tenantResolver = require('../../packages/max/workspace/TenantContextResolver');
+  function briefing(clientId) {
+    assert.equal(String(clientId), '10', 'only the mission owner has a fixture briefing');
+    return { knowledge: { status: 'Unavailable', count: null } };
+  }
   const dependencies = {
     express,
     '../middleware/auth': auth,
     '../utils/maxRuntime': { getMaxRuntime: async () => runtime() },
     '../utils/clientContext': { normalizeClientId: value => String(value) },
-    '../packages/max/workspace/TenantContextResolver': require('../../packages/max/workspace/TenantContextResolver'),
+    '../packages/max/workspace/TenantContextResolver': tenantResolver,
     '../utils/clientFacingPresentation': { presentMaxResultForClient: value => value },
     '../services/apiUsageService': { isApiUsageQuestion: () => false, parseApiSpendCommand: () => null, answerApiUsageQuestion: deny },
     '../utils/meteredAnthropic': { forAgent: () => class { constructor() { deny(); } } },
     '../utils/meteredGemini': { createGeminiClient: deny },
     '../services/reviewNavigation': { reviewNavigationForRequest: async () => null },
     './reviewNavigation': { createReviewNavigationRouter: () => express.Router() },
-    '../services/tenantWorkspace': { getTenantWorkspace: async () => ({ status: {}, client: { name: 'Synthetic tenant' } }) },
+    '../services/tenantWorkspace': {
+      getTenantWorkspace: async ({ clientId }) => ({ status: briefing(clientId), client: { name: 'Synthetic tenant' } }),
+      loadTenantBriefing: async clientId => briefing(clientId),
+    },
+    '../services/livingWorkspaceMaxContext': {
+      async hydrateLivingWorkspaceMaxContext(req, raw, tenantId) {
+        assert.equal(String(tenantId), String(tenantResolver.resolveActiveTenantId(req)));
+        if (raw == null) return raw; // Session-only asks must exercise recovery.
+        // This rehearsal owns only a mission reference. Never trust a browser projection.
+        assert.equal(raw.livingWorkspaceSelection, undefined);
+        assert.equal(String(raw.tenantId ?? tenantId), String(tenantId));
+        return { tenantId: String(tenantId), page: raw.page, missionId: raw.missionId };
+      },
+    },
     '../services/pilotOnboarding': { maxAcquisitionReply: () => null },
     '../services/aicPersistence': { loadPublishedAimForClient: async () => null },
     // Anchor chat paths (b41dc451) are dynamically required inside ask; the VM

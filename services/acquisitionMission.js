@@ -77,6 +77,17 @@ async function listMissions(tenantId, opts = {}) {
   return runtime.list(tenantId, opts);
 }
 
+// Read durable AMO records without Runtime.current().hydrate(), whose default
+// dependency path may initialize schema before loading missions.
+async function listMissionRowsForProjection({ tenantId, pool, limit = 25 } = {}) {
+  const db = pool || require('../db');
+  const result = await db.query(`SELECT id, tenant_id, client_id, stage, status,
+    objective, title, payload, created_at, updated_at
+    FROM acquisition_missions WHERE tenant_id = $1
+    ORDER BY updated_at DESC, id LIMIT $2`, [String(tenantId), limit]);
+  return result.rows;
+}
+
 async function contribute(missionId, input, opts = {}) {
   const runtime = runtimeFromOpts(opts);
   return runtime.contribute(missionId, input, opts);
@@ -419,6 +430,7 @@ async function amendMissionAuthorization(input = {}, opts = {}) {
 }
 
 module.exports = {
+  listMissionRowsForProjection,
   previewMissionAuthorization,
   amendMissionAuthorization,
   getEngine,

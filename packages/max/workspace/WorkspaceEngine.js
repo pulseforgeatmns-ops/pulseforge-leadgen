@@ -15,6 +15,8 @@ const { SessionStore } = require('./SessionStore');
 const { composeResponse } = require('./ResponseComposer');
 const { buildStructuredResponse } = require('./WorkspaceTypes');
 const { parseReviewNavigation, resolveReviewNavigation } = require('./ReviewNavigation');
+const { investigateSpatialSelection } = require('./SpatialInvestigation');
+const { navigateSpatialLanguage } = require('./SpatialNavigationLanguage');
 const {
   buildMarketIntelligenceContext,
 } = require('./MarketIntelligenceContext');
@@ -48,6 +50,7 @@ const {
 const acquisitionMissionExecution = require('./AcquisitionMissionExecution');
 const gateBoundApproval = require('./GateBoundApproval');
 const { maybeHandleOperatorStatusQuery } = require('./OperatorStatusQueryRouter');
+const { STATUS_QUERY_ACTIONS } = require('./OperatorMissionTurnIntent');
 const { maybeHandleOperationalInspectionTurn } = require('./OperationalInspection');
 const {
   recordOperationalEvidence,
@@ -854,6 +857,33 @@ class WorkspaceEngine {
       return { ...navigation, sessionId: session.id, structured, context: session.context,
         route: ROUTE_KINDS.INTELLIGENCE, executionDomain: EXECUTION_DOMAINS.WORKSPACE,
         workspaceOwnership: { owner: reviewIntent.kind, reason: 'explicit_review_request', confidence: 1, specialist: null } };
+    }
+
+    const navigationTurn = !miepInternal && navigateSpatialLanguage(question, rawContext, session.id);
+    if (navigationTurn) {
+      clearOperationalFocus(session);
+      const result = await this._operationalOwnerResult({ session, turn: navigationTurn,
+        owner: 'spatial_navigation', pipeline: 'LivingWorkspaceNavigation',
+        action: 'navigation_requested', mutationBoundary: 'read_only', envelopeSwitch });
+      return { ...result, uiAction: navigationTurn.uiAction,
+        metadata: { ...result.metadata, ...navigationTurn.metadata } };
+    }
+
+    // Explicit spatial reads use only this request's server-resolved context,
+    // never the session's previous selection, briefing, or conversation history.
+    // Review navigation above and non-read requests retain their existing owners.
+    const spatialTurn = !miepInternal && investigateSpatialSelection(question, rawContext);
+    if (spatialTurn) {
+      clearOperationalFocus(session);
+      const result = await this._operationalOwnerResult({ session, turn: spatialTurn,
+        owner: 'spatial_investigation', pipeline: 'LivingWorkspaceInvestigation',
+        action: 'record_inspected', mutationBoundary: 'read_only', envelopeSwitch });
+      // A missing fresh envelope must not echo previous records in response
+      // context either. Keep the conversation, but expose no stale selection.
+      if (!rawContext?.spatialWorkspace) result.context = {
+        page: session.context.page, tenantId: session.context.tenantId,
+      };
+      return result;
     }
 
     // P0 #1087 — read-only operational inspection precedes objective resolution,
@@ -2636,6 +2666,18 @@ class WorkspaceEngine {
         };
       }
       fallbackToReasoning('objective_persistence_unhandled');
+    }
+
+    // The active-mission path above already offers explicit queue reads to
+    // this owner. An ordinary briefing must not answer them from a Blueprint.
+    if (operatorIntent.statusQuery?.action === STATUS_QUERY_ACTIONS.READ_PENDING_OPERATOR_APPROVAL_ITEMS &&
+        operatorIntent.statusQuery.mutatesMissionState === false &&
+        ownerIs(WORKSPACE_OWNERS.BLUEPRINT, WORKSPACE_OWNERS.REASONING)) {
+      const turn = await maybeHandleOperatorStatusQuery({ question, session, context: rawContext || session.context });
+      if (turn) return this._operationalOwnerResult({
+        session, turn, owner: 'operator_status_query', pipeline: 'OperatorStatusQueryRouter',
+        action: 'status_inspected', mutationBoundary: 'read_only', envelopeSwitch,
+      });
     }
 
     // 4 — Blueprint (Client Intelligence)

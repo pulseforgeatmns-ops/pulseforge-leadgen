@@ -15,12 +15,23 @@ async function normalizeSetterRows(pool) {
   `);
 }
 
-async function ensureSetterSchema(pool) {
+async function ensureSetterSchema(pool, { ownerPreparation = false } = {}) {
   if (require('./runtimeSchema').managedSchema()) return normalizeSetterRows(pool);
-  await ensureCloserSchema();
-  await ensureSetterVisibilitySchema(pool);
+  if (!ownerPreparation && pool === require('../db')) await ensureCloserSchema();
+  if (!ownerPreparation && pool === require('../db')) await ensureSetterVisibilitySchema(pool);
   await ensureCallDispositionSchema(pool);
-  await ensureLifecycleSchema(pool);
+  if (!ownerPreparation && pool === require('../db')) await ensureLifecycleSchema(pool);
+  if (process.env.PF_PREPARED_RUNTIME_SCHEMA === '1') {
+    const { requireColumns } = require('./preparedRuntimeSchema');
+    await requireColumns(pool, 'prospects', [
+      'notes', 'callback_at', 'is_hot', 'enrichment_attempted',
+      'assigned_setter_id', 'setter_status', 'setter_visible', 'setter_updated_at',
+    ]);
+    await requireColumns(pool, 'activity_log', [
+      'id', 'lead_id', 'action_type', 'notes', 'setter_id', 'client_id', 'created_at',
+    ]);
+    return normalizeSetterRows(pool);
+  }
   await pool.query(`
     ALTER TABLE prospects
     ADD COLUMN IF NOT EXISTS notes TEXT,
