@@ -55,6 +55,14 @@ function receipt(a,decisionId) {
   return {...fields,decisionId,reviewHash:hash(review)};
 }
 
+// Keep the governed buyer categories (including a documented facility
+// operator). Apply the same polarity and provenance gate to stored evidence.
+function substantiveEvidence(evidence) {
+  const substantive=evidence.filter(x=>x.kind!=='identity_observation');
+  need(Q.hasSubstantiveBuyerEvidence(Q.normalizedEvidenceRows({evidence:substantive})), 'insufficient_verified');
+  return substantive;
+}
+
 function materialize(row, review, captures) {
   const domain = resolveOfficialEnrichmentDomain(row);
   const notes = H.extractQualificationEvidenceFromNotes(row.notes);
@@ -107,15 +115,14 @@ function materialize(row, review, captures) {
     }
   }
   const evidence = records.map(({id,body})=>({id,...body}));
-  const substantive=evidence.filter(x=>x.kind!=='identity_observation');
-  need(Q.hasSubstantiveBuyerEvidence(Q.normalizedEvidenceRows({evidence:substantive})), 'insufficient_verified');
+  substantiveEvidence(evidence);
   return {records,evidence};
 }
 
 // Bind the new attribution check to the immutable evidence hash. Old
 // unscoped evidence cannot silently acquire this proof on promotion.
 function businessBinding(row) {
-  return hash(['scout_business_evidence_v3',row.id,row.company,row.domain,row.location]);
+  return hash(['scout_business_evidence_v4',row.id,row.company,row.domain,row.location]);
 }
 
 function requireCurrent(a, ctx, row, now) {
@@ -171,6 +178,7 @@ async function readCurrent(db,ctx,row,promotionId=null) {
       metadata.capturedAt===page.capturedAt &&
       id==='scout_source_'+hash(['10',row.id,page.sourceSystem,page.sourceRecordId,sha]);
   }),'source_changed');
+  substantiveEvidence(r.evidence);
   return {id:d.id,evidence:r.evidence,slot:hash([hash(row),d.record_hash])};
 }
 
@@ -251,4 +259,4 @@ async function processAdmission(pool, packet, approval=null, actor=null) {
   });
 }
 
-module.exports = {materialize,processAdmission,readCurrent,operation,operator,businessBinding};
+module.exports = {substantiveEvidence,materialize,processAdmission,readCurrent,operation,operator,businessBinding};

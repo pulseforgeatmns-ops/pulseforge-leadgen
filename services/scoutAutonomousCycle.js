@@ -121,7 +121,9 @@ async function storedAdmission(db,ctx,claim,promotionId=null) {
     AND id=ANY($1::text[]) ORDER BY id`,[ids]);
   need(records.length===ids.length && hash(records)===binding.evidenceHash &&
     records.every(r=>r.metadata?.businessBinding===admission.businessBinding(row)),'source_changed');
-  return {row,evidence:records.map(({id,body})=>({id,...body})),admittedAt:decision.decided_at};
+  const evidence=records.map(({id,body})=>({id,...body}));
+  admission.substantiveEvidence(evidence);
+  return {row,evidence,admittedAt:decision.decided_at};
 }
 
 async function refresh(db,a,claim,contact) {
@@ -181,7 +183,8 @@ function listing(raw,sector) {
   const name=intakeIdentity.name(companyName,address);
   const location=intakeIdentity.address(address);
   if (!name || !location) return null;
-  const identity={candidateKey:candidateKey({placeId:id}),place:hash(id),domain:hash(domain),name:hash(name),premises:hash(location)};
+  const identity={candidateKey:candidateKey({placeId:id}),place:hash(id),domain:hash(domain),name:hash(name),premises:hash(location),
+    business:protection.premisesKey({name:companyName,domain,address})};
   return {identity,companyName,address,website:official.href,domain,businessStatus:raw.businessStatus};
 }
 
@@ -223,7 +226,7 @@ async function nextWork(db,ctx,claim) {
     // are exclusions, never attempts or completed qualification work.
     await event(db,claim,'identity_hold',{identity,reason:hold,history:{blockedBy:[hold]}});
     prior.add(identity.place);
-    if(hold==='unresolved_provider_identity') unresolved=true;
+    if(hold.startsWith('unresolved_')) unresolved=true;
   }
   const unsearched=ctx.reviewed.sectors.filter(s=>!pages.some(x=>hash(x.payload.sector)===hash(s)));
   const handled=unsearched.length ? await handledSearches(db,unsearched) : [];
@@ -359,7 +362,7 @@ async function select(pool,a,claim,buy) {
           WHERE a.tenant_id='10' AND a.event_type='scout_autonomous_admission'
             AND a.payload#>>'{identity,domain}'=$1 AND a.payload#>>'{identity,premises}'=ANY($2::text[]) LIMIT 1`,
         // Older discovery receipts hashed the street spelling verbatim.
-        [identity.domain,[identity.premises,hash(intakeIdentity.address(address)),
+        [identity.domain,[identity.premises,hash(intakeIdentity.address(address)),hash(intakeIdentity.postal(address).key),
           hash(address.toLowerCase().replace(/[^a-z0-9]+/g,' ').trim())]]);
         if(owned.rowCount) {
           await event(db,claim,'identity_hold',{identity,reason:'prior_handoff_same_domain_and_premises'});

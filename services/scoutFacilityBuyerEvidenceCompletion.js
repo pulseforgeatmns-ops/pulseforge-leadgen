@@ -1,5 +1,7 @@
 'use strict';
 
+const { contradictsQualification } = require('./scoutQualificationPolarity');
+
 const axios = require('axios');
 const crypto = require('crypto');
 const {
@@ -147,7 +149,7 @@ function extractFacilityBuyerStatements(pages, domain) {
     if (normalizeDomain(page.url) !== domain) continue;
     for (const sentence of htmlToSentences(page.text)) {
       if (GENERIC_MARKETING_RE.test(sentence) && !BUYER_SENTENCE_RE.test(sentence)) continue;
-      if (!BUYER_SENTENCE_RE.test(sentence)) continue;
+      if (!BUYER_SENTENCE_RE.test(sentence) || contradictsQualification(sentence)) continue;
       const normalized = sentence.slice(0, 400);
       const key = normalized.toLowerCase();
       if (seen.has(key)) continue;
@@ -500,6 +502,6 @@ module.exports = {
   attemptBuyerEvidenceCompletionBeforeBouncer,
   inferBuyerEvidenceKind,
   shouldAttemptResearch,
-  isUsefulBuyerStatement: (statement) => BUYER_SENTENCE_RE.test(statement) && !GENERIC_MARKETING_RE.test(statement),
+  isUsefulBuyerStatement: (statement) => !contradictsQualification(statement) && BUYER_SENTENCE_RE.test(statement) && !GENERIC_MARKETING_RE.test(statement),
   isSourcedBuyerEvidence,
 };

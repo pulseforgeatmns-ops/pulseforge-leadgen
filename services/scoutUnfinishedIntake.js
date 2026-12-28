@@ -57,20 +57,22 @@ async function discovery(db,ctx,identity,company,matches,trace,block) {
   // An untouched ticket still needs consistent identifying facts. A stable
   // provider ID binds the history even when all of those facts have changed.
   for(const {raw_candidate:raw} of members) {
-    const label=raw.company || raw.name || raw.companyName;
-    const site=raw.domain || raw.website_url || raw.website;
-    const location=raw.location || raw.address;
+    const label=raw.company || raw.name || raw.companyName || raw.displayName?.text;
+    const site=raw.domain || raw.website_url || raw.website || raw.websiteUri;
+    const location=raw.location || raw.address || raw.formattedAddress;
     if((label && I.name(label,location || company.location)!==I.name(company.name,company.location)) ||
        (site && host(site)!==company.domain) ||
-       (location && I.address(location)!==I.address(company.location))) block('conflicting_discovery_identity');
+       (location && !I.compatible(location,company.location))) block('conflicting_discovery_identity');
   }
   const actions=await db.query(`SELECT 1 FROM agent_actions WHERE client_id=10
     AND action_type='scout_acquisition_operator_review' AND payload->>'candidateKey'=$1 LIMIT 1`,[key]);
   if(actions.rowCount) block('discovery_operator_review');
   // Reconcile again after snapshot replay, while the admission transaction
   // still owns the lock. Discovery may have changed during the network read.
-  const hold=(await protection.history(db,all)).hold(company,identity.place);
+  const history=await protection.history(db,all);
+  const hold=history.hold(company,identity.place);
   if(hold) block(hold);
+  return history;
 }
 
 // This path is called only inside the autonomous fenced, locked intake. It
@@ -85,7 +87,7 @@ async function check(db,ctx,company,claim) {
     error.history=trace;throw error;
   };
   const matches=row=>related(company,row);
-  await discovery(db,ctx,claim.identity,company,matches,trace,block);
+  const history=await discovery(db,ctx,claim.identity,company,matches,trace,block);
   const identity={...claim.identity,candidateKey:trace.candidateKey};
   const policy=await loadEligibility(db);
   const result=policy.assess(identity,company,{fence:claim.fence,verticals:ctx.verticals});
@@ -93,6 +95,8 @@ async function check(db,ctx,company,claim) {
   if(result.reason) block(result.reason);
   const row=result.row;
   if(row) {
+    const hold=history.hold(row,identity.place);
+    if(hold) block(hold);
     // Lock and re-read before authorizing reuse. The policy snapshot may
     // have observed a different disposition while waiting for this lock.
     const locked=await db.query('SELECT * FROM scout_unenriched WHERE client_id=10 AND id=$1 FOR UPDATE',[row.id]);

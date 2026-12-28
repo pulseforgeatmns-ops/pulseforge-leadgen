@@ -1,5 +1,7 @@
 'use strict';
 
+const { contradictsQualification } = require('./scoutQualificationPolarity');
+
 const { persistDecision, buildRecord, latestDecision } = require('./acquisitionCandidateDecision');
 const { checkScopedEvidence } = require('./paigeGovernancePolicy');
 const { loadPaigeEvidenceAuthority } = require('./paigeEvidenceAuthority');
@@ -68,7 +70,7 @@ function normalizedEvidenceRows(row = {}) {
 }
 
 function isSourcedBuyerEvidence(item = {}) {
-  if (!item.source || !item.statement) return false;
+  if (!item.source || !item.statement || contradictsQualification(item.statement)) return false;
   if (BUYER_EVIDENCE_KINDS.has(item.kind)) return true;
   if (item.kind === 'facility_buyer' && /google_places|places/i.test(item.source)) return false;
   return BUYER_STATEMENT_RE.test(item.statement);
@@ -76,6 +78,7 @@ function isSourcedBuyerEvidence(item = {}) {
 
 function hasSubstantiveBuyerEvidence(evidence = []) {
   const sourced = evidence.filter((e) => e.source && e.statement);
+  if (sourced.some((e) => contradictsQualification(e.statement))) return false;
   const buyerSourced = sourced.filter(isSourcedBuyerEvidence);
   return sourced.length >= 2 && buyerSourced.length >= 1;
 }

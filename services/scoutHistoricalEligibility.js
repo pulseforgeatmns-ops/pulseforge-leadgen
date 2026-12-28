@@ -48,7 +48,7 @@ function related(company,row) {
   const name=I.name(other.name,other.location);
   const sameName=name && (name===I.name(company.name,company.location) ||
     (nameKey(other.name) && nameKey(other.name)===nameKey(company.name)));
-  const sameSite=other.location && I.address(other.location)===I.address(company.location);
+  const sameSite=other.location && I.postal(other.location).key===I.postal(company.location).key;
   const sameHost=other.domain && other.domain===company.domain;
   if(!sameName && !sameSite && !sameHost) return false;
   // Unresolved queue collisions must never authorize reuse. A pending
@@ -68,7 +68,7 @@ function references(value) {
   if(!value) return [];
   const id=value.placeId || value.place_id;
   return [value.candidateKey,value.candidateId,value.candidate_id,value.queueId,value.slot,
-    value.identity?.candidateKey,value.identity?.place,typeof id==='string' && id ? hash(id) : null]
+    value.identity?.candidateKey,value.identity?.place,value.identity?.business,typeof id==='string' && id ? hash(id) : null]
     .filter(x=>typeof x==='string' || typeof x==='number').map(String);
 }
 // A historical reference can predate the provider ID. Use the complete
@@ -81,7 +81,7 @@ function recordKeys(raw) {
     const {name,domain,location}=companyOf(record);
     const business=typeof name==='string' && I.name(name,location);
     if(business && domain) {
-      if(I.complete(location)) keys.push(JSON.stringify([business,domain,I.address(location)]));
+      if(I.complete(I.postal(location).key)) keys.push(JSON.stringify([business,domain,I.postal(location).key]));
       else if(!keys.length) keys.push(JSON.stringify([business,domain]));
     } else if(!keys.length && domain) keys.push('unresolved-domain:'+domain);
     else if(!keys.length && business) keys.push('unresolved-name:'+business);
@@ -101,7 +101,7 @@ function fields(raw) {
   const c=companyOf(raw);
   const name=I.name(c.name,c.location);
   return [name && 'name:'+name,nameKey(c.name) && 'alias:'+nameKey(c.name),
-    c.domain && 'domain:'+c.domain,c.location && 'location:'+I.address(c.location)];
+    c.domain && 'domain:'+c.domain,c.location && 'location:'+I.postal(c.location).key];
 }
 function identities(rows) {
   const find=index(rows,r=>[...fields(r),...references(parseNotesPayload(r.notes||'','discovery'))]);
@@ -169,7 +169,8 @@ async function loadEligibility(db) {
     }
     const keys=[...canonical,...trace.queueIds];
     const words=I.name(company.name,company.location);
-    const lookup=[...keys,...recordKeys(company),JSON.stringify([words,company.domain]),
+    const lookup=[...keys,...recordKeys(company),hash([words,company.domain,I.postal(company.location).key]),
+      JSON.stringify([words,company.domain]),
       'unresolved-domain:'+company.domain,'unresolved-name:'+words];
     const historical=receipts(lookup).filter(r=>!(fence && r.event_type==='scout_autonomous_candidate' && r.payload.fence===fence));
     if(historical.length) {

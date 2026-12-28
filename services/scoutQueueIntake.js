@@ -18,7 +18,6 @@ const {statementHash}=require('./paigeGovernancePolicy');
 const {actor,targetingHash}=require('../config/scoutQueueSuccessor');
 const {resolveOfficialEnrichmentDomain}=require('../utils/canonicalEmailEligibility');
 const {resolveFacilityBuyerContacts}=require('../utils/contactRoleMatching');
-const Q=require('./acquisitionFacilityBuyerQualification');
 const fresh=require('../utils/freshConfirmation');
 
 const purpose='scout_queue_intake';
@@ -108,14 +107,13 @@ function prepareDiscoveredPacket({candidate, originals, previousAuthority, scope
       statements.push(identityObservation);seen.add(words(identityObservation));
       evidence.push({statement:identityObservation,kind:'identity_observation',source:'company_website',source_url:sourceUrl,observed_at:capturedAt});
     }
-    if (!statements.length) continue;
     observed.push(association);
+    if (!statements.length) continue;
     const snapshotSha256=createHash('sha256').update(html).digest('hex');
     pages.push({sourceUrl,capturedAt,snapshotSha256,sourceRecordId:'capture_'+hash([sourceUrl,capturedAt,snapshotSha256]),statements});
   }
   need(identity.bound(observed),'intake_identity');
-  const substantive=evidence.filter(x=>x.kind!=='identity_observation');
-  need(Q.hasSubstantiveBuyerEvidence(Q.normalizedEvidenceRows({evidence:substantive})),'insufficient_verified');
+  const substantive=admission.substantiveEvidence(evidence);
   const segments=scope.eligibleSubsegments?.length ? scope.eligibleSubsegments : [scope.segment];
   const facility=require('../utils/anchorFacilityResearch');
   const website='https://'+domain+'/';
@@ -153,8 +151,7 @@ async function replay({company,pages,contact}, policyIntake = false) {
     }
     sources.push({...meta,sourceSystem:'company_website',statements:statements.map(statementHash)});
   }
-  const substantive=evidence.filter(x=>x.kind!=='identity_observation');
-  need(Q.hasSubstantiveBuyerEvidence(Q.normalizedEvidenceRows({evidence:substantive})),'insufficient_verified');
+  const substantive=admission.substantiveEvidence(evidence);
   if(policyIntake) need(substantive.some(x=>x.statement===company.description),'intake_identity');
   const prefix=policyIntake ? require('../utils/scoutEnrichmentEligibility').POLICY_INTAKE_PREFIX
     : 'Operator-reviewed ordinary Scout intake.';

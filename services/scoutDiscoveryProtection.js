@@ -7,12 +7,13 @@ const identity=require('./scoutIntakeIdentity');
 const digest=value=>createHash('sha256').update(JSON.stringify(value)).digest('hex');
 
 function premisesKey(raw) {
-  const location=raw.location || raw.address;
-  if(!identity.complete(location)) return null;
-  const name=identity.name(raw.name || raw.companyName || raw.company,location);
-  const domain=require('./governedOutboundStore').ownershipDomain(raw.domain || raw.website || raw.website_url);
+  const location=raw.location || raw.address || raw.formattedAddress;
+  const {key}=identity.postal(location);
+  if(!identity.complete(key)) return null;
+  const name=identity.name(raw.name || raw.companyName || raw.company || raw.displayName?.text,location);
+  const domain=require('./governedOutboundStore').ownershipDomain(raw.domain || raw.website || raw.website_url || raw.websiteUri);
   if(!name || !domain || !domain.includes('.')) return null;
-  return digest([name,domain,identity.address(location)]);
+  return digest([name,domain,key]);
 }
 
 // The lock protects only the short transactions that publish a new membership,
@@ -29,9 +30,12 @@ async function history(db,knownMembers) {
     if(key) places.set(place,key);
     const business=premisesKey(raw);
     if(!business) return;
-    let ids=businesses.get(business);
-    if(!ids) businesses.set(business,ids=new Set());
-    ids.add(place);
+    let group=businesses.get(business);
+    if(!group) businesses.set(business,group={ids:new Set(),extensions:new Set(),ambiguous:false});
+    group.ids.add(place);
+    const postal=identity.postal(raw.location || raw.address || raw.formattedAddress);
+    if(postal.extension) group.extensions.add(postal.extension);
+    group.ambiguous ||= postal.ambiguous || group.extensions.size>1;
   }
   // Membership gives identity and provenance. Only attempt receipts, ticket
   // state and operator actions tell us whether a stage may run.
@@ -60,11 +64,12 @@ async function history(db,knownMembers) {
   }
   for(const place of attempted) if(places.has(place)) excluded.add(places.get(place));
   const conflicts=new Map();
-  for(const [business,ids] of businesses) {
-    if(ids.size===1 && !heldBusinesses.has(business)) continue;
+  for(const [business,{ids,ambiguous}] of businesses) {
+    if(ids.size===1 && !ambiguous && !heldBusinesses.has(business)) continue;
     for(const place of ids) {
       if(places.has(place)) excluded.add(places.get(place));
-      conflicts.set(place,heldBusinesses.has(business)?'discovery_operator_review':'unresolved_provider_identity');
+      conflicts.set(place,heldBusinesses.has(business)?'discovery_operator_review':
+        ambiguous?'unresolved_postal_extension':'unresolved_provider_identity');
     }
   }
   function hold(raw,place) {
@@ -73,8 +78,11 @@ async function history(db,knownMembers) {
     const business=premisesKey(raw);
     if(!business) return null;
     if(heldBusinesses.has(business)) return 'discovery_operator_review';
-    const ids=businesses.get(business);
-    return ids && !ids.has(place) ? 'unresolved_provider_identity' : null;
+    const group=businesses.get(business);
+    const {extension,ambiguous}=identity.postal(raw.location || raw.address || raw.formattedAddress);
+    if(ambiguous || group?.ambiguous || (extension && group?.extensions.size && !group.extensions.has(extension)))
+      return 'unresolved_postal_extension';
+    return group && !group.ids.has(place) ? 'unresolved_provider_identity' : null;
   }
   return {hold,excluded:[...excluded]};
 }
@@ -106,7 +114,8 @@ async function ticketExclusions(db,tenant,onlyKeys=null) {
     }
     known.set(key,company);
     const ref={place:digest(ids[0]),candidateKey:key};
-    if(policy.assess(ref,company).reason) excluded.add(key);
+    const result=policy.assess(ref,company);
+    if(result.reason || (result.row && discovery.hold(result.row,ref.place))) excluded.add(key);
   }
   return [...excluded];
 }
