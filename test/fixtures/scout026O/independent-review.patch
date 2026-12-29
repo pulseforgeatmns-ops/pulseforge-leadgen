@@ -1,0 +1,188 @@
+--- a/test/scoutReplenishmentReliabilityQueuePostgres.test.js
++++ b/test/scoutReplenishmentReliabilityQueuePostgres.test.js
+@@ -174,6 +174,42 @@
+ for(const key of Object.keys(review026E))
+   test('Independent 026E '+key,{timeout:120000},t=>fixture(t,true,false,'probe-e-'+key));
+ 
++// Independent 026N. Each test drives one scheduled tick in a fresh database.
++const independentN={
++  "local-base": ["allow","We purchase cleaning services for our Manchester facility."],
++  "client-base": ["hold","We purchase cleaning services for our customers."],
++  "client-follow": ["hold","We purchase cleaning services. We do so only for our customers."],
++  "client-joined": ["hold","We purchase cleaning services, but we do so only for our customers."],
++  "remote-follow": ["hold","We purchase cleaning services. We do so only for our Dover facility."],
++  "local-follow": ["allow","We purchase cleaning services. We do so only for our Manchester facility."],
++  "contract-client": ["hold","We hire janitorial contractors. All of these contracts are for our clients."],
++  "scope-previous": ["hold","We purchase cleaning services. This is solely for our tenants."],
++  "contract-site": ["allow","We hire janitorial contractors. All of these contracts are for our Manchester facility."],
++  "product-base": ["hold","We purchase cleaning equipment and supplies."],
++  "product-bundle": ["hold","We purchase equipment and cleaning services software."],
++  "product-supplier": ["hold","We purchase supplies from a company that sells equipment and cleaning services."],
++  "supplier-mixed": ["hold","We purchase office supplies and sell cleaning services."],
++  "separate-provider": ["hold","We buy office supplies and our landlord purchases janitorial services."],
++  "mixed-base": ["allow","We purchase cleaning supplies and janitorial services."],
++  "mixed-service": ["allow","We purchase both janitorial services and cleaning supplies."],
++  "mixed-goods": ["allow","We purchase both cleaning supplies and janitorial services."],
++  "single-vendor": ["allow","We hire a local contractor to clean our facility."],
++  "hired-company": ["allow","We hire a local cleaning company to clean our facility."],
++  "hired-client": ["hold","We hire a local cleaning company to clean our clients’ facilities."],
++  "term-base": ["allow","We renew our janitorial contract every year."],
++  "term-numeric": ["allow","We renew our janitorial contract every two years."],
++  "term-period": ["allow","We purchase commercial cleaning services every three months."],
++  "term-annual": ["allow","We purchase commercial cleaning services once a year."],
++  "term-equipment": ["hold","We purchase cleaning equipment every three months."],
++  "term-negative": ["hold","We do not purchase commercial cleaning services."],
++  "batch-term": ["first","We purchase commercial cleaning services every three months."],
++  "batch-mixed": ["first","We purchase both janitorial services and cleaning supplies."],
++  "pair-client": ["second","We purchase cleaning services. We do so only for our customers."],
++  "pair-remote": ["second","We purchase cleaning services, but we do so only for our Dover facility."]
++};
++for(const key of Object.keys(independentN))
++  test('Independent 026N '+key,{timeout:120000},t=>fixture(t,true,false,'probe-audit-'+key));
++
+ async function fixture(t,intakeOnly,early=false,autonomous=false) {
+   const server = await startDisposablePostgres('scout-queue-');
+   assert.equal(new URL(server.connectionString).hostname,'127.0.0.1');
+@@ -227,7 +263,9 @@
+   // Only substitute the wall clock in the isolated client. All locks,
+   // accounting, classification, ownership and writes execute on PostgreSQL.
+   let runtime=pool;
++  let beforeCommit;
+   const controlledClock=(c,s,args)=>{
++    if(beforeCommit && s==='COMMIT') return beforeCommit(c).then(()=>c.query(s,args));
+     if(s.includes('FROM clock_timestamp() t'))
+       return c.query(s.replace('FROM clock_timestamp() t','FROM (SELECT $1::timestamptz AS t) fixture'),[time]);
+     if(autonomous && s.includes('clock_timestamp() AS instant, count'))
+@@ -1055,7 +1093,7 @@
+       CREATE TABLE tenant_outreach_messages(tenant_id int,id text,direction text,status text,failure_code text,
+         provider_message_id text,sent_at timestamptz,metadata jsonb);
+       INSERT INTO tenant_outreach_messages VALUES(13,'tom_9c1d4737b41a4f2cd5d63860','OUTBOUND','failed','ESOCKET',null,null,'{}');
+-      CREATE TABLE agent_actions(client_id int,action_type text,payload jsonb,status text);
++      CREATE TABLE agent_actions(id int DEFAULT 1,created_by text,title text,description text,client_id int,action_type text,payload jsonb,status text);
+       CREATE TABLE scout_research_candidates(tenant_id text,company text,domain text,website_url text,location text);
+       INSERT INTO scout_research_candidates VALUES ('10','Held Works','held-work.example.org',null,null);
+       INSERT INTO api_spend_policies(provider,paused,daily_request_limit,monthly_request_limit,updated_by) VALUES ('google_places',false,20,200,'fixture');
+@@ -1253,6 +1291,15 @@
+           [{candidateKey:ticketAPI.candidateKey({placeId}),company:'Maple Works'}]);
+       }
+     }
++    const audit=probe && probe.startsWith('audit-') && probe.slice(6);
++    const [goal,line]=audit ? independentN[audit] : [];
++    if(goal==='first') {
++      for(const [i,label] of ['Alder','Elm','Pine','Aspen'].entries())
++        places.push({...maple,id:'audit-'+i,displayName:{text:label+' Works'},websiteUri:website('site-'+i),
++          formattedAddress:(60+i)+' Pine Street, Manchester, NH 03101'});
++      places.push(cedar);
++    }
++    if(goal==='second') places.push(cedar);
+     const fCase=probe && probe.startsWith('f-') && probe.slice(2);
+     const gCase=probe && probe.startsWith('g-') && probe.slice(2);
+     const hCase=probe && probe.startsWith('h-') && probe.slice(2);
+@@ -1450,6 +1497,13 @@
+     sub.mock.method(web,'resolvePublicHost',async()=>({address:'192.0.2.1'}));
+     sub.mock.method(web,'httpsTransport',async url=>{
+       fetched.push(url.href);
++      if(audit) {
++        const item=places.find(p=>p.websiteUri===url.href);
++        assert.ok(item);
++        const sentence=item===cedar?'Our facilities director manages janitorial contracts.':line;
++        return {status:200,body:'<section><h2>'+item.displayName.text+'</h2><address>'+item.formattedAddress+
++          '</address></section><p>We operate a manufacturing facility. '+sentence+'</p>'};
++      }
+       if(probe) {
+         if(eBatch) {
+           const item=places.find(x=>x.websiteUri===url.href);
+@@ -1662,6 +1716,93 @@
+       return conversion.exercise({sub,db,q,local,plan,input,manager,places,tick,fetched,
+         clock:at=>{time=at;sub.mock.timers.setTime(Date.parse(time))},counts:()=>[searches,hunter,bouncer]});
+     }
++    if(audit) {
++      hunterRows=null;
++      const lifecycle=require('../services/scoutCandidateEvidenceLifecycle');
++      const subject=audit.endsWith('-match')?maple:cedar;
++      const candidateKey=ticketAPI.candidateKey({placeId:subject.id});
++      const payload=lifecycle.buildOperatorReviewPackage({
++        company:{name:subject.displayName.text,domain:new URL(subject.websiteUri).hostname,
++          location:subject.formattedAddress,_operatorReviewCandidateKey:candidateKey},
++        admissionContext:{tenantId:'10'},
++      });
++      const writer=(c)=>lifecycle.persistOperatorReviewAction(c,10,payload);
++      let order=null, pendingWrite, tickError=null;
++      if(audit.startsWith('verify-')) duringVerify=async()=>{
++        assert.equal((await writer(runtime)).created,true);
++        order='review-during-verification';
++      };
++      // Hold the promotion immediately before COMMIT. The writer uses a
++      // second restricted connection. An interlock is valid if PostgreSQL
++      // shows that the promotion holds the lock needed by this writer.
++      if(audit.startsWith('commit-')) beforeCommit=async c=>{
++        if(order) return;
++        const {rows:[local]}=await c.query("SELECT pg_backend_pid() AS pid, count(*)::int AS n FROM acquisition_outbound_events WHERE event_type='scout_autonomous_handoff'");
++        if(!local.n) return;
++        assert.equal(local.n,1);
++        const w=await runtime.connect();
++        const pid=(await w.query('SELECT pg_backend_pid() AS pid')).rows[0].pid;
++        assert.notEqual(pid,local.pid);
++        let done=false;
++        pendingWrite=writer(w).finally(()=>{done=true;w.release()});
++        const end=process.hrtime.bigint()+1500000000n;
++        while(!done && process.hrtime.bigint()<end) {
++          const [r]=await q("SELECT $1::integer=ANY(pg_blocking_pids($2::integer)) AS blocked",[local.pid,pid]);
++          if(r.blocked) {order='writer-blocked-by-promotion';return}
++        }
++        assert.ok(done,'Writer neither finished nor demonstrably waited for this transaction');
++        assert.equal((await pendingWrite).created,true);
++        const [visible]=await q(`SELECT
++          (SELECT count(*)::int FROM agent_actions WHERE client_id=10 AND status='pending' AND payload->>'candidateKey'=$1) AS reviews,
++          (SELECT count(*)::int FROM acquisition_outbound_events WHERE event_type='scout_autonomous_handoff') AS handoffs`,[candidateKey]);
++        assert.deepEqual(visible,{reviews:1,handoffs:0});
++        order='review-visible-before-commit';
++      };
++      try {await tick(0)} catch(e) {
++        if(!e.code?.startsWith('scout_queue_')) throw e;
++        tickError=e.code;
++      }
++      if(pendingWrite) assert.equal((await pendingWrite).created,true);
++      const events=async type=>(await q('SELECT payload FROM acquisition_outbound_events WHERE event_type=$1',
++        ['scout_autonomous_'+type])).map(x=>x.payload);
++      const proof=await q(`SELECT p.email_verified AS verified,c.name AS company,
++        (p.xmin=h.xmin AND c.xmin=h.xmin AND d.xmin=h.xmin AND o.xmin=h.xmin AND m.xmin=h.xmin) AS atomic
++        FROM acquisition_outbound_events h
++        JOIN prospects p ON p.id::text=h.payload->>'prospectId'
++        JOIN companies c ON c.id=p.company_id AND c.id::text=h.payload->>'companyId'
++        JOIN acquisition_candidate_decisions d ON d.id=h.payload->>'decisionId'
++        JOIN acquisition_outbound_events m ON m.event_type='scout_autonomous_promotion'
++          AND m.payload->>'decisionId'=h.payload->>'decisionId' AND m.payload->>'fence'=h.payload->>'fence'
++        JOIN acquisition_outbound_events o ON o.event_type='scout_autonomous_outcome'
++          AND o.payload->>'fence'=h.payload->>'fence' AND o.payload->>'reason'='verified_internal_handoff'
++        WHERE h.event_type='scout_autonomous_handoff'`);
++      const count=async table=>(await q('SELECT count(*)::int n FROM '+table))[0].n;
++      const reviews=await q("SELECT payload FROM agent_actions WHERE client_id=10 AND action_type='scout_acquisition_operator_review' AND status='pending'");
++      const r={audit,goal,order,tickError,searches,hunter,bouncer,fetched,proof,reviews:reviews.length,
++        attempts:(await events('candidate')).length,admissions:(await events('admission')).length,
++        rejected:(await events('candidate_rejected')).map(x=>x.reason),outcomes:(await events('outcome')).map(x=>x.reason),
++        prospects:await count('prospects'),companies:await count('companies'),promotions:(await events('promotion')).length,
++        handoffs:(await events('handoff')).length,outbound:await count('acquisition_outbound_items'),external:guard.attempts(),
++        usage:await q("SELECT provider,status FROM api_usage_events WHERE usage ? 'cycleId' ORDER BY provider")};
++      sub.diagnostic('AUDIT_N '+JSON.stringify(r));
++      const timing=['pass','stop','serialize'].includes(goal);
++      assert.deepEqual(reviews,timing?[{payload:{...payload,actionType:lifecycle.OPERATOR_ACTION_TYPE}}]:[]);
++      if(audit.startsWith('commit-')) assert.ok(['writer-blocked-by-promotion','review-visible-before-commit'].includes(order));
++      if(audit.startsWith('verify-')) assert.equal(order,'review-during-verification');
++      const good=Number(!['hold','stop'].includes(goal) && !(goal==='serialize' && order==='review-visible-before-commit'));
++      const contact=Number(goal!=='hold');
++      const target=goal==='second'?cedar:maple;
++      const urls=goal==='second'?[maple.websiteUri,cedar.websiteUri,cedar.websiteUri]:[maple.websiteUri,...(contact?[maple.websiteUri]:[])];
++      assert.deepEqual([r.outbound,r.external,r.searches,r.outcomes.length],[0,0,1,1]);
++      assert.equal(r.attempts,goal==='second'?2:1);
++      assert.deepEqual(fetched,urls);
++      assert.deepEqual([r.admissions,hunter,bouncer],[contact,contact,contact]);
++      assert.deepEqual(r.usage,(contact?['bouncer','google_places','hunter']:['google_places']).map(provider=>({provider,status:'ok'})));
++      assert.deepEqual([r.prospects,r.companies,r.promotions,r.handoffs],[good,good,good,good]);
++      assert.deepEqual(proof,good?[{verified:true,atomic:true,company:target.displayName.text}]:[]);
++      assert.equal(r.outcomes[0]==='verified_internal_handoff',Boolean(good));
++      return;
++    }
+     if(probe) {
+       hunterRows=null;
+       const result=await tick(0);

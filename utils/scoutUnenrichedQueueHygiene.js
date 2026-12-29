@@ -212,6 +212,7 @@ function deferPaidVerificationBeforeBouncer(record = {}) {
   const evaluation = evaluateFacilityBuyerCandidate({
     vertical: record.vertical,
     name: record.company,
+    location: record.location,
     evidence,
     facilityBuyer: facilityDecision?.recognition?.vertical != null,
     targetingAlignment: { facilityBuyer: facilityDecision?.admission?.downstreamAuthorized === true },
@@ -224,8 +225,8 @@ function deferPaidVerificationBeforeBouncer(record = {}) {
 
   // Keep the explicit source/statement requirement and use the canonical
   // evaluator's deduplicated rows so repeated notes cannot unlock a paid call.
-  const substantive = hasSubstantiveBuyerEvidence(evidence)
-    && hasSubstantiveBuyerEvidence(evaluation.record.evidence);
+  const substantive = hasSubstantiveBuyerEvidence(evidence, { company: record })
+    && hasSubstantiveBuyerEvidence(evaluation.record.evidence, { company: record });
   if (evaluation.disposition === 'defer' && !substantive) {
     return { reason: 'qualification_evidence_deferred', terminalize: false };
   }

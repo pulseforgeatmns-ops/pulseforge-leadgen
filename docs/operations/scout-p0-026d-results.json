@@ -1,0 +1,1363 @@
+{
+  "synthetic": true,
+  "base": "4f817da4018c839e6010721e13e838b37bda6bb2",
+  "testOnly": "3aa2dc760ee07a6931f788d8c98f61cda4120d8b",
+  "testedImplementation": "7fa431635a172c4ecfbb49b5dc132ce823a86383",
+  "node": "24.22.3",
+  "npm": "11.19.1",
+  "postgres": "18.7",
+  "scheduledRole": "pulseforge_runtime",
+  "archiveSha256": "d20a4ca5579e578d4b5eac48843ea07345ff6d1344cdf28e25a3a8332297510c",
+  "patchSha256": "4db6c210b03d6e3fd88414ffd932cd7bf37cbdf5ec81434f328af17c130db031",
+  "validation": {
+    "existing": {
+      "original": {
+        "tests": 76,
+        "pass": 76,
+        "fail": 0,
+        "cancelled": 0,
+        "skipped": 0,
+        "todo": 0
+      },
+      "026B": {
+        "tests": 29,
+        "pass": 29,
+        "fail": 0,
+        "cancelled": 0,
+        "skipped": 0,
+        "todo": 0
+      },
+      "tickets": {
+        "tests": 26,
+        "pass": 26,
+        "fail": 0,
+        "cancelled": 0,
+        "skipped": 0,
+        "todo": 0
+      },
+      "subsetIncludedInOriginal": {
+        "tests": 16,
+        "pass": 16,
+        "fail": 0,
+        "cancelled": 0,
+        "skipped": 0,
+        "todo": 0
+      },
+      "026BIndependent": {
+        "tests": 24,
+        "pass": 24,
+        "fail": 0,
+        "cancelled": 0,
+        "skipped": 0,
+        "todo": 0
+      },
+      "026C": {
+        "tests": 15,
+        "pass": 15,
+        "fail": 0,
+        "cancelled": 0,
+        "skipped": 0,
+        "todo": 0
+      }
+    },
+    "supplemental": {
+      "tests": 32,
+      "pass": 32,
+      "fail": 0,
+      "cancelled": 0,
+      "skipped": 0,
+      "todo": 0
+    },
+    "independentBefore": {
+      "tests": 34,
+      "pass": 14,
+      "fail": 20,
+      "cancelled": 0,
+      "skipped": 0,
+      "todo": 0
+    },
+    "independentAfter": [
+      {
+        "tests": 34,
+        "pass": 34,
+        "fail": 0,
+        "cancelled": 0,
+        "skipped": 0,
+        "todo": 0
+      },
+      {
+        "tests": 34,
+        "pass": 34,
+        "fail": 0,
+        "cancelled": 0,
+        "skipped": 0,
+        "todo": 0
+      }
+    ],
+    "distinctFinalPasses": 236,
+    "consecutiveCycles": [
+      {
+        "day": 0,
+        "proof": {
+          "n": 1,
+          "prospects": 1,
+          "businesses": 1,
+          "commits": 1
+        },
+        "calls": [
+          1,
+          1,
+          1
+        ]
+      },
+      {
+        "day": 1,
+        "proof": {
+          "n": 2,
+          "prospects": 2,
+          "businesses": 2,
+          "commits": 2
+        },
+        "calls": [
+          1,
+          2,
+          2
+        ]
+      }
+    ],
+    "durableExclusions": {
+      "proof": [
+        {
+          "name": "Cedar Works"
+        }
+      ],
+      "calls": [
+        1,
+        1,
+        1
+      ],
+      "excluded": [
+        [
+          "discovery_operator_review"
+        ],
+        [
+          "discovery_work_not_unattempted_pending"
+        ],
+        [
+          "discovery_work_not_unattempted_pending"
+        ],
+        [
+          "prior_queue_decision"
+        ],
+        [
+          "queue_prior_disposition"
+        ]
+      ]
+    },
+    "independentCases": {
+      "clean": {
+        "before": {
+          "passed": true,
+          "status": "replenished",
+          "reason": "verified_internal_handoff",
+          "attempts": 1,
+          "admissions": 1,
+          "handoffs": 1,
+          "prospects": 1,
+          "outbound": 0,
+          "searches": 1,
+          "hunter": 1,
+          "bouncer": 1,
+          "companies": [
+            "Maple Works"
+          ],
+          "fetched": [
+            "https://one.example.org/",
+            "https://one.example.org/"
+          ],
+          "rejected": [],
+          "ticketResults": [],
+          "evidence": [
+            "Maple Works operates a manufacturing facility at 44 Elm Street, Manchester, NH 03101.",
+            "Our facilities director manages janitorial contracts."
+          ],
+          "externalAttempts": 0,
+          "proof": [
+            {
+              "verified": true,
+              "company": "Maple Works",
+              "atomic": true
+            }
+          ],
+          "holds": []
+        },
+        "afterBothRuns": {
+          "passed": true,
+          "status": "replenished",
+          "reason": "verified_internal_handoff",
+          "attempts": 1,
+          "admissions": 1,
+          "handoffs": 1,
+          "prospects": 1,
+          "outbound": 0,
+          "searches": 1,
+          "hunter": 1,
+          "bouncer": 1,
+          "companies": [
+            "Maple Works"
+          ],
+          "fetched": [
+            "https://one.example.org/",
+            "https://one.example.org/"
+          ],
+          "rejected": [],
+          "ticketResults": [],
+          "evidence": [
+            "Maple Works operates a manufacturing facility at 44 Elm Street, Manchester, NH 03101.",
+            "Our facilities director manages janitorial contracts."
+          ],
+          "externalAttempts": 0,
+          "proof": [
+            {
+              "verified": true,
+              "company": "Maple Works",
+              "atomic": true
+            }
+          ],
+          "holds": []
+        }
+      },
+      "clean-footer": {
+        "before": {
+          "passed": false,
+          "status": "scope_exhausted",
+          "reason": "scope_exhausted",
+          "attempts": 1,
+          "admissions": 0,
+          "handoffs": 0,
+          "prospects": 0,
+          "outbound": 0,
+          "searches": 1,
+          "hunter": 0,
+          "bouncer": 0,
+          "companies": [],
+          "fetched": [
+            "https://one.example.org/"
+          ],
+          "rejected": [
+            [
+              "scout_queue_intake_identity",
+              null
+            ]
+          ],
+          "ticketResults": [],
+          "evidence": [],
+          "externalAttempts": 0,
+          "proof": [],
+          "holds": []
+        },
+        "afterBothRuns": {
+          "passed": true,
+          "status": "replenished",
+          "reason": "verified_internal_handoff",
+          "attempts": 1,
+          "admissions": 1,
+          "handoffs": 1,
+          "prospects": 1,
+          "outbound": 0,
+          "searches": 1,
+          "hunter": 1,
+          "bouncer": 1,
+          "companies": [
+            "Maple Works"
+          ],
+          "fetched": [
+            "https://one.example.org/",
+            "https://one.example.org/"
+          ],
+          "rejected": [],
+          "ticketResults": [],
+          "evidence": [
+            "Maple Works operates a manufacturing facility at 44 Elm Street, Manchester, NH 03101.",
+            "Our facilities director manages janitorial contracts."
+          ],
+          "externalAttempts": 0,
+          "proof": [
+            {
+              "verified": true,
+              "company": "Maple Works",
+              "atomic": true
+            }
+          ],
+          "holds": []
+        }
+      },
+      "clean-emphasis": {
+        "before": {
+          "passed": false,
+          "status": "scope_exhausted",
+          "reason": "scope_exhausted",
+          "attempts": 1,
+          "admissions": 0,
+          "handoffs": 0,
+          "prospects": 0,
+          "outbound": 0,
+          "searches": 1,
+          "hunter": 0,
+          "bouncer": 0,
+          "companies": [],
+          "fetched": [
+            "https://one.example.org/"
+          ],
+          "rejected": [
+            [
+              "scout_queue_intake_identity",
+              null
+            ]
+          ],
+          "ticketResults": [],
+          "evidence": [],
+          "externalAttempts": 0,
+          "proof": [],
+          "holds": []
+        },
+        "afterBothRuns": {
+          "passed": true,
+          "status": "replenished",
+          "reason": "verified_internal_handoff",
+          "attempts": 1,
+          "admissions": 1,
+          "handoffs": 1,
+          "prospects": 1,
+          "outbound": 0,
+          "searches": 1,
+          "hunter": 1,
+          "bouncer": 1,
+          "companies": [
+            "Maple Works"
+          ],
+          "fetched": [
+            "https://one.example.org/",
+            "https://one.example.org/"
+          ],
+          "rejected": [],
+          "ticketResults": [],
+          "evidence": [
+            "Maple Works operates a manufacturing facility at 44 Elm Street, Manchester, NH 03101.",
+            "Our facilities director manages janitorial contracts."
+          ],
+          "externalAttempts": 0,
+          "proof": [
+            {
+              "verified": true,
+              "company": "Maple Works",
+              "atomic": true
+            }
+          ],
+          "holds": []
+        }
+      },
+      "neighbor": {
+        "before": {
+          "passed": true,
+          "status": "scope_exhausted",
+          "reason": "scope_exhausted",
+          "attempts": 1,
+          "admissions": 0,
+          "handoffs": 0,
+          "prospects": 0,
+          "outbound": 0,
+          "searches": 1,
+          "hunter": 0,
+          "bouncer": 0,
+          "companies": [],
+          "fetched": [
+            "https://one.example.org/"
+          ],
+          "rejected": [
+            [
+              "scout_queue_intake_identity",
+              null
+            ]
+          ],
+          "ticketResults": [],
+          "evidence": [],
+          "externalAttempts": 0,
+          "proof": [],
+          "holds": []
+        },
+        "afterBothRuns": {
+          "passed": true,
+          "status": "scope_exhausted",
+          "reason": "scope_exhausted",
+          "attempts": 1,
+          "admissions": 0,
+          "handoffs": 0,
+          "prospects": 0,
+          "outbound": 0,
+          "searches": 1,
+          "hunter": 0,
+          "bouncer": 0,
+          "companies": [],
+          "fetched": [
+            "https://one.example.org/"
+          ],
+          "rejected": [
+            [
+              "scout_queue_intake_identity",
+              null
+            ]
+          ],
+          "ticketResults": [],
+          "evidence": [],
+          "externalAttempts": 0,
+          "proof": [],
+          "holds": []
+        }
+      },
+      "neighbor-large": {
+        "before": {
+          "passed": false,
+          "status": "replenished",
+          "reason": "verified_internal_handoff",
+          "attempts": 1,
+          "admissions": 1,
+          "handoffs": 1,
+          "prospects": 1,
+          "outbound": 0,
+          "searches": 1,
+          "hunter": 1,
+          "bouncer": 1,
+          "companies": [
+            "Maple Works"
+          ],
+          "fetched": [
+            "https://one.example.org/",
+            "https://one.example.org/"
+          ],
+          "rejected": [],
+          "ticketResults": [],
+          "evidence": [
+            "Maple Works",
+            "Maple Works 44 Elm Street, Manchester, NH 03101 Birch Machines operates a large manufacturing facility.",
+            "Our facilities director manages janitorial contracts."
+          ],
+          "externalAttempts": 0,
+          "proof": [
+            {
+              "verified": true,
+              "company": "Maple Works",
+              "atomic": true
+            }
+          ],
+          "holds": []
+        },
+        "afterBothRuns": {
+          "passed": true,
+          "status": "scope_exhausted",
+          "reason": "scope_exhausted",
+          "attempts": 1,
+          "admissions": 0,
+          "handoffs": 0,
+          "prospects": 0,
+          "outbound": 0,
+          "searches": 1,
+          "hunter": 0,
+          "bouncer": 0,
+          "companies": [],
+          "fetched": [
+            "https://one.example.org/"
+          ],
+          "rejected": [
+            [
+              "scout_queue_intake_identity",
+              null
+            ]
+          ],
+          "ticketResults": [],
+          "evidence": [],
+          "externalAttempts": 0,
+          "proof": [],
+          "holds": []
+        }
+      },
+      "neighbor-label": {
+        "before": {
+          "passed": false,
+          "status": "replenished",
+          "reason": "verified_internal_handoff",
+          "attempts": 1,
+          "admissions": 1,
+          "handoffs": 1,
+          "prospects": 1,
+          "outbound": 0,
+          "searches": 1,
+          "hunter": 1,
+          "bouncer": 1,
+          "companies": [
+            "Maple Works"
+          ],
+          "fetched": [
+            "https://one.example.org/",
+            "https://one.example.org/"
+          ],
+          "rejected": [],
+          "ticketResults": [],
+          "evidence": [
+            "Maple Works",
+            "Maple Works 44 Elm Street, Manchester, NH 03101 Birch Machines We operate a manufacturing facility.",
+            "Our facilities director manages janitorial contracts.",
+            "We operate a manufacturing facility"
+          ],
+          "externalAttempts": 0,
+          "proof": [
+            {
+              "verified": true,
+              "company": "Maple Works",
+              "atomic": true
+            }
+          ],
+          "holds": []
+        },
+        "afterBothRuns": {
+          "passed": true,
+          "status": "scope_exhausted",
+          "reason": "scope_exhausted",
+          "attempts": 1,
+          "admissions": 0,
+          "handoffs": 0,
+          "prospects": 0,
+          "outbound": 0,
+          "searches": 1,
+          "hunter": 0,
+          "bouncer": 0,
+          "companies": [],
+          "fetched": [
+            "https://one.example.org/"
+          ],
+          "rejected": [
+            [
+              "scout_queue_intake_identity",
+              null
+            ]
+          ],
+          "ticketResults": [],
+          "evidence": [],
+          "externalAttempts": 0,
+          "proof": [],
+          "holds": []
+        }
+      },
+      "suite-same": {
+        "before": {
+          "passed": true,
+          "status": "replenished",
+          "reason": "verified_internal_handoff",
+          "attempts": 1,
+          "admissions": 1,
+          "handoffs": 1,
+          "prospects": 1,
+          "outbound": 0,
+          "searches": 1,
+          "hunter": 1,
+          "bouncer": 1,
+          "companies": [
+            "Maple Works"
+          ],
+          "fetched": [
+            "https://one.example.org/",
+            "https://one.example.org/"
+          ],
+          "rejected": [],
+          "ticketResults": [],
+          "evidence": [
+            "Maple Works operates a manufacturing facility at 44 Elm Street Suite 7-A, Manchester, NH 03101.",
+            "Our facilities director manages janitorial contracts."
+          ],
+          "externalAttempts": 0,
+          "proof": [
+            {
+              "verified": true,
+              "company": "Maple Works",
+              "atomic": true
+            }
+          ],
+          "holds": []
+        },
+        "afterBothRuns": {
+          "passed": true,
+          "status": "replenished",
+          "reason": "verified_internal_handoff",
+          "attempts": 1,
+          "admissions": 1,
+          "handoffs": 1,
+          "prospects": 1,
+          "outbound": 0,
+          "searches": 1,
+          "hunter": 1,
+          "bouncer": 1,
+          "companies": [
+            "Maple Works"
+          ],
+          "fetched": [
+            "https://one.example.org/",
+            "https://one.example.org/"
+          ],
+          "rejected": [],
+          "ticketResults": [],
+          "evidence": [
+            "Maple Works operates a manufacturing facility at 44 Elm Street Suite 7-A, Manchester, NH 03101.",
+            "Our facilities director manages janitorial contracts."
+          ],
+          "externalAttempts": 0,
+          "proof": [
+            {
+              "verified": true,
+              "company": "Maple Works",
+              "atomic": true
+            }
+          ],
+          "holds": []
+        }
+      },
+      "suite-different": {
+        "before": {
+          "passed": false,
+          "status": "replenished",
+          "reason": "verified_internal_handoff",
+          "attempts": 1,
+          "admissions": 1,
+          "handoffs": 1,
+          "prospects": 1,
+          "outbound": 0,
+          "searches": 1,
+          "hunter": 1,
+          "bouncer": 1,
+          "companies": [
+            "Maple Works"
+          ],
+          "fetched": [
+            "https://one.example.org/",
+            "https://one.example.org/"
+          ],
+          "rejected": [],
+          "ticketResults": [],
+          "evidence": [
+            "Maple Works operates a manufacturing facility at 44 Elm Street Suite 7-A, Manchester, NH 03101.",
+            "Our facilities director manages janitorial contracts."
+          ],
+          "externalAttempts": 0,
+          "proof": [
+            {
+              "verified": true,
+              "company": "Maple Works",
+              "atomic": true
+            }
+          ],
+          "holds": []
+        },
+        "afterBothRuns": {
+          "passed": true,
+          "status": "scope_exhausted",
+          "reason": "scope_exhausted",
+          "attempts": 1,
+          "admissions": 0,
+          "handoffs": 0,
+          "prospects": 0,
+          "outbound": 0,
+          "searches": 1,
+          "hunter": 0,
+          "bouncer": 0,
+          "companies": [],
+          "fetched": [
+            "https://one.example.org/"
+          ],
+          "rejected": [
+            [
+              "scout_queue_intake_identity",
+              null
+            ]
+          ],
+          "ticketResults": [],
+          "evidence": [],
+          "externalAttempts": 0,
+          "proof": [],
+          "holds": []
+        }
+      },
+      "suite-simple": {
+        "before": {
+          "passed": true,
+          "status": "scope_exhausted",
+          "reason": "scope_exhausted",
+          "attempts": 1,
+          "admissions": 0,
+          "handoffs": 0,
+          "prospects": 0,
+          "outbound": 0,
+          "searches": 1,
+          "hunter": 0,
+          "bouncer": 0,
+          "companies": [],
+          "fetched": [
+            "https://one.example.org/"
+          ],
+          "rejected": [
+            [
+              "scout_queue_intake_identity",
+              null
+            ]
+          ],
+          "ticketResults": [],
+          "evidence": [],
+          "externalAttempts": 0,
+          "proof": [],
+          "holds": []
+        },
+        "afterBothRuns": {
+          "passed": true,
+          "status": "scope_exhausted",
+          "reason": "scope_exhausted",
+          "attempts": 1,
+          "admissions": 0,
+          "handoffs": 0,
+          "prospects": 0,
+          "outbound": 0,
+          "searches": 1,
+          "hunter": 0,
+          "bouncer": 0,
+          "companies": [],
+          "fetched": [
+            "https://one.example.org/"
+          ],
+          "rejected": [
+            [
+              "scout_queue_intake_identity",
+              null
+            ]
+          ],
+          "ticketResults": [],
+          "evidence": [],
+          "externalAttempts": 0,
+          "proof": [],
+          "holds": []
+        }
+      },
+      "floor-numeric": {
+        "before": {
+          "passed": true,
+          "status": "scope_exhausted",
+          "reason": "scope_exhausted",
+          "attempts": 1,
+          "admissions": 0,
+          "handoffs": 0,
+          "prospects": 0,
+          "outbound": 0,
+          "searches": 1,
+          "hunter": 0,
+          "bouncer": 0,
+          "companies": [],
+          "fetched": [
+            "https://one.example.org/"
+          ],
+          "rejected": [
+            [
+              "scout_queue_intake_identity",
+              null
+            ]
+          ],
+          "ticketResults": [],
+          "evidence": [],
+          "externalAttempts": 0,
+          "proof": [],
+          "holds": []
+        },
+        "afterBothRuns": {
+          "passed": true,
+          "status": "scope_exhausted",
+          "reason": "scope_exhausted",
+          "attempts": 1,
+          "admissions": 0,
+          "handoffs": 0,
+          "prospects": 0,
+          "outbound": 0,
+          "searches": 1,
+          "hunter": 0,
+          "bouncer": 0,
+          "companies": [],
+          "fetched": [
+            "https://one.example.org/"
+          ],
+          "rejected": [
+            [
+              "scout_queue_intake_identity",
+              null
+            ]
+          ],
+          "ticketResults": [],
+          "evidence": [],
+          "externalAttempts": 0,
+          "proof": [],
+          "holds": []
+        }
+      },
+      "floor-words": {
+        "before": {
+          "passed": false,
+          "status": "replenished",
+          "reason": "verified_internal_handoff",
+          "attempts": 1,
+          "admissions": 1,
+          "handoffs": 1,
+          "prospects": 1,
+          "outbound": 0,
+          "searches": 1,
+          "hunter": 1,
+          "bouncer": 1,
+          "companies": [
+            "Maple Works"
+          ],
+          "fetched": [
+            "https://one.example.org/",
+            "https://one.example.org/"
+          ],
+          "rejected": [],
+          "ticketResults": [],
+          "evidence": [
+            "Maple Works operates a manufacturing facility at 44 Elm Street Floor 1, Manchester, NH 03101.",
+            "Our facilities director manages janitorial contracts.",
+            "Our facility is on the second floor."
+          ],
+          "externalAttempts": 0,
+          "proof": [
+            {
+              "verified": true,
+              "company": "Maple Works",
+              "atomic": true
+            }
+          ],
+          "holds": []
+        },
+        "afterBothRuns": {
+          "passed": true,
+          "status": "scope_exhausted",
+          "reason": "scope_exhausted",
+          "attempts": 1,
+          "admissions": 0,
+          "handoffs": 0,
+          "prospects": 0,
+          "outbound": 0,
+          "searches": 1,
+          "hunter": 0,
+          "bouncer": 0,
+          "companies": [],
+          "fetched": [
+            "https://one.example.org/"
+          ],
+          "rejected": [
+            [
+              "scout_queue_intake_identity",
+              null
+            ]
+          ],
+          "ticketResults": [],
+          "evidence": [],
+          "externalAttempts": 0,
+          "proof": [],
+          "holds": []
+        }
+      },
+      "prior-claims": {
+        "before": {
+          "passed": false,
+          "status": "zero_yield",
+          "reason": "candidate_scan_limit",
+          "attempts": 5,
+          "admissions": 0,
+          "handoffs": 0,
+          "prospects": 0,
+          "outbound": 0,
+          "searches": 1,
+          "hunter": 0,
+          "bouncer": 0,
+          "companies": [],
+          "fetched": [],
+          "rejected": [
+            [
+              "scout_queue_intake_history",
+              [
+                "discovery_work_not_unattempted_pending"
+              ]
+            ],
+            [
+              "scout_queue_intake_history",
+              [
+                "discovery_work_not_unattempted_pending"
+              ]
+            ],
+            [
+              "scout_queue_intake_history",
+              [
+                "discovery_work_not_unattempted_pending"
+              ]
+            ],
+            [
+              "scout_queue_intake_history",
+              [
+                "discovery_work_not_unattempted_pending"
+              ]
+            ],
+            [
+              "scout_queue_intake_history",
+              [
+                "discovery_work_not_unattempted_pending"
+              ]
+            ]
+          ],
+          "ticketResults": [],
+          "evidence": [],
+          "externalAttempts": 0,
+          "proof": [],
+          "holds": []
+        },
+        "afterBothRuns": {
+          "passed": true,
+          "status": "replenished",
+          "reason": "verified_internal_handoff",
+          "attempts": 1,
+          "admissions": 1,
+          "handoffs": 1,
+          "prospects": 1,
+          "outbound": 0,
+          "searches": 1,
+          "hunter": 1,
+          "bouncer": 1,
+          "companies": [
+            "Cedar Works"
+          ],
+          "fetched": [
+            "https://two.example.org/",
+            "https://two.example.org/"
+          ],
+          "rejected": [
+            [
+              "scout_queue_intake_history",
+              [
+                "discovery_work_not_unattempted_pending"
+              ]
+            ],
+            [
+              "scout_queue_intake_history",
+              [
+                "discovery_work_not_unattempted_pending"
+              ]
+            ],
+            [
+              "scout_queue_intake_history",
+              [
+                "discovery_work_not_unattempted_pending"
+              ]
+            ],
+            [
+              "scout_queue_intake_history",
+              [
+                "discovery_work_not_unattempted_pending"
+              ]
+            ],
+            [
+              "scout_queue_intake_history",
+              [
+                "discovery_work_not_unattempted_pending"
+              ]
+            ]
+          ],
+          "ticketResults": [],
+          "evidence": [
+            "Cedar Works operates a manufacturing facility at 55 Elm Street, Manchester, NH 03101.",
+            "Our facilities director manages janitorial contracts."
+          ],
+          "externalAttempts": 0,
+          "proof": [
+            {
+              "verified": true,
+              "company": "Cedar Works",
+              "atomic": true
+            }
+          ],
+          "holds": []
+        }
+      },
+      "prior-review-keys": {
+        "before": {
+          "passed": false,
+          "status": "zero_yield",
+          "reason": "candidate_scan_limit",
+          "attempts": 5,
+          "admissions": 0,
+          "handoffs": 0,
+          "prospects": 0,
+          "outbound": 0,
+          "searches": 1,
+          "hunter": 0,
+          "bouncer": 0,
+          "companies": [],
+          "fetched": [],
+          "rejected": [
+            [
+              "scout_queue_intake_history",
+              [
+                "discovery_operator_review"
+              ]
+            ],
+            [
+              "scout_queue_intake_history",
+              [
+                "discovery_operator_review"
+              ]
+            ],
+            [
+              "scout_queue_intake_history",
+              [
+                "discovery_operator_review"
+              ]
+            ],
+            [
+              "scout_queue_intake_history",
+              [
+                "discovery_operator_review"
+              ]
+            ],
+            [
+              "scout_queue_intake_history",
+              [
+                "discovery_operator_review"
+              ]
+            ]
+          ],
+          "ticketResults": [],
+          "evidence": [],
+          "externalAttempts": 0,
+          "proof": [],
+          "holds": []
+        },
+        "afterBothRuns": {
+          "passed": true,
+          "status": "replenished",
+          "reason": "verified_internal_handoff",
+          "attempts": 1,
+          "admissions": 1,
+          "handoffs": 1,
+          "prospects": 1,
+          "outbound": 0,
+          "searches": 1,
+          "hunter": 1,
+          "bouncer": 1,
+          "companies": [
+            "Cedar Works"
+          ],
+          "fetched": [
+            "https://two.example.org/",
+            "https://two.example.org/"
+          ],
+          "rejected": [
+            [
+              "scout_queue_intake_history",
+              [
+                "discovery_operator_review"
+              ]
+            ],
+            [
+              "scout_queue_intake_history",
+              [
+                "discovery_operator_review"
+              ]
+            ],
+            [
+              "scout_queue_intake_history",
+              [
+                "discovery_operator_review"
+              ]
+            ],
+            [
+              "scout_queue_intake_history",
+              [
+                "discovery_operator_review"
+              ]
+            ],
+            [
+              "scout_queue_intake_history",
+              [
+                "discovery_operator_review"
+              ]
+            ]
+          ],
+          "ticketResults": [],
+          "evidence": [
+            "Cedar Works operates a manufacturing facility at 55 Elm Street, Manchester, NH 03101.",
+            "Our facilities director manages janitorial contracts."
+          ],
+          "externalAttempts": 0,
+          "proof": [
+            {
+              "verified": true,
+              "company": "Cedar Works",
+              "atomic": true
+            }
+          ],
+          "holds": []
+        }
+      },
+      "aliases-suite": {
+        "before": {
+          "passed": true,
+          "status": "replenished",
+          "reason": "verified_internal_handoff",
+          "attempts": 1,
+          "admissions": 1,
+          "handoffs": 1,
+          "prospects": 1,
+          "outbound": 0,
+          "searches": 1,
+          "hunter": 1,
+          "bouncer": 1,
+          "companies": [
+            "Cedar Works"
+          ],
+          "fetched": [
+            "https://two.example.org/",
+            "https://two.example.org/"
+          ],
+          "rejected": [],
+          "ticketResults": [],
+          "evidence": [
+            "Cedar Works operates a manufacturing facility at 55 Elm Street, Manchester, NH 03101.",
+            "Our facilities director manages janitorial contracts."
+          ],
+          "externalAttempts": 0,
+          "proof": [
+            {
+              "verified": true,
+              "company": "Cedar Works",
+              "atomic": true
+            }
+          ],
+          "holds": [
+            "unresolved_provider_identity",
+            "unresolved_provider_identity",
+            "unresolved_provider_identity",
+            "unresolved_provider_identity",
+            "unresolved_provider_identity"
+          ]
+        },
+        "afterBothRuns": {
+          "passed": true,
+          "status": "replenished",
+          "reason": "verified_internal_handoff",
+          "attempts": 1,
+          "admissions": 1,
+          "handoffs": 1,
+          "prospects": 1,
+          "outbound": 0,
+          "searches": 1,
+          "hunter": 1,
+          "bouncer": 1,
+          "companies": [
+            "Cedar Works"
+          ],
+          "fetched": [
+            "https://two.example.org/",
+            "https://two.example.org/"
+          ],
+          "rejected": [],
+          "ticketResults": [],
+          "evidence": [
+            "Cedar Works operates a manufacturing facility at 55 Elm Street, Manchester, NH 03101.",
+            "Our facilities director manages janitorial contracts."
+          ],
+          "externalAttempts": 0,
+          "proof": [
+            {
+              "verified": true,
+              "company": "Cedar Works",
+              "atomic": true
+            }
+          ],
+          "holds": [
+            "unresolved_provider_identity",
+            "unresolved_provider_identity",
+            "unresolved_provider_identity",
+            "unresolved_provider_identity",
+            "unresolved_provider_identity"
+          ]
+        }
+      },
+      "aliases-city": {
+        "before": {
+          "passed": false,
+          "status": "replenished",
+          "reason": "verified_internal_handoff",
+          "attempts": 2,
+          "admissions": 1,
+          "handoffs": 1,
+          "prospects": 1,
+          "outbound": 0,
+          "searches": 1,
+          "hunter": 1,
+          "bouncer": 1,
+          "companies": [
+            "Cedar Works"
+          ],
+          "fetched": [
+            "https://one.example.org/",
+            "https://two.example.org/",
+            "https://two.example.org/"
+          ],
+          "rejected": [
+            [
+              "scout_queue_source_unavailable",
+              null
+            ]
+          ],
+          "ticketResults": [],
+          "evidence": [
+            "Cedar Works operates a manufacturing facility at 55 Elm Street, Manchester, NH 03101.",
+            "Our facilities director manages janitorial contracts."
+          ],
+          "externalAttempts": 0,
+          "proof": [
+            {
+              "verified": true,
+              "company": "Cedar Works",
+              "atomic": true
+            }
+          ],
+          "holds": [
+            "unresolved_provider_identity",
+            "unresolved_provider_identity",
+            "unresolved_provider_identity",
+            "unresolved_provider_identity"
+          ]
+        },
+        "afterBothRuns": {
+          "passed": true,
+          "status": "replenished",
+          "reason": "verified_internal_handoff",
+          "attempts": 1,
+          "admissions": 1,
+          "handoffs": 1,
+          "prospects": 1,
+          "outbound": 0,
+          "searches": 1,
+          "hunter": 1,
+          "bouncer": 1,
+          "companies": [
+            "Cedar Works"
+          ],
+          "fetched": [
+            "https://two.example.org/",
+            "https://two.example.org/"
+          ],
+          "rejected": [],
+          "ticketResults": [],
+          "evidence": [
+            "Cedar Works operates a manufacturing facility at 55 Elm Street, Manchester, NH 03101.",
+            "Our facilities director manages janitorial contracts."
+          ],
+          "externalAttempts": 0,
+          "proof": [
+            {
+              "verified": true,
+              "company": "Cedar Works",
+              "atomic": true
+            }
+          ],
+          "holds": [
+            "unresolved_provider_identity",
+            "unresolved_provider_identity",
+            "unresolved_provider_identity",
+            "unresolved_provider_identity",
+            "unresolved_provider_identity"
+          ]
+        }
+      },
+      "ticket-suite": {
+        "before": {
+          "passed": true,
+          "summary": {
+            "available": true,
+            "total": 2,
+            "due": 0,
+            "claimed": 0
+          },
+          "ticketResults": [
+            {
+              "due": 0,
+              "claims": 0,
+              "ids": []
+            }
+          ],
+          "outbound": 0,
+          "externalAttempts": 0
+        },
+        "afterBothRuns": {
+          "passed": true,
+          "summary": {
+            "available": true,
+            "total": 2,
+            "due": 0,
+            "claimed": 0
+          },
+          "ticketResults": [
+            {
+              "due": 0,
+              "claims": 0,
+              "ids": []
+            }
+          ],
+          "outbound": 0,
+          "externalAttempts": 0
+        }
+      },
+      "ticket-city": {
+        "before": {
+          "passed": false,
+          "summary": {
+            "available": true,
+            "total": 2,
+            "due": 1,
+            "claimed": 0
+          },
+          "ticketResults": [
+            {
+              "due": 1,
+              "claims": 1,
+              "ids": [
+                "new-place"
+              ]
+            }
+          ],
+          "outbound": 0,
+          "externalAttempts": 0
+        },
+        "afterBothRuns": {
+          "passed": true,
+          "summary": {
+            "available": true,
+            "total": 2,
+            "due": 0,
+            "claimed": 0
+          },
+          "ticketResults": [
+            {
+              "due": 0,
+              "claims": 0,
+              "ids": []
+            }
+          ],
+          "outbound": 0,
+          "externalAttempts": 0
+        }
+      }
+    }
+  }
+}

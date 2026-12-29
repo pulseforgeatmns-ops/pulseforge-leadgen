@@ -215,18 +215,31 @@ test('authorized Scout backlog recovery re-processes only approved persisted tic
     assert.equal((await x.recovery.inspect(pool, x.manifest)).outcome, 'stopped');
   });
 
-  await scenario('ownership collision defers the owned business instead of queueing it', async () => {
+  await scenario('ownership collision excludes the owned business before claim and preserves every other approved queue outcome', async () => {
     const x = await fixture(); await x.install();
     const raw = x.f.raw[3];
     const company = (await pool.query("INSERT INTO companies(id,client_id,name,domain,website) VALUES($1,10,$2,$3,$4) RETURNING id",
       [`owned-${x.manifest.approvalRef}`, raw.companyName, raw.website, `https://${raw.website}`])).rows[0];
     await pool.query("INSERT INTO prospects(id,company_id,client_id,email,last_contacted_at) VALUES($1,$2,10,$3,now()-interval '2 days')",
       [`owned-prospect-${x.manifest.approvalRef}`, company.id, `owner@${raw.website}`]);
+    const key = require('../services/scoutCandidateTickets').candidateKey(raw);
+    const untouched = (await x.work()).find(row => row.candidate_key === key);
+    const preview = await x.recovery.preview(pool, x.manifest);
+    assert.equal(preview.eligibleCandidates, 19);
+    assert.equal(preview.candidates.find(c => c.candidateKey === key).reason, 'ownership');
     const result = await x.execute();
-    assert.equal(result.totals.completed, 20); assert.equal(result.totals.queued, 19); assert.equal(result.totals.queuedVerifiedDownstream, 19);
+    assert.equal(result.status, 'completed');
     assert.equal(result.admitted, 19);
-    const owned = result.candidates.filter(c => c.reason !== 'queued');
-    assert.equal(owned.length, 1); assert.equal(owned[0].state, 'deferred'); assert.match(owned[0].reason, /ownership|contact_policy|already_usable/);
+    const receipt = await x.recovery.inspect(pool, x.manifest);
+    for (const totals of [result.totals,receipt.totals]) {
+      for (const field of ['claimed','completed','queued','queuedVerifiedDownstream']) assert.equal(totals[field],19);
+    }
+    assert.deepEqual(receipt.skipped,[{candidateKey:key,reason:'ownership'}]);
+    assert.equal(receipt.candidates.length + receipt.skipped.length,20);
+    assert.ok(receipt.candidates.every(c=>c.reason==='queued' && c.downstream.verified));
+    assert.equal(untouched.attempts,0);
+    assert.deepEqual((await x.work()).find(row=>row.candidate_key===key),untouched);
+    assert.equal(await n('SELECT count(*)::int n FROM scout_unenriched'),19);
     assert.equal(await n('SELECT count(*)::int n FROM scout_unenriched WHERE domain=$1', [raw.website]), 0, 'owned business never queued');
   });
 

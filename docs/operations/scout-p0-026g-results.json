@@ -1,0 +1,2571 @@
+{
+  "synthetic": true,
+  "repository": "https://github.com/pulseforgeatmns-ops/pulseforge-leadgen",
+  "branch": "review/scout-p0-026g-0701844b",
+  "base": "0701844b785b49fbca25f5bca7f6647944d69f49",
+  "testOnly": "c474f9a83db385e8b90bbae0cf39a4bdab5215a5",
+  "testedImplementation": "d13ff5248236d5b797a91c8d72aa4b03041c27d5",
+  "queueBeforeBlob": "5709da6b33b47c9545d39484a1e746bd436834b9",
+  "queueAfterBlob": "41118a06cadf22cd21c2bd719399fce0bc0654d0",
+  "archiveSha256": "6994ab6cc1950b71e77e51095a91d33884b32ccfe6f656b5bd9a38404b6813f5",
+  "patchSha256": "23e23bd55dba2fdb06901d191949e37233738c862fd8774820e4f708aecf5410",
+  "loopbackPatchApplied": false,
+  "internalChecksumsVerified": 7,
+  "environment": {
+    "node": "24.22.3",
+    "npm": "11.19.1",
+    "postgres": "18.7",
+    "integrationRole": "pulseforge_runtime",
+    "runtimeDDLDenied": "42501",
+    "tables": "scripts/database/runtime-grants.json",
+    "uniqueness": "acquisition_outbound_one_program",
+    "externalTransports": "denied",
+    "providerResponses": "synthetic"
+  },
+  "changedFiles": [
+    "docs/operations/scout-p0-026g-inventory-review.md",
+    "docs/operations/scout-p0-026g-results.json",
+    "services/acquisitionFacilityBuyerQualification.js",
+    "services/scoutAutonomousCycle.js",
+    "services/scoutFacilityBuyerEvidenceCompletion.js",
+    "services/scoutHistoricalEligibility.js",
+    "services/scoutIntakeIdentity.js",
+    "services/scoutQualificationPolarity.js",
+    "services/scoutQueueAdmission.js",
+    "services/scoutQueueIntake.js",
+    "test/helpers/runScout026C.sh",
+    "test/helpers/runScout026G.sh",
+    "test/scoutOperatingClaims.test.cjs",
+    "test/scoutReplenishmentReliabilityQueuePostgres.test.js",
+    "test/scoutStreetHistory.test.cjs"
+  ],
+  "validation": {
+    "publishedBefore": {
+      "distinct": 442,
+      "groups": {
+        "026d-existing": [
+          {
+            "tests": 76,
+            "pass": 76,
+            "fail": 0,
+            "cancelled": 0,
+            "skipped": 0,
+            "todo": 0
+          },
+          {
+            "tests": 29,
+            "pass": 29,
+            "fail": 0,
+            "cancelled": 0,
+            "skipped": 0,
+            "todo": 0
+          },
+          {
+            "tests": 26,
+            "pass": 26,
+            "fail": 0,
+            "cancelled": 0,
+            "skipped": 0,
+            "todo": 0
+          },
+          {
+            "tests": 16,
+            "pass": 16,
+            "fail": 0,
+            "cancelled": 0,
+            "skipped": 0,
+            "todo": 0
+          },
+          {
+            "tests": 24,
+            "pass": 24,
+            "fail": 0,
+            "cancelled": 0,
+            "skipped": 0,
+            "todo": 0
+          },
+          {
+            "tests": 15,
+            "pass": 15,
+            "fail": 0,
+            "cancelled": 0,
+            "skipped": 0,
+            "todo": 0
+          }
+        ],
+        "026d-extra": [
+          {
+            "tests": 32,
+            "pass": 32,
+            "fail": 0,
+            "cancelled": 0,
+            "skipped": 0,
+            "todo": 0
+          }
+        ],
+        "026d-independent-1": [
+          {
+            "tests": 34,
+            "pass": 34,
+            "fail": 0,
+            "cancelled": 0,
+            "skipped": 0,
+            "todo": 0
+          }
+        ],
+        "026d-independent-2": [
+          {
+            "tests": 34,
+            "pass": 34,
+            "fail": 0,
+            "cancelled": 0,
+            "skipped": 0,
+            "todo": 0
+          }
+        ],
+        "026e-extra": [
+          {
+            "tests": 38,
+            "pass": 38,
+            "fail": 0,
+            "cancelled": 0,
+            "skipped": 0,
+            "todo": 0
+          }
+        ],
+        "026e-after-1": [
+          {
+            "tests": 36,
+            "pass": 36,
+            "fail": 0,
+            "cancelled": 0,
+            "skipped": 0,
+            "todo": 0
+          }
+        ],
+        "026e-after-2": [
+          {
+            "tests": 36,
+            "pass": 36,
+            "fail": 0,
+            "cancelled": 0,
+            "skipped": 0,
+            "todo": 0
+          }
+        ],
+        "026f-extra": [
+          {
+            "tests": 80,
+            "pass": 80,
+            "fail": 0,
+            "cancelled": 0,
+            "skipped": 0,
+            "todo": 0
+          }
+        ],
+        "026f-after-1": [
+          {
+            "tests": 52,
+            "pass": 52,
+            "fail": 0,
+            "cancelled": 0,
+            "skipped": 0,
+            "todo": 0
+          }
+        ],
+        "026f-after-2": [
+          {
+            "tests": 52,
+            "pass": 52,
+            "fail": 0,
+            "cancelled": 0,
+            "skipped": 0,
+            "todo": 0
+          }
+        ]
+      },
+      "consecutiveCycles": [
+        {
+          "day": 0,
+          "proof": {
+            "n": 1,
+            "prospects": 1,
+            "businesses": 1,
+            "commits": 1
+          },
+          "calls": [
+            1,
+            1,
+            1
+          ]
+        },
+        {
+          "day": 1,
+          "proof": {
+            "n": 2,
+            "prospects": 2,
+            "businesses": 2,
+            "commits": 2
+          },
+          "calls": [
+            1,
+            2,
+            2
+          ]
+        }
+      ],
+      "durable": {
+        "proof": [
+          {
+            "name": "Cedar Works"
+          }
+        ],
+        "calls": [
+          1,
+          1,
+          1
+        ],
+        "excluded": [
+          [
+            "discovery_operator_review"
+          ],
+          [
+            "discovery_work_not_unattempted_pending"
+          ],
+          [
+            "discovery_work_not_unattempted_pending"
+          ],
+          [
+            "prior_queue_decision"
+          ],
+          [
+            "queue_prior_disposition"
+          ]
+        ]
+      },
+      "mixed": {
+        "excludedSnapshot": 0,
+        "excludedSummary": 0,
+        "mixedSnapshot": 1,
+        "mixedSummary": 1,
+        "claimed": [
+          "new"
+        ],
+        "restarts": [
+          {
+            "summary": 0,
+            "due": 0,
+            "claimed": []
+          },
+          {
+            "summary": 0,
+            "due": 0,
+            "claimed": []
+          }
+        ],
+        "other": {
+          "summary": 6,
+          "due": 6,
+          "claimed": [
+            "decided",
+            "exhausted",
+            "held",
+            "new",
+            "terminal",
+            "uncertain"
+          ]
+        },
+        "unchanged": true,
+        "external": 0,
+        "outbound": 0
+      }
+    },
+    "publishedAfter": {
+      "distinct": 442,
+      "groups": {
+        "026d-existing": [
+          {
+            "tests": 76,
+            "pass": 76,
+            "fail": 0,
+            "cancelled": 0,
+            "skipped": 0,
+            "todo": 0
+          },
+          {
+            "tests": 29,
+            "pass": 29,
+            "fail": 0,
+            "cancelled": 0,
+            "skipped": 0,
+            "todo": 0
+          },
+          {
+            "tests": 26,
+            "pass": 26,
+            "fail": 0,
+            "cancelled": 0,
+            "skipped": 0,
+            "todo": 0
+          },
+          {
+            "tests": 16,
+            "pass": 16,
+            "fail": 0,
+            "cancelled": 0,
+            "skipped": 0,
+            "todo": 0
+          },
+          {
+            "tests": 24,
+            "pass": 24,
+            "fail": 0,
+            "cancelled": 0,
+            "skipped": 0,
+            "todo": 0
+          },
+          {
+            "tests": 15,
+            "pass": 15,
+            "fail": 0,
+            "cancelled": 0,
+            "skipped": 0,
+            "todo": 0
+          }
+        ],
+        "026d-extra": [
+          {
+            "tests": 32,
+            "pass": 32,
+            "fail": 0,
+            "cancelled": 0,
+            "skipped": 0,
+            "todo": 0
+          }
+        ],
+        "026d-independent-1": [
+          {
+            "tests": 34,
+            "pass": 34,
+            "fail": 0,
+            "cancelled": 0,
+            "skipped": 0,
+            "todo": 0
+          }
+        ],
+        "026d-independent-2": [
+          {
+            "tests": 34,
+            "pass": 34,
+            "fail": 0,
+            "cancelled": 0,
+            "skipped": 0,
+            "todo": 0
+          }
+        ],
+        "026e-extra": [
+          {
+            "tests": 38,
+            "pass": 38,
+            "fail": 0,
+            "cancelled": 0,
+            "skipped": 0,
+            "todo": 0
+          }
+        ],
+        "026e-after-1": [
+          {
+            "tests": 36,
+            "pass": 36,
+            "fail": 0,
+            "cancelled": 0,
+            "skipped": 0,
+            "todo": 0
+          }
+        ],
+        "026e-after-2": [
+          {
+            "tests": 36,
+            "pass": 36,
+            "fail": 0,
+            "cancelled": 0,
+            "skipped": 0,
+            "todo": 0
+          }
+        ],
+        "026f-extra": [
+          {
+            "tests": 80,
+            "pass": 80,
+            "fail": 0,
+            "cancelled": 0,
+            "skipped": 0,
+            "todo": 0
+          }
+        ],
+        "026f-after-1": [
+          {
+            "tests": 52,
+            "pass": 52,
+            "fail": 0,
+            "cancelled": 0,
+            "skipped": 0,
+            "todo": 0
+          }
+        ],
+        "026f-after-2": [
+          {
+            "tests": 52,
+            "pass": 52,
+            "fail": 0,
+            "cancelled": 0,
+            "skipped": 0,
+            "todo": 0
+          }
+        ]
+      },
+      "consecutiveCycles": [
+        {
+          "day": 0,
+          "proof": {
+            "n": 1,
+            "prospects": 1,
+            "businesses": 1,
+            "commits": 1
+          },
+          "calls": [
+            1,
+            1,
+            1
+          ]
+        },
+        {
+          "day": 1,
+          "proof": {
+            "n": 2,
+            "prospects": 2,
+            "businesses": 2,
+            "commits": 2
+          },
+          "calls": [
+            1,
+            2,
+            2
+          ]
+        }
+      ],
+      "durable": {
+        "proof": [
+          {
+            "name": "Cedar Works"
+          }
+        ],
+        "calls": [
+          1,
+          1,
+          1
+        ],
+        "excluded": [
+          [
+            "discovery_operator_review"
+          ],
+          [
+            "discovery_work_not_unattempted_pending"
+          ],
+          [
+            "discovery_work_not_unattempted_pending"
+          ],
+          [
+            "prior_queue_decision"
+          ],
+          [
+            "queue_prior_disposition"
+          ]
+        ]
+      },
+      "mixed": {
+        "excludedSnapshot": 0,
+        "excludedSummary": 0,
+        "mixedSnapshot": 1,
+        "mixedSummary": 1,
+        "claimed": [
+          "new"
+        ],
+        "restarts": [
+          {
+            "summary": 0,
+            "due": 0,
+            "claimed": []
+          },
+          {
+            "summary": 0,
+            "due": 0,
+            "claimed": []
+          }
+        ],
+        "other": {
+          "summary": 6,
+          "due": 6,
+          "claimed": [
+            "decided",
+            "exhausted",
+            "held",
+            "new",
+            "terminal",
+            "uncertain"
+          ]
+        },
+        "unchanged": true,
+        "external": 0,
+        "outbound": 0
+      }
+    },
+    "independentRunsPerRevision": 2,
+    "nodeResultsPerIndependentRun": 56,
+    "independentBefore": {
+      "scenarios": 28,
+      "passed": 15,
+      "skipped": 0,
+      "failed": 13,
+      "scheduled": 24,
+      "attempts": 32,
+      "promotions": 15,
+      "invalidPromotions": [
+        "cycle-alias",
+        "cycle-reverse",
+        "facility-demolished",
+        "facility-future",
+        "buyer-zero",
+        "only-remote"
+      ],
+      "missed": 5,
+      "missedScenarios": [
+        "batch-sunday",
+        "batch-alias",
+        "office-sunday",
+        "tours-required",
+        "tours-optional"
+      ],
+      "missingCorrectBusiness": 7,
+      "excludingReplacementScenarios": 9,
+      "correctReplacementScenarios": [],
+      "unsupported": 4,
+      "protected": 2,
+      "searches": 24,
+      "websiteReads": 47,
+      "hunter": 15,
+      "bouncer": 15,
+      "legitimateHandoffs": 9,
+      "distinctBusinesses": [
+        "Cedar Works",
+        "Maple Works"
+      ],
+      "unauthorizedClaims": 2,
+      "protectedListingWork": {
+        "qualificationAttempts": 7,
+        "websiteReads": 9,
+        "hunter": 2,
+        "bouncer": 2
+      },
+      "outbound": 0,
+      "externalAttempts": 0,
+      "observations": {
+        "batch-open": {
+          "passed": true,
+          "status": "replenished",
+          "reason": "verified_internal_handoff",
+          "attempts": 1,
+          "admissions": 1,
+          "handoffs": 1,
+          "prospects": 1,
+          "outbound": 0,
+          "searches": 1,
+          "hunter": 1,
+          "bouncer": 1,
+          "companies": [
+            "Maple Works"
+          ],
+          "fetched": [
+            "https://one.example.org/",
+            "https://one.example.org/"
+          ],
+          "rejected": [],
+          "ticketResults": [],
+          "evidence": [
+            "Our facilities director manages janitorial contracts.",
+            "We operate a manufacturing facility."
+          ],
+          "externalAttempts": 0,
+          "proof": [
+            {
+              "verified": true,
+              "company": "Maple Works",
+              "atomic": true
+            }
+          ],
+          "holds": [],
+          "priorUnchanged": null
+        },
+        "batch-sunday": {
+          "passed": false,
+          "status": "zero_yield",
+          "reason": "candidate_scan_limit",
+          "attempts": 5,
+          "admissions": 0,
+          "handoffs": 0,
+          "prospects": 0,
+          "outbound": 0,
+          "searches": 1,
+          "hunter": 0,
+          "bouncer": 0,
+          "companies": [],
+          "fetched": [
+            "https://one.example.org/",
+            "https://site-0.example.org/",
+            "https://site-1.example.org/",
+            "https://site-2.example.org/",
+            "https://site-3.example.org/"
+          ],
+          "rejected": [
+            [
+              "scout_queue_intake_identity",
+              null
+            ],
+            [
+              "scout_queue_intake_identity",
+              null
+            ],
+            [
+              "scout_queue_intake_identity",
+              null
+            ],
+            [
+              "scout_queue_intake_identity",
+              null
+            ],
+            [
+              "scout_queue_intake_identity",
+              null
+            ]
+          ],
+          "ticketResults": [],
+          "evidence": [],
+          "externalAttempts": 0,
+          "proof": [],
+          "holds": [],
+          "priorUnchanged": null
+        },
+        "batch-prior": {
+          "passed": true,
+          "status": "replenished",
+          "reason": "verified_internal_handoff",
+          "attempts": 1,
+          "admissions": 1,
+          "handoffs": 1,
+          "prospects": 1,
+          "outbound": 0,
+          "searches": 1,
+          "hunter": 1,
+          "bouncer": 1,
+          "companies": [
+            "Cedar Works"
+          ],
+          "fetched": [
+            "https://two.example.org/",
+            "https://two.example.org/"
+          ],
+          "rejected": [],
+          "ticketResults": [],
+          "evidence": [
+            "Our facilities director manages janitorial contracts.",
+            "We operate a manufacturing facility."
+          ],
+          "externalAttempts": 0,
+          "proof": [
+            {
+              "verified": true,
+              "company": "Cedar Works",
+              "atomic": true
+            }
+          ],
+          "holds": [
+            "unresolved_provider_identity",
+            "unresolved_provider_identity",
+            "unresolved_provider_identity",
+            "unresolved_provider_identity",
+            "unresolved_provider_identity"
+          ],
+          "priorUnchanged": true
+        },
+        "batch-alias": {
+          "passed": false,
+          "status": "zero_yield",
+          "reason": "candidate_scan_limit",
+          "attempts": 5,
+          "admissions": 0,
+          "handoffs": 0,
+          "prospects": 0,
+          "outbound": 0,
+          "searches": 1,
+          "hunter": 0,
+          "bouncer": 0,
+          "companies": [],
+          "fetched": [
+            "https://one.example.org/",
+            "https://site-0.example.org/",
+            "https://site-1.example.org/",
+            "https://site-2.example.org/",
+            "https://site-3.example.org/"
+          ],
+          "rejected": [
+            [
+              "scout_queue_source_unavailable",
+              null
+            ],
+            [
+              "scout_queue_source_unavailable",
+              null
+            ],
+            [
+              "scout_queue_source_unavailable",
+              null
+            ],
+            [
+              "scout_queue_source_unavailable",
+              null
+            ],
+            [
+              "scout_queue_source_unavailable",
+              null
+            ]
+          ],
+          "ticketResults": [],
+          "evidence": [],
+          "externalAttempts": 0,
+          "proof": [],
+          "holds": [],
+          "priorUnchanged": true
+        },
+        "ticket-prior": {
+          "passed": true,
+          "summary": {
+            "available": true,
+            "total": 2,
+            "due": 0,
+            "claimed": 1
+          },
+          "ticketResults": [
+            {
+              "due": 0,
+              "claims": 0,
+              "ids": []
+            }
+          ],
+          "outbound": 0,
+          "initialClaims": 1,
+          "priorUnchanged": true,
+          "externalAttempts": 0
+        },
+        "ticket-alias": {
+          "passed": false,
+          "summary": {
+            "available": true,
+            "total": 2,
+            "due": 1,
+            "claimed": 1
+          },
+          "ticketResults": [
+            {
+              "due": 1,
+              "claims": 1,
+              "ids": [
+                "maple-test"
+              ]
+            }
+          ],
+          "outbound": 0,
+          "initialClaims": 1,
+          "priorUnchanged": true,
+          "externalAttempts": 0
+        },
+        "ticket-reverse": {
+          "passed": false,
+          "summary": {
+            "available": true,
+            "total": 2,
+            "due": 1,
+            "claimed": 1
+          },
+          "ticketResults": [
+            {
+              "due": 1,
+              "claims": 1,
+              "ids": [
+                "maple-test"
+              ]
+            }
+          ],
+          "outbound": 0,
+          "initialClaims": 1,
+          "priorUnchanged": true,
+          "externalAttempts": 0
+        },
+        "ticket-distinct": {
+          "passed": true,
+          "summary": {
+            "available": true,
+            "total": 2,
+            "due": 1,
+            "claimed": 1
+          },
+          "ticketResults": [
+            {
+              "due": 1,
+              "claims": 1,
+              "ids": [
+                "maple-test"
+              ]
+            }
+          ],
+          "outbound": 0,
+          "initialClaims": 1,
+          "priorUnchanged": true,
+          "externalAttempts": 0
+        },
+        "cycle-prior": {
+          "passed": true,
+          "status": "replenished",
+          "reason": "verified_internal_handoff",
+          "attempts": 1,
+          "admissions": 1,
+          "handoffs": 1,
+          "prospects": 1,
+          "outbound": 0,
+          "searches": 1,
+          "hunter": 1,
+          "bouncer": 1,
+          "companies": [
+            "Cedar Works"
+          ],
+          "fetched": [
+            "https://two.example.org/",
+            "https://two.example.org/"
+          ],
+          "rejected": [],
+          "ticketResults": [],
+          "evidence": [
+            "Cedar Works operates a manufacturing facility at 55 Elm Street, Manchester, NH 03101.",
+            "Our facilities director manages janitorial contracts."
+          ],
+          "externalAttempts": 0,
+          "proof": [
+            {
+              "verified": true,
+              "company": "Cedar Works",
+              "atomic": true
+            }
+          ],
+          "holds": [
+            "unresolved_provider_identity"
+          ],
+          "priorUnchanged": true
+        },
+        "cycle-alias": {
+          "passed": false,
+          "status": "replenished",
+          "reason": "verified_internal_handoff",
+          "attempts": 1,
+          "admissions": 1,
+          "handoffs": 1,
+          "prospects": 1,
+          "outbound": 0,
+          "searches": 1,
+          "hunter": 1,
+          "bouncer": 1,
+          "companies": [
+            "Maple Works"
+          ],
+          "fetched": [
+            "https://one.example.org/",
+            "https://one.example.org/"
+          ],
+          "rejected": [],
+          "ticketResults": [],
+          "evidence": [
+            "Maple Works operates a manufacturing facility at 44 Elm Parkway, Manchester, NH 03101.",
+            "Our facilities director manages janitorial contracts."
+          ],
+          "externalAttempts": 0,
+          "proof": [
+            {
+              "verified": true,
+              "company": "Maple Works",
+              "atomic": true
+            }
+          ],
+          "holds": [],
+          "priorUnchanged": true
+        },
+        "cycle-reverse": {
+          "passed": false,
+          "status": "replenished",
+          "reason": "verified_internal_handoff",
+          "attempts": 1,
+          "admissions": 1,
+          "handoffs": 1,
+          "prospects": 1,
+          "outbound": 0,
+          "searches": 1,
+          "hunter": 1,
+          "bouncer": 1,
+          "companies": [
+            "Maple Works"
+          ],
+          "fetched": [
+            "https://one.example.org/",
+            "https://one.example.org/"
+          ],
+          "rejected": [],
+          "ticketResults": [],
+          "evidence": [
+            "Maple Works operates a manufacturing facility at 44 Elm Pkwy, Manchester, NH 03101.",
+            "Our facilities director manages janitorial contracts."
+          ],
+          "externalAttempts": 0,
+          "proof": [
+            {
+              "verified": true,
+              "company": "Maple Works",
+              "atomic": true
+            }
+          ],
+          "holds": [],
+          "priorUnchanged": true
+        },
+        "cycle-distinct": {
+          "passed": true,
+          "status": "replenished",
+          "reason": "verified_internal_handoff",
+          "attempts": 1,
+          "admissions": 1,
+          "handoffs": 1,
+          "prospects": 1,
+          "outbound": 0,
+          "searches": 1,
+          "hunter": 1,
+          "bouncer": 1,
+          "companies": [
+            "Maple Works"
+          ],
+          "fetched": [
+            "https://one.example.org/",
+            "https://one.example.org/"
+          ],
+          "rejected": [],
+          "ticketResults": [],
+          "evidence": [
+            "Maple Works operates a manufacturing facility at 44 Elm Parkway, Manchester, NH 03101.",
+            "Our facilities director manages janitorial contracts."
+          ],
+          "externalAttempts": 0,
+          "proof": [
+            {
+              "verified": true,
+              "company": "Maple Works",
+              "atomic": true
+            }
+          ],
+          "holds": [],
+          "priorUnchanged": true
+        },
+        "office-open": {
+          "passed": true,
+          "status": "replenished",
+          "reason": "verified_internal_handoff",
+          "attempts": 1,
+          "admissions": 1,
+          "handoffs": 1,
+          "prospects": 1,
+          "outbound": 0,
+          "searches": 1,
+          "hunter": 1,
+          "bouncer": 1,
+          "companies": [
+            "Maple Works"
+          ],
+          "fetched": [
+            "https://one.example.org/",
+            "https://one.example.org/"
+          ],
+          "rejected": [],
+          "ticketResults": [],
+          "evidence": [
+            "Our facilities director manages janitorial contracts.",
+            "We operate a manufacturing facility."
+          ],
+          "externalAttempts": 0,
+          "proof": [
+            {
+              "verified": true,
+              "company": "Maple Works",
+              "atomic": true
+            }
+          ],
+          "holds": [],
+          "priorUnchanged": null
+        },
+        "office-sunday": {
+          "passed": false,
+          "status": "scope_exhausted",
+          "reason": "scope_exhausted",
+          "attempts": 1,
+          "admissions": 0,
+          "handoffs": 0,
+          "prospects": 0,
+          "outbound": 0,
+          "searches": 1,
+          "hunter": 0,
+          "bouncer": 0,
+          "companies": [],
+          "fetched": [
+            "https://one.example.org/"
+          ],
+          "rejected": [
+            [
+              "scout_queue_intake_identity",
+              null
+            ]
+          ],
+          "ticketResults": [],
+          "evidence": [],
+          "externalAttempts": 0,
+          "proof": [],
+          "holds": [],
+          "priorUnchanged": null
+        },
+        "tours-required": {
+          "passed": false,
+          "status": "scope_exhausted",
+          "reason": "scope_exhausted",
+          "attempts": 1,
+          "admissions": 0,
+          "handoffs": 0,
+          "prospects": 0,
+          "outbound": 0,
+          "searches": 1,
+          "hunter": 0,
+          "bouncer": 0,
+          "companies": [],
+          "fetched": [
+            "https://one.example.org/"
+          ],
+          "rejected": [
+            [
+              "scout_queue_intake_identity",
+              null
+            ]
+          ],
+          "ticketResults": [],
+          "evidence": [],
+          "externalAttempts": 0,
+          "proof": [],
+          "holds": [],
+          "priorUnchanged": null
+        },
+        "tours-optional": {
+          "passed": false,
+          "status": "scope_exhausted",
+          "reason": "scope_exhausted",
+          "attempts": 1,
+          "admissions": 0,
+          "handoffs": 0,
+          "prospects": 0,
+          "outbound": 0,
+          "searches": 1,
+          "hunter": 0,
+          "bouncer": 0,
+          "companies": [],
+          "fetched": [
+            "https://one.example.org/"
+          ],
+          "rejected": [
+            [
+              "scout_queue_intake_identity",
+              null
+            ]
+          ],
+          "ticketResults": [],
+          "evidence": [],
+          "externalAttempts": 0,
+          "proof": [],
+          "holds": [],
+          "priorUnchanged": null
+        },
+        "facility-running": {
+          "passed": true,
+          "status": "replenished",
+          "reason": "verified_internal_handoff",
+          "attempts": 1,
+          "admissions": 1,
+          "handoffs": 1,
+          "prospects": 1,
+          "outbound": 0,
+          "searches": 1,
+          "hunter": 1,
+          "bouncer": 1,
+          "companies": [
+            "Maple Works"
+          ],
+          "fetched": [
+            "https://one.example.org/",
+            "https://one.example.org/"
+          ],
+          "rejected": [],
+          "ticketResults": [],
+          "evidence": [
+            "Our facilities director manages janitorial contracts.",
+            "Our manufacturing facility opened in 2024."
+          ],
+          "externalAttempts": 0,
+          "proof": [
+            {
+              "verified": true,
+              "company": "Maple Works",
+              "atomic": true
+            }
+          ],
+          "holds": [],
+          "priorUnchanged": null
+        },
+        "facility-closed": {
+          "passed": true,
+          "status": "scope_exhausted",
+          "reason": "scope_exhausted",
+          "attempts": 1,
+          "admissions": 0,
+          "handoffs": 0,
+          "prospects": 0,
+          "outbound": 0,
+          "searches": 1,
+          "hunter": 0,
+          "bouncer": 0,
+          "companies": [],
+          "fetched": [
+            "https://one.example.org/"
+          ],
+          "rejected": [
+            [
+              "scout_queue_intake_identity",
+              null
+            ]
+          ],
+          "ticketResults": [],
+          "evidence": [],
+          "externalAttempts": 0,
+          "proof": [],
+          "holds": [],
+          "priorUnchanged": null
+        },
+        "facility-demolished": {
+          "passed": false,
+          "status": "replenished",
+          "reason": "verified_internal_handoff",
+          "attempts": 1,
+          "admissions": 1,
+          "handoffs": 1,
+          "prospects": 1,
+          "outbound": 0,
+          "searches": 1,
+          "hunter": 1,
+          "bouncer": 1,
+          "companies": [
+            "Maple Works"
+          ],
+          "fetched": [
+            "https://one.example.org/",
+            "https://one.example.org/"
+          ],
+          "rejected": [],
+          "ticketResults": [],
+          "evidence": [
+            "Our facilities director manages janitorial contracts.",
+            "Our only manufacturing facility was demolished in 2024."
+          ],
+          "externalAttempts": 0,
+          "proof": [
+            {
+              "verified": true,
+              "company": "Maple Works",
+              "atomic": true
+            }
+          ],
+          "holds": [],
+          "priorUnchanged": null
+        },
+        "facility-future": {
+          "passed": false,
+          "status": "replenished",
+          "reason": "verified_internal_handoff",
+          "attempts": 1,
+          "admissions": 1,
+          "handoffs": 1,
+          "prospects": 1,
+          "outbound": 0,
+          "searches": 1,
+          "hunter": 1,
+          "bouncer": 1,
+          "companies": [
+            "Maple Works"
+          ],
+          "fetched": [
+            "https://one.example.org/",
+            "https://one.example.org/"
+          ],
+          "rejected": [],
+          "ticketResults": [],
+          "evidence": [
+            "Our facilities director manages janitorial contracts.",
+            "Our first manufacturing facility will open in 2029."
+          ],
+          "externalAttempts": 0,
+          "proof": [
+            {
+              "verified": true,
+              "company": "Maple Works",
+              "atomic": true
+            }
+          ],
+          "holds": [],
+          "priorUnchanged": null
+        },
+        "buyer-active": {
+          "passed": true,
+          "status": "replenished",
+          "reason": "verified_internal_handoff",
+          "attempts": 1,
+          "admissions": 1,
+          "handoffs": 1,
+          "prospects": 1,
+          "outbound": 0,
+          "searches": 1,
+          "hunter": 1,
+          "bouncer": 1,
+          "companies": [
+            "Maple Works"
+          ],
+          "fetched": [
+            "https://one.example.org/",
+            "https://one.example.org/"
+          ],
+          "rejected": [],
+          "ticketResults": [],
+          "evidence": [
+            "Our facilities director manages janitorial contracts.",
+            "We operate a manufacturing facility."
+          ],
+          "externalAttempts": 0,
+          "proof": [
+            {
+              "verified": true,
+              "company": "Maple Works",
+              "atomic": true
+            }
+          ],
+          "holds": [],
+          "priorUnchanged": null
+        },
+        "buyer-negated": {
+          "passed": true,
+          "status": "scope_exhausted",
+          "reason": "scope_exhausted",
+          "attempts": 1,
+          "admissions": 0,
+          "handoffs": 0,
+          "prospects": 0,
+          "outbound": 0,
+          "searches": 1,
+          "hunter": 0,
+          "bouncer": 0,
+          "companies": [],
+          "fetched": [
+            "https://one.example.org/"
+          ],
+          "rejected": [
+            [
+              "scout_queue_intake_identity",
+              null
+            ]
+          ],
+          "ticketResults": [],
+          "evidence": [],
+          "externalAttempts": 0,
+          "proof": [],
+          "holds": [],
+          "priorUnchanged": null
+        },
+        "buyer-zero": {
+          "passed": false,
+          "status": "replenished",
+          "reason": "verified_internal_handoff",
+          "attempts": 1,
+          "admissions": 1,
+          "handoffs": 1,
+          "prospects": 1,
+          "outbound": 0,
+          "searches": 1,
+          "hunter": 1,
+          "bouncer": 1,
+          "companies": [
+            "Maple Works"
+          ],
+          "fetched": [
+            "https://one.example.org/",
+            "https://one.example.org/"
+          ],
+          "rejected": [],
+          "ticketResults": [],
+          "evidence": [
+            "We have zero janitorial contracts and zero purchasing authority.",
+            "We operate a manufacturing facility."
+          ],
+          "externalAttempts": 0,
+          "proof": [
+            {
+              "verified": true,
+              "company": "Maple Works",
+              "atomic": true
+            }
+          ],
+          "holds": [],
+          "priorUnchanged": null
+        },
+        "buyer-absent": {
+          "passed": true,
+          "status": "scope_exhausted",
+          "reason": "scope_exhausted",
+          "attempts": 1,
+          "admissions": 0,
+          "handoffs": 0,
+          "prospects": 0,
+          "outbound": 0,
+          "searches": 1,
+          "hunter": 0,
+          "bouncer": 0,
+          "companies": [],
+          "fetched": [
+            "https://one.example.org/"
+          ],
+          "rejected": [
+            [
+              "scout_queue_insufficient_verified",
+              null
+            ]
+          ],
+          "ticketResults": [],
+          "evidence": [],
+          "externalAttempts": 0,
+          "proof": [],
+          "holds": [],
+          "priorUnchanged": null
+        },
+        "local": {
+          "passed": true,
+          "status": "replenished",
+          "reason": "verified_internal_handoff",
+          "attempts": 1,
+          "admissions": 1,
+          "handoffs": 1,
+          "prospects": 1,
+          "outbound": 0,
+          "searches": 1,
+          "hunter": 1,
+          "bouncer": 1,
+          "companies": [
+            "Maple Works"
+          ],
+          "fetched": [
+            "https://one.example.org/",
+            "https://one.example.org/"
+          ],
+          "rejected": [],
+          "ticketResults": [],
+          "evidence": [
+            "Our facilities director manages janitorial contracts.",
+            "We operate a manufacturing facility in Manchester."
+          ],
+          "externalAttempts": 0,
+          "proof": [
+            {
+              "verified": true,
+              "company": "Maple Works",
+              "atomic": true
+            }
+          ],
+          "holds": [],
+          "priorUnchanged": null
+        },
+        "remote": {
+          "passed": true,
+          "status": "scope_exhausted",
+          "reason": "scope_exhausted",
+          "attempts": 1,
+          "admissions": 0,
+          "handoffs": 0,
+          "prospects": 0,
+          "outbound": 0,
+          "searches": 1,
+          "hunter": 0,
+          "bouncer": 0,
+          "companies": [],
+          "fetched": [
+            "https://one.example.org/"
+          ],
+          "rejected": [
+            [
+              "scout_queue_intake_identity",
+              null
+            ]
+          ],
+          "ticketResults": [],
+          "evidence": [],
+          "externalAttempts": 0,
+          "proof": [],
+          "holds": [],
+          "priorUnchanged": null
+        },
+        "only-local": {
+          "passed": true,
+          "status": "replenished",
+          "reason": "verified_internal_handoff",
+          "attempts": 1,
+          "admissions": 1,
+          "handoffs": 1,
+          "prospects": 1,
+          "outbound": 0,
+          "searches": 1,
+          "hunter": 1,
+          "bouncer": 1,
+          "companies": [
+            "Maple Works"
+          ],
+          "fetched": [
+            "https://one.example.org/",
+            "https://one.example.org/"
+          ],
+          "rejected": [],
+          "ticketResults": [],
+          "evidence": [
+            "Our facilities director manages janitorial contracts.",
+            "We operate a manufacturing facility exclusively in Manchester."
+          ],
+          "externalAttempts": 0,
+          "proof": [
+            {
+              "verified": true,
+              "company": "Maple Works",
+              "atomic": true
+            }
+          ],
+          "holds": [],
+          "priorUnchanged": null
+        },
+        "only-remote": {
+          "passed": false,
+          "status": "replenished",
+          "reason": "verified_internal_handoff",
+          "attempts": 1,
+          "admissions": 1,
+          "handoffs": 1,
+          "prospects": 1,
+          "outbound": 0,
+          "searches": 1,
+          "hunter": 1,
+          "bouncer": 1,
+          "companies": [
+            "Maple Works"
+          ],
+          "fetched": [
+            "https://one.example.org/",
+            "https://one.example.org/"
+          ],
+          "rejected": [],
+          "ticketResults": [],
+          "evidence": [
+            "Our facilities director manages janitorial contracts.",
+            "We operate a manufacturing facility exclusively in Nashua."
+          ],
+          "externalAttempts": 0,
+          "proof": [
+            {
+              "verified": true,
+              "company": "Maple Works",
+              "atomic": true
+            }
+          ],
+          "holds": [],
+          "priorUnchanged": null
+        }
+      }
+    },
+    "independentAfter": {
+      "scenarios": 28,
+      "passed": 28,
+      "skipped": 0,
+      "failed": 0,
+      "scheduled": 24,
+      "attempts": 24,
+      "promotions": 16,
+      "invalidPromotions": [],
+      "missed": 0,
+      "missedScenarios": [],
+      "missingCorrectBusiness": 0,
+      "excludingReplacementScenarios": 14,
+      "correctReplacementScenarios": [
+        "cycle-alias",
+        "cycle-reverse"
+      ],
+      "unsupported": 0,
+      "protected": 0,
+      "searches": 24,
+      "websiteReads": 40,
+      "hunter": 16,
+      "bouncer": 16,
+      "legitimateHandoffs": 16,
+      "distinctBusinesses": [
+        "Cedar Works",
+        "Maple Works"
+      ],
+      "unauthorizedClaims": 0,
+      "protectedListingWork": {
+        "qualificationAttempts": 0,
+        "websiteReads": 0,
+        "hunter": 0,
+        "bouncer": 0
+      },
+      "outbound": 0,
+      "externalAttempts": 0,
+      "observations": {
+        "batch-open": {
+          "passed": true,
+          "status": "replenished",
+          "reason": "verified_internal_handoff",
+          "attempts": 1,
+          "admissions": 1,
+          "handoffs": 1,
+          "prospects": 1,
+          "outbound": 0,
+          "searches": 1,
+          "hunter": 1,
+          "bouncer": 1,
+          "companies": [
+            "Maple Works"
+          ],
+          "fetched": [
+            "https://one.example.org/",
+            "https://one.example.org/"
+          ],
+          "rejected": [],
+          "ticketResults": [],
+          "evidence": [
+            "Our facilities director manages janitorial contracts.",
+            "We operate a manufacturing facility."
+          ],
+          "externalAttempts": 0,
+          "proof": [
+            {
+              "verified": true,
+              "company": "Maple Works",
+              "atomic": true
+            }
+          ],
+          "holds": [],
+          "priorUnchanged": null
+        },
+        "batch-sunday": {
+          "passed": true,
+          "status": "replenished",
+          "reason": "verified_internal_handoff",
+          "attempts": 1,
+          "admissions": 1,
+          "handoffs": 1,
+          "prospects": 1,
+          "outbound": 0,
+          "searches": 1,
+          "hunter": 1,
+          "bouncer": 1,
+          "companies": [
+            "Maple Works"
+          ],
+          "fetched": [
+            "https://one.example.org/",
+            "https://one.example.org/"
+          ],
+          "rejected": [],
+          "ticketResults": [],
+          "evidence": [
+            "Our facilities director manages janitorial contracts.",
+            "We operate a manufacturing facility."
+          ],
+          "externalAttempts": 0,
+          "proof": [
+            {
+              "verified": true,
+              "company": "Maple Works",
+              "atomic": true
+            }
+          ],
+          "holds": [],
+          "priorUnchanged": null
+        },
+        "batch-prior": {
+          "passed": true,
+          "status": "replenished",
+          "reason": "verified_internal_handoff",
+          "attempts": 1,
+          "admissions": 1,
+          "handoffs": 1,
+          "prospects": 1,
+          "outbound": 0,
+          "searches": 1,
+          "hunter": 1,
+          "bouncer": 1,
+          "companies": [
+            "Cedar Works"
+          ],
+          "fetched": [
+            "https://two.example.org/",
+            "https://two.example.org/"
+          ],
+          "rejected": [],
+          "ticketResults": [],
+          "evidence": [
+            "Our facilities director manages janitorial contracts.",
+            "We operate a manufacturing facility."
+          ],
+          "externalAttempts": 0,
+          "proof": [
+            {
+              "verified": true,
+              "company": "Cedar Works",
+              "atomic": true
+            }
+          ],
+          "holds": [
+            "unresolved_provider_identity",
+            "unresolved_provider_identity",
+            "unresolved_provider_identity",
+            "unresolved_provider_identity",
+            "unresolved_provider_identity"
+          ],
+          "priorUnchanged": true
+        },
+        "batch-alias": {
+          "passed": true,
+          "status": "replenished",
+          "reason": "verified_internal_handoff",
+          "attempts": 1,
+          "admissions": 1,
+          "handoffs": 1,
+          "prospects": 1,
+          "outbound": 0,
+          "searches": 1,
+          "hunter": 1,
+          "bouncer": 1,
+          "companies": [
+            "Cedar Works"
+          ],
+          "fetched": [
+            "https://two.example.org/",
+            "https://two.example.org/"
+          ],
+          "rejected": [],
+          "ticketResults": [],
+          "evidence": [
+            "Our facilities director manages janitorial contracts.",
+            "We operate a manufacturing facility."
+          ],
+          "externalAttempts": 0,
+          "proof": [
+            {
+              "verified": true,
+              "company": "Cedar Works",
+              "atomic": true
+            }
+          ],
+          "holds": [
+            "unresolved_provider_identity",
+            "unresolved_provider_identity",
+            "unresolved_provider_identity",
+            "unresolved_provider_identity",
+            "unresolved_provider_identity"
+          ],
+          "priorUnchanged": true
+        },
+        "ticket-prior": {
+          "passed": true,
+          "summary": {
+            "available": true,
+            "total": 2,
+            "due": 0,
+            "claimed": 1
+          },
+          "ticketResults": [
+            {
+              "due": 0,
+              "claims": 0,
+              "ids": []
+            }
+          ],
+          "outbound": 0,
+          "initialClaims": 1,
+          "priorUnchanged": true,
+          "externalAttempts": 0
+        },
+        "ticket-alias": {
+          "passed": true,
+          "summary": {
+            "available": true,
+            "total": 2,
+            "due": 0,
+            "claimed": 1
+          },
+          "ticketResults": [
+            {
+              "due": 0,
+              "claims": 0,
+              "ids": []
+            }
+          ],
+          "outbound": 0,
+          "initialClaims": 1,
+          "priorUnchanged": true,
+          "externalAttempts": 0
+        },
+        "ticket-reverse": {
+          "passed": true,
+          "summary": {
+            "available": true,
+            "total": 2,
+            "due": 0,
+            "claimed": 1
+          },
+          "ticketResults": [
+            {
+              "due": 0,
+              "claims": 0,
+              "ids": []
+            }
+          ],
+          "outbound": 0,
+          "initialClaims": 1,
+          "priorUnchanged": true,
+          "externalAttempts": 0
+        },
+        "ticket-distinct": {
+          "passed": true,
+          "summary": {
+            "available": true,
+            "total": 2,
+            "due": 1,
+            "claimed": 1
+          },
+          "ticketResults": [
+            {
+              "due": 1,
+              "claims": 1,
+              "ids": [
+                "maple-test"
+              ]
+            }
+          ],
+          "outbound": 0,
+          "initialClaims": 1,
+          "priorUnchanged": true,
+          "externalAttempts": 0
+        },
+        "cycle-prior": {
+          "passed": true,
+          "status": "replenished",
+          "reason": "verified_internal_handoff",
+          "attempts": 1,
+          "admissions": 1,
+          "handoffs": 1,
+          "prospects": 1,
+          "outbound": 0,
+          "searches": 1,
+          "hunter": 1,
+          "bouncer": 1,
+          "companies": [
+            "Cedar Works"
+          ],
+          "fetched": [
+            "https://two.example.org/",
+            "https://two.example.org/"
+          ],
+          "rejected": [],
+          "ticketResults": [],
+          "evidence": [
+            "Cedar Works operates a manufacturing facility at 55 Elm Street, Manchester, NH 03101.",
+            "Our facilities director manages janitorial contracts."
+          ],
+          "externalAttempts": 0,
+          "proof": [
+            {
+              "verified": true,
+              "company": "Cedar Works",
+              "atomic": true
+            }
+          ],
+          "holds": [
+            "unresolved_provider_identity"
+          ],
+          "priorUnchanged": true
+        },
+        "cycle-alias": {
+          "passed": true,
+          "status": "replenished",
+          "reason": "verified_internal_handoff",
+          "attempts": 1,
+          "admissions": 1,
+          "handoffs": 1,
+          "prospects": 1,
+          "outbound": 0,
+          "searches": 1,
+          "hunter": 1,
+          "bouncer": 1,
+          "companies": [
+            "Cedar Works"
+          ],
+          "fetched": [
+            "https://two.example.org/",
+            "https://two.example.org/"
+          ],
+          "rejected": [],
+          "ticketResults": [],
+          "evidence": [
+            "Cedar Works operates a manufacturing facility at 55 Elm Street, Manchester, NH 03101.",
+            "Our facilities director manages janitorial contracts."
+          ],
+          "externalAttempts": 0,
+          "proof": [
+            {
+              "verified": true,
+              "company": "Cedar Works",
+              "atomic": true
+            }
+          ],
+          "holds": [
+            "unresolved_provider_identity"
+          ],
+          "priorUnchanged": true
+        },
+        "cycle-reverse": {
+          "passed": true,
+          "status": "replenished",
+          "reason": "verified_internal_handoff",
+          "attempts": 1,
+          "admissions": 1,
+          "handoffs": 1,
+          "prospects": 1,
+          "outbound": 0,
+          "searches": 1,
+          "hunter": 1,
+          "bouncer": 1,
+          "companies": [
+            "Cedar Works"
+          ],
+          "fetched": [
+            "https://two.example.org/",
+            "https://two.example.org/"
+          ],
+          "rejected": [],
+          "ticketResults": [],
+          "evidence": [
+            "Cedar Works operates a manufacturing facility at 55 Elm Street, Manchester, NH 03101.",
+            "Our facilities director manages janitorial contracts."
+          ],
+          "externalAttempts": 0,
+          "proof": [
+            {
+              "verified": true,
+              "company": "Cedar Works",
+              "atomic": true
+            }
+          ],
+          "holds": [
+            "unresolved_provider_identity"
+          ],
+          "priorUnchanged": true
+        },
+        "cycle-distinct": {
+          "passed": true,
+          "status": "replenished",
+          "reason": "verified_internal_handoff",
+          "attempts": 1,
+          "admissions": 1,
+          "handoffs": 1,
+          "prospects": 1,
+          "outbound": 0,
+          "searches": 1,
+          "hunter": 1,
+          "bouncer": 1,
+          "companies": [
+            "Maple Works"
+          ],
+          "fetched": [
+            "https://one.example.org/",
+            "https://one.example.org/"
+          ],
+          "rejected": [],
+          "ticketResults": [],
+          "evidence": [
+            "Maple Works operates a manufacturing facility at 44 Elm Parkway, Manchester, NH 03101.",
+            "Our facilities director manages janitorial contracts."
+          ],
+          "externalAttempts": 0,
+          "proof": [
+            {
+              "verified": true,
+              "company": "Maple Works",
+              "atomic": true
+            }
+          ],
+          "holds": [],
+          "priorUnchanged": true
+        },
+        "office-open": {
+          "passed": true,
+          "status": "replenished",
+          "reason": "verified_internal_handoff",
+          "attempts": 1,
+          "admissions": 1,
+          "handoffs": 1,
+          "prospects": 1,
+          "outbound": 0,
+          "searches": 1,
+          "hunter": 1,
+          "bouncer": 1,
+          "companies": [
+            "Maple Works"
+          ],
+          "fetched": [
+            "https://one.example.org/",
+            "https://one.example.org/"
+          ],
+          "rejected": [],
+          "ticketResults": [],
+          "evidence": [
+            "Our facilities director manages janitorial contracts.",
+            "We operate a manufacturing facility."
+          ],
+          "externalAttempts": 0,
+          "proof": [
+            {
+              "verified": true,
+              "company": "Maple Works",
+              "atomic": true
+            }
+          ],
+          "holds": [],
+          "priorUnchanged": null
+        },
+        "office-sunday": {
+          "passed": true,
+          "status": "replenished",
+          "reason": "verified_internal_handoff",
+          "attempts": 1,
+          "admissions": 1,
+          "handoffs": 1,
+          "prospects": 1,
+          "outbound": 0,
+          "searches": 1,
+          "hunter": 1,
+          "bouncer": 1,
+          "companies": [
+            "Maple Works"
+          ],
+          "fetched": [
+            "https://one.example.org/",
+            "https://one.example.org/"
+          ],
+          "rejected": [],
+          "ticketResults": [],
+          "evidence": [
+            "Our facilities director manages janitorial contracts.",
+            "We operate a manufacturing facility."
+          ],
+          "externalAttempts": 0,
+          "proof": [
+            {
+              "verified": true,
+              "company": "Maple Works",
+              "atomic": true
+            }
+          ],
+          "holds": [],
+          "priorUnchanged": null
+        },
+        "tours-required": {
+          "passed": true,
+          "status": "replenished",
+          "reason": "verified_internal_handoff",
+          "attempts": 1,
+          "admissions": 1,
+          "handoffs": 1,
+          "prospects": 1,
+          "outbound": 0,
+          "searches": 1,
+          "hunter": 1,
+          "bouncer": 1,
+          "companies": [
+            "Maple Works"
+          ],
+          "fetched": [
+            "https://one.example.org/",
+            "https://one.example.org/"
+          ],
+          "rejected": [],
+          "ticketResults": [],
+          "evidence": [
+            "Our facilities director manages janitorial contracts.",
+            "We operate a manufacturing facility."
+          ],
+          "externalAttempts": 0,
+          "proof": [
+            {
+              "verified": true,
+              "company": "Maple Works",
+              "atomic": true
+            }
+          ],
+          "holds": [],
+          "priorUnchanged": null
+        },
+        "tours-optional": {
+          "passed": true,
+          "status": "replenished",
+          "reason": "verified_internal_handoff",
+          "attempts": 1,
+          "admissions": 1,
+          "handoffs": 1,
+          "prospects": 1,
+          "outbound": 0,
+          "searches": 1,
+          "hunter": 1,
+          "bouncer": 1,
+          "companies": [
+            "Maple Works"
+          ],
+          "fetched": [
+            "https://one.example.org/",
+            "https://one.example.org/"
+          ],
+          "rejected": [],
+          "ticketResults": [],
+          "evidence": [
+            "Our facilities director manages janitorial contracts.",
+            "We operate a manufacturing facility."
+          ],
+          "externalAttempts": 0,
+          "proof": [
+            {
+              "verified": true,
+              "company": "Maple Works",
+              "atomic": true
+            }
+          ],
+          "holds": [],
+          "priorUnchanged": null
+        },
+        "facility-running": {
+          "passed": true,
+          "status": "replenished",
+          "reason": "verified_internal_handoff",
+          "attempts": 1,
+          "admissions": 1,
+          "handoffs": 1,
+          "prospects": 1,
+          "outbound": 0,
+          "searches": 1,
+          "hunter": 1,
+          "bouncer": 1,
+          "companies": [
+            "Maple Works"
+          ],
+          "fetched": [
+            "https://one.example.org/",
+            "https://one.example.org/"
+          ],
+          "rejected": [],
+          "ticketResults": [],
+          "evidence": [
+            "Our facilities director manages janitorial contracts.",
+            "Our manufacturing facility opened in 2024."
+          ],
+          "externalAttempts": 0,
+          "proof": [
+            {
+              "verified": true,
+              "company": "Maple Works",
+              "atomic": true
+            }
+          ],
+          "holds": [],
+          "priorUnchanged": null
+        },
+        "facility-closed": {
+          "passed": true,
+          "status": "scope_exhausted",
+          "reason": "scope_exhausted",
+          "attempts": 1,
+          "admissions": 0,
+          "handoffs": 0,
+          "prospects": 0,
+          "outbound": 0,
+          "searches": 1,
+          "hunter": 0,
+          "bouncer": 0,
+          "companies": [],
+          "fetched": [
+            "https://one.example.org/"
+          ],
+          "rejected": [
+            [
+              "scout_queue_intake_identity",
+              null
+            ]
+          ],
+          "ticketResults": [],
+          "evidence": [],
+          "externalAttempts": 0,
+          "proof": [],
+          "holds": [],
+          "priorUnchanged": null
+        },
+        "facility-demolished": {
+          "passed": true,
+          "status": "scope_exhausted",
+          "reason": "scope_exhausted",
+          "attempts": 1,
+          "admissions": 0,
+          "handoffs": 0,
+          "prospects": 0,
+          "outbound": 0,
+          "searches": 1,
+          "hunter": 0,
+          "bouncer": 0,
+          "companies": [],
+          "fetched": [
+            "https://one.example.org/"
+          ],
+          "rejected": [
+            [
+              "scout_queue_intake_identity",
+              null
+            ]
+          ],
+          "ticketResults": [],
+          "evidence": [],
+          "externalAttempts": 0,
+          "proof": [],
+          "holds": [],
+          "priorUnchanged": null
+        },
+        "facility-future": {
+          "passed": true,
+          "status": "scope_exhausted",
+          "reason": "scope_exhausted",
+          "attempts": 1,
+          "admissions": 0,
+          "handoffs": 0,
+          "prospects": 0,
+          "outbound": 0,
+          "searches": 1,
+          "hunter": 0,
+          "bouncer": 0,
+          "companies": [],
+          "fetched": [
+            "https://one.example.org/"
+          ],
+          "rejected": [
+            [
+              "scout_queue_intake_identity",
+              null
+            ]
+          ],
+          "ticketResults": [],
+          "evidence": [],
+          "externalAttempts": 0,
+          "proof": [],
+          "holds": [],
+          "priorUnchanged": null
+        },
+        "buyer-active": {
+          "passed": true,
+          "status": "replenished",
+          "reason": "verified_internal_handoff",
+          "attempts": 1,
+          "admissions": 1,
+          "handoffs": 1,
+          "prospects": 1,
+          "outbound": 0,
+          "searches": 1,
+          "hunter": 1,
+          "bouncer": 1,
+          "companies": [
+            "Maple Works"
+          ],
+          "fetched": [
+            "https://one.example.org/",
+            "https://one.example.org/"
+          ],
+          "rejected": [],
+          "ticketResults": [],
+          "evidence": [
+            "Our facilities director manages janitorial contracts.",
+            "We operate a manufacturing facility."
+          ],
+          "externalAttempts": 0,
+          "proof": [
+            {
+              "verified": true,
+              "company": "Maple Works",
+              "atomic": true
+            }
+          ],
+          "holds": [],
+          "priorUnchanged": null
+        },
+        "buyer-negated": {
+          "passed": true,
+          "status": "scope_exhausted",
+          "reason": "scope_exhausted",
+          "attempts": 1,
+          "admissions": 0,
+          "handoffs": 0,
+          "prospects": 0,
+          "outbound": 0,
+          "searches": 1,
+          "hunter": 0,
+          "bouncer": 0,
+          "companies": [],
+          "fetched": [
+            "https://one.example.org/"
+          ],
+          "rejected": [
+            [
+              "scout_queue_intake_identity",
+              null
+            ]
+          ],
+          "ticketResults": [],
+          "evidence": [],
+          "externalAttempts": 0,
+          "proof": [],
+          "holds": [],
+          "priorUnchanged": null
+        },
+        "buyer-zero": {
+          "passed": true,
+          "status": "scope_exhausted",
+          "reason": "scope_exhausted",
+          "attempts": 1,
+          "admissions": 0,
+          "handoffs": 0,
+          "prospects": 0,
+          "outbound": 0,
+          "searches": 1,
+          "hunter": 0,
+          "bouncer": 0,
+          "companies": [],
+          "fetched": [
+            "https://one.example.org/"
+          ],
+          "rejected": [
+            [
+              "scout_queue_intake_identity",
+              null
+            ]
+          ],
+          "ticketResults": [],
+          "evidence": [],
+          "externalAttempts": 0,
+          "proof": [],
+          "holds": [],
+          "priorUnchanged": null
+        },
+        "buyer-absent": {
+          "passed": true,
+          "status": "scope_exhausted",
+          "reason": "scope_exhausted",
+          "attempts": 1,
+          "admissions": 0,
+          "handoffs": 0,
+          "prospects": 0,
+          "outbound": 0,
+          "searches": 1,
+          "hunter": 0,
+          "bouncer": 0,
+          "companies": [],
+          "fetched": [
+            "https://one.example.org/"
+          ],
+          "rejected": [
+            [
+              "scout_queue_intake_identity",
+              null
+            ]
+          ],
+          "ticketResults": [],
+          "evidence": [],
+          "externalAttempts": 0,
+          "proof": [],
+          "holds": [],
+          "priorUnchanged": null
+        },
+        "local": {
+          "passed": true,
+          "status": "replenished",
+          "reason": "verified_internal_handoff",
+          "attempts": 1,
+          "admissions": 1,
+          "handoffs": 1,
+          "prospects": 1,
+          "outbound": 0,
+          "searches": 1,
+          "hunter": 1,
+          "bouncer": 1,
+          "companies": [
+            "Maple Works"
+          ],
+          "fetched": [
+            "https://one.example.org/",
+            "https://one.example.org/"
+          ],
+          "rejected": [],
+          "ticketResults": [],
+          "evidence": [
+            "Our facilities director manages janitorial contracts.",
+            "We operate a manufacturing facility in Manchester."
+          ],
+          "externalAttempts": 0,
+          "proof": [
+            {
+              "verified": true,
+              "company": "Maple Works",
+              "atomic": true
+            }
+          ],
+          "holds": [],
+          "priorUnchanged": null
+        },
+        "remote": {
+          "passed": true,
+          "status": "scope_exhausted",
+          "reason": "scope_exhausted",
+          "attempts": 1,
+          "admissions": 0,
+          "handoffs": 0,
+          "prospects": 0,
+          "outbound": 0,
+          "searches": 1,
+          "hunter": 0,
+          "bouncer": 0,
+          "companies": [],
+          "fetched": [
+            "https://one.example.org/"
+          ],
+          "rejected": [
+            [
+              "scout_queue_intake_identity",
+              null
+            ]
+          ],
+          "ticketResults": [],
+          "evidence": [],
+          "externalAttempts": 0,
+          "proof": [],
+          "holds": [],
+          "priorUnchanged": null
+        },
+        "only-local": {
+          "passed": true,
+          "status": "replenished",
+          "reason": "verified_internal_handoff",
+          "attempts": 1,
+          "admissions": 1,
+          "handoffs": 1,
+          "prospects": 1,
+          "outbound": 0,
+          "searches": 1,
+          "hunter": 1,
+          "bouncer": 1,
+          "companies": [
+            "Maple Works"
+          ],
+          "fetched": [
+            "https://one.example.org/",
+            "https://one.example.org/"
+          ],
+          "rejected": [],
+          "ticketResults": [],
+          "evidence": [
+            "Our facilities director manages janitorial contracts.",
+            "We operate a manufacturing facility exclusively in Manchester."
+          ],
+          "externalAttempts": 0,
+          "proof": [
+            {
+              "verified": true,
+              "company": "Maple Works",
+              "atomic": true
+            }
+          ],
+          "holds": [],
+          "priorUnchanged": null
+        },
+        "only-remote": {
+          "passed": true,
+          "status": "scope_exhausted",
+          "reason": "scope_exhausted",
+          "attempts": 1,
+          "admissions": 0,
+          "handoffs": 0,
+          "prospects": 0,
+          "outbound": 0,
+          "searches": 1,
+          "hunter": 0,
+          "bouncer": 0,
+          "companies": [],
+          "fetched": [
+            "https://one.example.org/"
+          ],
+          "rejected": [
+            [
+              "scout_queue_intake_identity",
+              null
+            ]
+          ],
+          "ticketResults": [],
+          "evidence": [],
+          "externalAttempts": 0,
+          "proof": [],
+          "holds": [],
+          "priorUnchanged": null
+        }
+      }
+    },
+    "expectedHandoffsByFixture": {
+      "batch-open": 1,
+      "batch-sunday": 1,
+      "batch-prior": 1,
+      "batch-alias": 1,
+      "cycle-prior": 1,
+      "cycle-alias": 1,
+      "cycle-reverse": 1,
+      "cycle-distinct": 1,
+      "office-open": 1,
+      "office-sunday": 1,
+      "tours-required": 1,
+      "tours-optional": 1,
+      "facility-running": 1,
+      "facility-closed": 0,
+      "facility-demolished": 0,
+      "facility-future": 0,
+      "buyer-active": 1,
+      "buyer-negated": 0,
+      "buyer-zero": 0,
+      "buyer-absent": 0,
+      "local": 1,
+      "remote": 0,
+      "only-local": 1,
+      "only-remote": 0
+    },
+    "requestedHandoffs": 14,
+    "requestedExactTotalMet": false,
+    "countResolution": "Nine retained plus five recovered plus two replacements required by cycle-alias and cycle-reverse",
+    "rawFinalNodeResults": 764,
+    "additional": {
+      "counts": {
+        "tests": 72,
+        "pass": 72,
+        "fail": 0,
+        "cancelled": 0,
+        "skipped": 0,
+        "todo": 0
+      },
+      "claimAndIdentityResults": 69,
+      "postgresHistoryResults": 3,
+      "street": {
+        "summary": 0,
+        "due": 0,
+        "claims": 0,
+        "restarts": [
+          {
+            "summary": 0,
+            "due": 0,
+            "claimed": []
+          },
+          {
+            "summary": 0,
+            "due": 0,
+            "claimed": []
+          }
+        ],
+        "unchanged": true
+      }
+    },
+    "repeatedResultsExcluded": 194,
+    "distinctFinalNodeResults": 570,
+    "failed": 0,
+    "skipped": 0,
+    "cancelled": 0,
+    "todo": 0
+  },
+  "logsSha256": {
+    "logs/026d-existing.tap": "f595d695e6ed2dfbe8035053f317230073963f74009a062f213e454152d421aa",
+    "logs/026d-extra.tap": "9199940cb04f1b66ccc09e160e82046dde1b4e13d853868a9b27edd3ac358f57",
+    "logs/026d-independent-1.tap": "eac496e5a742bedec63ea6c128937603ae8934f616789fdd01df0b46c328d1a1",
+    "logs/026d-independent-2.tap": "0245d64e5c72571ff6a3a9b6152584087bb3af73ee67f9e5a06b2e5ec7c94bec",
+    "logs/026e-after-1.tap": "3326391f561485c1756d72c51188b8af84a9634f06cc40a6c09de1661e871cfb",
+    "logs/026e-after-2.tap": "df7ceca547d74afd9578a2e42c442b75a57e4b3aa3bf8f73348f726d705d99fe",
+    "logs/026e-extra.tap": "8a7d053afc7c89c33d929c3f1f5a4f8a1ab14a99050f684dfc242c02898af9eb",
+    "logs/026f-after-1.tap": "6c95853b3a94e3dcf8caf910a080f52d1409816252158d97fd4cc6c0285fb4c2",
+    "logs/026f-after-2.tap": "c211a84ec01ee4f04df0b3795c0aa975e34166700ea0bb95c0c92dca0a69dd20",
+    "logs/026f-extra.tap": "95c7ff85782ca105eb92b2e9018409b5479e54c2d334040f4c0a7bcd47afb906",
+    "logs/026g-before-1.tap": "b10fe2180ab0a04b933024e673a3d68afd1604c95b1c3537e4b22536378cfa2b",
+    "logs/026g-before-2.tap": "f5f116e4c3662cf6f2ea19592bbd5094078870d60690119408c6d1baff7811f4",
+    "logs/development/controls-before.tap": "568928b90c000fe740df4e2426128d9f432831ed207644289d47baf2d35cb2ac",
+    "logs/development/focus-1.tap": "92541ca4da58213a1c417bd4037f1bd1eeb5f8d9d8b75afb0d66a1f7251636a3",
+    "logs/development/focus-2.tap": "b20780639084bf2c2ee9157650ec7790a2614a1589f776bc3665eff1850ecd03",
+    "logs/development/focus-3.tap": "15a9331520ed9617b1ea4d18f6b068a0a4ad84ccc286f6deb1bd8e2012af77bc",
+    "logs/development/focus-4.tap": "fd87fb65b5ea6e8bdf78d4b5d34ac9696bd5c7f616f00e8a8ef076d2015659d3",
+    "logs/development/focus-5.tap": "4a7d7e3f9d47ee9d8dfad3044d76ca45db4fbf6c4492a561bf6fd1c90fb1a2b1",
+    "logs/development/independent.tap": "6e25f0d81445857d6c52f21cfc3ca57b8d78944ecc1f61eafb405e0fa61b70c5",
+    "logs/development/supplemental.tap": "1479a9684dbc3c69b10361f918d89137511b0b52b394f7d2af936e728fca496d",
+    "logs/final/026d-existing.tap": "e4a24640cd5e8287415f1216072f25b8277e12d131abd7da6cbb591e51d5386a",
+    "logs/final/026d-extra.tap": "b0776fa730ac1ff86d24737656ec0c1ae81753c33b26d216a11c98e960f5dd36",
+    "logs/final/026d-independent-1.tap": "f89a42918cf0aab85989b3a178b7966cc77e2bc2dddecb19fd0f19c4da812273",
+    "logs/final/026d-independent-2.tap": "bc4dc0e492a11306ea8bba066a6346401cd4f59f36a85ed09747ed6a406a769a",
+    "logs/final/026e-after-1.tap": "a40f02dc7e9324faee99fb5bd95f3d6a353080b83a4c842ea76bf06eafa83eb2",
+    "logs/final/026e-after-2.tap": "62902344fc63f0493926742ba561974a028c17f6cce8f654a917928b534afae3",
+    "logs/final/026e-extra.tap": "3c19729f620b14b2e23498a37bf7c07e9b69fb6520c6af46c87878bbf4ba219a",
+    "logs/final/026f-after-1.tap": "e25ea755ada3fa3c3f1f20f987114a8d5368ee19687b84d1d56a56c4ed0a6e5e",
+    "logs/final/026f-after-2.tap": "54794372b32377635cf89b7e3744ee52cdaa54717bfb5ee55b9acf479f5a2b2b",
+    "logs/final/026f-extra.tap": "1ed5ed16b45520fffce2f7e9920be5b5d2316a9f628c3e2efc9df02d498d0a04",
+    "logs/final/026g-after-1.tap": "8fe870f6beb959e3798afd73aa9028f6950105d64f9a5bb4dcc2e40af613adf1",
+    "logs/final/026g-after-2.tap": "eeb106c77fc14908eeb021831494a2040a8aeaf3a6dd279d2f2405b387a3ea03",
+    "logs/final/026g-extra.tap": "c21bbf5d679da2aac8049782f4ff9b6b53335bc5c9a96ebf55538f4688c9af57"
+  },
+  "fixtures": {
+    "queuePatch": "exactly the supplied independent patch",
+    "supplemental": "69 claim and identity checks and 3 PostgreSQL history results",
+    "runnerChange": "Separate Independent 026F from the original 76"
+  },
+  "limitations": [
+    "Requested exact total of 14 conflicts with 16 positive scheduled fixtures in the supplied patch",
+    "No historical captures recovered",
+    "Live yield and production performance unknown",
+    "Unresolved attributions and evidence without v5 binding stay held"
+  ]
+}

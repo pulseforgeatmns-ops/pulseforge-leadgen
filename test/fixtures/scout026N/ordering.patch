@@ -1,0 +1,52 @@
+--- a/test/scoutReplenishmentReliabilityQueuePostgres.test.js
++++ b/test/scoutReplenishmentReliabilityQueuePostgres.test.js
+@@ -175,4 +175,8 @@
+   test('Independent 026E '+key,{timeout:120000},t=>fixture(t,true,false,'probe-e-'+key));
+ 
++const ordering=require('./helpers/scoutReviewOrdering.cjs');
++for(const key of Object.keys(ordering.cases))
++  test('026N ordering '+key,{timeout:120000},t=>fixture(t,true,false,'probe-n-'+key));
++
+ async function fixture(t,intakeOnly,early=false,autonomous=false) {
+   const server = await startDisposablePostgres('scout-queue-');
+@@ -228,5 +232,7 @@
+   // accounting, classification, ownership and writes execute on PostgreSQL.
+   let runtime=pool;
++  let commitHook;
+   const controlledClock=(c,s,args)=>{
++    if(commitHook && s==='COMMIT') return commitHook(c).then(()=>c.query(s,args));
+     if(s.includes('FROM clock_timestamp() t'))
+       return c.query(s.replace('FROM clock_timestamp() t','FROM (SELECT $1::timestamptz AS t) fixture'),[time]);
+@@ -1056,5 +1062,6 @@
+         provider_message_id text,sent_at timestamptz,metadata jsonb);
+       INSERT INTO tenant_outreach_messages VALUES(13,'tom_9c1d4737b41a4f2cd5d63860','OUTBOUND','failed','ESOCKET',null,null,'{}');
+-      CREATE TABLE agent_actions(client_id int,action_type text,payload jsonb,status text);
++      CREATE TABLE agent_actions(id integer default 1,created_by text,title text,description text,
++        client_id int,action_type text,payload jsonb,status text);
+       CREATE TABLE scout_research_candidates(tenant_id text,company text,domain text,website_url text,location text);
+       INSERT INTO scout_research_candidates VALUES ('10','Held Works','held-work.example.org',null,null);
+@@ -1254,4 +1261,7 @@
+       }
+     }
++    const orderKey=probe && probe.startsWith('n-') && probe.slice(2);
++    if(orderKey && ordering.cases[orderKey].unit)
++      maple.formattedAddress=maple.formattedAddress.replace('Street,','Street, Suite 4,');
+     const fCase=probe && probe.startsWith('f-') && probe.slice(2);
+     const gCase=probe && probe.startsWith('g-') && probe.slice(2);
+@@ -1451,4 +1461,6 @@
+     sub.mock.method(web,'httpsTransport',async url=>{
+       fetched.push(url.href);
++      if(orderKey) return {status:200,body:'<h2>'+maple.displayName.text+'</h2><address>'+maple.formattedAddress+
++        '</address><p>We operate a manufacturing facility.</p><p>Our facilities director awards janitorial contracts.</p>'};
+       if(probe) {
+         if(eBatch) {
+@@ -1663,4 +1675,9 @@
+         clock:at=>{time=at;sub.mock.timers.setTime(Date.parse(time))},counts:()=>[searches,hunter,bouncer]});
+     }
++    if(orderKey) {
++      hunterRows=null;
++      return ordering.run(orderKey,{sub,runtime,q,maple,cedar,guard,tick,fetched,
++        hook:fn=>{commitHook=fn},verify:fn=>{duringVerify=fn},counts:()=>[searches,hunter,bouncer]});
++    }
+     if(probe) {
+       hunterRows=null;

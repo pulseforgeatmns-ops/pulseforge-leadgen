@@ -134,7 +134,7 @@ test('006N ordered promotion source and evidence rollback', {timeout:120000}, as
       row.company+' operates commercial office facilities in Manchester.',
       'The facilities director purchases cleaning services for '+row.company+'.',
     ];
-    const text = '<html><body><p>'+statements.join(' ')+'</p></body></html>';
+    const text = '<html><body><p>'+statements.join(' ')+'</p><h2>'+row.company+'</h2><address>'+row.location+'</address></body></html>';
     const review = {tenantId:'10',candidateId:row.id,queueHash:queueHash(row),
       verifiedAt:'2026-12-16T20:00:00Z',pages:[{sourceSystem:'company_website',sourceRecordId:'snapshot-'+row.id,
         sourceUrl,snapshotSha256:crypto.createHash('sha256').update(text).digest('hex'),
@@ -157,7 +157,7 @@ test('006N ordered promotion source and evidence rollback', {timeout:120000}, as
     delete env.SCOUT_P0_QUEUE_AUTHORITY;
     await q('TRUNCATE acquisition_outbound_events,api_usage_events,knowledge_evidence,scout_unenriched,prospects,companies,acquisition_candidate_decisions,verifier_call_log,ao_leads,acquisition_outbound_lifecycle,anchor_email_quarantines');
     const companies = Array.from({length:count},(_,i)=>({name:'Plant '+(i+1),domain:'plant'+(i+1)+'.example',
-      website:'https://plant'+(i+1)+'.example/',location:'Manchester, NH',description:'Commercial office building',vertical:'commercial_office'}));
+      website:'https://plant'+(i+1)+'.example/',location:(300+i)+' Lake Street, Manchester, NH 03101',description:'Commercial office building',vertical:'commercial_office'}));
     const ctx = await P.binding(pool);
     const acquired = await persistDiscoveredCompanies(pool,new GovernedOutboundStore(pool,'10'),{
       companies,tenantId:'10',scoutContext:{scope:ctx.scope,source:ctx.source,program:ctx.program,
@@ -237,7 +237,7 @@ test('006N ordered promotion source and evidence rollback', {timeout:120000}, as
     const statement='Our company operates a manufacturing facility in Manchester.';
     const urls=['https://'+plant.domain+'/','https://'+plant.domain+'/about.htm'];
     const pages=[H.extractQualificationEvidenceFromNotes(plant.notes)[0].statement,statement].map((s,i)=>{
-      const text='<html><body><p>'+s+'</p><a data-cfemail="abcd"></a></body></html>';
+      const text='<html><body><p>'+s+'</p><a data-cfemail="abcd"></a><h2>'+plant.company+'</h2><address>'+plant.location+'</address></body></html>';
       captures.set(urls[i],text.replace('abcd','1234'));
       return {sourceUrl:urls[i],sourceSystem:'company_website',sourceRecordId:'plant-'+i,
         capturedAt:'2026-12-16T19:30:00Z',snapshotSha256:crypto.createHash('sha256').update(text).digest('hex'),

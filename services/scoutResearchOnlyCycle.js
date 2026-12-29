@@ -148,6 +148,8 @@ async function runResearchOnlyCycleIfGranted({ pool, store, program, governed, c
     selectedPageTicketsProcessed: Number(scout?.researchTicketYield?.selectedPageTicketsProcessed || 0),
     selectedPageTicketsPending: Number(scout?.researchTicketYield?.selectedPageTicketsPending || 0),
     totalTicketClaims: Number(scout?.researchTicketYield?.totalTicketClaims || 0),
+    discoveredMemberships: Number(scout?.researchTicketYield?.discoveredMemberships || 0),
+    preClaimExclusions: scout?.researchTicketYield?.preClaimExclusions || {},
     candidateLedger: scout?.candidateWork ? { total: scout.candidateWork.total, byState: scout.candidateWork.byState,
       byReason: scout.candidateWork.byReason } : null,
     searchGeneration: Number(scout?.searchGeneration || 0), searchGenerationExhausted: scout?.searchGenerationExhausted === true,

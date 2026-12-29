@@ -16,6 +16,7 @@ const ENV = Object.freeze({ RAILWAY_GIT_COMMIT_SHA: REVISION, SCOUT_RESEARCH_ONL
 const ENV_KEYS = [...Object.keys(ENV), 'ANCHOR_EMAIL_SCOPED_RESUME_ID', 'ANCHOR_EMAIL_RECOVERY_MANIFEST_ID', 'DATABASE_URL',
   'SCOUT_DURABLE_CANDIDATES_ENABLED', 'SCOUT_LEGACY_COVERAGE_EPOCH_ENABLED'];
 const MIGRATIONS = ['2026-10-17-scout-query-checkpoints.sql', '2026-10-19-scout-query-pages.sql',
+  '2026-12-02-anchor-acquisition-candidate-decisions.sql', '2026-12-07-anchor-trigger-event-allocation.sql',
   '2026-10-19-scout-candidate-tickets.sql', '2026-10-19-scout-query-coverage-epochs.sql', '2026-10-20-scout-coverage-grants.sql',
   '2026-10-14-api-usage-control.sql', '2026-10-20-scout-bounded-acquisition.sql', '2026-10-26-scout-bounded-research-authority.sql',
   '2026-10-27-scout-tenant-search-memory.sql', '2026-10-28-scout-research-only-grants.sql', '2026-10-28-scout-research-only-grants_queue-id-text.sql', '2026-10-30-scout-research-cycle-releases.sql',

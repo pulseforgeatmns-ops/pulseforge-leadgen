@@ -96,12 +96,11 @@ function originalCapture(text,page,fields) {
 async function replayPage(page,domain) {
   const web=require('./scoutCommercialEvidenceCollection');
   const url=web.validatedUrl(page.sourceUrl,domain);
-  const ip=await web.resolvePublicHost(url.hostname);
-  const res=await web.httpsTransport(url,ip,{timeoutMs:10000,responseBytes:256*1024});
-  need(res.status===200 && typeof res.body==='string' && Buffer.byteLength(res.body)<=256*1024 &&
-    !res.body.includes('\uFFFD'),'source_unavailable');
+  const res=await require('./scoutSourceFailure').read(web,url,
+    {timeoutMs:10000,responseBytes:256*1024},'source_replay');
   const {restoreReviewedSnapshot}=require('./scoutReviewedSnapshot');
-  return originalCapture(restoreReviewedSnapshot(res.body,page) ?? res.body,page);
+  try {return originalCapture(restoreReviewedSnapshot(res.body,page) ?? res.body,page)}
+  catch(error) {error.sourceFailure=require('./scoutSourceFailure').details('source_replay',error,res.status);throw error}
 }
 
 async function preview(pool,key,actor) {

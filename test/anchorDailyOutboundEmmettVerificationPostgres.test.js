@@ -65,7 +65,8 @@ test('Emmett single-credit existing-contact verification under the research paus
   const open = () => new Pool({ connectionString:url.href });
   pool = open();
   const evidence = ['The facility team manages cleaning contracts for its premises.',
-    'This building has a public showroom and a service office.'].map((statement,i) =>
+    'This building has a public showroom and a service office.',
+    'We operate a warehouse at this facility.'].map((statement,i) =>
     ({ id:'src'+i,tenantId:'10',candidateId:ids.candidateId,statement,source:'original',kind:'facility_buyer' }));
   for(const item of evidence) await admin.query('INSERT INTO knowledge_evidence VALUES($1,$2,$3,$4)',
     [item.id,'10',item,{verifiedBy:'fixture-reviewer',verifiedAt:iso(-2000),sourceSystem:'fixture',sourceRecordId:item.id,paigeEvidenceStatus:'verified'}]);

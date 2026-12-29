@@ -38,6 +38,7 @@ test('scheduled Anchor cycles buy each approved query once, reuse known business
     '2026-10-19-scout-candidate-tickets.sql', '2026-10-27-scout-tenant-search-memory.sql']) {
     await db.query(fs.readFileSync(path.join(__dirname, '../migrations', file), 'utf8'));
   }
+  await require('./helpers/scoutDiscoveryHistorySchema.cjs')(db);
   await db.query(`CREATE TABLE scout_unenriched(id serial PRIMARY KEY,client_id int,company text,website_url text,domain text,vertical text,
     location text,source text,enrichment_attempts int,last_attempt_at timestamptz,notes text);
     CREATE TABLE acquisition_outbound_events(id text PRIMARY KEY,tenant_id text,event_type text,payload jsonb,created_at timestamptz DEFAULT now());`);
@@ -62,7 +63,7 @@ test('scheduled Anchor cycles buy each approved query once, reuse known business
       if (detail) {
         const [name, types] = DETAILS[id];
         return { ok: true, status: 200, json: async () => ({ status: 'OK', result: { place_id: id, name,
-          website: `https://${id}.example`, formatted_address: 'Bedford, NH', types } }) };
+          website: `https://${id}.example`, formatted_address: `${500+Object.keys(DETAILS).indexOf(id)} Maple Street, Bedford, NH 03110`, types } }) };
       }
       const ids = SEARCH_RESULTS[query] || [];
       return { ok: true, status: 200, json: async () => ids.length

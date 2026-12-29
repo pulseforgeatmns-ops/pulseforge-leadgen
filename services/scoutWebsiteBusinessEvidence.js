@@ -56,7 +56,7 @@ function crawlDiagnostics({ fetchCounts, pages, errors, failures }) {
 // Crawl completeness is diagnostic only. Affirmative evidence on a successfully
 // fetched official-site page is evaluated even when an unrelated auxiliary path
 // 404s or otherwise fails. Lack of evidence is not evidence of disqualification.
-async function acquireBusinessEvidence(candidate, context, { fetchPage, reportOutcome = false } = {}) {
+async function acquireBusinessEvidence(candidate, context, { fetchPage, reportOutcome = false, retainUnclassified = false } = {}) {
   let crawl = { attempts: 0, successfulPages: 0, failedPages: 0, partial: false };
   const finish = (outcome, result = null, reason = 'no_supported_business_evidence', extra = {}) =>
     reportOutcome === true ? { outcome, result, reason, crawl, ...extra } : result;
@@ -163,7 +163,15 @@ async function acquireBusinessEvidence(candidate, context, { fetchPage, reportOu
   };
   const admission = evaluateReplenishmentAdmission(observed, context);
   if (!admission.admitted) {
-    return finish('no_evidence', null, 'no_supported_business_evidence', { classificationAdmitted: false });
+    // Preserve one already collected official observation for local ticket
+    // review. It is not an affirmative result and cannot authorize admission.
+    const keep = reportOutcome && retainUnclassified && String(context.tenantId)==='10'
+      && admission.reason === 'unclassifiable_vertical' && observations[0]?.quote;
+    return finish('no_evidence', null, 'no_supported_business_evidence', {
+      classificationAdmitted: false,
+      ...(keep ? { durableCrawl: { source: 'company_website', source_url: observations[0].source_url,
+        observed_at: observedAt, quote: observations[0].quote, vertical: null } } : {}),
+    });
   }
   return finish('evidence', {
     candidate: observed,

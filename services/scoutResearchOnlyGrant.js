@@ -557,6 +557,8 @@ async function candidateAccounting(db, grant, cycles) {
     const recorded = key => (Number.isSafeInteger(result[key]) ? result[key] : null);
     return { cycleNumber: row.cycle_number, state: row.state, acceptedCandidates: recorded('acceptedCandidates'),
       retainedCandidates: recorded('retainedCandidates'), evaluatedCandidates: recorded('evaluatedCandidates'),
+      discoveredMemberships: recorded('discoveredMemberships'), totalTicketClaims: recorded('totalTicketClaims'),
+      preClaimExclusions: result.preClaimExclusions ?? null,
       previouslyKnownCandidates: recorded('previouslyKnownCandidates') };
   });
   const out = { retained: { total: retainedTotal.n, reconciled: retainedTotal.reconciled, listed: retainedRows.length,

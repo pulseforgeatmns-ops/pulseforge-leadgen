@@ -40,8 +40,10 @@ test('bounded actual Scout acquisition preserves replay, scope and every transpo
     CREATE TABLE touchpoints(client_id int,prospect_id uuid,action_type text);
     CREATE TABLE ao_leads(id int,client_id int,business_name text,crm_prospect_id uuid);
     CREATE TABLE ao_contacts(lead_id int,email text);
+    CREATE TABLE acquisition_outbound_events(id text PRIMARY KEY,tenant_id text,event_type text,payload jsonb,created_at timestamptz DEFAULT now());
     CREATE TABLE scout_unenriched(id serial PRIMARY KEY,client_id int,company text,website_url text,domain text,vertical text,location text,
       source text,enrichment_attempts int,last_attempt_at timestamptz,notes text);`);
+  await require('./helpers/scoutDiscoveryHistorySchema.cjs')(db);
   let n=0;
   async function fixture() {
     const id=String(++n), missionId=`synthetic-mission-${id}`, programId=`synthetic-program-${id}`;
@@ -52,7 +54,7 @@ test('bounded actual Scout acquisition preserves replay, scope and every transpo
     const program=(await db.query(`SELECT ${PROGRAM_AUTHORITY_COLUMNS} FROM acquisition_outbound_programs WHERE id=$1`,[programId])).rows[0];
     const source=(await db.query('SELECT id,objective,target_segment,payload FROM acquisition_missions WHERE id=$1',[missionId])).rows[0];
     const fingerprint=scoutSearchFingerprint(program,source), rootQueryKey=queryIdentity(query,false);
-    const raw=Array.from({length:20},(_,i)=>({placeId:`old-${id}-${i}`,companyName:`Old Property Management ${i}`,website:`old-${id}-${i}.example`,address:'Concord, NH',placeTypes:['real_estate_agency'],source:'google_places',discoveryQuery:query}));
+    const raw=Array.from({length:20},(_,i)=>({placeId:`old-${id}-${i}`,companyName:`Old Property Management ${i}`,website:`old-${id}-${i}.example`,address:`${100+i} Oak Street, Concord, NH 03301`,placeTypes:['real_estate_agency'],source:'google_places',discoveryQuery:query}));
     await db.query("INSERT INTO scout_query_checkpoints(tenant_id,search_fingerprint,query_key,plan_version,state,candidates) VALUES('10',$1,$2,'places-market-query-v1','fetched',$3)",[fingerprint,rootQueryKey,JSON.stringify(raw)]);
     await createCandidateTicketStore({pool:db,tenantId:'10',fingerprint}).transferQuery(rootQueryKey);
     const manifest={version:1,approvalRef:`synthetic-approval-${id}`,tenantId:'10',programId,missionId,programHash:hash(program),sourceHash:hash(source),fingerprint,query,rootQueryKey,evidenceRequest:request,
@@ -62,7 +64,7 @@ test('bounded actual Scout acquisition preserves replay, scope and every transpo
     const fetchImpl=async (input,options)=>{ const url=new URL(input); calls.push(url.pathname); assert.equal(options.redirect,'error');
       if (url.pathname.includes('textsearch')) return response({status:'OK',results:Array.from({length:20},(_,i)=>({place_id:i===0?raw[0].placeId:`new-${id}-${i}`,name:`Property Management ${i}`})),next_page_token:'must-never-follow'});
       const place=url.searchParams.get('place_id');
-      return response({status:'OK',result:{place_id:place,name:`Property Management ${place}`,website:`https://${place}.example`,formatted_address:'Concord, NH',types:['real_estate_agency']}}); };
+      return response({status:'OK',result:{place_id:place,name:`Property Management ${place}`,website:`https://${place}.example`,formatted_address:'800 Birch Street, Concord, NH 03301',types:['real_estate_agency']}}); };
     return { manifest,calls,fetchImpl,raw,run:opts=>runBoundedAcquisition({pool:db,manifest,apiKey:'synthetic',fetchImpl,...opts}) };
   }
   await t.test('one actual page queues new-only work; old 20 attempts and raw payload remain untouched; restart cannot fetch page two',async()=>{

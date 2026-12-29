@@ -13,6 +13,7 @@ const { hash } = require('./scoutBoundedAcquisitionBudget');
 const { validateJsonDocument } = require('./scoutBoundedResearchAuthority');
 const { loadRecoveryState, RECOVERY_LOCK_KEY } = require('./anchorEmailRecovery');
 
+const protection = require('./scoutDiscoveryProtection');
 const TENANT = '10';
 // The only fingerprint verified for this recovery (Anchor Cleaning Scout mission).
 const APPROVED_FINGERPRINT = '22d50dc07f997a3a811368a7e8b1de5a3211df5bd555260c3d42c4e780a960b7';
@@ -134,8 +135,16 @@ async function assertAuthority(db, manifest, { installed = true, lock = true } =
     EXISTS(SELECT 1 FROM scout_bounded_research_grants WHERE tenant_id='10' AND revoked_at IS NULL) AS research,
     EXISTS(SELECT 1 FROM scout_bounded_acquisition_runs WHERE tenant_id='10' AND state='claimed') AS research_run`)).rows[0];
   if (!open || open.scoped_resume !== false || open.research !== false || open.research_run !== false) fail('backlog_recovery_other_authority_open');
-  if (lock) await db.query("SELECT decision_hash FROM anchor_email_quarantines WHERE tenant_id='10' AND decision_hash=$1 FOR SHARE",
-    [manifest.authority.quarantineDecisionHash]);
+  if (lock) {
+    const { rows:[principal] } = await db.query('SELECT current_user AS login');
+    const decision = [manifest.authority.quarantineDecisionHash];
+    if (principal.login === require('../scripts/database/runtime-policy.cjs').ROLE) {
+      const { rows:[binding] } = await db.query('SELECT public.pf_runtime_lock_quarantine($1) AS locked',decision);
+      if (!binding?.locked) fail('backlog_recovery_quarantine_binding_missing');
+    } else {
+      await db.query("SELECT decision_hash FROM anchor_email_quarantines WHERE tenant_id='10' AND decision_hash=$1 FOR SHARE",decision);
+    }
+  }
   await require('./anchorEmailQuarantine').requireQuarantine(db, manifest.authority.quarantineDecisionHash);
   const bound = await loadSource(db, manifest, lock);
   const grant = await readGrant(db, manifest, lock);
@@ -197,13 +206,24 @@ function scopeValues(manifest) { return [TENANT, manifest.fingerprint, manifest.
 // exactly as approved: same membership revision (no new discovery evidence) and
 // the same attempt count (nothing else has processed it since approval).
 async function eligibility(db, manifest, lock) {
+  if (lock) await protection.lock(db);
   const rows = (await db.query(`SELECT candidate_key,state,membership_revision::text AS membership_revision,attempts::int AS attempts,
+    ${protection.retiredPlace(TENANT)} AS retired,
     claim_token IS NOT NULL AND lease_until > clock_timestamp() AS leased,
     (next_attempt_at IS NULL OR next_attempt_at <= clock_timestamp()) AS due,
     EXISTS(SELECT 1 FROM scout_candidate_memberships m WHERE m.tenant_id=w.tenant_id AND m.search_fingerprint=w.search_fingerprint
       AND m.plan_version=w.plan_version AND m.ticket_version=w.ticket_version AND m.candidate_key=w.candidate_key) AS has_members
     FROM scout_candidate_work w WHERE ${SCOPE_SQL} AND candidate_key=ANY($5::text[])
     ORDER BY candidate_key${lock ? ' FOR UPDATE' : ''}`, [...scopeValues(manifest), manifest.candidates.map(c => c.candidateKey)])).rows;
+  // Match claimDue's discovery -> work -> provider order. A busy provider
+  // is not proof of an exclusion. An unexpected short claim still rolls back.
+  const keys = new Set(rows.map(row=>row.candidate_key));
+  const busy = new Set();
+  if (lock) for (const key of keys) {
+    const {rows:[guard]} = await db.query('SELECT pg_try_advisory_xact_lock(261024,hashtext($1)) AS held',[key]);
+    if (!guard?.held) busy.add(key);
+  }
+  const excluded = await protection.ticketExclusionReasons(db,TENANT,keys);
   const byKey = new Map(rows.map(row => [row.candidate_key, row]));
   return manifest.candidates.map(c => {
     const row = byKey.get(c.candidateKey);
@@ -212,7 +232,9 @@ async function eligibility(db, manifest, lock) {
         : row.leased ? 'claimed_elsewhere'
           : row.membership_revision !== c.membershipRevision ? 'membership_revision_changed'
             : row.attempts !== c.attempts ? 'attempted_since_approval'
-              : !row.due ? 'not_due' : null;
+              : !row.due ? 'not_due'
+                : excluded.get(c.candidateKey) || (row.retired ? 'prior_ticket_history' : null);
+    if (!reason && busy.has(c.candidateKey)) fail('backlog_recovery_claim_unconfirmed');
     return { candidateKey:c.candidateKey, eligible:reason === null, reason,
       observed:row ? { state:row.state, membershipRevision:row.membership_revision, attempts:row.attempts } : null };
   });
@@ -380,7 +402,10 @@ function createBacklogRecovery({ approvedFingerprint = APPROVED_FINGERPRINT } = 
         const eligible = checks.filter(c => c.eligible).map(c => c.candidateKey);
         if (!eligible.length) fail('backlog_recovery_no_eligible_candidates');
         const claims = await tickets.claimDue({ dependencyKey, limit:eligible.length, candidateKeys:eligible, db });
-        if (claims.length !== eligible.length || claims.some(c => !eligible.includes(c.candidateKey))) fail('backlog_recovery_claim_unconfirmed');
+        const expected = new Map(checks.filter(c => c.eligible).map(c => [c.candidateKey,c.observed.membershipRevision]));
+        if (claims.length !== eligible.length || new Set(claims.map(c => c.candidateKey)).size !== eligible.length
+          || claims.some(c => !c.claimToken || !expected.has(c.candidateKey)
+            || expected.get(c.candidateKey) !== c.membershipRevision)) fail('backlog_recovery_claim_unconfirmed');
         for (const check of checks) {
           const claim = claims.find(c => c.candidateKey === check.candidateKey);
           await db.query(`INSERT INTO scout_backlog_recovery_items(approval_ref,tenant_id,search_fingerprint,plan_version,ticket_version,
@@ -466,13 +491,14 @@ async function draftManifest(pool, input, { approvedFingerprint = APPROVED_FINGE
     if (fingerprint !== approvedFingerprint) fail('backlog_recovery_fingerprint_not_authorized');
     const control = (await db.query('SELECT singleton,maintenance_armed,manifest FROM anchor_email_recovery_control')).rows;
     if (control.length !== 1) fail('backlog_recovery_closed_control_required');
+    const exclusions = await protection.ticketExclusions(db,TENANT);
     const due = (await db.query(`SELECT candidate_key,membership_revision::text AS membership_revision,attempts::int AS attempts
       FROM scout_candidate_work w WHERE ${SCOPE_SQL} AND state IN ('pending','deferred') AND attempts=0
-        AND (claim_token IS NULL OR lease_until <= clock_timestamp())
-        AND (next_attempt_at IS NULL OR next_attempt_at <= clock_timestamp())
+        AND ${protection.dueSql(TENANT,'NULL','$5')}
         AND EXISTS(SELECT 1 FROM scout_candidate_memberships m WHERE m.tenant_id=w.tenant_id AND m.search_fingerprint=w.search_fingerprint
           AND m.plan_version=w.plan_version AND m.ticket_version=w.ticket_version AND m.candidate_key=w.candidate_key)
-      ORDER BY next_attempt_at NULLS FIRST,created_at,candidate_key`, [TENANT, fingerprint, PLAN_VERSION, TICKET_VERSION])).rows;
+      ORDER BY next_attempt_at NULLS FIRST,created_at,candidate_key`, [TENANT, fingerprint, PLAN_VERSION, TICKET_VERSION,exclusions])).rows;
+    if (!due.length) fail('backlog_recovery_no_eligible_candidates');
     const limit = Math.min(Number(input.maxCandidates) || 0, MAX_CANDIDATES);
     const selected = due.slice(0, limit).sort((a,b) => a.candidate_key < b.candidate_key ? -1 : 1);
     const manifest = { version:1, kind:'scout_backlog_recovery', approvalRef:input.approvalRef, tenantId:TENANT,

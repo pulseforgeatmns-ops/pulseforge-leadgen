@@ -2,12 +2,15 @@
 
 // An intake can only create an unattempted queue row. Admission, verification,
 // promotion and activation retain their separate grants and receipts.
-const {parseDocument,DomUtils}=require('htmlparser2');
+const {DomUtils}=require('htmlparser2');
 const {createHash}=require('node:crypto');
 const {hash,transaction}=require('./scoutBoundedAcquisitionBudget');
-const {ownershipNameKey:nameKey,ownershipDomain:host}=require('./governedOutboundStore');
+const {ownershipNameKey:nameKey}=require('./governedOutboundStore');
+const {hostKey:host}=require('./scoutHostIdentity');
 const {classifyInventoryOwnership,OWNERSHIP_KINDS}=require('./outboundInventory');
 const P=require('./scoutQueueRecoveryPolicy');
+const {classifyStatement}=require('./scoutQualificationPolarity');
+const identity=require('./scoutIntakeIdentity');
 const {requireGate:need}=P;
 const W=require('./scoutQueueWindow');
 const review=require('./scoutQueueReview');
@@ -17,8 +20,6 @@ const {statementHash}=require('./paigeGovernancePolicy');
 const {actor,targetingHash}=require('../config/scoutQueueSuccessor');
 const {resolveOfficialEnrichmentDomain}=require('../utils/canonicalEmailEligibility');
 const {resolveFacilityBuyerContacts}=require('../utils/contactRoleMatching');
-const {extractFirstPartyBusinessObservations}=require('../utils/websiteFirstPartyBusinessEvidence');
-const Q=require('./acquisitionFacilityBuyerQualification');
 const fresh=require('../utils/freshConfirmation');
 
 const purpose='scout_queue_intake';
@@ -69,20 +70,14 @@ function validatePacket(packet,now) {
   need(quotes.size>=2,'insufficient_verified');
 }
 
-function visible(html) {
-  const doc=parseDocument(html);
-  for (const element of DomUtils.findAll(n=>['script','style','template','noscript','svg'].includes(n.name) ||
-    n.attribs?.hidden!==undefined || n.attribs?.['aria-hidden']==='true',doc.children)) DomUtils.removeElement(element);
-  const content=node=>node.type==='text'?node.data:(node.children||[]).map(content).join(' ');
-  return {doc,content,body:content(doc).replace(/\s+/g,' ').trim()};
-}
+const {visible}=identity;
 
 // Derive review input from discovery observations and first-party captures.
 // Confirmation still replays the original through the existing intake gate.
 function prepareDiscoveredPacket({candidate, originals, previousAuthority, scope, now = new Date()}) {
   need(candidate && Array.isArray(originals) && originals.length>0 && originals.length<=4,'captures');
-  const name=candidate.companyName || candidate.name;
   const location=candidate.location || candidate.address;
+  const name=identity.displayName(candidate.companyName || candidate.name,location);
   const domain=resolveOfficialEnrichmentDomain(candidate);
   need(text(name) && text(location) && domain,'intake_identity');
   need(!/^CLOSED_(?:PERMANENTLY|TEMPORARILY)$/i.test(candidate.businessStatus || ''),'premises');
@@ -95,28 +90,37 @@ function prepareDiscoveredPacket({candidate, originals, previousAuthority, scope
     const url=require('./scoutCommercialEvidenceCollection').validatedUrl(sourceUrl,domain);
     need(url.href===sourceUrl && !url.search,'source_domain');
     urls.add(sourceUrl);
-    const body=visible(html).body;
-    const source={url:sourceUrl,text:html};
-    const facts=B.extractFacilityBuyerStatements([source],domain);
-    const quotes=extractFirstPartyBusinessObservations([source],domain) || [];
+    const scoped=identity.qualificationPage(html,{name,location});
+    const {body,association}=scoped;
+    need(!association.conflict,'intake_identity');
+    const {facts,quotes}=identity.statements(scoped,sourceUrl,domain);
     const statements=[];
+    // A location directory can establish premises without making a buyer
+    // claim. Keep its original capture; substantive qualification still needs
+    // independent observed business evidence below.
     for (const {statement,kind} of [...facts,...quotes.map(x=>({statement:x.quote,kind:'website_observation'}))]) {
       if (!text(statement) || !includes(body,statement) || seen.has(words(statement))) continue;
       seen.add(words(statement));
       statements.push(statement);
       evidence.push({statement,kind,source:'company_website',source_url:sourceUrl,observed_at:capturedAt});
     }
+    const identityObservation=association.quote;
+    if(!statements.length && text(identityObservation) && !seen.has(words(identityObservation))) {
+      statements.push(identityObservation);seen.add(words(identityObservation));
+      evidence.push({statement:identityObservation,kind:'identity_observation',source:'company_website',source_url:sourceUrl,observed_at:capturedAt});
+    }
+    observed.push(association);
     if (!statements.length) continue;
-    observed.push(body);
     const snapshotSha256=createHash('sha256').update(html).digest('hex');
     pages.push({sourceUrl,capturedAt,snapshotSha256,sourceRecordId:'capture_'+hash([sourceUrl,capturedAt,snapshotSha256]),statements});
   }
-  need([name,location].every(value=>observed.some(body=>includes(body,value))),'intake_identity');
-  need(Q.hasSubstantiveBuyerEvidence(Q.normalizedEvidenceRows({evidence})),'insufficient_verified');
+  need(identity.bound(observed),'intake_identity');
+  const own=identity.speaker({name,location});
+  const substantive=admission.substantiveEvidence(evidence,{name,location});
   const segments=scope.eligibleSubsegments?.length ? scope.eligibleSubsegments : [scope.segment];
   const facility=require('../utils/anchorFacilityResearch');
   const website='https://'+domain+'/';
-  const fits=evidence.map(({statement:description})=>{
+  const fits=substantive.filter(x=>classifyStatement(x.statement,own).current).map(({statement:description})=>{
     const company={name,domain,location,description};
     const fit=facility.evaluateFacilityResearch({...company,website},{missionCities:scope.cities,missionSegments:segments});
     return fit.admitted ? {...company,vertical:fit.vertical} : null;
@@ -127,32 +131,43 @@ function prepareDiscoveredPacket({candidate, originals, previousAuthority, scope
   return packet;
 }
 
-async function replay({company,pages,contact}, policyIntake = false) {
+async function replay({company,pages,contact}, policyIntake = false, beforeRead) {
+  // A replay is a sequence of independent reads. The scheduler supplies
+  // a fresh fenced transaction per page, including any contact source.
+  const read=async page=>{
+    if(beforeRead) await beforeRead();
+    return review.replayPage(page,company.domain);
+  };
   const captures=[],evidence=[],sources=[],originals=[];
   for(const page of pages) {
-    const {statements,...meta}=page;
-    const html=await review.replayPage(page,company.domain);
+    const html=await read(page);
     captures.push(html);
-    const body=visible(html).body;
-    originals.push(body);
-    const facts=B.extractFacilityBuyerStatements([{url:page.sourceUrl,text:html}],company.domain);
+    const scoped=identity.qualificationPage(html,company);
+    originals.push(scoped);
+  }
+  need(identity.bound(originals.map(x=>x.association)) && originals.some(x=>includes(x.body,company.description)),'intake_identity');
+  for(const [index,page] of pages.entries()) {
+    const {statements,...meta}=page;
+    const {body,association}=originals[index];
+    const {facts,quotes}=identity.statements(originals[index],page.sourceUrl,company.domain);
     for(const statement of statements) {
-      need(includes(body,statement),'provenance');
+      need(statement===association.quote || includes(body,statement),'provenance');
       const fact=facts.find(x=>x.statement===statement);
+      const isIdentity=statement===association.quote;
+      need(fact || isIdentity || quotes.some(x=>x.quote===statement),'provenance');
       evidence.push({source:'company_website',source_url:page.sourceUrl,sourceRecordId:page.sourceRecordId,
-        observed_at:page.capturedAt,statement,kind:fact?.kind||'website_observation'});
+        observed_at:page.capturedAt,statement,kind:fact?.kind||(isIdentity?'identity_observation':'website_observation')});
     }
     sources.push({...meta,sourceSystem:'company_website',statements:statements.map(statementHash)});
   }
-  // Require actual first-party business identity and premises, not a label
-  // supplied with an otherwise valid industrial quote from a different site.
-  for(const value of [company.name,company.description,company.location])
-    need(originals.some(body=>includes(body,value)),'intake_identity');
+  const own=identity.speaker(company);
+  const substantive=admission.substantiveEvidence(evidence,company);
+  if(policyIntake) need(substantive.some(x=>x.statement===company.description && classifyStatement(x.statement,own).current),'intake_identity');
   const prefix=policyIntake ? require('../utils/scoutEnrichmentEligibility').POLICY_INTAKE_PREFIX
     : 'Operator-reviewed ordinary Scout intake.';
   let notes=B.mergeBusinessEvidenceIntoNotes(prefix,evidence).notes;
   if(contact) {
-    const {doc,content}=visible(await review.replayPage(contact,company.domain));
+    const {doc,content}=visible(await read(contact));
     // A rendered address or an explicit mail link must share one unambiguous
     // directory card with the printed name and role. Never derive an address.
     const emailPattern=/[a-z0-9._%+'-]+@[a-z0-9.-]+[.][a-z]{2,}/gi;
@@ -179,23 +194,34 @@ async function replay({company,pages,contact}, policyIntake = false) {
   return {notes,captures,sources};
 }
 
-async function checkHistory(db,ctx,company,contact) {
-  const {name,domain,location,website}=company;
+async function checkHistory(db,ctx,company,contact,unfinished=null) {
+  const {name,location,website}=company;
+  const domain=host(company.domain);
+  need(domain,'intake_identity');
   const own=await classifyInventoryOwnership(ctx.store,{company:name,domain,website,location,email:contact?.email},
     {clientId:10,policy:ctx.program.policy});
-  need(own.kind===OWNERSHIP_KINDS.CLEAR,'ownership');
+  if(own.kind!==OWNERSHIP_KINDS.CLEAR) {
+    const error=require('./scoutBoundedAcquisitionBudget').error('scout_queue_ownership');
+    error.history={blockedBy:['ownership'],ownershipKind:own.kind,ownershipReason:own.reason || null};
+    throw error;
+  }
+  if(unfinished) return require('./scoutUnfinishedIntake').check(db,ctx,company,unfinished);
   const key=nameKey(name);
   const {rows}=await db.query(
     "SELECT company,domain,website_url,location FROM scout_unenriched WHERE client_id=10 " +
     "UNION ALL SELECT company,domain,website_url,location FROM scout_research_candidates WHERE tenant_id='10' " +
-    "UNION ALL SELECT coalesce(raw_candidate->>'name',raw_candidate->>'company'),raw_candidate->>'domain'," +
-    "coalesce(raw_candidate->>'website',raw_candidate->>'website_url'),raw_candidate->>'location' " +
+    "UNION ALL SELECT coalesce(raw_candidate->>'name',raw_candidate->>'company',raw_candidate->>'companyName',raw_candidate#>>'{displayName,text}'),raw_candidate->>'domain'," +
+    "coalesce(raw_candidate->>'website',raw_candidate->>'website_url',raw_candidate->>'websiteUri')," +
+    "coalesce(raw_candidate->>'location',raw_candidate->>'address',raw_candidate->>'formattedAddress') " +
     "FROM scout_candidate_memberships WHERE tenant_id='10'");
   const sameDomain=v=>{
     const d=host(v);
     return d && (d===domain || d.endsWith('.'+domain) || domain.endsWith('.'+d));
   };
-  need(!rows.some(x=>nameKey(x.company)===key || sameDomain(x.domain) || sameDomain(x.website_url) ||
+  // This operator-only path has no Place ID or authorized unfinished
+  // stage. Apply the common collision check and retain its stricter vetoes.
+  const {related}=require('./scoutHistoricalEligibility');
+  need(!rows.some(x=>related(company,x) || nameKey(x.company)===key || sameDomain(x.domain) || sameDomain(x.website_url) ||
     (x.location && words(x.location)===words(location))),'intake_history');
   const hit=await db.query("SELECT 1 FROM ("+
     "SELECT record::text AS data FROM acquisition_candidate_decisions WHERE tenant_id='10' UNION ALL "+
@@ -238,7 +264,8 @@ async function scope(db,packet,manager,lock) {
   need(facility.admitted && facility.vertical===company.vertical &&
     ctx.verticals.includes(company.vertical),'premises');
   if(lock) {
-    for (const key of ['10:domain:'+company.domain,'10:name:'+company.name.toLowerCase()].sort())
+    await require('./scoutDiscoveryProtection').lock(db);
+    for (const key of ['10:domain:'+host(company.domain),'10:name:'+company.name.toLowerCase()].sort())
       await db.query('SELECT pg_advisory_xact_lock(261023,hashtext($1))',[key]);
   }
   await checkHistory(db,ctx,company,packet.contact);
@@ -280,8 +307,8 @@ async function processIntake(pool,input,approval,manager,write) {
     const {facilityBuyerRationaleFromRecord,evaluateTargetingRationale}=require('../utils/targetingRationaleGate');
     const {rationale}=facilityBuyerRationaleFromRecord({evidence});
     const decision=require('./acquisitionFacilityBuyerQualification').evaluateFacilityBuyerCandidate({
-      candidateId:row.id,name:row.company,vertical:row.vertical,targetingAlignment:{facilityBuyer:true},rationale,evidence});
-    need(decision.eligible && evaluateTargetingRationale(decision).allowed,'qualification');
+      candidateId:row.id,name:row.company,location:row.location,vertical:row.vertical,targetingAlignment:{facilityBuyer:true},rationale,evidence});
+    need(decision.eligible && evaluateTargetingRationale(decision,row).allowed,'qualification');
     const receipt={...plan,queueId:row.id,company:company.name,domain:row.domain,review:spec,
       retained:!!retained,contactProof:packet.contact?{
         sourceUrl:packet.contact.sourceUrl,sourceRecordId:packet.contact.sourceRecordId,
@@ -315,4 +342,4 @@ async function requireReceipt(db,ctx,row,item,previous,originalIntakeRelease=nul
     spec && hash(spec)===hash(item),'intake_receipt');
 }
 
-module.exports={processIntake,requireReceipt,prepareDiscoveredPacket,replay,checkHistory};
+module.exports={processIntake,requireReceipt,prepareDiscoveredPacket,replay,checkHistory,visible};

@@ -57,12 +57,16 @@ async function tableExists(db) {
   return Boolean(row.rows?.[0]?.t);
 }
 
+function decisionId(record, digest = recordHash(record)) {
+  return `acd_${hash([record.tenantId, record.candidateId, record.companyId, digest]).slice(0, 40)}`;
+}
+
 async function persistDecision(db, input = {}) {
   if (!db) throw Object.assign(new Error('database_required'), { code: 'database_required' });
   const record = buildRecord(input);
   if (!record.tenantId) throw Object.assign(new Error('tenant_required'), { code: 'tenant_required' });
   const h = recordHash(record);
-  const id = `acd_${hash([record.tenantId, record.candidateId, record.companyId, h]).slice(0, 40)}`;
+  const id = decisionId(record, h);
   if (!(await tableExists(db))) {
     return { persisted: false, id, record, recordHash: h, reason: 'schema_absent' };
   }
@@ -146,6 +150,7 @@ module.exports = {
   EVALUATOR_VERSION,
   buildRecord,
   recordHash,
+  decisionId,
   persistDecision,
   latestDecision,
   explainCandidate,

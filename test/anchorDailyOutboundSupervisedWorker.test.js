@@ -1,6 +1,31 @@
 'use strict';
 const test=require('node:test');const assert=require('node:assert/strict');const path=require('node:path');const {randomUUID}=require('node:crypto');
-const {superviseStage}=require('../services/governedOutboundStageSupervisor');
+// Keep the real launcher, IPC channel, deadlines, process signals and exit
+// observation. Only the short healthy capacity probe uses a small POSIX
+// child, so its result does not benchmark cold V8 startup. The runStage
+// integration, hung workers and adversarial receipt cases still launch Node.
+const healthyPath=path.join(__dirname,'fixtures/durable-stage/healthyPoll.sh');
+const processes=require('node:child_process');
+const spawn=processes.spawn;
+function launch(file,args,options){
+ if(args.at(-1)!==healthyPath)return spawn(file,args,options);
+ assert.equal(file,'python3');
+ assert.equal(args[0],path.resolve(__dirname,'../scripts/reliability/stage-worker-launcher.py'));
+ assert.equal(args[2],process.execPath);
+ return spawn(file,['-S',args[0],args[1],'/bin/sh',healthyPath],options);
+}
+const {superviseStage}=(() => {
+ processes.spawn=launch;
+ try { return require('../services/governedOutboundStageSupervisor'); }
+ finally { processes.spawn=spawn; }
+})();
+async function checkHealthyCapacity(){
+ const quarantine=[];
+ const result=await superviseStage({...args('17',async reason=>quarantine.push(reason)),workerPath:healthyPath});
+ assert.deepEqual(quarantine,[]);
+ assert.deepEqual(result.evidenceRefs,{integrationIds:['fixture-integration']});
+ return result;
+}
 const workerPath=path.join(__dirname,'fixtures/durable-stage/supervisedWorker.js');
 function workerTerminated(pid,readStat=require('node:fs').readFileSync){
  try{return readStat(`/proc/${pid}/stat`,'utf8').split(') ')[1].startsWith('Z');}
@@ -16,11 +41,11 @@ function args(tenantId,onUncertain=async()=>{}){return{tenantId,stage:'poll',run
 test('actual supervisor contains two hangs, confirms exit, then admits healthy tenant',{timeout:5000},async()=>{
  const q=[];const results=await Promise.allSettled([superviseStage(args('10',async()=>q.push('10'))),superviseStage(args('13',async()=>q.push('13')))]);
  assert.ok(results.every(x=>x.status==='rejected'&&x.reason.code==='worker_outcome_uncertain'));assert.deepEqual(q.sort(),['10','13']);
- const result=await superviseStage(args('17'));assert.equal(result.outcome.status,'completed');
+ const result=await checkHealthyCapacity();assert.equal(result.outcome.status,'completed');
 });
 test('hung quarantine persistence is reported unverified after child exit without starving healthy tenant',{timeout:5000},async()=>{
  await assert.rejects(superviseStage(args('10',()=>new Promise(()=>{}))),{code:'worker_quarantine_unverified'});
- assert.equal((await superviseStage(args('17'))).outcome.status,'completed');
+ assert.equal((await checkHealthyCapacity()).outcome.status,'completed');
 });
 test('actual default runStage wiring supervises handler and records canonical receipt',{timeout:5000},async()=>{
  const {runStage}=require('../services/governedOutboundStageScheduler');const writes=[];

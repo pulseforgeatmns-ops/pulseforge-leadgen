@@ -130,6 +130,7 @@ test('tenant-wide query and detail memory uses durable native PostgreSQL across 
     assert.equal(await memory('different-source').continuationStatus(key),null,'another source cannot adopt continuation authority');
   });
   await t.test('actual Max ramp admits a new raw business then preserves history through restart and mission replacement',async()=>{
+    await require('./helpers/scoutDiscoveryHistorySchema.cjs')(db);
     await db.query(`CREATE TABLE scout_unenriched(id serial PRIMARY KEY,client_id int,company text,website_url text,domain text,vertical text,
       location text,source text,enrichment_attempts int,last_attempt_at timestamptz,notes text);
       CREATE TABLE acquisition_outbound_events(id text PRIMARY KEY,tenant_id text,event_type text,payload jsonb,created_at timestamptz DEFAULT now());`);
@@ -141,7 +142,7 @@ test('tenant-wide query and detail memory uses durable native PostgreSQL across 
     const transport=[];require.cache[providerPath].exports={...previous,createPlacesProvider:options=>previous.createPlacesProvider({...options,
       apiKey:'synthetic',useCache:false,fetchImpl:async input=>{const u=new URL(input);transport.push(u.pathname);
         return {ok:true,status:200,json:async()=>u.pathname.includes('details')?{status:'OK',result:{place_id:'pipeline-new',name:'Fixture Realty Group',
-          website:'https://pipeline-new.example',formatted_address:'Bedford, NH',types:['real_estate_agency']}}
+          website:'https://pipeline-new.example',formatted_address:'500 Maple Street, Bedford, NH 03110',types:['real_estate_agency']}}
           :{status:'OK',results:[{place_id:'pipeline-new',name:'Fixture Realty Group'}]}};}})};
     try {
       const {defaultScoutRamp}=require('../services/maxOutboundControlLoop');

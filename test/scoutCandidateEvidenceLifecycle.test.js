@@ -96,7 +96,48 @@ test('substantive buyer evidence still required after normalization', () => {
   assert.equal(deferPaidVerificationBeforeBouncer({ client_id: 10, company: 'Ok', vertical: 'managed_facilities', notes }), null);
 });
 
-test('reconsider scheduling is idempotent per cursor sequence', async () => {
+test('tenant 13 reconsider scheduling is idempotent per cursor sequence', async () => {
+  const { startDisposablePostgres } = require('./helpers/disposablePostgres');
+  const fs = require('node:fs');
+  const path = require('node:path');
+  const { createCandidateTicketStore, TICKET_VERSION } = require('../services/scoutCandidateTickets');
+  const { PLAN_VERSION } = require('../services/scoutQueryCheckpoints');
+  const instance = await startDisposablePostgres('scout-evidence-lifecycle-');
+  const { Pool } = require('pg');
+  const db = new Pool({ connectionString: instance.connectionString, max: 3 });
+  try {
+    for (const file of ['2026-10-17-scout-query-checkpoints.sql', '2026-10-19-scout-candidate-tickets.sql', '2026-12-04-scout-candidate-operator-review.sql']) {
+      await db.query(fs.readFileSync(path.join(__dirname, '../migrations', file), 'utf8'));
+    }
+    await db.query(`CREATE TABLE agent_actions(id serial PRIMARY KEY,created_by text,action_type text,title text,description text,payload jsonb,status text,client_id int)`);
+    const fingerprint = 'f'.repeat(32);
+    await db.query(`INSERT INTO scout_candidate_work(tenant_id,search_fingerprint,plan_version,ticket_version,candidate_key,state,reason,outcome_evidence)
+      VALUES('13',$1,$2,$3,$4,'blocked','unresolved_business_evidence','{"autonomousReconsiderCount":0}'::jsonb)`,
+    [fingerprint, PLAN_VERSION, TICKET_VERSION, 'b'.repeat(64)]);
+    const first = await scheduleEvidenceReconsiderationAfterCursorAdvance(db, {
+      tenantId: '13', fingerprint, planVersion: PLAN_VERSION, ticketVersion: TICKET_VERSION, cursorSequence: 1,
+    });
+    assert.equal(first.scheduled, 1);
+    const row = (await db.query(`SELECT state,reason,outcome_evidence FROM scout_candidate_work WHERE candidate_key=$1`, ['b'.repeat(64)])).rows[0];
+    assert.equal(row.state, 'deferred');
+    assert.equal(row.reason, RECONSIDER_DEFER_REASON);
+    assert.equal(row.outcome_evidence.reconsiderEligibleAtSequence, 1);
+    const second = await scheduleEvidenceReconsiderationAfterCursorAdvance(db, {
+      tenantId: '13', fingerprint, planVersion: PLAN_VERSION, ticketVersion: TICKET_VERSION, cursorSequence: 1,
+    });
+    assert.equal(second.scheduled, 0);
+    await db.query(`UPDATE scout_candidate_work SET state='blocked',reason='unresolved_business_evidence' WHERE candidate_key=$1`, ['b'.repeat(64)]);
+    const third = await scheduleEvidenceReconsiderationAfterCursorAdvance(db, {
+      tenantId: '13', fingerprint, planVersion: PLAN_VERSION, ticketVersion: TICKET_VERSION, cursorSequence: 2,
+    });
+    assert.equal(third.scheduled, 1);
+  } finally {
+    await db.end();
+    await instance.stop();
+  }
+});
+
+test('tenant 10 never schedules orphaned evidence from a cursor alone', async () => {
   const { startDisposablePostgres } = require('./helpers/disposablePostgres');
   const fs = require('node:fs');
   const path = require('node:path');
@@ -114,23 +155,17 @@ test('reconsider scheduling is idempotent per cursor sequence', async () => {
     await db.query(`INSERT INTO scout_candidate_work(tenant_id,search_fingerprint,plan_version,ticket_version,candidate_key,state,reason,outcome_evidence)
       VALUES('10',$1,$2,$3,$4,'blocked','unresolved_business_evidence','{"autonomousReconsiderCount":0}'::jsonb)`,
     [fingerprint, PLAN_VERSION, TICKET_VERSION, 'b'.repeat(64)]);
-    const first = await scheduleEvidenceReconsiderationAfterCursorAdvance(db, {
-      tenantId: '10', fingerprint, planVersion: PLAN_VERSION, ticketVersion: TICKET_VERSION, cursorSequence: 1,
-    });
-    assert.equal(first.scheduled, 1);
-    const row = (await db.query(`SELECT state,reason,outcome_evidence FROM scout_candidate_work WHERE candidate_key=$1`, ['b'.repeat(64)])).rows[0];
-    assert.equal(row.state, 'deferred');
-    assert.equal(row.reason, RECONSIDER_DEFER_REASON);
-    assert.equal(row.outcome_evidence.reconsiderEligibleAtSequence, 1);
-    const second = await scheduleEvidenceReconsiderationAfterCursorAdvance(db, {
-      tenantId: '10', fingerprint, planVersion: PLAN_VERSION, ticketVersion: TICKET_VERSION, cursorSequence: 1,
-    });
-    assert.equal(second.scheduled, 0);
-    await db.query(`UPDATE scout_candidate_work SET state='blocked',reason='unresolved_business_evidence' WHERE candidate_key=$1`, ['b'.repeat(64)]);
-    const third = await scheduleEvidenceReconsiderationAfterCursorAdvance(db, {
-      tenantId: '10', fingerprint, planVersion: PLAN_VERSION, ticketVersion: TICKET_VERSION, cursorSequence: 2,
-    });
-    assert.equal(third.scheduled, 1);
+    const before=(await db.query('SELECT * FROM scout_candidate_work')).rows;
+    for (const cursorSequence of [1,1,2]) {
+      const result=await scheduleEvidenceReconsiderationAfterCursorAdvance(db,{
+        tenantId:'10',fingerprint,planVersion:PLAN_VERSION,ticketVersion:TICKET_VERSION,cursorSequence,
+      });
+      assert.equal(result.scheduled,0);
+      assert.equal(result.reconsidered,0);
+      assert.equal(result.escalated,0);
+      assert.deepEqual((await db.query('SELECT * FROM scout_candidate_work')).rows,before);
+      assert.equal((await db.query('SELECT FROM agent_actions')).rowCount,0);
+    }
   } finally {
     await db.end();
     await instance.stop();

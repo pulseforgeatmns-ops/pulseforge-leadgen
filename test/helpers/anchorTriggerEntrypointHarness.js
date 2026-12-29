@@ -32,6 +32,9 @@ const MIGRATIONS = [
   '2026-10-19-scout-query-coverage-epochs.sql',
   '2026-10-27-scout-tenant-search-memory.sql',
   '2026-12-07-anchor-trigger-event-allocation.sql',
+  '2026-08-27-canonical-execute-outbound.sql',
+  '2026-10-28-scout-research-only-grants.sql',
+  '2026-12-02-anchor-acquisition-candidate-decisions.sql',
 ];
 const ENV_KEYS = [
   'SCOUT_DURABLE_CANDIDATES_ENABLED', 'SCOUT_ANCHOR_DISCOVERY_MEMORY_ENABLED', 'ANCHOR_RESEARCH_PROVIDERS_PAUSED',
@@ -123,6 +126,7 @@ async function startHarness(t) {
     CREATE TABLE ao_contacts(id text PRIMARY KEY DEFAULT gen_random_uuid()::text, lead_id text, email text);
     CREATE TABLE agent_actions(id serial PRIMARY KEY, created_by text, action_type text, title text, description text,
       payload jsonb, status text, client_id int, created_at timestamptz DEFAULT now());
+    CREATE TABLE anchor_email_quarantines(tenant_id text,item_id text);
     CREATE TABLE scout_unenriched(
       id serial PRIMARY KEY, client_id int, company text, website_url text, domain text,
       vertical text, location text, source text, enrichment_attempts int, last_attempt_at timestamptz, notes text);`);
@@ -185,7 +189,7 @@ async function seedLegacyBacklog(pool, mission) {
     placeId: `legacy-backlog-${i}`,
     companyName: `Legacy Backlog Co ${i}`,
     website: `https://legacy-backlog-${i}.example`,
-    address: 'Manchester, NH',
+    address: `${200+i} Ash Street, Manchester, NH 03101`,
     industry: 'law_firm',
     discoveryQuery: 'legacy backlog',
   }));
