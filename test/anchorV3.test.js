@@ -3,6 +3,12 @@ const {test} = require('node:test');
 const assert = require('node:assert/strict');
 const v = require('../services/anchorV3');
 const {policy} = require('../packages/acquisition-mission/DailyOutboundPolicy');
+const {createStructuredMission,freezeStructuredMission,hashStructuredMission} =
+  require('../packages/acquisition-mission/StructuredMission');
+const spec = {objective:'Review CRM contacts',market:{segment:'Schools'},geography:{region:'NH'}};
+const review = {candidateId:'c',prospectId:'p',companyId:'co',catalog:v.DIGEST};
+const planFor = rows=>freezeStructuredMission(createStructuredMission({...spec,tenantId:'10',
+  anchorV3:v.DIGEST,anchorV3Reviews:rows}));
 const book = {series:{manual:{kind:'manual'},event:{kind:'event'},school:{kind:'relationship',steps:[
   {subject:'For [School]',body:'Hi [First name],\n\nWho handles cleaning at [School]?'}
 ]}}};
@@ -22,7 +28,7 @@ test('unverified or injected fields stop, absent name uses neutral greeting',()=
 });
 test('only reviewed ready source, no alternate preparation or discovery',()=>{
   const p = {policy:{anchorV3:v.DIGEST,tenantId:'10'},source_mission_id:'m'};
-  const mission={id:'m',tenantId:'10',stage:'ready',structuredMission:{immutable:true,anchorV3:v.DIGEST}};
+  const mission={id:'m',tenantId:'10',stage:'ready',structuredMission:planFor([review])};
   assert.equal(v.sourceOnly(p,{mission}).mission,mission);
   for (const change of [{tenantId:'21'},{id:'other'},{stage:'discover'},{structuredMission:{}},{scoutQueueOnly:true},{planCancelled:true}])
     assert.throws(()=>v.sourceOnly(p,{mission:{...mission,...change}}));
@@ -54,9 +60,23 @@ test('calendar, receipt chain, no automatic procurement or followup dispatch',()
 });
 test('review must be unique, scoped and immutable',()=>{
   const row = {catalog:v.DIGEST,candidateId:'c',companyId:'co',prospectId:'p'};
-  const mission = {tenantId:'10',structuredMission:{anchorV3:v.DIGEST,immutable:true,anchorV3Reviews:[row]}};
-  assert.equal(v.reviewFor(mission,'c','p','co'),row);
+  const mission = {tenantId:'10',structuredMission:planFor([row])};
+  assert.deepEqual(v.reviewFor(mission,'c','p','co'),row);
   assert.equal(v.reviewFor(mission,'c','p','other'),null);
   mission.structuredMission.anchorV3Reviews.push(row);
   assert.equal(v.reviewFor(mission,'c','p','co'),null);
+});
+
+test('standard builder and approval bind the reviewed cohort through JSON persistence',()=>{
+  const first=planFor([review]);
+  const restored=JSON.parse(JSON.stringify(first));
+  restored.anchorV3Reviews[0]=Object.fromEntries(Object.entries(review).reverse());
+  assert.equal(hashStructuredMission(restored),first.contractHash);
+  assert.throws(()=>planFor([]));
+  assert.throws(()=>planFor([review,review]));
+  assert.throws(()=>createStructuredMission({...spec,tenantId:21,anchorV3:v.DIGEST,anchorV3Reviews:[review]}));
+  assert.equal(Object.hasOwn(createStructuredMission(spec),'anchorV3'),false);
+  restored.anchorV3Reviews[0].companyId='swapped';
+  assert.notEqual(hashStructuredMission(restored),first.contractHash);
+  assert.equal(v.reviewFor({tenantId:'10',structuredMission:restored},'c','p','swapped'),null);
 });

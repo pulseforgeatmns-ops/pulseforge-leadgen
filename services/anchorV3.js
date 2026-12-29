@@ -50,11 +50,17 @@ function ramp(day) {
   need(Number.isSafeInteger(day) && day > 0, 'anchor_v3_day');
   return day <= 3 ? 5 : day <= 6 ? 8 : day <= 9 ? 12 : day <= 12 ? 18 : day <= 15 ? 25 : day <= 20 ? 35 : 50;
 }
+function approvedPlan(plan) {
+  const { hashStructuredMission } = require('../packages/acquisition-mission/StructuredMission');
+  return plan?.immutable === true && plan.anchorV3 === DIGEST && plan.missionType === 'acquisition'
+    && plan.execution?.state === 'approved' && Array.isArray(plan.anchorV3Reviews)
+    && plan.anchorV3Reviews.length > 0 && plan.contractHash === hashStructuredMission(plan);
+}
 function sourceOnly(program, source, recovery) {
   const mission = source?.mission;
   need(program?.policy?.anchorV3 === DIGEST && program.policy.tenantId === '10'
     && String(mission?.tenantId) === '10' && mission.id === program.source_mission_id
-    && mission.structuredMission?.immutable === true && mission.structuredMission.anchorV3 === DIGEST
+    && approvedPlan(mission.structuredMission)
     && !mission.scoutQueueOnly && !mission.planCancelled && mission.stage === 'ready'
     && !recovery && !program.policy.exactCanary, 'anchor_v3_ready_crm_required');
   return source;
@@ -63,7 +69,7 @@ function sourceOnly(program, source, recovery) {
 // industry tags, the scheduler request or a previous day's contact list.
 function reviewFor(mission, candidate, prospect, company) {
   const spec = mission?.structuredMission;
-  if (String(mission?.tenantId) !== '10' || spec?.immutable !== true || spec.anchorV3 !== DIGEST
+  if (String(mission?.tenantId) !== '10' || !approvedPlan(spec)
     || !candidate || !prospect || !company || !Array.isArray(spec.anchorV3Reviews)) return null;
   const matches = spec.anchorV3Reviews.filter(row => row?.candidateId === String(candidate));
   const review = matches[0];
