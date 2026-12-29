@@ -1,9 +1,13 @@
 name: Render production release gate
 
 # MAX-P0-002: the only sanctioned path to deploy pulseforge-api-migration.
-# Refuses unless the candidate is the tip of migration/render-current-main and
+# Standard mode requires that the candidate is the tip of migration/render-current-main and
 # its required push-triggered checks (full regression incl. the test:amo
 # ratchet) succeeded. Fails closed without RENDER_DEPLOY_HOOK_URL.
+#
+# Anchor V3 alone accepts the exact reviewed one-commit child of production.
+# Run full-regression.yml on the candidate ref first. Dispatch this workflow
+# on the protected control branch and verify the live API SHA at approval.
 #
 # Operator prerequisites (not configurable from the repository):
 #   - repository secret RENDER_DEPLOY_HOOK_URL (Render service > Settings > Deploy Hook);
@@ -15,17 +19,22 @@ on:
   workflow_dispatch:
     inputs:
       sha:
-        description: Full 40-character commit SHA to deploy (must be the branch tip)
+        description: Full 40-character SHA of the selected release tip
         required: true
         type: string
+      confirmed_live_sha:
+        description: Anchor V3 only - enter the full live API SHA observed in Render
+        required: false
+        type: string
       authorization_mode:
-        description: standard requires green Full platform regression; fix-forward requires targeted gate success on this SHA
+        description: Standard or isolated V3 requires full regression. Fix-forward requires targeted checks.
         required: true
         type: choice
         default: standard
         options:
           - standard
           - anchor_fix_forward_rollout
+          - anchor_v3_isolated
 
 permissions:
   contents: read
@@ -37,6 +46,7 @@ concurrency:
 
 jobs:
   gate:
+    if: inputs.authorization_mode != 'anchor_v3_isolated'
     name: Verify candidate and deploy
     runs-on: ubuntu-latest
     timeout-minutes: 10
@@ -76,6 +86,72 @@ jobs:
           GITHUB_WORKFLOW: Render production release gate
           ROLLOUT_AUTHORIZATION: ${{ inputs.authorization_mode == 'anchor_fix_forward_rollout' && 'anchor_fix_forward_rollout' || '' }}
         run: node scripts/ci/verifyReleaseCandidate.js
+      - name: Trigger Render deploy of exactly this commit
+        env:
+          RENDER_DEPLOY_HOOK_URL: ${{ secrets.RENDER_DEPLOY_HOOK_URL }}
+          CANDIDATE_SHA: ${{ inputs.sha }}
+        run: |
+          test -n "$RENDER_DEPLOY_HOOK_URL" || { echo "RENDER_DEPLOY_HOOK_URL is not configured; refusing to deploy."; exit 1; }
+          curl --fail-with-body --silent --show-error --request POST \
+            "${RENDER_DEPLOY_HOOK_URL}&ref=${CANDIDATE_SHA}"
+
+  anchor-v3-tests:
+    if: inputs.authorization_mode == 'anchor_v3_isolated'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    env:
+      PUPPETEER_SKIP_DOWNLOAD: 'true'
+      PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD: '1'
+    steps:
+      - name: Require the protected controller and pinned candidate
+        env:
+          CANDIDATE_SHA: ${{ inputs.sha }}
+          CONFIRMED_LIVE_SHA: ${{ inputs.confirmed_live_sha }}
+        run: |
+          test "$GITHUB_REF" = refs/heads/migration/render-current-main
+          test "$GITHUB_REF_PROTECTED" = true
+          test "$GITHUB_RUN_ATTEMPT" = 1
+          test "$CANDIDATE_SHA" = b6ca5e184d502ed60837170ba4da02510bf3a3bd
+          test "$CONFIRMED_LIVE_SHA" = f9e7f60e49af84bdca15f56e2f9cd450ebe9da48
+      - uses: actions/checkout@v4
+        with:
+          ref: b6ca5e184d502ed60837170ba4da02510bf3a3bd
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - run: npm ci --ignore-scripts
+      - name: Anchor V3 and acquisition tests on the candidate
+        run: node --test test/anchorV3.test.js test/anchorAcquisitionE2E.test.js test/anchorAcquisitionRollout.test.js
+
+  anchor-v3-release:
+    if: inputs.authorization_mode == 'anchor_v3_isolated' && github.ref == 'refs/heads/migration/render-current-main' && github.ref_protected
+    needs: anchor-v3-tests
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    environment: production
+    permissions:
+      contents: read
+      actions: read
+      pull-requests: read
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Test the release controls on the protected revision
+        run: node --test test/releaseGateRatchet.test.js test/anchorV3Release.test.js
+      - name: Require exact PR and full regression evidence and pinned production parent
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          CANDIDATE_SHA: ${{ inputs.sha }}
+          CONFIRMED_LIVE_SHA: ${{ inputs.confirmed_live_sha }}
+        run: node scripts/ci/verifyAnchorV3Release.js
       - name: Trigger Render deploy of exactly this commit
         env:
           RENDER_DEPLOY_HOOK_URL: ${{ secrets.RENDER_DEPLOY_HOOK_URL }}
