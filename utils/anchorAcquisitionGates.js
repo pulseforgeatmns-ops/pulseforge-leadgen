@@ -2,6 +2,7 @@
 
 function anchorAcquisitionGatesActive(tenantId, mission = {}, program = {}) {
   if (String(tenantId) !== '10') return false;
+  if (mission.structuredMission?.anchorV3 || program.policy?.anchorV3) return true;
   // The reviewed trigger-event source predates the missionKind marker. Bind
   // that source explicitly; unrelated historical CRM programs keep their
   // established qualification contract.
