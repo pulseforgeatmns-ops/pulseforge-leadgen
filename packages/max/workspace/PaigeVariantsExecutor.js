@@ -742,7 +742,7 @@ async function runPaigeForAmoMission(mission, opts = {}) {
       ...executionInput,
       approvedCopies,
       mission,
-    }),
+    }, mission.structuredMission?.anchorV3 ? { pool:opts.pool } : {}),
     treatErrorsAsBlocked: opts.treatErrorsAsBlocked !== false,
   });
 
