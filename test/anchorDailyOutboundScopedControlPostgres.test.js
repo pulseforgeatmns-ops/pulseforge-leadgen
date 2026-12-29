@@ -68,13 +68,17 @@ test('scoped native/external control shares real durable state without providers
     cron: { poll: async () => ({ results: [] }), run: async () => ({ sent: 0 }) } }); }
   const rows = async () => (await pool.query('SELECT * FROM governed_outbound_stage_runs ORDER BY due_at')).rows;
   await t.test('actual cron handler and native clock contend for one safe held native worker', async () => {
+    const quarantine = t.mock.method(PostgresStageStore.prototype, 'quarantine');
     const clock = nativeClock();
     const [ack] = await Promise.all([external(), clock.cycle()]);
     clock.stop();
     assert.ok(['requested', 'already_requested'].includes(ack.tenants['10'].status));
     const terminal = await scheduler.whenStagesSettled();
     assert.equal(terminal.length, 1);
-    assert.equal(terminal[0].status, 'held');
+    assert.equal(terminal[0].status, 'held', JSON.stringify({
+      status: terminal[0].status, reason: terminal[0].reason,
+      quarantines: quarantine.mock.calls.map(call => call.arguments[1]),
+    }));
     assert.equal(terminal[0].reason, 'anchor_recovery_separate_preparation_approval_required');
     const runs = await rows();
     assert.equal(runs.length, 1);
