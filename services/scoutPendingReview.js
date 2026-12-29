@@ -114,12 +114,12 @@ async function persist(db,tenant,packet,type) {
         if(ticket && !providerKey(tenant,payload)) additions.reviewTicketKey=ticket;
         const place=placeReference(request);
         if(place && !placeReference(payload)) additions.identity={...payload.identity,place};
-        // A second queue ID or historical digest must remain a veto even
-        // if a later observation has changed all its business attributes.
-        const saved=new Set(recordKeys({...payload,...additions}));
-        const missing=recordKeys(request).filter(k=>k!==request.candidateKey && !saved.has(k));
-        if(missing.length) additions.reviewReferences=[...new Set([...(payload.reviewReferences||[]),...missing])];
       }
+      // A second queue ID or historical digest must remain a veto even
+      // if a later observation has changed all its business attributes.
+      const saved=new Set(recordKeys({...payload,...additions}));
+      const missing=recordKeys(request).filter(k=>k!==request.candidateKey && !saved.has(k));
+      if(missing.length) additions.reviewReferences=[...new Set([...(payload.reviewReferences||[]),...missing])];
       if(Object.keys(additions).length) {
         const updated=await client.query('UPDATE agent_actions SET payload=payload || $6::jsonb WHERE '+where+
           ' RETURNING CASE WHEN payload=($5::jsonb || $6::jsonb) AND status=\'pending\' THEN id END AS id',

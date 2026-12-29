@@ -43,6 +43,13 @@ function collect(sources,strict) {
       } else if(strict && receipt.premises!=null) throw unconfirmed();
       for(const id of [part.candidateId,part.candidate_id,part.queueId,part.slot]) add(id,refs);
     }
+    // Exclusions already carried by an earlier observation stay opaque.
+    // Never promote them to a primary ticket, even for a matching digest.
+    if(strict && raw.reviewReferences!=null && !Array.isArray(raw.reviewReferences)) throw unconfirmed();
+    if(Array.isArray(raw.reviewReferences)) for(const ref of raw.reviewReferences) {
+      if(strict && (typeof ref!=='string' || !ref || ref.trim()!==ref)) throw unconfirmed();
+      if(typeof ref==='string' && ref) refs.add(ref);
+    }
     if(strict) {
       add(raw._scoutWorkMeta?.candidateKey,tickets,digest);
       add(raw._operatorReviewCandidateKey,tickets,digest);
@@ -66,7 +73,12 @@ function references(raw) {
 
 function reviewIdentity(tenant,...sources) {
   for(const raw of sources) {
-    if([raw.tenantId,raw.client_id,raw.tenant_id].some(v=>v!=null && String(v)!==String(tenant))) throw unconfirmed();
+    if(!object(raw)) throw unconfirmed();
+    for(const item of [raw,raw.candidate,raw.company].filter(object)) {
+      for(const part of [item,item.identity].filter(object)) {
+        if([part.tenantId,part.client_id,part.tenant_id].some(v=>v!=null && String(v)!==String(tenant))) throw unconfirmed();
+      }
+    }
   }
   const {tickets,places,refs}=collect(sources,true);
   const [key]=tickets,[place]=places;

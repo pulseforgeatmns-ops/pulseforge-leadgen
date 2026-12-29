@@ -455,7 +455,7 @@ async function attemptBuyerEvidenceCompletionBeforeBouncer(db, record, {
     bumpReason(telemetry, deferral.reason || 'qualification_evidence_deferred');
     if (completionPayload.autonomousExhausted && deferral.reason === 'qualification_evidence_deferred') {
       const company = { ...record, name: record.company, domain: record.domain || record.website_url,
-        queueId: record.id ?? record.queueId };
+        queueId: record.queueId ?? record.id };
       const operatorPackage = buildOperatorReviewPackage({
         company,
         discovery: reviewDiscovery(notes),

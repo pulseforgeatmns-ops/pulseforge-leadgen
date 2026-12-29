@@ -68,9 +68,6 @@ const events=['scout_autonomous_candidate','scout_autonomous_identity_hold','sco
 // unresolved. A different explicit key plus a common domain is not a match.
 function recordKeys(raw) {
   const keys=references(raw);
-  // Additional references are exclusion-only. They cannot assign work.
-  if(Array.isArray(raw?.reviewReferences))
-    keys.push(...raw.reviewReferences.filter(ref=>typeof ref==='string' && ref));
   const candidates=[raw,raw?.company,raw?.candidate,raw?.identity].filter(v=>v && typeof v==='object');
   for(const record of candidates) {
     const {name,domain,location}=companyOf(record);

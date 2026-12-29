@@ -274,7 +274,9 @@ async function promote(db,a,claim,contact,verification,resolution,progress,drive
     // The promoted decision must sort strictly after its own admission.
     ...(admittedAt ? {decidedAt:new Date(Math.max(Date.now(),+admittedAt+1)).toISOString()} : {}),
   });
-  const canonical = await require('./acquisitionFacilityBuyerQualification').canonicalQualificationForCandidate(db,{...ids,crm});
+  const canonical = await require('./acquisitionFacilityBuyerQualification').canonicalQualificationForCandidate(db,{
+    ...ids,crm,admitted:{row:qualificationRow,decisionId:decision.id},
+  });
   requireGate(decision.persisted && canonical.ok && canonical.decision.id === decision.id,'decision');
   progress.stage = 'inventory_reconciliation';
   const after = await inventory();

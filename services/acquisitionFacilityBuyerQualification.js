@@ -248,7 +248,7 @@ async function requalifyHistoricalCandidate(pool, {
 }
 
 async function canonicalQualificationForCandidate(pool, {
-  tenantId, candidateId, crm, missionId = null, programId = null,
+  tenantId, candidateId, crm, missionId = null, programId = null, admitted,
 } = {}) {
   if (!pool || !candidateId || !crm) return { ok: false, code: 'qualification_identity_missing' };
   let decision = await latestDecision(pool, { tenantId, candidateId });
@@ -265,8 +265,21 @@ async function canonicalQualificationForCandidate(pool, {
   if (decision.disposition !== 'pursue') {
     return { ok: false, code: `disposition_${decision.disposition}`, decision };
   }
+  // Only the same transaction's newly persisted decision may reuse the
+  // verified queue subject. Never infer a site from the prospect's contact,
+  // the excerpt itself, or an unrelated historical decision.
+  let company;
+  if (admitted) {
+    const {row,decisionId} = admitted;
+    if (!row || !decisionId || decision.id !== decisionId ||
+        String(row.id) !== String(candidateId) || String(row.client_id) !== String(tenantId) ||
+        String(decision.prospect_id) !== prospectId || String(decision.company_id) !== companyId) {
+      return { ok: false, code: 'qualification_identity_mismatch', decision };
+    }
+    company = row;
+  }
   const evidence = decision.record?.evidence || [];
-  if (!hasSubstantiveBuyerEvidence(evidence)) {
+  if (!hasSubstantiveBuyerEvidence(evidence,{company})) {
     return { ok: false, code: 'insufficient_qualification_evidence', decision };
   }
   const { evaluateTargetingRationale } = require('../utils/targetingRationaleGate');
@@ -274,7 +287,7 @@ async function canonicalQualificationForCandidate(pool, {
     disposition: decision.disposition, record: decision.record,
     facilityType: decision.record?.facilityContext?.vertical,
     tenantId: String(tenantId), missionKind: 'facility_buyer',
-  });
+  }, company);
   return targeting.allowed
     ? { ok: true, decision }
     : { ok: false, code: targeting.code, decision };
