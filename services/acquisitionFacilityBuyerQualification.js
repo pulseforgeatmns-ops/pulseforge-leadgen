@@ -166,7 +166,18 @@ async function applyFacilityBuyerQualification(prioritizationPayload, { mission,
       candidateId:row.candidateId || row.id, row:{ evidence:normalizedEvidenceRows(row) } });
     const evaluation = evaluateFacilityBuyerCandidate(row, { tenantId,
       ...authority, allowHistoricalInvestigation: true });
-    await persistDecision(pool, {
+    if (mission?.structuredMission?.anchorV3 && evaluation.eligible) {
+      const v3 = require('./anchorV3');
+      const review = v3.reviewFor(mission, row.candidateId || row.id, row.prospectId, row.companyId);
+      if (!review) {
+        evaluation.eligible = false;
+        evaluation.disposition = 'defer';
+        evaluation.code = 'anchor_v3_review_required';
+      } else {
+        evaluation.record.facilityContext.anchorV3 = review;
+      }
+    }
+    const saved = await persistDecision(pool, {
       tenantId,
       candidateId: row.candidateId || row.id,
       prospectId: row.prospectId,
@@ -177,6 +188,8 @@ async function applyFacilityBuyerQualification(prioritizationPayload, { mission,
       ...evaluation.record,
       disqualifiers: [...(evaluation.record.disqualifiers || []), ...(evaluation.code ? [evaluation.code] : [])],
     });
+    if (mission?.structuredMission?.anchorV3 && !saved.persisted)
+      throw Object.assign(Error('anchor_v3_decision_not_saved'), {code:'anchor_v3_decision_not_saved'});
     if (evaluation.eligible) rankedTargets.push({ ...row, qualificationDisposition: 'pursue' });
     else held.push({ candidateId: row.candidateId || row.id, reason: evaluation.code, disposition: evaluation.disposition });
   }
