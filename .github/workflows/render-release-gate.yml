@@ -2,7 +2,7 @@ name: Render production release gate
 
 # MAX-P0-002: the only sanctioned path to deploy pulseforge-api-migration.
 # Standard mode requires that the candidate is the tip of migration/render-current-main and
-# its required push-triggered checks (full regression incl. the test:amo
+# its required exact-SHA checks (full regression incl. the test:amo
 # ratchet) succeeded. Fails closed without RENDER_DEPLOY_HOOK_URL.
 #
 # Anchor V3 alone accepts the exact reviewed one-commit child of production.
@@ -27,7 +27,7 @@ on:
         required: false
         type: string
       authorization_mode:
-        description: Standard or isolated V3 requires full regression. Fix-forward requires targeted checks.
+        description: Every mode requires full certification. Fix-forward also requires targeted checks.
         required: true
         type: choice
         default: standard
@@ -46,7 +46,7 @@ concurrency:
 
 jobs:
   gate:
-    if: inputs.authorization_mode != 'anchor_v3_isolated'
+    if: inputs.authorization_mode != 'anchor_v3_isolated' && (inputs.authorization_mode == 'standard' || inputs.authorization_mode == 'anchor_fix_forward_rollout') && github.ref == 'refs/heads/migration/render-current-main' && github.ref_protected && inputs.sha == github.sha
     name: Verify candidate and deploy
     runs-on: ubuntu-latest
     timeout-minutes: 10
@@ -56,7 +56,8 @@ jobs:
       # apply before deploy; Render still receives inputs.sha via the deploy hook.
       - uses: actions/checkout@v4
         with:
-          ref: ${{ inputs.sha }}
+          ref: ${{ github.sha }}
+          persist-credentials: false
       - uses: actions/setup-node@v4
         with:
           node-version: '22'

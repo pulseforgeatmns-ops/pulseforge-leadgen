@@ -54,7 +54,7 @@ test('runOnDeployBranch accepts matching branch and legacy rows without head_bra
   assert.equal(runOnDeployBranch({}, 'migration/render-current-main'), true);
 });
 
-test('fix-forward allows in-progress full regression but keeps branch tip and failure guards', () => {
+test('fix-forward requires a complete regression and keeps branch tip and failure guards', () => {
   const runningRegression = ok(DEFAULT_REQUIRED[0], { status: 'in_progress', conclusion: null });
   const v = decide({
     sha: SHA,
@@ -62,7 +62,8 @@ test('fix-forward allows in-progress full regression but keeps branch tip and fa
     runs: [runningRegression, ok('PR CI (SPEC-CI-LEAN-001)')],
     rolloutAuthorization: FIX_FORWARD_ROLLOUT_AUTH,
   });
-  assert.equal(v.allowed, true, v.reasons.join(','));
+  assert.equal(v.allowed, false);
+  assert.ok(v.reasons.some(r=>r.startsWith('still_running:Full platform')));
   assert.equal(v.rolloutAuthorization, FIX_FORWARD_ROLLOUT_AUTH);
 });
 

@@ -42,7 +42,7 @@ function fixture() {
   const commit = {sha, parents:[{sha:parent}], commit:{tree:{sha:tree}},
     files:files.map(filename => ({filename})).reverse()};
   const ref = {commit:{sha}}, tip = {commit:{sha:env.GITHUB_SHA}};
-  const common = {...success, head_repository:repo, head_branch:branch, head_sha:sha, run_number:1};
+  const common = {...success, head_repository:repo, head_branch:branch, head_sha:sha, run_attempt:1, run_number:1};
   const review = {...common, id:1, name:'PR CI (SPEC-CI-LEAN-001)', event:'pull_request',
     path:'.github/workflows/pr-ci-lean.yml', pull_requests:[structuredClone(request)]};
   const regression = {...common, id:2, name:'Full platform regression (off PR path)',
@@ -53,6 +53,10 @@ function fixture() {
   const full = jobs(['Global startup smoke','Signal V1 core','Paige governed social','Anchor governed outbound',
     'Decision shadow','Revenue PostgreSQL','Max orchestration','Studio Substral',
     'Acquisition mission suite (test:amo ratchet)']);
+  for (const [run, page] of [[review,lean],[regression,full]]) {
+    for (const job of page.jobs) Object.assign(job,{run_id:run.id,run_attempt:run.run_attempt,
+      head_sha:run.head_sha,completed_at:'2026-12-20T12:00:00Z'});
+  }
   const data = {
     ['/actions/runs?head_sha=' + sha + '&per_page=100']:runs,
     '/actions/runs/1/jobs?per_page=100':lean, '/actions/runs/2/jobs?per_page=100':full,

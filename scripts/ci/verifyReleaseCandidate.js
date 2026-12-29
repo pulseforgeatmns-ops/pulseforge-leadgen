@@ -14,7 +14,8 @@
  */
 
 const DEFAULT_BRANCH = 'migration/render-current-main';
-const DEFAULT_REQUIRED = ['Full platform regression (off PR path)'];
+const { fullName, certify, protectedDispatch } = require('./releaseCertification');
+const DEFAULT_REQUIRED = [fullName];
 const FIX_FORWARD_ROLLOUT_AUTH = 'anchor_fix_forward_rollout';
 const OK_CONCLUSIONS = new Set(['success', 'skipped', 'neutral']);
 
@@ -35,9 +36,9 @@ function decide({
     reasons.push(`rollout_authorization_unrecognized:${rolloutAuthorization}`);
   }
   if (!/^[0-9a-f]{40}$/.test(String(sha || ''))) reasons.push('sha_must_be_full_40_hex');
-  if (sha && branchTip && sha !== branchTip) reasons.push(`not_branch_tip:${branchTip}`);
+  if (!branchTip || sha !== branchTip) reasons.push(`not_branch_tip:${branchTip}`);
 
-  const effectiveRequired = fixForward ? [] : required;
+  const effectiveRequired = new Set([...DEFAULT_REQUIRED, ...required]);
   const latestByName = new Map();
   for (const run of runs || []) {
     const prev = latestByName.get(run.name);
@@ -45,8 +46,7 @@ function decide({
   }
   for (const [name, run] of latestByName) {
     if (run.status !== 'completed') {
-      const allowInProgress = fixForward && DEFAULT_REQUIRED.includes(name);
-      if (!allowInProgress) reasons.push(`still_running:${name}`);
+      reasons.push(`still_running:${name}`);
     } else if (!OK_CONCLUSIONS.has(run.conclusion)) {
       reasons.push(`failed:${name}:${run.conclusion}`);
     }
@@ -79,11 +79,13 @@ async function ghPaged(repo, token, path) {
   const runs = [];
   for (let page = 1; page <= 5; page += 1) {
     const body = await gh(`/repos/${repo}${path}${path.includes('?') ? '&' : '?'}per_page=100&page=${page}`, token);
-    const chunk = body.workflow_runs || [];
+    const chunk = body.workflow_runs;
+    if (!Array.isArray(chunk) || !Number.isSafeInteger(body.total_count)) throw Error('incomplete_run_list');
     runs.push(...chunk);
+    if (runs.length === body.total_count) return runs;
     if (chunk.length < 100) break;
   }
-  return runs;
+  throw Error('incomplete_run_list');
 }
 
 function runOnDeployBranch(run, branch) {
@@ -98,6 +100,7 @@ function runOnDeployBranch(run, branch) {
  */
 async function listRunsForCommit(repo, token, sha, branch, required = DEFAULT_REQUIRED) {
   let runs = await ghPaged(repo, token, `/actions/runs?head_sha=${sha}`);
+  if (runs.some(run => run.head_sha !== sha)) throw Error('wrong_run_sha');
   const missingRequired = required.filter(name => !runs.some(r => r.name === name && r.head_sha === sha));
   if (!missingRequired.length) return runs.filter(r => runOnDeployBranch(r, branch));
 
@@ -129,17 +132,23 @@ async function main(env = process.env) {
     return 2;
   }
   try {
+    if (branch !== DEFAULT_BRANCH) throw Error('wrong_deployment_branch');
+    protectedDispatch(env,branch);
     const ref = await gh(`/repos/${repo}/branches/${encodeURIComponent(branch)}`, token);
     const runs = await listRunsForCommit(repo, token, sha, branch, required);
     // The gate's own run is in progress by definition; exclude it.
-    const selfName = env.GITHUB_WORKFLOW || '';
+    const selfId = Number(env.GITHUB_RUN_ID);
     const verdict = decide({
       sha,
       branchTip: ref.commit && ref.commit.sha,
-      runs: runs.filter(r => r.name !== selfName),
+      runs: runs.filter(r => r.id !== selfId),
       required,
       rolloutAuthorization,
     });
+    if (verdict.allowed) {
+      verdict.certificate = await certify({repo,sha,branch,runs,
+        get: path => gh('/repos/' + repo + path, token)});
+    }
     console.log(JSON.stringify(verdict, null, 2));
     return verdict.allowed ? 0 : 1;
   } catch (err) {
