@@ -3,6 +3,38 @@
 const { isDeepStrictEqual } = require('node:util');
 const { latestDecision, recordHash } = require('./acquisitionCandidateDecision');
 const { need, reviewFor } = require('./anchorV3');
+const { verifiedRecord } = require('./paigeEvidenceAuthority');
+
+// The shared qualifier projects away both CRM keys. Only the original verified
+// statement can supply them. Never edit a saved decision or infer a missing key
+// from a rank, even when the candidate happens to be the prospect.
+async function bindEvidence(pool, review, evidence) {
+  const { candidateId, prospectId, companyId } = review;
+  const code = 'anchor_v3_crm_evidence';
+  need(Array.isArray(evidence) && evidence.length && prospectId && companyId && candidateId, code);
+  const ids = evidence.map(e => e?.id);
+  need(ids.every(id => typeof id === 'string' && id.trim() && id === id.trim())
+    && new Set(ids).size === ids.length, code);
+  const { rows } = await pool.query(
+    'SELECT id, tenant_id, body, metadata FROM knowledge_evidence WHERE tenant_id=$1 AND id=ANY($2::text[])',
+    ['10', ids]);
+  const sources = new Map(rows.map(row => [row.id, row]));
+  need(rows.length === ids.length && sources.size === ids.length, code);
+  const claims = { tenantId: '10', tenant_id: '10', candidateId, candidate_id: candidateId,
+    prospectId, prospect_id: prospectId, companyId, company_id: companyId };
+  function consistent(obj) {
+    return Object.entries(claims).every(([key, value]) => !Object.hasOwn(obj, key) || obj[key] === value);
+  }
+  return evidence.map(e => {
+    const source = sources.get(e.id);
+    const body = source && verifiedRecord(source, '10', candidateId)?.body;
+    need(body && body.prospectId === prospectId && body.companyId === companyId
+      && e.candidateId === candidateId && typeof e.statement === 'string' && e.statement.trim()
+      && e.statement === body.statement && Object.hasOwn(e, 'prospectId') === Object.hasOwn(e, 'companyId')
+      && [e, body, source.metadata, e.provenance, body.provenance].filter(Boolean).every(consistent), code);
+    return { ...e, prospectId: body.prospectId, companyId: body.companyId };
+  });
+}
 
 function reviewedContact(mission, companyId) {
   const prep = mission.crmPreparation;
@@ -47,12 +79,11 @@ async function bindPriorities(pool, mission, payload) {
       && [mission.id, mission.orchestrationMissionId].includes(record.missionId)
       && decision.disposition === 'pursue' && record.disposition === 'pursue'
       && !record.disqualifiers?.length && decision.record_hash === recordHash(record)
-      && isDeepStrictEqual(record.facilityContext?.anchorV3, review)
-      && Array.isArray(record.evidence) && record.evidence.every(e =>
-        e.candidateId === candidateId && e.prospectId === prospectId && e.companyId === companyId),
+      && isDeepStrictEqual(record.facilityContext?.anchorV3, review),
       'anchor_v3_crm_decision');
+    const evidence = await bindEvidence(pool, review, record.evidence);
     priorities.push({ ...row, candidateId, prospectId, companyId,
-      evidence: record.evidence, vertical: record.facilityContext.vertical,
+      evidence, vertical: record.facilityContext.vertical,
       facilityBuyer: record.facilityContext.facilityBuyer === true,
       rationale: record.targetingRationale, targetingRationale: record.targetingRationale });
   }
@@ -74,4 +105,4 @@ function reviewedEmail(review, crmByProspectId) {
   return review.email;
 }
 
-module.exports = { bindPriorities, reviewedContact, reviewedEmail };
+module.exports = { bindEvidence, bindPriorities, reviewedContact, reviewedEmail };
