@@ -1,0 +1,38 @@
+--- a/test/independent-l.cjs
++++ b/test/independent-l.cjs
+@@ -1076,7 +1076,7 @@
+       CREATE TABLE tenant_outreach_messages(tenant_id int,id text,direction text,status text,failure_code text,
+         provider_message_id text,sent_at timestamptz,metadata jsonb);
+       INSERT INTO tenant_outreach_messages VALUES(13,'tom_9c1d4737b41a4f2cd5d63860','OUTBOUND','failed','ESOCKET',null,null,'{}');
+-      CREATE TABLE agent_actions(client_id int,action_type text,payload jsonb,status text);
++      CREATE TABLE agent_actions(id int DEFAULT 1,created_by text,title text,description text,client_id int,action_type text,payload jsonb,status text);
+       CREATE TABLE scout_research_candidates(tenant_id text,company text,domain text,website_url text,location text);
+       INSERT INTO scout_research_candidates VALUES ('10','Held Works','held-work.example.org',null,null);
+       INSERT INTO api_spend_policies(provider,paused,daily_request_limit,monthly_request_limit,updated_by) VALUES ('google_places',false,20,200,'fixture');
+@@ -1291,7 +1291,16 @@
+       assert.ok(identity.place || identity.business);
+       return kind==='key'?{candidateKey:ticketAPI.candidateKey({placeId:maple.id})}:{identity};
+     };
+-    const insertHold=kind=>q("INSERT INTO agent_actions(client_id,action_type,payload,status) VALUES(10,'scout_acquisition_operator_review',$1,'pending')",[holdData(kind)]);
++    const lifecycle=require('../services/scoutCandidateEvidenceLifecycle');
++    const packageForKey=()=>lifecycle.buildOperatorReviewPackage({
++      company:{name:maple.displayName.text,domain:'one.example.org',location:maple.formattedAddress,_operatorReviewCandidateKey:holdData('key').candidateKey},
++      admissionContext:{tenantId:'10'},
++    });
++    const insertHold=async kind=>{
++      assert.equal(kind,'key');
++      const result=await lifecycle.persistOperatorReviewAction(runtime,10,packageForKey());
++      assert.equal(result.created,true);
++    };
+     let observed=0;
+     const intervene=async()=>{
+       assert.equal(observed,0);
+@@ -1774,7 +1783,7 @@
+           prospects:(await q('SELECT * FROM prospects')).length,outbound:(await q('SELECT * FROM acquisition_outbound_items')).length};
+         sub.diagnostic('L_PROOF '+JSON.stringify({eCase:lCase,point,change,observed,code,searches,hunter,bouncer,fetched,proof,outcomes,
+           pending, ...counts,externalAttempts:guard.attempts()}));
+-        assert.deepEqual(pending,['domain','same'].includes(change)?[]:[holdData(change)]);
++        assert.deepEqual(pending,[{...packageForKey(),actionType:lifecycle.OPERATOR_ACTION_TYPE}]);
+         const ok=Number(!interference);
+         const admitted=Number(!webChange || !interference);
+         const readings=webChange?(interference?(point==='capture'?1:3):4):2;

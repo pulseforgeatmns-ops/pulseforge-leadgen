@@ -42,7 +42,7 @@ function synthetic(i,source,html){
   const company={name,domain,location,description,vertical:'manufacturer'};
   const statements=[name+' operates commercial office facilities in Manchester.',
     'The facilities director purchases cleaning services for '+name+'.'];
-  const body='<html><body><p>'+statements.join(' ')+'</p><p>'+description+' at '+location+'</p></body></html>';
+  const body='<html><body><p>'+statements.join(' ')+'</p><p>'+description+'</p><h2>'+name+'</h2><address>'+location+'</address></body></html>';
   const url='https://'+domain+'/';
   const pages=[{...original(html,url,body),statements}];
   const email='jordan.green@'+domain;

@@ -1,0 +1,27 @@
+name: SCOUT-P0-026B isolated review
+on:
+  push:
+    branches: [review/scout-p0-026b-c97ef379]
+permissions:
+  contents: read
+jobs:
+  loopback:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+          fetch-depth: 16
+      - uses: actions/setup-node@v6
+        with:
+          node-version: '24'
+      - run: npm ci --ignore-scripts --no-audit --no-fund
+      - name: Install disposable PostgreSQL
+        run: |
+          npm install --prefix "$RUNNER_TEMP/scout-tools" --ignore-scripts --no-audit --no-fund @embedded-postgres/linux-x64@18.7.0-beta.19
+          SCOUT_PG="$RUNNER_TEMP/scout-tools/node_modules/@embedded-postgres/linux-x64"
+          node "$SCOUT_PG/scripts/hydrate-symlinks.js"
+          echo "SCOUT_PG=$SCOUT_PG" >> "$GITHUB_ENV"
+      - name: Restricted loopback tests with external transports denied
+        run: bash test/helpers/runScout026B.sh review

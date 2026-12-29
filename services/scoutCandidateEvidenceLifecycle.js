@@ -142,6 +142,7 @@ function classifyInsufficientEvidenceOutcome({
 
 function buildOperatorReviewPackage({
   company = {},
+  discovery = {},
   admissionContext = {},
   admission = {},
   evidenceOutcome = null,
@@ -176,7 +177,7 @@ function buildOperatorReviewPackage({
 
   return {
     version: LIFECYCLE_VERSION,
-    candidateKey: company._scoutWorkMeta?.candidateKey || company._operatorReviewCandidateKey || null,
+    ...require('./scoutReviewReferences').reviewIdentity(admissionContext.tenantId || '10', company, discovery),
     tenantId: admissionContext.tenantId || '10',
     company: asText(company.name || company.company),
     domain: asText(company.domain || company.website),
@@ -230,29 +231,8 @@ function applyReusableCrawlToCandidate(candidate, durableCrawl) {
 }
 
 async function persistOperatorReviewAction(db, clientId, packagePayload) {
-  if (!db?.query || !packagePayload?.candidateKey) return { created: false, reason: 'invalid_input' };
-  const title = `Scout AO review: ${packagePayload.company || packagePayload.domain || 'candidate'}`;
-  const description = packagePayload.unresolvedQuestion || 'Autonomous Scout evidence exhausted; acquisition judgment required.';
-  const { rows } = await db.query(`
-    INSERT INTO agent_actions (created_by, action_type, title, description, payload, status, client_id)
-    SELECT 'scout', $1, $2, $3, $4::jsonb, 'pending', $5
-    WHERE NOT EXISTS (
-      SELECT 1 FROM agent_actions a
-      WHERE a.client_id = $5 AND a.action_type = $1 AND a.status = 'pending'
-        AND a.payload->>'candidateKey' = $6
-        AND a.payload->>'version' = $7
-    )
-    RETURNING id
-  `, [
-    OPERATOR_ACTION_TYPE,
-    title,
-    description,
-    JSON.stringify({ ...packagePayload, actionType: OPERATOR_ACTION_TYPE }),
-    clientId,
-    packagePayload.candidateKey,
-    LIFECYCLE_VERSION,
-  ]);
-  return { created: rows.length > 0, actionId: rows[0]?.id || null };
+  const { persist } = require('./scoutPendingReview');
+  return persist(db, clientId, packagePayload, OPERATOR_ACTION_TYPE);
 }
 
 module.exports = {

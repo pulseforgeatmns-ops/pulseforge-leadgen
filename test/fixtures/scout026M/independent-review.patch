@@ -1,0 +1,221 @@
+diff --git a/test/scoutReplenishmentReliabilityQueuePostgres.test.js b/test/scoutReplenishmentReliabilityQueuePostgres.test.js
+--- a/test/scoutReplenishmentReliabilityQueuePostgres.test.js
++++ b/test/scoutReplenishmentReliabilityQueuePostgres.test.js
+@@ -119,6 +119,27 @@
+ 
+ // Independent 026E. Separate restricted fixture per scenario. Every target uses a full identity card.
+ // Independent 026F review. Values are expected verified handoffs, or due/claim counts for ticket probes.
++// Independent 026L. Six-listing and single-listing scheduled cases,
++// direct claim cases and changes during external operations.
++const review026L={
++  'ticket-key':0,'ticket-place':0,'ticket-business':0,'ticket-foreign':1,
++  'cycle-key':1,'cycle-place':1,'cycle-business':1,'cycle-foreign':1,
++  'batch-host':1,'batch-select':1,'batch-responsible':1,'batch-sign':1,
++  'services':1,'supplies':0,'equipment':0,'chemicals':0,
++  'software':0,'furniture':0,'serve':0,'supply':0,'provide':0,
++  'outsource':1,'fromvendor':1,'select':1,'responsible':1,'sign':1,'hire':1,'contractwith':1,
++};
++for(const key of Object.keys(review026L))
++  test('Independent 026L '+key,{timeout:120000},t=>fixture(t,true,false,'probe-l-'+key));
++for(const point of ['capture','replay','lookup','verify']) {
++  const changes=['key','place','business','foreign'];
++  if(point==='capture' || point==='replay') changes.push('domain','same');
++  for(const change of changes) {
++    const name='late-'+point+'-'+change;
++    test('Independent 026L '+name,{timeout:120000},t=>fixture(t,true,false,'probe-l-'+name));
++  }
++}
++
+ // Independent 026H. A scheduled 1 requires exactly one atomic handoff for the correct
+ // business, 0 withholds it. A ticket 1 permits exactly one new claim, 0 permits none.
+ // Every case runs with a pristine restricted database. Existing probes are unchanged.
+@@ -1256,9 +1277,42 @@
+     const fCase=probe && probe.startsWith('f-') && probe.slice(2);
+     const gCase=probe && probe.startsWith('g-') && probe.slice(2);
+     const hCase=probe && probe.startsWith('h-') && probe.slice(2);
+-    const eCase=hCase || gCase || fCase || (probe && probe.startsWith('e-') && probe.slice(2));
++    const lCase=probe && probe.startsWith('l-') && probe.slice(2);
++    const timed=lCase && lCase.startsWith('late-');
++    const [,point,change]=timed ? lCase.split('-') : [];
++    const webChange=point==='capture' || point==='replay';
++    const interference=timed && !['same','foreign'].includes(change);
++    const digestAPI=require('../services/scoutBoundedAcquisitionBudget');
++    const historyAPI=require('../services/scoutDiscoveryProtection');
++    const holdData=kind=>{
++      const domain='one.example.org', name=maple.displayName.text,location=maple.formattedAddress;
++      const identity=kind==='business' ? {business:historyAPI.premisesKey({name,domain,location})} :
++        {place:digestAPI.hash(kind==='foreign'?cedar.id:maple.id)};
++      assert.ok(identity.place || identity.business);
++      return kind==='key'?{candidateKey:ticketAPI.candidateKey({placeId:maple.id})}:{identity};
++    };
++    const insertHold=kind=>q("INSERT INTO agent_actions(client_id,action_type,payload,status) VALUES(10,'scout_acquisition_operator_review',$1,'pending')",[holdData(kind)]);
++    let observed=0;
++    const intervene=async()=>{
++      assert.equal(observed,0);
++      const [{payload}]=await q("SELECT payload FROM acquisition_outbound_events WHERE event_type='scout_autonomous_page'");
++      const row=payload.candidates[0];
++      assert.equal(row.identity.place,digestAPI.hash(maple.id));
++      assert.equal(row.identity.business,holdData('business').identity.business);
++      if(['domain','same'].includes(change)) {
++        if(change==='domain') {
++          row.domain='new-operator.example.org';
++          row.website='https://'+row.domain+'/';
++          row.identity.domain=digestAPI.hash(row.domain);
++          row.identity.business=historyAPI.premisesKey(row);
++        }
++        await q("INSERT INTO acquisition_outbound_events(id,tenant_id,program_id,event_type,payload) VALUES('other-page','10','other','scout_autonomous_page',$1)",[{...payload,authority:'other'}]);
++      } else await insertHold(change);
++      observed++;
++    };
++    const eCase=(!timed && lCase) || hCase || gCase || fCase || (probe && probe.startsWith('e-') && probe.slice(2));
+     const eBatch=eCase && eCase.startsWith('batch-');
+-    const eProtected=eBatch && ['batch-identical','batch-extended','batch-prior','batch-alias','batch-matched','batch-direction','batch-suffix','batch-dotted'].includes(eCase);
++    const eProtected=eBatch && ['batch-identical','batch-extended','batch-prior','batch-alias','batch-matched','batch-direction','batch-suffix','batch-dotted','batch-host'].includes(eCase);
+     if(eBatch) {
+       const firstFive=[maple,...['Alder','Elm','Pine','Aspen'].map((label,i)=>({
+         ...maple,id:'new-'+i,websiteUri:website('site-'+i),displayName:{text:label+' Works'},
+@@ -1272,7 +1326,7 @@
+       if(eProtected) {
+         const previous=firstFive.map((item,i)=>({placeId:'prior-'+i,
+           name:item.displayName.text+(hCase?(hCase==='batch-dotted'?', L.L.C.':', LLC'):''),
+-          domain:new URL(item.websiteUri).hostname,
++          domain:lCase==='batch-host'?'www.'+new URL(item.websiteUri).hostname.toUpperCase()+'.':new URL(item.websiteUri).hostname,
+           location:gCase==='batch-direction'?item.formattedAddress.replace(' North ',' N '):
+             fCase==='batch-alias'?item.formattedAddress.replace(' Parkway,',' Pkwy,'):
+             item.formattedAddress+(eCase==='batch-extended'?'-1234':'')}));
+@@ -1286,7 +1340,7 @@
+       }
+     }
+     const eCycle=eCase && eCase.startsWith('cycle-');
+-    const eHeld=eCycle && eCase!=='cycle-distinct' && gCase!=='cycle-south' && hCase!=='cycle-west';
++    const eHeld=eCycle && eCase!=='cycle-distinct' && gCase!=='cycle-south' && hCase!=='cycle-west' && lCase!=='cycle-foreign';
+     const eRead=()=>q("SELECT * FROM scout_candidate_work WHERE tenant_id='10' AND search_fingerprint='old-search'");
+     let eBefore;
+     if(eProtected) {
+@@ -1305,6 +1359,10 @@
+       if(hCase && ['compass','west'].includes(kind))
+         maple.formattedAddress=maple.formattedAddress.replace(' Elm ',' Northeast Elm ');
+       const raw={placeId:'old-id',name:'Maple Works',domain:'one.example.org',location:maple.formattedAddress};
++      if(lCase) {
++        Object.assign(raw,{name:'Delta Assembly',domain:'separate.example.org',location:'16 Pine Road, Manchester, NH 03101'});
++        await insertHold(kind);
++      }
+       if(hCase && kind==='suffix') raw.name+=', LLC';
+       if(hCase && kind==='dotted') raw.name+=', L.L.C.';
+       if(hCase && kind==='compass') raw.location=raw.location.replace(' Northeast ',' N.E. ');
+@@ -1338,7 +1396,7 @@
+         assert.deepEqual(await eRead(),eBefore);
+         assert.equal(guard.attempts(),0);
+         assert.equal(outbound,0);
+-        const n=(hCase?review026H:gCase?review026G:fCase?review026F:review026E)[eCase];
++        const n=(lCase?review026L:hCase?review026H:gCase?review026G:fCase?review026F:review026E)[eCase];
+         assert.deepEqual([summary.due,ticketResults[0].due,ticketResults[0].claims],[n,n,n]);
+         return;
+       }
+@@ -1451,6 +1509,14 @@
+     sub.mock.method(web,'httpsTransport',async url=>{
+       fetched.push(url.href);
+       if(probe) {
++        if(timed && webChange) {
++          if(fetched.length===(point==='capture'?1:3)) await intervene();
++          assert.equal(url.hostname,'one.example.org');
++          const body=url.pathname==='/'?
++            '<p>We operate a manufacturing facility. Our facilities director manages janitorial contracts.</p><a href="/locations/manchester">Official location</a>':
++            '<p>Maple Works</p><address>44 Elm Street, Manchester, New Hampshire 03101</address>';
++          return {status:200,body};
++        }
+         if(eBatch) {
+           const item=places.find(x=>x.websiteUri===url.href);
+           assert.ok(item);
+@@ -1459,9 +1525,14 @@
+             '<p>Our office is '+(fCase==='batch-open'?'open':'closed')+' on Sundays.</p>':'';
+           const adverb=hCase==='batch-joint' && item!==cedar?'own and ':
+             gCase==='batch-currently' && item!==cedar?'currently ':'';
++          const buying=lCase && item!==cedar? ({
++            'batch-select':'Our facilities director selects cleaning vendors.',
++            'batch-responsible':'Our facilities director is responsible for selecting cleaning vendors.',
++            'batch-sign':'Our facilities director signs our janitorial contracts.',
++          })[lCase]:null;
+           const area=eCase==='batch-digits'?'50000':'50,000';
+           return {status:200,body:'<section><h2>'+item.displayName.text+'</h2><address>'+item.formattedAddress+
+-            '</address></section><p>We '+adverb+'operate a manufacturing facility. Our facilities director manages janitorial contracts.</p>'+
++            '</address></section><p>We '+adverb+'operate a manufacturing facility. '+(buying || 'Our facilities director manages janitorial contracts.')+'</p>'+
+             hours+(item===cedar?'':'<p>Our production area is '+area+' square feet.</p>')};
+         }
+         if(eCase && !eCycle) {
+@@ -1472,6 +1543,22 @@
+           const both='<p>'+op+' '+buyer+'</p>';
+           const text=line=>'<p>'+line+' '+buyer+'</p>';
+           const body={
++            'services':'<p>'+op+' We purchase janitorial services.</p>',
++            'supplies':'<p>'+op+' We purchase cleaning supplies.</p>',
++            'equipment':'<p>'+op+' We buy janitorial equipment.</p>',
++            'chemicals':'<p>'+op+' Our facilities director purchases cleaning chemicals.</p>',
++            'software':'<p>'+op+' Our facilities director manages software contracts.</p>',
++            'furniture':'<p>'+op+' Our facilities manager selects office furniture vendors.</p>',
++            'serve':'<p>'+op+' We have an agreement to provide cleaning services to our customers.</p>',
++            'supply':'<p>'+op+' We have contracts to supply janitorial services.</p>',
++            'provide':'<p>'+op+' We have a contract to provide janitorial services to other companies.</p>',
++            'outsource':'<p>'+op+' We outsource our janitorial services.</p>',
++            'fromvendor':'<p>'+op+' We purchase janitorial services from an outside vendor.</p>',
++            'select':'<p>'+op+' Our facilities director selects cleaning vendors.</p>',
++            'responsible':'<p>'+op+' Our facilities director is responsible for selecting cleaning vendors.</p>',
++            'sign':'<p>'+op+' Our facilities director signs our janitorial contracts.</p>',
++            'hire':'<p>'+op+' Our facilities team hires the cleaning contractor.</p>',
++            'contractwith':'<p>'+op+' We contract with an outside company for janitorial services.</p>',
+             'simple':both,
+             'joint':text('We own and operate a manufacturing facility.'),
+             'local-shipping':text('We operate a manufacturing facility in Manchester and ship nationwide.'),
+@@ -1664,6 +1751,43 @@
+     }
+     if(probe) {
+       hunterRows=null;
++      if(timed) {
++        if(point==='lookup') duringLookup=intervene;
++        if(point==='verify') duringVerify=intervene;
++        let code=null;
++        try {await tick(0)} catch(e) {code=e.code; if(!code?.startsWith('scout_queue_')) throw e}
++        const events=async type=>(await q('SELECT payload FROM acquisition_outbound_events WHERE event_type=$1',
++          ['scout_autonomous_'+type])).map(x=>x.payload);
++        const proof=await q(`SELECT p.email_verified AS verified,c.name AS company,
++          (p.xmin=h.xmin AND c.xmin=h.xmin AND d.xmin=h.xmin AND o.xmin=h.xmin) AS atomic
++          FROM acquisition_outbound_events h
++          JOIN prospects p ON p.id::text=h.payload->>'prospectId'
++          JOIN companies c ON c.id=p.company_id
++          JOIN acquisition_candidate_decisions d ON d.id=h.payload->>'decisionId'
++          JOIN acquisition_outbound_events o ON o.event_type='scout_autonomous_outcome'
++            AND o.payload->>'fence'=h.payload->>'fence' AND o.payload->>'reason'='verified_internal_handoff'
++          WHERE h.event_type='scout_autonomous_handoff'`);
++        const outcomes=(await events('outcome')).map(x=>x.reason);
++        const pending=(await q("SELECT payload FROM agent_actions WHERE client_id=10 AND action_type='scout_acquisition_operator_review' AND status='pending'")).map(x=>x.payload);
++        const counts={attempts:(await events('candidate')).length,admissions:(await events('admission')).length,
++          promotions:(await events('promotion')).length,handoffs:(await events('handoff')).length,
++          prospects:(await q('SELECT * FROM prospects')).length,outbound:(await q('SELECT * FROM acquisition_outbound_items')).length};
++        sub.diagnostic('L_PROOF '+JSON.stringify({eCase:lCase,point,change,observed,code,searches,hunter,bouncer,fetched,proof,outcomes,
++          pending, ...counts,externalAttempts:guard.attempts()}));
++        assert.deepEqual(pending,['domain','same'].includes(change)?[]:[holdData(change)]);
++        const ok=Number(!interference);
++        const admitted=Number(!webChange || !interference);
++        const readings=webChange?(interference?(point==='capture'?1:3):4):2;
++        const paths=Array.from({length:readings},(_,i)=>maple.websiteUri+(webChange && i%2?'locations/manchester':''));
++        assert.deepEqual([observed,searches,counts.attempts,guard.attempts(),counts.outbound,outcomes.length],[1,1,1,0,0,1]);
++        assert.deepEqual(fetched,paths);
++        assert.deepEqual([counts.admissions,hunter,bouncer],[admitted,admitted,ok || Number(point==='verify')]);
++        assert.deepEqual([counts.promotions,counts.handoffs,counts.prospects],[ok,ok,ok]);
++        assert.deepEqual(proof,ok?[{verified:true,company:'Maple Works',atomic:true}]:[]);
++        if(ok) assert.deepEqual(outcomes,['verified_internal_handoff']);
++        else assert.notEqual(outcomes[0],'verified_internal_handoff');
++        return;
++      }
+       const result=await tick(0);
+       if(['after-failure','pending-action'].includes(probe)) await tryClaim(await transfer('new-search',maple.id));
+       const events=async type=>(await q('SELECT payload FROM acquisition_outbound_events WHERE event_type=$1',
+@@ -1677,7 +1801,7 @@
+       sub.diagnostic('REVIEW '+JSON.stringify({probe,status:result.status,reason:result.reason,...counts,
+         searches,hunter,bouncer,companies,fetched,rejected,ticketResults,evidence,externalAttempts:guard.attempts()}));
+       if(eCase) {
+-        const expected=(hCase?review026H:gCase?review026G:fCase?review026F:review026E)[eCase];
++        const expected=(lCase?review026L:hCase?review026H:gCase?review026G:fCase?review026F:review026E)[eCase];
+         const proof=await q(`SELECT p.email_verified AS verified,c.name AS company,
+           (p.xmin=h.xmin AND c.xmin=h.xmin AND d.xmin=h.xmin AND o.xmin=h.xmin) AS atomic
+           FROM acquisition_outbound_events h

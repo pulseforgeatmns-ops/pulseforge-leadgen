@@ -1,0 +1,20 @@
+--- a/test/helpers/disposablePostgres.js
++++ b/test/helpers/disposablePostgres.js
+@@ -194,7 +194,7 @@
+ 
+ function readVersionInChild(endpoint) {
+   const script = `const {Client}=require(${JSON.stringify(require.resolve('pg'))});`
+-    + `(async()=>{const c=new Client({host:${JSON.stringify(endpoint.socketDirectory)},port:${Number(endpoint.port)},user:'postgres',database:'postgres'});`
++    + `(async()=>{const c=new Client({host:${JSON.stringify("127.0.0.1")},port:${Number(endpoint.port)},user:'postgres',database:'postgres'});`
+     + `await c.connect();const r=(await c.query(${JSON.stringify(VERSION_QUERY)})).rows[0];await c.end();`
+     + `process.stdout.write(JSON.stringify({version:r.v,versionNum:Number(r.n)}));})().catch(e=>{process.stderr.write(String(e&&e.message));process.exit(1);});`;
+   const out = execFileSync(process.execPath, ['-e', script], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'], env: { ...process.env, NODE_OPTIONS: '' } });
+@@ -271,7 +271,7 @@
+         execFileSync(pgCtl, [
+           '-D', instance.dataDirectory,
+           '-l', instance.logFile,
+-          '-o', `-p ${port} -h 127.0.0.1 -k ${instance.socketDirectory}`,
++          '-o', `-p ${port} -h 127.0.0.1 -c unix_socket_directories=''`,
+           '-w',
+           'start',
+         ], instance.commandOptions);

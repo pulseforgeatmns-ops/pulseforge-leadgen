@@ -8,10 +8,9 @@ const { operatorAllowlist, authorizeObjectiveAdmission } = require('./maxReliabi
 const verifier = 'scout_source_replay_v1';
 const { hash, error, transaction } = require('./scoutBoundedAcquisitionBudget');
 const { statementHash } = require('./paigeGovernancePolicy');
-const { extractFacilityBuyerStatements } = require('./scoutFacilityBuyerEvidenceCompletion');
-const { extractFirstPartyBusinessObservations } = require('../utils/websiteFirstPartyBusinessEvidence');
 const { normalizeDomain, resolveOfficialEnrichmentDomain } = require('../utils/canonicalEmailEligibility');
 const H = require('../utils/scoutUnenrichedQueueHygiene');
+const {classifyStatement}=require('./scoutQualificationPolarity');
 const Q = require('./acquisitionFacilityBuyerQualification');
 const decisions = require('./acquisitionCandidateDecision');
 const operation = 'scout_queue_contact_verify_promote_internal_v1';
@@ -57,10 +56,38 @@ function receipt(a,decisionId) {
   return {...fields,decisionId,reviewHash:hash(review)};
 }
 
-function materialize(row, review, captures) {
+// Keep the governed buyer categories (including a documented facility
+// operator). Apply the same polarity and provenance gate to stored evidence.
+// Only the server's pre-existing sealed review can supply a supplemental
+// qualification row. Its original evidence policy still requires verified
+// sources and a current operator. A packet cannot set this private marker.
+const sealedReview=Symbol('sealedReview');
+function reviewPolicy(row,qualificationRow,ctx) {
+  if(!ctx.predecessorCycle || ctx.window || row.notes===qualificationRow.notes) return null;
+  // qualificationRow has already verified the sealed queue hash, the
+  // supplement and retained notes. Bind this choice to that same revision.
+  const key=require('./scoutQueueRecoveryPolicy').subjectKey(row.id);
+  const spec=require('../config/scoutQueueReview.json')[key];
+  need(spec?.supplement && spec.queueHash===hash(row),'selection');
+  return sealedReview;
+}
+function substantiveEvidence(evidence,company,policy) {
+  const own=require('./scoutIntakeIdentity').speaker(company);
+  // The optional, subjectless call is a content check only. All governed
+  // paths supply the queue subject and must prove both parts of its binding.
+  if(company!=null) need(own.business && own.premises,'insufficient_verified');
+  const substantive=evidence.filter(x=>x.kind!=='identity_observation');
+  const rows=Q.normalizedEvidenceRows({evidence:substantive});
+  need(Q.hasSubstantiveBuyerEvidence(rows,{requireCurrentOperation:true,requirePurchaser:policy!==sealedReview,own}),
+    'insufficient_verified');
+  return substantive.filter(x=>classifyStatement(x.statement,own).usable);
+}
+
+function materialize(row, review, captures, policy) {
   const domain = resolveOfficialEnrichmentDomain(row);
   const notes = H.extractQualificationEvidenceFromNotes(row.notes);
   const records = [], seen = new Set(), identities = new Set();
+  const identity=require('./scoutIntakeIdentity'), observations=[];
   need(domain && Array.isArray(captures) && captures.length === review.pages.length, 'captures');
   for (const [i,p] of review.pages.entries()) {
     const text = captures[i];
@@ -73,9 +100,12 @@ function materialize(row, review, captures) {
     const u = new URL(p.sourceUrl);
     need(u.protocol === 'https:' && !u.username && !u.password && !u.port && !u.search && !u.hash &&
       normalizeDomain(u.hostname) === domain, 'source_domain');
-    const pages = [{url:p.sourceUrl,text}];
-    const facts = extractFacilityBuyerStatements(pages,domain);
-    const quotes = extractFirstPartyBusinessObservations(pages,domain) || [];
+    observations.push(identity.qualificationPage(text,{name:row.company,location:row.location}));
+  }
+  need(identity.bound(observations.map(x=>x.association)),'intake_identity');
+  for (const [i,p] of review.pages.entries()) {
+    const {association}=observations[i];
+    const {facts,quotes}=identity.statements(observations[i],p.sourceUrl,domain);
     for (const sha of p.statements) {
       const hits = notes.filter(x=>statementHash(x.statement) === sha);
       need(!seen.has(sha) && hits.length === 1, 'statement');
@@ -84,7 +114,8 @@ function materialize(row, review, captures) {
       const fact = facts.find(y=>y.statement === x.statement);
       const observedAt = x.observed_at || x.observedAt;
       const urls = [x.source_url,x.sourceUrl].filter(Boolean);
-      const quote = quotes.some(y=>y.quote === x.statement);
+      const quote = quotes.some(y=>y.quote === x.statement) || (x.kind==='identity_observation' &&
+        association.quote===x.statement);
       need((fact || quote) && x.source === p.sourceSystem && instant(observedAt) <= instant(review.verifiedAt) &&
         (urls.length || quote) && urls.every(url=>url === p.sourceUrl) &&
         (!x.sourceRecordId || x.sourceRecordId === p.sourceRecordId) &&
@@ -95,20 +126,27 @@ function materialize(row, review, captures) {
         [x.tenantId,x.tenant_id,x.provenance?.tenantId].every(v=>v == null || v === '10') &&
         [x.candidateId,x.candidate_id,x.provenance?.candidateId].every(v=>v == null || v === row.id), 'identity');
       const body = {tenantId:'10',candidateId:row.id,statement:x.statement,source:p.sourceSystem,
-        sourceUrl:p.sourceUrl,observedAt,kind:fact?.kind || 'website_observation'};
+        sourceUrl:p.sourceUrl,observedAt,kind:fact?.kind || (association.quote===x.statement ? 'identity_observation' : 'website_observation')};
       const metadata = {paigeEvidenceStatus:'verified',verifiedBy:verifier,verifiedAt:review.verifiedAt,
         sourceSystem:p.sourceSystem,sourceRecordId:p.sourceRecordId,capturedAt:p.capturedAt,
-        snapshotSha256:p.snapshotSha256,statementHash:sha,reviewHash:hash(review)};
+        snapshotSha256:p.snapshotSha256,statementHash:sha,reviewHash:hash(review),
+        businessBinding:businessBinding(row)};
       records.push({id,body,metadata});
     }
   }
   const evidence = records.map(({id,body})=>({id,...body}));
-  need(Q.hasSubstantiveBuyerEvidence(Q.normalizedEvidenceRows({evidence})), 'insufficient_verified');
+  substantiveEvidence(evidence,row,policy);
   return {records,evidence};
 }
 
-function requireCurrent(a, ctx, row, now) {
-  need(a?.operation === operation && a.release === process.env.RENDER_GIT_COMMIT &&
+// Bind the new attribution check to the immutable evidence hash. Old
+// unscoped evidence cannot silently acquire this proof on promotion.
+function businessBinding(row) {
+  return hash(['scout_business_evidence_v14',row.id,row.company,row.domain,row.location]);
+}
+
+function requireCurrent(a, ctx, row, now, release = process.env.RENDER_GIT_COMMIT) {
+  need(a?.operation === operation && a.release === release &&
     /^[a-f0-9]{40}$/.test(a.release) && Object.entries(ctx.keys).every(([k,v])=>a[k]===v) &&
     a.candidateId === row.id && a.queueHash === hash(row) &&
     instant(a.expiresAt)>now && ref(a.approvalRef) && ref(a.approvedBy), 'admission');
@@ -116,6 +154,58 @@ function requireCurrent(a, ctx, row, now) {
   const {approvalRef,approvedBy,approvedAt,planHash,...plan} = a;
   need(planHash===hash(plan) && instant(approvedAt)<=now && approvalRef===hash([planHash,approvedBy,approvedAt]), 'approval');
   validateReview(row,a.review,instant(approvedAt));
+}
+
+async function verifyStoredSources(db,row,r,a) {
+  need(Array.isArray(r.evidence) && r.evidence.length && r.evidence.every(x=>x?.id),'source_changed');
+  const ids = r.evidence.map(x=>x.id);
+  // Autonomous receipts hash rows in ID order. Operator approvals hash
+  // them in review order. Compare the decision in its own original order.
+  const {rows:records} = await db.query(`SELECT id,body,metadata FROM knowledge_evidence
+    WHERE tenant_id='10' AND id=ANY($1::text[]) ORDER BY array_position($1::text[],id)`,[ids]);
+  const stored = a.review ? records : [...records].sort((a,b)=>a.id < b.id ? -1 : a.id > b.id ? 1 : 0);
+  need(records.length===ids.length && hash(stored)===a.evidenceHash &&
+    hash(Q.normalizedEvidenceRows({evidence:records.map(({id,body})=>({id,...body}))}))===hash(r.evidence), 'source_changed');
+  if (!a.review) {
+    const domain = resolveOfficialEnrichmentDomain(row);
+    need(domain && records.every(({id,body,metadata:m})=>{
+      const sha=statementHash(body.statement);
+      const url=URL.parse(body.sourceUrl);
+      return body.tenantId==='10' && body.candidateId===row.id && body.source==='company_website' &&
+        url?.protocol==='https:' && !url.username && !url.password && !url.port && !url.search && !url.hash &&
+        normalizeDomain(url.hostname)===domain && m?.businessBinding===businessBinding(row) &&
+        m.paigeEvidenceStatus==='verified' && m.verifiedBy===verifier && m.sourceSystem===body.source &&
+        m.statementHash===sha && instant(m.capturedAt)<=instant(m.verifiedAt) &&
+        instant(body.observedAt)<=instant(m.verifiedAt) && /^[a-f0-9]{64}$/.test(m.snapshotSha256) &&
+        m.sourceRecordId==='capture_'+hash([body.sourceUrl,m.capturedAt,m.snapshotSha256]) &&
+        id==='scout_source_'+hash(['10',row.id,m.sourceSystem,m.sourceRecordId,sha]);
+    }),'source_changed');
+    return;
+  }
+  // Re-bind the persisted records to the approved selection, even if someone
+  // changed both the stored metadata and the copy on a decision.
+  const selected = a.review.pages.flatMap(page=>page.statements.map(sha=>({page,sha})));
+  need(selected.length===records.length && records.every(({id,body,metadata},i)=>{
+    const {page,sha}=selected[i];
+    return body.tenantId==='10' && body.candidateId===row.id && body.source===page.sourceSystem &&
+      body.sourceUrl===page.sourceUrl && statementHash(body.statement)===sha &&
+      metadata.businessBinding===businessBinding(row) &&
+      metadata.statementHash===sha && metadata.reviewHash===hash(a.review) &&
+      metadata.paigeEvidenceStatus==='verified' && metadata.verifiedBy===verifier &&
+      metadata.verifiedAt===a.review.verifiedAt && metadata.sourceRecordId===page.sourceRecordId &&
+      metadata.snapshotSha256===page.snapshotSha256 && metadata.sourceSystem===page.sourceSystem &&
+      metadata.capturedAt===page.capturedAt &&
+      id==='scout_source_'+hash(['10',row.id,page.sourceSystem,page.sourceRecordId,sha]);
+  }),'source_changed');
+}
+
+// Verify an already consumed approval at the time of issuance. This
+// validates the recorded grant and never opens a new admission window.
+function verifyConsumedGrant(grant,row,claim,audit,decisionId) {
+  const {programId,missionId,release,slot}=claim;
+  const keys={tenantId:'10',programId,missionId};
+  requireCurrent(grant,{keys},row,instant(grant.approvedAt),release);
+  need(hash(audit)===hash(receipt(grant,decisionId)) && slot,'approval');
 }
 
 async function readCurrent(db,ctx,row,promotionId=null) {
@@ -140,25 +230,9 @@ async function readCurrent(db,ctx,row,promotionId=null) {
     WHERE id=$1 AND tenant_id='10' AND program_id=$2 AND event_type='scout_admission_approved'`,
     [a.approvalRef,a.programId]);
   need(audit.rowCount===1 && hash(audit.rows[0].payload)===hash(receipt(a,d.id)),'approval');
-  const ids = r.evidence.map(x=>x.id);
-  const {rows:records} = await db.query(`SELECT id,body,metadata FROM knowledge_evidence
-    WHERE tenant_id='10' AND id=ANY($1::text[]) ORDER BY array_position($1::text[],id)`,[ids]);
-  need(records.length===ids.length && hash(records)===a.evidenceHash &&
-    hash(Q.normalizedEvidenceRows({evidence:records.map(({id,body})=>({id,...body}))}))===hash(r.evidence), 'source_changed');
-  // Re-bind the persisted records to the approved selection, even if someone
-  // changed both the stored metadata and the copy on a decision.
-  const selected = a.review.pages.flatMap(page=>page.statements.map(sha=>({page,sha})));
-  need(selected.length===records.length && records.every(({id,body,metadata},i)=>{
-    const {page,sha}=selected[i];
-    return body.tenantId==='10' && body.candidateId===row.id && body.source===page.sourceSystem &&
-      body.sourceUrl===page.sourceUrl && statementHash(body.statement)===sha &&
-      metadata.statementHash===sha && metadata.reviewHash===hash(a.review) &&
-      metadata.paigeEvidenceStatus==='verified' && metadata.verifiedBy===verifier &&
-      metadata.verifiedAt===a.review.verifiedAt && metadata.sourceRecordId===page.sourceRecordId &&
-      metadata.snapshotSha256===page.snapshotSha256 && metadata.sourceSystem===page.sourceSystem &&
-      metadata.capturedAt===page.capturedAt &&
-      id==='scout_source_'+hash(['10',row.id,page.sourceSystem,page.sourceRecordId,sha]);
-  }),'source_changed');
+  await verifyStoredSources(db,row,r,a);
+  const qualified=require('./scoutQueueReview').qualificationRow(row,ctx);
+  substantiveEvidence(r.evidence,row,reviewPolicy(row,qualified,ctx));
   return {id:d.id,evidence:r.evidence,slot:hash([hash(row),d.record_hash])};
 }
 
@@ -202,7 +276,7 @@ async function processAdmission(pool, packet, approval=null, actor=null) {
       require('./scoutQueueReview').assertAdmissible(row,review,expiresAt,ctx);
     }
     const {qualificationRow} = P.preliminary(row,ctx);
-    const {records,evidence} = materialize(qualificationRow,review,captures);
+    const {records,evidence} = materialize(qualificationRow,review,captures,reviewPolicy(row,qualificationRow,ctx));
     const plan = {...ctx.keys,candidateId:row.id,queueHash:hash(row),release:process.env.RENDER_GIT_COMMIT,
       operation,expiresAt,review,evidenceHash:hash(records)};
     need(instant(expiresAt)>now && /^[0-9a-f]{40}$/.test(plan.release),'expiry');
@@ -239,4 +313,5 @@ async function processAdmission(pool, packet, approval=null, actor=null) {
   });
 }
 
-module.exports = {materialize,processAdmission,readCurrent,operation,operator};
+module.exports = {substantiveEvidence,materialize,processAdmission,readCurrent,operation,operator,businessBinding,
+  verifyStoredSources,verifyConsumedGrant};

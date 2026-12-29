@@ -44,7 +44,7 @@ const source = { payload: { structuredMission: {
 } } };
 const program = { id: 'fixture-program', tenant_id: '10', policy: {} };
 const raw = (id, name = 'Biz One') => ({ placeId: id, companyName: name,
-  website: `https://${id}.example`, address: 'Manchester, NH', industry: 'unknown operator Manchester NH',
+  website: `https://${id}.example`, address: '512 Ash Street, Manchester, NH 03101', industry: 'unknown operator Manchester NH',
   discoveryQuery: 'unknown operator Manchester NH', discoveryConcept: 'Unknown' });
 
 test('ticket dispatch: reconsider reuses durable evidence; exhaustion escalates operator review', { timeout: 120000 }, async t => {
@@ -66,6 +66,7 @@ test('ticket dispatch: reconsider reuses durable evidence; exhaustion escalates 
     CREATE TABLE agent_actions(id serial PRIMARY KEY,created_by text,action_type text,title text,description text,payload jsonb,status text,client_id int);
     CREATE TABLE acquisition_outbound_events(id text PRIMARY KEY,tenant_id text,event_type text,payload jsonb,created_at timestamptz DEFAULT now());`);
 
+  await require('./helpers/scoutDiscoveryHistorySchema.cjs')(db);
   const fingerprint = 'approved-anchor-mission';
   const pool = {
     connect: (...args) => db.connect(...args),

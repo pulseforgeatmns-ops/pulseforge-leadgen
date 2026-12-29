@@ -60,6 +60,7 @@ async function startResearchHarness() {
   }
   for(const name of migrations)await pool.query(fs.readFileSync(path.join(__dirname,'../../migrations',name),'utf8'));
   await ensurePlacesAttributionSchema(pool);
+  await require('./scoutDiscoveryHistorySchema.cjs')(pool);
   let n=0;
   async function newManifest(){
    const id=String(++n),missionId=`synthetic-research-mission-${id}`,programId=`synthetic-research-program-${id}`;
@@ -70,7 +71,7 @@ async function startResearchHarness() {
    const program=(await pool.query(`SELECT ${PROGRAM_AUTHORITY_COLUMNS} FROM acquisition_outbound_programs WHERE id=$1`,[programId])).rows[0];
    const source=(await pool.query('SELECT id,objective,target_segment,payload FROM acquisition_missions WHERE id=$1',[missionId])).rows[0];
    const fingerprint=scoutSearchFingerprint(program,source),rootQueryKey=queryIdentity(query,false);
-   const raw=Array.from({length:20},(_,i)=>({placeId:`old-${id}-${i}`,companyName:`Old Property Management ${i}`,website:`old-${id}-${i}.example`,address:'Concord, NH',placeTypes:['real_estate_agency'],source:'google_places',discoveryQuery:query}));
+   const raw=Array.from({length:20},(_,i)=>({placeId:`old-${id}-${i}`,companyName:`Old Property Management ${i}`,website:`old-${id}-${i}.example`,address:`${100+i} Oak Street, Concord, NH 03301`,placeTypes:['real_estate_agency'],source:'google_places',discoveryQuery:query}));
    await pool.query("INSERT INTO scout_query_checkpoints(tenant_id,search_fingerprint,query_key,plan_version,state,candidates) VALUES('10',$1,$2,'places-market-query-v1','fetched',$3)",[fingerprint,rootQueryKey,JSON.stringify(raw)]);
    await createCandidateTicketStore({pool,tenantId:'10',fingerprint}).transferQuery(rootQueryKey);
    const manifest={version:2,approvalRef:`synthetic-research-${id}`,tenantId:'10',programId,missionId,programHash:hash(program),sourceHash:hash(source),fingerprint,query,rootQueryKey,evidenceRequest:structuredClone(request),
@@ -79,7 +80,7 @@ async function startResearchHarness() {
    const calls=[];const fetchImpl=async(input,options)=>{const url=new URL(input);calls.push(url.pathname);assert.equal(options.redirect,'error');
     if(url.pathname.includes('details'))assert.equal(url.searchParams.get('fields'),'name,formatted_address,formatted_phone_number,website,place_id,type,address_component,business_status','official Legacy request field contract, not response aliases');
     const data=url.pathname.includes('textsearch')?{status:'OK',results:Array.from({length:20},(_,i)=>({place_id:i===0?raw[0].placeId:`new-${id}-${i}`,name:`Property Management ${i}`})),next_page_token:'must-never-follow'}
-    :{status:'OK',result:{place_id:url.searchParams.get('place_id'),name:`Property Management ${url.searchParams.get('place_id')}`,website:`https://${url.searchParams.get('place_id')}.example`,formatted_address:'Concord, NH',types:['real_estate_agency']}};
+    :{status:'OK',result:{place_id:url.searchParams.get('place_id'),name:`Property Management ${url.searchParams.get('place_id')}`,website:`https://${url.searchParams.get('place_id')}.example`,formatted_address:'800 Birch Street, Concord, NH 03301',types:['real_estate_agency']}};
     return {ok:true,status:200,json:async()=>data};};
    return {manifest,raw,calls,fetchImpl,run:opts=>runBoundedAcquisition({pool,manifest,apiKey:'synthetic-local-key',fetchImpl,...opts})};
   }

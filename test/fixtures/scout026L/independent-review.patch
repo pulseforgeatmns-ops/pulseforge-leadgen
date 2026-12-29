@@ -1,0 +1,155 @@
+diff --git a/test/scoutReplenishmentReliabilityQueuePostgres.test.js b/test/scoutReplenishmentReliabilityQueuePostgres.test.js
+--- a/test/scoutReplenishmentReliabilityQueuePostgres.test.js
++++ b/test/scoutReplenishmentReliabilityQueuePostgres.test.js
+@@ -119,6 +119,22 @@
+ 
+ // Independent 026E. Separate restricted fixture per scenario. Every target uses a full identity card.
+ // Independent 026F review. Values are expected verified handoffs, or due/claim counts for ticket probes.
++// Independent 026K. Ticket expectations count additional claims.
++// Cycle expectations count verified handoffs for the intended business.
++const review026K={
++  'ticket-host':0,'ticket-otherunit':1,'ticket-pagesame':1,
++  'ticket-pagehost':0,'ticket-pagesuite':0,'ticket-memberhost':0,
++  'cycle-host':1,'cycle-otherunit':1,'cycle-pagesame':1,
++  'cycle-pagehost':1,'cycle-pagesuite':1,'cycle-memberhost':1,
++  'batch-host':1,'batch-active':1,'batch-passive':1,'batch-named':1,
++  'employees':0,'division':0,'titleonly':0,'contract':1,'purchase':1,
++  'possessive-own':1,'possessive-other':0,'curly-own':1,'curly-other':0,
++  'active-here':1,'active-away':0,'passive-here':1,'passive-away':0,
++  'named-here':1,'named-away':0,'named-passive-here':1,'named-passive-away':0,
++};
++for(const key of Object.keys(review026K))
++  test('Independent 026K '+key,{timeout:120000},t=>fixture(t,true,false,'probe-k-'+key));
++
+ // Independent 026H. A scheduled 1 requires exactly one atomic handoff for the correct
+ // business, 0 withholds it. A ticket 1 permits exactly one new claim, 0 permits none.
+ // Every case runs with a pristine restricted database. Existing probes are unchanged.
+@@ -1217,6 +1233,7 @@
+       formattedAddress:'55 Elm Street, Manchester, NH 03101'};
+     async function transfer(fingerprint,placeId) {
+       const raw={placeId,name:maple.displayName.text,domain:'one.example.org',location:maple.formattedAddress};
++      if(fingerprint==='dormant') raw.domain='prior.example.org';
+       const store=ticketAPI.createCandidateTicketStore({pool:db,tenantId:'10',fingerprint,
+         planVersion:'v1',ticketVersion:'v1'});
+       await q(`INSERT INTO scout_query_checkpoints
+@@ -1256,9 +1273,10 @@
+     const fCase=probe && probe.startsWith('f-') && probe.slice(2);
+     const gCase=probe && probe.startsWith('g-') && probe.slice(2);
+     const hCase=probe && probe.startsWith('h-') && probe.slice(2);
+-    const eCase=hCase || gCase || fCase || (probe && probe.startsWith('e-') && probe.slice(2));
++    const kCase=probe && probe.startsWith('k-') && probe.slice(2);
++    const eCase=kCase || hCase || gCase || fCase || (probe && probe.startsWith('e-') && probe.slice(2));
+     const eBatch=eCase && eCase.startsWith('batch-');
+-    const eProtected=eBatch && ['batch-identical','batch-extended','batch-prior','batch-alias','batch-matched','batch-direction','batch-suffix','batch-dotted'].includes(eCase);
++    const eProtected=eBatch && ['batch-identical','batch-extended','batch-prior','batch-alias','batch-matched','batch-direction','batch-suffix','batch-dotted','batch-host'].includes(eCase);
+     if(eBatch) {
+       const firstFive=[maple,...['Alder','Elm','Pine','Aspen'].map((label,i)=>({
+         ...maple,id:'new-'+i,websiteUri:website('site-'+i),displayName:{text:label+' Works'},
+@@ -1272,7 +1290,7 @@
+       if(eProtected) {
+         const previous=firstFive.map((item,i)=>({placeId:'prior-'+i,
+           name:item.displayName.text+(hCase?(hCase==='batch-dotted'?', L.L.C.':', LLC'):''),
+-          domain:new URL(item.websiteUri).hostname,
++          domain:kCase==='batch-host'?'www.'+new URL(item.websiteUri).hostname.toUpperCase()+'.':new URL(item.websiteUri).hostname,
+           location:gCase==='batch-direction'?item.formattedAddress.replace(' North ',' N '):
+             fCase==='batch-alias'?item.formattedAddress.replace(' Parkway,',' Pkwy,'):
+             item.formattedAddress+(eCase==='batch-extended'?'-1234':'')}));
+@@ -1286,7 +1304,7 @@
+       }
+     }
+     const eCycle=eCase && eCase.startsWith('cycle-');
+-    const eHeld=eCycle && eCase!=='cycle-distinct' && gCase!=='cycle-south' && hCase!=='cycle-west';
++    const eHeld=eCycle && eCase!=='cycle-distinct' && gCase!=='cycle-south' && hCase!=='cycle-west' && !['cycle-otherunit','cycle-pagesame'].includes(kCase);
+     const eRead=()=>q("SELECT * FROM scout_candidate_work WHERE tenant_id='10' AND search_fingerprint='old-search'");
+     let eBefore;
+     if(eProtected) {
+@@ -1305,6 +1323,31 @@
+       if(hCase && ['compass','west'].includes(kind))
+         maple.formattedAddress=maple.formattedAddress.replace(' Elm ',' Northeast Elm ');
+       const raw={placeId:'old-id',name:'Maple Works',domain:'one.example.org',location:maple.formattedAddress};
++      if(kCase) {
++        if(kind==='host') raw.domain='www.'+raw.domain.toUpperCase()+'.';
++        if(kind==='otherunit') {
++          raw.location=raw.location.replace('Street,','Street, Suite 7-A,');
++          maple.formattedAddress=maple.formattedAddress.replace('Street,','Street, Suite 7-B,');
++        }
++        if(kind.startsWith('page') || kind==='memberhost') {
++          // A genuine unrelated live claim. Compare discovery-only sources for maple.id.
++          Object.assign(raw,{name:'Delta Assembly',domain:'separate.example.org',location:'16 Pine Road, Manchester, NH 03101'});
++          if(kind==='memberhost') await transfer('dormant',maple.id);
++          else {
++            const {hash}=require('../services/scoutBoundedAcquisitionBudget');
++            const ident=require('../services/scoutIntakeIdentity');
++            const domain=kind==='pagehost'?'prior.example.org':'one.example.org';
++            const address=kind==='pagesuite'?maple.formattedAddress.replace('Street,','Street, Suite 7-A,'):maple.formattedAddress;
++            if(kind==='pagesuite') maple.formattedAddress=maple.formattedAddress.replace('Street,','Street, Suite 7-B,');
++            const earlier={companyName:'Maple Works',domain,address,website:'https://'+domain+'/',businessStatus:'OPERATIONAL'};
++            earlier.identity={place:hash(maple.id),candidateKey:ticketAPI.candidateKey({placeId:maple.id}),
++              domain:hash(domain),name:hash(ident.name(earlier.companyName,address)),premises:hash(ident.address(address)),
++              business:require('../services/scoutDiscoveryProtection').premisesKey(earlier)};
++            await q("INSERT INTO acquisition_outbound_events(id,tenant_id,program_id,event_type,payload) VALUES($1,'10','retired','scout_autonomous_page',$2)",
++              ['retired-page',{authority:'retired',candidates:[earlier],truncated:false}]);
++          }
++        }
++      }
+       if(hCase && kind==='suffix') raw.name+=', LLC';
+       if(hCase && kind==='dotted') raw.name+=', L.L.C.';
+       if(hCase && kind==='compass') raw.location=raw.location.replace(' Northeast ',' N.E. ');
+@@ -1338,7 +1381,7 @@
+         assert.deepEqual(await eRead(),eBefore);
+         assert.equal(guard.attempts(),0);
+         assert.equal(outbound,0);
+-        const n=(hCase?review026H:gCase?review026G:fCase?review026F:review026E)[eCase];
++        const n=(kCase?review026K:hCase?review026H:gCase?review026G:fCase?review026F:review026E)[eCase];
+         assert.deepEqual([summary.due,ticketResults[0].due,ticketResults[0].claims],[n,n,n]);
+         return;
+       }
+@@ -1459,9 +1502,14 @@
+             '<p>Our office is '+(fCase==='batch-open'?'open':'closed')+' on Sundays.</p>':'';
+           const adverb=hCase==='batch-joint' && item!==cedar?'own and ':
+             gCase==='batch-currently' && item!==cedar?'currently ':'';
++          const buying=kCase && item!==cedar? ({
++            'batch-active':'Our facilities director manages all janitorial contracts for our facility in Manchester, NH.',
++            'batch-passive':'All janitorial contracts for our facility in Manchester, NH are managed by our facilities director.',
++            'batch-named':'Our facilities director manages all janitorial contracts for '+item.displayName.text+' in Manchester, NH.',
++          })[kCase]:null;
+           const area=eCase==='batch-digits'?'50000':'50,000';
+           return {status:200,body:'<section><h2>'+item.displayName.text+'</h2><address>'+item.formattedAddress+
+-            '</address></section><p>We '+adverb+'operate a manufacturing facility. Our facilities director manages janitorial contracts.</p>'+
++            '</address></section><p>We '+adverb+'operate a manufacturing facility. '+(buying || 'Our facilities director manages janitorial contracts.')+'</p>'+
+             hours+(item===cedar?'':'<p>Our production area is '+area+' square feet.</p>')};
+         }
+         if(eCase && !eCycle) {
+@@ -1472,6 +1520,23 @@
+           const both='<p>'+op+' '+buyer+'</p>';
+           const text=line=>'<p>'+line+' '+buyer+'</p>';
+           const body={
++            'employees':'<p>'+op+' We have 20 janitorial employees.</p>',
++            'division':'<p>'+op+' We have a janitorial services division.</p>',
++            'titleonly':'<p>'+op+' We have a facilities director.</p>',
++            'contract':'<p>'+op+' We have a janitorial services contract.</p>',
++            'purchase':'<p>'+op+' We buy janitorial services for our factory.</p>',
++            'possessive-own':"<p>"+op+" Our facilities director manages Maple Works' janitorial contracts.</p>",
++            'possessive-other':"<p>"+op+" Our facilities director manages Birch Machines' janitorial contracts.</p>",
++            'curly-own':'<p>'+op+' We manage Maple Works’ janitorial contracts.</p>',
++            'curly-other':'<p>'+op+' We manage Birch Machines’ janitorial contracts.</p>',
++            'active-here':'<p>'+op+' Our facilities director manages all janitorial contracts for our facility in Manchester, NH.</p>',
++            'active-away':'<p>'+op+' Our facilities director manages all janitorial contracts for our facility in Nashua, NH.</p>',
++            'passive-here':'<p>'+op+' All janitorial contracts for our facility in Manchester, NH are managed by our facilities director.</p>',
++            'passive-away':'<p>'+op+' All janitorial contracts for our facility in Nashua, NH are managed by our facilities director.</p>',
++            'named-here':'<p>'+op+' Our facilities director manages all janitorial contracts for Maple Works in Manchester, NH.</p>',
++            'named-away':'<p>'+op+' Our facilities director manages all janitorial contracts for Maple Works in Nashua, NH.</p>',
++            'named-passive-here':'<p>'+op+' All janitorial contracts for Maple Works in Manchester, NH are managed by our facilities director.</p>',
++            'named-passive-away':'<p>'+op+' All janitorial contracts for Maple Works in Nashua, NH are managed by our facilities director.</p>',
+             'simple':both,
+             'joint':text('We own and operate a manufacturing facility.'),
+             'local-shipping':text('We operate a manufacturing facility in Manchester and ship nationwide.'),
+@@ -1677,7 +1742,7 @@
+       sub.diagnostic('REVIEW '+JSON.stringify({probe,status:result.status,reason:result.reason,...counts,
+         searches,hunter,bouncer,companies,fetched,rejected,ticketResults,evidence,externalAttempts:guard.attempts()}));
+       if(eCase) {
+-        const expected=(hCase?review026H:gCase?review026G:fCase?review026F:review026E)[eCase];
++        const expected=(kCase?review026K:hCase?review026H:gCase?review026G:fCase?review026F:review026E)[eCase];
+         const proof=await q(`SELECT p.email_verified AS verified,c.name AS company,
+           (p.xmin=h.xmin AND c.xmin=h.xmin AND d.xmin=h.xmin AND o.xmin=h.xmin) AS atomic
+           FROM acquisition_outbound_events h

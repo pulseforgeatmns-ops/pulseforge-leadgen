@@ -1,5 +1,7 @@
 'use strict';
 
+const { classifyStatement } = require('./scoutQualificationPolarity');
+
 const { persistDecision, buildRecord, latestDecision } = require('./acquisitionCandidateDecision');
 const { checkScopedEvidence } = require('./paigeGovernancePolicy');
 const { loadPaigeEvidenceAuthority } = require('./paigeEvidenceAuthority');
@@ -67,17 +69,35 @@ function normalizedEvidenceRows(row = {}) {
   return dedupeEvidence(out);
 }
 
-function isSourcedBuyerEvidence(item = {}) {
-  if (!item.source || !item.statement) return false;
+function buyerSignal(item) {
   if (BUYER_EVIDENCE_KINDS.has(item.kind)) return true;
   if (item.kind === 'facility_buyer' && /google_places|places/i.test(item.source)) return false;
   return BUYER_STATEMENT_RE.test(item.statement);
 }
 
-function hasSubstantiveBuyerEvidence(evidence = []) {
-  const sourced = evidence.filter((e) => e.source && e.statement);
-  const buyerSourced = sourced.filter(isSourcedBuyerEvidence);
-  return sourced.length >= 2 && buyerSourced.length >= 1;
+function isSourcedBuyerEvidence(item = {}) {
+  return Boolean(item.source && item.statement && classifyStatement(item.statement).usable && buyerSignal(item));
+}
+
+// Bind the canonical queue subject separately from the normalized excerpt.
+// Source metadata is never allowed to supply its own business or address.
+function hasSubstantiveBuyerEvidence(evidence = [], {requireCurrentOperation=false,requirePurchaser=false,own,company} = {}) {
+  if (!own && company?.location && (company.name || company.company)) {
+    own = require('./scoutIntakeIdentity').speaker(company);
+  }
+  let supported=0, current=false, buyer=false;
+  for (const item of evidence) {
+    if (!item.source || !item.statement) continue;
+    const claim=classifyStatement(item.statement,own);
+    if (claim.contradiction) return false;
+    if (!claim.usable) continue;
+    supported++;
+    current ||= claim.current;
+    // Governed intake requires a decision maker as well as an operator.
+    // Two operational excerpts (or a facility_operator tag) cannot supply it.
+    buyer ||= buyerSignal(item) && (!requirePurchaser || claim.purchaser);
+  }
+  return supported >= 2 && buyer && (!requireCurrentOperation || current);
 }
 
 function rationaleSupported(record = {}, evidence = []) {
@@ -128,14 +148,15 @@ function evaluateFacilityBuyerCandidate(row = {}, context = {}) {
     }
   }
 
+  const supported = hasSubstantiveBuyerEvidence(evidence,{company:row});
   if (/office.?interior|interior.?design|furniture/i.test(`${row.name || ''} ${facilityContext.vertical}`)) {
-    if (!hasSubstantiveBuyerEvidence(evidence)) {
+    if (!supported) {
       record.disqualifiers.push('misclassified_office_interiors_without_buyer_evidence');
       return { disposition: 'reject', eligible: false, code: 'not_facility_buyer', record };
     }
   }
 
-  if (!hasSubstantiveBuyerEvidence(evidence)) {
+  if (!supported) {
     const historical = context.allowHistoricalInvestigation === true;
     record.uncertainties.push('insufficient_sourced_facility_buyer_evidence');
     return {
@@ -226,17 +247,34 @@ async function requalifyHistoricalCandidate(pool, {
   return latestDecision(pool, { tenantId: String(tenantId), candidateId });
 }
 
-async function canonicalQualificationForCandidate(pool, {
-  tenantId, candidateId, crm, missionId = null, programId = null,
-} = {}) {
-  if (!pool || !candidateId || !crm) return { ok: false, code: 'qualification_identity_missing' };
+async function canonicalQualificationForCandidate(pool, input = {}) {
+  const { tenantId, candidateId, crm, missionId = null, programId = null } = input;
+  if (!pool || !tenantId || !candidateId || !crm) return { ok: false, code: 'qualification_identity_missing' };
+  const prospectId = String(crm.prospect_id || crm.id || '');
+  const companyId = String(crm.company_id || '');
+  const agrees = (value, expected) => value == null || String(value) === String(expected);
+  if (input.admitted || !agrees(crm.tenantId, tenantId) || !agrees(crm.clientId, tenantId)
+    || !agrees(crm.prospectId, prospectId) || !agrees(crm.companyId, companyId)
+    || !agrees(crm.id, prospectId) || !agrees(crm.client_id, tenantId) || !agrees(crm.tenant_id, tenantId)
+    || !agrees(input.prospectId, prospectId) || !agrees(input.companyId, companyId)) {
+    return { ok: false, code: 'qualification_identity_mismatch' };
+  }
   let decision = await latestDecision(pool, { tenantId, candidateId });
+  if (String(tenantId) === '10') {
+    // A recognized Scout identity can never fall through to the historical
+    // writer, including when its admission, source or decision is missing.
+    const committed = await require('./scoutCommittedQualification').resolve(pool, {
+      candidateId:String(candidateId), prospectId, companyId, missionId, programId,
+      queueId:input.queueId, admissionId:input.admissionId, decisionId:input.decisionId,
+    }, decision);
+    if (committed) return committed.ok
+      ? evaluateRecordedQualification(committed.decision, tenantId, committed.subject)
+      : committed;
+  }
   // A recorded hold is final for this read. Missing decisions enter the
   // existing CRM-backed qualification evaluator; they are never presumed good.
   if (!decision) decision = await requalifyHistoricalCandidate(pool, { tenantId, candidateId, crm, missionId, programId });
   if (!decision) return { ok: false, code: 'qualification_record_missing' };
-  const prospectId = String(crm.prospect_id || crm.id || '');
-  const companyId = String(crm.company_id || '');
   if ((decision.prospect_id && String(decision.prospect_id) !== prospectId)
     || (decision.company_id && String(decision.company_id) !== companyId)) {
     return { ok: false, code: 'qualification_identity_mismatch', decision };
@@ -244,8 +282,14 @@ async function canonicalQualificationForCandidate(pool, {
   if (decision.disposition !== 'pursue') {
     return { ok: false, code: `disposition_${decision.disposition}`, decision };
   }
+  return evaluateRecordedQualification(decision, tenantId);
+}
+
+// A content check only. Identity and the authority to use a subject must
+// already have been established by the promotion or committed reader.
+function evaluateRecordedQualification(decision, tenantId, company) {
   const evidence = decision.record?.evidence || [];
-  if (!hasSubstantiveBuyerEvidence(evidence)) {
+  if (!hasSubstantiveBuyerEvidence(evidence,{company})) {
     return { ok: false, code: 'insufficient_qualification_evidence', decision };
   }
   const { evaluateTargetingRationale } = require('../utils/targetingRationaleGate');
@@ -253,7 +297,7 @@ async function canonicalQualificationForCandidate(pool, {
     disposition: decision.disposition, record: decision.record,
     facilityType: decision.record?.facilityContext?.vertical,
     tenantId: String(tenantId), missionKind: 'facility_buyer',
-  });
+  }, company);
   return targeting.allowed
     ? { ok: true, decision }
     : { ok: false, code: targeting.code, decision };
@@ -268,4 +312,5 @@ module.exports = {
   isSourcedBuyerEvidence,
   normalizedEvidenceRows,
   canonicalQualificationForCandidate,
+  evaluateRecordedQualification,
 };

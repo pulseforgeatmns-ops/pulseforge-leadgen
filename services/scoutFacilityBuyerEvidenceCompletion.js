@@ -1,7 +1,8 @@
 'use strict';
 
+const { classifyStatement, sentences } = require('./scoutQualificationPolarity');
+
 const axios = require('axios');
-const crypto = require('crypto');
 const {
   crawlWebsite,
   normalizeDomain,
@@ -129,26 +130,28 @@ function inferBuyerEvidenceKind(statement) {
   return 'facility_operator';
 }
 
-function htmlToSentences(html) {
-  const text = String(html || '')
-    .replace(/<(script|style|nav|footer)\b[^>]*>[\s\S]*?<\/\1>/gi, ' ')
-    .replace(/<[^>]+>/g, ' ')
-    .replace(/&nbsp;|&#160;/gi, ' ')
-    .replace(/&amp;/gi, '&')
-    .replace(/\s+/g, ' ')
-    .trim();
-  return text.split(/(?<=[.!?])\s+/).map((sentence) => sentence.trim()).filter((sentence) => sentence.length >= 24);
-}
-
-function extractFacilityBuyerStatements(pages, domain) {
+function extractFacilityBuyerStatements(pages, domain, own) {
   const statements = [];
   const seen = new Set();
   for (const page of pages) {
     if (normalizeDomain(page.url) !== domain) continue;
-    for (const sentence of htmlToSentences(page.text)) {
-      if (GENERIC_MARKETING_RE.test(sentence) && !BUYER_SENTENCE_RE.test(sentence)) continue;
-      if (!BUYER_SENTENCE_RE.test(sentence)) continue;
-      const normalized = sentence.slice(0, 400);
+    const identity = require('./scoutIntakeIdentity');
+    const visible = identity.visible(String(page.text || ''));
+    if (identity.contradictoryNotice(visible, own)) return [];
+    identity.removeBoilerplate(visible.doc);
+    const text = visible.content(visible.doc).replace(/\s+/g, ' ').trim();
+    for (const sentence of sentences(text)) {
+      const claim = classifyStatement(sentence, own);
+      if (claim.contradiction) return [];
+      // The topical filter indexes generic excerpts. A scoped, affirmative
+      // cleaning decision can name a service or vendor without a contract.
+      const scopedDecision = own?.premises && claim.purchaser;
+      if (!claim.usable || sentence.length < 24 ||
+          (!claim.current && !scopedDecision && !BUYER_SENTENCE_RE.test(sentence))) continue;
+      // A clipped purchase can lose its limiting beneficiary. Never use
+      // a prefix as evidence when the complete excerpt cannot be retained.
+      if (sentence.length > 400) continue;
+      const normalized = sentence;
       const key = normalized.toLowerCase();
       if (seen.has(key)) continue;
       seen.add(key);
@@ -243,7 +246,8 @@ async function acquireFacilityBuyerEvidence(candidate, context, { fetchPage, rep
     return finish('fetch_failed', null, failure.reason, { retryable: failure.retryable });
   }
 
-  const statements = extractFacilityBuyerStatements(pages, domain);
+  const identity = require('./scoutIntakeIdentity');
+  const statements = extractFacilityBuyerStatements(pages, domain, identity.speaker(candidate));
   if (!statements.length) return finish('no_evidence', null, 'no_buyer_evidence_found');
 
   return finish('evidence', { statements, crawl }, 'buyer_evidence_acquired');
@@ -317,8 +321,12 @@ async function acquireFacilityResearchAdmissionEvidence(candidate, context, { fe
     { classificationAdmitted: true, crawl });
 }
 
-function domainCandidateKey(domain) {
-  return crypto.createHash('sha256').update(`10:${String(domain || '').toLowerCase()}`).digest('hex');
+function reviewDiscovery(notes) {
+  const markers = notes.match(/\|\s*discovery:/g) || [];
+  if (!markers.length) return {};
+  const discovery = parseNotesPayload(notes, 'discovery');
+  if (markers.length !== 1 || !discovery) throw require('./scoutPendingReview').unconfirmed();
+  return discovery;
 }
 
 function shouldAttemptResearch(state) {
@@ -426,6 +434,7 @@ async function attemptBuyerEvidenceCompletionBeforeBouncer(db, record, {
   const evaluation = evaluateFacilityBuyerCandidate({
     vertical: record.vertical,
     name: record.company,
+    location: record.location,
     evidence,
     facilityBuyer: facilityDecision?.recognition?.vertical != null,
     targetingAlignment: { facilityBuyer: facilityDecision?.admission?.downstreamAuthorized === true },
@@ -445,14 +454,11 @@ async function attemptBuyerEvidenceCompletionBeforeBouncer(db, record, {
     telemetry.qualificationStillDeferred += 1;
     bumpReason(telemetry, deferral.reason || 'qualification_evidence_deferred');
     if (completionPayload.autonomousExhausted && deferral.reason === 'qualification_evidence_deferred') {
+      const company = { ...record, name: record.company, domain: record.domain || record.website_url,
+        queueId: record.queueId ?? record.id };
       const operatorPackage = buildOperatorReviewPackage({
-        company: {
-          name: record.company,
-          domain: record.domain,
-          location: record.location,
-          vertical: record.vertical,
-          _operatorReviewCandidateKey: domainCandidateKey(record.domain),
-        },
+        company,
+        discovery: reviewDiscovery(notes),
         admissionContext: {
           ...admissionContext,
           tenantId: '10',
@@ -473,9 +479,12 @@ async function attemptBuyerEvidenceCompletionBeforeBouncer(db, record, {
             : null,
         },
       });
-      if (db?.query) {
-        await persistOperatorReviewAction(db, 10, operatorPackage);
-      }
+      const { facilityKey, unconfirmed } = require('./scoutPendingReview');
+      if (Number(clientId) !== 10 || Number(admissionContext.tenantId ?? 10) !== 10) throw unconfirmed();
+      if (record.id != null) operatorPackage.queueId = record.id;
+      if (!operatorPackage.candidateKey) operatorPackage.candidateKey = facilityKey(10, company);
+      const persisted = await persistOperatorReviewAction(db, 10, operatorPackage);
+      if (!persisted?.actionId || typeof persisted.created !== 'boolean') throw unconfirmed();
       bumpReason(telemetry, 'operator_review_required');
       deferral = { reason: 'operator_review_required', terminalize: false };
     }
@@ -500,6 +509,6 @@ module.exports = {
   attemptBuyerEvidenceCompletionBeforeBouncer,
   inferBuyerEvidenceKind,
   shouldAttemptResearch,
-  isUsefulBuyerStatement: (statement) => BUYER_SENTENCE_RE.test(statement) && !GENERIC_MARKETING_RE.test(statement),
+  isUsefulBuyerStatement: (statement) => classifyStatement(statement).usable && BUYER_SENTENCE_RE.test(statement) && !GENERIC_MARKETING_RE.test(statement),
   isSourcedBuyerEvidence,
 };

@@ -1,0 +1,175 @@
+--- a/test/independent-n.cjs
++++ b/test/independent-n.cjs
+@@ -210,6 +210,124 @@
+ for(const key of Object.keys(independentN))
+   test('Independent 026N '+key,{timeout:120000},t=>fixture(t,true,false,'probe-audit-'+key));
+ 
++const writerCases={
++  'one-matching':['a'],
++  'other-business-only':['b'],
++  'other-site-only':['c'],
++  'repeat-exact':['a','a'],
++  'new-business':['b','a'],
++  'new-site':['c','a'],
++  'reverse-business':['a','b'],
++  'reverse-site':['a','c'],
++  'different-domains':['d','a'],
++  'ticket-serial':['serial'],
++  'ticket-parallel':['race'],
++  'ticket-rollback':['rollback']
++};
++for(const key of Object.keys(writerCases))
++  test('Writer 026N '+key,{timeout:120000},t=>fixture(t,true,false,'probe-wr-'+key));
++
++async function inspectWriters(key,{sub,q,runtime,maple,cedar,tick,verify,counts,guard,fetched}) {
++  const lifecycle=require('../services/scoutCandidateEvidenceLifecycle');
++  const completion=require('../services/scoutFacilityBuyerEvidenceCompletion');
++  const tickets=require('../services/scoutCandidateTickets');
++  const eligibility=require('../services/scoutHistoricalEligibility');
++  const attempts=lifecycle.MAX_AUTONOMOUS_EVIDENCE_RECONSIDERS;
++  const notes=' | facility_decision: {"admission":{"status":"admitted","downstreamAuthorized":true}}'+
++    ' | business_evidence: {"evidence":[{"source":"company_website","statement":"Commercial warehouse location."}]}'+
++    ' | buyer_evidence_completion: '+JSON.stringify({version:completion.COMPLETION_VERSION,attempts,
++       autonomousExhausted:true,crawlComplete:true,pathsAttempted:Array(attempts).fill('no_evidence')});
++  const primary={company:maple.displayName.text,location:maple.formattedAddress,domain:new URL(maple.websiteUri).hostname};
++  const subjects={a:primary,b:{...primary,company:cedar.displayName.text,location:cedar.formattedAddress},
++    c:{...primary,location:cedar.formattedAddress},d:{company:cedar.displayName.text,location:cedar.formattedAddress,domain:new URL(cedar.websiteUri).hostname}};
++  const plan=writerCases[key],isTicket=key.startsWith('ticket-');
++  const expected=isTicket?['a']:[...new Set(plan)].sort();
++  const candidateKey=tickets.candidateKey({placeId:maple.id});
++  let interrupted=null,blocked=false,ran=0;
++  const results=[];
++  const ticketPayload=lifecycle.buildOperatorReviewPackage({company:{...primary,name:primary.company,
++    _scoutWorkMeta:{candidateKey}},admissionContext:{tenantId:'10'}});
++  const issue=db=>lifecycle.persistOperatorReviewAction(db,10,ticketPayload);
++  const pid=async db=>(await db.query('SELECT pg_backend_pid() AS p')).rows[0].p;
++  async function concurrent(rollback) {
++    const w1=await runtime.connect(),w2=await runtime.connect();
++    let second;
++    try {
++      const holder=await pid(w1),waiter=await pid(w2);
++      assert.notEqual(holder,waiter);
++      await w1.query('BEGIN');
++      results.push((await issue(w1)).created);
++      let done=false;
++      second=issue(w2).finally(()=>{done=true});
++      const end=process.hrtime.bigint()+1500000000n;
++      while(!done && process.hrtime.bigint()<end){
++        if((await q('SELECT $1::integer=ANY(pg_blocking_pids($2::integer)) AS blocked',[holder,waiter]))[0].blocked) {
++          blocked=true;break;
++        }
++      }
++      await w1.query(rollback?'ROLLBACK':'COMMIT');
++      results.push((await second).created);
++    } finally {
++      await w1.query('ROLLBACK');
++      if(second) await second.catch(()=>{});
++      w1.release(); w2.release();
++    }
++  }
++  verify(async()=>{
++    ran++;
++    try {
++      if(isTicket) {
++        if(plan[0]==='serial') {
++          results.push((await issue(runtime)).created,(await issue(runtime)).created);
++        } else await concurrent(plan[0]==='rollback');
++      } else for(const id of plan) {
++        const record={...subjects[id],client_id:10,vertical:'managed_facilities',notes,
++          website_url:'https://'+subjects[id].domain+'/'};
++        const result=await completion.attemptBuyerEvidenceCompletionBeforeBouncer(runtime,record,
++          {admissionContext:{tenantId:'10',cities:['Manchester']}});
++        assert.equal(result.telemetry.researchAttempted,0);
++        results.push(result.deferral?.reason);
++      }
++    } catch(e) {interrupted=e;throw e}
++  });
++  let code=null;
++  try {await tick(0)} catch(e) {if(!e.code?.startsWith('scout_queue_'))throw e;code=e.code}
++  if(interrupted)throw interrupted;
++  assert.equal(ran,1);
++  const rows=await q("SELECT payload FROM agent_actions WHERE client_id=10 AND status='pending' AND action_type='scout_acquisition_operator_review'");
++  const pending=rows.map(({payload})=>Object.keys(subjects).find(id=>['company','domain','location'].every(k=>subjects[id][k]===payload[k])) || 'unknown').sort();
++  const reviews=await eligibility.loadOperatorReviews(runtime);
++  const protectedIds=Object.entries(subjects).filter(([id,s])=>reviews.matches(s,id==='a'?[candidateKey]:[])).map(([id])=>id).sort();
++  const event=async type=>(await q('SELECT payload FROM acquisition_outbound_events WHERE event_type=$1',['scout_autonomous_'+type])).map(x=>x.payload);
++  const count=async table=>(await q('SELECT count(*)::int n FROM '+table))[0].n;
++  const proof=await q("SELECT c.name,p.email_verified AS verified,(p.xmin=c.xmin AND p.xmin=h.xmin AND d.xmin=h.xmin AND m.xmin=h.xmin AND o.xmin=h.xmin) AS atomic "+
++    "FROM acquisition_outbound_events h JOIN prospects p ON p.id::text=h.payload->>'prospectId' "+
++    "JOIN companies c ON c.id=p.company_id AND c.id::text=h.payload->>'companyId' "+
++    "JOIN acquisition_candidate_decisions d ON d.id=h.payload->>'decisionId' "+
++    "JOIN acquisition_outbound_events m ON m.event_type='scout_autonomous_promotion' AND m.payload->>'decisionId'=h.payload->>'decisionId' AND m.payload->>'fence'=h.payload->>'fence' "+
++    "JOIN acquisition_outbound_events o ON o.event_type='scout_autonomous_outcome' AND o.payload->>'reason'='verified_internal_handoff' AND o.payload->>'fence'=h.payload->>'fence' "+
++    "WHERE h.event_type='scout_autonomous_handoff'");
++  const r={key,plan,expected,pending,protectedIds,blocked,results,code,counts:counts(),reads:fetched.length,
++    attempts:(await event('candidate')).length,admissions:(await event('admission')).length,
++    companies:await count('companies'),prospects:await count('prospects'),promotions:(await event('promotion')).length,
++    handoffs:(await event('handoff')).length,proof,outcomes:(await event('outcome')).map(x=>x.reason),external:guard.attempts(),
++    outbound:await count('acquisition_outbound_items'),usage:await q("SELECT provider,status FROM api_usage_events WHERE usage ? 'cycleId' ORDER BY provider")};
++  sub.diagnostic('WRITER_N '+JSON.stringify(r));
++  const good=Number(!expected.includes('a'));
++  assert.deepEqual(r.counts,[1,1,1]);
++  assert.deepEqual([r.reads,r.attempts,r.admissions,r.external,r.outbound,r.outcomes.length],[2,1,1,0,0,1]);
++  assert.deepEqual(r.usage,['bouncer','google_places','hunter'].map(provider=>({provider,status:'ok'})));
++  assert.deepEqual(pending,expected);
++  assert.deepEqual(protectedIds,expected);
++  if(isTicket) {
++    assert.deepEqual(results,[true,plan[0]==='rollback']);
++    assert.equal(blocked,plan[0]!=='serial');
++  } else assert.deepEqual(results,plan.map(()=>'operator_review_required'));
++  assert.deepEqual([r.companies,r.prospects,r.promotions,r.handoffs],[good,good,good,good]);
++  assert.equal(r.outcomes[0]==='verified_internal_handoff',Boolean(good));
++  assert.deepEqual(proof,good?[{name:primary.company,verified:true,atomic:true}]:[]);
++}
++
+ async function fixture(t,intakeOnly,early=false,autonomous=false) {
+   const server = await startDisposablePostgres('scout-queue-');
+   assert.equal(new URL(server.connectionString).hostname,'127.0.0.1');
+@@ -1093,7 +1211,18 @@
+       CREATE TABLE tenant_outreach_messages(tenant_id int,id text,direction text,status text,failure_code text,
+         provider_message_id text,sent_at timestamptz,metadata jsonb);
+       INSERT INTO tenant_outreach_messages VALUES(13,'tom_9c1d4737b41a4f2cd5d63860','OUTBOUND','failed','ESOCKET',null,null,'{}');
+-      CREATE TABLE agent_actions(id int DEFAULT 1,created_by text,title text,description text,client_id int,action_type text,payload jsonb,status text);
++      CREATE TABLE agent_actions (
++      id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
++      created_by TEXT DEFAULT 'max',
++      action_type TEXT NOT NULL,
++      title TEXT NOT NULL,
++      description TEXT NOT NULL,
++      payload JSONB,
++      status TEXT DEFAULT 'pending',
++      executed_at TIMESTAMPTZ,
++      result TEXT,
++      created_at TIMESTAMPTZ DEFAULT NOW(), client_id INTEGER
++    );
+       CREATE TABLE scout_research_candidates(tenant_id text,company text,domain text,website_url text,location text);
+       INSERT INTO scout_research_candidates VALUES ('10','Held Works','held-work.example.org',null,null);
+       INSERT INTO api_spend_policies(provider,paused,daily_request_limit,monthly_request_limit,updated_by) VALUES ('google_places',false,20,200,'fixture');
+@@ -1291,6 +1420,7 @@
+           [{candidateKey:ticketAPI.candidateKey({placeId}),company:'Maple Works'}]);
+       }
+     }
++    const wr=probe && probe.startsWith('wr-') && probe.slice(3);
+     const audit=probe && probe.startsWith('audit-') && probe.slice(6);
+     const [goal,line]=audit ? independentN[audit] : [];
+     if(goal==='first') {
+@@ -1497,6 +1627,8 @@
+     sub.mock.method(web,'resolvePublicHost',async()=>({address:'192.0.2.1'}));
+     sub.mock.method(web,'httpsTransport',async url=>{
+       fetched.push(url.href);
++      if(wr) return {status:200,body:'<h2>'+maple.displayName.text+'</h2><address>'+maple.formattedAddress+
++        '</address><p>We operate a manufacturing facility.</p><p>Our facilities director awards janitorial contracts.</p>'};
+       if(audit) {
+         const item=places.find(p=>p.websiteUri===url.href);
+         assert.ok(item);
+@@ -1716,6 +1848,10 @@
+       return conversion.exercise({sub,db,q,local,plan,input,manager,places,tick,fetched,
+         clock:at=>{time=at;sub.mock.timers.setTime(Date.parse(time))},counts:()=>[searches,hunter,bouncer]});
+     }
++    if(wr) {
++      hunterRows=null;
++      return inspectWriters(wr,{sub,q,runtime,maple,cedar,tick,verify:fn=>{duringVerify=fn},counts:()=>[searches,hunter,bouncer],guard,fetched});
++    }
+     if(audit) {
+       hunterRows=null;
+       const lifecycle=require('../services/scoutCandidateEvidenceLifecycle');
