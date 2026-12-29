@@ -247,17 +247,34 @@ async function requalifyHistoricalCandidate(pool, {
   return latestDecision(pool, { tenantId: String(tenantId), candidateId });
 }
 
-async function canonicalQualificationForCandidate(pool, {
-  tenantId, candidateId, crm, missionId = null, programId = null, admitted,
-} = {}) {
-  if (!pool || !candidateId || !crm) return { ok: false, code: 'qualification_identity_missing' };
+async function canonicalQualificationForCandidate(pool, input = {}) {
+  const { tenantId, candidateId, crm, missionId = null, programId = null } = input;
+  if (!pool || !tenantId || !candidateId || !crm) return { ok: false, code: 'qualification_identity_missing' };
+  const prospectId = String(crm.prospect_id || crm.id || '');
+  const companyId = String(crm.company_id || '');
+  const agrees = (value, expected) => value == null || String(value) === String(expected);
+  if (input.admitted || !agrees(crm.tenantId, tenantId) || !agrees(crm.clientId, tenantId)
+    || !agrees(crm.prospectId, prospectId) || !agrees(crm.companyId, companyId)
+    || !agrees(crm.id, prospectId) || !agrees(crm.client_id, tenantId) || !agrees(crm.tenant_id, tenantId)
+    || !agrees(input.prospectId, prospectId) || !agrees(input.companyId, companyId)) {
+    return { ok: false, code: 'qualification_identity_mismatch' };
+  }
   let decision = await latestDecision(pool, { tenantId, candidateId });
+  if (String(tenantId) === '10') {
+    // A recognized Scout identity can never fall through to the historical
+    // writer, including when its admission, source or decision is missing.
+    const committed = await require('./scoutCommittedQualification').resolve(pool, {
+      candidateId:String(candidateId), prospectId, companyId, missionId, programId,
+      queueId:input.queueId, admissionId:input.admissionId, decisionId:input.decisionId,
+    }, decision);
+    if (committed) return committed.ok
+      ? evaluateRecordedQualification(committed.decision, tenantId, committed.subject)
+      : committed;
+  }
   // A recorded hold is final for this read. Missing decisions enter the
   // existing CRM-backed qualification evaluator; they are never presumed good.
   if (!decision) decision = await requalifyHistoricalCandidate(pool, { tenantId, candidateId, crm, missionId, programId });
   if (!decision) return { ok: false, code: 'qualification_record_missing' };
-  const prospectId = String(crm.prospect_id || crm.id || '');
-  const companyId = String(crm.company_id || '');
   if ((decision.prospect_id && String(decision.prospect_id) !== prospectId)
     || (decision.company_id && String(decision.company_id) !== companyId)) {
     return { ok: false, code: 'qualification_identity_mismatch', decision };
@@ -265,19 +282,12 @@ async function canonicalQualificationForCandidate(pool, {
   if (decision.disposition !== 'pursue') {
     return { ok: false, code: `disposition_${decision.disposition}`, decision };
   }
-  // Only the same transaction's newly persisted decision may reuse the
-  // verified queue subject. Never infer a site from the prospect's contact,
-  // the excerpt itself, or an unrelated historical decision.
-  let company;
-  if (admitted) {
-    const {row,decisionId} = admitted;
-    if (!row || !decisionId || decision.id !== decisionId ||
-        String(row.id) !== String(candidateId) || String(row.client_id) !== String(tenantId) ||
-        String(decision.prospect_id) !== prospectId || String(decision.company_id) !== companyId) {
-      return { ok: false, code: 'qualification_identity_mismatch', decision };
-    }
-    company = row;
-  }
+  return evaluateRecordedQualification(decision, tenantId);
+}
+
+// A content check only. Identity and the authority to use a subject must
+// already have been established by the promotion or committed reader.
+function evaluateRecordedQualification(decision, tenantId, company) {
   const evidence = decision.record?.evidence || [];
   if (!hasSubstantiveBuyerEvidence(evidence,{company})) {
     return { ok: false, code: 'insufficient_qualification_evidence', decision };
@@ -302,4 +312,5 @@ module.exports = {
   isSourcedBuyerEvidence,
   normalizedEvidenceRows,
   canonicalQualificationForCandidate,
+  evaluateRecordedQualification,
 };

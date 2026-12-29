@@ -145,8 +145,8 @@ function businessBinding(row) {
   return hash(['scout_business_evidence_v14',row.id,row.company,row.domain,row.location]);
 }
 
-function requireCurrent(a, ctx, row, now) {
-  need(a?.operation === operation && a.release === process.env.RENDER_GIT_COMMIT &&
+function requireCurrent(a, ctx, row, now, release = process.env.RENDER_GIT_COMMIT) {
+  need(a?.operation === operation && a.release === release &&
     /^[a-f0-9]{40}$/.test(a.release) && Object.entries(ctx.keys).every(([k,v])=>a[k]===v) &&
     a.candidateId === row.id && a.queueHash === hash(row) &&
     instant(a.expiresAt)>now && ref(a.approvalRef) && ref(a.approvedBy), 'admission');
@@ -154,6 +154,58 @@ function requireCurrent(a, ctx, row, now) {
   const {approvalRef,approvedBy,approvedAt,planHash,...plan} = a;
   need(planHash===hash(plan) && instant(approvedAt)<=now && approvalRef===hash([planHash,approvedBy,approvedAt]), 'approval');
   validateReview(row,a.review,instant(approvedAt));
+}
+
+async function verifyStoredSources(db,row,r,a) {
+  need(Array.isArray(r.evidence) && r.evidence.length && r.evidence.every(x=>x?.id),'source_changed');
+  const ids = r.evidence.map(x=>x.id);
+  // Autonomous receipts hash rows in ID order. Operator approvals hash
+  // them in review order. Compare the decision in its own original order.
+  const {rows:records} = await db.query(`SELECT id,body,metadata FROM knowledge_evidence
+    WHERE tenant_id='10' AND id=ANY($1::text[]) ORDER BY array_position($1::text[],id)`,[ids]);
+  const stored = a.review ? records : [...records].sort((a,b)=>a.id < b.id ? -1 : a.id > b.id ? 1 : 0);
+  need(records.length===ids.length && hash(stored)===a.evidenceHash &&
+    hash(Q.normalizedEvidenceRows({evidence:records.map(({id,body})=>({id,...body}))}))===hash(r.evidence), 'source_changed');
+  if (!a.review) {
+    const domain = resolveOfficialEnrichmentDomain(row);
+    need(domain && records.every(({id,body,metadata:m})=>{
+      const sha=statementHash(body.statement);
+      const url=URL.parse(body.sourceUrl);
+      return body.tenantId==='10' && body.candidateId===row.id && body.source==='company_website' &&
+        url?.protocol==='https:' && !url.username && !url.password && !url.port && !url.search && !url.hash &&
+        normalizeDomain(url.hostname)===domain && m?.businessBinding===businessBinding(row) &&
+        m.paigeEvidenceStatus==='verified' && m.verifiedBy===verifier && m.sourceSystem===body.source &&
+        m.statementHash===sha && instant(m.capturedAt)<=instant(m.verifiedAt) &&
+        instant(body.observedAt)<=instant(m.verifiedAt) && /^[a-f0-9]{64}$/.test(m.snapshotSha256) &&
+        m.sourceRecordId==='capture_'+hash([body.sourceUrl,m.capturedAt,m.snapshotSha256]) &&
+        id==='scout_source_'+hash(['10',row.id,m.sourceSystem,m.sourceRecordId,sha]);
+    }),'source_changed');
+    return;
+  }
+  // Re-bind the persisted records to the approved selection, even if someone
+  // changed both the stored metadata and the copy on a decision.
+  const selected = a.review.pages.flatMap(page=>page.statements.map(sha=>({page,sha})));
+  need(selected.length===records.length && records.every(({id,body,metadata},i)=>{
+    const {page,sha}=selected[i];
+    return body.tenantId==='10' && body.candidateId===row.id && body.source===page.sourceSystem &&
+      body.sourceUrl===page.sourceUrl && statementHash(body.statement)===sha &&
+      metadata.businessBinding===businessBinding(row) &&
+      metadata.statementHash===sha && metadata.reviewHash===hash(a.review) &&
+      metadata.paigeEvidenceStatus==='verified' && metadata.verifiedBy===verifier &&
+      metadata.verifiedAt===a.review.verifiedAt && metadata.sourceRecordId===page.sourceRecordId &&
+      metadata.snapshotSha256===page.snapshotSha256 && metadata.sourceSystem===page.sourceSystem &&
+      metadata.capturedAt===page.capturedAt &&
+      id==='scout_source_'+hash(['10',row.id,page.sourceSystem,page.sourceRecordId,sha]);
+  }),'source_changed');
+}
+
+// Verify an already consumed approval at the time of issuance. This
+// validates the recorded grant and never opens a new admission window.
+function verifyConsumedGrant(grant,row,claim,audit,decisionId) {
+  const {programId,missionId,release,slot}=claim;
+  const keys={tenantId:'10',programId,missionId};
+  requireCurrent(grant,{keys},row,instant(grant.approvedAt),release);
+  need(hash(audit)===hash(receipt(grant,decisionId)) && slot,'approval');
 }
 
 async function readCurrent(db,ctx,row,promotionId=null) {
@@ -178,26 +230,7 @@ async function readCurrent(db,ctx,row,promotionId=null) {
     WHERE id=$1 AND tenant_id='10' AND program_id=$2 AND event_type='scout_admission_approved'`,
     [a.approvalRef,a.programId]);
   need(audit.rowCount===1 && hash(audit.rows[0].payload)===hash(receipt(a,d.id)),'approval');
-  const ids = r.evidence.map(x=>x.id);
-  const {rows:records} = await db.query(`SELECT id,body,metadata FROM knowledge_evidence
-    WHERE tenant_id='10' AND id=ANY($1::text[]) ORDER BY array_position($1::text[],id)`,[ids]);
-  need(records.length===ids.length && hash(records)===a.evidenceHash &&
-    hash(Q.normalizedEvidenceRows({evidence:records.map(({id,body})=>({id,...body}))}))===hash(r.evidence), 'source_changed');
-  // Re-bind the persisted records to the approved selection, even if someone
-  // changed both the stored metadata and the copy on a decision.
-  const selected = a.review.pages.flatMap(page=>page.statements.map(sha=>({page,sha})));
-  need(selected.length===records.length && records.every(({id,body,metadata},i)=>{
-    const {page,sha}=selected[i];
-    return body.tenantId==='10' && body.candidateId===row.id && body.source===page.sourceSystem &&
-      body.sourceUrl===page.sourceUrl && statementHash(body.statement)===sha &&
-      metadata.businessBinding===businessBinding(row) &&
-      metadata.statementHash===sha && metadata.reviewHash===hash(a.review) &&
-      metadata.paigeEvidenceStatus==='verified' && metadata.verifiedBy===verifier &&
-      metadata.verifiedAt===a.review.verifiedAt && metadata.sourceRecordId===page.sourceRecordId &&
-      metadata.snapshotSha256===page.snapshotSha256 && metadata.sourceSystem===page.sourceSystem &&
-      metadata.capturedAt===page.capturedAt &&
-      id==='scout_source_'+hash(['10',row.id,page.sourceSystem,page.sourceRecordId,sha]);
-  }),'source_changed');
+  await verifyStoredSources(db,row,r,a);
   const qualified=require('./scoutQueueReview').qualificationRow(row,ctx);
   substantiveEvidence(r.evidence,row,reviewPolicy(row,qualified,ctx));
   return {id:d.id,evidence:r.evidence,slot:hash([hash(row),d.record_hash])};
@@ -280,4 +313,5 @@ async function processAdmission(pool, packet, approval=null, actor=null) {
   });
 }
 
-module.exports = {substantiveEvidence,materialize,processAdmission,readCurrent,operation,operator,businessBinding};
+module.exports = {substantiveEvidence,materialize,processAdmission,readCurrent,operation,operator,businessBinding,
+  verifyStoredSources,verifyConsumedGrant};

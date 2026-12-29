@@ -228,28 +228,41 @@ async function processApproval(pool,input,confirmed,manager,revoke = false) {
   });
 }
 
-async function authorize(db,id) {
-  need(currentAuthority() === id,'changed');
-  const now = await require('./emmettExactCanary').containment(db);
+// A committed handoff needs the issued scope and its revocation status.
+// Only live authorization checks the current worker, operator and clock.
+async function issuedScope(db,id,release,locked) {
   const receipt = await authorityEvent(db,id,'scout_autonomous_approved');
   const grant = receipt?.payload;
   need(grant?.id === id && grant.actor === actor && hash(grant.reviewed) === id &&
-    grant.reviewed.release === process.env.RENDER_GIT_COMMIT &&
+    grant.reviewed.release === release &&
     !await authorityEvent(db,id,'scout_autonomous_revoked'),'approval');
-  await require('./scoutQueueAdmission').operator(db,actor,'manager');
+  if (locked) await require('./scoutQueueAdmission').operator(db,actor,'manager');
   const { reviewed } = grant;
-  const source = await readMission(db,reviewed.parentMissionId,true);
+  const source = await readMission(db,reviewed.parentMissionId,locked);
   const scope = checkSource(source);
   need(reviewed.parentHash === hash(source),'source_changed');
   const expected = shadow(grant,source);
-  const issued = await readMission(db,grant.missionId,true);
+  const issued = await readMission(db,grant.missionId,locked);
   const store = new GovernedOutboundStore(db,'10');
-  const program = await store.one("SELECT * FROM acquisition_outbound_programs WHERE tenant_id='10' AND id=$1 FOR SHARE",[receipt.program_id]);
+  const program = await store.one("SELECT * FROM acquisition_outbound_programs WHERE tenant_id='10' AND id=$1"+(locked ? " FOR SHARE" : ""),[receipt.program_id]);
   need(expected.programId === receipt.program_id && grant.missionId === expected.mission.id &&
     issued?.status === expected.mission.status && hash(issued.payload) === hash(expected.mission) &&
     program?.mode === 'shadow' && program.authorized_by === actor && program.source_mission_id === issued.id &&
     program.scope_hash === expected.scopeHash && program.policy_hash === ledgerHash(expected.policy) &&
     ledgerHash(program.policy) === program.policy_hash && (await store.program())?.id === program.id,'program');
+  return {issued,store,program,scope,reviewed};
+}
+
+async function verifyHistoricalScope(db,handoff) {
+  const {issued,program,reviewed}=await issuedScope(db,handoff.authority,handoff.release,false);
+  need(issued.id===handoff.missionId && program.id===handoff.programId &&
+    reviewed.approvalRef===handoff.approvalRef && reviewed.schedule.days.includes(handoff.day),'approval');
+}
+
+async function authorize(db,id) {
+  need(currentAuthority() === id,'changed');
+  const now = await require('./emmettExactCanary').containment(db);
+  const {issued,store,program,scope,reviewed}=await issuedScope(db,id,process.env.RENDER_GIT_COMMIT,true);
   const day = (await db.query("SELECT to_char(t AT TIME ZONE 'America/New_York','YYYY-MM-DD HH24:MI') AS eastern FROM clock_timestamp() t")).rows[0].eastern;
   const [date,time] = day.split(' ');
   need(reviewed.schedule.days.includes(date) && time >= '17:00' && time < '17:15' &&
@@ -265,4 +278,4 @@ function searchTerm(sector) {
   return `${verticalTerms[sector.vertical]} in ${sector.city}, New Hampshire`;
 }
 
-module.exports = {currentAuthority,authorize,lock,processApproval,prices,searchTerm,handledSearches,requireSharedRequestLimits};
+module.exports = {currentAuthority,authorize,verifyHistoricalScope,lock,processApproval,prices,searchTerm,handledSearches,requireSharedRequestLimits};

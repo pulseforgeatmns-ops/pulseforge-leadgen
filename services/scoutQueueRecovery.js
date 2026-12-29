@@ -274,10 +274,15 @@ async function promote(db,a,claim,contact,verification,resolution,progress,drive
     // The promoted decision must sort strictly after its own admission.
     ...(admittedAt ? {decidedAt:new Date(Math.max(Date.now(),+admittedAt+1)).toISOString()} : {}),
   });
-  const canonical = await require('./acquisitionFacilityBuyerQualification').canonicalQualificationForCandidate(db,{
-    ...ids,crm,admitted:{row:qualificationRow,decisionId:decision.id},
-  });
-  requireGate(decision.persisted && canonical.ok && canonical.decision.id === decision.id,'decision');
+  // The handoff does not exist yet. Bind the freshly inserted row here
+  // instead of exposing a caller-supplied subject on the public read path.
+  const recorded = await require('./acquisitionCandidateDecision').latestDecision(db,ids);
+  requireGate(decision.persisted && recorded?.id === decision.id && recorded.disposition === 'pursue' &&
+    recorded.record_hash === decision.recordHash && recorded.prospect_id === prospectId &&
+    recorded.company_id === ids.companyId && recorded.mission_id === ids.missionId && recorded.program_id === ids.programId &&
+    String(qualificationRow.id) === ids.candidateId && qualificationRow.client_id === 10 &&
+    require('./acquisitionFacilityBuyerQualification').evaluateRecordedQualification(recorded,'10',qualificationRow).ok,
+    'decision');
   progress.stage = 'inventory_reconciliation';
   const after = await inventory();
   requireGate(after.clean.length === before.clean.length+1 &&
