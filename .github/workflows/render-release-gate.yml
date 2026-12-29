@@ -113,22 +113,80 @@ jobs:
           test "$GITHUB_REF" = refs/heads/migration/render-current-main
           test "$GITHUB_REF_PROTECTED" = true
           test "$GITHUB_RUN_ATTEMPT" = 1
-          test "$CANDIDATE_SHA" = 07f108a8f21e2993743e8b1ada4f8442ab0af005
-          test "$CONFIRMED_LIVE_SHA" = f9e7f60e49af84bdca15f56e2f9cd450ebe9da48
+          test "$CANDIDATE_SHA" = a20552365477f2158f1aea1a256099be5df7b7e0
+          test "$CONFIRMED_LIVE_SHA" = b922f3527d598dc4d7289fc3ecc2fb19d248eccb
       - uses: actions/checkout@v4
         with:
-          ref: 07f108a8f21e2993743e8b1ada4f8442ab0af005
+          ref: a20552365477f2158f1aea1a256099be5df7b7e0
           persist-credentials: false
       - uses: actions/setup-node@v4
         with:
           node-version: '22'
       - run: npm ci --ignore-scripts
       - name: Anchor V3 and acquisition tests on the candidate
-        run: node --test test/anchorV3.test.js test/anchorAcquisitionE2E.test.js test/anchorAcquisitionRollout.test.js
+        run: node --test test/anchorV3.test.js test/anchorV3CrmHandoff.test.js test/anchorAcquisitionE2E.test.js test/anchorAcquisitionRollout.test.js
+
+  # Re-run both suites on the pinned candidate regardless of PR path selection.
+
+  isolated-paige-social:
+    name: Paige governed social safety
+    needs: anchor-v3-tests
+    if: inputs.authorization_mode == 'anchor_v3_isolated'
+    permissions:
+      contents: read
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    env:
+      DATABASE_URL: postgresql://localhost:1/pulseforge_test_only
+      DATABASE_SSL: 'false'
+      PAIGE_SOCIAL_TEST_POSTGRES: 'true'
+      CONTENT_OUTCOME_TEST_POSTGRES: 'true'
+      PAIGE_SOCIAL_PUBLISH_ENABLED: 'false'
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: a20552365477f2158f1aea1a256099be5df7b7e0
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - uses: ./.github/actions/setup-postgres-environment
+      - run: npm ci --ignore-scripts
+      - run: npm run test:paige
+
+  isolated-anchor-canonical-outbound:
+    name: Anchor canonical outbound recovery
+    needs: anchor-v3-tests
+    if: inputs.authorization_mode == 'anchor_v3_isolated'
+    permissions:
+      contents: read
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: a20552365477f2158f1aea1a256099be5df7b7e0
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - run: npm ci
+      - uses: ./.github/actions/setup-postgres-environment
+      - name: Canonical recovery and fail-closed reconciliation regressions
+        run: >-
+          node --require ./test/helpers/denyWebsiteEvidenceNetwork.cjs --test
+          test/anchorCanonicalOutboundRecovery.test.js
+          test/governedReconciliationReadOnly.test.js
+          test/reconcileAnchorUncertainSend.test.js
+          test/governedProvenanceProviderBoundary.test.js
+          test/governedUncertainSendReconciliation.test.js
+          test/tenantOutreachScheduler.test.js
+      - name: Reconciliation native PostgreSQL attempt and race boundaries (required)
+        run: node --test test/anchorReconciliationPostgres.test.js
 
   anchor-v3-release:
     if: inputs.authorization_mode == 'anchor_v3_isolated' && github.ref == 'refs/heads/migration/render-current-main' && github.ref_protected
-    needs: anchor-v3-tests
+    needs: [anchor-v3-tests, isolated-paige-social, isolated-anchor-canonical-outbound]
     runs-on: ubuntu-latest
     timeout-minutes: 10
     environment: production
@@ -151,6 +209,8 @@ jobs:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           CANDIDATE_SHA: ${{ inputs.sha }}
           CONFIRMED_LIVE_SHA: ${{ inputs.confirmed_live_sha }}
+          PAIGE_RESULT: ${{ needs.isolated-paige-social.result }}
+          RECOVERY_RESULT: ${{ needs.isolated-anchor-canonical-outbound.result }}
         run: node scripts/ci/verifyAnchorV3Release.js
       - name: Trigger Render deploy of exactly this commit
         env:
