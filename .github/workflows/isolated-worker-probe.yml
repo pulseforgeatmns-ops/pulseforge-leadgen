@@ -15,6 +15,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
+          ref: c53c610e9c97a03de9526d00e1ccca2a4e8989f8
           persist-credentials: false
       - uses: actions/setup-node@v4
         with:
@@ -25,31 +26,41 @@ jobs:
           PUPPETEER_SKIP_DOWNLOAD: 'true'
       - uses: actions/checkout@v4
         with:
-          ref: 8cce3447bb98b71c150dc1c3f4ab4297e80246c9
+          ref: f05f8f8497a1a82ae682d10bf0f25b23699d3f1a
           path: scout-probe
+          fetch-depth: 0
           persist-credentials: false
-      - name: Exercise both worker contracts
+      - name: Check integrated Scout tree without a merge commit
+        working-directory: scout-probe
+        run: |
+          set -eu
+          tree=$(git merge-tree --write-tree b922f3527d598dc4d7289fc3ecc2fb19d248eccb HEAD)
+          echo "Integrated tree $tree"
+          git read-tree --reset -u "$tree"
+          git diff --cached --stat | tail -1
+          git diff --cached --exit-code -- test/anchorDailyOutboundSupervisedWorker.test.js test/anchorDailyOutboundScopedControlPostgres.test.js scripts/ci/anchorWorkerIsolation.js package.json
+      - name: Check scheduling contracts
+        run: node --test test/ciPlanPr.test.js test/ciLean002.test.js test/ciReleaseCertificate.test.js test/releaseGateRatchet.test.js
+      - name: Exercise worker contracts
         shell: bash
         run: |
           set -eu
           export DATABASE_URL=postgresql://localhost:1/pulseforge_test_only DATABASE_SSL=false ANCHOR_OUTBOUND_TEST_POSTGRES=true
-          sed -i "s/assert.equal(terminal\[0\].status, 'held');/assert.equal(terminal[0].status, 'held', JSON.stringify([terminal[0].reason,(await rows()).map(x=>x.reason)]));/" test/anchorDailyOutboundScopedControlPostgres.test.js
-          n=$(nproc)
-          echo "runner CPUs $n"
+          width=${{ matrix.width }}
+          cmd=()
+          if [[ "$width" != default ]]; then
+            test "$width" -le "$(nproc)"
+            cpus=$(python3 -c "import os; print(','.join(map(str,sorted(os.sched_getaffinity(0))[:$width])))")
+            cmd=(taskset -c "$cpus")
+          fi
           failed=0
-          for width in ${{ matrix.width }}; do
-            cmd=()
-            if [[ "$width" != default ]]; then
-              if (( width > n )); then echo "unavailable $width"; continue; fi
-              cpus=$(python3 -c "import os; print(','.join(map(str,sorted(os.sched_getaffinity(0))[:$width])))")
-              cmd=(taskset -c "$cpus")
-            fi
+          for d in . scout-probe; do
+            pushd "$d"
             for trial in 1 2 3; do
-              echo "width=$width trial=$trial"
-              for f in test/anchorDailyOutboundScopedControlPostgres.test.js scout-probe/test/anchorDailyOutboundSupervisedWorker.test.js; do
-                "${cmd[@]}" node --test "$f" > "$RUNNER_TEMP/result" 2>&1 || { failed=1; cat "$RUNNER_TEMP/result"; }
-                tail -n 8 "$RUNNER_TEMP/result"
-              done
+              echo "tree=$d width=$width trial=$trial"
+              "${cmd[@]}" node scripts/ci/anchorWorkerIsolation.js test/anchorDailyOutbound{IsolatedWorkerPrototype,ScopedControl,ScopedControlPostgres,SupervisedDispatch,SupervisedWorker,WorkerIsolation}.test.js > "$RUNNER_TEMP/result" 2>&1 || { failed=1; cat "$RUNNER_TEMP/result"; }
+              grep -E '^# (pass|fail|skipped|duration_ms)' "$RUNNER_TEMP/result"
             done
+            popd
           done
           exit "$failed"
