@@ -542,7 +542,7 @@
   "escalationRules": [
     {
       "id": "ci-workflows",
-      "paths": [".github/workflows/", ".github/actions/", ".github/ci/", ".github/scripts/", "scripts/ci/", "test/ciLean002.test.js", "test/ciReleaseCertificate.test.js", "test/releaseGateRatchet.test.js", "test/anchorV3Release.test.js"],
+      "paths": [".github/workflows/", ".github/actions/", ".github/ci/", ".github/scripts/", "scripts/ci/", "test/ciLean002.test.js", "test/ciPlanPr.test.js", "test/ciPostgresProvisioning.test.js", "test/engineeringLoop.test.js", "test/ciReleaseCertificate.test.js", "test/releaseGateRatchet.test.js", "test/anchorV3Release.test.js"],
       "suites": [
         "global",
         "signal-v1",
