@@ -138,3 +138,44 @@ test('published research yield is reconciled to grant and cycle scoped durable r
   assert.deepEqual(result, { retainedCandidates: 0, netNewRetained: 0,
     scorecard: { newlyRetained: 0, netNewQualified: 0, costPerNetNewQualifiedUsdMicros: null } });
 });
+
+test('operator startup permits only an absent Scout lock with workers disabled', () => {
+  const { allowsMissingScoutLock } = require('../scripts/database/runtime-operations.cjs');
+  const env = { PF_DB_RUNTIME_ROLE: 'pulseforge_runtime', PF_DISABLE_BACKGROUND_WORKERS: '1' };
+  const lock = 'pf_runtime_lock_quarantine(text)';
+  assert.equal(allowsMissingScoutLock([lock], env), true);
+  for (const other of [undefined, {}, { ...env, PF_DISABLE_BACKGROUND_WORKERS: '0' },
+    { ...env, PF_DB_RUNTIME_ROLE: 'owner' }, { ...env, PF_PREPARED_RUNTIME_SCHEMA: '1' },
+    { ...env, PF_PREPARED_RUNTIME_SCHEMA: 'unexpected' }]) {
+    assert.equal(allowsMissingScoutLock([lock], other), false);
+  }
+  for (const missing of [[], ['other'], [lock, 'other']]) {
+    assert.equal(allowsMissingScoutLock(missing, env), false);
+  }
+});
+
+test('Scout cannot use a missing, untrusted or unsuccessful quarantine lock', async () => {
+  const { lockResearchQuarantine } = require('../scripts/database/runtime-operations.cjs');
+  let calls = 0;
+  const fixture = (valid, locked) => ({ async query(sql, params) {
+    if (sql.includes('FROM pg_class')) return { rows: [] };
+    if (sql.includes('FROM pg_proc')) {
+      if (params[0].includes('emmett_autosend')) return { rows: [] };
+      if (params[0] === 'public.pf_runtime_lock_quarantine(text)') {
+        return { rows: valid == null ? [] : [{ oid: 1, valid }] };
+      }
+      return { rows: [{ oid: 2, valid: true }] };
+    }
+    assert.equal(sql, 'SELECT public.pf_runtime_lock_quarantine($1) AS locked');
+    assert.deepEqual(params, ['a'.repeat(64)]);
+    calls++;
+    return { rows: [{ locked }] };
+  } });
+  const attempt = (valid, locked) => lockResearchQuarantine(fixture(valid, locked), 'a'.repeat(64));
+  assert.equal(await attempt(null, true), false);
+  await assert.rejects(attempt(false, true), /Untrusted runtime operation/);
+  assert.equal(calls, 0);
+  assert.equal(await attempt(true, false), false);
+  assert.equal(await attempt(true, true), true);
+  assert.equal(calls, 2);
+});

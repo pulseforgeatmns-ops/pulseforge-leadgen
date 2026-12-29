@@ -3,7 +3,7 @@
 // Reviewed object names only. Do not infer access from table prefixes or grant
 // on all tables, future objects, extension members or administrative routines.
 const { columns: columnGrants, ...grants } = require('./runtime-grants.json');
-const { inspectOperations, requireEmmettMarker, spreadsheetTables } = require('./runtime-operations.cjs');
+const { allowsMissingScoutLock, inspectOperations, requireEmmettMarker, spreadsheetTables } = require('./runtime-operations.cjs');
 const ROLE = 'pulseforge_runtime';
 const required = [...new Set([
   ...spreadsheetTables, 'max_spreadsheet_proposals', 'max_spreadsheet_effects', 'max_spreadsheet_commit_requests',
@@ -82,10 +82,12 @@ for (const [rights, relations] of Object.entries(grants)) {
   }
 }
 
-async function assertRole(db, { connected = false, requireMarker = false } = {}) {
+async function assertRole(db, { connected = false, requireMarker = false, startupEnv } = {}) {
   const { approved, missing, markerPresent } = await inspectOperations(db, ROLE);
   if (requireMarker && !markerPresent) throw Error('Missing required Emmett marker operation');
-  if (missing.length && connected) throw Error('Missing required runtime operations');
+  if (missing.length && connected && (requireMarker || !allowsMissingScoutLock(missing, startupEnv))) {
+    throw Error('Missing required runtime operations');
+  }
   const { rows: [role] } = await db.query(`
     SELECT r.rolname = current_user AND r.rolname = session_user AS active,
       shobj_description(r.oid,'pg_authid') IS DISTINCT FROM 'Pulseforge runtime for database ' || d.oid::text
@@ -234,8 +236,8 @@ async function inventory(db, findings = null) {
   };
 }
 
-async function verify(db, connected = true, requireMarker = false) {
-  await assertRole(db, { connected, requireMarker });
+async function verify(db, connected = true, requireMarker = false, startupEnv) {
+  await assertRole(db, { connected, requireMarker, startupEnv });
   const { rows: [base] } = await db.query(`
     SELECT has_database_privilege($1,current_database(),'CONNECT') AND
       has_schema_privilege($1,'public','USAGE') AND current_schema()='public' AS ok`, [ROLE]);
@@ -261,7 +263,7 @@ async function verifyRuntime(pool, env = process.env) {
     await db.query('BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY');
     await db.query("SET LOCAL statement_timeout='15s'");
     const requireMarker = env.PF_PREPARED_RUNTIME_SCHEMA === '1';
-    const { objects } = await verify(db, true, requireMarker);
+    const { objects } = await verify(db, true, requireMarker, env);
     if (requireMarker) await requireEmmettMarker(db);
     const { rows: [identity] } = await db.query(`
       SELECT current_database() AS database, current_user AS login,
