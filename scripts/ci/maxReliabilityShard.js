@@ -35,9 +35,13 @@ const groups = [
   pair('verdict-attempts-exhausted','verdict-verified'),
   pair('verdict-contradicted-terminal','verdict-pending'),
 ];
-function crashPattern(index) {
+function crashFilter(index) {
   if (!Number.isInteger(index) || index < 0 || index >= count) throw Error('bad shard');
-  return index === count - 1 ? '^(?!K-(?:'+groups.flat().join('|')+'):)' : '^K-(?:'+groups[index].join('|')+'):';
+  // Node also tests an ancestor name. A negated --test-name-pattern can
+  // match that ancestor and include every case, even when the leaf fails.
+  return index === count - 1
+    ? '--test-skip-pattern=^K-(?:'+groups.flat().join('|')+'):'
+    : '--test-name-pattern=^K-(?:'+groups[index].join('|')+'):';
 }
 function checkSummaries(index, text) {
   const actual = Array.from(text.matchAll(/^# R1K_SUMMARY (.+)$/gm), m => {
@@ -45,7 +49,7 @@ function checkSummaries(index, text) {
     return scenario+' '+mode;
   });
   const expected = groups[index] || pair('verdict-deadline');
-  if (expected.some(n => actual.filter(a => a === n).length !== 1) ||
+  if (actual.length !== expected.length || expected.some(n => actual.filter(a => a === n).length !== 1) ||
       (index === count - 1 && !/^ok \d+ - K-fence /m.test(text))) {
     throw Error('missing or duplicate crash case in shard '+(index+1));
   }
@@ -53,11 +57,11 @@ function checkSummaries(index, text) {
 
 if (require.main === module) {
   const index = Number(process.argv[2])-1;
-  const pattern = crashPattern(index);
+  const filter = crashFilter(index);
   const tests = partitions()[index];
-  console.log('Max reliability', index+1, 'of', count, pattern, tests);
+  console.log('Max reliability', index+1, 'of', count, filter, tests);
   const result = spawnSync(process.execPath,
-    ['--test','--test-reporter=tap','--test-name-pattern='+pattern,crash],
+    ['--test','--test-reporter=tap',filter,crash],
     {encoding:'utf8',maxBuffer:16*1024*1024,stdio:['ignore','pipe','inherit']});
   if (result.stdout) process.stdout.write(result.stdout);
   if (result.error) throw result.error;
@@ -69,4 +73,4 @@ if (require.main === module) {
     process.exitCode = rest.status ?? 1;
   }
 }
-module.exports = {partitions, count, crash, crashPattern, checkSummaries};
+module.exports = {partitions, count, crash, crashFilter, checkSummaries};

@@ -9,7 +9,7 @@ const {execFileSync} = require('node:child_process');
 const {files} = require('../.github/scripts/ci-range');
 const {buildPlan,loadDomainMap} = require('../.github/scripts/ci-plan-pr');
 const {choose,forPush,smoke,selection} = require('../.github/scripts/ci-post-merge');
-const {partitions,count,crash,crashPattern,checkSummaries} = require('../scripts/ci/maxReliabilityShard');
+const {partitions,count,crash,crashFilter,checkSummaries} = require('../scripts/ci/maxReliabilityShard');
 const {mandatory} = require('../scripts/ci/releaseCertification');
 const {scripts} = require('../package.json');
 const workflow = file => fs.readFileSync(path.join(__dirname,'../.github/workflows',file+'.yml'),'utf8');
@@ -138,22 +138,34 @@ test('each crash and fence case has exactly one owner and must report its result
   const scenarios = Array.from(source.matchAll(/^  '([\w-]+)': \{ contract: CONTRACT/gm),m=>m[1]);
   assert.equal(scenarios.length,12);
   assert.ok(source.includes("for (const mode of ['sigkill', 'terminate'])"));
-  const patterns = Array.from({length:count},(_,i)=>new RegExp(crashPattern(i)));
-  const logs = patterns.map(()=>'');
-  function assign(name,line) {
-    const selected = patterns.map((re,i)=>re.test(name)?i:-1).filter(i=>i>=0);
-    assert.equal(selected.length,1,name);
-    logs[selected[0]]+=line+'\n';
-  }
+  const assigned = new Map();
+  const cases = [];
   for (const scenario of scenarios) for (const mode of ['sigkill','terminate']) {
-    assign('K-'+scenario+' '+mode+': every statement boundary is atomic and recoverable',
-      '# R1K_SUMMARY '+JSON.stringify({scenario,mode}));
+    cases.push(['K-'+scenario+' '+mode+': every statement boundary is atomic and recoverable',
+      'R1K_SUMMARY '+JSON.stringify({scenario,mode})]);
   }
-  assign('K-fence a SIGKILLed owner','ok 3 - K-fence a SIGKILLed owner');
-  assign('any future contract','ok 4 - any future contract');
-  logs.forEach((log,i)=>{
-    checkSummaries(i,log);
-    assert.throws(()=>checkSummaries(i,log+log));
-    assert.throws(()=>checkSummaries(i,log.slice(log.indexOf('\n')+1)));
-  });
+  cases.push(['K-fence a SIGKILLed owner',''],['any future contract','']);
+  // Check actual Node selection, including the runner's ancestor matching.
+  const temp = fs.mkdtempSync(path.join(os.tmpdir(),'ci-pattern-'));
+  const probe = path.join(temp,'cases.cjs');
+  fs.writeFileSync(probe, 'const {test}=require("node:test");for (const [name,line] of '+
+    JSON.stringify(cases)+') test(name,()=>{if(line) console.log(line)});');
+  const env = {...process.env};
+  delete env.NODE_TEST_CONTEXT;
+  try {
+    for (let i=0;i<count;i++) {
+      const tap = execFileSync(process.execPath,['--test','--test-reporter=tap',crashFilter(i),probe],
+        {env,encoding:'utf8'});
+      checkSummaries(i,tap);
+      assert.throws(()=>checkSummaries(i,tap+tap));
+      assert.throws(()=>checkSummaries(i,tap.replace(/^# R1K_SUMMARY .+$/m,'')));
+      for (const [,name] of tap.matchAll(/^ok \d+ - (.+)$/gm)) {
+        assert.ok(!assigned.has(name),name);
+        assigned.set(name,i);
+      }
+    }
+  } finally {
+    fs.rmSync(temp,{recursive:true,force:true});
+  }
+  assert.deepEqual([...assigned.keys()].sort(),cases.map(([name])=>name).sort());
 });
