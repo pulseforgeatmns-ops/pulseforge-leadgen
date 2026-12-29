@@ -142,6 +142,9 @@ function buildMissionBoundCandidates(mission, contributions = [], opts = {}) {
   const vertical = segmentLabel || 'unknown';
 
   const candidates = [];
+  const reviewedCrm = String(mission.tenantId) === '10' && mission.structuredMission?.anchorV3 && mission.crmPreparation;
+  // A held V3 priority must never fall back to a raw company from discovery.
+  if (reviewedCrm && !rankedTargets.length) return [];
 
   const addCandidate = (target, index) => {
     const name = target.name || target.segment || target.label;
@@ -171,8 +174,14 @@ function buildMissionBoundCandidates(mission, contributions = [], opts = {}) {
       prospect,
       fallbackId: `mission-target-${rank}`,
     });
-    const candidateId = identity.candidateId || `mission-target-${rank}`;
-    const crmProspectId = identity.crmProspectId || resolvedProspectId || null;
+    const handoff = reviewedCrm ? require('../../../services/anchorV3CrmHandoff') : null;
+    const review = handoff?.reviewedContact(mission, identity.companyId);
+    if (review && (target.candidateId !== review.candidateId || target.prospectId !== review.prospectId
+        || target.companyId !== review.companyId || target.qualificationDisposition !== 'pursue')) {
+      throw Object.assign(new Error('anchor_v3_crm_target'), { code: 'anchor_v3_crm_target' });
+    }
+    const candidateId = review?.candidateId || identity.candidateId || `mission-target-${rank}`;
+    const crmProspectId = review?.prospectId || identity.crmProspectId || resolvedProspectId || null;
     const websiteIntel = resolveMissionBoundWebsiteIntel({ target, opp, prospect });
 
     const row = applyWebsiteIntelToCandidate({
@@ -184,7 +193,7 @@ function buildMissionBoundCandidates(mission, contributions = [], opts = {}) {
       crmProspectId,
       domain: identity.domain || null,
       prospectId: candidateId,
-      email: resolveMissionBoundRecipientEmail({
+      email: review ? handoff.reviewedEmail(review, crmByProspectId) : resolveMissionBoundRecipientEmail({
         discoveryEmail: prospect?.email,
         missionBoundKey: candidateId,
         prospectId: crmProspectId,
@@ -215,6 +224,10 @@ function buildMissionBoundCandidates(mission, contributions = [], opts = {}) {
           placeId: identity.placeId,
         })
       );
+      if (review && (boundVariant?.candidateId !== candidateId || boundVariant.companyId !== review.companyId
+          || paigePayload.variants.filter(v => v.candidateId === candidateId).length !== 1)) {
+        throw Object.assign(new Error('anchor_v3_crm_variant'), { code: 'anchor_v3_crm_variant' });
+      }
       if (boundVariant) {
         const companyName = name || opp.name || prospect?.company || null;
         row.paige = {
