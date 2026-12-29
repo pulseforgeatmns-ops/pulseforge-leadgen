@@ -73,6 +73,9 @@ function reviewPolicy(row,qualificationRow,ctx) {
 }
 function substantiveEvidence(evidence,company,policy) {
   const own=require('./scoutIntakeIdentity').speaker(company);
+  // The optional, subjectless call is a content check only. All governed
+  // paths supply the queue subject and must prove both parts of its binding.
+  if(company!=null) need(own.business && own.premises,'insufficient_verified');
   const substantive=evidence.filter(x=>x.kind!=='identity_observation');
   const rows=Q.normalizedEvidenceRows({evidence:substantive});
   need(Q.hasSubstantiveBuyerEvidence(rows,{requireCurrentOperation:true,requirePurchaser:policy!==sealedReview,own}),
@@ -139,7 +142,7 @@ function materialize(row, review, captures, policy) {
 // Bind the new attribution check to the immutable evidence hash. Old
 // unscoped evidence cannot silently acquire this proof on promotion.
 function businessBinding(row) {
-  return hash(['scout_business_evidence_v13',row.id,row.company,row.domain,row.location]);
+  return hash(['scout_business_evidence_v14',row.id,row.company,row.domain,row.location]);
 }
 
 function requireCurrent(a, ctx, row, now) {

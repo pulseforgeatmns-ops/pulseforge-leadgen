@@ -174,8 +174,8 @@ function preliminary(row, ctx) {
   requireGate(domain && !H.permanentMissionMismatch(row,ctx.cfg,ctx.source.payload) && area !== null &&
     !H.deferPaidVerificationBeforeBouncer(row), 'preliminary');
   const evidence = H.extractQualificationEvidenceFromNotes(row.notes);
-  requireGate(Q.hasSubstantiveBuyerEvidence(evidence) &&
-    Q.hasSubstantiveBuyerEvidence(Q.normalizedEvidenceRows({ evidence })), 'preliminary');
+  requireGate(Q.hasSubstantiveBuyerEvidence(evidence,{company:row}) &&
+    Q.hasSubstantiveBuyerEvidence(Q.normalizedEvidenceRows({ evidence }),{company:row}), 'preliminary');
   return { domain, evidence, area, qualificationRow:row };
 }
 
@@ -196,9 +196,9 @@ async function evaluate(db, ctx, row, evidence, contact) {
       ...row, company_name:row.company, company_location:row.location, service_area_match:area,
     },ctx.scope,'10'), 'admission');
   const { rationale } = facilityBuyerRationaleFromRecord({ evidence });
-  const evaluation = Q.evaluateFacilityBuyerCandidate({candidateId:id,name:row.company,vertical:row.vertical,
+  const evaluation = Q.evaluateFacilityBuyerCandidate({candidateId:id,name:row.company,location:row.location,vertical:row.vertical,
     targetingAlignment:{facilityBuyer:true}, rationale, evidence}, {tenantId:'10', ...authority});
-  requireGate(evaluation.eligible && evaluateTargetingRationale({...evaluation,tenantId:'10'}).allowed, 'evidence_authority');
+  requireGate(evaluation.eligible && evaluateTargetingRationale({...evaluation,tenantId:'10'},row).allowed, 'evidence_authority');
   await assertCleanIdentity(db,ctx,qualificationRow,contact);
   return { domain, evaluation, qualificationRow };
 }

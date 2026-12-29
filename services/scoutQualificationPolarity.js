@@ -27,6 +27,16 @@ const subject='(?:it|they|this|that|these|those|(?:our|the|those|these|such|this
 const reference='(?:'+quantifier+subject+' (?:is|are|apply|applies|remain|remains) '+
   '|(?:we|it|they|he|she) (?:do|does) (?:so|this|that|it) )?';
 const limit='(?:only|solely|exclusively|strictly|just|specifically|entirely)';
+// A later predicate can distribute the same service to a destination,
+// or resume it as an object. "To" is a destination only after a delivery
+// predicate. Keep supplier complements ("provided by") distinct.
+const limited='(?:'+limit+' )*';
+const objectRef='(?:them|it|these|those|(?:these|those|such|the same) (?:services?|contracts?|purchases?|agreements?))';
+const delivery='(?:provided|delivered|supplied|performed|rendered|distributed|allocated|intended)';
+const passiveTarget=quantifier+subject+' (?:is|are) '+limited+'(?:'+delivery+'|used|purchased|procured|bought) ';
+const resumed='we '+limited+'(?:(?:do not|never) )?(?:buy|purchase|procure|use|outsource|provide|deliver|supply|direct|allocate|obtain|resell|sell) '+objectRef+' ';
+const continuation='(?:'+passiveTarget+'|'+resumed+')';
+const recipient=new RegExp('^'+contrast+'(?:'+continuation+'|'+quantifier+subject+' (?:is|are) (?:not|never)\\b)','i');
 const scope=contrast+reference+'((?:'+limit+' )*(?:for|at|on behalf of|limited to|restricted to|to serve|to benefit|to support|to cover)|'+limit+' in)';
 // A reference to an unresolved destination cannot stand as a separate
 // unrelated sentence and leave behind an unqualified affirmative prefix.
@@ -34,7 +44,7 @@ const targetVerb='(?:benefits?|serves?|covers?|appl(?:y|ies) (?:'+limit+' )*to|s
 const dependent=new RegExp('^'+contrast+'(?:'+quantifier+subject+' '+targetVerb+' |(?:we|it|they) (?:do|does) (?:so|this|that)\\b)','i');
 const scopeStart=new RegExp('^'+scope+'\\b','i');
 function continuesScope(previous,next) {
-  return procurement.test(previous) && (scopeStart.test(next.trim()) || dependent.test(next.trim()));
+  return procurement.test(previous) && (scopeStart.test(next.trim()) || recipient.test(next.trim()) || dependent.test(next.trim()));
 }
 // Split at real sentence boundaries without breaking measurements into
 // independent facts. The returned slices retain the source punctuation.
@@ -194,7 +204,7 @@ const externalParty=/\b(?:landlord|lessor|property owner|building owner|outside|
 // Resolve the decision maker once for both extraction and vetoes.
 // Match the decision predicate, not a supplier in "provided by ...".
 const passiveDecision=new RegExp('\\b(?:is|are) (?:(?:'+modifiers+'|only|solely) )*(?<action>held|bought|renewed|negotiated|signed|hired|engaged|outsourced|controlled|managed|handled|awarded|approved|selected|made|purchased|procured|overseen|chosen) (?:(?:'+modifiers+'|solely|only) )*by (?<actor>.+)$','i');
-const decisionVerb=/(has|have|holds?|retains?|controls?|manages?|selects?|chooses?|awards?|purchases?|procures?|approves?|handles?|oversees?|is|are|makes?|buys?|outsources?|signs?|hires?|engages?|renews?|negotiates?|contracts? (?:for|with))\b/i;
+const decisionVerb=/(has|have|holds?|retains?|controls?|manages?|selects?|chooses?|awards?|purchases?|procures?|approves?|handles?|oversees?|is|are|makes?|buys?|outsources?|signs?|hires?|pays?|engages?|renews?|negotiates?|contracts? (?:for|with))\b/i;
 const activeDecision=new RegExp('^(.{1,160}?) '+decisionVerb.source,'i');
 // The decision must be for this business. A provider managing clients'
 // contracts is not evidence of its own procurement at the reviewed site.
@@ -228,7 +238,7 @@ function beneficiaryScope(line,object,passive,own,targets) {
   const clauses=passive ? [line.slice(0,passive.index),passive.groups.actor] : [line];
   for(const clause of clauses) {
     for(const part of clause.split(/\b(?:for|at|on behalf of)\s+/i).slice(1)) {
-      const target=part.split(supplied)[0].trim().replace(/[.,!?]+$/,'');
+      const target=part.split(supplied)[0].trim().replace(finalLimit,'').replace(/[.,!?]+$/,'');
       if(servicePhrase.test(purchaseComplement(target))) continue;
       targets.push(target);
       if(/^(?:us|ourselves|our (?:own )?(?:company|business|organization))$/i.test(target)) continue;
@@ -246,13 +256,14 @@ const contractObject=new RegExp('^'+instrument+'$','i');
 const vendorObject=new RegExp('^'+supplier+'$','i');
 const serviceObjectOfPurchase=/\b(?:janitorial|cleaning|maintenance)\b/i;
 const acquisition=/^(?:bought|buys?|purchases?|procures?|outsources?|contracts? (?:for|with)|purchased|procured|outsourced|buying|purchasing|procuring|outsourcing)$/i;
+const payment=/^(?:pays?|paying)$/i;
 const hiring=/^(?:hires?|hired|hiring|engages?|engaged|engaging|contracts? with)$/i;
 const staffing=/\b(?:staff(?:ing)?|employees?|personnel|technicians?|workers?|headcount|jobs?|positions?|division|department|team|business unit|workforce)\b/i;
 const outward=/\b(?:to (?:provide|deliver|supply|perform|sell|service|serve)|(?:to|with) (?:(?:the|our|other|their) )?(?:clients?|tenants?|customers?|businesses|companies)|their (?:offices?|facilit(?:y|ies)|sites?|premises))\b/i;
 const cleaner='(?:'+supplier+'|compan(?:y|ies)|firms?)';
 const cleanerTask=new RegExp('^(?:'+service+' )?'+cleaner+' to clean (.+)$','i');
 const cleaningFirm=new RegExp('^'+service+' (?:compan(?:y|ies)|firms?)$','i');
-function decisionObject(object,verb,own) {
+function decisionObject(object,verb,own,targets) {
   if(outward.test(object)) return false;
   // Match the same predicate in either voice. Strip only a validated
   // possessive and the supplier/destination, never an unrelated purchase.
@@ -267,12 +278,16 @@ function decisionObject(object,verb,own) {
   const target=head.replace(/ (?:exclusively|solely|only)$/i,'').replace(determiner,'');
   if(staffing.test(target)) return false;
   const cleaning=cleanerTask.exec(target);
-  if(cleaning && hiring.test(action)) {
+  if(cleaning && (hiring.test(action) || payment.test(action))) {
+    targets.push(cleaning[1]);
     // As with a "for" complement, an unbound destination can supply
     // context to preliminary indexing, never a purchasing decision.
     if(!own.premises && genericSite(cleaning[1])) return null;
     return localBeneficiary(cleaning[1],own.premises,own);
   }
+  // Payment alone can describe wages, equipment or a supplier. The
+  // infinitive above must actually assign cleaning of this buyer's site.
+  if(payment.test(action)) return false;
   if(hiring.test(action) && cleaningFirm.test(target)) return true;
   const direct=servicePhrase.exec(target);
   const indirect=complement && servicePhrase.exec(purchaseComplement(complement));
@@ -298,22 +313,36 @@ const ones='(?:one|two|three|four|five|six|seven|eight|nine)';
 const interval='(?:[1-9][0-9]*|'+ones+'|ten|eleven|twelve|(?:thir|four|fif|six|seven|eigh|nine)teen|'+
   '(?:twenty|thirty|forty|fifty|sixty|seventy|eighty|ninety)(?:[ -]'+ones+')?)';
 const period='(?:day|week|month|quarter|year)';
-const cadence=new RegExp('\\s+(?:(?:on (?:an? )?)?(?:daily|weekly|monthly|quarterly|annual|yearly|recurring)(?: basis)?'+
-  '|annually|regularly|(?:once|twice|'+interval+' times) (?:a|per) '+period+
-  '|(?:(?:once|twice) )?(?:every|each) (?:(?:other|'+interval+') )?'+period+'s?)'+
+const calendarDay='(?:(?:mon|tues|wednes|thurs|fri|satur|sun)day|weekday|weekend)s?';
+const schedule=calendarDay+'(?:(?:, | (?:and|through|to) |[-–])'+calendarDay+')*';
+const count='(?:once|twice|'+interval+' times?)';
+const rate='(?:daily|nightly|weekly|monthly|quarterly|annual|annually|yearly|recurring)';
+const recurrence='(?:'+count+' (?:a|per) '+period+'|(?:'+count+' )?'+
+  '(?:(?:on (?:an? )?)?'+rate+'(?: basis)?|(?:every|each) (?:(?:other|'+interval+') )?'+period+'s?'+
+  '|(?:(?:every|each|on) )?'+schedule+')|regularly)';
+const cadence=new RegExp('\\s+(?:(?:at least|at most) )?'+recurrence+
   '(?=$|[.,!?;]| (?:for|at|from|and|on behalf of)\\b)','gi');
 const boundary='(?:\\s*[,.;:—–(]\\s*|\\s+)';
 const constraint=new RegExp(boundary+scope+'\\s+','gi');
 const allocationTarget=new RegExp(boundary+contrast+quantifier+subject+
   ' '+targetVerb+'\\s+','gi');
+const resumedTarget=new RegExp(boundary+contrast+continuation+limited+'(?:for|to|at|on behalf of)\\s+','gi');
+const finalLimit=new RegExp(' '+limit+'(?=[.!?;]?$)','i');
 function decisionText(excerpt) {
-  return excerpt.replace(cadence,'').replace(allocationTarget,' for ').replace(constraint,(_,restriction)=>{
+  // Keep the schedule for the decision. Remove it only from the parsing
+  // copy, before interpreting "at" as a possible physical destination.
+  const intervals=[];
+  const predicate=excerpt.replace(cadence,value=>{
+    intervals.push(value.trim());
+    return '';
+  }).replace(resumedTarget,' for ').replace(allocationTarget,' for ').replace(constraint,(_,restriction)=>{
     const prep=/(on behalf of|at|for)$/i.exec(restriction)?.[1] || 'for';
     return ' '+prep+' ';
   }).replace(/\)(?=[.!?]?$)/,'');
+  return {predicate,intervals};
 }
 const coordinatedAction=new RegExp('^(?:(?:'+modifiers+') )*'+decisionVerb.source,'i');
-function purchaseItems(phrase,action,passive,own) {
+function purchaseItems(phrase,action,passive,own,targets) {
   // Keep complements and scope separate. A merchant supplying a service
   // cannot donate that service to the purchase of a different object.
   const items=[];
@@ -339,7 +368,7 @@ function purchaseItems(phrase,action,passive,own) {
     subordinate=/\bfrom\b.+\b(?:of|that|which|who|selling|supplying|providing|offering)\b/i.test(object);
     if(!object) {pending.push(verb);continue}
     for(const decision of [...pending,verb]) {
-      const accepted=decisionObject(object,decision,own);
+      const accepted=decisionObject(object,decision,own,targets);
       if(accepted===null) return null;
       if(accepted) items.push({action:decision,object});
     }
@@ -349,7 +378,9 @@ function purchaseItems(phrase,action,passive,own) {
 }
 
 function purchasingAuthority(excerpt,own) {
-  const line=decisionText(excerpt);
+  const {predicate:line,intervals}=decisionText(excerpt);
+  if(/\b(?:resale|resell|resold|sell them|sell these services)\b/i.test(excerpt) && procurement.test(excerpt))
+    return {veto:'indirect'};
   if(!procurement.test(line)) return null;
   const assignment=/\b(?:delegat|assign|transfer|entrust)\w*\b([^.;]{0,120}?)\s+to\s+(.+)$/i.exec(line);
   const destination=assignment && (!assignment[1] || procurement.test(assignment[1])) && assignment[2];
@@ -370,7 +401,7 @@ function purchasingAuthority(excerpt,own) {
     if(!destination && !passive && /^(?:is|are|makes?)$/i.test(active[2]) &&
        !/\b(?:responsible|authori[sz]ed|authority|decisions?|in charge|buyer)\b/i.test(line)) return null;
     const verb=passive ? passive.groups.action : active?.[2];
-    const decisions=outward.test(object) ? [] : purchaseItems(object,verb,passive,own);
+    const decisions=outward.test(object) ? [] : purchaseItems(object,verb,passive,own,targets);
     if(decisions===null) return {veto:'context'};
     if(!decisions.length) {
       // An operational fact can still support the site. Exclude staffing
@@ -379,7 +410,7 @@ function purchasingAuthority(excerpt,own) {
       return object && (staffing.test(object) || serviceObjectOfPurchase.test(object))
         ? {veto:'indirect'} : null;
     }
-    return {business:own.business,actor,decisions,targets,premises:own.premises,predicate:line,excerpt};
+    return {business:own.business,actor,decisions,targets,premises:own.premises,intervals,predicate:line,excerpt};
   }
   if(allocation.test(line) && exclusive.test(line)) return {veto:'contradiction'};
   if(passive || destination || externalParty.test(actor)) return {veto:'indirect'};

@@ -7,7 +7,7 @@ const {companyOf,profile,businessIndex}=require('./scoutBusinessIdentity');
 const {parse,compareSites}=require('./scoutPremises');
 const {ownershipNameKey:nameKey}=require('./governedOutboundStore');
 const {hostKey:host,historicalHosts}=require('./scoutHostIdentity');
-const {candidateKey}=require('./scoutCandidateTickets');
+const {references,reviewIdentity}=require('./scoutReviewReferences');
 const {hash}=require('./scoutBoundedAcquisitionBudget');
 const {parseCompletionState}=require('./scoutFacilityBuyerEvidenceCompletion');
 const {parseNotesPayload}=require('../utils/scoutUnenrichedQueueHygiene');
@@ -30,9 +30,11 @@ function queueHold(row,identity) {
   if(markers.length) {
     const provenance=parseNotesPayload(notes,'discovery');
     if(markers.length!==1 || !provenance) return 'queue_notes_unrecognized';
-    if((provenance.candidateKey && provenance.candidateKey!==identity.candidateKey) ||
-       ((provenance.placeId || provenance.place_id) && candidateKey(provenance)!==identity.candidateKey))
-      return 'queue_identity_uncertain';
+    try {
+      const observed=reviewIdentity(10,provenance);
+      if((observed.candidateKey && observed.candidateKey!==identity.candidateKey) ||
+         (observed.identity?.place && observed.identity.place!==identity.place)) return 'queue_identity_uncertain';
+    } catch { return 'queue_identity_uncertain'; }
   }
   return null;
 }
@@ -61,26 +63,14 @@ const events=['scout_autonomous_candidate','scout_autonomous_identity_hold','sco
   'scout_autonomous_admission','scout_autonomous_handoff','scout_autonomous_promotion',
   'scout_queue_claim','scout_queue_promotion','scout_ordinary_intake'];
 
-// Preserve legacy queue references as well as the canonical key and
-// hash(placeId). Do not search free-form provider JSON for a lone domain.
-function references(value) {
-  if(!value) return [];
-  const id=value.placeId || value.place_id;
-  return [value.candidateKey,value.reviewTicketKey,value.candidateId,value.candidate_id,value.queueId,value.slot,
-    value.identity?.candidateKey,value.identity?.place,value.identity?.business,typeof id==='string' && id ? hash(id) : null]
-    .filter(x=>typeof x==='string' || typeof x==='number').map(String);
-}
 // A historical reference can predate the provider ID. Use the complete
 // identity when present, and keep unlinked attempts on partial identities
 // unresolved. A different explicit key plus a common domain is not a match.
 function recordKeys(raw) {
-  const keys=[...references(raw),...references(raw?.candidate),...references(raw?.company)];
+  const keys=references(raw);
   // Additional references are exclusion-only. They cannot assign work.
   if(Array.isArray(raw?.reviewReferences))
     keys.push(...raw.reviewReferences.filter(ref=>typeof ref==='string' && ref));
-  const ref=raw?.identity;
-  if(ref?.name && ref.domain && ref.premises)
-    keys.push(JSON.stringify([ref.name,ref.domain,ref.premises]));
   const candidates=[raw,raw?.company,raw?.candidate,raw?.identity].filter(v=>v && typeof v==='object');
   for(const record of candidates) {
     const {name,domain,location}=companyOf(record);

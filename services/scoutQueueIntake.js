@@ -307,8 +307,8 @@ async function processIntake(pool,input,approval,manager,write) {
     const {facilityBuyerRationaleFromRecord,evaluateTargetingRationale}=require('../utils/targetingRationaleGate');
     const {rationale}=facilityBuyerRationaleFromRecord({evidence});
     const decision=require('./acquisitionFacilityBuyerQualification').evaluateFacilityBuyerCandidate({
-      candidateId:row.id,name:row.company,vertical:row.vertical,targetingAlignment:{facilityBuyer:true},rationale,evidence});
-    need(decision.eligible && evaluateTargetingRationale(decision).allowed,'qualification');
+      candidateId:row.id,name:row.company,location:row.location,vertical:row.vertical,targetingAlignment:{facilityBuyer:true},rationale,evidence});
+    need(decision.eligible && evaluateTargetingRationale(decision,row).allowed,'qualification');
     const receipt={...plan,queueId:row.id,company:company.name,domain:row.domain,review:spec,
       retained:!!retained,contactProof:packet.contact?{
         sourceUrl:packet.contact.sourceUrl,sourceRecordId:packet.contact.sourceRecordId,

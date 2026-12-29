@@ -142,6 +142,7 @@ function classifyInsufficientEvidenceOutcome({
 
 function buildOperatorReviewPackage({
   company = {},
+  discovery = {},
   admissionContext = {},
   admission = {},
   evidenceOutcome = null,
@@ -176,7 +177,7 @@ function buildOperatorReviewPackage({
 
   return {
     version: LIFECYCLE_VERSION,
-    candidateKey: company._scoutWorkMeta?.candidateKey || company._operatorReviewCandidateKey || null,
+    ...require('./scoutReviewReferences').reviewIdentity(admissionContext.tenantId || '10', company, discovery),
     tenantId: admissionContext.tenantId || '10',
     company: asText(company.name || company.company),
     domain: asText(company.domain || company.website),

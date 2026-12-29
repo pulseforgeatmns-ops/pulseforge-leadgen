@@ -79,7 +79,12 @@ function isSourcedBuyerEvidence(item = {}) {
   return Boolean(item.source && item.statement && classifyStatement(item.statement).usable && buyerSignal(item));
 }
 
-function hasSubstantiveBuyerEvidence(evidence = [], {requireCurrentOperation=false,requirePurchaser=false,own} = {}) {
+// Bind the canonical queue subject separately from the normalized excerpt.
+// Source metadata is never allowed to supply its own business or address.
+function hasSubstantiveBuyerEvidence(evidence = [], {requireCurrentOperation=false,requirePurchaser=false,own,company} = {}) {
+  if (!own && company?.location && (company.name || company.company)) {
+    own = require('./scoutIntakeIdentity').speaker(company);
+  }
   let supported=0, current=false, buyer=false;
   for (const item of evidence) {
     if (!item.source || !item.statement) continue;
@@ -143,14 +148,15 @@ function evaluateFacilityBuyerCandidate(row = {}, context = {}) {
     }
   }
 
+  const supported = hasSubstantiveBuyerEvidence(evidence,{company:row});
   if (/office.?interior|interior.?design|furniture/i.test(`${row.name || ''} ${facilityContext.vertical}`)) {
-    if (!hasSubstantiveBuyerEvidence(evidence)) {
+    if (!supported) {
       record.disqualifiers.push('misclassified_office_interiors_without_buyer_evidence');
       return { disposition: 'reject', eligible: false, code: 'not_facility_buyer', record };
     }
   }
 
-  if (!hasSubstantiveBuyerEvidence(evidence)) {
+  if (!supported) {
     const historical = context.allowHistoricalInvestigation === true;
     record.uncertainties.push('insufficient_sourced_facility_buyer_evidence');
     return {

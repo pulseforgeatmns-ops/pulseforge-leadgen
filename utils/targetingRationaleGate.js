@@ -37,7 +37,7 @@ function evaluateTargetingRationale({
   facilityType = null,
   missionKind = 'facility_buyer',
   tenantId = null,
-} = {}) {
+} = {}, company) {
   if (tenantId != null && String(tenantId) !== '10') {
     return { allowed: true, code: null, rationale: null };
   }
@@ -57,7 +57,7 @@ function evaluateTargetingRationale({
     return { allowed: false, code: 'missing_targeting_rationale', rationale };
   }
   const evidence = Array.isArray(record.evidence) ? record.evidence : [];
-  if (!hasSubstantiveBuyerEvidence(evidence)) {
+  if (!hasSubstantiveBuyerEvidence(evidence, { company })) {
     return { allowed: false, code: 'insufficient_qualification_evidence', rationale };
   }
   if (!rationaleSupported({ targetingRationale: rationale }, evidence)) {

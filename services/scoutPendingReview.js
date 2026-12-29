@@ -10,9 +10,7 @@ const {hash,transaction}=require('./scoutBoundedAcquisitionBudget');
 const {lockReview}=require('./scoutReviewOrdering');
 const {recordKeys}=require('./scoutHistoricalEligibility');
 
-function unconfirmed() {
-  return Object.assign(Error('Pending Scout review could not be confirmed'),{code:'scout_operator_review_unconfirmed'});
-}
+const {unconfirmed,reviewIdentity,placeReference}=require('./scoutReviewReferences');
 
 function facilityKey(tenant,raw) {
   const facts=profile(raw);
@@ -44,7 +42,11 @@ function sameRequest(tenant,saved,request) {
   if(left.organization!==right.organization || compareSites(left.site,right.site)!=='same') return false;
   const a=providerKey(tenant,saved),b=providerKey(tenant,request);
   // Do not unite different provider identities through site coincidence.
-  return !a || !b || a===b;
+  const x=placeReference(saved),y=placeReference(request);
+  if((a && b && a!==b) || (x && y && x!==y)) return false;
+  // Do not attach a key-only provider observation to a digest-only one
+  // by profile coincidence. At least one common provider axis is needed.
+  return !(a || x) || !(b || y) || !!(a && b) || !!(x && y);
 }
 
 // pg accepts both pool.query and queries on a checked-out client. A pool
@@ -86,7 +88,9 @@ async function persist(db,tenant,packet,type) {
   if(!packet?.candidateKey || !Number.isSafeInteger(Number(tenant)) || Number(tenant)<=0 ||
       String(tenant)!==String(Number(tenant)) ||
       (packet.tenantId!=null && String(packet.tenantId)!==String(tenant))) throw unconfirmed();
+  const observed=reviewIdentity(tenant,packet);
   const request={...packet,actionType:type};
+  if(observed.identity) request.identity={...packet.identity,...observed.identity};
   return withWriter(db,async client=>{
     const xid=await lockReview(client,tenant,request);
     // A separate READ COMMITTED statement takes a fresh snapshot after
@@ -108,6 +112,8 @@ async function persist(db,tenant,packet,type) {
       if(profile(request)?.site) {
         const ticket=providerKey(tenant,request);
         if(ticket && !providerKey(tenant,payload)) additions.reviewTicketKey=ticket;
+        const place=placeReference(request);
+        if(place && !placeReference(payload)) additions.identity={...payload.identity,place};
         // A second queue ID or historical digest must remain a veto even
         // if a later observation has changed all its business attributes.
         const saved=new Set(recordKeys({...payload,...additions}));

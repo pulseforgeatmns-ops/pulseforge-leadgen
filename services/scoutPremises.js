@@ -231,7 +231,7 @@ function localBeneficiary(value,site,own) {
   const [subject,where,extra]=text.split(/\s+(?:in|at)\s+/i);
   if(extra || (where && !localReference(normalize(where),site))) return false;
   if((where && own(subject)) || /^our (?:own )?offices$/i.test(subject)) return true;
-  const match=siteObject.exec(normalize(subject));
+  const match=siteObject.exec(normalize(subject).replace(/^our own /,'our '));
   return !!match && localQualifier(match[1],site);
 }
 
