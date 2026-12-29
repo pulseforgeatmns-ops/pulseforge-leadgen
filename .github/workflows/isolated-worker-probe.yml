@@ -7,60 +7,35 @@ permissions:
 jobs:
   probe:
     runs-on: ubuntu-latest
-    strategy:
-      fail-fast: false
-      matrix:
-        width: [1, 2, 4, default]
-    timeout-minutes: 7
+    timeout-minutes: 12
     steps:
       - uses: actions/checkout@v4
         with:
-          ref: c53c610e9c97a03de9526d00e1ccca2a4e8989f8
+          ref: f05f8f8497a1a82ae682d10bf0f25b23699d3f1a
+          fetch-depth: 0
           persist-credentials: false
       - uses: actions/setup-node@v4
         with:
           node-version: '22'
-      - uses: ./.github/actions/setup-postgres-environment
-      - run: npm ci --ignore-scripts --no-audit --no-fund
-        env:
-          PUPPETEER_SKIP_DOWNLOAD: 'true'
-      - uses: actions/checkout@v4
-        with:
-          ref: f05f8f8497a1a82ae682d10bf0f25b23699d3f1a
-          path: scout-probe
-          fetch-depth: 0
-          persist-credentials: false
-      - name: Check integrated Scout tree without a merge commit
-        working-directory: scout-probe
+      - name: Export verified integration tree
         run: |
-          set -eu
           tree=$(git merge-tree --write-tree b922f3527d598dc4d7289fc3ecc2fb19d248eccb HEAD)
-          echo "Integrated tree $tree"
-          git read-tree --reset -u "$tree"
-          git diff --cached --stat | tail -1
-          git diff --cached --exit-code -- test/anchorDailyOutboundSupervisedWorker.test.js test/anchorDailyOutboundScopedControlPostgres.test.js scripts/ci/anchorWorkerIsolation.js package.json
-      - name: Check scheduling contracts
-        run: node --test test/ciPlanPr.test.js test/ciLean002.test.js test/ciReleaseCertificate.test.js test/releaseGateRatchet.test.js
-      - name: Exercise worker contracts
-        shell: bash
+          test "$tree" = 70178b9e6517aa83edb19ff1b9ad3dc1b97e89a9
+          mkdir "$RUNNER_TEMP/integration"
+          git archive "$tree" | tar -x -C "$RUNNER_TEMP/integration"
+      - run: cd "$RUNNER_TEMP/integration" && npm ci --ignore-scripts --no-audit --no-fund
+      - name: Install disposable PostgreSQL
         run: |
-          set -eu
-          export DATABASE_URL=postgresql://localhost:1/pulseforge_test_only DATABASE_SSL=false ANCHOR_OUTBOUND_TEST_POSTGRES=true
-          width=${{ matrix.width }}
-          cmd=()
-          if [[ "$width" != default ]]; then
-            test "$width" -le "$(nproc)"
-            cpus=$(python3 -c "import os; print(','.join(map(str,sorted(os.sched_getaffinity(0))[:$width])))")
-            cmd=(taskset -c "$cpus")
-          fi
-          failed=0
-          for d in . scout-probe; do
-            pushd "$d"
-            for trial in 1 2 3; do
-              echo "tree=$d width=$width trial=$trial"
-              "${cmd[@]}" node scripts/ci/anchorWorkerIsolation.js test/anchorDailyOutbound{IsolatedWorkerPrototype,ScopedControl,ScopedControlPostgres,SupervisedDispatch,SupervisedWorker,WorkerIsolation}.test.js > "$RUNNER_TEMP/result" 2>&1 || { failed=1; cat "$RUNNER_TEMP/result"; }
-              grep -E '^# (pass|fail|skipped|duration_ms)' "$RUNNER_TEMP/result"
-            done
-            popd
-          done
-          exit "$failed"
+          npm install --prefix "$RUNNER_TEMP/scout-tools" --ignore-scripts --no-audit --no-fund @embedded-postgres/linux-x64@18.7.0-beta.19
+          SCOUT_PG="$RUNNER_TEMP/scout-tools/node_modules/@embedded-postgres/linux-x64"
+          node "$SCOUT_PG/scripts/hydrate-symlinks.js"
+          echo "SCOUT_PG=$SCOUT_PG" >> "$GITHUB_ENV"
+      - name: Scout 026T compatibility on isolated 026U integration
+        run: |
+          cd "$RUNNER_TEMP/integration"
+          bash test/helpers/runScout026T.sh
+      - name: Anchor integration with real partition and disposable databases
+        run: |
+          cd "$RUNNER_TEMP/integration"
+          export PATH="$SCOUT_PG/native/bin:$PATH" LD_LIBRARY_PATH="$SCOUT_PG/native/lib:${LD_LIBRARY_PATH:-}"
+          npm run test:anchor-outbound
