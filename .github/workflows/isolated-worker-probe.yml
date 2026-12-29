@@ -1,0 +1,43 @@
+name: Isolated worker timing probe
+on:
+  push:
+    branches: [review/ci-lean-003-worker-probe-045f4951]
+permissions:
+  contents: read
+jobs:
+  probe:
+    runs-on: ubuntu-latest
+    timeout-minutes: 7
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - run: npm ci --ignore-scripts --no-audit --no-fund
+        env:
+          PUPPETEER_SKIP_DOWNLOAD: 'true'
+      - name: Exercise both worker contracts
+        shell: bash
+        run: |
+          set -eu
+          n=$(nproc)
+          echo "runner CPUs $n"
+          failed=0
+          for width in 1 2 4 default; do
+            cmd=()
+            if [[ "$width" != default ]]; then
+              if (( width > n )); then echo "unavailable $width"; continue; fi
+              cpus=$(python3 -c "import os; print(','.join(map(str,sorted(os.sched_getaffinity(0))[:$width])))")
+              cmd=(taskset -c "$cpus")
+            fi
+            for trial in 1 2 3; do
+              echo "width=$width trial=$trial"
+              for f in test/anchorDailyOutbound{ScopedControl,SupervisedWorker}.test.js; do
+                "${cmd[@]}" node --test "$f" > "$RUNNER_TEMP/result" 2>&1 || { failed=1; cat "$RUNNER_TEMP/result"; }
+                tail -n 8 "$RUNNER_TEMP/result"
+              done
+            done
+          done
+          exit "$failed"
