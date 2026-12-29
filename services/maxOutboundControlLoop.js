@@ -904,6 +904,8 @@ async function persistDiscoveredCompanies(pool, store, {
     ? ticketPass.finish(company._scoutTicketRefs, outcome, write)
     : { applied: true, result: write ? await write(pool) : null };
   const evidenceCursor = scoutContext.evidenceCursor || null;
+  const localEvidenceReview = tenant.tenantId === '10' && ticketPass && scoutContext.investigateBusinessEvidence
+      && !scoutContext.businessEvidenceNotAuthorized && scoutContext.program && scoutContext.source;
   if (evidenceCursor) {
     require('./scoutBusinessEvidenceCursor').assertCursorTenantBindings({ tenantId: tenant.tenantId, store, scoutContext });
     evidenceCursor.assertTenant(tenant.tenantId);
@@ -925,9 +927,7 @@ async function persistDiscoveredCompanies(pool, store, {
     }
     // A cursor records progress, not fresh research authority. Only an
     // existing governed evidence pass supplies the local classification context.
-    const localReview = tenant.tenantId === '10' && ticketPass && scoutContext.investigateBusinessEvidence
-      && !scoutContext.businessEvidenceNotAuthorized && scoutContext.program && scoutContext.source;
-    evidenceCursor.select(eligible,localReview ? { admissionContext,
+    evidenceCursor.select(eligible,localEvidenceReview ? { admissionContext,
       dependencyKey: require('./scoutCandidateTicketDispatch').candidateTicketDependencyKey({
         tenantId:tenant.tenantId,program:scoutContext.program,source:scoutContext.source,
       }) } : null);
@@ -1140,7 +1140,8 @@ async function persistDiscoveredCompanies(pool, store, {
       websiteInvestigations += 1;
       investigatedThisCandidate = true;
       const response = await require('./scoutWebsiteBusinessEvidence').acquireAdmissionWebsiteEvidence(company, admissionContext,
-        ticketPass ? { reportOutcome: true } : undefined);
+        ticketPass ? { reportOutcome: true,
+          ...(localEvidenceReview ? { retainUnclassified:true } : {}) } : undefined);
       evidenceOutcome = ticketPass ? response : null;
       const observed = ticketPass ? response?.result : response;
       if (observed) {

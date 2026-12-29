@@ -20,7 +20,7 @@ const websiteAdmissionStub = async (candidate, context, options) => {
     fetchPage: async url => ({
       ok: true,
       url,
-      text: '<html><h1>Local business</h1><p>Contact us to learn more about services.</p></html>',
+      text: candidate.name==='Different Business' ? '<html><p>Contact us.</p></html>' : '<html><h1>Local business</h1><p>Contact us to learn more about services.</p></html>',
     }),
   });
 };
@@ -136,21 +136,19 @@ test('ticket dispatch: reconsider reuses durable evidence; exhaustion escalates 
   assert.deepEqual((await inspect())[0],original);
   await noClaim();
 
-  // The original unclassifiable outcome and the complete website receipt are
-  // distinct. Store the latter through a genuine, separately completed ticket.
-  const other=raw('biz2','Different Business');
-  other.address='101 Cedar Street, Manchester, NH 03101';
-  await db.query(`INSERT INTO scout_query_checkpoints(tenant_id,search_fingerprint,query_key,plan_version,state,candidates)
-    VALUES('10',$1,'q2',$2,'fetched',$3::jsonb)`,[fingerprint,PLAN_VERSION,JSON.stringify([other])]);
-  await tickets.transferQuery('q2');
-  const [second]=await tickets.claimDue({dependencyKey,limit:10});
-  assert.ok(second && second.candidateKey!==original.candidate_key);
-  const crawl={quote:'Contact us to learn more about services.',source:'company_website',
-    source_url:other.website,observed_at:'2026-12-01T00:00:00Z'};
-  const evidence={...afterFirst.outcome_evidence,durableCrawl:crawl};
-  await tickets.finish(second.refs,{state:'blocked',reason:afterFirst.reason,dependencyKey,evidence});
-  const find=async()=>(await inspect()).find(w=>w.candidate_key===second.candidateKey);
-  const prior=await find();
+  // The real crawler emits the heading as a first-party observation, with
+  // no supported vertical. Reuse only that committed receipt. No injected
+  // evidence, counter reset or manually edited completion is involved.
+  const ticket=claims[0];
+  const prior=original;
+  const crawl=prior.outcome_evidence.durableCrawl;
+  assert.equal(crawl.quote,'Local business');
+  assert.equal(crawl.source,'company_website');
+  assert.equal(new URL(crawl.source_url).hostname,'biz1.example');
+  assert.ok(Number.isFinite(Date.parse(crawl.observed_at)));
+  assert.equal(prior.outcome_evidence.evidenceOutcome,'no_evidence');
+  const find=async()=>(await inspect()).find(w=>w.candidate_key===ticket.candidateKey);
+  const rediscovered=raw('biz1');
   fetchLog.length=0;
   await advance(2);
   const outcomes=await Promise.all([schedule(2),schedule(2)]);
@@ -180,12 +178,11 @@ test('ticket dispatch: reconsider reuses durable evidence; exhaustion escalates 
   assert.equal(escalation.scheduled,0);
   assert.equal((await schedule(3)).escalated,0);
   const work=await find();
-  assert.deepEqual((await inspect()).find(w=>w.candidate_key===original.candidate_key),original);
   assert.equal(work.attempts,prior.attempts);
   assert.equal(work.last_completion_token,prior.last_completion_token);
   assert.equal(work.last_completion_outcome,prior.last_completion_outcome);
   assert.equal(work.claim_token,null);
-  assert.equal(work.outcome_evidence.candidateKey,second.candidateKey);
+  assert.equal(work.outcome_evidence.candidateKey,ticket.candidateKey);
   assert.equal(work.outcome_evidence.provenance.searchFingerprint,fingerprint);
   assert.deepEqual(work.outcome_evidence.provenance.outcomeEvidence.durableCrawl,crawl);
   assert.equal(fetchLog.length,0);
@@ -197,14 +194,14 @@ test('ticket dispatch: reconsider reuses durable evidence; exhaustion escalates 
   assert.equal(actions.length, 1);
   assert.equal(actions[0].action_type, 'scout_acquisition_operator_review');
   assert.ok(actions[0].payload.unresolvedQuestion);
-  assert.equal(actions[0].payload.candidateKey,second.candidateKey);
-  assert.equal(actions[0].payload.identity.place,require('node:crypto').createHash('sha256').update(JSON.stringify(other.placeId)).digest('hex'));
+  assert.equal(actions[0].payload.candidateKey,ticket.candidateKey);
+  assert.equal(actions[0].payload.identity.place,require('node:crypto').createHash('sha256').update(JSON.stringify(rediscovered.placeId)).digest('hex'));
   assert.equal(actions[0].payload.evidenceEstablished[0].statement,crawl.quote);
   await advance(5,true);
   assert.equal((await schedule(5)).reconsidered,0);
   const successor='successor-fingerprint';
   await db.query(`INSERT INTO scout_query_checkpoints(tenant_id,search_fingerprint,query_key,plan_version,state,candidates)
-    VALUES('10',$1,'q3',$2,'fetched',$3::jsonb)`,[successor,PLAN_VERSION,JSON.stringify([other])]);
+    VALUES('10',$1,'q3',$2,'fetched',$3::jsonb)`,[successor,PLAN_VERSION,JSON.stringify([rediscovered])]);
   const later=createCandidateTicketStore({pool:db,tenantId:'10',fingerprint:successor});
   await later.transferQuery('q3');
   assert.equal((await later.snapshot({dependencyKey})).due,0);
@@ -213,6 +210,28 @@ test('ticket dispatch: reconsider reuses durable evidence; exhaustion escalates 
   assert.equal((await db.query('SELECT FROM agent_actions')).rowCount,1);
   assert.equal(require('./helpers/denyExternalProviders.cjs').attempts(),0);
   assert.equal((await tickets.claimDue({ dependencyKey: 'e'.repeat(64), limit: 10 })).length, 0);
+
+  // A page without a reusable observation stays blocked without new work.
+  const blank=raw('biz2','Different Business');
+  blank.address='101 Cedar Street, Manchester, NH 03101';
+  await db.query(`INSERT INTO scout_query_checkpoints(tenant_id,search_fingerprint,query_key,plan_version,state,candidates)
+    VALUES('10',$1,'q2',$2,'fetched',$3::jsonb)`,[fingerprint,PLAN_VERSION,JSON.stringify([blank])]);
+  await tickets.transferQuery('q2');
+  const otherClaims=await tickets.claimDue({dependencyKey,limit:10});
+  assert.equal(otherClaims.length,1);
+  await persist({companies:claimedCompanies(otherClaims,'10')}, {
+    finish:(refs,outcome,write)=>tickets.finish(refs,{...outcome,dependencyKey},write),
+    renew:refs=>tickets.renew(refs),
+  });
+  const blankTicket=async()=>(await inspect()).find(w=>w.candidate_key===otherClaims[0].candidateKey);
+  const held=await blankTicket();
+  assert.equal(held.state,'blocked');
+  assert.equal(held.outcome_evidence.durableCrawl,null);
+  assert.equal((await advance(7,true)).progression.evidenceReview.reconsidered,0);
+  assert.deepEqual(await blankTicket(),held);
+  assert.deepEqual(fetchLog,['Different Business']);
+  assert.equal((await db.query('SELECT FROM agent_actions')).rowCount,1);
+  await noClaim();
 
   const alternateDependencyKey = 'f'.repeat(64);
   await db.query(`UPDATE scout_candidate_work SET next_attempt_at=NULL, dependency_key=$1,
