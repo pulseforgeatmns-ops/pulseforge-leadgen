@@ -174,6 +174,10 @@ async function qualifyPrioritizationPayload(prioritizationPayload, executionInpu
   }
   if (!pool) throw Object.assign(new Error('qualification_store_required'), { code: 'qualification_store_required' });
   const { applyFacilityBuyerQualification } = require('../../../services/acquisitionFacilityBuyerQualification');
+  if (tenantId === '10' && mission.structuredMission?.anchorV3 && mission.crmPreparation) {
+    const { bindPriorities } = require('../../../services/anchorV3CrmHandoff');
+    prioritizationPayload = await bindPriorities(pool, mission, prioritizationPayload);
+  }
   return applyFacilityBuyerQualification(prioritizationPayload, {
     mission,
     pool,
