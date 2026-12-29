@@ -216,7 +216,7 @@ async function prepareWithTrace(pool, rawInput, options, trace) {
       for (const row of binding.rows) { const crm = { ...row, prospect_id: String(row.id) };
         crmByProspectId.set(String(row.id), crm); crmByProspectId.set(String(row.company_id), crm); }
       const scoutExecutor = require('../packages/max/workspace/ScoutDiscoveryExecutor');
-      const runScout = preparationAuthority.isPreparationAuthority(binding.manifest)
+      const runScout = mission.structuredMission?.anchorV3 || preparationAuthority.isPreparationAuthority(binding.manifest)
         ? scoutExecutor.createExistingCrmScoutRunner(crmDiscovery(binding))
         : (m, opts) => scoutExecutor.runScoutForAmoMission(m,
           { ...opts, runScout: undefined, allowFixtureFallback: false, discoverImpl: async () => crmDiscovery(binding) });
@@ -279,9 +279,13 @@ async function prepareWithTrace(pool, rawInput, options, trace) {
       if (payload.queue?.items?.length !== binding.admissions.length || payload.governor?.halt
         || !['proceed', 'slow'].includes(payload.governor?.outcome)) fail('anchor_crm_preparation_capacity_unavailable');
       for (const a of binding.admissions) {
+        const review = result.mission.structuredMission?.anchorV3
+          ? require('./anchorV3CrmHandoff').reviewedContact(result.mission, a.companyId) : null;
+        const key = review?.candidateId || a.companyId;
         const matches = payload.queue.items.filter(item => String(item.companyId) === a.companyId && item.email === a.recipientEmail
-          && String(item.candidateId || item.id) === a.companyId && String(item.prospectId) === a.companyId
-          && String(item.paige?.candidateId) === a.companyId);
+          && (!review || (item.crmProspectId === a.prospectId && item.crmCompanyId === a.companyId && review.email === a.recipientEmail))
+          && String(item.candidateId || item.id) === key && String(item.prospectId) === key
+          && String(item.paige?.candidateId) === key);
         if (matches.length !== 1 || matches[0].paige?.ready !== true || !matches[0].paige?.subject || !matches[0].paige?.body) fail('anchor_crm_preparation_output_identity_changed');
       }
       trace.enter('ready_event');
