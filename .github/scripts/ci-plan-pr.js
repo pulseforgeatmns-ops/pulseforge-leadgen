@@ -91,6 +91,10 @@ function escalationSuites(changedFiles, domainMap) {
   return suites;
 }
 
+function documentation(file) {
+  return /^(?:docs\/[^\r\n]+|[^/]+)\.(?:md|rst)$/i.test(file);
+}
+
 function buildPlan(changedFiles, { failClosed = false } = {}) {
   const domainMap = loadDomainMap();
   const suiteReasons = new Map();
@@ -103,11 +107,13 @@ function buildPlan(changedFiles, { failClosed = false } = {}) {
 
   addSuite('global', 'Always on pull request (GLOBAL_CRITICAL)');
 
+  const unknown = changedFiles.filter(file => !documentation(file)
+    && !domainsForFile(file, domainMap).size && !escalationSuites([file],domainMap).size);
+  if (!changedFiles.length || unknown.length) failClosed = true;
   if (failClosed) {
-    for (const suite of domainMap.failClosedSuites) {
+    for (const suite of new Set([...domainMap.failClosedSuites, ...Object.keys(domainMap.suites)])) {
       addSuite(suite, 'Fail-closed: selector error or empty diff — run safe broad set');
     }
-    return finalizePlan(changedFiles, changedDomains, suiteReasons, domainMap, failClosed);
   }
 
   for (const filePath of changedFiles) {
@@ -138,7 +144,7 @@ function finalizePlan(changedFiles, changedDomains, suiteReasons, domainMap, fai
   lines.push('');
   lines.push(`Changed files (${changedFiles.length}):`);
   if (changedFiles.length === 0) {
-    lines.push('- _(none detected — global smoke only)_');
+    lines.push('- _(empty diff — broad coverage)_');
   } else {
     for (const file of changedFiles.slice(0, 40)) {
       lines.push(`- \`${file}\``);
@@ -150,7 +156,7 @@ function finalizePlan(changedFiles, changedDomains, suiteReasons, domainMap, fai
   lines.push('');
   lines.push('Changed domains:');
   if (changedDomains.size === 0) {
-    lines.push('- _(no domain-specific paths — global only)_');
+    lines.push('- _(no domain-specific paths)_');
   } else {
     for (const domain of [...changedDomains].sort()) {
       lines.push(`- ${domain}`);
@@ -216,7 +222,7 @@ function writeGitHubOutput(plan) {
   fs.appendFileSync(out, `suites=${JSON.stringify(plan.suites)}\n`);
   fs.appendFileSync(out, `changed_domains=${JSON.stringify(plan.changedDomains)}\n`);
   fs.appendFileSync(out, `fail_closed=${plan.failClosed}\n`);
-  const delimiter = `ci_plan_${Date.now()}`;
+  const delimiter = 'ci_plan_' + require('node:crypto').randomUUID();
   fs.appendFileSync(out, `summary<<${delimiter}\n${plan.summaryMarkdown}${delimiter}\n`);
 }
 
@@ -226,7 +232,9 @@ function main() {
   let changedFiles = [];
 
   try {
-    changedFiles = readChangedFilesFromArgv(process.argv);
+    changedFiles = process.argv.includes('--pr-range')
+      ? require('./ci-range').files(process.env.PR_BASE,process.env.GITHUB_SHA,'pr')
+      : readChangedFilesFromArgv(process.argv);
     if (changedFiles.length === 0 && process.env.GITHUB_BASE_SHA && process.env.GITHUB_SHA) {
       failClosed = true;
     }

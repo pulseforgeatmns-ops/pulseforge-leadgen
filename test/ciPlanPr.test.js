@@ -509,7 +509,10 @@ it('full platform regression is off the pull_request critical path', () => {
   assert.ok(triggerBlock, 'full-regression must declare triggers');
   assert.doesNotMatch(triggerBlock[0], /^\s*pull_request:/m,
     'narrow PR gates use ci-plan-pr affected suites; full regression runs post-merge/schedule/dispatch');
-  assert.match(triggerBlock[0], /^\s*push:/m);
+  assert.match(triggerBlock[0], /^\s*workflow_call:/m);
+  const push = fs.readFileSync(path.join(__dirname, '../.github/workflows/post-merge.yml'), 'utf8');
+  assert.match(push, /^  push:\n    branches: \[main, migration\/render-current-main\]/m);
+  assert.match(push, /uses: \.\/\.github\/workflows\/full-regression\.yml/);
   assert.match(triggerBlock[0], /^\s*schedule:/m);
 });
 

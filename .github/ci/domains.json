@@ -479,6 +479,7 @@
       "scripts/studioSubstral"
     ],
     "max": [
+      "scripts/ci/maxReliabilityShard.js",
       "utils/maxOperationalAuthorization.js",
       "utils/maxAttentionAuthorization.js",
       "utils/businessNameShort.js",
@@ -541,7 +542,7 @@
   "escalationRules": [
     {
       "id": "ci-workflows",
-      "paths": [".github/workflows/", ".github/actions/", ".github/ci/", ".github/scripts/ci-plan-pr.js"],
+      "paths": [".github/workflows/", ".github/actions/", ".github/ci/", ".github/scripts/", "scripts/ci/", "test/ciLean002.test.js", "test/ciReleaseCertificate.test.js", "test/releaseGateRatchet.test.js", "test/anchorV3Release.test.js"],
       "suites": [
         "global",
         "signal-v1",

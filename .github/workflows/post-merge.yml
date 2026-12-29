@@ -1,0 +1,58 @@
+name: Post-merge impact checks
+
+on:
+  push:
+    branches: [main, migration/render-current-main]
+
+permissions:
+  contents: read
+
+# Every pushed range matters. Never collapse pending pushes into the latest one.
+jobs:
+  impact:
+    name: Resolve complete pushed range
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      full: ${{ steps.select.outputs.full }}
+      suites: ${{ steps.select.outputs.suites }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - id: select
+        env:
+          BEFORE: ${{ github.event.before }}
+        run: node .github/scripts/ci-post-merge.js plan
+
+  smoke:
+    name: Global and affected compatibility
+    needs: impact
+    if: needs.impact.outputs.full == 'false'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    env:
+      SUITES: ${{ needs.impact.outputs.suites }}
+      PUPPETEER_SKIP_DOWNLOAD: 'true'
+      PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD: '1'
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - if: contains(fromJSON(env.SUITES), 'spec245-evidence')
+        uses: ./.github/actions/setup-postgres-environment
+      - run: npm ci --ignore-scripts --no-audit --no-fund
+      - run: node .github/scripts/ci-post-merge.js smoke
+
+  fallback:
+    name: Full fallback
+    needs: impact
+    if: always() && !cancelled() && (needs.impact.result != 'success' || needs.impact.outputs.full != 'false')
+    uses: ./.github/workflows/full-regression.yml
