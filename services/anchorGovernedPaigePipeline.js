@@ -94,6 +94,23 @@ async function applyAnchorGovernedPaigeComposition(executionInput, payload, opts
     || executionInput.specialistInput?.program
     || mission.program
     || {};
+  if (mission.structuredMission?.anchorV3 || program.policy?.anchorV3) {
+    const v3 = require('./anchorV3');
+    const variants = [];
+    if (opts.exact || !requireGovernedPaigeComposition(mission,program) || !payload.variants?.length)
+      return { payload, blocked:true, blockers:[{code:'anchor_v3_scope'}] };
+    for (const variant of payload.variants) {
+      try {
+        const draft = await v3.resolve(opts.pool,mission,variant.candidateId,opts.now);
+        variants.push({ ...variant, ...draft.message, cta:'', governedPaige:draft.provenance,
+          attributableIntelligence:{...variant.attributableIntelligence,
+            qualificationRecordHash:draft.provenance.decisionHash, composeEvaluation:draft.evaluation} });
+      } catch (err) {
+        return { payload, blocked:true, blockers:[{candidateId:variant.candidateId,code:err.code || 'anchor_v3_hold'}] };
+      }
+    }
+    return {payload:{...payload,variants},blocked:false,blockers:[]};
+  }
   if (opts.exact && (!requireGovernedPaigeComposition(mission, program)
       || payload.variants?.length !== 1 || opts.exact.scope.missionId !== mission.id
       || String(mission.tenantId) !== '10')) throw Error('exact_mission_binding');
