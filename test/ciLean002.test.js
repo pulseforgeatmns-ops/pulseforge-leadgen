@@ -9,7 +9,7 @@ const {execFileSync} = require('node:child_process');
 const {files} = require('../.github/scripts/ci-range');
 const {buildPlan,loadDomainMap} = require('../.github/scripts/ci-plan-pr');
 const {choose,forPush,smoke,selection} = require('../.github/scripts/ci-post-merge');
-const {partitions,count} = require('../scripts/ci/maxReliabilityShard');
+const {partitions,count,crash,crashPattern,checkSummaries} = require('../scripts/ci/maxReliabilityShard');
 const {mandatory} = require('../scripts/ci/releaseCertification');
 const {scripts} = require('../package.json');
 const workflow = file => fs.readFileSync(path.join(__dirname,'../.github/workflows',file+'.yml'),'utf8');
@@ -104,8 +104,8 @@ test('every original Max reliability file executes exactly once across mandatory
   const original = scripts['test:max:reliability-core'].split(' ').slice(2);
   assert.ok(scripts['test:max'].startsWith('node --test packages/max/tests/*.test.js '));
   const covered = original.filter(f=>/^packages\/max\/tests\/[^/]+\.test\.js$/.test(f));
-  assert.deepEqual([...groups.flat(),...covered].sort(),original.sort());
-  assert.deepEqual(partitions({...scripts,'test:max':''}).flat().sort(),original);
+  assert.deepEqual([...groups.flat(),crash,...covered].sort(),original.sort());
+  assert.deepEqual(partitions({...scripts,'test:max':''}).flat().concat(crash).sort(),original);
   assert.throws(()=>partitions({...scripts,'test:max:reliability-core':'node --test --bad'}));
   for (const testName of ['scoutCommercialQualificationPreview','scoutQueryContinuation','scoutRecoveryDiscovery']) {
     assert.equal(pr.split('test/'+testName+'.test.js').length,2);
@@ -131,4 +131,29 @@ test('gate requires global and every selected parallel job, including skipped or
     assert.ok(pr.includes('      - '+id+'\n'));
     assert.ok(pr.includes('needs.'+id+'.result'));
   }
+});
+
+test('each crash and fence case has exactly one owner and must report its result', () => {
+  const source = fs.readFileSync(crash,'utf8');
+  const scenarios = Array.from(source.matchAll(/^  '([\w-]+)': \{ contract: CONTRACT/gm),m=>m[1]);
+  assert.equal(scenarios.length,12);
+  assert.ok(source.includes("for (const mode of ['sigkill', 'terminate'])"));
+  const patterns = Array.from({length:count},(_,i)=>new RegExp(crashPattern(i)));
+  const logs = patterns.map(()=>'');
+  function assign(name,line) {
+    const selected = patterns.map((re,i)=>re.test(name)?i:-1).filter(i=>i>=0);
+    assert.equal(selected.length,1,name);
+    logs[selected[0]]+=line+'\n';
+  }
+  for (const scenario of scenarios) for (const mode of ['sigkill','terminate']) {
+    assign('K-'+scenario+' '+mode+': every statement boundary is atomic and recoverable',
+      '# R1K_SUMMARY '+JSON.stringify({scenario,mode}));
+  }
+  assign('K-fence a SIGKILLed owner','ok 3 - K-fence a SIGKILLed owner');
+  assign('any future contract','ok 4 - any future contract');
+  logs.forEach((log,i)=>{
+    checkSummaries(i,log);
+    assert.throws(()=>checkSummaries(i,log+log));
+    assert.throws(()=>checkSummaries(i,log.slice(log.indexOf('\n')+1)));
+  });
 });
