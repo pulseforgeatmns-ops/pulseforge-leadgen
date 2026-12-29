@@ -6,16 +6,16 @@
 const { decide, DEFAULT_BRANCH, DEFAULT_REQUIRED } = require('./verifyReleaseCandidate');
 const repo = 'pulseforgeatmns-ops/pulseforge-leadgen';
 const control = DEFAULT_BRANCH;
-const parent = 'b922f3527d598dc4d7289fc3ecc2fb19d248eccb';
-const sha = 'a20552365477f2158f1aea1a256099be5df7b7e0';
-const tree = '43545ad9ffa536daf5f0ca85db2b78c5233c76d7';
-const branch = 'review/anchor-v3-crm-handoff-a2055236';
-const baseline = 'review/anchor-v3-base-b922f352';
+const parent = 'a20552365477f2158f1aea1a256099be5df7b7e0';
+const sha = 'cd880efb9f2a6da1fc4bd6454104f1cf095092f3';
+const tree = 'c819e089575fd35b747929013e963b148ccdd07f';
+const branch = 'review/anchor-v3-evidence-cd880efb';
+const baseline = 'review/anchor-v3-base-a2055236';
 const files = [
-  "packages/max/workspace/EmmettMissionCandidates.js",
-  "packages/max/workspace/MaxPrioritizationExecutor.js",
-  "services/anchorScopedResumeCrmPreparation.js",
+  "services/acquisitionFacilityBuyerQualification.js",
+  "services/anchorV3.js",
   "services/anchorV3CrmHandoff.js",
+  "services/paigeEvidenceAuthority.js",
   "test/anchorV3CrmHandoff.test.js"
 ];
 const pr = 'PR CI (SPEC-CI-LEAN-001)';
@@ -30,7 +30,8 @@ function checkOperator(env) {
     && env.GITHUB_REF === 'refs/heads/' + control && env.GITHUB_REF_PROTECTED === 'true'
     && /^[a-f0-9]{40}$/.test(env.GITHUB_SHA) && env.GITHUB_ACTOR
     && env.GITHUB_RUN_ATTEMPT === '1', 'protected_manual_dispatch_required');
-  requireCheck(env.PAIGE_RESULT === 'success' && env.RECOVERY_RESULT === 'success',
+  requireCheck(env.ANCHOR_RESULT === 'success' && env.MAX_RESULT === 'success'
+    && env.PAIGE_RESULT === 'success' && env.RECOVERY_RESULT === 'success',
     'isolated_safety_tests_required');
   requireCheck(env.CANDIDATE_SHA === sha, 'candidate_changed');
   // The operator reads the live API commit from Render immediately before
@@ -45,7 +46,7 @@ function checkChange(commit, ref, controlTip, request, env) {
     && commit.parents?.length === 1 && commit.parents[0].sha === parent, 'wrong_tree_or_parent');
   const paths = commit.files?.map(file => file.filename).sort();
   requireCheck(JSON.stringify(paths) === JSON.stringify(files), 'unexpected_change_set');
-  requireCheck(request?.number === 1369 && request.state === 'open' && request.draft === false && request.merged === false
+  requireCheck(request?.number === 1371 && request.state === 'open' && request.draft === false && request.merged === false
     && request.head?.repo?.full_name === repo && request.base?.repo?.full_name === repo
     && request.head.ref === branch && request.head.sha === sha
     && request.base.ref === baseline && request.base.sha === parent, 'review_changed');
@@ -66,7 +67,7 @@ function checkRuns(runs) {
       && run.status === 'completed' && run.conclusion === 'success'
       && Number.isSafeInteger(run.id) && run.id > 0, 'required_workflow_mismatch');
   }
-  requireCheck(review.pull_requests?.some(p => p.number === 1369 && p.head?.sha === sha
+  requireCheck(review.pull_requests?.some(p => p.number === 1371 && p.head?.sha === sha
     && p.base?.sha === parent), 'wrong_review_run');
   return [review, regression];
 }
@@ -79,11 +80,11 @@ function checkJobs(reviewJobs, regressionJobs) {
         && matches[0].conclusion === 'success', 'missing_or_failed_job:' + name);
     }
   }
-  verify(reviewJobs, ['Plan affected suites', 'Global startup smoke', 'Anchor governed outbound safety',
-    'Max orchestration', 'PR CI gate']);
-  // The path planner skips both jobs on this five-file diff. Require their
+  verify(reviewJobs, ['Plan affected suites', 'Global startup smoke', 'PR CI gate']);
+  // The path planner skips these jobs on this five-file diff. Require their
   // independent runs in this protected release, and reject failed PR runs.
-  for (const name of ['Anchor canonical outbound recovery', 'Paige governed social safety']) {
+  for (const name of ['Anchor canonical outbound recovery', 'Paige governed social safety',
+    'Anchor governed outbound safety', 'Max orchestration']) {
     const matches = reviewJobs.filter(j => j.name === name);
     requireCheck(matches.length === 1 && matches[0].status === 'completed'
       && ['success', 'skipped'].includes(matches[0].conclusion), 'missing_or_failed_job:' + name);
@@ -107,7 +108,7 @@ async function verify(env, get) {
   checkJobs(...jobs);
   const [commit, ref, tip, request] = await Promise.all(['/commits/' + sha,
     '/branches/' + encodeURIComponent(branch), '/branches/' + encodeURIComponent(control),
-    '/pulls/1369'].map(get));
+    '/pulls/1371'].map(get));
   checkChange(commit, ref, tip, request, env);
   return { sha, parent, tree, control:env.GITHUB_SHA, review:review.id,
     regression:regression.id, actor:env.GITHUB_ACTOR };
