@@ -130,7 +130,8 @@ async function autonomousGrant(db, h, receipt, initial) {
     WHERE tenant_id='10' AND program_id=$1 AND event_type='scout_autonomous_candidate' AND id=$2`,
     [h.programId,hash([AUTO,'candidate',h.authority,h.day,identity.place])]);
   const attempt = single(rows).payload;
-  requireProof(attempt.fence === h.fence && attempt.authority === h.authority &&
+  requireProof(attempt?.missionId === h.missionId && attempt.programId === h.programId &&
+    attempt.fence === h.fence && attempt.authority === h.authority &&
     attempt.identity && hash(attempt.identity) === hash(identity));
   return grant;
 }
