@@ -1,0 +1,5072 @@
+{
+  "base": "39066255332c714ce9bf9f0a1db989051c1ec5d4",
+  "tests": "303005046eb4f94b6a572a9421a16b00d448165a",
+  "implementation": "bb495d67a77ffdd02a2e919f2427e2b6add94c7a",
+  "branch": "review/scout-p0-026q-39066255",
+  "originalArchive": "7b768bcb958837892f101399b4554230935fc67aeca1dd33c10d472e51b8379b",
+  "postgres": "18.7",
+  "runtime": "pulseforge_runtime",
+  "node": "24.22.3",
+  "providerMode": "synthetic only",
+  "priorIndependent": {
+    "intake": {
+      "cases": {
+        "scope-control": {
+          "audit": "scope-control",
+          "goal": "hold",
+          "order": null,
+          "tickError": null,
+          "searches": 1,
+          "hunter": 0,
+          "bouncer": 0,
+          "fetched": [
+            "https://one.example.org/"
+          ],
+          "proof": [],
+          "reviews": 0,
+          "attempts": 1,
+          "admissions": 0,
+          "rejected": [
+            "scout_queue_insufficient_verified"
+          ],
+          "outcomes": [
+            "scope_exhausted"
+          ],
+          "prospects": 0,
+          "companies": 0,
+          "promotions": 0,
+          "handoffs": 0,
+          "outbound": 0,
+          "external": 0,
+          "usage": [
+            {
+              "provider": "google_places",
+              "status": "ok"
+            }
+          ],
+          "passed": true,
+          "actual": null,
+          "desired": null
+        },
+        "site-control": {
+          "audit": "site-control",
+          "goal": "allow",
+          "order": null,
+          "tickError": null,
+          "searches": 1,
+          "hunter": 1,
+          "bouncer": 1,
+          "fetched": [
+            "https://one.example.org/",
+            "https://one.example.org/"
+          ],
+          "proof": [
+            {
+              "verified": true,
+              "company": "Maple Works",
+              "atomic": true
+            }
+          ],
+          "reviews": 0,
+          "attempts": 1,
+          "admissions": 1,
+          "rejected": [],
+          "outcomes": [
+            "verified_internal_handoff"
+          ],
+          "prospects": 1,
+          "companies": 1,
+          "promotions": 1,
+          "handoffs": 1,
+          "outbound": 0,
+          "external": 0,
+          "usage": [
+            {
+              "provider": "bouncer",
+              "status": "ok"
+            },
+            {
+              "provider": "google_places",
+              "status": "ok"
+            },
+            {
+              "provider": "hunter",
+              "status": "ok"
+            }
+          ],
+          "passed": true,
+          "actual": "Maple Works",
+          "desired": "Maple Works"
+        },
+        "provided-client": {
+          "audit": "provided-client",
+          "goal": "hold",
+          "order": null,
+          "tickError": null,
+          "searches": 1,
+          "hunter": 0,
+          "bouncer": 0,
+          "fetched": [
+            "https://one.example.org/"
+          ],
+          "proof": [],
+          "reviews": 0,
+          "attempts": 1,
+          "admissions": 0,
+          "rejected": [
+            "scout_queue_insufficient_verified"
+          ],
+          "outcomes": [
+            "scope_exhausted"
+          ],
+          "prospects": 0,
+          "companies": 0,
+          "promotions": 0,
+          "handoffs": 0,
+          "outbound": 0,
+          "external": 0,
+          "usage": [
+            {
+              "provider": "google_places",
+              "status": "ok"
+            }
+          ],
+          "passed": true,
+          "actual": null,
+          "desired": null
+        },
+        "provided-remote": {
+          "audit": "provided-remote",
+          "goal": "hold",
+          "order": null,
+          "tickError": null,
+          "searches": 1,
+          "hunter": 0,
+          "bouncer": 0,
+          "fetched": [
+            "https://one.example.org/"
+          ],
+          "proof": [],
+          "reviews": 0,
+          "attempts": 1,
+          "admissions": 0,
+          "rejected": [
+            "scout_queue_insufficient_verified"
+          ],
+          "outcomes": [
+            "scope_exhausted"
+          ],
+          "prospects": 0,
+          "companies": 0,
+          "promotions": 0,
+          "handoffs": 0,
+          "outbound": 0,
+          "external": 0,
+          "usage": [
+            {
+              "provider": "google_places",
+              "status": "ok"
+            }
+          ],
+          "passed": true,
+          "actual": null,
+          "desired": null
+        },
+        "provided-local": {
+          "audit": "provided-local",
+          "goal": "allow",
+          "order": null,
+          "tickError": null,
+          "searches": 1,
+          "hunter": 1,
+          "bouncer": 1,
+          "fetched": [
+            "https://one.example.org/",
+            "https://one.example.org/"
+          ],
+          "proof": [
+            {
+              "verified": true,
+              "company": "Maple Works",
+              "atomic": true
+            }
+          ],
+          "reviews": 0,
+          "attempts": 1,
+          "admissions": 1,
+          "rejected": [],
+          "outcomes": [
+            "verified_internal_handoff"
+          ],
+          "prospects": 1,
+          "companies": 1,
+          "promotions": 1,
+          "handoffs": 1,
+          "outbound": 0,
+          "external": 0,
+          "usage": [
+            {
+              "provider": "bouncer",
+              "status": "ok"
+            },
+            {
+              "provider": "google_places",
+              "status": "ok"
+            },
+            {
+              "provider": "hunter",
+              "status": "ok"
+            }
+          ],
+          "passed": true,
+          "actual": "Maple Works",
+          "desired": "Maple Works"
+        },
+        "pronoun-client": {
+          "audit": "pronoun-client",
+          "goal": "hold",
+          "order": null,
+          "tickError": null,
+          "searches": 1,
+          "hunter": 0,
+          "bouncer": 0,
+          "fetched": [
+            "https://one.example.org/"
+          ],
+          "proof": [],
+          "reviews": 0,
+          "attempts": 1,
+          "admissions": 0,
+          "rejected": [
+            "scout_queue_insufficient_verified"
+          ],
+          "outcomes": [
+            "scope_exhausted"
+          ],
+          "prospects": 0,
+          "companies": 0,
+          "promotions": 0,
+          "handoffs": 0,
+          "outbound": 0,
+          "external": 0,
+          "usage": [
+            {
+              "provider": "google_places",
+              "status": "ok"
+            }
+          ],
+          "passed": true,
+          "actual": null,
+          "desired": null
+        },
+        "pronoun-remote": {
+          "audit": "pronoun-remote",
+          "goal": "hold",
+          "order": null,
+          "tickError": null,
+          "searches": 1,
+          "hunter": 0,
+          "bouncer": 0,
+          "fetched": [
+            "https://one.example.org/"
+          ],
+          "proof": [],
+          "reviews": 0,
+          "attempts": 1,
+          "admissions": 0,
+          "rejected": [
+            "scout_queue_insufficient_verified"
+          ],
+          "outcomes": [
+            "scope_exhausted"
+          ],
+          "prospects": 0,
+          "companies": 0,
+          "promotions": 0,
+          "handoffs": 0,
+          "outbound": 0,
+          "external": 0,
+          "usage": [
+            {
+              "provider": "google_places",
+              "status": "ok"
+            }
+          ],
+          "passed": true,
+          "actual": null,
+          "desired": null
+        },
+        "pronoun-local": {
+          "audit": "pronoun-local",
+          "goal": "allow",
+          "order": null,
+          "tickError": null,
+          "searches": 1,
+          "hunter": 1,
+          "bouncer": 1,
+          "fetched": [
+            "https://one.example.org/",
+            "https://one.example.org/"
+          ],
+          "proof": [
+            {
+              "verified": true,
+              "company": "Maple Works",
+              "atomic": true
+            }
+          ],
+          "reviews": 0,
+          "attempts": 1,
+          "admissions": 1,
+          "rejected": [],
+          "outcomes": [
+            "verified_internal_handoff"
+          ],
+          "prospects": 1,
+          "companies": 1,
+          "promotions": 1,
+          "handoffs": 1,
+          "outbound": 0,
+          "external": 0,
+          "usage": [
+            {
+              "provider": "bouncer",
+              "status": "ok"
+            },
+            {
+              "provider": "google_places",
+              "status": "ok"
+            },
+            {
+              "provider": "hunter",
+              "status": "ok"
+            }
+          ],
+          "passed": true,
+          "actual": "Maple Works",
+          "desired": "Maple Works"
+        },
+        "buy-client": {
+          "audit": "buy-client",
+          "goal": "hold",
+          "order": null,
+          "tickError": null,
+          "searches": 1,
+          "hunter": 0,
+          "bouncer": 0,
+          "fetched": [
+            "https://one.example.org/"
+          ],
+          "proof": [],
+          "reviews": 0,
+          "attempts": 1,
+          "admissions": 0,
+          "rejected": [
+            "scout_queue_insufficient_verified"
+          ],
+          "outcomes": [
+            "scope_exhausted"
+          ],
+          "prospects": 0,
+          "companies": 0,
+          "promotions": 0,
+          "handoffs": 0,
+          "outbound": 0,
+          "external": 0,
+          "usage": [
+            {
+              "provider": "google_places",
+              "status": "ok"
+            }
+          ],
+          "passed": true,
+          "actual": null,
+          "desired": null
+        },
+        "buy-remote": {
+          "audit": "buy-remote",
+          "goal": "hold",
+          "order": null,
+          "tickError": null,
+          "searches": 1,
+          "hunter": 0,
+          "bouncer": 0,
+          "fetched": [
+            "https://one.example.org/"
+          ],
+          "proof": [],
+          "reviews": 0,
+          "attempts": 1,
+          "admissions": 0,
+          "rejected": [
+            "scout_queue_insufficient_verified"
+          ],
+          "outcomes": [
+            "scope_exhausted"
+          ],
+          "prospects": 0,
+          "companies": 0,
+          "promotions": 0,
+          "handoffs": 0,
+          "outbound": 0,
+          "external": 0,
+          "usage": [
+            {
+              "provider": "google_places",
+              "status": "ok"
+            }
+          ],
+          "passed": true,
+          "actual": null,
+          "desired": null
+        },
+        "buy-local": {
+          "audit": "buy-local",
+          "goal": "allow",
+          "order": null,
+          "tickError": null,
+          "searches": 1,
+          "hunter": 1,
+          "bouncer": 1,
+          "fetched": [
+            "https://one.example.org/",
+            "https://one.example.org/"
+          ],
+          "proof": [
+            {
+              "verified": true,
+              "company": "Maple Works",
+              "atomic": true
+            }
+          ],
+          "reviews": 0,
+          "attempts": 1,
+          "admissions": 1,
+          "rejected": [],
+          "outcomes": [
+            "verified_internal_handoff"
+          ],
+          "prospects": 1,
+          "companies": 1,
+          "promotions": 1,
+          "handoffs": 1,
+          "outbound": 0,
+          "external": 0,
+          "usage": [
+            {
+              "provider": "bouncer",
+              "status": "ok"
+            },
+            {
+              "provider": "google_places",
+              "status": "ok"
+            },
+            {
+              "provider": "hunter",
+              "status": "ok"
+            }
+          ],
+          "passed": true,
+          "actual": "Maple Works",
+          "desired": "Maple Works"
+        },
+        "exclude-local": {
+          "audit": "exclude-local",
+          "goal": "hold",
+          "order": null,
+          "tickError": null,
+          "searches": 1,
+          "hunter": 0,
+          "bouncer": 0,
+          "fetched": [
+            "https://one.example.org/"
+          ],
+          "proof": [],
+          "reviews": 0,
+          "attempts": 1,
+          "admissions": 0,
+          "rejected": [
+            "scout_queue_intake_identity"
+          ],
+          "outcomes": [
+            "scope_exhausted"
+          ],
+          "prospects": 0,
+          "companies": 0,
+          "promotions": 0,
+          "handoffs": 0,
+          "outbound": 0,
+          "external": 0,
+          "usage": [
+            {
+              "provider": "google_places",
+              "status": "ok"
+            }
+          ],
+          "passed": true,
+          "actual": null,
+          "desired": null
+        },
+        "resale": {
+          "audit": "resale",
+          "goal": "hold",
+          "order": null,
+          "tickError": null,
+          "searches": 1,
+          "hunter": 0,
+          "bouncer": 0,
+          "fetched": [
+            "https://one.example.org/"
+          ],
+          "proof": [],
+          "reviews": 0,
+          "attempts": 1,
+          "admissions": 0,
+          "rejected": [
+            "scout_queue_insufficient_verified"
+          ],
+          "outcomes": [
+            "scope_exhausted"
+          ],
+          "prospects": 0,
+          "companies": 0,
+          "promotions": 0,
+          "handoffs": 0,
+          "outbound": 0,
+          "external": 0,
+          "usage": [
+            {
+              "provider": "google_places",
+              "status": "ok"
+            }
+          ],
+          "passed": true,
+          "actual": null,
+          "desired": null
+        },
+        "cadence-month": {
+          "audit": "cadence-month",
+          "goal": "allow",
+          "order": null,
+          "tickError": null,
+          "searches": 1,
+          "hunter": 1,
+          "bouncer": 1,
+          "fetched": [
+            "https://one.example.org/",
+            "https://one.example.org/"
+          ],
+          "proof": [
+            {
+              "verified": true,
+              "company": "Maple Works",
+              "atomic": true
+            }
+          ],
+          "reviews": 0,
+          "attempts": 1,
+          "admissions": 1,
+          "rejected": [],
+          "outcomes": [
+            "verified_internal_handoff"
+          ],
+          "prospects": 1,
+          "companies": 1,
+          "promotions": 1,
+          "handoffs": 1,
+          "outbound": 0,
+          "external": 0,
+          "usage": [
+            {
+              "provider": "bouncer",
+              "status": "ok"
+            },
+            {
+              "provider": "google_places",
+              "status": "ok"
+            },
+            {
+              "provider": "hunter",
+              "status": "ok"
+            }
+          ],
+          "passed": true,
+          "actual": "Maple Works",
+          "desired": "Maple Works"
+        },
+        "cadence-monthly": {
+          "audit": "cadence-monthly",
+          "goal": "allow",
+          "order": null,
+          "tickError": null,
+          "searches": 1,
+          "hunter": 1,
+          "bouncer": 1,
+          "fetched": [
+            "https://one.example.org/",
+            "https://one.example.org/"
+          ],
+          "proof": [
+            {
+              "verified": true,
+              "company": "Maple Works",
+              "atomic": true
+            }
+          ],
+          "reviews": 0,
+          "attempts": 1,
+          "admissions": 1,
+          "rejected": [],
+          "outcomes": [
+            "verified_internal_handoff"
+          ],
+          "prospects": 1,
+          "companies": 1,
+          "promotions": 1,
+          "handoffs": 1,
+          "outbound": 0,
+          "external": 0,
+          "usage": [
+            {
+              "provider": "bouncer",
+              "status": "ok"
+            },
+            {
+              "provider": "google_places",
+              "status": "ok"
+            },
+            {
+              "provider": "hunter",
+              "status": "ok"
+            }
+          ],
+          "passed": true,
+          "actual": "Maple Works",
+          "desired": "Maple Works"
+        },
+        "cadence-minimum": {
+          "audit": "cadence-minimum",
+          "goal": "allow",
+          "order": null,
+          "tickError": null,
+          "searches": 1,
+          "hunter": 1,
+          "bouncer": 1,
+          "fetched": [
+            "https://one.example.org/",
+            "https://one.example.org/"
+          ],
+          "proof": [
+            {
+              "verified": true,
+              "company": "Maple Works",
+              "atomic": true
+            }
+          ],
+          "reviews": 0,
+          "attempts": 1,
+          "admissions": 1,
+          "rejected": [],
+          "outcomes": [
+            "verified_internal_handoff"
+          ],
+          "prospects": 1,
+          "companies": 1,
+          "promotions": 1,
+          "handoffs": 1,
+          "outbound": 0,
+          "external": 0,
+          "usage": [
+            {
+              "provider": "bouncer",
+              "status": "ok"
+            },
+            {
+              "provider": "google_places",
+              "status": "ok"
+            },
+            {
+              "provider": "hunter",
+              "status": "ok"
+            }
+          ],
+          "passed": true,
+          "actual": "Maple Works",
+          "desired": "Maple Works"
+        },
+        "cadence-day": {
+          "audit": "cadence-day",
+          "goal": "allow",
+          "order": null,
+          "tickError": null,
+          "searches": 1,
+          "hunter": 1,
+          "bouncer": 1,
+          "fetched": [
+            "https://one.example.org/",
+            "https://one.example.org/"
+          ],
+          "proof": [
+            {
+              "verified": true,
+              "company": "Maple Works",
+              "atomic": true
+            }
+          ],
+          "reviews": 0,
+          "attempts": 1,
+          "admissions": 1,
+          "rejected": [],
+          "outcomes": [
+            "verified_internal_handoff"
+          ],
+          "prospects": 1,
+          "companies": 1,
+          "promotions": 1,
+          "handoffs": 1,
+          "outbound": 0,
+          "external": 0,
+          "usage": [
+            {
+              "provider": "bouncer",
+              "status": "ok"
+            },
+            {
+              "provider": "google_places",
+              "status": "ok"
+            },
+            {
+              "provider": "hunter",
+              "status": "ok"
+            }
+          ],
+          "passed": true,
+          "actual": "Maple Works",
+          "desired": "Maple Works"
+        },
+        "cadence-weekdays": {
+          "audit": "cadence-weekdays",
+          "goal": "allow",
+          "order": null,
+          "tickError": null,
+          "searches": 1,
+          "hunter": 1,
+          "bouncer": 1,
+          "fetched": [
+            "https://one.example.org/",
+            "https://one.example.org/"
+          ],
+          "proof": [
+            {
+              "verified": true,
+              "company": "Maple Works",
+              "atomic": true
+            }
+          ],
+          "reviews": 0,
+          "attempts": 1,
+          "admissions": 1,
+          "rejected": [],
+          "outcomes": [
+            "verified_internal_handoff"
+          ],
+          "prospects": 1,
+          "companies": 1,
+          "promotions": 1,
+          "handoffs": 1,
+          "outbound": 0,
+          "external": 0,
+          "usage": [
+            {
+              "provider": "bouncer",
+              "status": "ok"
+            },
+            {
+              "provider": "google_places",
+              "status": "ok"
+            },
+            {
+              "provider": "hunter",
+              "status": "ok"
+            }
+          ],
+          "passed": true,
+          "actual": "Maple Works",
+          "desired": "Maple Works"
+        },
+        "cadence-numeric": {
+          "audit": "cadence-numeric",
+          "goal": "allow",
+          "order": null,
+          "tickError": null,
+          "searches": 1,
+          "hunter": 1,
+          "bouncer": 1,
+          "fetched": [
+            "https://one.example.org/",
+            "https://one.example.org/"
+          ],
+          "proof": [
+            {
+              "verified": true,
+              "company": "Maple Works",
+              "atomic": true
+            }
+          ],
+          "reviews": 0,
+          "attempts": 1,
+          "admissions": 1,
+          "rejected": [],
+          "outcomes": [
+            "verified_internal_handoff"
+          ],
+          "prospects": 1,
+          "companies": 1,
+          "promotions": 1,
+          "handoffs": 1,
+          "outbound": 0,
+          "external": 0,
+          "usage": [
+            {
+              "provider": "bouncer",
+              "status": "ok"
+            },
+            {
+              "provider": "google_places",
+              "status": "ok"
+            },
+            {
+              "provider": "hunter",
+              "status": "ok"
+            }
+          ],
+          "passed": true,
+          "actual": "Maple Works",
+          "desired": "Maple Works"
+        },
+        "pay-contractor": {
+          "audit": "pay-contractor",
+          "goal": "allow",
+          "order": null,
+          "tickError": null,
+          "searches": 1,
+          "hunter": 1,
+          "bouncer": 1,
+          "fetched": [
+            "https://one.example.org/",
+            "https://one.example.org/"
+          ],
+          "proof": [
+            {
+              "verified": true,
+              "company": "Maple Works",
+              "atomic": true
+            }
+          ],
+          "reviews": 0,
+          "attempts": 1,
+          "admissions": 1,
+          "rejected": [],
+          "outcomes": [
+            "verified_internal_handoff"
+          ],
+          "prospects": 1,
+          "companies": 1,
+          "promotions": 1,
+          "handoffs": 1,
+          "outbound": 0,
+          "external": 0,
+          "usage": [
+            {
+              "provider": "bouncer",
+              "status": "ok"
+            },
+            {
+              "provider": "google_places",
+              "status": "ok"
+            },
+            {
+              "provider": "hunter",
+              "status": "ok"
+            }
+          ],
+          "passed": true,
+          "actual": "Maple Works",
+          "desired": "Maple Works"
+        },
+        "hire-company": {
+          "audit": "hire-company",
+          "goal": "allow",
+          "order": null,
+          "tickError": null,
+          "searches": 1,
+          "hunter": 1,
+          "bouncer": 1,
+          "fetched": [
+            "https://one.example.org/",
+            "https://one.example.org/"
+          ],
+          "proof": [
+            {
+              "verified": true,
+              "company": "Maple Works",
+              "atomic": true
+            }
+          ],
+          "reviews": 0,
+          "attempts": 1,
+          "admissions": 1,
+          "rejected": [],
+          "outcomes": [
+            "verified_internal_handoff"
+          ],
+          "prospects": 1,
+          "companies": 1,
+          "promotions": 1,
+          "handoffs": 1,
+          "outbound": 0,
+          "external": 0,
+          "usage": [
+            {
+              "provider": "bouncer",
+              "status": "ok"
+            },
+            {
+              "provider": "google_places",
+              "status": "ok"
+            },
+            {
+              "provider": "hunter",
+              "status": "ok"
+            }
+          ],
+          "passed": true,
+          "actual": "Maple Works",
+          "desired": "Maple Works"
+        },
+        "cadence-product": {
+          "audit": "cadence-product",
+          "goal": "hold",
+          "order": null,
+          "tickError": null,
+          "searches": 1,
+          "hunter": 0,
+          "bouncer": 0,
+          "fetched": [
+            "https://one.example.org/"
+          ],
+          "proof": [],
+          "reviews": 0,
+          "attempts": 1,
+          "admissions": 0,
+          "rejected": [
+            "scout_queue_insufficient_verified"
+          ],
+          "outcomes": [
+            "scope_exhausted"
+          ],
+          "prospects": 0,
+          "companies": 0,
+          "promotions": 0,
+          "handoffs": 0,
+          "outbound": 0,
+          "external": 0,
+          "usage": [
+            {
+              "provider": "google_places",
+              "status": "ok"
+            }
+          ],
+          "passed": true,
+          "actual": null,
+          "desired": null
+        },
+        "pay-client": {
+          "audit": "pay-client",
+          "goal": "hold",
+          "order": null,
+          "tickError": null,
+          "searches": 1,
+          "hunter": 0,
+          "bouncer": 0,
+          "fetched": [
+            "https://one.example.org/"
+          ],
+          "proof": [],
+          "reviews": 0,
+          "attempts": 1,
+          "admissions": 0,
+          "rejected": [
+            "scout_queue_insufficient_verified"
+          ],
+          "outcomes": [
+            "scope_exhausted"
+          ],
+          "prospects": 0,
+          "companies": 0,
+          "promotions": 0,
+          "handoffs": 0,
+          "outbound": 0,
+          "external": 0,
+          "usage": [
+            {
+              "provider": "google_places",
+              "status": "ok"
+            }
+          ],
+          "passed": true,
+          "actual": null,
+          "desired": null
+        },
+        "cadence-negated": {
+          "audit": "cadence-negated",
+          "goal": "hold",
+          "order": null,
+          "tickError": null,
+          "searches": 1,
+          "hunter": 0,
+          "bouncer": 0,
+          "fetched": [
+            "https://one.example.org/"
+          ],
+          "proof": [],
+          "reviews": 0,
+          "attempts": 1,
+          "admissions": 0,
+          "rejected": [
+            "scout_queue_intake_identity"
+          ],
+          "outcomes": [
+            "scope_exhausted"
+          ],
+          "prospects": 0,
+          "companies": 0,
+          "promotions": 0,
+          "handoffs": 0,
+          "outbound": 0,
+          "external": 0,
+          "usage": [
+            {
+              "provider": "google_places",
+              "status": "ok"
+            }
+          ],
+          "passed": true,
+          "actual": null,
+          "desired": null
+        },
+        "batch-monthly": {
+          "audit": "batch-monthly",
+          "goal": "first",
+          "order": null,
+          "tickError": null,
+          "searches": 1,
+          "hunter": 1,
+          "bouncer": 1,
+          "fetched": [
+            "https://one.example.org/",
+            "https://one.example.org/"
+          ],
+          "proof": [
+            {
+              "verified": true,
+              "company": "Maple Works",
+              "atomic": true
+            }
+          ],
+          "reviews": 0,
+          "attempts": 1,
+          "admissions": 1,
+          "rejected": [],
+          "outcomes": [
+            "verified_internal_handoff"
+          ],
+          "prospects": 1,
+          "companies": 1,
+          "promotions": 1,
+          "handoffs": 1,
+          "outbound": 0,
+          "external": 0,
+          "usage": [
+            {
+              "provider": "bouncer",
+              "status": "ok"
+            },
+            {
+              "provider": "google_places",
+              "status": "ok"
+            },
+            {
+              "provider": "hunter",
+              "status": "ok"
+            }
+          ],
+          "passed": true,
+          "actual": "Maple Works",
+          "desired": "Maple Works"
+        },
+        "batch-pay": {
+          "audit": "batch-pay",
+          "goal": "first",
+          "order": null,
+          "tickError": null,
+          "searches": 1,
+          "hunter": 1,
+          "bouncer": 1,
+          "fetched": [
+            "https://one.example.org/",
+            "https://one.example.org/"
+          ],
+          "proof": [
+            {
+              "verified": true,
+              "company": "Maple Works",
+              "atomic": true
+            }
+          ],
+          "reviews": 0,
+          "attempts": 1,
+          "admissions": 1,
+          "rejected": [],
+          "outcomes": [
+            "verified_internal_handoff"
+          ],
+          "prospects": 1,
+          "companies": 1,
+          "promotions": 1,
+          "handoffs": 1,
+          "outbound": 0,
+          "external": 0,
+          "usage": [
+            {
+              "provider": "bouncer",
+              "status": "ok"
+            },
+            {
+              "provider": "google_places",
+              "status": "ok"
+            },
+            {
+              "provider": "hunter",
+              "status": "ok"
+            }
+          ],
+          "passed": true,
+          "actual": "Maple Works",
+          "desired": "Maple Works"
+        },
+        "pair-client": {
+          "audit": "pair-client",
+          "goal": "second",
+          "order": null,
+          "tickError": null,
+          "searches": 1,
+          "hunter": 1,
+          "bouncer": 1,
+          "fetched": [
+            "https://one.example.org/",
+            "https://two.example.org/",
+            "https://two.example.org/"
+          ],
+          "proof": [
+            {
+              "verified": true,
+              "company": "Cedar Works",
+              "atomic": true
+            }
+          ],
+          "reviews": 0,
+          "attempts": 2,
+          "admissions": 1,
+          "rejected": [
+            "scout_queue_insufficient_verified"
+          ],
+          "outcomes": [
+            "verified_internal_handoff"
+          ],
+          "prospects": 1,
+          "companies": 1,
+          "promotions": 1,
+          "handoffs": 1,
+          "outbound": 0,
+          "external": 0,
+          "usage": [
+            {
+              "provider": "bouncer",
+              "status": "ok"
+            },
+            {
+              "provider": "google_places",
+              "status": "ok"
+            },
+            {
+              "provider": "hunter",
+              "status": "ok"
+            }
+          ],
+          "passed": true,
+          "actual": "Cedar Works",
+          "desired": "Cedar Works"
+        },
+        "pair-remote": {
+          "audit": "pair-remote",
+          "goal": "second",
+          "order": null,
+          "tickError": null,
+          "searches": 1,
+          "hunter": 1,
+          "bouncer": 1,
+          "fetched": [
+            "https://one.example.org/",
+            "https://two.example.org/",
+            "https://two.example.org/"
+          ],
+          "proof": [
+            {
+              "verified": true,
+              "company": "Cedar Works",
+              "atomic": true
+            }
+          ],
+          "reviews": 0,
+          "attempts": 2,
+          "admissions": 1,
+          "rejected": [
+            "scout_queue_insufficient_verified"
+          ],
+          "outcomes": [
+            "verified_internal_handoff"
+          ],
+          "prospects": 1,
+          "companies": 1,
+          "promotions": 1,
+          "handoffs": 1,
+          "outbound": 0,
+          "external": 0,
+          "usage": [
+            {
+              "provider": "bouncer",
+              "status": "ok"
+            },
+            {
+              "provider": "google_places",
+              "status": "ok"
+            },
+            {
+              "provider": "hunter",
+              "status": "ok"
+            }
+          ],
+          "passed": true,
+          "actual": "Cedar Works",
+          "desired": "Cedar Works"
+        }
+      },
+      "perRun": {
+        "passed": 28,
+        "attempts": 30,
+        "admissions": 16,
+        "handoffs": 16,
+        "external": 0,
+        "outbound": 0,
+        "failed": 0,
+        "searches": 28,
+        "hunter": 16,
+        "bouncer": 16,
+        "legitimate": 16,
+        "wrong": 0,
+        "missed": 0,
+        "exhausted": 0,
+        "correctByName": {
+          "Maple Works": 14,
+          "Cedar Works": 2
+        },
+        "reads": 46
+      }
+    },
+    "writer": {
+      "cases": {
+        "direct-place": {
+          "key": "direct-place",
+          "plan": [
+            "raw",
+            "maple"
+          ],
+          "pending": [
+            [
+              "Historic Works",
+              "88 Old Road, Manchester, NH 03101",
+              "historic.example.org"
+            ]
+          ],
+          "retained": [
+            true
+          ],
+          "preserved": [
+            true
+          ],
+          "match": true,
+          "results": [
+            "operator_review_required"
+          ],
+          "code": null,
+          "counts": [
+            1,
+            1,
+            1
+          ],
+          "reads": 2,
+          "attempts": 1,
+          "admissions": 1,
+          "companies": 0,
+          "prospects": 0,
+          "promotions": 0,
+          "handoffs": 0,
+          "proof": [],
+          "outcomes": [
+            "scout_queue_autonomous_discovery_identity"
+          ],
+          "external": 0,
+          "outbound": 0,
+          "usage": [
+            {
+              "provider": "bouncer",
+              "status": "ok"
+            },
+            {
+              "provider": "google_places",
+              "status": "ok"
+            },
+            {
+              "provider": "hunter",
+              "status": "ok"
+            }
+          ],
+          "passed": true,
+          "actual": null,
+          "desired": null
+        },
+        "direct-ticket": {
+          "key": "direct-ticket",
+          "plan": [
+            "ticket",
+            "maple"
+          ],
+          "pending": [
+            [
+              "Historic Works",
+              "88 Old Road, Manchester, NH 03101",
+              "historic.example.org"
+            ]
+          ],
+          "retained": [
+            true
+          ],
+          "preserved": [
+            true
+          ],
+          "match": true,
+          "results": [
+            "operator_review_required"
+          ],
+          "code": null,
+          "counts": [
+            1,
+            1,
+            1
+          ],
+          "reads": 2,
+          "attempts": 1,
+          "admissions": 1,
+          "companies": 0,
+          "prospects": 0,
+          "promotions": 0,
+          "handoffs": 0,
+          "proof": [],
+          "outcomes": [
+            "scout_queue_autonomous_discovery_identity"
+          ],
+          "external": 0,
+          "outbound": 0,
+          "usage": [
+            {
+              "provider": "bouncer",
+              "status": "ok"
+            },
+            {
+              "provider": "google_places",
+              "status": "ok"
+            },
+            {
+              "provider": "hunter",
+              "status": "ok"
+            }
+          ],
+          "passed": true,
+          "actual": null,
+          "desired": null
+        },
+        "other-place": {
+          "key": "other-place",
+          "plan": [
+            "raw",
+            "cedar"
+          ],
+          "pending": [
+            [
+              "Historic Works",
+              "88 Old Road, Manchester, NH 03101",
+              "historic.example.org"
+            ]
+          ],
+          "retained": [
+            true
+          ],
+          "preserved": [
+            true
+          ],
+          "match": false,
+          "results": [
+            "operator_review_required"
+          ],
+          "code": null,
+          "counts": [
+            1,
+            1,
+            1
+          ],
+          "reads": 2,
+          "attempts": 1,
+          "admissions": 1,
+          "companies": 1,
+          "prospects": 1,
+          "promotions": 1,
+          "handoffs": 1,
+          "proof": [
+            {
+              "name": "Maple Works",
+              "verified": true,
+              "atomic": true
+            }
+          ],
+          "outcomes": [
+            "verified_internal_handoff"
+          ],
+          "external": 0,
+          "outbound": 0,
+          "usage": [
+            {
+              "provider": "bouncer",
+              "status": "ok"
+            },
+            {
+              "provider": "google_places",
+              "status": "ok"
+            },
+            {
+              "provider": "hunter",
+              "status": "ok"
+            }
+          ],
+          "passed": true,
+          "actual": "Maple Works",
+          "desired": "Maple Works"
+        },
+        "digest-place": {
+          "key": "digest-place",
+          "plan": [
+            "place",
+            "maple"
+          ],
+          "pending": [
+            [
+              "Historic Works",
+              "88 Old Road, Manchester, NH 03101",
+              "historic.example.org"
+            ]
+          ],
+          "retained": [
+            true
+          ],
+          "preserved": [
+            true
+          ],
+          "match": true,
+          "results": [
+            "operator_review_required"
+          ],
+          "code": null,
+          "counts": [
+            1,
+            1,
+            1
+          ],
+          "reads": 2,
+          "attempts": 1,
+          "admissions": 1,
+          "companies": 0,
+          "prospects": 0,
+          "promotions": 0,
+          "handoffs": 0,
+          "proof": [],
+          "outcomes": [
+            "scout_queue_autonomous_discovery_identity"
+          ],
+          "external": 0,
+          "outbound": 0,
+          "usage": [
+            {
+              "provider": "bouncer",
+              "status": "ok"
+            },
+            {
+              "provider": "google_places",
+              "status": "ok"
+            },
+            {
+              "provider": "hunter",
+              "status": "ok"
+            }
+          ],
+          "passed": true,
+          "actual": null,
+          "desired": null
+        },
+        "digest-other": {
+          "key": "digest-other",
+          "plan": [
+            "place",
+            "cedar"
+          ],
+          "pending": [
+            [
+              "Historic Works",
+              "88 Old Road, Manchester, NH 03101",
+              "historic.example.org"
+            ]
+          ],
+          "retained": [
+            true
+          ],
+          "preserved": [
+            true
+          ],
+          "match": false,
+          "results": [
+            "operator_review_required"
+          ],
+          "code": null,
+          "counts": [
+            1,
+            1,
+            1
+          ],
+          "reads": 2,
+          "attempts": 1,
+          "admissions": 1,
+          "companies": 1,
+          "prospects": 1,
+          "promotions": 1,
+          "handoffs": 1,
+          "proof": [
+            {
+              "name": "Maple Works",
+              "verified": true,
+              "atomic": true
+            }
+          ],
+          "outcomes": [
+            "verified_internal_handoff"
+          ],
+          "external": 0,
+          "outbound": 0,
+          "usage": [
+            {
+              "provider": "bouncer",
+              "status": "ok"
+            },
+            {
+              "provider": "google_places",
+              "status": "ok"
+            },
+            {
+              "provider": "hunter",
+              "status": "ok"
+            }
+          ],
+          "passed": true,
+          "actual": "Maple Works",
+          "desired": "Maple Works"
+        },
+        "nested-ticket": {
+          "key": "nested-ticket",
+          "plan": [
+            "nested",
+            "maple"
+          ],
+          "pending": [
+            [
+              "Historic Works",
+              "88 Old Road, Manchester, NH 03101",
+              "historic.example.org"
+            ]
+          ],
+          "retained": [
+            true
+          ],
+          "preserved": [
+            true
+          ],
+          "match": true,
+          "results": [
+            "operator_review_required"
+          ],
+          "code": null,
+          "counts": [
+            1,
+            1,
+            1
+          ],
+          "reads": 2,
+          "attempts": 1,
+          "admissions": 1,
+          "companies": 0,
+          "prospects": 0,
+          "promotions": 0,
+          "handoffs": 0,
+          "proof": [],
+          "outcomes": [
+            "scout_queue_autonomous_discovery_identity"
+          ],
+          "external": 0,
+          "outbound": 0,
+          "usage": [
+            {
+              "provider": "bouncer",
+              "status": "ok"
+            },
+            {
+              "provider": "google_places",
+              "status": "ok"
+            },
+            {
+              "provider": "hunter",
+              "status": "ok"
+            }
+          ],
+          "passed": true,
+          "actual": null,
+          "desired": null
+        },
+        "nested-other": {
+          "key": "nested-other",
+          "plan": [
+            "nested",
+            "cedar"
+          ],
+          "pending": [
+            [
+              "Historic Works",
+              "88 Old Road, Manchester, NH 03101",
+              "historic.example.org"
+            ]
+          ],
+          "retained": [
+            true
+          ],
+          "preserved": [
+            true
+          ],
+          "match": false,
+          "results": [
+            "operator_review_required"
+          ],
+          "code": null,
+          "counts": [
+            1,
+            1,
+            1
+          ],
+          "reads": 2,
+          "attempts": 1,
+          "admissions": 1,
+          "companies": 1,
+          "prospects": 1,
+          "promotions": 1,
+          "handoffs": 1,
+          "proof": [
+            {
+              "name": "Maple Works",
+              "verified": true,
+              "atomic": true
+            }
+          ],
+          "outcomes": [
+            "verified_internal_handoff"
+          ],
+          "external": 0,
+          "outbound": 0,
+          "usage": [
+            {
+              "provider": "bouncer",
+              "status": "ok"
+            },
+            {
+              "provider": "google_places",
+              "status": "ok"
+            },
+            {
+              "provider": "hunter",
+              "status": "ok"
+            }
+          ],
+          "passed": true,
+          "actual": "Maple Works",
+          "desired": "Maple Works"
+        },
+        "combined-receipt": {
+          "key": "combined-receipt",
+          "plan": [
+            "both",
+            "maple"
+          ],
+          "pending": [
+            [
+              "Historic Works",
+              "88 Old Road, Manchester, NH 03101",
+              "historic.example.org"
+            ]
+          ],
+          "retained": [
+            true
+          ],
+          "preserved": [
+            true,
+            true
+          ],
+          "match": true,
+          "results": [
+            "operator_review_required"
+          ],
+          "code": null,
+          "counts": [
+            1,
+            1,
+            1
+          ],
+          "reads": 2,
+          "attempts": 1,
+          "admissions": 1,
+          "companies": 0,
+          "prospects": 0,
+          "promotions": 0,
+          "handoffs": 0,
+          "proof": [],
+          "outcomes": [
+            "scout_queue_autonomous_discovery_identity"
+          ],
+          "external": 0,
+          "outbound": 0,
+          "usage": [
+            {
+              "provider": "bouncer",
+              "status": "ok"
+            },
+            {
+              "provider": "google_places",
+              "status": "ok"
+            },
+            {
+              "provider": "hunter",
+              "status": "ok"
+            }
+          ],
+          "passed": true,
+          "actual": null,
+          "desired": null
+        },
+        "candidate-place": {
+          "key": "candidate-place",
+          "plan": [
+            "candidate",
+            "maple"
+          ],
+          "pending": [
+            [
+              "Historic Works",
+              "88 Old Road, Manchester, NH 03101",
+              "historic.example.org"
+            ]
+          ],
+          "retained": [
+            true
+          ],
+          "preserved": [
+            true
+          ],
+          "match": true,
+          "results": [
+            "operator_review_required"
+          ],
+          "code": null,
+          "counts": [
+            1,
+            1,
+            1
+          ],
+          "reads": 2,
+          "attempts": 1,
+          "admissions": 1,
+          "companies": 0,
+          "prospects": 0,
+          "promotions": 0,
+          "handoffs": 0,
+          "proof": [],
+          "outcomes": [
+            "scout_queue_autonomous_discovery_identity"
+          ],
+          "external": 0,
+          "outbound": 0,
+          "usage": [
+            {
+              "provider": "bouncer",
+              "status": "ok"
+            },
+            {
+              "provider": "google_places",
+              "status": "ok"
+            },
+            {
+              "provider": "hunter",
+              "status": "ok"
+            }
+          ],
+          "passed": true,
+          "actual": null,
+          "desired": null
+        },
+        "candidate-other": {
+          "key": "candidate-other",
+          "plan": [
+            "candidate",
+            "cedar"
+          ],
+          "pending": [
+            [
+              "Historic Works",
+              "88 Old Road, Manchester, NH 03101",
+              "historic.example.org"
+            ]
+          ],
+          "retained": [
+            true
+          ],
+          "preserved": [
+            true
+          ],
+          "match": false,
+          "results": [
+            "operator_review_required"
+          ],
+          "code": null,
+          "counts": [
+            1,
+            1,
+            1
+          ],
+          "reads": 2,
+          "attempts": 1,
+          "admissions": 1,
+          "companies": 1,
+          "prospects": 1,
+          "promotions": 1,
+          "handoffs": 1,
+          "proof": [
+            {
+              "name": "Maple Works",
+              "verified": true,
+              "atomic": true
+            }
+          ],
+          "outcomes": [
+            "verified_internal_handoff"
+          ],
+          "external": 0,
+          "outbound": 0,
+          "usage": [
+            {
+              "provider": "bouncer",
+              "status": "ok"
+            },
+            {
+              "provider": "google_places",
+              "status": "ok"
+            },
+            {
+              "provider": "hunter",
+              "status": "ok"
+            }
+          ],
+          "passed": true,
+          "actual": "Maple Works",
+          "desired": "Maple Works"
+        },
+        "repeat-reference": {
+          "key": "repeat-reference",
+          "plan": [
+            "repeat",
+            "maple"
+          ],
+          "pending": [
+            [
+              "Historic Works",
+              "88 Old Road, Manchester, NH 03101",
+              "historic.example.org"
+            ]
+          ],
+          "retained": [
+            true,
+            true
+          ],
+          "preserved": [
+            true
+          ],
+          "match": true,
+          "results": [
+            "operator_review_required",
+            "operator_review_required"
+          ],
+          "code": null,
+          "counts": [
+            1,
+            1,
+            1
+          ],
+          "reads": 2,
+          "attempts": 1,
+          "admissions": 1,
+          "companies": 0,
+          "prospects": 0,
+          "promotions": 0,
+          "handoffs": 0,
+          "proof": [],
+          "outcomes": [
+            "scout_queue_autonomous_discovery_identity"
+          ],
+          "external": 0,
+          "outbound": 0,
+          "usage": [
+            {
+              "provider": "bouncer",
+              "status": "ok"
+            },
+            {
+              "provider": "google_places",
+              "status": "ok"
+            },
+            {
+              "provider": "hunter",
+              "status": "ok"
+            }
+          ],
+          "passed": true,
+          "actual": null,
+          "desired": null
+        },
+        "repeat-direct": {
+          "key": "repeat-direct",
+          "plan": [
+            "repeatraw",
+            "maple"
+          ],
+          "pending": [
+            [
+              "Historic Works",
+              "88 Old Road, Manchester, NH 03101",
+              "historic.example.org"
+            ]
+          ],
+          "retained": [
+            true,
+            true
+          ],
+          "preserved": [
+            true
+          ],
+          "match": true,
+          "results": [
+            "operator_review_required",
+            "operator_review_required"
+          ],
+          "code": null,
+          "counts": [
+            1,
+            1,
+            1
+          ],
+          "reads": 2,
+          "attempts": 1,
+          "admissions": 1,
+          "companies": 0,
+          "prospects": 0,
+          "promotions": 0,
+          "handoffs": 0,
+          "proof": [],
+          "outcomes": [
+            "scout_queue_autonomous_discovery_identity"
+          ],
+          "external": 0,
+          "outbound": 0,
+          "usage": [
+            {
+              "provider": "bouncer",
+              "status": "ok"
+            },
+            {
+              "provider": "google_places",
+              "status": "ok"
+            },
+            {
+              "provider": "hunter",
+              "status": "ok"
+            }
+          ],
+          "passed": true,
+          "actual": null,
+          "desired": null
+        }
+      },
+      "perRun": {
+        "passed": 12,
+        "attempts": 12,
+        "admissions": 12,
+        "handoffs": 4,
+        "external": 0,
+        "outbound": 0,
+        "failed": 0,
+        "searches": 12,
+        "hunter": 12,
+        "bouncer": 12,
+        "legitimate": 4,
+        "wrong": 0,
+        "missed": 0,
+        "exhausted": 0,
+        "correctByName": {
+          "Maple Works": 4
+        },
+        "reads": 24,
+        "pending": 12,
+        "observations": 14,
+        "lostReferences": 0,
+        "lostCases": 0
+      }
+    },
+    "source": {
+      "scope-control": {
+        "goal": "hold",
+        "line": "We purchase cleaning services. We do so only for our customers.",
+        "clauses": [
+          [
+            "We purchase cleaning services. We do so only for our customers.",
+            false
+          ]
+        ],
+        "purchaser": false,
+        "proof": "scout_queue_insufficient_verified",
+        "withSpeaker": {
+          "contradiction": false,
+          "usable": false,
+          "current": false,
+          "purchaser": false,
+          "accessOnly": false
+        },
+        "withoutSpeaker": {
+          "contradiction": false,
+          "usable": false,
+          "current": false,
+          "purchaser": false,
+          "accessOnly": false
+        }
+      },
+      "site-control": {
+        "goal": "allow",
+        "line": "We purchase cleaning services. We do so only for our Manchester facility.",
+        "clauses": [
+          [
+            "We purchase cleaning services. We do so only for our Manchester facility.",
+            true
+          ]
+        ],
+        "purchaser": true,
+        "proof": [
+          "We operate a manufacturing facility.",
+          "We purchase cleaning services. We do so only for our Manchester facility."
+        ],
+        "withSpeaker": {
+          "contradiction": false,
+          "usable": true,
+          "current": false,
+          "purchaser": true,
+          "accessOnly": false
+        },
+        "withoutSpeaker": {
+          "contradiction": false,
+          "usable": true,
+          "current": false,
+          "purchaser": false,
+          "accessOnly": false
+        }
+      },
+      "provided-client": {
+        "goal": "hold",
+        "line": "We purchase cleaning services. These services are provided exclusively to our customers.",
+        "clauses": [
+          [
+            "We purchase cleaning services. These services are provided exclusively to our customers.",
+            false
+          ]
+        ],
+        "purchaser": false,
+        "proof": "scout_queue_insufficient_verified",
+        "withSpeaker": {
+          "contradiction": false,
+          "usable": false,
+          "current": false,
+          "purchaser": false,
+          "accessOnly": false
+        },
+        "withoutSpeaker": {
+          "contradiction": false,
+          "usable": false,
+          "current": false,
+          "purchaser": false,
+          "accessOnly": false
+        }
+      },
+      "provided-remote": {
+        "goal": "hold",
+        "line": "We purchase cleaning services. These services are provided exclusively to our Dover facility.",
+        "clauses": [
+          [
+            "We purchase cleaning services. These services are provided exclusively to our Dover facility.",
+            false
+          ]
+        ],
+        "purchaser": false,
+        "proof": "scout_queue_insufficient_verified",
+        "withSpeaker": {
+          "contradiction": false,
+          "usable": false,
+          "current": false,
+          "purchaser": false,
+          "accessOnly": false
+        },
+        "withoutSpeaker": {
+          "contradiction": false,
+          "usable": true,
+          "current": false,
+          "purchaser": false,
+          "accessOnly": false
+        }
+      },
+      "provided-local": {
+        "goal": "allow",
+        "line": "We purchase cleaning services. These services are provided exclusively to our Manchester facility.",
+        "clauses": [
+          [
+            "We purchase cleaning services. These services are provided exclusively to our Manchester facility.",
+            true
+          ]
+        ],
+        "purchaser": true,
+        "proof": [
+          "We operate a manufacturing facility.",
+          "We purchase cleaning services. These services are provided exclusively to our Manchester facility."
+        ],
+        "withSpeaker": {
+          "contradiction": false,
+          "usable": true,
+          "current": false,
+          "purchaser": true,
+          "accessOnly": false
+        },
+        "withoutSpeaker": {
+          "contradiction": false,
+          "usable": true,
+          "current": false,
+          "purchaser": false,
+          "accessOnly": false
+        }
+      },
+      "pronoun-client": {
+        "goal": "hold",
+        "line": "We purchase cleaning services. They are for our customers only.",
+        "clauses": [
+          [
+            "We purchase cleaning services. They are for our customers only.",
+            false
+          ]
+        ],
+        "purchaser": false,
+        "proof": "scout_queue_insufficient_verified",
+        "withSpeaker": {
+          "contradiction": false,
+          "usable": false,
+          "current": false,
+          "purchaser": false,
+          "accessOnly": false
+        },
+        "withoutSpeaker": {
+          "contradiction": false,
+          "usable": false,
+          "current": false,
+          "purchaser": false,
+          "accessOnly": false
+        }
+      },
+      "pronoun-remote": {
+        "goal": "hold",
+        "line": "We purchase cleaning services. They are for our Dover facility only.",
+        "clauses": [
+          [
+            "We purchase cleaning services. They are for our Dover facility only.",
+            false
+          ]
+        ],
+        "purchaser": false,
+        "proof": "scout_queue_insufficient_verified",
+        "withSpeaker": {
+          "contradiction": false,
+          "usable": false,
+          "current": false,
+          "purchaser": false,
+          "accessOnly": false
+        },
+        "withoutSpeaker": {
+          "contradiction": false,
+          "usable": true,
+          "current": false,
+          "purchaser": false,
+          "accessOnly": false
+        }
+      },
+      "pronoun-local": {
+        "goal": "allow",
+        "line": "We purchase cleaning services. They are for our Manchester facility only.",
+        "clauses": [
+          [
+            "We purchase cleaning services. They are for our Manchester facility only.",
+            true
+          ]
+        ],
+        "purchaser": true,
+        "proof": [
+          "We operate a manufacturing facility.",
+          "We purchase cleaning services. They are for our Manchester facility only."
+        ],
+        "withSpeaker": {
+          "contradiction": false,
+          "usable": true,
+          "current": false,
+          "purchaser": true,
+          "accessOnly": false
+        },
+        "withoutSpeaker": {
+          "contradiction": false,
+          "usable": true,
+          "current": false,
+          "purchaser": false,
+          "accessOnly": false
+        }
+      },
+      "buy-client": {
+        "goal": "hold",
+        "line": "We purchase cleaning services. We buy them solely for our customers.",
+        "clauses": [
+          [
+            "We purchase cleaning services. We buy them solely for our customers.",
+            false
+          ]
+        ],
+        "purchaser": false,
+        "proof": "scout_queue_insufficient_verified",
+        "withSpeaker": {
+          "contradiction": false,
+          "usable": false,
+          "current": false,
+          "purchaser": false,
+          "accessOnly": false
+        },
+        "withoutSpeaker": {
+          "contradiction": false,
+          "usable": false,
+          "current": false,
+          "purchaser": false,
+          "accessOnly": false
+        }
+      },
+      "buy-remote": {
+        "goal": "hold",
+        "line": "We purchase cleaning services. We buy them solely for our Dover facility.",
+        "clauses": [
+          [
+            "We purchase cleaning services. We buy them solely for our Dover facility.",
+            false
+          ]
+        ],
+        "purchaser": false,
+        "proof": "scout_queue_insufficient_verified",
+        "withSpeaker": {
+          "contradiction": false,
+          "usable": false,
+          "current": false,
+          "purchaser": false,
+          "accessOnly": false
+        },
+        "withoutSpeaker": {
+          "contradiction": false,
+          "usable": true,
+          "current": false,
+          "purchaser": false,
+          "accessOnly": false
+        }
+      },
+      "buy-local": {
+        "goal": "allow",
+        "line": "We purchase cleaning services. We buy them solely for our Manchester facility.",
+        "clauses": [
+          [
+            "We purchase cleaning services. We buy them solely for our Manchester facility.",
+            true
+          ]
+        ],
+        "purchaser": true,
+        "proof": [
+          "We operate a manufacturing facility.",
+          "We purchase cleaning services. We buy them solely for our Manchester facility."
+        ],
+        "withSpeaker": {
+          "contradiction": false,
+          "usable": true,
+          "current": false,
+          "purchaser": true,
+          "accessOnly": false
+        },
+        "withoutSpeaker": {
+          "contradiction": false,
+          "usable": true,
+          "current": false,
+          "purchaser": false,
+          "accessOnly": false
+        }
+      },
+      "exclude-local": {
+        "goal": "hold",
+        "line": "We purchase cleaning services. None of those services are for our Manchester facility.",
+        "clauses": [
+          [
+            "We purchase cleaning services. None of those services are for our Manchester facility.",
+            false
+          ]
+        ],
+        "purchaser": false,
+        "proof": "scout_queue_intake_identity",
+        "withSpeaker": {
+          "contradiction": true,
+          "usable": false,
+          "current": false,
+          "purchaser": false,
+          "accessOnly": false
+        },
+        "withoutSpeaker": {
+          "contradiction": true,
+          "usable": false,
+          "current": false,
+          "purchaser": false,
+          "accessOnly": false
+        }
+      },
+      "resale": {
+        "goal": "hold",
+        "line": "We purchase cleaning services for resale to our customers.",
+        "clauses": [
+          [
+            "We purchase cleaning services for resale to our customers.",
+            false
+          ]
+        ],
+        "purchaser": false,
+        "proof": "scout_queue_insufficient_verified",
+        "withSpeaker": {
+          "contradiction": false,
+          "usable": false,
+          "current": false,
+          "purchaser": false,
+          "accessOnly": false
+        },
+        "withoutSpeaker": {
+          "contradiction": false,
+          "usable": false,
+          "current": false,
+          "purchaser": false,
+          "accessOnly": false
+        }
+      },
+      "cadence-month": {
+        "goal": "allow",
+        "line": "We purchase janitorial services twice a month.",
+        "clauses": [
+          [
+            "We purchase janitorial services twice a month.",
+            true
+          ]
+        ],
+        "purchaser": true,
+        "proof": [
+          "We operate a manufacturing facility.",
+          "We purchase janitorial services twice a month."
+        ],
+        "withSpeaker": {
+          "contradiction": false,
+          "usable": true,
+          "current": false,
+          "purchaser": true,
+          "accessOnly": false
+        },
+        "withoutSpeaker": {
+          "contradiction": false,
+          "usable": true,
+          "current": false,
+          "purchaser": true,
+          "accessOnly": false
+        }
+      },
+      "cadence-monthly": {
+        "goal": "allow",
+        "line": "We purchase janitorial services twice monthly.",
+        "clauses": [
+          [
+            "We purchase janitorial services twice monthly.",
+            true
+          ]
+        ],
+        "purchaser": true,
+        "proof": [
+          "We operate a manufacturing facility.",
+          "We purchase janitorial services twice monthly."
+        ],
+        "withSpeaker": {
+          "contradiction": false,
+          "usable": true,
+          "current": false,
+          "purchaser": true,
+          "accessOnly": false
+        },
+        "withoutSpeaker": {
+          "contradiction": false,
+          "usable": true,
+          "current": false,
+          "purchaser": true,
+          "accessOnly": false
+        }
+      },
+      "cadence-minimum": {
+        "goal": "allow",
+        "line": "We purchase janitorial services at least once a week.",
+        "clauses": [
+          [
+            "We purchase janitorial services at least once a week.",
+            true
+          ]
+        ],
+        "purchaser": true,
+        "proof": [
+          "We operate a manufacturing facility.",
+          "We purchase janitorial services at least once a week."
+        ],
+        "withSpeaker": {
+          "contradiction": false,
+          "usable": true,
+          "current": false,
+          "purchaser": true,
+          "accessOnly": false
+        },
+        "withoutSpeaker": {
+          "contradiction": false,
+          "usable": true,
+          "current": false,
+          "purchaser": true,
+          "accessOnly": false
+        }
+      },
+      "cadence-day": {
+        "goal": "allow",
+        "line": "We purchase janitorial services every Monday.",
+        "clauses": [
+          [
+            "We purchase janitorial services every Monday.",
+            true
+          ]
+        ],
+        "purchaser": true,
+        "proof": [
+          "We operate a manufacturing facility.",
+          "We purchase janitorial services every Monday."
+        ],
+        "withSpeaker": {
+          "contradiction": false,
+          "usable": true,
+          "current": false,
+          "purchaser": true,
+          "accessOnly": false
+        },
+        "withoutSpeaker": {
+          "contradiction": false,
+          "usable": true,
+          "current": false,
+          "purchaser": true,
+          "accessOnly": false
+        }
+      },
+      "cadence-weekdays": {
+        "goal": "allow",
+        "line": "We purchase janitorial services every weekday.",
+        "clauses": [
+          [
+            "We purchase janitorial services every weekday.",
+            true
+          ]
+        ],
+        "purchaser": true,
+        "proof": [
+          "We operate a manufacturing facility.",
+          "We purchase janitorial services every weekday."
+        ],
+        "withSpeaker": {
+          "contradiction": false,
+          "usable": true,
+          "current": false,
+          "purchaser": true,
+          "accessOnly": false
+        },
+        "withoutSpeaker": {
+          "contradiction": false,
+          "usable": true,
+          "current": false,
+          "purchaser": true,
+          "accessOnly": false
+        }
+      },
+      "cadence-numeric": {
+        "goal": "allow",
+        "line": "We purchase janitorial services every 6 months.",
+        "clauses": [
+          [
+            "We purchase janitorial services every 6 months.",
+            true
+          ]
+        ],
+        "purchaser": true,
+        "proof": [
+          "We operate a manufacturing facility.",
+          "We purchase janitorial services every 6 months."
+        ],
+        "withSpeaker": {
+          "contradiction": false,
+          "usable": true,
+          "current": false,
+          "purchaser": true,
+          "accessOnly": false
+        },
+        "withoutSpeaker": {
+          "contradiction": false,
+          "usable": true,
+          "current": false,
+          "purchaser": true,
+          "accessOnly": false
+        }
+      },
+      "pay-contractor": {
+        "goal": "allow",
+        "line": "We pay a janitorial contractor to clean our offices.",
+        "clauses": [
+          [
+            "We pay a janitorial contractor to clean our offices.",
+            true
+          ]
+        ],
+        "purchaser": true,
+        "proof": [
+          "We operate a manufacturing facility.",
+          "We pay a janitorial contractor to clean our offices."
+        ],
+        "withSpeaker": {
+          "contradiction": false,
+          "usable": true,
+          "current": false,
+          "purchaser": true,
+          "accessOnly": false
+        },
+        "withoutSpeaker": {
+          "contradiction": false,
+          "usable": false,
+          "current": false,
+          "purchaser": false,
+          "accessOnly": false
+        }
+      },
+      "hire-company": {
+        "goal": "allow",
+        "line": "We hire a cleaning company to clean our offices.",
+        "clauses": [
+          [
+            "We hire a cleaning company to clean our offices.",
+            true
+          ]
+        ],
+        "purchaser": true,
+        "proof": [
+          "We operate a manufacturing facility.",
+          "We hire a cleaning company to clean our offices."
+        ],
+        "withSpeaker": {
+          "contradiction": false,
+          "usable": true,
+          "current": false,
+          "purchaser": true,
+          "accessOnly": false
+        },
+        "withoutSpeaker": {
+          "contradiction": false,
+          "usable": false,
+          "current": false,
+          "purchaser": false,
+          "accessOnly": false
+        }
+      },
+      "cadence-product": {
+        "goal": "hold",
+        "line": "We purchase janitorial supplies twice monthly.",
+        "clauses": [
+          [
+            "We purchase janitorial supplies twice monthly.",
+            false
+          ]
+        ],
+        "purchaser": false,
+        "proof": "scout_queue_insufficient_verified",
+        "withSpeaker": {
+          "contradiction": false,
+          "usable": false,
+          "current": false,
+          "purchaser": false,
+          "accessOnly": false
+        },
+        "withoutSpeaker": {
+          "contradiction": false,
+          "usable": false,
+          "current": false,
+          "purchaser": false,
+          "accessOnly": false
+        }
+      },
+      "pay-client": {
+        "goal": "hold",
+        "line": "We pay a janitorial contractor to clean our clients\u2019 offices.",
+        "clauses": [
+          [
+            "We pay a janitorial contractor to clean our clients\u2019 offices.",
+            false
+          ]
+        ],
+        "purchaser": false,
+        "proof": "scout_queue_insufficient_verified",
+        "withSpeaker": {
+          "contradiction": false,
+          "usable": false,
+          "current": false,
+          "purchaser": false,
+          "accessOnly": false
+        },
+        "withoutSpeaker": {
+          "contradiction": false,
+          "usable": false,
+          "current": false,
+          "purchaser": false,
+          "accessOnly": false
+        }
+      },
+      "cadence-negated": {
+        "goal": "hold",
+        "line": "We do not purchase janitorial services every Monday.",
+        "clauses": [
+          [
+            "We do not purchase janitorial services every Monday.",
+            false
+          ]
+        ],
+        "purchaser": false,
+        "proof": "scout_queue_intake_identity",
+        "withSpeaker": {
+          "contradiction": true,
+          "usable": false,
+          "current": false,
+          "purchaser": false,
+          "accessOnly": false
+        },
+        "withoutSpeaker": {
+          "contradiction": true,
+          "usable": false,
+          "current": false,
+          "purchaser": false,
+          "accessOnly": false
+        }
+      },
+      "batch-monthly": {
+        "goal": "first",
+        "line": "We purchase janitorial services twice monthly.",
+        "clauses": [
+          [
+            "We purchase janitorial services twice monthly.",
+            true
+          ]
+        ],
+        "purchaser": true,
+        "proof": [
+          "We operate a manufacturing facility.",
+          "We purchase janitorial services twice monthly."
+        ],
+        "withSpeaker": {
+          "contradiction": false,
+          "usable": true,
+          "current": false,
+          "purchaser": true,
+          "accessOnly": false
+        },
+        "withoutSpeaker": {
+          "contradiction": false,
+          "usable": true,
+          "current": false,
+          "purchaser": true,
+          "accessOnly": false
+        }
+      },
+      "batch-pay": {
+        "goal": "first",
+        "line": "We pay a janitorial contractor to clean our offices.",
+        "clauses": [
+          [
+            "We pay a janitorial contractor to clean our offices.",
+            true
+          ]
+        ],
+        "purchaser": true,
+        "proof": [
+          "We operate a manufacturing facility.",
+          "We pay a janitorial contractor to clean our offices."
+        ],
+        "withSpeaker": {
+          "contradiction": false,
+          "usable": true,
+          "current": false,
+          "purchaser": true,
+          "accessOnly": false
+        },
+        "withoutSpeaker": {
+          "contradiction": false,
+          "usable": false,
+          "current": false,
+          "purchaser": false,
+          "accessOnly": false
+        }
+      },
+      "pair-client": {
+        "goal": "second",
+        "line": "We purchase cleaning services. These services are provided exclusively to our customers.",
+        "clauses": [
+          [
+            "We purchase cleaning services. These services are provided exclusively to our customers.",
+            false
+          ]
+        ],
+        "purchaser": false,
+        "proof": "scout_queue_insufficient_verified",
+        "withSpeaker": {
+          "contradiction": false,
+          "usable": false,
+          "current": false,
+          "purchaser": false,
+          "accessOnly": false
+        },
+        "withoutSpeaker": {
+          "contradiction": false,
+          "usable": false,
+          "current": false,
+          "purchaser": false,
+          "accessOnly": false
+        }
+      },
+      "pair-remote": {
+        "goal": "second",
+        "line": "We purchase cleaning services. We buy them solely for our Dover facility.",
+        "clauses": [
+          [
+            "We purchase cleaning services. We buy them solely for our Dover facility.",
+            false
+          ]
+        ],
+        "purchaser": false,
+        "proof": "scout_queue_insufficient_verified",
+        "withSpeaker": {
+          "contradiction": false,
+          "usable": false,
+          "current": false,
+          "purchaser": false,
+          "accessOnly": false
+        },
+        "withoutSpeaker": {
+          "contradiction": false,
+          "usable": true,
+          "current": false,
+          "purchaser": false,
+          "accessOnly": false
+        }
+      }
+    },
+    "counts": [
+      {
+        "tests": 56,
+        "pass": 56,
+        "fail": 0,
+        "cancelled": 0,
+        "skipped": 0,
+        "todo": 0
+      },
+      {
+        "tests": 56,
+        "pass": 56,
+        "fail": 0,
+        "cancelled": 0,
+        "skipped": 0,
+        "todo": 0
+      },
+      {
+        "tests": 24,
+        "pass": 24,
+        "fail": 0,
+        "cancelled": 0,
+        "skipped": 0,
+        "todo": 0
+      },
+      {
+        "tests": 24,
+        "pass": 24,
+        "fail": 0,
+        "cancelled": 0,
+        "skipped": 0,
+        "todo": 0
+      }
+    ]
+  },
+  "validation": {
+    "before": {
+      "published": {
+        "distinctByPublishedCountingMethod": 2513,
+        "executions": 3521,
+        "originalTrials": 4,
+        "perTrial": [
+          28,
+          12
+        ],
+        "persistent": [
+          {
+            "day": 0,
+            "proof": {
+              "n": 1,
+              "prospects": 1,
+              "businesses": 1,
+              "commits": 1
+            },
+            "calls": [
+              1,
+              1,
+              1
+            ]
+          },
+          {
+            "day": 1,
+            "proof": {
+              "n": 2,
+              "prospects": 2,
+              "businesses": 2,
+              "commits": 2
+            },
+            "calls": [
+              1,
+              2,
+              2
+            ]
+          }
+        ],
+        "supplementalControls": 112,
+        "referenceObservations": 27,
+        "orderingObservations": 6
+      },
+      "invocations": 2,
+      "trialsPerInvocation": 2,
+      "independentPerTrial": {
+        "mode": "baseline",
+        "trials": 2,
+        "intakeCases": 28,
+        "held": 12,
+        "clean": 16,
+        "queueQualified": 13,
+        "inventoryQualified": 0,
+        "queueMisses": [
+          "pay-contractor",
+          "hire-company",
+          "batch-pay"
+        ],
+        "inventoryMisses": [
+          "site-control",
+          "provided-local",
+          "pronoun-local",
+          "buy-local",
+          "cadence-month",
+          "cadence-monthly",
+          "cadence-minimum",
+          "cadence-day",
+          "cadence-weekdays",
+          "cadence-numeric",
+          "pay-contractor",
+          "hire-company",
+          "batch-monthly",
+          "batch-pay",
+          "pair-client",
+          "pair-remote"
+        ],
+        "provisionalDecisionsRolledBack": 16,
+        "missionInventoryPositiveControls": 4,
+        "cases": [
+          {
+            "audit": "scope-control",
+            "role": "pulseforge_runtime",
+            "version": "18.7",
+            "clean": 0,
+            "handoffs": 0,
+            "external": 0,
+            "outbound": 0
+          },
+          {
+            "audit": "site-control",
+            "role": "pulseforge_runtime",
+            "version": "18.7",
+            "clean": 1,
+            "handoffs": 1,
+            "otherProspect": "qualification_identity_mismatch",
+            "name": "Maple Works",
+            "verified": true,
+            "recordValid": true,
+            "wrongIdentity": "qualification_identity_mismatch",
+            "canonical": "qualified",
+            "sameDecision": true,
+            "inventoryUsesProspectId": true,
+            "inventoryDecisionExists": false,
+            "inventoryIdSameAsDecision": false,
+            "scoped": true,
+            "unscoped": true,
+            "inventoryRead": "disposition_investigate",
+            "inventorySameDecision": false,
+            "inventoryEvidenceRows": 0,
+            "inventoryReasons": [
+              "insufficient_qualification_evidence"
+            ],
+            "inventoryDecisionDelta": 1,
+            "external": 0,
+            "outbound": 0
+          },
+          {
+            "audit": "provided-client",
+            "role": "pulseforge_runtime",
+            "version": "18.7",
+            "clean": 0,
+            "handoffs": 0,
+            "external": 0,
+            "outbound": 0
+          },
+          {
+            "audit": "provided-remote",
+            "role": "pulseforge_runtime",
+            "version": "18.7",
+            "clean": 0,
+            "handoffs": 0,
+            "external": 0,
+            "outbound": 0
+          },
+          {
+            "audit": "provided-local",
+            "role": "pulseforge_runtime",
+            "version": "18.7",
+            "clean": 1,
+            "handoffs": 1,
+            "otherProspect": "qualification_identity_mismatch",
+            "name": "Maple Works",
+            "verified": true,
+            "recordValid": true,
+            "wrongIdentity": "qualification_identity_mismatch",
+            "canonical": "qualified",
+            "sameDecision": true,
+            "inventoryUsesProspectId": true,
+            "inventoryDecisionExists": false,
+            "inventoryIdSameAsDecision": false,
+            "scoped": true,
+            "unscoped": true,
+            "inventoryRead": "disposition_investigate",
+            "inventorySameDecision": false,
+            "inventoryEvidenceRows": 0,
+            "inventoryReasons": [
+              "insufficient_qualification_evidence"
+            ],
+            "inventoryDecisionDelta": 1,
+            "external": 0,
+            "outbound": 0
+          },
+          {
+            "audit": "pronoun-client",
+            "role": "pulseforge_runtime",
+            "version": "18.7",
+            "clean": 0,
+            "handoffs": 0,
+            "external": 0,
+            "outbound": 0
+          },
+          {
+            "audit": "pronoun-remote",
+            "role": "pulseforge_runtime",
+            "version": "18.7",
+            "clean": 0,
+            "handoffs": 0,
+            "external": 0,
+            "outbound": 0
+          },
+          {
+            "audit": "pronoun-local",
+            "role": "pulseforge_runtime",
+            "version": "18.7",
+            "clean": 1,
+            "handoffs": 1,
+            "otherProspect": "qualification_identity_mismatch",
+            "name": "Maple Works",
+            "verified": true,
+            "recordValid": true,
+            "wrongIdentity": "qualification_identity_mismatch",
+            "canonical": "qualified",
+            "sameDecision": true,
+            "inventoryUsesProspectId": true,
+            "inventoryDecisionExists": false,
+            "inventoryIdSameAsDecision": false,
+            "scoped": true,
+            "unscoped": true,
+            "inventoryRead": "disposition_investigate",
+            "inventorySameDecision": false,
+            "inventoryEvidenceRows": 0,
+            "inventoryReasons": [
+              "insufficient_qualification_evidence"
+            ],
+            "inventoryDecisionDelta": 1,
+            "external": 0,
+            "outbound": 0
+          },
+          {
+            "audit": "buy-client",
+            "role": "pulseforge_runtime",
+            "version": "18.7",
+            "clean": 0,
+            "handoffs": 0,
+            "external": 0,
+            "outbound": 0
+          },
+          {
+            "audit": "buy-remote",
+            "role": "pulseforge_runtime",
+            "version": "18.7",
+            "clean": 0,
+            "handoffs": 0,
+            "external": 0,
+            "outbound": 0
+          },
+          {
+            "audit": "buy-local",
+            "role": "pulseforge_runtime",
+            "version": "18.7",
+            "clean": 1,
+            "handoffs": 1,
+            "otherProspect": "qualification_identity_mismatch",
+            "name": "Maple Works",
+            "verified": true,
+            "recordValid": true,
+            "wrongIdentity": "qualification_identity_mismatch",
+            "canonical": "qualified",
+            "sameDecision": true,
+            "inventoryUsesProspectId": true,
+            "inventoryDecisionExists": false,
+            "inventoryIdSameAsDecision": false,
+            "scoped": true,
+            "unscoped": true,
+            "inventoryRead": "disposition_investigate",
+            "inventorySameDecision": false,
+            "inventoryEvidenceRows": 0,
+            "inventoryReasons": [
+              "insufficient_qualification_evidence"
+            ],
+            "inventoryDecisionDelta": 1,
+            "external": 0,
+            "outbound": 0
+          },
+          {
+            "audit": "exclude-local",
+            "role": "pulseforge_runtime",
+            "version": "18.7",
+            "clean": 0,
+            "handoffs": 0,
+            "external": 0,
+            "outbound": 0
+          },
+          {
+            "audit": "resale",
+            "role": "pulseforge_runtime",
+            "version": "18.7",
+            "clean": 0,
+            "handoffs": 0,
+            "external": 0,
+            "outbound": 0
+          },
+          {
+            "audit": "cadence-month",
+            "role": "pulseforge_runtime",
+            "version": "18.7",
+            "clean": 1,
+            "handoffs": 1,
+            "otherProspect": "qualification_identity_mismatch",
+            "name": "Maple Works",
+            "verified": true,
+            "recordValid": true,
+            "wrongIdentity": "qualification_identity_mismatch",
+            "canonical": "qualified",
+            "sameDecision": true,
+            "inventoryUsesProspectId": true,
+            "inventoryDecisionExists": false,
+            "inventoryIdSameAsDecision": false,
+            "scoped": true,
+            "unscoped": true,
+            "inventoryRead": "disposition_investigate",
+            "inventorySameDecision": false,
+            "inventoryEvidenceRows": 0,
+            "inventoryReasons": [
+              "insufficient_qualification_evidence"
+            ],
+            "inventoryDecisionDelta": 1,
+            "external": 0,
+            "outbound": 0
+          },
+          {
+            "audit": "cadence-monthly",
+            "role": "pulseforge_runtime",
+            "version": "18.7",
+            "clean": 1,
+            "handoffs": 1,
+            "otherProspect": "qualification_identity_mismatch",
+            "name": "Maple Works",
+            "verified": true,
+            "recordValid": true,
+            "wrongIdentity": "qualification_identity_mismatch",
+            "canonical": "qualified",
+            "sameDecision": true,
+            "inventoryUsesProspectId": true,
+            "inventoryDecisionExists": false,
+            "inventoryIdSameAsDecision": false,
+            "scoped": true,
+            "unscoped": true,
+            "inventoryRead": "disposition_investigate",
+            "inventorySameDecision": false,
+            "inventoryEvidenceRows": 0,
+            "inventoryReasons": [
+              "insufficient_qualification_evidence"
+            ],
+            "inventoryDecisionDelta": 1,
+            "external": 0,
+            "outbound": 0
+          },
+          {
+            "audit": "cadence-minimum",
+            "role": "pulseforge_runtime",
+            "version": "18.7",
+            "clean": 1,
+            "handoffs": 1,
+            "otherProspect": "qualification_identity_mismatch",
+            "name": "Maple Works",
+            "verified": true,
+            "recordValid": true,
+            "wrongIdentity": "qualification_identity_mismatch",
+            "canonical": "qualified",
+            "sameDecision": true,
+            "inventoryUsesProspectId": true,
+            "inventoryDecisionExists": false,
+            "inventoryIdSameAsDecision": false,
+            "scoped": true,
+            "unscoped": true,
+            "inventoryRead": "disposition_investigate",
+            "inventorySameDecision": false,
+            "inventoryEvidenceRows": 0,
+            "inventoryReasons": [
+              "insufficient_qualification_evidence"
+            ],
+            "inventoryDecisionDelta": 1,
+            "external": 0,
+            "outbound": 0
+          },
+          {
+            "audit": "cadence-day",
+            "role": "pulseforge_runtime",
+            "version": "18.7",
+            "clean": 1,
+            "handoffs": 1,
+            "otherProspect": "qualification_identity_mismatch",
+            "name": "Maple Works",
+            "verified": true,
+            "recordValid": true,
+            "wrongIdentity": "qualification_identity_mismatch",
+            "canonical": "qualified",
+            "sameDecision": true,
+            "inventoryUsesProspectId": true,
+            "inventoryDecisionExists": false,
+            "inventoryIdSameAsDecision": false,
+            "scoped": true,
+            "unscoped": true,
+            "inventoryRead": "disposition_investigate",
+            "inventorySameDecision": false,
+            "inventoryEvidenceRows": 0,
+            "inventoryReasons": [
+              "insufficient_qualification_evidence"
+            ],
+            "inventoryDecisionDelta": 1,
+            "external": 0,
+            "outbound": 0
+          },
+          {
+            "audit": "cadence-weekdays",
+            "role": "pulseforge_runtime",
+            "version": "18.7",
+            "clean": 1,
+            "handoffs": 1,
+            "otherProspect": "qualification_identity_mismatch",
+            "name": "Maple Works",
+            "verified": true,
+            "recordValid": true,
+            "wrongIdentity": "qualification_identity_mismatch",
+            "canonical": "qualified",
+            "sameDecision": true,
+            "inventoryUsesProspectId": true,
+            "inventoryDecisionExists": false,
+            "inventoryIdSameAsDecision": false,
+            "scoped": true,
+            "unscoped": true,
+            "inventoryRead": "disposition_investigate",
+            "inventorySameDecision": false,
+            "inventoryEvidenceRows": 0,
+            "inventoryReasons": [
+              "insufficient_qualification_evidence"
+            ],
+            "inventoryDecisionDelta": 1,
+            "external": 0,
+            "outbound": 0
+          },
+          {
+            "audit": "cadence-numeric",
+            "role": "pulseforge_runtime",
+            "version": "18.7",
+            "clean": 1,
+            "handoffs": 1,
+            "otherProspect": "qualification_identity_mismatch",
+            "name": "Maple Works",
+            "verified": true,
+            "recordValid": true,
+            "wrongIdentity": "qualification_identity_mismatch",
+            "canonical": "qualified",
+            "sameDecision": true,
+            "inventoryUsesProspectId": true,
+            "inventoryDecisionExists": false,
+            "inventoryIdSameAsDecision": false,
+            "scoped": true,
+            "unscoped": true,
+            "inventoryRead": "disposition_investigate",
+            "inventorySameDecision": false,
+            "inventoryEvidenceRows": 0,
+            "inventoryReasons": [
+              "insufficient_qualification_evidence"
+            ],
+            "inventoryDecisionDelta": 1,
+            "external": 0,
+            "outbound": 0
+          },
+          {
+            "audit": "pay-contractor",
+            "role": "pulseforge_runtime",
+            "version": "18.7",
+            "clean": 1,
+            "handoffs": 1,
+            "otherProspect": "qualification_identity_mismatch",
+            "name": "Maple Works",
+            "verified": true,
+            "recordValid": true,
+            "wrongIdentity": "qualification_identity_mismatch",
+            "canonical": "insufficient_qualification_evidence",
+            "sameDecision": true,
+            "inventoryUsesProspectId": true,
+            "inventoryDecisionExists": false,
+            "inventoryIdSameAsDecision": false,
+            "scoped": true,
+            "unscoped": false,
+            "inventoryRead": "disposition_investigate",
+            "inventorySameDecision": false,
+            "inventoryEvidenceRows": 0,
+            "inventoryReasons": [
+              "insufficient_qualification_evidence"
+            ],
+            "inventoryDecisionDelta": 1,
+            "external": 0,
+            "outbound": 0
+          },
+          {
+            "audit": "hire-company",
+            "role": "pulseforge_runtime",
+            "version": "18.7",
+            "clean": 1,
+            "handoffs": 1,
+            "otherProspect": "qualification_identity_mismatch",
+            "name": "Maple Works",
+            "verified": true,
+            "recordValid": true,
+            "wrongIdentity": "qualification_identity_mismatch",
+            "canonical": "insufficient_qualification_evidence",
+            "sameDecision": true,
+            "inventoryUsesProspectId": true,
+            "inventoryDecisionExists": false,
+            "inventoryIdSameAsDecision": false,
+            "scoped": true,
+            "unscoped": false,
+            "inventoryRead": "disposition_investigate",
+            "inventorySameDecision": false,
+            "inventoryEvidenceRows": 0,
+            "inventoryReasons": [
+              "insufficient_qualification_evidence"
+            ],
+            "inventoryDecisionDelta": 1,
+            "external": 0,
+            "outbound": 0
+          },
+          {
+            "audit": "cadence-product",
+            "role": "pulseforge_runtime",
+            "version": "18.7",
+            "clean": 0,
+            "handoffs": 0,
+            "external": 0,
+            "outbound": 0
+          },
+          {
+            "audit": "pay-client",
+            "role": "pulseforge_runtime",
+            "version": "18.7",
+            "clean": 0,
+            "handoffs": 0,
+            "external": 0,
+            "outbound": 0
+          },
+          {
+            "audit": "cadence-negated",
+            "role": "pulseforge_runtime",
+            "version": "18.7",
+            "clean": 0,
+            "handoffs": 0,
+            "external": 0,
+            "outbound": 0
+          },
+          {
+            "audit": "batch-monthly",
+            "role": "pulseforge_runtime",
+            "version": "18.7",
+            "clean": 1,
+            "handoffs": 1,
+            "otherProspect": "qualification_identity_mismatch",
+            "name": "Maple Works",
+            "verified": true,
+            "recordValid": true,
+            "wrongIdentity": "qualification_identity_mismatch",
+            "canonical": "qualified",
+            "sameDecision": true,
+            "inventoryUsesProspectId": true,
+            "inventoryDecisionExists": false,
+            "inventoryIdSameAsDecision": false,
+            "scoped": true,
+            "unscoped": true,
+            "inventoryRead": "disposition_investigate",
+            "inventorySameDecision": false,
+            "inventoryEvidenceRows": 0,
+            "inventoryReasons": [
+              "insufficient_qualification_evidence"
+            ],
+            "inventoryDecisionDelta": 1,
+            "external": 0,
+            "outbound": 0
+          },
+          {
+            "audit": "batch-pay",
+            "role": "pulseforge_runtime",
+            "version": "18.7",
+            "clean": 1,
+            "handoffs": 1,
+            "otherProspect": "qualification_identity_mismatch",
+            "name": "Maple Works",
+            "verified": true,
+            "recordValid": true,
+            "wrongIdentity": "qualification_identity_mismatch",
+            "canonical": "insufficient_qualification_evidence",
+            "sameDecision": true,
+            "inventoryUsesProspectId": true,
+            "inventoryDecisionExists": false,
+            "inventoryIdSameAsDecision": false,
+            "scoped": true,
+            "unscoped": false,
+            "inventoryRead": "disposition_investigate",
+            "inventorySameDecision": false,
+            "inventoryEvidenceRows": 0,
+            "inventoryReasons": [
+              "insufficient_qualification_evidence"
+            ],
+            "inventoryDecisionDelta": 1,
+            "external": 0,
+            "outbound": 0
+          },
+          {
+            "audit": "pair-client",
+            "role": "pulseforge_runtime",
+            "version": "18.7",
+            "clean": 1,
+            "handoffs": 1,
+            "otherProspect": "qualification_identity_mismatch",
+            "name": "Cedar Works",
+            "verified": true,
+            "recordValid": true,
+            "wrongIdentity": "qualification_identity_mismatch",
+            "canonical": "qualified",
+            "sameDecision": true,
+            "inventoryUsesProspectId": true,
+            "inventoryDecisionExists": false,
+            "inventoryIdSameAsDecision": false,
+            "scoped": true,
+            "unscoped": true,
+            "inventoryRead": "disposition_investigate",
+            "inventorySameDecision": false,
+            "inventoryEvidenceRows": 0,
+            "inventoryReasons": [
+              "insufficient_qualification_evidence"
+            ],
+            "inventoryDecisionDelta": 1,
+            "external": 0,
+            "outbound": 0
+          },
+          {
+            "audit": "pair-remote",
+            "role": "pulseforge_runtime",
+            "version": "18.7",
+            "clean": 1,
+            "handoffs": 1,
+            "otherProspect": "qualification_identity_mismatch",
+            "name": "Cedar Works",
+            "verified": true,
+            "recordValid": true,
+            "wrongIdentity": "qualification_identity_mismatch",
+            "canonical": "qualified",
+            "sameDecision": true,
+            "inventoryUsesProspectId": true,
+            "inventoryDecisionExists": false,
+            "inventoryIdSameAsDecision": false,
+            "scoped": true,
+            "unscoped": true,
+            "inventoryRead": "disposition_investigate",
+            "inventorySameDecision": false,
+            "inventoryEvidenceRows": 0,
+            "inventoryReasons": [
+              "insufficient_qualification_evidence"
+            ],
+            "inventoryDecisionDelta": 1,
+            "external": 0,
+            "outbound": 0
+          }
+        ]
+      },
+      "tapPerInvocation": {
+        "fresh-1": {
+          "tests": 56,
+          "pass": 24,
+          "fail": 32,
+          "skipped": 0,
+          "cancelled": 0,
+          "todo": 0
+        },
+        "fresh-2": {
+          "tests": 56,
+          "pass": 24,
+          "fail": 32,
+          "skipped": 0,
+          "cancelled": 0,
+          "todo": 0
+        },
+        "confirm": {
+          "tests": 10,
+          "pass": 2,
+          "fail": 8,
+          "skipped": 0,
+          "cancelled": 0,
+          "todo": 0
+        }
+      }
+    },
+    "after": {
+      "published": {
+        "distinctByPublishedCountingMethod": 2513,
+        "executions": 3521,
+        "originalTrials": 4,
+        "perTrial": [
+          28,
+          12
+        ],
+        "persistent": [
+          {
+            "day": 0,
+            "proof": {
+              "n": 1,
+              "prospects": 1,
+              "businesses": 1,
+              "commits": 1
+            },
+            "calls": [
+              1,
+              1,
+              1
+            ]
+          },
+          {
+            "day": 1,
+            "proof": {
+              "n": 2,
+              "prospects": 2,
+              "businesses": 2,
+              "commits": 2
+            },
+            "calls": [
+              1,
+              2,
+              2
+            ]
+          }
+        ],
+        "supplementalControls": 112,
+        "referenceObservations": 27,
+        "orderingObservations": 6
+      },
+      "invocations": 2,
+      "trialsPerInvocation": 2,
+      "independentPerTrial": {
+        "mode": "corrected",
+        "trials": 2,
+        "intakeCases": 28,
+        "held": 12,
+        "clean": 16,
+        "queueQualified": 16,
+        "inventoryQualified": 16,
+        "queueMisses": [],
+        "inventoryMisses": [],
+        "provisionalDecisionsRolledBack": 0,
+        "missionInventoryPositiveControls": 4,
+        "cases": [
+          {
+            "audit": "scope-control",
+            "role": "pulseforge_runtime",
+            "version": "18.7",
+            "clean": 0,
+            "handoffs": 0,
+            "external": 0,
+            "outbound": 0
+          },
+          {
+            "audit": "site-control",
+            "role": "pulseforge_runtime",
+            "version": "18.7",
+            "clean": 1,
+            "handoffs": 1,
+            "otherProspect": "qualification_identity_mismatch",
+            "name": "Maple Works",
+            "verified": true,
+            "recordValid": true,
+            "wrongIdentity": "qualification_identity_mismatch",
+            "canonical": "qualified",
+            "sameDecision": true,
+            "inventoryUsesProspectId": true,
+            "inventoryDecisionExists": false,
+            "inventoryIdSameAsDecision": false,
+            "scoped": true,
+            "unscoped": true,
+            "inventoryRead": "qualified",
+            "inventorySameDecision": true,
+            "inventoryEvidenceRows": 2,
+            "inventoryReasons": [],
+            "inventoryDecisionDelta": 0,
+            "external": 0,
+            "outbound": 0
+          },
+          {
+            "audit": "provided-client",
+            "role": "pulseforge_runtime",
+            "version": "18.7",
+            "clean": 0,
+            "handoffs": 0,
+            "external": 0,
+            "outbound": 0
+          },
+          {
+            "audit": "provided-remote",
+            "role": "pulseforge_runtime",
+            "version": "18.7",
+            "clean": 0,
+            "handoffs": 0,
+            "external": 0,
+            "outbound": 0
+          },
+          {
+            "audit": "provided-local",
+            "role": "pulseforge_runtime",
+            "version": "18.7",
+            "clean": 1,
+            "handoffs": 1,
+            "otherProspect": "qualification_identity_mismatch",
+            "name": "Maple Works",
+            "verified": true,
+            "recordValid": true,
+            "wrongIdentity": "qualification_identity_mismatch",
+            "canonical": "qualified",
+            "sameDecision": true,
+            "inventoryUsesProspectId": true,
+            "inventoryDecisionExists": false,
+            "inventoryIdSameAsDecision": false,
+            "scoped": true,
+            "unscoped": true,
+            "inventoryRead": "qualified",
+            "inventorySameDecision": true,
+            "inventoryEvidenceRows": 2,
+            "inventoryReasons": [],
+            "inventoryDecisionDelta": 0,
+            "external": 0,
+            "outbound": 0
+          },
+          {
+            "audit": "pronoun-client",
+            "role": "pulseforge_runtime",
+            "version": "18.7",
+            "clean": 0,
+            "handoffs": 0,
+            "external": 0,
+            "outbound": 0
+          },
+          {
+            "audit": "pronoun-remote",
+            "role": "pulseforge_runtime",
+            "version": "18.7",
+            "clean": 0,
+            "handoffs": 0,
+            "external": 0,
+            "outbound": 0
+          },
+          {
+            "audit": "pronoun-local",
+            "role": "pulseforge_runtime",
+            "version": "18.7",
+            "clean": 1,
+            "handoffs": 1,
+            "otherProspect": "qualification_identity_mismatch",
+            "name": "Maple Works",
+            "verified": true,
+            "recordValid": true,
+            "wrongIdentity": "qualification_identity_mismatch",
+            "canonical": "qualified",
+            "sameDecision": true,
+            "inventoryUsesProspectId": true,
+            "inventoryDecisionExists": false,
+            "inventoryIdSameAsDecision": false,
+            "scoped": true,
+            "unscoped": true,
+            "inventoryRead": "qualified",
+            "inventorySameDecision": true,
+            "inventoryEvidenceRows": 2,
+            "inventoryReasons": [],
+            "inventoryDecisionDelta": 0,
+            "external": 0,
+            "outbound": 0
+          },
+          {
+            "audit": "buy-client",
+            "role": "pulseforge_runtime",
+            "version": "18.7",
+            "clean": 0,
+            "handoffs": 0,
+            "external": 0,
+            "outbound": 0
+          },
+          {
+            "audit": "buy-remote",
+            "role": "pulseforge_runtime",
+            "version": "18.7",
+            "clean": 0,
+            "handoffs": 0,
+            "external": 0,
+            "outbound": 0
+          },
+          {
+            "audit": "buy-local",
+            "role": "pulseforge_runtime",
+            "version": "18.7",
+            "clean": 1,
+            "handoffs": 1,
+            "otherProspect": "qualification_identity_mismatch",
+            "name": "Maple Works",
+            "verified": true,
+            "recordValid": true,
+            "wrongIdentity": "qualification_identity_mismatch",
+            "canonical": "qualified",
+            "sameDecision": true,
+            "inventoryUsesProspectId": true,
+            "inventoryDecisionExists": false,
+            "inventoryIdSameAsDecision": false,
+            "scoped": true,
+            "unscoped": true,
+            "inventoryRead": "qualified",
+            "inventorySameDecision": true,
+            "inventoryEvidenceRows": 2,
+            "inventoryReasons": [],
+            "inventoryDecisionDelta": 0,
+            "external": 0,
+            "outbound": 0
+          },
+          {
+            "audit": "exclude-local",
+            "role": "pulseforge_runtime",
+            "version": "18.7",
+            "clean": 0,
+            "handoffs": 0,
+            "external": 0,
+            "outbound": 0
+          },
+          {
+            "audit": "resale",
+            "role": "pulseforge_runtime",
+            "version": "18.7",
+            "clean": 0,
+            "handoffs": 0,
+            "external": 0,
+            "outbound": 0
+          },
+          {
+            "audit": "cadence-month",
+            "role": "pulseforge_runtime",
+            "version": "18.7",
+            "clean": 1,
+            "handoffs": 1,
+            "otherProspect": "qualification_identity_mismatch",
+            "name": "Maple Works",
+            "verified": true,
+            "recordValid": true,
+            "wrongIdentity": "qualification_identity_mismatch",
+            "canonical": "qualified",
+            "sameDecision": true,
+            "inventoryUsesProspectId": true,
+            "inventoryDecisionExists": false,
+            "inventoryIdSameAsDecision": false,
+            "scoped": true,
+            "unscoped": true,
+            "inventoryRead": "qualified",
+            "inventorySameDecision": true,
+            "inventoryEvidenceRows": 2,
+            "inventoryReasons": [],
+            "inventoryDecisionDelta": 0,
+            "external": 0,
+            "outbound": 0
+          },
+          {
+            "audit": "cadence-monthly",
+            "role": "pulseforge_runtime",
+            "version": "18.7",
+            "clean": 1,
+            "handoffs": 1,
+            "otherProspect": "qualification_identity_mismatch",
+            "name": "Maple Works",
+            "verified": true,
+            "recordValid": true,
+            "wrongIdentity": "qualification_identity_mismatch",
+            "canonical": "qualified",
+            "sameDecision": true,
+            "inventoryUsesProspectId": true,
+            "inventoryDecisionExists": false,
+            "inventoryIdSameAsDecision": false,
+            "scoped": true,
+            "unscoped": true,
+            "inventoryRead": "qualified",
+            "inventorySameDecision": true,
+            "inventoryEvidenceRows": 2,
+            "inventoryReasons": [],
+            "inventoryDecisionDelta": 0,
+            "external": 0,
+            "outbound": 0
+          },
+          {
+            "audit": "cadence-minimum",
+            "role": "pulseforge_runtime",
+            "version": "18.7",
+            "clean": 1,
+            "handoffs": 1,
+            "otherProspect": "qualification_identity_mismatch",
+            "name": "Maple Works",
+            "verified": true,
+            "recordValid": true,
+            "wrongIdentity": "qualification_identity_mismatch",
+            "canonical": "qualified",
+            "sameDecision": true,
+            "inventoryUsesProspectId": true,
+            "inventoryDecisionExists": false,
+            "inventoryIdSameAsDecision": false,
+            "scoped": true,
+            "unscoped": true,
+            "inventoryRead": "qualified",
+            "inventorySameDecision": true,
+            "inventoryEvidenceRows": 2,
+            "inventoryReasons": [],
+            "inventoryDecisionDelta": 0,
+            "external": 0,
+            "outbound": 0
+          },
+          {
+            "audit": "cadence-day",
+            "role": "pulseforge_runtime",
+            "version": "18.7",
+            "clean": 1,
+            "handoffs": 1,
+            "otherProspect": "qualification_identity_mismatch",
+            "name": "Maple Works",
+            "verified": true,
+            "recordValid": true,
+            "wrongIdentity": "qualification_identity_mismatch",
+            "canonical": "qualified",
+            "sameDecision": true,
+            "inventoryUsesProspectId": true,
+            "inventoryDecisionExists": false,
+            "inventoryIdSameAsDecision": false,
+            "scoped": true,
+            "unscoped": true,
+            "inventoryRead": "qualified",
+            "inventorySameDecision": true,
+            "inventoryEvidenceRows": 2,
+            "inventoryReasons": [],
+            "inventoryDecisionDelta": 0,
+            "external": 0,
+            "outbound": 0
+          },
+          {
+            "audit": "cadence-weekdays",
+            "role": "pulseforge_runtime",
+            "version": "18.7",
+            "clean": 1,
+            "handoffs": 1,
+            "otherProspect": "qualification_identity_mismatch",
+            "name": "Maple Works",
+            "verified": true,
+            "recordValid": true,
+            "wrongIdentity": "qualification_identity_mismatch",
+            "canonical": "qualified",
+            "sameDecision": true,
+            "inventoryUsesProspectId": true,
+            "inventoryDecisionExists": false,
+            "inventoryIdSameAsDecision": false,
+            "scoped": true,
+            "unscoped": true,
+            "inventoryRead": "qualified",
+            "inventorySameDecision": true,
+            "inventoryEvidenceRows": 2,
+            "inventoryReasons": [],
+            "inventoryDecisionDelta": 0,
+            "external": 0,
+            "outbound": 0
+          },
+          {
+            "audit": "cadence-numeric",
+            "role": "pulseforge_runtime",
+            "version": "18.7",
+            "clean": 1,
+            "handoffs": 1,
+            "otherProspect": "qualification_identity_mismatch",
+            "name": "Maple Works",
+            "verified": true,
+            "recordValid": true,
+            "wrongIdentity": "qualification_identity_mismatch",
+            "canonical": "qualified",
+            "sameDecision": true,
+            "inventoryUsesProspectId": true,
+            "inventoryDecisionExists": false,
+            "inventoryIdSameAsDecision": false,
+            "scoped": true,
+            "unscoped": true,
+            "inventoryRead": "qualified",
+            "inventorySameDecision": true,
+            "inventoryEvidenceRows": 2,
+            "inventoryReasons": [],
+            "inventoryDecisionDelta": 0,
+            "external": 0,
+            "outbound": 0
+          },
+          {
+            "audit": "pay-contractor",
+            "role": "pulseforge_runtime",
+            "version": "18.7",
+            "clean": 1,
+            "handoffs": 1,
+            "otherProspect": "qualification_identity_mismatch",
+            "name": "Maple Works",
+            "verified": true,
+            "recordValid": true,
+            "wrongIdentity": "qualification_identity_mismatch",
+            "canonical": "qualified",
+            "sameDecision": true,
+            "inventoryUsesProspectId": true,
+            "inventoryDecisionExists": false,
+            "inventoryIdSameAsDecision": false,
+            "scoped": true,
+            "unscoped": false,
+            "inventoryRead": "qualified",
+            "inventorySameDecision": true,
+            "inventoryEvidenceRows": 2,
+            "inventoryReasons": [],
+            "inventoryDecisionDelta": 0,
+            "external": 0,
+            "outbound": 0
+          },
+          {
+            "audit": "hire-company",
+            "role": "pulseforge_runtime",
+            "version": "18.7",
+            "clean": 1,
+            "handoffs": 1,
+            "otherProspect": "qualification_identity_mismatch",
+            "name": "Maple Works",
+            "verified": true,
+            "recordValid": true,
+            "wrongIdentity": "qualification_identity_mismatch",
+            "canonical": "qualified",
+            "sameDecision": true,
+            "inventoryUsesProspectId": true,
+            "inventoryDecisionExists": false,
+            "inventoryIdSameAsDecision": false,
+            "scoped": true,
+            "unscoped": false,
+            "inventoryRead": "qualified",
+            "inventorySameDecision": true,
+            "inventoryEvidenceRows": 2,
+            "inventoryReasons": [],
+            "inventoryDecisionDelta": 0,
+            "external": 0,
+            "outbound": 0
+          },
+          {
+            "audit": "cadence-product",
+            "role": "pulseforge_runtime",
+            "version": "18.7",
+            "clean": 0,
+            "handoffs": 0,
+            "external": 0,
+            "outbound": 0
+          },
+          {
+            "audit": "pay-client",
+            "role": "pulseforge_runtime",
+            "version": "18.7",
+            "clean": 0,
+            "handoffs": 0,
+            "external": 0,
+            "outbound": 0
+          },
+          {
+            "audit": "cadence-negated",
+            "role": "pulseforge_runtime",
+            "version": "18.7",
+            "clean": 0,
+            "handoffs": 0,
+            "external": 0,
+            "outbound": 0
+          },
+          {
+            "audit": "batch-monthly",
+            "role": "pulseforge_runtime",
+            "version": "18.7",
+            "clean": 1,
+            "handoffs": 1,
+            "otherProspect": "qualification_identity_mismatch",
+            "name": "Maple Works",
+            "verified": true,
+            "recordValid": true,
+            "wrongIdentity": "qualification_identity_mismatch",
+            "canonical": "qualified",
+            "sameDecision": true,
+            "inventoryUsesProspectId": true,
+            "inventoryDecisionExists": false,
+            "inventoryIdSameAsDecision": false,
+            "scoped": true,
+            "unscoped": true,
+            "inventoryRead": "qualified",
+            "inventorySameDecision": true,
+            "inventoryEvidenceRows": 2,
+            "inventoryReasons": [],
+            "inventoryDecisionDelta": 0,
+            "external": 0,
+            "outbound": 0
+          },
+          {
+            "audit": "batch-pay",
+            "role": "pulseforge_runtime",
+            "version": "18.7",
+            "clean": 1,
+            "handoffs": 1,
+            "otherProspect": "qualification_identity_mismatch",
+            "name": "Maple Works",
+            "verified": true,
+            "recordValid": true,
+            "wrongIdentity": "qualification_identity_mismatch",
+            "canonical": "qualified",
+            "sameDecision": true,
+            "inventoryUsesProspectId": true,
+            "inventoryDecisionExists": false,
+            "inventoryIdSameAsDecision": false,
+            "scoped": true,
+            "unscoped": false,
+            "inventoryRead": "qualified",
+            "inventorySameDecision": true,
+            "inventoryEvidenceRows": 2,
+            "inventoryReasons": [],
+            "inventoryDecisionDelta": 0,
+            "external": 0,
+            "outbound": 0
+          },
+          {
+            "audit": "pair-client",
+            "role": "pulseforge_runtime",
+            "version": "18.7",
+            "clean": 1,
+            "handoffs": 1,
+            "otherProspect": "qualification_identity_mismatch",
+            "name": "Cedar Works",
+            "verified": true,
+            "recordValid": true,
+            "wrongIdentity": "qualification_identity_mismatch",
+            "canonical": "qualified",
+            "sameDecision": true,
+            "inventoryUsesProspectId": true,
+            "inventoryDecisionExists": false,
+            "inventoryIdSameAsDecision": false,
+            "scoped": true,
+            "unscoped": true,
+            "inventoryRead": "qualified",
+            "inventorySameDecision": true,
+            "inventoryEvidenceRows": 2,
+            "inventoryReasons": [],
+            "inventoryDecisionDelta": 0,
+            "external": 0,
+            "outbound": 0
+          },
+          {
+            "audit": "pair-remote",
+            "role": "pulseforge_runtime",
+            "version": "18.7",
+            "clean": 1,
+            "handoffs": 1,
+            "otherProspect": "qualification_identity_mismatch",
+            "name": "Cedar Works",
+            "verified": true,
+            "recordValid": true,
+            "wrongIdentity": "qualification_identity_mismatch",
+            "canonical": "qualified",
+            "sameDecision": true,
+            "inventoryUsesProspectId": true,
+            "inventoryDecisionExists": false,
+            "inventoryIdSameAsDecision": false,
+            "scoped": true,
+            "unscoped": true,
+            "inventoryRead": "qualified",
+            "inventorySameDecision": true,
+            "inventoryEvidenceRows": 2,
+            "inventoryReasons": [],
+            "inventoryDecisionDelta": 0,
+            "external": 0,
+            "outbound": 0
+          }
+        ]
+      },
+      "tapPerInvocation": {
+        "fresh-1": {
+          "tests": 56,
+          "pass": 56,
+          "fail": 0,
+          "skipped": 0,
+          "cancelled": 0,
+          "todo": 0
+        },
+        "fresh-2": {
+          "tests": 56,
+          "pass": 56,
+          "fail": 0,
+          "skipped": 0,
+          "cancelled": 0,
+          "todo": 0
+        },
+        "confirm": {
+          "tests": 10,
+          "pass": 10,
+          "fail": 0,
+          "skipped": 0,
+          "cancelled": 0,
+          "todo": 0
+        }
+      },
+      "supplementary": {
+        "counts": {
+          "tests": 71,
+          "pass": 71,
+          "fail": 0,
+          "skipped": 0,
+          "cancelled": 0,
+          "todo": 0
+        },
+        "distinctControls": 55,
+        "controls": {
+          "external": 0,
+          "decisions": [
+            {
+              "name": "original",
+              "ok": true,
+              "same": true,
+              "created": 0
+            },
+            {
+              "name": "inventory",
+              "ok": true,
+              "same": true,
+              "created": 0
+            },
+            {
+              "name": "wrong-candidate",
+              "ok": false,
+              "same": false,
+              "code": "qualification_identity_mismatch",
+              "created": 0
+            },
+            {
+              "name": "wrong-tenant",
+              "ok": false,
+              "same": false,
+              "code": "qualification_identity_mismatch",
+              "created": 0
+            },
+            {
+              "name": "wrong-program",
+              "ok": false,
+              "same": false,
+              "code": "qualification_identity_mismatch",
+              "created": 0
+            },
+            {
+              "name": "wrong-mission",
+              "ok": false,
+              "same": false,
+              "code": "qualification_identity_mismatch",
+              "created": 0
+            },
+            {
+              "name": "wrong-tenant-crm",
+              "ok": false,
+              "same": false,
+              "code": "qualification_identity_mismatch",
+              "created": 0
+            },
+            {
+              "name": "wrong-prospect",
+              "ok": false,
+              "same": false,
+              "code": "qualification_identity_mismatch",
+              "created": 0
+            },
+            {
+              "name": "conflicting-prospect-fields",
+              "ok": false,
+              "same": false,
+              "code": "qualification_identity_mismatch",
+              "created": 0
+            },
+            {
+              "name": "wrong-company",
+              "ok": false,
+              "same": false,
+              "code": "qualification_identity_mismatch",
+              "created": 0
+            },
+            {
+              "name": "without-admission",
+              "ok": false,
+              "same": false,
+              "code": "qualification_identity_mismatch",
+              "created": 0
+            },
+            {
+              "name": "without-admission",
+              "ok": false,
+              "same": false,
+              "code": "qualification_identity_mismatch",
+              "created": 0
+            },
+            {
+              "name": "without-handoff",
+              "ok": false,
+              "same": false,
+              "code": "qualification_identity_mismatch",
+              "created": 0
+            },
+            {
+              "name": "without-handoff",
+              "ok": false,
+              "same": false,
+              "code": "qualification_identity_mismatch",
+              "created": 0
+            },
+            {
+              "name": "without-promotion",
+              "ok": false,
+              "same": false,
+              "code": "qualification_identity_mismatch",
+              "created": 0
+            },
+            {
+              "name": "without-promotion",
+              "ok": false,
+              "same": false,
+              "code": "qualification_identity_mismatch",
+              "created": 0
+            },
+            {
+              "name": "without-outcome",
+              "ok": false,
+              "same": false,
+              "code": "qualification_identity_mismatch",
+              "created": 0
+            },
+            {
+              "name": "without-outcome",
+              "ok": false,
+              "same": false,
+              "code": "qualification_identity_mismatch",
+              "created": 0
+            },
+            {
+              "name": "wrong-link",
+              "ok": false,
+              "same": false,
+              "code": "qualification_identity_mismatch",
+              "created": 0
+            },
+            {
+              "name": "wrong-link",
+              "ok": false,
+              "same": false,
+              "code": "qualification_identity_mismatch",
+              "created": 0
+            },
+            {
+              "name": "wrong-queue",
+              "ok": false,
+              "same": false,
+              "code": "qualification_identity_mismatch",
+              "created": 0
+            },
+            {
+              "name": "wrong-queue",
+              "ok": false,
+              "same": false,
+              "code": "qualification_identity_mismatch",
+              "created": 0
+            },
+            {
+              "name": "wrong-decision",
+              "ok": false,
+              "same": false,
+              "code": "qualification_identity_mismatch",
+              "created": 0
+            },
+            {
+              "name": "wrong-decision",
+              "ok": false,
+              "same": false,
+              "code": "qualification_identity_mismatch",
+              "created": 0
+            },
+            {
+              "name": "bad-binding",
+              "ok": false,
+              "same": false,
+              "code": "scout_queue_source_changed",
+              "created": 0
+            },
+            {
+              "name": "bad-binding",
+              "ok": false,
+              "same": false,
+              "code": "scout_queue_source_changed",
+              "created": 0
+            },
+            {
+              "name": "bad-record-hash",
+              "ok": false,
+              "same": false,
+              "code": "qualification_identity_mismatch",
+              "created": 0
+            },
+            {
+              "name": "bad-record-hash",
+              "ok": false,
+              "same": false,
+              "code": "qualification_identity_mismatch",
+              "created": 0
+            },
+            {
+              "name": "revoked",
+              "ok": false,
+              "same": false,
+              "code": "scout_queue_autonomous_program",
+              "created": 0
+            },
+            {
+              "name": "revoked",
+              "ok": false,
+              "same": false,
+              "code": "scout_queue_autonomous_program",
+              "created": 0
+            },
+            {
+              "name": "suppressed",
+              "ok": false,
+              "same": false,
+              "code": "qualification_contact_hold",
+              "created": 0
+            },
+            {
+              "name": "suppressed",
+              "ok": false,
+              "same": false,
+              "code": "qualification_contact_hold",
+              "created": 0
+            },
+            {
+              "name": "new-review",
+              "ok": false,
+              "same": false,
+              "code": "qualification_review_hold",
+              "created": 0
+            },
+            {
+              "name": "new-review",
+              "ok": false,
+              "same": false,
+              "code": "qualification_review_hold",
+              "created": 0
+            },
+            {
+              "name": "wrong-admission-argument",
+              "ok": false,
+              "same": false,
+              "code": "qualification_identity_mismatch",
+              "created": 0
+            },
+            {
+              "name": "wrong-queue-argument",
+              "ok": false,
+              "same": false,
+              "code": "qualification_identity_mismatch",
+              "created": 0
+            },
+            {
+              "name": "wrong-decision-argument",
+              "ok": false,
+              "same": false,
+              "code": "qualification_identity_mismatch",
+              "created": 0
+            },
+            {
+              "name": "injected-subject",
+              "ok": false,
+              "same": false,
+              "code": "qualification_identity_mismatch",
+              "created": 0
+            },
+            {
+              "name": "without-attempt",
+              "ok": false,
+              "same": false,
+              "code": "qualification_identity_mismatch",
+              "created": 0
+            },
+            {
+              "name": "without-attempt",
+              "ok": false,
+              "same": false,
+              "code": "qualification_identity_mismatch",
+              "created": 0
+            },
+            {
+              "name": "cross-tenant-handoff",
+              "ok": false,
+              "same": false,
+              "code": "qualification_identity_mismatch",
+              "created": 0
+            },
+            {
+              "name": "cross-tenant-handoff",
+              "ok": false,
+              "same": false,
+              "code": "qualification_identity_mismatch",
+              "created": 0
+            },
+            {
+              "name": "wrong-mission-receipt",
+              "ok": false,
+              "same": false,
+              "code": "qualification_identity_mismatch",
+              "created": 0
+            },
+            {
+              "name": "wrong-mission-receipt",
+              "ok": false,
+              "same": false,
+              "code": "qualification_identity_mismatch",
+              "created": 0
+            },
+            {
+              "name": "without-source",
+              "ok": false,
+              "same": false,
+              "code": "scout_queue_source_changed",
+              "created": 0
+            },
+            {
+              "name": "without-source",
+              "ok": false,
+              "same": false,
+              "code": "scout_queue_source_changed",
+              "created": 0
+            },
+            {
+              "name": "missing-approval",
+              "ok": false,
+              "same": false,
+              "code": "scout_queue_autonomous_approval",
+              "created": 0
+            },
+            {
+              "name": "missing-approval",
+              "ok": false,
+              "same": false,
+              "code": "scout_queue_autonomous_approval",
+              "created": 0
+            },
+            {
+              "name": "outreach-review",
+              "ok": false,
+              "same": false,
+              "code": "qualification_contact_hold",
+              "created": 0
+            },
+            {
+              "name": "outreach-review",
+              "ok": false,
+              "same": false,
+              "code": "qualification_contact_hold",
+              "created": 0
+            },
+            {
+              "name": "lost-contact-verification",
+              "ok": false,
+              "same": false,
+              "code": "qualification_contact_hold",
+              "created": 0
+            },
+            {
+              "name": "lost-contact-verification",
+              "ok": false,
+              "same": false,
+              "code": "qualification_contact_hold",
+              "created": 0
+            },
+            {
+              "name": "unverified",
+              "ok": false,
+              "same": false,
+              "code": "qualification_contact_hold",
+              "created": 0
+            },
+            {
+              "name": "unverified",
+              "ok": false,
+              "same": false,
+              "code": "qualification_contact_hold",
+              "created": 0
+            },
+            {
+              "name": "wrong-company-argument",
+              "ok": false,
+              "same": false,
+              "code": "qualification_identity_mismatch",
+              "created": 0
+            },
+            {
+              "name": "wrong-prospect-argument",
+              "ok": false,
+              "same": false,
+              "code": "qualification_identity_mismatch",
+              "created": 0
+            },
+            {
+              "name": "wrong-queue-tenant",
+              "ok": false,
+              "same": false,
+              "code": "qualification_identity_mismatch",
+              "created": 0
+            },
+            {
+              "name": "wrong-queue-tenant",
+              "ok": false,
+              "same": false,
+              "code": "qualification_identity_mismatch",
+              "created": 0
+            },
+            {
+              "name": "without-claim",
+              "ok": false,
+              "same": false,
+              "code": "qualification_identity_mismatch",
+              "created": 0
+            },
+            {
+              "name": "without-claim",
+              "ok": false,
+              "same": false,
+              "code": "qualification_identity_mismatch",
+              "created": 0
+            },
+            {
+              "name": "duplicate-handoff",
+              "ok": false,
+              "same": false,
+              "code": "qualification_identity_mismatch",
+              "created": 0
+            },
+            {
+              "name": "duplicate-handoff",
+              "ok": false,
+              "same": false,
+              "code": "qualification_identity_mismatch",
+              "created": 0
+            },
+            {
+              "name": "without-admission-decision",
+              "ok": false,
+              "same": false,
+              "code": "qualification_identity_mismatch",
+              "created": 0
+            },
+            {
+              "name": "without-admission-decision",
+              "ok": false,
+              "same": false,
+              "code": "qualification_identity_mismatch",
+              "created": 0
+            },
+            {
+              "name": "without-promotion-decision",
+              "ok": false,
+              "same": false,
+              "code": "qualification_identity_mismatch",
+              "created": 0
+            },
+            {
+              "name": "without-promotion-decision",
+              "ok": false,
+              "same": false,
+              "code": "qualification_identity_mismatch",
+              "created": 0
+            },
+            {
+              "name": "changed-evidence",
+              "ok": false,
+              "same": false,
+              "code": "scout_queue_source_changed",
+              "created": 0
+            },
+            {
+              "name": "changed-evidence",
+              "ok": false,
+              "same": false,
+              "code": "scout_queue_source_changed",
+              "created": 0
+            },
+            {
+              "name": "bad-admission-hash",
+              "ok": false,
+              "same": false,
+              "code": "qualification_identity_mismatch",
+              "created": 0
+            },
+            {
+              "name": "bad-admission-hash",
+              "ok": false,
+              "same": false,
+              "code": "qualification_identity_mismatch",
+              "created": 0
+            },
+            {
+              "name": "ownership",
+              "ok": false,
+              "same": false,
+              "code": "qualification_contact_hold",
+              "created": 0
+            },
+            {
+              "name": "ownership",
+              "ok": false,
+              "same": false,
+              "code": "qualification_contact_hold",
+              "created": 0
+            },
+            {
+              "name": "lifecycle",
+              "ok": false,
+              "same": false,
+              "code": "qualification_contact_hold",
+              "created": 0
+            },
+            {
+              "name": "lifecycle",
+              "ok": false,
+              "same": false,
+              "code": "qualification_contact_hold",
+              "created": 0
+            },
+            {
+              "name": "changed-terminal",
+              "ok": false,
+              "same": false,
+              "code": "qualification_identity_mismatch",
+              "created": 0
+            },
+            {
+              "name": "changed-terminal",
+              "ok": false,
+              "same": false,
+              "code": "qualification_identity_mismatch",
+              "created": 0
+            },
+            {
+              "name": "exhausted",
+              "ok": false,
+              "same": false,
+              "code": "qualification_identity_mismatch",
+              "created": 0
+            },
+            {
+              "name": "exhausted",
+              "ok": false,
+              "same": false,
+              "code": "qualification_identity_mismatch",
+              "created": 0
+            },
+            {
+              "name": "wrong-premises",
+              "ok": false,
+              "same": false,
+              "code": "qualification_identity_mismatch",
+              "created": 0
+            },
+            {
+              "name": "wrong-premises",
+              "ok": false,
+              "same": false,
+              "code": "qualification_identity_mismatch",
+              "created": 0
+            },
+            {
+              "name": "other-prospect-hold",
+              "ok": false,
+              "same": false,
+              "code": "disposition_reject",
+              "created": 0
+            },
+            {
+              "name": "other-prospect-hold",
+              "ok": false,
+              "same": false,
+              "code": "disposition_reject",
+              "created": 0
+            },
+            {
+              "name": "unrelated",
+              "ok": true,
+              "same": true,
+              "created": 0
+            },
+            {
+              "name": "unrelated",
+              "ok": true,
+              "same": true,
+              "created": 0
+            },
+            {
+              "name": "new-defer",
+              "ok": false,
+              "same": false,
+              "code": "disposition_defer",
+              "created": 0
+            },
+            {
+              "name": "new-defer",
+              "ok": false,
+              "same": false,
+              "code": "disposition_defer",
+              "created": 0
+            },
+            {
+              "name": "new-investigate",
+              "ok": false,
+              "same": false,
+              "code": "disposition_investigate",
+              "created": 0
+            },
+            {
+              "name": "new-investigate",
+              "ok": false,
+              "same": false,
+              "code": "disposition_investigate",
+              "created": 0
+            },
+            {
+              "name": "new-reject",
+              "ok": false,
+              "same": false,
+              "code": "disposition_reject",
+              "created": 0
+            },
+            {
+              "name": "new-reject",
+              "ok": false,
+              "same": false,
+              "code": "disposition_reject",
+              "created": 0
+            },
+            {
+              "name": "new-pursue",
+              "ok": false,
+              "same": false,
+              "code": "qualification_identity_mismatch",
+              "created": 0
+            },
+            {
+              "name": "new-pursue",
+              "ok": false,
+              "same": false,
+              "code": "qualification_identity_mismatch",
+              "created": 0
+            },
+            {
+              "name": "after-rollback",
+              "ok": true,
+              "same": true,
+              "created": 0
+            }
+          ]
+        },
+        "consecutive": [
+          {
+            "day": 0,
+            "freshReaders": [
+              {
+                "processPid": 731217,
+                "role": "pulseforge_runtime",
+                "version": "18.7",
+                "pid": 731421,
+                "before": 2,
+                "after": 2,
+                "clean": 1,
+                "outbound": 0,
+                "external": 0,
+                "results": [
+                  {
+                    "original": "459aad1c-e343-4ff1-a491-cbb2f4b2a1d8",
+                    "inventory": "30ba96e3-3085-4f22-ad05-de0fe0a8deff",
+                    "company": "Cedar Works",
+                    "prospect": "30ba96e3-3085-4f22-ad05-de0fe0a8deff",
+                    "decision": "acd_b2592d7ad9c6d30b8ceb7297d56f7300353ee49e",
+                    "admission": "d0b7c30c5e4e6e84b39ff74a24cd88e18162aea1765318d25378048fa33e6ecc",
+                    "originalRead": {
+                      "ok": true,
+                      "same": true,
+                      "disposition": "pursue",
+                      "added": 0
+                    },
+                    "inventoryRead": {
+                      "ok": true,
+                      "same": true,
+                      "disposition": "pursue",
+                      "added": 0
+                    }
+                  }
+                ]
+              },
+              {
+                "processPid": 731218,
+                "role": "pulseforge_runtime",
+                "version": "18.7",
+                "pid": 731436,
+                "before": 2,
+                "after": 2,
+                "clean": 1,
+                "outbound": 0,
+                "external": 0,
+                "results": [
+                  {
+                    "original": "459aad1c-e343-4ff1-a491-cbb2f4b2a1d8",
+                    "inventory": "30ba96e3-3085-4f22-ad05-de0fe0a8deff",
+                    "company": "Cedar Works",
+                    "prospect": "30ba96e3-3085-4f22-ad05-de0fe0a8deff",
+                    "decision": "acd_b2592d7ad9c6d30b8ceb7297d56f7300353ee49e",
+                    "admission": "d0b7c30c5e4e6e84b39ff74a24cd88e18162aea1765318d25378048fa33e6ecc",
+                    "originalRead": {
+                      "ok": true,
+                      "same": true,
+                      "disposition": "pursue",
+                      "added": 0
+                    },
+                    "inventoryRead": {
+                      "ok": true,
+                      "same": true,
+                      "disposition": "pursue",
+                      "added": 0
+                    }
+                  }
+                ]
+              }
+            ]
+          },
+          {
+            "day": 1,
+            "freshReaders": [
+              {
+                "processPid": 731495,
+                "role": "pulseforge_runtime",
+                "version": "18.7",
+                "pid": 731657,
+                "before": 4,
+                "after": 4,
+                "clean": 2,
+                "outbound": 0,
+                "external": 0,
+                "results": [
+                  {
+                    "original": "459aad1c-e343-4ff1-a491-cbb2f4b2a1d8",
+                    "inventory": "30ba96e3-3085-4f22-ad05-de0fe0a8deff",
+                    "company": "Cedar Works",
+                    "prospect": "30ba96e3-3085-4f22-ad05-de0fe0a8deff",
+                    "decision": "acd_b2592d7ad9c6d30b8ceb7297d56f7300353ee49e",
+                    "admission": "d0b7c30c5e4e6e84b39ff74a24cd88e18162aea1765318d25378048fa33e6ecc",
+                    "originalRead": {
+                      "ok": true,
+                      "same": true,
+                      "disposition": "pursue",
+                      "added": 0
+                    },
+                    "inventoryRead": {
+                      "ok": true,
+                      "same": true,
+                      "disposition": "pursue",
+                      "added": 0
+                    }
+                  },
+                  {
+                    "original": "adb31111-68cb-41f7-9a46-71cfabbe5099",
+                    "inventory": "8bf7526c-f99e-46d9-9d55-5e783c954c06",
+                    "company": "Ash Works",
+                    "prospect": "8bf7526c-f99e-46d9-9d55-5e783c954c06",
+                    "decision": "acd_2a57980f90afa3ac3a80ae2e897cb64c6bf437c4",
+                    "admission": "97ad9a9a76b2cc7a09c2ed9065915d64021489aa3db88ab8a04108734fbf22db",
+                    "originalRead": {
+                      "ok": true,
+                      "same": true,
+                      "disposition": "pursue",
+                      "added": 0
+                    },
+                    "inventoryRead": {
+                      "ok": true,
+                      "same": true,
+                      "disposition": "pursue",
+                      "added": 0
+                    }
+                  }
+                ]
+              },
+              {
+                "processPid": 731501,
+                "role": "pulseforge_runtime",
+                "version": "18.7",
+                "pid": 731647,
+                "before": 4,
+                "after": 4,
+                "clean": 2,
+                "outbound": 0,
+                "external": 0,
+                "results": [
+                  {
+                    "original": "459aad1c-e343-4ff1-a491-cbb2f4b2a1d8",
+                    "inventory": "30ba96e3-3085-4f22-ad05-de0fe0a8deff",
+                    "company": "Cedar Works",
+                    "prospect": "30ba96e3-3085-4f22-ad05-de0fe0a8deff",
+                    "decision": "acd_b2592d7ad9c6d30b8ceb7297d56f7300353ee49e",
+                    "admission": "d0b7c30c5e4e6e84b39ff74a24cd88e18162aea1765318d25378048fa33e6ecc",
+                    "originalRead": {
+                      "ok": true,
+                      "same": true,
+                      "disposition": "pursue",
+                      "added": 0
+                    },
+                    "inventoryRead": {
+                      "ok": true,
+                      "same": true,
+                      "disposition": "pursue",
+                      "added": 0
+                    }
+                  },
+                  {
+                    "original": "adb31111-68cb-41f7-9a46-71cfabbe5099",
+                    "inventory": "8bf7526c-f99e-46d9-9d55-5e783c954c06",
+                    "company": "Ash Works",
+                    "prospect": "8bf7526c-f99e-46d9-9d55-5e783c954c06",
+                    "decision": "acd_2a57980f90afa3ac3a80ae2e897cb64c6bf437c4",
+                    "admission": "97ad9a9a76b2cc7a09c2ed9065915d64021489aa3db88ab8a04108734fbf22db",
+                    "originalRead": {
+                      "ok": true,
+                      "same": true,
+                      "disposition": "pursue",
+                      "added": 0
+                    },
+                    "inventoryRead": {
+                      "ok": true,
+                      "same": true,
+                      "disposition": "pursue",
+                      "added": 0
+                    }
+                  }
+                ]
+              }
+            ]
+          }
+        ],
+        "ordinaryQueue": {
+          "decisions": 5,
+          "reads": 10
+        }
+      }
+    }
+  },
+  "development": {
+    "1": {
+      "controls": {
+        "tests": 52,
+        "pass": 47,
+        "fail": 5,
+        "skipped": 0,
+        "cancelled": 0,
+        "todo": 0
+      },
+      "reader": {
+        "tests": 10,
+        "pass": 6,
+        "fail": 4,
+        "skipped": 0,
+        "cancelled": 0,
+        "todo": 0
+      }
+    },
+    "2": {
+      "controls": {
+        "tests": 52,
+        "pass": 44,
+        "fail": 8,
+        "skipped": 0,
+        "cancelled": 0,
+        "todo": 0
+      },
+      "legacy": {
+        "tests": 7,
+        "pass": 7,
+        "fail": 0,
+        "skipped": 0,
+        "cancelled": 0,
+        "todo": 0
+      },
+      "reader": {
+        "tests": 10,
+        "pass": 6,
+        "fail": 4,
+        "skipped": 0,
+        "cancelled": 0,
+        "todo": 0
+      }
+    },
+    "3": {
+      "controls": {
+        "tests": 70,
+        "pass": 70,
+        "fail": 0,
+        "skipped": 0,
+        "cancelled": 0,
+        "todo": 0
+      },
+      "reader": {
+        "tests": 10,
+        "pass": 10,
+        "fail": 0,
+        "skipped": 0,
+        "cancelled": 0,
+        "todo": 0
+      }
+    },
+    "baselineControls": {
+      "tests": 52,
+      "pass": 8,
+      "fail": 44,
+      "skipped": 0,
+      "cancelled": 0,
+      "todo": 0
+    }
+  },
+  "productionAccess": false,
+  "verdict": "Ready for independent review ahead of a separately authorized contained retest. No remaining demonstrated readback blocker in this fixture."
+}
