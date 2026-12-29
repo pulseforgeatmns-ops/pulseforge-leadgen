@@ -135,6 +135,15 @@ function normalizeOutcome(outcome) {
   return { state: outcome.state, reason: outcome.reason, dependencyKey, retryAfterMs, evidence };
 }
 
+// Verify the immutable finish receipt before any local use of a blocked
+// ticket's evidence. Never issue a new claim or replace its completion token.
+function confirmsBlockedOutcome(row, reason, evidence) {
+  if (!row.last_completion_token || row.membership_revision !== row.last_completion_revision
+      || !row.dependency_key || !REASONS.blocked.includes(reason)) return false;
+  const outcome = normalizeOutcome({state:'blocked',reason,dependencyKey:row.dependency_key,evidence});
+  return digest(outcome) === row.last_completion_outcome;
+}
+
 function createCandidateTicketStore({ pool, tenantId, fingerprint, planVersion = PLAN_VERSION,
   ticketVersion = TICKET_VERSION, lockTimeoutMs = 5000 }) {
   if (![2000,5000].includes(lockTimeoutMs)) throw fail('Invalid ticket lock timeout', 'invalid_input');
@@ -408,15 +417,29 @@ function createCandidateTicketStore({ pool, tenantId, fingerprint, planVersion =
       });
     },
     claimDue, loadDue: claimDue,
-    async pageTicketSummary(queryKey) {
+    async pageTicketSummary(queryKey, { eligibility = false } = {}) {
       text(queryKey, 'query key');
-      const rows = (await pool.query(`SELECT w.candidate_key,w.state FROM scout_candidate_work w
+      const audit = eligibility && tenant==='10';
+      const rows = (await pool.query(`SELECT w.candidate_key,w.state
+        ${audit ? ', '+protection.retiredPlace(tenant)+' AS retired' : ''}
+        FROM scout_candidate_work w
         JOIN scout_candidate_memberships m ON m.tenant_id=w.tenant_id AND m.search_fingerprint=w.search_fingerprint
           AND m.plan_version=w.plan_version AND m.ticket_version=w.ticket_version AND m.candidate_key=w.candidate_key
         WHERE w.tenant_id=$1 AND w.search_fingerprint=$2 AND w.plan_version=$3 AND w.ticket_version=$4
           AND m.query_key=$5 ORDER BY w.candidate_key`, [...scope, queryKey])).rows;
       const byKey = new Map(rows.map(row => [row.candidate_key, row.state]));
-      return { keys: [...byKey.keys()], pending: [...byKey.values()].filter(state => state === 'pending').length };
+      const keys = [...byKey.keys()];
+      if (!audit) return { keys, pending: [...byKey.values()].filter(state => state === 'pending').length };
+      // One membership per raw observation, one veto per distinct ticket.
+      // This is a diagnostic snapshot. Only claimDue may grant work.
+      const excluded = await protection.ticketExclusionReasons(pool, tenant, new Set(keys));
+      const reasons = new Map();
+      for (const row of rows) {
+        const reason = excluded.get(row.candidate_key) || (row.retired && 'prior_ticket_history');
+        if (reason) reasons.set(row.candidate_key, reason);
+      }
+      return { keys, memberships:rows.length, reasons,
+        pending: keys.filter(key => byKey.get(key)==='pending' && !reasons.has(key)).length };
     },
     async renew(refs) {
       const groups = validateRefs(refs);
@@ -500,4 +523,4 @@ function createCandidateTicketStore({ pool, tenantId, fingerprint, planVersion =
 }
 
 module.exports = { TICKET_VERSION, LEASE_MS, CRASH_RETRY_MS, MAX_CLAIM, REASONS,
-  canonicalJson, canonicalJsonText, candidateKey, createCandidateTicketStore };
+  canonicalJson, canonicalJsonText, candidateKey, confirmsBlockedOutcome, createCandidateTicketStore };

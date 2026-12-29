@@ -95,6 +95,7 @@ function createCandidateTicketDispatcher({ ticketStore, tenantId, dependencyKey,
   let selectedPageStaged = 0;
   let selectedPageProcessed = 0;
   let selectedPagePending = 0;
+  let pageAccounting = null;
   const claimedKeys = new Set();
   const pass = {
     async renew(refs) {
@@ -130,10 +131,10 @@ function createCandidateTicketDispatcher({ ticketStore, tenantId, dependencyKey,
       try {
         // The checkpoint has already transferred this page. Its exact ticket
         // keys bound the second pass; prior claims cannot be repeated.
-        const page = await ticketStore.pageTicketSummary(queryKey);
+        const page = await ticketStore.pageTicketSummary(queryKey,{eligibility:true});
         pageAttempted = page.keys.length > 0;
         selectedPageStaged = page.keys.length;
-        const keys = page.keys.filter(key => !claimedKeys.has(key)).slice(0, Math.min(selectedPageReserve, 100 - claimed));
+        const keys = page.keys.filter(key => !claimedKeys.has(key) && !page.reasons?.has(key)).slice(0, Math.min(selectedPageReserve, 100 - claimed));
         if (keys.length) {
           const claims = await ticketStore.claimDue({ dependencyKey, limit: keys.length, candidateKeys: keys });
           claims.forEach(row => claimedKeys.add(row.candidateKey));
@@ -142,7 +143,17 @@ function createCandidateTicketDispatcher({ ticketStore, tenantId, dependencyKey,
           await persist({ tenantId: String(tenantId), companies }, pass);
           selectedPageProcessed = claims.length;
         }
-        selectedPagePending = (await ticketStore.pageTicketSummary(queryKey)).pending;
+        const after = await ticketStore.pageTicketSummary(queryKey,{eligibility:true});
+        selectedPagePending = after.pending;
+        if (page.reasons) {
+          const preClaimExclusions = {};
+          for (const key of page.keys) {
+            if (claimedKeys.has(key)) continue; // also excludes the earlier backlog pass
+            const reason = page.reasons.get(key) || after.reasons.get(key);
+            if (reason) preClaimExclusions[reason] = (preClaimExclusions[reason] || 0) + 1;
+          }
+          pageAccounting = {discoveredMemberships:page.memberships, preClaimExclusions};
+        }
       } catch (error) { failure = 'candidate_processing_failed'; throw error; }
     },
     async drainUnusedReserve() {
@@ -160,7 +171,7 @@ function createCandidateTicketDispatcher({ ticketStore, tenantId, dependencyKey,
     get attempted() { return attempted; },
     get cycleYield() { return { backlogTicketsProcessed: backlogProcessed, selectedPageTicketsStaged: selectedPageStaged,
       selectedPageTicketsProcessed: selectedPageProcessed, selectedPageTicketsPending: selectedPagePending,
-      totalTicketClaims: claimed }; },
+      totalTicketClaims: claimed, ...pageAccounting }; },
     async snapshot() { return candidateTicketDiagnostic({ ...(await ticketStore.snapshot({ dependencyKey })), failure }); },
   };
 }

@@ -923,7 +923,14 @@ async function persistDiscoveredCompanies(pool, store, {
       });
       if (ownership.kind === OWNERSHIP_KINDS.CLEAR) eligible.push(company);
     }
-    evidenceCursor.select(eligible);
+    // A cursor records progress, not fresh research authority. Only an
+    // existing governed evidence pass supplies the local classification context.
+    const localReview = tenant.tenantId === '10' && ticketPass && scoutContext.investigateBusinessEvidence
+      && !scoutContext.businessEvidenceNotAuthorized && scoutContext.program && scoutContext.source;
+    evidenceCursor.select(eligible,localReview ? { admissionContext,
+      dependencyKey: require('./scoutCandidateTicketDispatch').candidateTicketDependencyKey({
+        tenantId:tenant.tenantId,program:scoutContext.program,source:scoutContext.source,
+      }) } : null);
   }
   const decisions = [];
   for (let company of companies) {

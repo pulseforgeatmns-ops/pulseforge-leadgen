@@ -98,6 +98,10 @@ function createBusinessEvidenceCursorStore({ pool, tenantId, fingerprint }) {
     return latest.rows.length ? validateReceipt(latest.rows[0]) : null;
   }
   return {
+    async currentReceipt(db) {
+      const {rows:[guard]} = await db.query('SELECT pg_try_advisory_xact_lock($1,$2) AS locked', [LOCK_NAMESPACE, lockKey]);
+      return guard?.locked ? load(db) : null;
+    },
     async withPass(fn) {
       // Snapshot without pinning a connection during website/recovery work.
       // Existing helpers may use the global pool; a long-lived cursor client
@@ -110,8 +114,13 @@ function createBusinessEvidenceCursorStore({ pool, tenantId, fingerprint }) {
       const selection = createSelection({ tenantId: tenant, afterKey: prior?.afterKey });
       let result;
       let progress;
+      let reconsideration = null;
       try {
-        result = await fn({ assertTenant: selection.assertTenant, select: selection.select, take: selection.take });
+        result = await fn({ assertTenant: selection.assertTenant, take: selection.take,
+          select(companies, context = null) {
+            selection.select(companies);
+            reconsideration = context;
+          } });
         progress = selection.finish();
       } finally { selection.close(); }
       if (!progress.selected) return { result, progression: { selected: 0, investigated: 0,
@@ -149,7 +158,7 @@ function createBusinessEvidenceCursorStore({ pool, tenantId, fingerprint }) {
           tenantId: tenant,
           fingerprint: mission,
           cursorSequence: sequence,
-          scheduleNotBefore: passStartedAt,
+          scheduleNotBefore: passStartedAt, reconsideration,
         };
         successReturn = { result, progression: { selected: progress.selected, investigated: progress.investigated,
           advanced: true, sequence } };
@@ -169,14 +178,16 @@ function createBusinessEvidenceCursorStore({ pool, tenantId, fingerprint }) {
           const { scheduleEvidenceReconsiderationAfterCursorAdvance } = require('./scoutBusinessEvidenceReconsideration');
           const { PLAN_VERSION } = require('./scoutQueryCheckpoints');
           const { TICKET_VERSION } = require('./scoutCandidateTickets');
-          await scheduleEvidenceReconsiderationAfterCursorAdvance(pool, {
+          const review = await scheduleEvidenceReconsiderationAfterCursorAdvance(pool, {
             ...postAdvanceSchedule,
             planVersion: PLAN_VERSION,
             ticketVersion: TICKET_VERSION,
           });
+          if (reconsideration) successReturn.progression.evidenceReview = review;
         } catch (scheduleError) {
           // Bounded reconsideration is post-commit only; a scheduling failure must never
           // replace or invalidate an already-confirmed cursor receipt/progression result.
+          if (reconsideration) successReturn.progression.evidenceReview = {scheduled:0,status:'unconfirmed'};
           if (scheduleError && typeof scheduleError === 'object') scheduleError.cursorReconsiderScheduleFailed = true;
         }
       }

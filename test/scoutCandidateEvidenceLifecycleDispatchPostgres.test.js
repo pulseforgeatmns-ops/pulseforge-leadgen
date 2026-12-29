@@ -107,41 +107,111 @@ test('ticket dispatch: reconsider reuses durable evidence; exhaustion escalates 
   const afterFirst = (await db.query(`SELECT state,reason,outcome_evidence FROM scout_candidate_work WHERE tenant_id='10'`)).rows[0];
   assert.equal(afterFirst.state, 'blocked');
   assert.ok(['unresolved_business_evidence', 'business_evidence_dependency'].includes(afterFirst.reason));
-  await scheduleEvidenceReconsiderationAfterCursorAdvance(db, {
-    tenantId: '10', fingerprint, planVersion: PLAN_VERSION, ticketVersion: TICKET_VERSION, cursorSequence: 1,
-  });
-  await db.query(`UPDATE scout_candidate_work SET outcome_evidence = COALESCE(outcome_evidence,'{}'::jsonb) || $1::jsonb`,
-  [JSON.stringify({ autonomousReconsiderCount: 0, durableCrawl: { quote: 'Contact us', source: 'company_website' }, evidenceOutcome: 'no_evidence' })]);
   assert.equal(transferred.length, 1);
-  assert.ok((await tickets.snapshot({ dependencyKey })).due >= 1);
-  fetchLog.length = 0;
-  const reclaim = await tickets.claimDue({ dependencyKey, limit: 10 });
-  await persist({ companies: claimedCompanies(reclaim, '10'), tenantId: '10' }, {
-    finish: (refs, outcome, write) => tickets.finish(refs, { ...outcome, dependencyKey }, write),
-    renew: refs => tickets.renew(refs),
+  assert.equal(fetchLog.length,1);
+  const context = {tenantId:'10', missionSegment:scope.market.segment, missionSegments:scope.market.eligibleSubsegments,
+    missionCities:scope.geography.cities,allowedCities:scope.geography.cities};
+  const inspect = async ()=>(await db.query("SELECT * FROM scout_candidate_work WHERE tenant_id='10' ORDER BY candidate_key")).rows;
+  const [original]=await inspect();
+  assert.equal(Number(original.attempts),1);
+  assert.equal(afterFirst.outcome_evidence.autonomousReconsiderCount,1);
+  const schedule = (n, change={}) => scheduleEvidenceReconsiderationAfterCursorAdvance(db, {
+    tenantId:'10',fingerprint,planVersion:PLAN_VERSION,ticketVersion:TICKET_VERSION,cursorSequence:n,
+    reconsideration:{dependencyKey,admissionContext:context},...change,
   });
-  assert.equal(fetchLog.length, 0);
+  const noClaim = async () => {
+    for (const key of [dependencyKey,'e'.repeat(64)]) {
+      const restarted = createCandidateTicketStore({pool:db,tenantId:'10',fingerprint});
+      assert.equal((await restarted.snapshot({dependencyKey:key})).due,0);
+      assert.deepEqual(await restarted.claimDue({dependencyKey:key,limit:10}),[]);
+    }
+  };
+  const advance = (n,authorized=false)=>createBusinessEvidenceCursorStore({pool:db,tenantId:'10',fingerprint})
+    .withPass(({select})=>select([{domain:'advance-'+n+'.example'}],
+      authorized ? {dependencyKey,admissionContext:context} : null));
 
-  const keyRow = (await db.query(`SELECT candidate_key FROM scout_candidate_work WHERE tenant_id='10'`)).rows[0];
-  await db.query(`UPDATE scout_candidate_work SET state='blocked',reason='unresolved_business_evidence',
-    outcome_evidence = jsonb_set(COALESCE(outcome_evidence,'{}'::jsonb), '{autonomousReconsiderCount}', to_jsonb($2::int), true)
-    WHERE candidate_key=$1`,
-  [keyRow.candidate_key, MAX_AUTONOMOUS_EVIDENCE_RECONSIDERS - 1]);
-  await scheduleEvidenceReconsiderationAfterCursorAdvance(db, {
-    tenantId: '10', fingerprint, planVersion: PLAN_VERSION, ticketVersion: TICKET_VERSION, cursorSequence: 5,
-  });
-  const finalClaim = await tickets.claimDue({ dependencyKey, limit: 10 });
-  await persist({ companies: claimedCompanies(finalClaim, '10'), tenantId: '10' }, {
-    finish: (refs, outcome, write) => tickets.finish(refs, { ...outcome, dependencyKey }, write),
-    renew: refs => tickets.renew(refs),
-  });
-  const work = (await db.query(`SELECT state,reason FROM scout_candidate_work WHERE tenant_id='10'`)).rows[0];
+  // A guessed cursor, changed authority or missing evidence cannot stage work.
+  assert.equal((await schedule(2)).scheduled,0);
+  assert.equal((await schedule(1,{reconsideration:{dependencyKey:'other',admissionContext:context}})).scheduled,0);
+  assert.deepEqual((await inspect())[0],original);
+  await noClaim();
+
+  // The original unclassifiable outcome and the complete website receipt are
+  // distinct. Store the latter through a genuine, separately completed ticket.
+  const other=raw('biz2','Different Business');
+  other.address='101 Cedar Street, Manchester, NH 03101';
+  await db.query(`INSERT INTO scout_query_checkpoints(tenant_id,search_fingerprint,query_key,plan_version,state,candidates)
+    VALUES('10',$1,'q2',$2,'fetched',$3::jsonb)`,[fingerprint,PLAN_VERSION,JSON.stringify([other])]);
+  await tickets.transferQuery('q2');
+  const [second]=await tickets.claimDue({dependencyKey,limit:10});
+  assert.ok(second && second.candidateKey!==original.candidate_key);
+  const crawl={quote:'Contact us to learn more about services.',source:'company_website',
+    source_url:other.website,observed_at:'2026-12-01T00:00:00Z'};
+  const evidence={...afterFirst.outcome_evidence,durableCrawl:crawl};
+  await tickets.finish(second.refs,{state:'blocked',reason:afterFirst.reason,dependencyKey,evidence});
+  const find=async()=>(await inspect()).find(w=>w.candidate_key===second.candidateKey);
+  const prior=await find();
+  fetchLog.length=0;
+  await advance(2);
+  const outcomes=await Promise.all([schedule(2),schedule(2)]);
+  assert.ok(outcomes.every(o=>o.scheduled===0));
+  assert.equal(outcomes.reduce((n,o)=>n+o.reconsidered,0),1);
+  assert.equal((await schedule(2)).reconsidered,0);
+  const reviewed=await find();
+  assert.equal(reviewed.state,'blocked');
+  assert.equal(reviewed.outcome_evidence.autonomousReconsiderCount,MAX_AUTONOMOUS_EVIDENCE_RECONSIDERS-1);
+  assert.deepEqual(reviewed.outcome_evidence.durableCrawl,crawl);
+  assert.equal(reviewed.outcome_evidence.reused,true);
+  assert.equal(reviewed.attempts,prior.attempts);
+  assert.equal(reviewed.last_completion_token,prior.last_completion_token);
+  assert.equal(reviewed.last_completion_outcome,prior.last_completion_outcome);
+  assert.equal(fetchLog.length,0);
+  await noClaim();
+  await advance(3);
+  // If review persistence fails, the original completion and evidence stay intact.
+  await db.query(`CREATE FUNCTION reject_review() RETURNS trigger LANGUAGE plpgsql AS $$
+    BEGIN RAISE EXCEPTION 'review rollback'; END $$;
+    CREATE TRIGGER reject_review BEFORE INSERT ON agent_actions FOR EACH ROW EXECUTE FUNCTION reject_review()`);
+  await assert.rejects(schedule(3),/review rollback/);
+  assert.deepEqual(await find(),reviewed);
+  await db.query('DROP TRIGGER reject_review ON agent_actions');
+  const {progression:{evidenceReview:escalation}}=await advance(4,true);
+  assert.equal(escalation.escalated,1);
+  assert.equal(escalation.scheduled,0);
+  assert.equal((await schedule(3)).escalated,0);
+  const work=await find();
+  assert.deepEqual((await inspect()).find(w=>w.candidate_key===original.candidate_key),original);
+  assert.equal(work.attempts,prior.attempts);
+  assert.equal(work.last_completion_token,prior.last_completion_token);
+  assert.equal(work.last_completion_outcome,prior.last_completion_outcome);
+  assert.equal(work.claim_token,null);
+  assert.equal(work.outcome_evidence.candidateKey,second.candidateKey);
+  assert.equal(work.outcome_evidence.provenance.searchFingerprint,fingerprint);
+  assert.deepEqual(work.outcome_evidence.provenance.outcomeEvidence.durableCrawl,crawl);
+  assert.equal(fetchLog.length,0);
+  assert.equal((await db.query('SELECT FROM scout_unenriched')).rowCount,0);
+  await noClaim();
   assert.equal(work.state, 'operator_review');
   assert.equal(work.reason, 'operator_review_required');
   const actions = (await db.query(`SELECT action_type,payload FROM agent_actions WHERE client_id=10`)).rows;
   assert.equal(actions.length, 1);
   assert.equal(actions[0].action_type, 'scout_acquisition_operator_review');
   assert.ok(actions[0].payload.unresolvedQuestion);
+  assert.equal(actions[0].payload.candidateKey,second.candidateKey);
+  assert.equal(actions[0].payload.identity.place,require('node:crypto').createHash('sha256').update(JSON.stringify(other.placeId)).digest('hex'));
+  assert.equal(actions[0].payload.evidenceEstablished[0].statement,crawl.quote);
+  await advance(5,true);
+  assert.equal((await schedule(5)).reconsidered,0);
+  const successor='successor-fingerprint';
+  await db.query(`INSERT INTO scout_query_checkpoints(tenant_id,search_fingerprint,query_key,plan_version,state,candidates)
+    VALUES('10',$1,'q3',$2,'fetched',$3::jsonb)`,[successor,PLAN_VERSION,JSON.stringify([other])]);
+  const later=createCandidateTicketStore({pool:db,tenantId:'10',fingerprint:successor});
+  await later.transferQuery('q3');
+  assert.equal((await later.snapshot({dependencyKey})).due,0);
+  assert.deepEqual(await later.claimDue({dependencyKey,limit:10}),[]);
+  assert.deepEqual(await find(),work);
+  assert.equal((await db.query('SELECT FROM agent_actions')).rowCount,1);
+  assert.equal(require('./helpers/denyExternalProviders.cjs').attempts(),0);
   assert.equal((await tickets.claimDue({ dependencyKey: 'e'.repeat(64), limit: 10 })).length, 0);
 
   const alternateDependencyKey = 'f'.repeat(64);

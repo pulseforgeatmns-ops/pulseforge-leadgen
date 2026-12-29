@@ -468,12 +468,26 @@ async function run(t, part) {
 
   await scenario('candidate ownership: a business Tenant 10 already owns is never retained', async () => {
     await install();
+    const priorOwned = await count("SELECT count(*)::int n FROM scout_candidate_memberships WHERE tenant_id='10' AND raw_candidate->>'placeId' LIKE 'owned-%'");
     const result = await cycle('ownership');
     assert.equal(result.researchOnly.status, 'completed');
     assert.ok(places.calls.some(c => c.placeId?.startsWith('owned-')) || places.calls.some(c => c.query), 'owned business was offered by Places');
     assert.equal(await count('SELECT count(*)::int n FROM scout_research_candidates WHERE lower(domain)=$1', [OWNED_DOMAIN]), 0);
     const rejected = result.scout?.admission?.rejected || {};
-    assert.ok(Object.entries(rejected).some(([key, value]) => /owned|collision|suppressed/.test(key) && value > 0), JSON.stringify(rejected));
+    // Two earlier discovery passes observed the same owned premises under
+    // different provider IDs. The identity veto precedes CRM classification.
+    assert.equal(priorOwned,2);
+    assert.deepEqual(result.researchOnly.preClaimExclusions,{unresolved_provider_identity:1});
+    assert.equal(result.researchOnly.totalTicketClaims,2);
+    assert.equal(result.researchOnly.evaluatedCandidates,2);
+    assert.equal(result.researchOnly.discoveredMemberships,3);
+    assert.equal(Object.entries(rejected).some(([key, value]) => /owned|collision|suppressed/.test(key) && value > 0),false);
+    const owned = (await pool.query(`SELECT w.attempts::int AS attempts,w.claim_token
+      FROM scout_candidate_work w JOIN scout_candidate_memberships m
+      USING(tenant_id,search_fingerprint,plan_version,ticket_version,candidate_key)
+      WHERE w.tenant_id='10' AND m.raw_candidate->>'placeId' LIKE 'owned-%'`)).rows;
+    assert.equal(owned.length,priorOwned+1);
+    assert.ok(owned.every(r=>r.attempts===0 && r.claim_token===null));
     // Retention is unique per Tenant 10 business: no duplicate rows across cycles or missions.
     assert.equal(await count('SELECT count(*)::int n FROM (SELECT lower(domain) FROM scout_research_candidates GROUP BY 1 HAVING count(*)>1) d'), 0);
   });

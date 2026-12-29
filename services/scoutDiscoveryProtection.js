@@ -68,6 +68,7 @@ async function history(db,knownMembers) {
   const places=new Map(), businesses=businessIndex();
   const excluded=new Set(), attempted=new Set(), uncertain=new Set();
   const observations=[];
+  const reasons=new Map();
   function observe(raw,place,key) {
     const facts=profile(raw);
     providers.add(place,key,facts,raw);
@@ -101,11 +102,20 @@ async function history(db,knownMembers) {
   for(const event of events) {
     for(const row of event.candidates || []) observe(row,row.identity?.place,row.identity?.candidateKey);
     if(event.identity?.place) attempted.add(event.identity.place);
-    if(event.identity?.candidateKey) excluded.add(event.identity.candidateKey);
+    if(event.identity?.candidateKey) {
+      excluded.add(event.identity.candidateKey);
+      reasons.set(event.identity.candidateKey,'prior_attempt_or_intake');
+    }
   }
   const reviews=await require('./scoutHistoricalEligibility').loadOperatorReviews(db);
-  for(const key of reviews.keys) excluded.add(key);
-  for(const place of attempted) if(places.has(place)) excluded.add(places.get(place));
+  for(const place of attempted) if(places.has(place)) {
+    excluded.add(places.get(place));
+    reasons.set(places.get(place),'prior_attempt_or_intake');
+  }
+  for(const key of reviews.keys) {
+    excluded.add(key);
+    reasons.set(key,'discovery_operator_review');
+  }
 
   function reason(facts,place) {
     if(!facts?.site || uncertain.has(facts.organization)) return 'unresolved_premises';
@@ -136,16 +146,19 @@ async function history(db,knownMembers) {
     return conflicts.get(place) || reason(facts,place) ||
       (providers.inconsistent(place,key,facts) ? 'conflicting_discovery_identity' : null);
   }
-  return {aliasHold,hold,excluded:[...excluded]};
+  return {aliasHold,hold,excluded:[...excluded],reasons};
 }
 
-async function ticketExclusions(db,tenant,onlyKeys=null) {
-  if(tenant!=='10') return [];
+// Reason-bearing projection for both diagnostics and authorization. Exclusion
+// keys remain vetoes, never evidence that two businesses are interchangeable.
+async function ticketExclusionReasons(db,tenant,onlyKeys=null) {
+  if(tenant!=='10') return new Map();
   const {loadEligibility,related}=require('./scoutHistoricalEligibility');
   const {candidateKey}=require('./scoutCandidateTickets');
   const members=(await db.query("SELECT candidate_key,raw_candidate FROM scout_candidate_memberships WHERE tenant_id='10'")).rows;
   const discovery=await history(db,members);
-  const excluded=new Set(discovery.excluded);
+  const excluded=new Map(discovery.excluded.map(key=>[key,
+    discovery.reasons.get(key) || 'unresolved_provider_identity']));
   const policy=await loadEligibility(db);
   const known=new Map();
   const unresolved=members.filter(({raw_candidate:r})=>!r.placeId && !r.place_id);
@@ -155,29 +168,37 @@ async function ticketExclusions(db,tenant,onlyKeys=null) {
     const company=companyOf(raw);
     if(!ids.length || unresolved.some(m=>related(company,m.raw_candidate)) || ids.some(x=>x!==ids[0]) || candidateKey(raw)!==key ||
        (raw.domain && company.website && hostKey(company.website)!==company.domain)) {
-      excluded.add(key);
+      excluded.set(key,'unresolved_provider_identity');
       continue;
     }
     const previous=known.get(key);
     if(previous && !identity.same(previous,company)) {
-      excluded.add(key);
+      excluded.set(key,'conflicting_discovery_identity');
       continue;
     }
     known.set(key,company);
     const ref={place:digest(ids[0]),candidateKey:key};
-    if(discovery.hold(raw,ref.place,key)) {excluded.add(key);continue}
+    const hold=discovery.hold(raw,ref.place,key);
+    if(hold) {excluded.set(key,hold);continue}
     const result=policy.assess(ref,company);
-    if(result.reason || (result.row && discovery.hold(result.row,ref.place,key,result.row.id))) excluded.add(key);
+    const reason=result.reason || (result.row && discovery.hold(result.row,ref.place,key,result.row.id));
+    if(reason) excluded.set(key,reason);
   }
-  return [...excluded];
+  return excluded;
 }
 
-function retiredPlace(tenant) {
+async function ticketExclusions(db,tenant,onlyKeys=null) {
+  return [...(await ticketExclusionReasons(db,tenant,onlyKeys)).keys()];
+}
+
+function retiredPlace(tenant, otherScopesOnly = false) {
   // A new search is not a retry grant. Missing membership on any
   // historical work row also makes the provider association uncertain.
   return tenant!=='10' ? 'FALSE' : `EXISTS (
     SELECT 1 FROM scout_candidate_work prior
     WHERE prior.tenant_id=w.tenant_id AND prior.candidate_key=w.candidate_key
+      ${otherScopesOnly ? `AND (prior.search_fingerprint,prior.plan_version,prior.ticket_version)
+        <> (w.search_fingerprint,w.plan_version,w.ticket_version)` : ''}
       AND (prior.state<>'pending' OR prior.attempts>0 OR prior.reason IS NOT NULL
         OR prior.outcome_evidence IS NOT NULL OR prior.claim_token IS NOT NULL
         OR prior.last_completion_token IS NOT NULL OR prior.dependency_key IS NOT NULL
@@ -196,4 +217,4 @@ function dueSql(tenant,dependency,exclusions) {
     AND (w.state IN ('pending','deferred') OR (w.state='blocked' AND ${dependency}::text IS NOT NULL
       AND w.dependency_key IS DISTINCT FROM ${dependency}))`;
 }
-module.exports={lock,history,ticketExclusions,dueSql,retiredPlace,premisesKey};
+module.exports={lock,history,ticketExclusionReasons,ticketExclusions,dueSql,retiredPlace,premisesKey};
