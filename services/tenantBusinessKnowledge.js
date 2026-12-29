@@ -25,6 +25,8 @@ function getTenantBusinessKnowledge(tenantId, overrides = {}) {
 
 function portalRelevantForContext(knowledge, context = {}) {
   if (!knowledge?.available) return { relevant: false, reason: 'knowledge_unavailable' };
+  if (knowledge.tenantId === '10' && context.tenantId === '10' && context[require('./anchorV3').REVIEWED] === true)
+    return { relevant:true, reason:'reviewed_anchor_v3' };
   const facilityType = String(context.facilityType || '').toLowerCase();
   const signals = knowledge.portalMentionWhen || [];
   if (facilityType.includes('property') || facilityType.includes('multi')) {

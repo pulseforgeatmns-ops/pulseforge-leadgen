@@ -135,6 +135,26 @@ async function inspectOperations(db, role) {
   return { missing, approved, markerPresent };
 }
 
+// The existing workers-off API can serve operator reads without Scout's
+// locking capability. Prepared deployments and offline verification stay strict.
+// inspectOperations rejects malformed installed operations before this decision.
+function allowsMissingScoutLock(missing, env) {
+  return env?.PF_DB_RUNTIME_ROLE === 'pulseforge_runtime'
+    && env.PF_DISABLE_BACKGROUND_WORKERS === '1'
+    && [undefined, '', '0', 'false'].includes(env.PF_PREPARED_RUNTIME_SCHEMA)
+    && missing.length === 1 && missing[0] === quarantineLock.signature;
+}
+
+async function lockResearchQuarantine(db, decisionHash) {
+  // Check the actual transaction, including CLI and already-running callers.
+  // Never fall back to an unlocked existence check or a different identity.
+  const { missing } = await inspectOperations(db, 'pulseforge_runtime');
+  if (missing.length) return false;
+  const { rows: [binding] } = await db.query(
+    'SELECT public.pf_runtime_lock_quarantine($1) AS locked', [decisionHash]);
+  return binding?.locked === true;
+}
+
 async function installOperations(db, role, { quarantineOnly = false, emmettMarkerOnly = false } = {}) {
   if (emmettMarkerOnly) {
     if (quarantineOnly || role !== 'pulseforge_runtime') throw Error('Invalid Emmett marker installation');
@@ -159,4 +179,4 @@ async function installOperations(db, role, { quarantineOnly = false, emmettMarke
       GRANT EXECUTE ON FUNCTION public.${signature} TO ${require('pg').escapeIdentifier(role)}`);
   }
 }
-module.exports = { inspectOperations, installOperations, requireEmmettMarker, spreadsheetTables };
+module.exports = { allowsMissingScoutLock, lockResearchQuarantine, inspectOperations, installOperations, requireEmmettMarker, spreadsheetTables };

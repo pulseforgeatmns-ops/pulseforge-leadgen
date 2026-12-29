@@ -68,7 +68,23 @@ const CANONICAL_HASH_FIELDS = Object.freeze([
   'evidence',
   // Absent on ordinary plans (JSON drops undefined), so their hashes are unchanged.
   'researchPlanning',
+  'anchorV3',
+  'anchorV3Reviews',
 ]);
+
+function anchorReviewFields(input, missionType) {
+  if (input.anchorV3 == null && input.anchorV3Reviews == null) return {};
+  const reviews = input.anchorV3Reviews;
+  if (missionType !== MISSION_TYPES.ACQUISITION || (input.tenantId != null && String(input.tenantId) !== '10')
+      || input.anchorV3 !== require('../../services/anchorV3').DIGEST
+      || !Array.isArray(reviews) || !reviews.length ||
+      new Set(reviews.map(row => row?.candidateId)).size !== reviews.length ||
+      reviews.some(row => row?.catalog !== input.anchorV3 ||
+        [row.candidateId, row.companyId, row.prospectId].some(id => typeof id !== 'string' || !id.trim()))) {
+    throw amoError('amo_anchor_v3_invalid', 'A unique Anchor V3 review is required for each CRM candidate.');
+  }
+  return { anchorV3: input.anchorV3, anchorV3Reviews: clone(reviews) };
+}
 
 function normalizeSuccessMetric(input = {}) {
   const rawType = asText(input.type || input.metric).toLowerCase() || SUCCESS_METRIC_TYPES.CUSTOMERS;
@@ -247,6 +263,7 @@ function createStructuredMission(input = {}, opts = {}) {
     : (input.execution && input.execution.state) || EXECUTION_STATES.PLANNED;
 
   return {
+    ...anchorReviewFields(input, missionType),
     spec: 'SPEC-130',
     version: STRUCTURED_MISSION_VERSION,
     missionType,
@@ -310,7 +327,13 @@ function canonicalContract(plan) {
 }
 
 function hashStructuredMission(plan) {
-  const canonical = JSON.stringify(canonicalContract(plan));
+  // JSONB can reorder nested object keys. V3 binds the same reviewed facts
+  // before and after persistence. Preserve the existing hashes for other plans.
+  const stable = value => Array.isArray(value) ? value.map(stable)
+    : value && typeof value === 'object'
+      ? Object.fromEntries(Object.keys(value).sort().map(key => [key, stable(value[key])])) : value;
+  const contract = canonicalContract(plan);
+  const canonical = JSON.stringify(plan.anchorV3 ? stable(contract) : contract);
   return crypto.createHash('sha256').update(canonical).digest('hex').slice(0, 16);
 }
 
@@ -476,7 +499,10 @@ function formatCanonicalObjectiveDisplay(mission) {
 function formatOperatorConfirmation(plan, opts = {}) {
   const prose = formatMissionUnderstandingProse(plan, opts);
   if (!prose) return '';
-  return [prose, '', 'Proceed?', 'Approve', 'Edit', 'Cancel'].join('\n');
+  const review = plan?.anchorV3
+    ? ['', `Anchor V3 • ${plan.anchorV3Reviews.length} CRM reviews • initial emails only • no discovery`]
+    : [];
+  return [prose, ...review, '', 'Proceed?', 'Approve', 'Edit', 'Cancel'].join('\n');
 }
 
 function formatAmbiguityPrompt(ambiguity) {
