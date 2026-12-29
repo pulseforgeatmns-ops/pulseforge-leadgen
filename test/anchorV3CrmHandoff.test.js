@@ -119,10 +119,8 @@ for (const key of [prospectId, companyId]) {
 test('recheck the authoritative evidence, including removals', async () => {
   const f = fixture();
   f.sources.pop();
-  const { max } = await f.rank();
-  assert.equal(max.rankedTargets.length, 0);
-  assert.equal(max.qualificationHeld.length, 1);
-  assert.notEqual(f.decisions.at(-1).disposition, 'pursue');
+  await assert.rejects(f.rank(), /anchor_v3_crm_evidence/);
+  assert.equal(f.decisions.length, 1);
 });
 
 test('reject unreviewed identities, wrong mission, held decisions and ambiguous rows before writing', async () => {
@@ -165,4 +163,67 @@ test('no intake or evidence recovery for a different tenant or a legacy CRM prep
     assert.equal(result.contributions.priorities[0].prospectId, null);
     assert.deepEqual(result.contributions.priorities[0].evidence, []);
   }
+});
+
+function normalizedFixture(key = prospectId) {
+  const f = fixture(key);
+  const d = f.decisions[0];
+  const { normalizedEvidenceRows } = require('../services/acquisitionFacilityBuyerQualification');
+  d.record = buildRecord({ ...d.record, evidence: normalizedEvidenceRows(d.record) });
+  d.record_hash = recordHash(d.record);
+  return f;
+}
+
+test('round trip normalized evidence via verified sources without modifying the original decision', async () => {
+  for (const key of [prospectId, companyId]) {
+    const f = normalizedFixture(key);
+    const before = structuredClone(f.decisions[0]);
+    assert.equal(before.record.evidence[0].prospectId, undefined);
+    assert.equal(before.record.evidence[0].companyId, undefined);
+    f.sources.reverse();
+    const { max } = await f.rank();
+    assert.deepEqual(f.decisions[0], before);
+    assert.equal(max.rankedTargets.length, 1);
+    const saved = f.decisions[1];
+    assert.equal(saved.record_hash, recordHash(saved.record));
+    for (const evidence of [max.rankedTargets[0].evidence, saved.record.evidence]) {
+      assert.deepEqual(evidence, before.record.evidence.map(e => ({ ...e, prospectId, companyId })));
+    }
+    await f.rank();
+    assert.equal(f.decisions.length, 3);
+  }
+});
+
+test('no evidence repair from ranking, other identities, unverified sources or ambiguous links', async () => {
+  for (const mutate of [
+    (e, s) => { delete s.body.prospectId; }, (e, s) => { delete s.body.companyId; },
+    (e, s) => { s.body.companyId = 'other'; }, (e, s) => { s.body.prospectId = 'other'; },
+    (e, s) => { s.body.candidateId = 'other'; }, (e, s) => { s.tenant_id = '21'; },
+    (e, s) => { s.metadata.paigeEvidenceStatus = 'pending'; },
+    (e, s) => { s.body.statement += ' changed'; }, (e, s) => { s.body.prospect_id = 'other'; },
+    (e, s) => { s.metadata.companyId = 'other'; },
+    e => { e.companyId = 'other'; e.prospectId = prospectId; }, e => { e.prospectId = prospectId; },
+    e => { e.candidateId = 'other'; }, e => { e.id = 'site'; }, e => { e.company_id = 'other'; },
+    (e, s, f) => { f.sources.push(s); }, (e, s, f) => { f.decisions[0].record.evidence = []; },
+  ]) {
+    const f = normalizedFixture();
+    const d = f.decisions[0];
+    mutate(d.record.evidence[0], f.sources[0], f);
+    d.record_hash = recordHash(d.record);
+    await assert.rejects(bindPriorities(f.pool, f.mission, { priorities: [
+      { id: companyId, companyId, candidateId: companyId, prospectId, evidence: f.sources.map(s => s.body) },
+    ] }), /anchor_v3_crm/);
+    assert.equal(f.decisions.length, 1);
+  }
+});
+
+test('recheck source ownership after ranking and before writing a new qualification', async () => {
+  const f = normalizedFixture();
+  const payload = await bindPriorities(f.pool, f.mission, { priorities: [
+    { id: companyId, companyId, candidateId: companyId },
+  ] });
+  f.sources[1].body.companyId = 'another-company';
+  const { applyFacilityBuyerQualification } = require('../services/acquisitionFacilityBuyerQualification');
+  await assert.rejects(applyFacilityBuyerQualification(payload, f), /anchor_v3_crm_evidence/);
+  assert.equal(f.decisions.length, 1);
 });

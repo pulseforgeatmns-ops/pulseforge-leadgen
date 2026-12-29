@@ -48,4 +48,4 @@ async function loadPaigeEvidenceAuthority(pool, { tenantId, candidateId, row } =
   return { evidenceAuthority, authoritativeEvents };
 }
 
-module.exports = { loadPaigeEvidenceAuthority };
+module.exports = { loadPaigeEvidenceAuthority, verifiedRecord };
