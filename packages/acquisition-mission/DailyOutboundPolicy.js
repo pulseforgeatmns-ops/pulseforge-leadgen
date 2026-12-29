@@ -33,6 +33,15 @@ function policy(input, now = new Date()) {
     weekdays: [1, 2, 3, 4, 5], startHour: 9, endHour: 17,
     // This phase authorizes first touches only. A reply can never restart a sequence.
     maxSequenceStep: 1, enrichmentLimit: 15, preparationAttemptsPerDay: 3 };
+  if (input.anchorV3 != null) {
+    const v3 = require('../../services/anchorV3');
+    if (p.tenantId !== '10' || input.anchorV3 !== v3.DIGEST || input.exactCanary
+      || (input.maxSequenceStep != null && input.maxSequenceStep !== 1)
+      || p.senderEmail !== v3.catalog().sender) fail('anchor_v3_scope');
+    p.anchorV3 = v3.DIGEST;
+    p.anchorAcquisitionGates = true;
+    p.enrichmentLimit = 0;
+  }
   if (input.preparationOnly != null && input.preparationOnly !== false) {
     if (p.tenantId !== '17' || input.preparationOnly !== true) fail('invalid_preparation_only_scope');
     for (const field of ['startsAt', 'expiresAt', 'dailyCap', 'totalCap', 'spacingMinutes',
