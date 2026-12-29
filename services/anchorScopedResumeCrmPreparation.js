@@ -225,7 +225,8 @@ async function prepareWithTrace(pool, rawInput, options, trace) {
           transactionId: opts.transactionId, executionContext: opts.executionContext, store: engine.store, crmByProspectId });
         const result = await require('../packages/max/workspace/PaigeVariantsExecutor').runPaigeVariants({ ...executionInput,
           crmByProspectId, approvedCopies: {}, aoSenderNameByProspectId: new Map(),
-          mission: { ...m, senderName: binding.manifest.senderName } });
+          mission: { ...m, senderName: binding.manifest.senderName } },
+        m.structuredMission?.anchorV3 ? { pool: canonical, now: time(options) } : {});
         if (result.status !== amo.EXECUTION_STATUSES.SUCCESS) fail('anchor_crm_preparation_copy_blocked');
         return result.contributions;
       };

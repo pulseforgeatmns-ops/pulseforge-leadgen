@@ -3024,10 +3024,10 @@ function validateExecutionPreconditions({ mission, engine, tenantId }, review = 
     throw planningError('tme_mission_inactive', 'Mission is not active.');
   }
   const snapshot = engine.inspect(mission.id, { tenantId });
-  if (!hasPendingExecutionApproval(snapshot)) {
+  if (!review.anchorDay && !hasPendingExecutionApproval(snapshot)) {
     throw planningError('tme_no_pending_execution', 'No execution approval is pending.');
   }
-  if (mission.stage && mission.stage !== STAGES.READY) {
+  if (mission.stage && mission.stage !== STAGES.READY && !(review.anchorDay && mission.stage === STAGES.EXECUTE)) {
     throw planningError('tme_wrong_stage', `Execution approval cannot execute while the mission is at ${mission.stage}.`);
   }
   // P0 — a "yes" binds to the exact prepared package the operator was shown.
@@ -3131,7 +3131,12 @@ async function advanceExecutionAfterApproval(input = {}) {
   const contributions = snapshot.contributions || [];
   const existingApproval = findValidExecutionApproval(contributions, mission.id);
 
-  if (existingApproval && snapshot.mission.stage === STAGES.READY) {
+  // A later Anchor V3 day must earn a new canonical envelope approval.
+  // Only the governed adapter supplies this binding, never a chat payload.
+  const anchorDay = Boolean(tenantId === '10' && mission.structuredMission?.anchorV3
+    && existingApproval && input.governedApproval
+    && existingApproval.payload?.dailyEnvelope?.id !== input.governedApproval.id);
+  if (!anchorDay && existingApproval && snapshot.mission.stage === STAGES.READY) {
     askPathTrace.traceEarlyReturn('advanceExecutionAfterApproval', 'already_executed');
     return {
       alreadyExecuted: true,
@@ -3150,6 +3155,7 @@ async function advanceExecutionAfterApproval(input = {}) {
     stage: 'execution_approval',
     operatorId,
     validatePreconditions: (ctx) => validateExecutionPreconditions(ctx, {
+      anchorDay,
       // Every human-facing surface must bind to the reviewed package. The
       // governed daily path carries its own snapshot-hash binding instead.
       required: Boolean(
@@ -3166,15 +3172,16 @@ async function advanceExecutionAfterApproval(input = {}) {
         || input.expectedPreparedContentDigest
         || null,
     }),
-    execute: async ({ mission: current }) => ({
-      question,
-      missionId: current.id,
-      operatorId,
-      dailyEnvelope: input.governedApproval || null,
-    }),
+    execute: async ({ mission: current }) => {
+      if (anchorDay) {
+        await require('../../../services/anchorV3').assertNewDay(input.pool,
+          engine.inspect(mission.id, { tenantId }), existingApproval, input.governedApproval, operatorId);
+      }
+      return { question, missionId: current.id, operatorId, dailyEnvelope: input.governedApproval || null };
+    },
     commit: (ctx) => commitExecutionApprovalStage({
       ...ctx,
-      existingApproval,
+      existingApproval: anchorDay ? null : existingApproval,
       executionRequest,
     }),
     persistDurable: bindPersistDurable(input, engine, tenantId),

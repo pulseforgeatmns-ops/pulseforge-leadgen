@@ -60,6 +60,9 @@ function service({
       const reason = require('../utils/pulseforgeCashflowOffer').pulseforgeMissionReason(source.mission);
       if (reason) fail(reason);
     }
+    if (p.anchorV3 || source.mission.structuredMission?.anchorV3) {
+      require('./anchorV3').sourceOnly({policy:p,source_mission_id:p.sourceMissionId}, source);
+    }
     const scopeHash = hash(missionScope(source.mission));
     const reviewHash = hash({ policy: p, scopeHash });
     if (input.reviewHash !== reviewHash) return { reviewRequired: true, reviewHash, policy: p, scopeHash };
@@ -85,6 +88,8 @@ function service({
       const reason = substralPreparationGrantReason(program, source.mission, now());
       if (reason) fail(reason);
     }
+    if (program.policy.anchorV3 || source.mission.structuredMission?.anchorV3)
+      require('./anchorV3').sourceOnly(program,source,null,true);
     await adapters.validateTenant(program);
     return source;
   }
@@ -270,7 +275,7 @@ function service({
     // Reviewed artifacts can outlive a mailbox/governor change; never commit them
     // (or consume the preparation budget) before checking current infrastructure.
     let planningCapacity = Infinity;
-    if (program.policy.preparationOnly) {
+    if (program.policy.preparationOnly || program.policy.anchorV3) {
       if (typeof adapters.infrastructure !== 'function') fail('emmett_capacity_unavailable');
       const infra = await adapters.infrastructure(program, now(), null, { mode: 'planning' });
       const governor = infra?.assessed?.governor?.outcome || infra?.operating?.governor;
@@ -280,12 +285,31 @@ function service({
       planningCapacity = Math.floor(planningCapacity);
       if (planningCapacity === 0) fail('emmett_capacity_exhausted');
     }
-    const snapshot = exactSnapshot || await adapters.prepare(program, source, day, store, recovery);
-    if (snapshot.mission.stage !== 'ready') fail('daily_mission_not_ready');
+    // This grant consumes already prepared CRM artifacts only. No discovery, writer or enrichment.
+    if (program.policy.anchorV3) {
+      const v3 = require('./anchorV3');
+      v3.sourceOnly(program,source,recovery,true);
+      const counts = await store.counts(program,day);
+      if (blockingUncertainty(counts)) fail('uncertain_send_requires_reconciliation');
+      const slots = remainingScheduleSlots({ now: now(), lastSendAt:counts.last_attempt,
+        minSpacingMinutes:program.policy.spacingMinutes,
+        allowedSendWindow:{ startHour:program.policy.startHour, endHour:program.policy.endHour,
+          timezone:program.policy.timeZone } });
+      planningCapacity = Math.min(planningCapacity, slots, program.policy.totalCap - counts.total,
+        await v3.limit(pool,program,day) - counts.today);
+      if (!Number.isSafeInteger(planningCapacity) || planningCapacity < 1) fail('anchor_v3_cap');
+    }
+    const snapshot = program.policy.anchorV3 ? source :
+      exactSnapshot || await adapters.prepare(program, source, day, store, recovery);
+    if (!program.policy.anchorV3 && snapshot.mission.stage !== 'ready') fail('daily_mission_not_ready');
     const prepared = await adapters.prepared(snapshot, program);
     const preparationBudget = program.policy.preparationOnly ? await store.preparationCounts(program, day) : null;
     const preparationLimit = preparationBudget ? Math.min(program.policy.dailyCap - preparationBudget.today, program.policy.totalCap - preparationBudget.total) : Infinity;
     if (preparationLimit <= 0) fail('preparation_budget_exhausted');
+    // V3 freezes the whole bounded day once. It never uses the rolling refill.
+    const batchLimit = program.policy.anchorV3 ? planningCapacity : PREPARATION_BATCH_LIMIT;
+    if (program.policy.anchorV3 && (!Number.isSafeInteger(prepared.capacity) || prepared.capacity < 1))
+      fail('emmett_capacity_unavailable');
     const selected = [];
     const emails = new Set(); const companies = new Set();
     const excluded = [];
@@ -338,7 +362,7 @@ function service({
       }
       if (!gateReason && anchorGates) {
         let verification = evaluateEmailVerificationFreshness(crm, { now: +now() });
-        if (!exactSnapshot && !verification.eligible && ['verification_stale', 'verification_timestamp_missing', 'bouncer_provenance_missing'].includes(verification.code)) {
+        if (!program.policy.anchorV3 && !exactSnapshot && !verification.eligible && ['verification_stale', 'verification_timestamp_missing', 'bouncer_provenance_missing'].includes(verification.code)) {
           const refresh = await refreshEmailVerificationIfStale(pool, crm, { tenantId: resolvedTenantId, now: +now() });
           if (refresh.refreshed && refresh.accepted) {
             crm = {
@@ -361,6 +385,17 @@ function service({
         const prior = await latestDecision(pool, { tenantId: resolvedTenantId, candidateId: entry.candidateId });
         const record = prior?.record || {};
         const facilityContext = record.facilityContext || crm?.acquisition_metadata?.facilityContext || {};
+        let reviewed;
+        if (program.policy.anchorV3) {
+          try {
+            reviewed = await require('./anchorV3').recheck(pool, snapshot.mission, {
+              ...entry, message:{...row.message,qualificationRecordHash:qualificationBinding.recordHash}
+            }, program.policy,now());
+          } catch (err) {
+            excluded.push({candidateId:entry.candidateId,reason:err.code || 'anchor_v3_hold'});
+            continue;
+          }
+        }
         const evaluation = evaluateOutreachMessage(row.message, {
           targetingRationale: record.targetingRationale || crm?.acquisition_metadata?.targetingRationale,
           facilityContext,
@@ -368,6 +403,7 @@ function service({
           greetingName: crm?.first_name || crm?.contact_name,
           tenantKnowledge: getTenantBusinessKnowledge(resolvedTenantId),
           evidenceStatements: (record.evidence || []).map((e) => e.statement).filter(Boolean),
+          ...reviewed?.context,
         });
         if (!evaluation.ok) gateReason = evaluation.failures[0] || 'message_evaluation_failed';
         else if (qualificationBinding) {
@@ -386,7 +422,7 @@ function service({
         continue;
       }
       const operatorDailyCeiling = resolveOperatorDelegatedMaximumDailyCapacity(program.policy) ?? program.policy.dailyCap;
-      if (selected.length >= Math.min(operatorDailyCeiling, prepared.capacity, PREPARATION_BATCH_LIMIT, preparationLimit, planningCapacity)) break;
+      if (selected.length >= Math.min(operatorDailyCeiling, prepared.capacity, batchLimit, preparationLimit, planningCapacity)) break;
       selected.push(entry); emails.add(entry.email); companies.add(entry.companyId);
     }
     await store.event('batch_eligibility', [program.id, day, prepared.revision, hash({ selected: selected.map(x => x.candidateId), excluded })], { programId: program.id, selected: selected.length,
@@ -492,6 +528,7 @@ function service({
     await assertLegacyPreparation(pool, { tenantId: resolvedTenantId });
     return store.lock(async () => {
       const recovery = require('./governedOutboundReplenishment');
+      if (resolvedTenantId === '10' && (await store.program())?.policy?.anchorV3) fail('anchor_v3_existing_crm_only');
       const plan = await recovery.reviewReplenishment(store, input, actor, now(), isEnabled());
       if (!commit) return { reviewRequired: true, reviewHash: plan.reviewHash, review: plan.review, nextMissionId: plan.nextMissionId };
       if (input.reviewHash !== plan.reviewHash) fail('replenishment_review_changed');
@@ -551,7 +588,7 @@ function service({
       } finally { if (begun) await db.query('ROLLBACK'); db.release(); }
     }
     const approval = await adapters.approve(snapshot, program, binding);
-    if (program.policy.exactCanary && (!approval?.id || approval.payload?.approved !== true
+    if ((program.policy.exactCanary || program.policy.anchorV3) && (!approval?.id || approval.payload?.approved !== true
         || String(approval.payload.approvedBy) !== String(program.authorized_by)
         || approval.payload.preparedArtifactRevision !== envelope.revision)) fail('exact_approval_binding');
     if (hash(approval?.payload?.dailyEnvelope) !== hash(binding)) fail('approval_binding_mismatch');
@@ -602,7 +639,16 @@ function service({
       const refillBound = !selected && item.snapshot?.refill === true && item.snapshot.message;
       // The freeze adds qualification metadata to the message. Compare
       // the actual Paige fields too, then verify the record again below.
-      const comparable = exact && selected ? { ...selected.message, qualificationDisposition:'pursue',
+      if (current.policy.anchorV3) {
+        if (!selected || envelope.mission_id !== current.source_mission_id || current.policy_hash !== program.policy_hash)
+          fail('anchor_v3_binding_changed');
+        const v3 = require('./anchorV3');
+        v3.currentApproval(current, snapshot, liveEnvelope, clock(now()).day);
+        await v3.recheck(pool,snapshot.mission,item.snapshot,current.policy,now());
+      }
+      const comparable = current.policy.anchorV3 && selected ? { ...selected.message,
+        qualificationDisposition:'pursue',qualificationRecordHash:item.snapshot.message.qualificationRecordHash }
+        : exact && selected ? { ...selected.message, qualificationDisposition:'pursue',
         qualificationRecordHash:exact.scope.decisionHash } : selected?.message;
       if (selected && hash(comparable) !== hash(item.snapshot.message)) fail('copy_changed');
       if (!selected && !refillBound) fail('copy_changed');
@@ -637,7 +683,8 @@ function service({
       const finalItem = (await store.items(envelope.id)).find(x => x.id === item.id);
       const stop = await store.one('SELECT 1 FROM acquisition_outbound_lifecycle WHERE tenant_id=$1 AND suppressed AND (email=$2 OR company_id=$3) LIMIT 1', [resolvedTenantId, item.email, item.company_id]);
       if (!enabledForCommand(finalProgram, command) || finalProgram?.mode !== 'active' || finalItem?.status !== 'attempted'
-        || (exact && (hash(finalItem.snapshot) !== hash(item.snapshot) || finalItem.email !== item.email
+        || (program.policy.anchorV3 && (finalProgram.id !== program.id || finalProgram.policy_hash !== program.policy_hash))
+        || ((exact || program.policy.anchorV3) && (hash(finalItem.snapshot) !== hash(item.snapshot) || finalItem.email !== item.email
           || finalItem.prospect_id !== item.prospect_id || finalItem.company_id !== item.company_id
           || finalItem.candidate_id !== item.candidate_id))
         || stop || windowReason(program.policy, now(), true)) {
@@ -720,6 +767,7 @@ function service({
     }
   }
   async function refillEnvelope(program, source, day, envelope, counts) {
+    if (program.policy.anchorV3) return { preparedAdded:0,prepareSkippedReason:'anchor_v3_existing_crm_only' };
     await assertLegacyPreparation(pool, { tenantId: resolvedTenantId, program, operation: 'refill' }, { now: now() });
     const items = await store.items(envelope.id);
     const pendingPreparedCount = items.filter(row => row.status === 'pending').length;
@@ -870,6 +918,7 @@ function service({
         const counts = await store.counts(program, day);
         if (blockingUncertainty(counts)) fail('uncertain_send_requires_reconciliation');
         const operatorDailyCeiling = resolveOperatorDelegatedMaximumDailyCapacity(program.policy) ?? program.policy.dailyCap;
+        if (program.policy.anchorV3 && counts.today >= await require('./anchorV3').limit(pool,program,day)) fail('anchor_v3_cap');
         if (counts.total >= program.policy.totalCap || counts.today >= operatorDailyCeiling) fail('cap_reached');
         if (!isPreparationEnabled()) fail('environment_kill_switch');
         let envelope = await store.envelope(day, null, { activeOnly: true });
@@ -943,6 +992,7 @@ function service({
         const counts = await store.counts(program, day);
         if (blockingUncertainty(counts)) fail('uncertain_send_requires_reconciliation');
         const operatorDailyCeiling = resolveOperatorDelegatedMaximumDailyCapacity(program.policy) ?? program.policy.dailyCap;
+        if (program.policy.anchorV3 && counts.today >= await require('./anchorV3').limit(pool,program,day)) fail('anchor_v3_cap');
         if (counts.total >= program.policy.totalCap || counts.today >= operatorDailyCeiling) fail('cap_reached');
         let envelope = await store.envelope(day, null, { activeOnly: true });
         if (!envelope) envelope = await prepare(program, source, day);

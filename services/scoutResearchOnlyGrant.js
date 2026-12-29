@@ -191,9 +191,10 @@ async function liveBindings(db, manifest, { lock = true } = {}) {
   if (lock) {
     const { rows: [identity] } = await db.query('SELECT current_user AS principal');
     if (identity.principal === require('../scripts/database/runtime-policy.cjs').ROLE) {
-      const { rows: [binding] } = await db.query('SELECT public.pf_runtime_lock_quarantine($1) AS locked',
-        [manifest.quarantineDecisionHash]);
-      if (!binding?.locked) fail('research_only_quarantine_binding_missing');
+      const { lockResearchQuarantine } = require('../scripts/database/runtime-operations.cjs');
+      if (!await lockResearchQuarantine(db, manifest.quarantineDecisionHash)) {
+        fail('research_only_quarantine_binding_missing');
+      }
     } else {
       await db.query("SELECT decision_hash FROM anchor_email_quarantines WHERE tenant_id='10' AND decision_hash=$1 FOR SHARE",
         [manifest.quarantineDecisionHash]);
