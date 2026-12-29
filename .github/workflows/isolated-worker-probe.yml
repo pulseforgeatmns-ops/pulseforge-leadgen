@@ -7,6 +7,10 @@ permissions:
 jobs:
   probe:
     runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        width: [1, 2, 4, default]
     timeout-minutes: 7
     steps:
       - uses: actions/checkout@v4
@@ -15,17 +19,25 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: '22'
+      - uses: ./.github/actions/setup-postgres-environment
       - run: npm ci --ignore-scripts --no-audit --no-fund
         env:
           PUPPETEER_SKIP_DOWNLOAD: 'true'
+      - uses: actions/checkout@v4
+        with:
+          ref: 8cce3447bb98b71c150dc1c3f4ab4297e80246c9
+          path: scout-probe
+          persist-credentials: false
       - name: Exercise both worker contracts
         shell: bash
         run: |
           set -eu
+          export DATABASE_URL=postgresql://localhost:1/pulseforge_test_only DATABASE_SSL=false ANCHOR_OUTBOUND_TEST_POSTGRES=true
+          sed -i "s/assert.equal(terminal\[0\].status, 'held');/assert.equal(terminal[0].status, 'held', JSON.stringify([terminal[0].reason,(await rows()).map(x=>x.reason)]));/" test/anchorDailyOutboundScopedControlPostgres.test.js
           n=$(nproc)
           echo "runner CPUs $n"
           failed=0
-          for width in 1 2 4 default; do
+          for width in ${{ matrix.width }}; do
             cmd=()
             if [[ "$width" != default ]]; then
               if (( width > n )); then echo "unavailable $width"; continue; fi
@@ -34,7 +46,7 @@ jobs:
             fi
             for trial in 1 2 3; do
               echo "width=$width trial=$trial"
-              for f in test/anchorDailyOutbound{ScopedControl,SupervisedWorker}.test.js; do
+              for f in test/anchorDailyOutboundScopedControlPostgres.test.js scout-probe/test/anchorDailyOutboundSupervisedWorker.test.js; do
                 "${cmd[@]}" node --test "$f" > "$RUNNER_TEMP/result" 2>&1 || { failed=1; cat "$RUNNER_TEMP/result"; }
                 tail -n 8 "$RUNNER_TEMP/result"
               done
