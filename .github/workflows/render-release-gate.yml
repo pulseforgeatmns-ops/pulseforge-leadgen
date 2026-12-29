@@ -113,11 +113,11 @@ jobs:
           test "$GITHUB_REF" = refs/heads/migration/render-current-main
           test "$GITHUB_REF_PROTECTED" = true
           test "$GITHUB_RUN_ATTEMPT" = 1
-          test "$CANDIDATE_SHA" = a20552365477f2158f1aea1a256099be5df7b7e0
-          test "$CONFIRMED_LIVE_SHA" = b922f3527d598dc4d7289fc3ecc2fb19d248eccb
+          test "$CANDIDATE_SHA" = cd880efb9f2a6da1fc4bd6454104f1cf095092f3
+          test "$CONFIRMED_LIVE_SHA" = a20552365477f2158f1aea1a256099be5df7b7e0
       - uses: actions/checkout@v4
         with:
-          ref: a20552365477f2158f1aea1a256099be5df7b7e0
+          ref: cd880efb9f2a6da1fc4bd6454104f1cf095092f3
           persist-credentials: false
       - uses: actions/setup-node@v4
         with:
@@ -126,7 +126,7 @@ jobs:
       - name: Anchor V3 and acquisition tests on the candidate
         run: node --test test/anchorV3.test.js test/anchorV3CrmHandoff.test.js test/anchorAcquisitionE2E.test.js test/anchorAcquisitionRollout.test.js
 
-  # Re-run both suites on the pinned candidate regardless of PR path selection.
+  # Run all four required suites on the pinned candidate regardless of PR path selection.
 
   isolated-paige-social:
     name: Paige governed social safety
@@ -145,7 +145,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
-          ref: a20552365477f2158f1aea1a256099be5df7b7e0
+          ref: cd880efb9f2a6da1fc4bd6454104f1cf095092f3
           persist-credentials: false
       - uses: actions/setup-node@v4
         with:
@@ -165,7 +165,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
-          ref: a20552365477f2158f1aea1a256099be5df7b7e0
+          ref: cd880efb9f2a6da1fc4bd6454104f1cf095092f3
           persist-credentials: false
       - uses: actions/setup-node@v4
         with:
@@ -184,9 +184,237 @@ jobs:
       - name: Reconciliation native PostgreSQL attempt and race boundaries (required)
         run: node --test test/anchorReconciliationPostgres.test.js
 
+  isolated-anchor-outbound:
+    name: Anchor governed outbound safety
+    needs: anchor-v3-tests
+    if: inputs.authorization_mode == 'anchor_v3_isolated'
+    permissions:
+      contents: read
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: cd880efb9f2a6da1fc4bd6454104f1cf095092f3
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - uses: ./.github/actions/setup-postgres-environment
+      - run: npm ci --ignore-scripts
+      - name: ANCHOR-ACQ-TARGET-002 trigger-event research acceptance (disposable PostgreSQL)
+        run: >-
+          node --require ./test/helpers/denyExternalProviders.cjs --test
+          test/anchorAcqTarget002Acceptance.test.js
+          test/anchorAcqTarget002CrossCycleLedger.test.js
+          test/anchorTriggerEventSourceInvestigation.test.js
+          test/anchorTriggerEventProductionPath.test.js
+          test/anchorTriggerEventProductionPreflight.test.js
+          test/anchorTriggerEventResearchBudget.test.js
+          test/anchorAcqTarget002CrossCyclePostgres.test.js
+          test/anchorTriggerEventCanonicalPathPostgres.test.js
+          test/anchorTriggerEventResearchBudgetPostgres.test.js
+          test/anchorTriggerEventReconciliationWindow.test.js
+          test/anchorTriggerEventNeedAssessmentForce.test.js
+          test/anchorTriggerEventScoutDelegationRouting.test.js
+          test/anchorTriggerEventExecutionRouting.test.js
+          test/anchorTriggerEventObjectivePreservation.test.js
+          test/anchorTriggerEventGeographyScheduling.test.js
+          test/anchorTriggerEventDeliveredAllocation.test.js
+          test/anchorTriggerEventBudgetSettlementPostgres.test.js
+          test/anchorTriggerEventFullEntrypointPostgres.test.js
+          test/anchorTriggerEventYieldRecovery.test.js
+          test/anchorTriggerEventYieldRecoveryPostgres.test.js
+          test/anchorTriggerEventDiscoveryIntelligence.test.js
+          test/anchorTriggerEventDiscoveryIntelligencePostgres.test.js
+          test/anchorTriggerEventPlacesAttributionPostgres.test.js
+          test/anchorTriggerEventProductionBudgetPostgres.test.js
+          test/anchorTriggerEventReportingPersistencePostgres.test.js
+          test/anchorProcurementPageVerifier.test.js
+          test/anchorProcurementScheduling.test.js
+          test/anchorProcurementVerifierPostgres.test.js
+          test/anchorManchesterProcurement.test.js
+          test/anchorManchesterProcurementPostgres.test.js
+      - name: Scout per-cycle release concurrency and native admin authorization (no providers)
+        env:
+          DATABASE_URL: postgresql://localhost:1/pulseforge_test_only
+          DATABASE_SSL: 'false'
+        run: node --test test/scoutResearchCycleRelease.test.js test/scoutResearchCycleReleasePostgres.test.js test/scoutResearchCycleReleaseHttpPostgres.test.js test/researchHoldLogThrottle.test.js test/scoutResearchContinuityPostgres.test.js
+      - name: Scout mission scope and search-memory regressions (no providers)
+        env:
+          DATABASE_URL: postgresql://localhost:1/pulseforge_test_only
+          DATABASE_SSL: 'false'
+        run: node --test test/scoutSourceCapability.test.js test/scoutMissionScopeContinuity.test.js test/scoutAcquisitionIntelligence.test.js test/scoutTenantDiscoveryMemory.test.js test/scoutTenantDiscoveryMemoryPostgres.test.js test/scoutAnchorP0Replenishment.test.js test/scoutAnchorP0ReplenishmentPostgres.test.js test/scoutRecoveryDiscovery.test.js test/scoutQueryContinuation.test.js
+      - name: Anchor account review admission and native PostgreSQL locking
+        env:
+          DATABASE_URL: postgresql://localhost:1/pulseforge_test_only
+          DATABASE_SSL: 'false'
+        run: node --require ./test/helpers/denyExternalProviders.cjs --test test/anchorOutreachReview.test.js test/anchorAccountHoldAdmission.test.js test/anchorOutreachReviewPostgres.test.js
+      - name: Scout facility classification and coverage (network denied)
+        run: node --require ./test/helpers/denyExternalProviders.cjs --test test/scoutFacilityClassification.test.js test/scoutFacilityResearchCoverage.test.js test/scoutFacilityEvaluation.test.js test/scoutFacilityProviderCoverage.test.js test/scoutResearchProviderSummary.test.js test/scoutFacilityResearchPostgres.test.js test/scoutResearchRetrospective.test.js
+      - name: Scout commercial qualification preview (network denied)
+        run: node --require ./test/helpers/denyExternalProviders.cjs --test test/scoutCommercialQualificationPreview.test.js test/scoutCommercialEvidenceCollection.test.js test/scoutTargetedCommercialEvidence.test.js test/scoutCommercialSourceProvenance.test.js test/scoutCommercialSourceVerification.test.js
+      - run: npm run test:anchor-outbound
+      - name: Native login persistence before redirect (synthetic PostgreSQL)
+        run: node --require ./test/helpers/denyExternalProviders.cjs --test test/loginSessionPersistencePostgres.test.js
+      - uses: browser-actions/setup-chrome@v1
+        id: anchor-chrome
+      - name: Native research cycle release on tablet and phone (synthetic, no providers)
+        env:
+          CHROMIUM_PATH: ${{ steps.anchor-chrome.outputs.chrome-path }}
+          DATABASE_URL: postgresql://localhost:1/pulseforge_test_only
+          DATABASE_SSL: 'false'
+        run: node --test test/browser/scoutResearchCycleReleaseBrowser.test.js
+      - name: Existing Anchor preparation approval tablet journey (synthetic, no providers)
+        env:
+          CHROMIUM_PATH: ${{ steps.anchor-chrome.outputs.chrome-path }}
+          DATABASE_URL: postgresql://localhost:1/pulseforge_test_only
+          DATABASE_SSL: 'false'
+        run: node --require ./test/helpers/denyExternalProviders.cjs --test test/browser/anchorPreparationApprovalBrowser.test.js
+      - name: Places failure cache and attribution regressions (mocked, no providers)
+        run: node --test test/placesFailureCache.test.js test/placesCostAttribution.test.js
+      - name: Verification retry persistence and race regressions (no live verifier)
+        env:
+          DATABASE_URL: postgresql://localhost:1/pulseforge_test_only
+          DATABASE_SSL: 'false'
+        run: node --test test/emailVerificationRecovery.test.js test/emailVerificationRecoveryPostgres.test.js
+      - name: Babrun standard Scout evidence and real PostgreSQL gate (no providers)
+        env:
+          DATABASE_URL: postgresql://localhost:1/pulseforge_test_only
+          DATABASE_SSL: 'false'
+        run: |
+          npm run test:babrun-scout-intake
+          node --test test/babrunGovernedEnrichmentEvidence.test.js test/babrunGovernedEnrichmentEvidencePostgres.test.js
+      - name: Babrun owner evidence and promotion safety (network denied)
+        run: node --require ./test/helpers/denyWebsiteEvidenceNetwork.cjs --test test/websiteOwnerEvidence.test.js test/scoutSmallBusinessWebsiteEvidence.test.js test/scoutPromotionEvidence.test.js test/scoutPromotionRetention.test.js test/scoutPromotionCohort.test.js
+      - name: Scout queued admission accounting and PostgreSQL boundaries (no providers)
+        env:
+          DATABASE_URL: postgresql://localhost:1/pulseforge_test_only
+          DATABASE_SSL: 'false'
+        run: node --test test/scoutQueueAccounting.test.js test/scoutQueueAccountingPostgres.test.js
+      - name: Scout query checkpoints and required disposable PostgreSQL contract (no providers)
+        env:
+          DATABASE_URL: postgresql://localhost:1/pulseforge_test_only
+          DATABASE_SSL: 'false'
+          SCOUT_CHECKPOINT_REQUIRE_POSTGRES: 'true'
+        run: node --test test/scoutQueryCheckpoints.test.js test/scoutQueryCheckpointRamp.test.js test/scoutQueryCheckpointsPostgres.test.js test/scoutQueryContinuation.test.js test/scoutQueryContinuationPostgres.test.js test/scoutCoverageEpoch.test.js test/scoutCoverageEpochPostgres.test.js test/scoutCoverageEpochRamp.test.js test/scoutCoverageGrant.test.js test/scoutCoverageGrantPostgres.test.js
+      - name: Scout retrospective native admin and read-only PostgreSQL gate
+        run: node --test test/scoutResearchRetrospectivePostgres.test.js
+      - name: Scout complete-cohort download on tablet and phone (synthetic, no providers)
+        env:
+          CHROMIUM_PATH: ${{ steps.anchor-chrome.outputs.chrome-path }}
+        run: node --test test/browser/scoutResearchApprovalCandidatesBrowser.test.js
+      - name: Scout durable candidate parking protocol (network denied)
+        run: node --require ./test/helpers/denyWebsiteEvidenceNetwork.cjs --test test/scoutCandidateTickets.test.js test/scoutCandidateTicketDispatch.test.js test/scoutResearchEvidenceParking.test.js
+      - name: Scout durable candidate and complete pipeline required PostgreSQL contracts (synthetic providers)
+        env:
+          DATABASE_URL: postgresql://localhost:1/pulseforge_test_only
+          DATABASE_SSL: 'false'
+          SCOUT_CANDIDATE_REQUIRE_POSTGRES: 'true'
+        run: node --test test/scoutCandidateTicketsPostgres.test.js test/scoutCandidateTicketDispatchPostgres.test.js test/scoutDurablePipelinePostgres.test.js test/scoutDurableCleanInventory.test.js test/scoutDurableEpochPipelinePostgres.test.js test/scoutBoundedAcquisitionPostgres.test.js test/scoutBoundedTransport.test.js test/scoutBoundedResearchAuthorityPostgres.test.js test/scoutBoundedResearchCli.test.js test/scoutResearchOnlyGrant.test.js test/scoutResearchOnlyGrantPostgres.test.js test/scoutResearchCandidateAccountingPostgres.test.js test/scoutBacklogRecovery.test.js test/scoutBacklogRecoveryPostgres.test.js
+      - name: Scout evidence cursor progression and crash regressions (network denied)
+        env:
+          DATABASE_URL: postgresql://localhost:1/pulseforge_test_only
+          DATABASE_SSL: 'false'
+        run: node --require ./test/helpers/denyWebsiteEvidenceNetwork.cjs --test test/scoutBusinessEvidenceCursor.test.js test/scoutBusinessEvidenceCursorRamp.test.js test/scoutCheckpointStallDiagnosis.test.js test/scoutCandidateEvidenceLifecycle.test.js test/scoutCandidateEvidenceLifecycleDispatchPostgres.test.js test/scoutResearchInProgressAdmissionAccounting.test.js test/scoutFacilityBuyerEvidenceCompletion.test.js test/scoutFacilityResearchAdmissionRouting.test.js
+      - name: Scout evidence cursor required disposable PostgreSQL CAS contract (no providers)
+        env:
+          DATABASE_URL: postgresql://localhost:1/pulseforge_test_only
+          DATABASE_SSL: 'false'
+          SCOUT_EVIDENCE_CURSOR_REQUIRE_POSTGRES: 'true'
+        run: node --test test/scoutBusinessEvidenceCursorPostgres.test.js
+      - name: Mailbox and scheduling regressions
+        env:
+          DATABASE_URL: postgresql://localhost:1/pulseforge_test_only
+          DATABASE_SSL: 'false'
+        run: >-
+          node --test test/pulseforgeCashflowOutbound.test.js test/pulseforgeReplenishmentTaxonomy.test.js test/governedMailboxBridge.test.js test/acquisitionMissionInventory.test.js test/tenantMailbox.test.js test/tenantMailboxImapRuntime.test.js
+          test/tenantMailboxPollExecutor.test.js test/tenantOutreachScheduler.test.js
+          test/emmettTenantMailboxCapacity.test.js test/mailHeaders.test.js
+          test/maxScoutReplenishment.test.js
+          test/governedPreparationRetry.test.js test/governedOutboundRefill.test.js
+          test/sameCompanyContactRecovery.test.js test/outboundInventory.test.js test/outboundControlDiagnostics.test.js test/scoutWebsiteEvidenceTelemetry.test.js test/scoutRecoveryDiscovery.test.js test/websiteEnrichmentCrawl.test.js
+          test/governedOutboundExecutionClock.test.js test/governedOutboundStartup.test.js
+          test/scoutReplenishmentTenantGeneralization.test.js
+          packages/acquisition-mission/tests/spec215PreparedOutreachRevision.test.js
+
+  isolated-max:
+    name: Max orchestration
+    needs: anchor-v3-tests
+    if: inputs.authorization_mode == 'anchor_v3_isolated'
+    permissions:
+      contents: read
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    env:
+      DATABASE_URL: postgresql://localhost:1/pulseforge_test_only
+      DATABASE_SSL: 'false'
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: cd880efb9f2a6da1fc4bd6454104f1cf095092f3
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - uses: ./.github/actions/setup-postgres-environment
+      - run: npm ci --ignore-scripts
+      - name: Verify bounded test-log summary
+        run: node --test test/maxCiLogSummary.test.js
+      - name: Durable expectation PostgreSQL gate (no skips)
+        run: npm run test:max:expectations:postgres
+      - name: Authenticated conversation HTTP recovery on disposable PostgreSQL (P0)
+        run: node --test test/maxConversationHttpPostgres.test.js
+      - name: Durable mission recovery on real PostgreSQL (P0)
+        run: node --test test/maxReliabilityRecoveryPostgres.test.js
+      - name: MAX-P0-003 reliability core — leases, CAS, action ledger, receipts on real PostgreSQL (no skips)
+        run: npm run test:max:reliability-core
+      - name: Investigation priority end-to-end acceptance on disposable PostgreSQL (P0)
+        run: node --test test/maxInvestigationAcceptancePostgres.test.js
+      - name: Verify attention lifecycle and crash recovery on real PostgreSQL
+        run: npm run test:max:attention:postgres
+      - name: Run strict offline Max unit lane
+        run: npm run test:max:unit
+      - name: Verify hermetic Max fixture contracts
+        run: npm run test:max:fixtures
+      - name: Run complete Max suite
+        run: |
+          set +e
+          npm run test:max > max-test-output.log 2>&1
+          test_status=$?
+          node .github/scripts/summarize-node-test-log.js max-test-output.log || {
+            echo 'Summary unavailable; bounded test-output tail follows.'
+            tail -n 80 max-test-output.log | cut -c1-400
+          }
+          exit "$test_status"
+      - name: Clarity synthetic ingestion, tenant PostgreSQL and approval safety
+        run: npm run test:clarity
+      - name: Clarity visual review acceptance
+        run: CHROMIUM_PATH="$(command -v google-chrome)" npm run test:clarity:browser
+      - name: Living Command brief and browser acceptance
+        run: |
+          node --test test/livingCommandBrief.test.js test/contentReview.test.js test/maxAccountReview.test.js test/maxSpreadsheetReviewUi.test.js
+          CHROMIUM_PATH="$(command -v google-chrome)" LIVING_COMMAND_QA_DIR="$RUNNER_TEMP" node --test test/browser/livingCommandUi.test.js
+      - name: Retain Living Command previews
+        if: success() || failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: living-command-ui-${{ github.run_id }}
+          path: ${{ runner.temp }}/living-command-*.png
+          retention-days: 3
+          if-no-files-found: warn
+      - name: Retain complete Max test output
+        if: success() || failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: max-test-output-${{ github.run_id }}
+          path: max-test-output.log
+          retention-days: 3
+          if-no-files-found: warn
+
   anchor-v3-release:
     if: inputs.authorization_mode == 'anchor_v3_isolated' && github.ref == 'refs/heads/migration/render-current-main' && github.ref_protected
-    needs: [anchor-v3-tests, isolated-paige-social, isolated-anchor-canonical-outbound]
+    needs: [anchor-v3-tests, isolated-paige-social, isolated-anchor-canonical-outbound, isolated-anchor-outbound, isolated-max]
     runs-on: ubuntu-latest
     timeout-minutes: 10
     environment: production
@@ -209,6 +437,8 @@ jobs:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           CANDIDATE_SHA: ${{ inputs.sha }}
           CONFIRMED_LIVE_SHA: ${{ inputs.confirmed_live_sha }}
+          ANCHOR_RESULT: ${{ needs.isolated-anchor-outbound.result }}
+          MAX_RESULT: ${{ needs.isolated-max.result }}
           PAIGE_RESULT: ${{ needs.isolated-paige-social.result }}
           RECOVERY_RESULT: ${{ needs.isolated-anchor-canonical-outbound.result }}
         run: node scripts/ci/verifyAnchorV3Release.js

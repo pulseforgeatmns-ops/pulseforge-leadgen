@@ -6,17 +6,17 @@ const fs = require('node:fs');
 const path = require('node:path');
 const { verify } = require('../scripts/ci/verifyAnchorV3Release');
 
-const sha = 'a20552365477f2158f1aea1a256099be5df7b7e0';
-const parent = 'b922f3527d598dc4d7289fc3ecc2fb19d248eccb';
-const tree = '43545ad9ffa536daf5f0ca85db2b78c5233c76d7';
+const sha = 'cd880efb9f2a6da1fc4bd6454104f1cf095092f3';
+const parent = 'a20552365477f2158f1aea1a256099be5df7b7e0';
+const tree = 'c819e089575fd35b747929013e963b148ccdd07f';
 const control = 'migration/render-current-main';
-const branch = 'review/anchor-v3-crm-handoff-a2055236';
+const branch = 'review/anchor-v3-evidence-cd880efb';
 const repo = { full_name:'pulseforgeatmns-ops/pulseforge-leadgen' };
 const files = [
-  "packages/max/workspace/EmmettMissionCandidates.js",
-  "packages/max/workspace/MaxPrioritizationExecutor.js",
-  "services/anchorScopedResumeCrmPreparation.js",
+  "services/acquisitionFacilityBuyerQualification.js",
+  "services/anchorV3.js",
   "services/anchorV3CrmHandoff.js",
+  "services/paigeEvidenceAuthority.js",
   "test/anchorV3CrmHandoff.test.js"
 ];
 const success = {status:'completed', conclusion:'success'};
@@ -27,10 +27,11 @@ function fixture() {
     GITHUB_REPOSITORY:repo.full_name, GITHUB_REF:'refs/heads/' + control,
     GITHUB_REF_PROTECTED:'true', GITHUB_RUN_ATTEMPT:'1', GITHUB_SHA:'a'.repeat(40),
     GITHUB_EVENT_NAME:'workflow_dispatch', GITHUB_ACTOR:'operator',
-    CANDIDATE_SHA:sha, CONFIRMED_LIVE_SHA:parent, PAIGE_RESULT:'success', RECOVERY_RESULT:'success'
+    CANDIDATE_SHA:sha, CONFIRMED_LIVE_SHA:parent, PAIGE_RESULT:'success', RECOVERY_RESULT:'success',
+    ANCHOR_RESULT:'success', MAX_RESULT:'success'
   };
-  const request = { number:1369, state:'open', draft:false, merged:false,
-    head:{repo,ref:branch,sha}, base:{repo,ref:'review/anchor-v3-base-b922f352',sha:parent} };
+  const request = { number:1371, state:'open', draft:false, merged:false,
+    head:{repo,ref:branch,sha}, base:{repo,ref:'review/anchor-v3-base-a2055236',sha:parent} };
   const commit = {sha, parents:[{sha:parent}], commit:{tree:{sha:tree}},
     files:files.map(filename => ({filename})).reverse()};
   const ref = {commit:{sha}}, tip = {commit:{sha:env.GITHUB_SHA}};
@@ -49,7 +50,7 @@ function fixture() {
     ['/actions/runs?head_sha=' + sha + '&per_page=100']:runs,
     '/actions/runs/1/jobs?per_page=100':lean, '/actions/runs/2/jobs?per_page=100':full,
     ['/commits/' + sha]:commit, ['/branches/' + encodeURIComponent(branch)]:ref,
-    ['/branches/' + encodeURIComponent(control)]:tip, '/pulls/1369':request
+    ['/branches/' + encodeURIComponent(control)]:tip, '/pulls/1371':request
   };
   const get = async url => {
     assert.ok(Object.hasOwn(data,url), 'unexpected request ' + url);
@@ -100,7 +101,7 @@ for (const [name,mutate,pattern] of [
     f.runs.total_count++;
   }, /failed:/],
   ['pending regression', f => f.regression.status = 'queued', /still_running/],
-  ['skipped PR check', f => f.lean.jobs[3].conclusion = 'skipped', /failed_job/],
+  ['skipped PR check', f => f.lean.jobs[1].conclusion = 'skipped', /failed_job/],
   ['failed ratchet', f => f.full.jobs.at(-1).conclusion = 'failure', /failed_job/],
   ['truncated jobs', f => f.full.jobs.pop(), /incomplete_jobs/],
   ['duplicate result', f => {f.full.jobs.push(f.full.jobs[0]); f.full.total_count++;}, /failed_job/]
@@ -121,10 +122,14 @@ test('candidate tests cannot access production hook, protected controller verifi
   assert.ok(tests.includes('ref: ' + sha) && tests.includes(parent));
   assert.doesNotMatch(tests,/secrets\.|environment: production|RENDER_DEPLOY_HOOK_URL/);
   assert.match(release,/github.ref_protected/);
-  assert.ok(release.includes('needs: [anchor-v3-tests, isolated-paige-social, isolated-anchor-canonical-outbound]'));
+  assert.ok(release.includes('needs: [anchor-v3-tests, isolated-paige-social, isolated-anchor-canonical-outbound, isolated-anchor-outbound, isolated-max]'));
+  assert.ok(release.includes('ANCHOR_RESULT: ${{ needs.isolated-anchor-outbound.result }}'));
+  assert.ok(release.includes('MAX_RESULT: ${{ needs.isolated-max.result }}'));
+  assert.match(tests,/npm run test:max:reliability-core/);
+  assert.match(tests,/npm run test:anchor-outbound/);
   assert.ok(release.includes('PAIGE_RESULT: ${{ needs.isolated-paige-social.result }}'));
   assert.ok(release.includes('RECOVERY_RESULT: ${{ needs.isolated-anchor-canonical-outbound.result }}'));
-  assert.equal(tests.split('ref: ' + sha).length,4);
+  assert.equal(tests.split('ref: ' + sha).length,6);
   assert.match(tests,/test\/anchorV3CrmHandoff\.test\.js/);
   assert.match(tests,/npm run test:paige/);
   assert.match(tests,/test\/anchorReconciliationPostgres\.test\.js/);
@@ -144,14 +149,17 @@ test('refuses the retired eleven-file candidate and its old PR evidence', async 
 
 test('only independently successful jobs can cover path-based omissions', async () => {
   const f = fixture();
-  for (const index of [2,4]) f.lean.jobs[index].conclusion = 'skipped';
+  for (const index of [2,3,4,5]) f.lean.jobs[index].conclusion = 'skipped';
   await verify(f.env,f.get);
-  for (const field of ['PAIGE_RESULT','RECOVERY_RESULT']) {
+  for (const field of ['PAIGE_RESULT','RECOVERY_RESULT','ANCHOR_RESULT','MAX_RESULT']) {
     for (const result of [undefined,'skipped','failure','cancelled'])
       await assert.rejects(verify({...f.env,[field]:result},f.get), /isolated_safety_tests_required/);
   }
-  f.lean.jobs[4].conclusion = 'failure';
-  await assert.rejects(verify(f.env,f.get),/failed_job/);
+  for (const index of [2,3,4,5]) {
+    f.lean.jobs[index].conclusion = 'failure';
+    await assert.rejects(verify(f.env,f.get),/failed_job/);
+    f.lean.jobs[index].conclusion = 'skipped';
+  }
 });
 
 test('refuses the prior continuity candidate and its PR', async () => {
@@ -159,4 +167,13 @@ test('refuses the prior continuity candidate and its PR', async () => {
   await assert.rejects(verify({...f.env,CANDIDATE_SHA:'07f108a8f21e2993743e8b1ada4f8442ab0af005'},f.get),/candidate_changed/);
   f.review.pull_requests[0].number = 1363;
   await assert.rejects(verify(f.env,f.get),/wrong_review_run/);
+});
+
+test('rejects prior CRM-only approval evidence for the evidence continuity release', async () => {
+  const f = fixture();
+  f.review.pull_requests[0].number = 1369;
+  await assert.rejects(verify(f.env, f.get), /wrong_review_run/);
+  const prior = fixture();
+  prior.commit.commit.tree.sha = '43545ad9ffa536daf5f0ca85db2b78c5233c76d7';
+  await assert.rejects(verify(prior.env, prior.get), /wrong_tree_or_parent/);
 });
