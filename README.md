@@ -116,7 +116,7 @@ If you are evaluating this repository for an AI engineering, solutions architect
 
 ```bash
 npm install
-npm test
+npm run test:global-smoke
 npm start
 ```
 
@@ -128,10 +128,11 @@ See [docs/architecture/Deployment.md](docs/architecture/Deployment.md) for deplo
 
 ## Test Surfaces
 
-The repository includes focused test scripts for major subsystems:
+Use [targeted validation](docs/ci/SPEC-CI-LEAN-002.md) with global safety checks and affected dependencies during development. Reserve `npm test` for explicit broad top-level testing. It does not certify a release.
+
+Focused scripts include
 
 ```bash
-npm test
 npm run test:knowledge
 npm run test:max
 npm run test:mission

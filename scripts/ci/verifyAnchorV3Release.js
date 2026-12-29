@@ -104,6 +104,10 @@ async function verify(env, get) {
   const jobs = await Promise.all([review,regression].map(run =>
     list('/actions/runs/' + run.id + '/jobs', 'jobs')));
   checkJobs(...jobs);
+  const {verifyJobs} = require('./releaseCertification');
+  verifyJobs(regression, jobs[1]);
+  verifyJobs(review, jobs[0], ['Plan affected suites','Global startup smoke','Anchor governed outbound safety',
+    'Anchor canonical outbound recovery','Paige governed social safety','Max orchestration','PR CI gate']);
   const [commit, ref, tip, request] = await Promise.all(['/commits/' + sha,
     '/branches/' + encodeURIComponent(branch), '/branches/' + encodeURIComponent(control),
     '/pulls/1363'].map(get));

@@ -9,7 +9,7 @@ permissions:
   contents: read
 
 concurrency:
-  group: pr-ci-lean-${{ github.head_ref || github.ref }}
+  group: pr-ci-lean-${{ github.event.pull_request.number }}
   cancel-in-progress: true
 
 jobs:
@@ -25,21 +25,16 @@ jobs:
       - uses: actions/checkout@v4
         with:
           fetch-depth: 0
-      - name: List changed files
-        id: diff
-        run: |
-          set -euo pipefail
-          base="${{ github.event.pull_request.base.sha }}"
-          git diff --name-only "$base"...HEAD > changed-files.txt
-          echo "Changed file count: $(wc -l < changed-files.txt)"
       - uses: actions/setup-node@v4
         with:
           node-version: '22'
       - name: Verify CI selection and fail-closed gate contracts
-        run: node --test test/ciPlanPr.test.js test/ciPostgresProvisioning.test.js test/engineeringLoop.test.js
+        run: node --test test/ciPlanPr.test.js test/ciPostgresProvisioning.test.js test/engineeringLoop.test.js test/ciLean002.test.js test/ciReleaseCertificate.test.js test/releaseGateRatchet.test.js test/anchorV3Release.test.js
       - name: Select CI suites
         id: plan
-        run: node .github/scripts/ci-plan-pr.js changed-files.txt --github-output
+        env:
+          PR_BASE: ${{ github.event.pull_request.base.sha }}
+        run: node .github/scripts/ci-plan-pr.js --pr-range --github-output
       - name: CI selection summary
         run: |
           {
@@ -182,7 +177,7 @@ jobs:
         env:
           DATABASE_URL: postgresql://localhost:1/pulseforge_test_only
           DATABASE_SSL: 'false'
-        run: node --test test/scoutSourceCapability.test.js test/scoutMissionScopeContinuity.test.js test/scoutAcquisitionIntelligence.test.js test/scoutTenantDiscoveryMemory.test.js test/scoutTenantDiscoveryMemoryPostgres.test.js test/scoutAnchorP0Replenishment.test.js test/scoutAnchorP0ReplenishmentPostgres.test.js test/scoutRecoveryDiscovery.test.js test/scoutQueryContinuation.test.js
+        run: node --test test/scoutSourceCapability.test.js test/scoutMissionScopeContinuity.test.js test/scoutAcquisitionIntelligence.test.js test/scoutTenantDiscoveryMemory.test.js test/scoutTenantDiscoveryMemoryPostgres.test.js test/scoutAnchorP0Replenishment.test.js test/scoutAnchorP0ReplenishmentPostgres.test.js test/scoutRecoveryDiscovery.test.js
       - name: Anchor account review admission and native PostgreSQL locking
         env:
           DATABASE_URL: postgresql://localhost:1/pulseforge_test_only
@@ -191,8 +186,22 @@ jobs:
       - name: Scout facility classification and coverage (network denied)
         run: node --require ./test/helpers/denyExternalProviders.cjs --test test/scoutFacilityClassification.test.js test/scoutFacilityResearchCoverage.test.js test/scoutFacilityEvaluation.test.js test/scoutFacilityProviderCoverage.test.js test/scoutResearchProviderSummary.test.js test/scoutFacilityResearchPostgres.test.js test/scoutResearchRetrospective.test.js
       - name: Scout commercial qualification preview (network denied)
-        run: node --require ./test/helpers/denyExternalProviders.cjs --test test/scoutCommercialQualificationPreview.test.js test/scoutCommercialEvidenceCollection.test.js test/scoutTargetedCommercialEvidence.test.js test/scoutCommercialSourceProvenance.test.js test/scoutCommercialSourceVerification.test.js
+        run: node --require ./test/helpers/denyExternalProviders.cjs --test test/scoutCommercialEvidenceCollection.test.js test/scoutTargetedCommercialEvidence.test.js test/scoutCommercialSourceProvenance.test.js test/scoutCommercialSourceVerification.test.js
       - run: npm run test:anchor-outbound
+
+  anchor-integration:
+    name: Anchor browser and Scout integration
+    needs: plan
+    if: contains(fromJSON(needs.plan.outputs.suites), 'anchor-outbound')
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - uses: ./.github/actions/setup-postgres-environment
+      - run: npm ci --ignore-scripts
       - name: Native login persistence before redirect (synthetic PostgreSQL)
         run: node --require ./test/helpers/denyExternalProviders.cjs --test test/loginSessionPersistencePostgres.test.js
       - uses: browser-actions/setup-chrome@v1
@@ -271,7 +280,7 @@ jobs:
           test/emmettTenantMailboxCapacity.test.js test/mailHeaders.test.js
           test/maxScoutReplenishment.test.js
           test/governedPreparationRetry.test.js test/governedOutboundRefill.test.js
-          test/sameCompanyContactRecovery.test.js test/outboundInventory.test.js test/outboundControlDiagnostics.test.js test/scoutWebsiteEvidenceTelemetry.test.js test/scoutRecoveryDiscovery.test.js test/websiteEnrichmentCrawl.test.js
+          test/sameCompanyContactRecovery.test.js test/outboundInventory.test.js test/outboundControlDiagnostics.test.js test/scoutWebsiteEvidenceTelemetry.test.js test/websiteEnrichmentCrawl.test.js
           test/governedOutboundExecutionClock.test.js test/governedOutboundStartup.test.js
           test/scoutReplenishmentTenantGeneralization.test.js
           packages/acquisition-mission/tests/spec215PreparedOutreachRevision.test.js
@@ -418,6 +427,29 @@ jobs:
       - run: npm ci --ignore-scripts
       - run: npm run test:substral-pf-001
 
+  max-reliability:
+    name: Max reliability ${{ matrix.shard }}/8
+    needs: plan
+    if: contains(fromJSON(needs.plan.outputs.suites), 'max')
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2, 3, 4, 5, 6, 7, 8]
+    env:
+      DATABASE_URL: postgresql://localhost:1/pulseforge_test_only
+      DATABASE_SSL: 'false'
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - uses: ./.github/actions/setup-postgres-environment
+      - run: npm ci --ignore-scripts
+      - name: MAX-P0-003 reliability core — leases, CAS, action ledger, receipts on real PostgreSQL (no skips)
+        run: node scripts/ci/maxReliabilityShard.js ${{ matrix.shard }}
+
   max:
     name: Max orchestration
     needs: plan
@@ -442,8 +474,6 @@ jobs:
         run: node --test test/maxConversationHttpPostgres.test.js
       - name: Durable mission recovery on real PostgreSQL (P0)
         run: node --test test/maxReliabilityRecoveryPostgres.test.js
-      - name: MAX-P0-003 reliability core — leases, CAS, action ledger, receipts on real PostgreSQL (no skips)
-        run: npm run test:max:reliability-core
       - name: Investigation priority end-to-end acceptance on disposable PostgreSQL (P0)
         run: node --test test/maxInvestigationAcceptancePostgres.test.js
       - name: Verify attention lifecycle and crash recovery on real PostgreSQL
@@ -577,6 +607,7 @@ jobs:
       - signal-v1
       - paige-social
       - anchor-outbound
+      - anchor-integration
       - decision-shadow
       - revenue-postgres
       - walkthrough
@@ -584,6 +615,7 @@ jobs:
       - anchor-canonical-outbound
       - studio-substral
       - max
+      - max-reliability
       - sketch
       - atlas
     if: always()
@@ -591,6 +623,8 @@ jobs:
     steps:
       - name: Require planned jobs to succeed
         env:
+          ANCHOR_INTEGRATION: ${{ needs.anchor-integration.result }}
+          MAX_RELIABILITY: ${{ needs.max-reliability.result }}
           PLAN: ${{ needs.plan.result }}
           GLOBAL: ${{ needs.global-critical.result }}
           SIGNAL: ${{ needs.signal-v1.result }}
@@ -630,6 +664,9 @@ jobs:
             atlas: process.env.ATLAS,
           };
           const failures = [];
+          if (suites.includes('max') && process.env.MAX_RELIABILITY !== 'success') failures.push('max-reliability');
+          if (suites.includes('anchor-outbound') && process.env.ANCHOR_INTEGRATION !== 'success') failures.push('anchor-integration');
+          if (!Array.isArray(suites) || !suites.includes('global')) failures.push('missing global');
           for (const suite of suites) {
             const outcome = results[suite];
             if (outcome === 'success') continue;

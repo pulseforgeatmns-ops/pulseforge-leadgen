@@ -1,4 +1,12 @@
 # AGENT_RULES.md
+
+## Validation policy (SPEC-CI-LEAN-002)
+
+- For each correction, run the affected tests and required dependency checks from `.github/ci/domains.json`, plus global startup and the mandatory Scout safety checks in `global-critical`. Use the PR planner for the complete change. Escalate uncertain scope to broad coverage.
+- Within one development cycle, reuse only a completed passing result with the same command, inputs, test files, transitive dependencies, lockfile, configuration, fixtures and runtime. Record the revision, input fingerprints and log. Rerun if uncertain. Never substitute local evidence for a required hosted check.
+- Avoid automatically running `npm test`, full regression or unchanged suites after routine edits. Continue independent authorized work while unrelated jobs run. Respect explicit acceptance repetitions and release requirements.
+- Report targeted results, merge readiness (current PR CI gate plus branch rules) and production certification separately. Only the protected release gate with complete exact-SHA full regression and existing approvals can authorize production. See [CI operations](docs/ci/SPEC-CI-LEAN-002.md).
+
 ## Pulseforge Operational Rules & Known Failure Modes
 *Hard-won corrections from live system operation. Reference this before modifying any agent.*
 
