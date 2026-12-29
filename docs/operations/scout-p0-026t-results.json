@@ -1,0 +1,6203 @@
+{
+  "baseReviews": {
+    "replay": {
+      "protected": {
+        "tests": [
+          76
+        ],
+        "pass": [
+          76
+        ],
+        "fail": [
+          0
+        ],
+        "cancelled": [
+          0
+        ],
+        "skipped": [
+          0
+        ],
+        "todo": [
+          0
+        ],
+        "failures": [],
+        "denied": 0
+      },
+      "integrated": {
+        "tests": [
+          76
+        ],
+        "pass": [
+          64
+        ],
+        "fail": [
+          12
+        ],
+        "cancelled": [
+          0
+        ],
+        "skipped": [
+          0
+        ],
+        "todo": [
+          0
+        ],
+        "failures": [
+          "ownership collision defers the owned business instead of queueing it",
+          "authorized Scout backlog recovery re-processes only approved persisted tickets with every closed control armed",
+          "ticket dispatch: reconsider reuses durable evidence; exhaustion escalates operator review",
+          "D: a business that needs website evidence is parked, not deferred for replay",
+          "D: parked tickets are preserved and due again for a pass with different authority",
+          "D: a ticket left with the earlier zero-delay reason is parked on its next research claim",
+          "A: the grant receipt reports retained, accepted, awaiting and spend from durable records, read-only",
+          "research candidate accounting and parked website-evidence tickets (Tenant 10)",
+          "candidate ownership: a business Tenant 10 already owns is never retained",
+          "research mission isolation, ownership, non-admission and reconciliation",
+          "a halt racing a burst of reservations: every granted reservation is in the ledger, nothing is granted after the halt committed",
+          "objective-bound research cycles: halt, ownership and hard cumulative caps at the reservation boundary (P0-006 review B1/B2)"
+        ],
+        "denied": 0
+      },
+      "fixed": {
+        "tests": [
+          43
+        ],
+        "pass": [
+          43
+        ],
+        "fail": [
+          0
+        ],
+        "cancelled": [
+          0
+        ],
+        "skipped": [
+          0
+        ],
+        "todo": [
+          0
+        ],
+        "failures": [],
+        "denied": 0
+      },
+      "autonomous": {
+        "tests": [
+          40
+        ],
+        "pass": [
+          40
+        ],
+        "fail": [
+          0
+        ],
+        "cancelled": [
+          0
+        ],
+        "skipped": [
+          0
+        ],
+        "todo": [
+          0
+        ],
+        "failures": [],
+        "denied": 0
+      },
+      "worker": {
+        "tests": [
+          9
+        ],
+        "pass": [
+          9
+        ],
+        "fail": [
+          0
+        ],
+        "cancelled": [
+          0
+        ],
+        "skipped": [
+          0
+        ],
+        "todo": [
+          0
+        ],
+        "failures": [],
+        "denied": 0
+      },
+      "worker2": {
+        "tests": [
+          9
+        ],
+        "pass": [
+          9
+        ],
+        "fail": [
+          0
+        ],
+        "cancelled": [
+          0
+        ],
+        "skipped": [
+          0
+        ],
+        "todo": [
+          0
+        ],
+        "failures": [],
+        "denied": 0
+      },
+      "obs": {
+        "tests": [
+          9
+        ],
+        "pass": [
+          9
+        ],
+        "fail": [
+          0
+        ],
+        "cancelled": [
+          0
+        ],
+        "skipped": [
+          0
+        ],
+        "todo": [
+          0
+        ],
+        "failures": [],
+        "denied": 0
+      },
+      "obs2": {
+        "tests": [
+          9
+        ],
+        "pass": [
+          9
+        ],
+        "fail": [
+          0
+        ],
+        "cancelled": [
+          0
+        ],
+        "skipped": [
+          0
+        ],
+        "todo": [
+          0
+        ],
+        "failures": [],
+        "denied": 0
+      }
+    },
+    "replay2": {
+      "protected": {
+        "tests": [
+          76
+        ],
+        "pass": [
+          76
+        ],
+        "fail": [
+          0
+        ],
+        "cancelled": [
+          0
+        ],
+        "skipped": [
+          0
+        ],
+        "todo": [
+          0
+        ],
+        "failures": [],
+        "denied": 0
+      },
+      "integrated": {
+        "tests": [
+          76
+        ],
+        "pass": [
+          66
+        ],
+        "fail": [
+          10
+        ],
+        "cancelled": [
+          0
+        ],
+        "skipped": [
+          0
+        ],
+        "todo": [
+          0
+        ],
+        "failures": [
+          "ownership collision defers the owned business instead of queueing it",
+          "authorized Scout backlog recovery re-processes only approved persisted tickets with every closed control armed",
+          "ticket dispatch: reconsider reuses durable evidence; exhaustion escalates operator review",
+          "D: a business that needs website evidence is parked, not deferred for replay",
+          "D: parked tickets are preserved and due again for a pass with different authority",
+          "D: a ticket left with the earlier zero-delay reason is parked on its next research claim",
+          "A: the grant receipt reports retained, accepted, awaiting and spend from durable records, read-only",
+          "research candidate accounting and parked website-evidence tickets (Tenant 10)",
+          "candidate ownership: a business Tenant 10 already owns is never retained",
+          "research mission isolation, ownership, non-admission and reconciliation"
+        ],
+        "denied": 0
+      },
+      "fixed": {
+        "tests": [
+          43
+        ],
+        "pass": [
+          43
+        ],
+        "fail": [
+          0
+        ],
+        "cancelled": [
+          0
+        ],
+        "skipped": [
+          0
+        ],
+        "todo": [
+          0
+        ],
+        "failures": [],
+        "denied": 0
+      },
+      "autonomous": {
+        "tests": [
+          40
+        ],
+        "pass": [
+          40
+        ],
+        "fail": [
+          0
+        ],
+        "cancelled": [
+          0
+        ],
+        "skipped": [
+          0
+        ],
+        "todo": [
+          0
+        ],
+        "failures": [],
+        "denied": 0
+      },
+      "worker": {
+        "tests": [
+          9
+        ],
+        "pass": [
+          7
+        ],
+        "fail": [
+          2
+        ],
+        "cancelled": [
+          0
+        ],
+        "skipped": [
+          0
+        ],
+        "todo": [
+          0
+        ],
+        "failures": [
+          "actual supervisor contains two hangs, confirms exit, then admits healthy tenant",
+          "hung quarantine persistence is reported unverified after child exit without starving healthy tenant"
+        ],
+        "denied": 0
+      },
+      "worker2": {
+        "tests": [
+          9
+        ],
+        "pass": [
+          9
+        ],
+        "fail": [
+          0
+        ],
+        "cancelled": [
+          0
+        ],
+        "skipped": [
+          0
+        ],
+        "todo": [
+          0
+        ],
+        "failures": [],
+        "denied": 0
+      },
+      "obs": {
+        "tests": [
+          9
+        ],
+        "pass": [
+          9
+        ],
+        "fail": [
+          0
+        ],
+        "cancelled": [
+          0
+        ],
+        "skipped": [
+          0
+        ],
+        "todo": [
+          0
+        ],
+        "failures": [],
+        "denied": 0
+      },
+      "obs2": {
+        "tests": [
+          9
+        ],
+        "pass": [
+          9
+        ],
+        "fail": [
+          0
+        ],
+        "cancelled": [
+          0
+        ],
+        "skipped": [
+          0
+        ],
+        "todo": [
+          0
+        ],
+        "failures": [],
+        "denied": 0
+      }
+    }
+  },
+  "observed": {
+    "FIRST_OBS": {
+      "evaluated": 3,
+      "claimed": 3,
+      "rows": 4,
+      "attempted": 3,
+      "parked": 1
+    },
+    "SECOND_OBS": {
+      "evaluated": 3,
+      "claimed": 3,
+      "added": 4,
+      "attemptDelta": 3
+    },
+    "DEPENDENCY_OBS": {
+      "due": 0,
+      "parked": 2
+    },
+    "LEGACY_OBS": {
+      "state": "deferred",
+      "reason": "evidence_budget_deferred",
+      "attempts": 1
+    },
+    "LEDGER_OBS": {
+      "reported": 3,
+      "parked": 2,
+      "legacyCount": 1
+    },
+    "BACKLOG_OBS": {
+      "preview": 20,
+      "excluded": 1,
+      "matched": true,
+      "claimable": 19,
+      "ownedClaimed": false,
+      "code": "backlog_recovery_claim_unconfirmed",
+      "outcome": "not_started",
+      "attempts": 0,
+      "queued": 0
+    },
+    "CURSOR_OBS": {
+      "before": "blocked",
+      "scheduled": 1,
+      "state": "deferred",
+      "reason": "business_evidence_reconsider",
+      "attempts": 1,
+      "due": 0,
+      "reclaimed": 0,
+      "leased": false,
+      "actions": 0,
+      "extraFetches": 0
+    }
+  },
+  "focused": {
+    "tests": [
+      77,
+      16,
+      9
+    ],
+    "pass": [
+      77,
+      16,
+      9
+    ],
+    "fail": [
+      0,
+      0,
+      0
+    ],
+    "cancelled": [
+      0,
+      0,
+      0
+    ],
+    "skipped": [
+      0,
+      0,
+      0
+    ],
+    "todo": [
+      0,
+      0,
+      0
+    ],
+    "failures": [],
+    "denied": 0
+  },
+  "restrictedBacklog": [
+    {
+      "mode": "owned before draft",
+      "approved": 19,
+      "preview": 19,
+      "queued": 19,
+      "external": 0
+    },
+    {
+      "mode": "all owned",
+      "approved": 20,
+      "preview": 0,
+      "queued": 0,
+      "external": 0
+    },
+    {
+      "mode": "suppression",
+      "approved": 20,
+      "preview": 19,
+      "queued": 19,
+      "external": 0
+    },
+    {
+      "mode": "prior attempt",
+      "approved": 20,
+      "preview": 19,
+      "queued": 19,
+      "external": 0
+    },
+    {
+      "mode": "competing claim and changed membership",
+      "approved": 20,
+      "preview": 18,
+      "queued": 18,
+      "external": 0
+    },
+    {
+      "mode": "unexpected provider contention",
+      "approved": 20,
+      "preview": 20,
+      "queued": 0,
+      "external": 0
+    },
+    {
+      "mode": "ownership committed while waiting",
+      "approved": 20,
+      "preview": 20,
+      "queued": 19,
+      "external": 0
+    }
+  ],
+  "worker": {
+    "plain": {
+      "runs": 10,
+      "runsGreen": 10,
+      "trials": [
+        {
+          "tests": 9,
+          "pass": 9,
+          "fail": 0,
+          "cancelled": 0,
+          "skipped": 0,
+          "todo": 0,
+          "failures": [],
+          "skipReasons": [],
+          "denied": 0
+        },
+        {
+          "tests": 9,
+          "pass": 9,
+          "fail": 0,
+          "cancelled": 0,
+          "skipped": 0,
+          "todo": 0,
+          "failures": [],
+          "skipReasons": [],
+          "denied": 0
+        },
+        {
+          "tests": 9,
+          "pass": 9,
+          "fail": 0,
+          "cancelled": 0,
+          "skipped": 0,
+          "todo": 0,
+          "failures": [],
+          "skipReasons": [],
+          "denied": 0
+        },
+        {
+          "tests": 9,
+          "pass": 9,
+          "fail": 0,
+          "cancelled": 0,
+          "skipped": 0,
+          "todo": 0,
+          "failures": [],
+          "skipReasons": [],
+          "denied": 0
+        },
+        {
+          "tests": 9,
+          "pass": 9,
+          "fail": 0,
+          "cancelled": 0,
+          "skipped": 0,
+          "todo": 0,
+          "failures": [],
+          "skipReasons": [],
+          "denied": 0
+        },
+        {
+          "tests": 9,
+          "pass": 9,
+          "fail": 0,
+          "cancelled": 0,
+          "skipped": 0,
+          "todo": 0,
+          "failures": [],
+          "skipReasons": [],
+          "denied": 0
+        },
+        {
+          "tests": 9,
+          "pass": 9,
+          "fail": 0,
+          "cancelled": 0,
+          "skipped": 0,
+          "todo": 0,
+          "failures": [],
+          "skipReasons": [],
+          "denied": 0
+        },
+        {
+          "tests": 9,
+          "pass": 9,
+          "fail": 0,
+          "cancelled": 0,
+          "skipped": 0,
+          "todo": 0,
+          "failures": [],
+          "skipReasons": [],
+          "denied": 0
+        },
+        {
+          "tests": 9,
+          "pass": 9,
+          "fail": 0,
+          "cancelled": 0,
+          "skipped": 0,
+          "todo": 0,
+          "failures": [],
+          "skipReasons": [],
+          "denied": 0
+        },
+        {
+          "tests": 9,
+          "pass": 9,
+          "fail": 0,
+          "cancelled": 0,
+          "skipped": 0,
+          "todo": 0,
+          "failures": [],
+          "skipReasons": [],
+          "denied": 0
+        }
+      ]
+    },
+    "instrumented": {
+      "runs": 10,
+      "runsGreen": 10,
+      "trials": [
+        {
+          "tests": 9,
+          "pass": 9,
+          "fail": 0,
+          "cancelled": 0,
+          "skipped": 0,
+          "todo": 0,
+          "failures": [],
+          "skipReasons": [],
+          "denied": 0
+        },
+        {
+          "tests": 9,
+          "pass": 9,
+          "fail": 0,
+          "cancelled": 0,
+          "skipped": 0,
+          "todo": 0,
+          "failures": [],
+          "skipReasons": [],
+          "denied": 0
+        },
+        {
+          "tests": 9,
+          "pass": 9,
+          "fail": 0,
+          "cancelled": 0,
+          "skipped": 0,
+          "todo": 0,
+          "failures": [],
+          "skipReasons": [],
+          "denied": 0
+        },
+        {
+          "tests": 9,
+          "pass": 9,
+          "fail": 0,
+          "cancelled": 0,
+          "skipped": 0,
+          "todo": 0,
+          "failures": [],
+          "skipReasons": [],
+          "denied": 0
+        },
+        {
+          "tests": 9,
+          "pass": 9,
+          "fail": 0,
+          "cancelled": 0,
+          "skipped": 0,
+          "todo": 0,
+          "failures": [],
+          "skipReasons": [],
+          "denied": 0
+        },
+        {
+          "tests": 9,
+          "pass": 9,
+          "fail": 0,
+          "cancelled": 0,
+          "skipped": 0,
+          "todo": 0,
+          "failures": [],
+          "skipReasons": [],
+          "denied": 0
+        },
+        {
+          "tests": 9,
+          "pass": 9,
+          "fail": 0,
+          "cancelled": 0,
+          "skipped": 0,
+          "todo": 0,
+          "failures": [],
+          "skipReasons": [],
+          "denied": 0
+        },
+        {
+          "tests": 9,
+          "pass": 9,
+          "fail": 0,
+          "cancelled": 0,
+          "skipped": 0,
+          "todo": 0,
+          "failures": [],
+          "skipReasons": [],
+          "denied": 0
+        },
+        {
+          "tests": 9,
+          "pass": 9,
+          "fail": 0,
+          "cancelled": 0,
+          "skipped": 0,
+          "todo": 0,
+          "failures": [],
+          "skipReasons": [],
+          "denied": 0
+        },
+        {
+          "tests": 9,
+          "pass": 9,
+          "fail": 0,
+          "cancelled": 0,
+          "skipped": 0,
+          "todo": 0,
+          "failures": [],
+          "skipReasons": [],
+          "denied": 0
+        }
+      ],
+      "traceCount": 120,
+      "healthy200ms": {
+        "completed": 20
+      },
+      "ms": {
+        "synchronousLaunch": {
+          "n": 20,
+          "min": 1.189,
+          "median": 2.001,
+          "max": 11.202
+        },
+        "spawnReturnToReady": {
+          "n": 20,
+          "min": 17.267,
+          "median": 22.829,
+          "max": 31.149
+        },
+        "readyToReceipt": {
+          "n": 20,
+          "min": 0.282,
+          "median": 0.41,
+          "max": 0.695
+        },
+        "receiptToExit": {
+          "n": 20,
+          "min": 0.242,
+          "median": 0.715,
+          "max": 1.642
+        },
+        "spawnReturnToExit": {
+          "n": 20,
+          "min": 17.81,
+          "median": 24.344,
+          "max": 32.302
+        }
+      },
+      "healthyFailures": [],
+      "hung": {
+        "worker_outcome_uncertain": 20,
+        "worker_quarantine_unverified": 10
+      },
+      "badWorkers": {
+        "worker_outcome_uncertain": 40
+      },
+      "healthy1000msWiring": {
+        "completed": 10
+      },
+      "launchWithoutConfirmedExit": 0,
+      "returnedBeforeExit": 0,
+      "invalidSuccess": 0
+    }
+  },
+  "unbound": {
+    "plain": {
+      "runs": 10,
+      "runsGreen": 9,
+      "trials": [
+        {
+          "tests": 9,
+          "pass": 9,
+          "fail": 0,
+          "cancelled": 0,
+          "skipped": 0,
+          "todo": 0,
+          "failures": [],
+          "skipReasons": [],
+          "denied": 0
+        },
+        {
+          "tests": 9,
+          "pass": 8,
+          "fail": 1,
+          "cancelled": 0,
+          "skipped": 0,
+          "todo": 0,
+          "failures": [
+            "actual supervisor contains two hangs, confirms exit, then admits healthy tenant"
+          ],
+          "skipReasons": [],
+          "denied": 0
+        },
+        {
+          "tests": 9,
+          "pass": 9,
+          "fail": 0,
+          "cancelled": 0,
+          "skipped": 0,
+          "todo": 0,
+          "failures": [],
+          "skipReasons": [],
+          "denied": 0
+        },
+        {
+          "tests": 9,
+          "pass": 9,
+          "fail": 0,
+          "cancelled": 0,
+          "skipped": 0,
+          "todo": 0,
+          "failures": [],
+          "skipReasons": [],
+          "denied": 0
+        },
+        {
+          "tests": 9,
+          "pass": 9,
+          "fail": 0,
+          "cancelled": 0,
+          "skipped": 0,
+          "todo": 0,
+          "failures": [],
+          "skipReasons": [],
+          "denied": 0
+        },
+        {
+          "tests": 9,
+          "pass": 9,
+          "fail": 0,
+          "cancelled": 0,
+          "skipped": 0,
+          "todo": 0,
+          "failures": [],
+          "skipReasons": [],
+          "denied": 0
+        },
+        {
+          "tests": 9,
+          "pass": 9,
+          "fail": 0,
+          "cancelled": 0,
+          "skipped": 0,
+          "todo": 0,
+          "failures": [],
+          "skipReasons": [],
+          "denied": 0
+        },
+        {
+          "tests": 9,
+          "pass": 9,
+          "fail": 0,
+          "cancelled": 0,
+          "skipped": 0,
+          "todo": 0,
+          "failures": [],
+          "skipReasons": [],
+          "denied": 0
+        },
+        {
+          "tests": 9,
+          "pass": 9,
+          "fail": 0,
+          "cancelled": 0,
+          "skipped": 0,
+          "todo": 0,
+          "failures": [],
+          "skipReasons": [],
+          "denied": 0
+        },
+        {
+          "tests": 9,
+          "pass": 9,
+          "fail": 0,
+          "cancelled": 0,
+          "skipped": 0,
+          "todo": 0,
+          "failures": [],
+          "skipReasons": [],
+          "denied": 0
+        }
+      ]
+    },
+    "instrumented": {
+      "runs": 10,
+      "runsGreen": 10,
+      "trials": [
+        {
+          "tests": 9,
+          "pass": 9,
+          "fail": 0,
+          "cancelled": 0,
+          "skipped": 0,
+          "todo": 0,
+          "failures": [],
+          "skipReasons": [],
+          "denied": 0
+        },
+        {
+          "tests": 9,
+          "pass": 9,
+          "fail": 0,
+          "cancelled": 0,
+          "skipped": 0,
+          "todo": 0,
+          "failures": [],
+          "skipReasons": [],
+          "denied": 0
+        },
+        {
+          "tests": 9,
+          "pass": 9,
+          "fail": 0,
+          "cancelled": 0,
+          "skipped": 0,
+          "todo": 0,
+          "failures": [],
+          "skipReasons": [],
+          "denied": 0
+        },
+        {
+          "tests": 9,
+          "pass": 9,
+          "fail": 0,
+          "cancelled": 0,
+          "skipped": 0,
+          "todo": 0,
+          "failures": [],
+          "skipReasons": [],
+          "denied": 0
+        },
+        {
+          "tests": 9,
+          "pass": 9,
+          "fail": 0,
+          "cancelled": 0,
+          "skipped": 0,
+          "todo": 0,
+          "failures": [],
+          "skipReasons": [],
+          "denied": 0
+        },
+        {
+          "tests": 9,
+          "pass": 9,
+          "fail": 0,
+          "cancelled": 0,
+          "skipped": 0,
+          "todo": 0,
+          "failures": [],
+          "skipReasons": [],
+          "denied": 0
+        },
+        {
+          "tests": 9,
+          "pass": 9,
+          "fail": 0,
+          "cancelled": 0,
+          "skipped": 0,
+          "todo": 0,
+          "failures": [],
+          "skipReasons": [],
+          "denied": 0
+        },
+        {
+          "tests": 9,
+          "pass": 9,
+          "fail": 0,
+          "cancelled": 0,
+          "skipped": 0,
+          "todo": 0,
+          "failures": [],
+          "skipReasons": [],
+          "denied": 0
+        },
+        {
+          "tests": 9,
+          "pass": 9,
+          "fail": 0,
+          "cancelled": 0,
+          "skipped": 0,
+          "todo": 0,
+          "failures": [],
+          "skipReasons": [],
+          "denied": 0
+        },
+        {
+          "tests": 9,
+          "pass": 9,
+          "fail": 0,
+          "cancelled": 0,
+          "skipped": 0,
+          "todo": 0,
+          "failures": [],
+          "skipReasons": [],
+          "denied": 0
+        }
+      ],
+      "traceCount": 120,
+      "healthy200ms": {
+        "completed": 20
+      },
+      "ms": {
+        "synchronousLaunch": {
+          "n": 20,
+          "min": 1.816,
+          "median": 2.874,
+          "max": 66.48
+        },
+        "spawnReturnToReady": {
+          "n": 20,
+          "min": 24.556,
+          "median": 32.291,
+          "max": 133.149
+        },
+        "readyToReceipt": {
+          "n": 20,
+          "min": 0.329,
+          "median": 0.578,
+          "max": 26.495
+        },
+        "receiptToExit": {
+          "n": 20,
+          "min": 0.178,
+          "median": 0.874,
+          "max": 16.338
+        },
+        "spawnReturnToExit": {
+          "n": 20,
+          "min": 25.302,
+          "median": 33.717,
+          "max": 143.412
+        }
+      },
+      "healthyFailures": [],
+      "hung": {
+        "worker_outcome_uncertain": 20,
+        "worker_quarantine_unverified": 10
+      },
+      "badWorkers": {
+        "worker_outcome_uncertain": 40
+      },
+      "healthy1000msWiring": {
+        "completed": 10
+      },
+      "launchWithoutConfirmedExit": 0,
+      "returnedBeforeExit": 0,
+      "invalidSuccess": 0
+    }
+  },
+  "otherWorkerTrials": {
+    "pinned": {
+      "plain": {
+        "runs": 10,
+        "runsGreen": 8,
+        "trials": [
+          {
+            "tests": 9,
+            "pass": 9,
+            "fail": 0,
+            "cancelled": 0,
+            "skipped": 0,
+            "todo": 0,
+            "failures": [],
+            "skipReasons": [],
+            "denied": 0
+          },
+          {
+            "tests": 9,
+            "pass": 9,
+            "fail": 0,
+            "cancelled": 0,
+            "skipped": 0,
+            "todo": 0,
+            "failures": [],
+            "skipReasons": [],
+            "denied": 0
+          },
+          {
+            "tests": 9,
+            "pass": 8,
+            "fail": 1,
+            "cancelled": 0,
+            "skipped": 0,
+            "todo": 0,
+            "failures": [
+              "hung quarantine persistence is reported unverified after child exit without starving healthy tenant"
+            ],
+            "skipReasons": [],
+            "denied": 0
+          },
+          {
+            "tests": 9,
+            "pass": 9,
+            "fail": 0,
+            "cancelled": 0,
+            "skipped": 0,
+            "todo": 0,
+            "failures": [],
+            "skipReasons": [],
+            "denied": 0
+          },
+          {
+            "tests": 9,
+            "pass": 9,
+            "fail": 0,
+            "cancelled": 0,
+            "skipped": 0,
+            "todo": 0,
+            "failures": [],
+            "skipReasons": [],
+            "denied": 0
+          },
+          {
+            "tests": 9,
+            "pass": 9,
+            "fail": 0,
+            "cancelled": 0,
+            "skipped": 0,
+            "todo": 0,
+            "failures": [],
+            "skipReasons": [],
+            "denied": 0
+          },
+          {
+            "tests": 9,
+            "pass": 9,
+            "fail": 0,
+            "cancelled": 0,
+            "skipped": 0,
+            "todo": 0,
+            "failures": [],
+            "skipReasons": [],
+            "denied": 0
+          },
+          {
+            "tests": 9,
+            "pass": 9,
+            "fail": 0,
+            "cancelled": 0,
+            "skipped": 0,
+            "todo": 0,
+            "failures": [],
+            "skipReasons": [],
+            "denied": 0
+          },
+          {
+            "tests": 9,
+            "pass": 8,
+            "fail": 1,
+            "cancelled": 0,
+            "skipped": 0,
+            "todo": 0,
+            "failures": [
+              "hung quarantine persistence is reported unverified after child exit without starving healthy tenant"
+            ],
+            "skipReasons": [],
+            "denied": 0
+          },
+          {
+            "tests": 9,
+            "pass": 9,
+            "fail": 0,
+            "cancelled": 0,
+            "skipped": 0,
+            "todo": 0,
+            "failures": [],
+            "skipReasons": [],
+            "denied": 0
+          }
+        ]
+      },
+      "instrumented": {
+        "runs": 10,
+        "runsGreen": 9,
+        "trials": [
+          {
+            "tests": 9,
+            "pass": 9,
+            "fail": 0,
+            "cancelled": 0,
+            "skipped": 0,
+            "todo": 0,
+            "failures": [],
+            "skipReasons": [],
+            "denied": 0
+          },
+          {
+            "tests": 9,
+            "pass": 9,
+            "fail": 0,
+            "cancelled": 0,
+            "skipped": 0,
+            "todo": 0,
+            "failures": [],
+            "skipReasons": [],
+            "denied": 0
+          },
+          {
+            "tests": 9,
+            "pass": 9,
+            "fail": 0,
+            "cancelled": 0,
+            "skipped": 0,
+            "todo": 0,
+            "failures": [],
+            "skipReasons": [],
+            "denied": 0
+          },
+          {
+            "tests": 9,
+            "pass": 9,
+            "fail": 0,
+            "cancelled": 0,
+            "skipped": 0,
+            "todo": 0,
+            "failures": [],
+            "skipReasons": [],
+            "denied": 0
+          },
+          {
+            "tests": 9,
+            "pass": 8,
+            "fail": 1,
+            "cancelled": 0,
+            "skipped": 0,
+            "todo": 0,
+            "failures": [
+              "malformed IPC flood cannot extend first forced-termination deadline"
+            ],
+            "skipReasons": [],
+            "denied": 0
+          },
+          {
+            "tests": 9,
+            "pass": 9,
+            "fail": 0,
+            "cancelled": 0,
+            "skipped": 0,
+            "todo": 0,
+            "failures": [],
+            "skipReasons": [],
+            "denied": 0
+          },
+          {
+            "tests": 9,
+            "pass": 9,
+            "fail": 0,
+            "cancelled": 0,
+            "skipped": 0,
+            "todo": 0,
+            "failures": [],
+            "skipReasons": [],
+            "denied": 0
+          },
+          {
+            "tests": 9,
+            "pass": 9,
+            "fail": 0,
+            "cancelled": 0,
+            "skipped": 0,
+            "todo": 0,
+            "failures": [],
+            "skipReasons": [],
+            "denied": 0
+          },
+          {
+            "tests": 9,
+            "pass": 9,
+            "fail": 0,
+            "cancelled": 0,
+            "skipped": 0,
+            "todo": 0,
+            "failures": [],
+            "skipReasons": [],
+            "denied": 0
+          },
+          {
+            "tests": 9,
+            "pass": 9,
+            "fail": 0,
+            "cancelled": 0,
+            "skipped": 0,
+            "todo": 0,
+            "failures": [],
+            "skipReasons": [],
+            "denied": 0
+          }
+        ],
+        "traceCount": 120,
+        "healthy200ms": {
+          "completed": 20
+        },
+        "ms": {
+          "synchronousLaunch": {
+            "n": 20,
+            "min": 1.28,
+            "median": 2.107,
+            "max": 728.565
+          },
+          "spawnReturnToReady": {
+            "n": 20,
+            "min": 15.29,
+            "median": 25.384,
+            "max": 113.054
+          },
+          "readyToReceipt": {
+            "n": 20,
+            "min": 0.17,
+            "median": 0.456,
+            "max": 3.175
+          },
+          "receiptToExit": {
+            "n": 20,
+            "min": 0.328,
+            "median": 0.807,
+            "max": 4.283
+          },
+          "spawnReturnToExit": {
+            "n": 20,
+            "min": 16.278,
+            "median": 26.708,
+            "max": 119.595
+          }
+        },
+        "healthyFailures": [],
+        "hung": {
+          "worker_outcome_uncertain": 20,
+          "worker_quarantine_unverified": 10
+        },
+        "badWorkers": {
+          "worker_outcome_uncertain": 40
+        },
+        "healthy1000msWiring": {
+          "completed": 10
+        },
+        "launchWithoutConfirmedExit": 0,
+        "returnedBeforeExit": 0,
+        "invalidSuccess": 0
+      }
+    },
+    "capacity": {
+      "plain": {
+        "runs": 10,
+        "runsGreen": 9,
+        "trials": [
+          {
+            "tests": 9,
+            "pass": 9,
+            "fail": 0,
+            "cancelled": 0,
+            "skipped": 0,
+            "todo": 0,
+            "failures": [],
+            "skipReasons": [],
+            "denied": 0
+          },
+          {
+            "tests": 9,
+            "pass": 9,
+            "fail": 0,
+            "cancelled": 0,
+            "skipped": 0,
+            "todo": 0,
+            "failures": [],
+            "skipReasons": [],
+            "denied": 0
+          },
+          {
+            "tests": 9,
+            "pass": 9,
+            "fail": 0,
+            "cancelled": 0,
+            "skipped": 0,
+            "todo": 0,
+            "failures": [],
+            "skipReasons": [],
+            "denied": 0
+          },
+          {
+            "tests": 9,
+            "pass": 9,
+            "fail": 0,
+            "cancelled": 0,
+            "skipped": 0,
+            "todo": 0,
+            "failures": [],
+            "skipReasons": [],
+            "denied": 0
+          },
+          {
+            "tests": 9,
+            "pass": 9,
+            "fail": 0,
+            "cancelled": 0,
+            "skipped": 0,
+            "todo": 0,
+            "failures": [],
+            "skipReasons": [],
+            "denied": 0
+          },
+          {
+            "tests": 9,
+            "pass": 9,
+            "fail": 0,
+            "cancelled": 0,
+            "skipped": 0,
+            "todo": 0,
+            "failures": [],
+            "skipReasons": [],
+            "denied": 0
+          },
+          {
+            "tests": 9,
+            "pass": 9,
+            "fail": 0,
+            "cancelled": 0,
+            "skipped": 0,
+            "todo": 0,
+            "failures": [],
+            "skipReasons": [],
+            "denied": 0
+          },
+          {
+            "tests": 9,
+            "pass": 9,
+            "fail": 0,
+            "cancelled": 0,
+            "skipped": 0,
+            "todo": 0,
+            "failures": [],
+            "skipReasons": [],
+            "denied": 0
+          },
+          {
+            "tests": 9,
+            "pass": 9,
+            "fail": 0,
+            "cancelled": 0,
+            "skipped": 0,
+            "todo": 0,
+            "failures": [],
+            "skipReasons": [],
+            "denied": 0
+          },
+          {
+            "tests": 9,
+            "pass": 8,
+            "fail": 1,
+            "cancelled": 0,
+            "skipped": 0,
+            "todo": 0,
+            "failures": [
+              "actual supervisor contains two hangs, confirms exit, then admits healthy tenant"
+            ],
+            "skipReasons": [],
+            "denied": 0
+          }
+        ]
+      },
+      "instrumented": {
+        "runs": 10,
+        "runsGreen": 10,
+        "trials": [
+          {
+            "tests": 9,
+            "pass": 9,
+            "fail": 0,
+            "cancelled": 0,
+            "skipped": 0,
+            "todo": 0,
+            "failures": [],
+            "skipReasons": [],
+            "denied": 0
+          },
+          {
+            "tests": 9,
+            "pass": 9,
+            "fail": 0,
+            "cancelled": 0,
+            "skipped": 0,
+            "todo": 0,
+            "failures": [],
+            "skipReasons": [],
+            "denied": 0
+          },
+          {
+            "tests": 9,
+            "pass": 9,
+            "fail": 0,
+            "cancelled": 0,
+            "skipped": 0,
+            "todo": 0,
+            "failures": [],
+            "skipReasons": [],
+            "denied": 0
+          },
+          {
+            "tests": 9,
+            "pass": 9,
+            "fail": 0,
+            "cancelled": 0,
+            "skipped": 0,
+            "todo": 0,
+            "failures": [],
+            "skipReasons": [],
+            "denied": 0
+          },
+          {
+            "tests": 9,
+            "pass": 9,
+            "fail": 0,
+            "cancelled": 0,
+            "skipped": 0,
+            "todo": 0,
+            "failures": [],
+            "skipReasons": [],
+            "denied": 0
+          },
+          {
+            "tests": 9,
+            "pass": 9,
+            "fail": 0,
+            "cancelled": 0,
+            "skipped": 0,
+            "todo": 0,
+            "failures": [],
+            "skipReasons": [],
+            "denied": 0
+          },
+          {
+            "tests": 9,
+            "pass": 9,
+            "fail": 0,
+            "cancelled": 0,
+            "skipped": 0,
+            "todo": 0,
+            "failures": [],
+            "skipReasons": [],
+            "denied": 0
+          },
+          {
+            "tests": 9,
+            "pass": 9,
+            "fail": 0,
+            "cancelled": 0,
+            "skipped": 0,
+            "todo": 0,
+            "failures": [],
+            "skipReasons": [],
+            "denied": 0
+          },
+          {
+            "tests": 9,
+            "pass": 9,
+            "fail": 0,
+            "cancelled": 0,
+            "skipped": 0,
+            "todo": 0,
+            "failures": [],
+            "skipReasons": [],
+            "denied": 0
+          },
+          {
+            "tests": 9,
+            "pass": 9,
+            "fail": 0,
+            "cancelled": 0,
+            "skipped": 0,
+            "todo": 0,
+            "failures": [],
+            "skipReasons": [],
+            "denied": 0
+          }
+        ],
+        "traceCount": 120,
+        "healthy200ms": {
+          "completed": 20
+        },
+        "ms": {
+          "synchronousLaunch": {
+            "n": 20,
+            "min": 1.246,
+            "median": 2.853,
+            "max": 8.826
+          },
+          "spawnReturnToReady": {
+            "n": 20,
+            "min": 19.25,
+            "median": 25.382,
+            "max": 52.499
+          },
+          "readyToReceipt": {
+            "n": 20,
+            "min": 0.214,
+            "median": 0.427,
+            "max": 1.368
+          },
+          "receiptToExit": {
+            "n": 20,
+            "min": 0.297,
+            "median": 0.732,
+            "max": 2.724
+          },
+          "spawnReturnToExit": {
+            "n": 20,
+            "min": 19.87,
+            "median": 26.953,
+            "max": 55.133
+          }
+        },
+        "healthyFailures": [],
+        "hung": {
+          "worker_outcome_uncertain": 20,
+          "worker_quarantine_unverified": 10
+        },
+        "badWorkers": {
+          "worker_outcome_uncertain": 40
+        },
+        "healthy1000msWiring": {
+          "completed": 10
+        },
+        "launchWithoutConfirmedExit": 0,
+        "returnedBeforeExit": 0,
+        "invalidSuccess": 0
+      }
+    }
+  },
+  "reasonProbes": [
+    {
+      "ms": 22.479456000000027,
+      "reason": null
+    },
+    {
+      "ms": 31.4163759999999,
+      "reason": null
+    },
+    {
+      "ms": 33.82401900000002,
+      "reason": null
+    },
+    {
+      "ms": 25.792658000000074,
+      "reason": null
+    },
+    {
+      "ms": 55.992841999999996,
+      "reason": null
+    },
+    {
+      "ms": 23.08624599999996,
+      "reason": null
+    },
+    {
+      "ms": 28.99081199999995,
+      "reason": null
+    },
+    {
+      "ms": 23.20208200000002,
+      "reason": null
+    },
+    {
+      "ms": 20.487828999999977,
+      "reason": null
+    },
+    {
+      "ms": 21.11764100000005,
+      "reason": null
+    },
+    {
+      "ms": 32.398792000000014,
+      "reason": null
+    },
+    {
+      "ms": 29.355431000000067,
+      "reason": null
+    },
+    {
+      "ms": 20.53851099999997,
+      "reason": null
+    },
+    {
+      "ms": 23.51707399999998,
+      "reason": null
+    },
+    {
+      "ms": 21.78141899999997,
+      "reason": null
+    },
+    {
+      "ms": 27.809665999999993,
+      "reason": null
+    },
+    {
+      "ms": 26.59889499999997,
+      "reason": null
+    },
+    {
+      "ms": 24.500740999999948,
+      "reason": null
+    },
+    {
+      "ms": 47.49794600000001,
+      "reason": null
+    },
+    {
+      "ms": 25.231169000000023,
+      "reason": null
+    },
+    {
+      "ms": 27.253543999999977,
+      "reason": null
+    },
+    {
+      "ms": 29.549353999999994,
+      "reason": null
+    },
+    {
+      "ms": 24.846930999999984,
+      "reason": null
+    },
+    {
+      "ms": 19.786433999999986,
+      "reason": null
+    }
+  ],
+  "protectedAdvancement": {
+    "releaseChecks": {
+      "tests": [
+        46
+      ],
+      "pass": [
+        46
+      ],
+      "fail": [
+        0
+      ],
+      "cancelled": [
+        0
+      ],
+      "skipped": [
+        0
+      ],
+      "todo": [
+        0
+      ],
+      "failures": [],
+      "denied": 0
+    },
+    "currentUnit": {
+      "tests": [
+        76
+      ],
+      "pass": [
+        76
+      ],
+      "fail": [
+        0
+      ],
+      "cancelled": [
+        0
+      ],
+      "skipped": [
+        0
+      ],
+      "todo": [
+        0
+      ],
+      "failures": [],
+      "denied": 0
+    },
+    "currentPG": {
+      "tests": [
+        64
+      ],
+      "pass": [
+        64
+      ],
+      "fail": [
+        0
+      ],
+      "cancelled": [
+        0
+      ],
+      "skipped": [
+        0
+      ],
+      "todo": [
+        0
+      ],
+      "failures": [],
+      "denied": 0
+    }
+  },
+  "coldDiagnostic": {
+    "trials": 6,
+    "healthyComplete": 6
+  },
+  "retainedCohort": {
+    "tests": [
+      28
+    ],
+    "pass": [
+      24
+    ],
+    "fail": [
+      0
+    ],
+    "cancelled": [
+      0
+    ],
+    "skipped": [
+      4
+    ],
+    "todo": [
+      0
+    ],
+    "failures": [],
+    "denied": 0
+  },
+  "releaseCommands": {
+    "testsAreExecutions": true,
+    "commands": 47,
+    "passingCommands": 47,
+    "failedCommands": [],
+    "denials": 0,
+    "totals": {
+      "tests": 4878,
+      "pass": 4874,
+      "fail": 0,
+      "cancelled": 0,
+      "skipped": 4,
+      "todo": 0
+    },
+    "dockerOffline": true,
+    "bySuite": {
+      "anchor-canonical-outbound": {
+        "tests": 94,
+        "pass": 94,
+        "fail": 0,
+        "cancelled": 0,
+        "skipped": 0,
+        "todo": 0
+      },
+      "anchor-outbound": {
+        "tests": 3056,
+        "pass": 3056,
+        "fail": 0,
+        "cancelled": 0,
+        "skipped": 0,
+        "todo": 0
+      },
+      "decision-shadow": {
+        "tests": 116,
+        "pass": 116,
+        "fail": 0,
+        "cancelled": 0,
+        "skipped": 0,
+        "todo": 0
+      },
+      "global-critical": {
+        "tests": 53,
+        "pass": 50,
+        "fail": 0,
+        "cancelled": 0,
+        "skipped": 3,
+        "todo": 0
+      },
+      "paige-social": {
+        "tests": 244,
+        "pass": 244,
+        "fail": 0,
+        "cancelled": 0,
+        "skipped": 0,
+        "todo": 0
+      },
+      "plan": {
+        "tests": 101,
+        "pass": 101,
+        "fail": 0,
+        "cancelled": 0,
+        "skipped": 0,
+        "todo": 0
+      },
+      "revenue-postgres": {
+        "tests": 769,
+        "pass": 768,
+        "fail": 0,
+        "cancelled": 0,
+        "skipped": 1,
+        "todo": 0
+      },
+      "signal-v1": {
+        "tests": 332,
+        "pass": 332,
+        "fail": 0,
+        "cancelled": 0,
+        "skipped": 0,
+        "todo": 0
+      },
+      "spec245-evidence": {
+        "tests": 46,
+        "pass": 46,
+        "fail": 0,
+        "cancelled": 0,
+        "skipped": 0,
+        "todo": 0
+      },
+      "studio-substral": {
+        "tests": 46,
+        "pass": 46,
+        "fail": 0,
+        "cancelled": 0,
+        "skipped": 0,
+        "todo": 0
+      },
+      "walkthrough": {
+        "tests": 21,
+        "pass": 21,
+        "fail": 0,
+        "cancelled": 0,
+        "skipped": 0,
+        "todo": 0
+      }
+    }
+  },
+  "historical": {
+    "A": {
+      "compatibility": [
+        {
+          "mode": "integrated",
+          "cycle": 1,
+          "ledger": [
+            {
+              "label": "original",
+              "attempts": 3,
+              "reason": "canonical_promotion",
+              "results": [
+                "original",
+                "original"
+              ]
+            },
+            {
+              "label": "legacy",
+              "attempts": 1,
+              "reason": "promoted",
+              "results": [
+                "original",
+                "original"
+              ]
+            },
+            {
+              "label": "writer",
+              "attempts": 3,
+              "reason": "canonical_promotion",
+              "results": [
+                "original",
+                "original"
+              ]
+            },
+            {
+              "label": "note-only",
+              "attempts": 1,
+              "reason": "canonical_promotion",
+              "results": [
+                "qualification_identity_mismatch",
+                "qualification_identity_mismatch"
+              ]
+            },
+            {
+              "label": "count-only",
+              "attempts": 3,
+              "reason": "promoted",
+              "results": [
+                "qualification_identity_mismatch",
+                "qualification_identity_mismatch"
+              ]
+            },
+            {
+              "label": "restored",
+              "attempts": 3,
+              "reason": "canonical_promotion",
+              "results": [
+                "original",
+                "original"
+              ]
+            }
+          ],
+          "before": {
+            "decisions": 4,
+            "events": 23,
+            "usage": 7,
+            "outbound": 0
+          },
+          "after": {
+            "decisions": 4,
+            "events": 23,
+            "usage": 7,
+            "outbound": 0
+          },
+          "external": 0
+        },
+        {
+          "mode": "integrated",
+          "cycle": 2,
+          "ledger": [
+            {
+              "label": "original",
+              "attempts": 3,
+              "reason": "canonical_promotion",
+              "results": [
+                "original",
+                "original"
+              ]
+            },
+            {
+              "label": "legacy",
+              "attempts": 1,
+              "reason": "promoted",
+              "results": [
+                "original",
+                "original"
+              ]
+            },
+            {
+              "label": "writer",
+              "attempts": 3,
+              "reason": "canonical_promotion",
+              "results": [
+                "original",
+                "original"
+              ]
+            },
+            {
+              "label": "note-only",
+              "attempts": 1,
+              "reason": "canonical_promotion",
+              "results": [
+                "qualification_identity_mismatch",
+                "qualification_identity_mismatch"
+              ]
+            },
+            {
+              "label": "count-only",
+              "attempts": 3,
+              "reason": "promoted",
+              "results": [
+                "qualification_identity_mismatch",
+                "qualification_identity_mismatch"
+              ]
+            },
+            {
+              "label": "restored",
+              "attempts": 3,
+              "reason": "canonical_promotion",
+              "results": [
+                "original",
+                "original"
+              ]
+            }
+          ],
+          "before": {
+            "decisions": 4,
+            "events": 23,
+            "usage": 7,
+            "outbound": 0
+          },
+          "after": {
+            "decisions": 4,
+            "events": 23,
+            "usage": 7,
+            "outbound": 0
+          },
+          "external": 0
+        }
+      ],
+      "scope": {
+        "trials": 2,
+        "passedPerTrial": 7,
+        "failedPerTrial": 0,
+        "failures": [],
+        "observations": [
+          {
+            "label": "intact",
+            "allow": true,
+            "results": [
+              {
+                "ok": true,
+                "code": null,
+                "same": true
+              },
+              {
+                "ok": true,
+                "code": null,
+                "same": true
+              }
+            ],
+            "role": "pulseforge_runtime",
+            "version": "18.7",
+            "external": 0,
+            "before": {
+              "decisions": 4,
+              "events": 23,
+              "usage": 7,
+              "outbound": 0
+            },
+            "after": {
+              "decisions": 4,
+              "events": 23,
+              "usage": 7,
+              "outbound": 0
+            }
+          },
+          {
+            "label": "admission-mission",
+            "allow": false,
+            "results": [
+              {
+                "ok": false,
+                "code": "qualification_identity_mismatch",
+                "same": false
+              },
+              {
+                "ok": false,
+                "code": "qualification_identity_mismatch",
+                "same": false
+              }
+            ],
+            "role": "pulseforge_runtime",
+            "version": "18.7",
+            "external": 0,
+            "before": {
+              "decisions": 4,
+              "events": 23,
+              "usage": 7,
+              "outbound": 0
+            },
+            "after": {
+              "decisions": 4,
+              "events": 23,
+              "usage": 7,
+              "outbound": 0
+            }
+          },
+          {
+            "label": "admission-program",
+            "allow": false,
+            "results": [
+              {
+                "ok": false,
+                "code": "qualification_identity_mismatch",
+                "same": false
+              },
+              {
+                "ok": false,
+                "code": "qualification_identity_mismatch",
+                "same": false
+              }
+            ],
+            "role": "pulseforge_runtime",
+            "version": "18.7",
+            "external": 0,
+            "before": {
+              "decisions": 4,
+              "events": 23,
+              "usage": 7,
+              "outbound": 0
+            },
+            "after": {
+              "decisions": 4,
+              "events": 23,
+              "usage": 7,
+              "outbound": 0
+            }
+          },
+          {
+            "label": "attempt-mission",
+            "allow": false,
+            "results": [
+              {
+                "ok": false,
+                "code": "qualification_identity_mismatch",
+                "same": false
+              },
+              {
+                "ok": false,
+                "code": "qualification_identity_mismatch",
+                "same": false
+              }
+            ],
+            "role": "pulseforge_runtime",
+            "version": "18.7",
+            "external": 0,
+            "before": {
+              "decisions": 4,
+              "events": 23,
+              "usage": 7,
+              "outbound": 0
+            },
+            "after": {
+              "decisions": 4,
+              "events": 23,
+              "usage": 7,
+              "outbound": 0
+            }
+          },
+          {
+            "label": "attempt-program",
+            "allow": false,
+            "results": [
+              {
+                "ok": false,
+                "code": "qualification_identity_mismatch",
+                "same": false
+              },
+              {
+                "ok": false,
+                "code": "qualification_identity_mismatch",
+                "same": false
+              }
+            ],
+            "role": "pulseforge_runtime",
+            "version": "18.7",
+            "external": 0,
+            "before": {
+              "decisions": 4,
+              "events": 23,
+              "usage": 7,
+              "outbound": 0
+            },
+            "after": {
+              "decisions": 4,
+              "events": 23,
+              "usage": 7,
+              "outbound": 0
+            }
+          },
+          {
+            "label": "unrelated-attempt",
+            "allow": true,
+            "results": [
+              {
+                "ok": true,
+                "code": null,
+                "same": true
+              },
+              {
+                "ok": true,
+                "code": null,
+                "same": true
+              }
+            ],
+            "role": "pulseforge_runtime",
+            "version": "18.7",
+            "external": 0,
+            "before": {
+              "decisions": 4,
+              "events": 23,
+              "usage": 7,
+              "outbound": 0
+            },
+            "after": {
+              "decisions": 4,
+              "events": 23,
+              "usage": 7,
+              "outbound": 0
+            }
+          },
+          {
+            "label": "restored",
+            "allow": true,
+            "results": [
+              {
+                "ok": true,
+                "code": null,
+                "same": true
+              },
+              {
+                "ok": true,
+                "code": null,
+                "same": true
+              }
+            ],
+            "role": "pulseforge_runtime",
+            "version": "18.7",
+            "external": 0,
+            "before": {
+              "decisions": 4,
+              "events": 23,
+              "usage": 7,
+              "outbound": 0
+            },
+            "after": {
+              "decisions": 4,
+              "events": 23,
+              "usage": 7,
+              "outbound": 0
+            }
+          }
+        ]
+      },
+      "additional": {
+        "labels": [
+          "missionId missing",
+          "missionId null",
+          "missionId empty",
+          "missionId conflict",
+          "programId missing",
+          "programId null",
+          "programId empty",
+          "programId conflict"
+        ],
+        "restored": {
+          "winners": 2,
+          "counts": {
+            "decisions": 4,
+            "events": 23,
+            "usage": 7,
+            "outbound": 0
+          },
+          "external": 0
+        }
+      },
+      "focused": {
+        "passed": 71,
+        "controlCases": 55,
+        "cycles": [
+          {
+            "day": 0,
+            "proof": {
+              "n": 1,
+              "prospects": 1,
+              "businesses": 1,
+              "commits": 1
+            },
+            "calls": [
+              1,
+              1,
+              1
+            ]
+          },
+          {
+            "day": 1,
+            "proof": {
+              "n": 2,
+              "prospects": 2,
+              "businesses": 2,
+              "commits": 2
+            },
+            "calls": [
+              1,
+              2,
+              2
+            ]
+          }
+        ],
+        "concurrent": [
+          {
+            "day": 0,
+            "freshReaders": [
+              {
+                "processPid": 372949,
+                "role": "pulseforge_runtime",
+                "version": "18.7",
+                "pid": 373143,
+                "before": 2,
+                "after": 2,
+                "clean": 1,
+                "outbound": 0,
+                "external": 0,
+                "results": [
+                  {
+                    "original": "70b9dfbc-34ea-449b-8d26-e0f47482926b",
+                    "inventory": "7a3fed6f-4537-44f5-9f38-4ed38f81dd0b",
+                    "company": "Cedar Works",
+                    "prospect": "7a3fed6f-4537-44f5-9f38-4ed38f81dd0b",
+                    "decision": "acd_3ae9ba3a317d0893ec09d8313bebec4c24c6f3f9",
+                    "admission": "d0b7c30c5e4e6e84b39ff74a24cd88e18162aea1765318d25378048fa33e6ecc",
+                    "originalRead": {
+                      "ok": true,
+                      "same": true,
+                      "disposition": "pursue",
+                      "added": 0
+                    },
+                    "inventoryRead": {
+                      "ok": true,
+                      "same": true,
+                      "disposition": "pursue",
+                      "added": 0
+                    }
+                  }
+                ]
+              },
+              {
+                "processPid": 372955,
+                "role": "pulseforge_runtime",
+                "version": "18.7",
+                "pid": 373181,
+                "before": 2,
+                "after": 2,
+                "clean": 1,
+                "outbound": 0,
+                "external": 0,
+                "results": [
+                  {
+                    "original": "70b9dfbc-34ea-449b-8d26-e0f47482926b",
+                    "inventory": "7a3fed6f-4537-44f5-9f38-4ed38f81dd0b",
+                    "company": "Cedar Works",
+                    "prospect": "7a3fed6f-4537-44f5-9f38-4ed38f81dd0b",
+                    "decision": "acd_3ae9ba3a317d0893ec09d8313bebec4c24c6f3f9",
+                    "admission": "d0b7c30c5e4e6e84b39ff74a24cd88e18162aea1765318d25378048fa33e6ecc",
+                    "originalRead": {
+                      "ok": true,
+                      "same": true,
+                      "disposition": "pursue",
+                      "added": 0
+                    },
+                    "inventoryRead": {
+                      "ok": true,
+                      "same": true,
+                      "disposition": "pursue",
+                      "added": 0
+                    }
+                  }
+                ]
+              }
+            ]
+          },
+          {
+            "day": 1,
+            "freshReaders": [
+              {
+                "processPid": 373269,
+                "role": "pulseforge_runtime",
+                "version": "18.7",
+                "pid": 373481,
+                "before": 4,
+                "after": 4,
+                "clean": 2,
+                "outbound": 0,
+                "external": 0,
+                "results": [
+                  {
+                    "original": "70b9dfbc-34ea-449b-8d26-e0f47482926b",
+                    "inventory": "7a3fed6f-4537-44f5-9f38-4ed38f81dd0b",
+                    "company": "Cedar Works",
+                    "prospect": "7a3fed6f-4537-44f5-9f38-4ed38f81dd0b",
+                    "decision": "acd_3ae9ba3a317d0893ec09d8313bebec4c24c6f3f9",
+                    "admission": "d0b7c30c5e4e6e84b39ff74a24cd88e18162aea1765318d25378048fa33e6ecc",
+                    "originalRead": {
+                      "ok": true,
+                      "same": true,
+                      "disposition": "pursue",
+                      "added": 0
+                    },
+                    "inventoryRead": {
+                      "ok": true,
+                      "same": true,
+                      "disposition": "pursue",
+                      "added": 0
+                    }
+                  },
+                  {
+                    "original": "9bc5332f-66e9-46de-8b9f-6bf43fb74836",
+                    "inventory": "b5931018-3891-4a7c-8c95-14b2c8cea99b",
+                    "company": "Ash Works",
+                    "prospect": "b5931018-3891-4a7c-8c95-14b2c8cea99b",
+                    "decision": "acd_c9fbd6c627d044db3038cbf658dbffbb994ea164",
+                    "admission": "97ad9a9a76b2cc7a09c2ed9065915d64021489aa3db88ab8a04108734fbf22db",
+                    "originalRead": {
+                      "ok": true,
+                      "same": true,
+                      "disposition": "pursue",
+                      "added": 0
+                    },
+                    "inventoryRead": {
+                      "ok": true,
+                      "same": true,
+                      "disposition": "pursue",
+                      "added": 0
+                    }
+                  }
+                ]
+              },
+              {
+                "processPid": 373270,
+                "role": "pulseforge_runtime",
+                "version": "18.7",
+                "pid": 373484,
+                "before": 4,
+                "after": 4,
+                "clean": 2,
+                "outbound": 0,
+                "external": 0,
+                "results": [
+                  {
+                    "original": "70b9dfbc-34ea-449b-8d26-e0f47482926b",
+                    "inventory": "7a3fed6f-4537-44f5-9f38-4ed38f81dd0b",
+                    "company": "Cedar Works",
+                    "prospect": "7a3fed6f-4537-44f5-9f38-4ed38f81dd0b",
+                    "decision": "acd_3ae9ba3a317d0893ec09d8313bebec4c24c6f3f9",
+                    "admission": "d0b7c30c5e4e6e84b39ff74a24cd88e18162aea1765318d25378048fa33e6ecc",
+                    "originalRead": {
+                      "ok": true,
+                      "same": true,
+                      "disposition": "pursue",
+                      "added": 0
+                    },
+                    "inventoryRead": {
+                      "ok": true,
+                      "same": true,
+                      "disposition": "pursue",
+                      "added": 0
+                    }
+                  },
+                  {
+                    "original": "9bc5332f-66e9-46de-8b9f-6bf43fb74836",
+                    "inventory": "b5931018-3891-4a7c-8c95-14b2c8cea99b",
+                    "company": "Ash Works",
+                    "prospect": "b5931018-3891-4a7c-8c95-14b2c8cea99b",
+                    "decision": "acd_c9fbd6c627d044db3038cbf658dbffbb994ea164",
+                    "admission": "97ad9a9a76b2cc7a09c2ed9065915d64021489aa3db88ab8a04108734fbf22db",
+                    "originalRead": {
+                      "ok": true,
+                      "same": true,
+                      "disposition": "pursue",
+                      "added": 0
+                    },
+                    "inventoryRead": {
+                      "ok": true,
+                      "same": true,
+                      "disposition": "pursue",
+                      "added": 0
+                    }
+                  }
+                ]
+              }
+            ]
+          }
+        ],
+        "controls": {
+          "external": 0,
+          "decisions": [
+            {
+              "name": "original",
+              "ok": true,
+              "same": true,
+              "created": 0
+            },
+            {
+              "name": "inventory",
+              "ok": true,
+              "same": true,
+              "created": 0
+            },
+            {
+              "name": "wrong-candidate",
+              "ok": false,
+              "same": false,
+              "code": "qualification_identity_mismatch",
+              "created": 0
+            },
+            {
+              "name": "wrong-tenant",
+              "ok": false,
+              "same": false,
+              "code": "qualification_identity_mismatch",
+              "created": 0
+            },
+            {
+              "name": "wrong-program",
+              "ok": false,
+              "same": false,
+              "code": "qualification_identity_mismatch",
+              "created": 0
+            },
+            {
+              "name": "wrong-mission",
+              "ok": false,
+              "same": false,
+              "code": "qualification_identity_mismatch",
+              "created": 0
+            },
+            {
+              "name": "wrong-tenant-crm",
+              "ok": false,
+              "same": false,
+              "code": "qualification_identity_mismatch",
+              "created": 0
+            },
+            {
+              "name": "wrong-prospect",
+              "ok": false,
+              "same": false,
+              "code": "qualification_identity_mismatch",
+              "created": 0
+            },
+            {
+              "name": "conflicting-prospect-fields",
+              "ok": false,
+              "same": false,
+              "code": "qualification_identity_mismatch",
+              "created": 0
+            },
+            {
+              "name": "wrong-company",
+              "ok": false,
+              "same": false,
+              "code": "qualification_identity_mismatch",
+              "created": 0
+            },
+            {
+              "name": "without-admission",
+              "ok": false,
+              "same": false,
+              "code": "qualification_identity_mismatch",
+              "created": 0
+            },
+            {
+              "name": "without-admission",
+              "ok": false,
+              "same": false,
+              "code": "qualification_identity_mismatch",
+              "created": 0
+            },
+            {
+              "name": "without-handoff",
+              "ok": false,
+              "same": false,
+              "code": "qualification_identity_mismatch",
+              "created": 0
+            },
+            {
+              "name": "without-handoff",
+              "ok": false,
+              "same": false,
+              "code": "qualification_identity_mismatch",
+              "created": 0
+            },
+            {
+              "name": "without-promotion",
+              "ok": false,
+              "same": false,
+              "code": "qualification_identity_mismatch",
+              "created": 0
+            },
+            {
+              "name": "without-promotion",
+              "ok": false,
+              "same": false,
+              "code": "qualification_identity_mismatch",
+              "created": 0
+            },
+            {
+              "name": "without-outcome",
+              "ok": false,
+              "same": false,
+              "code": "qualification_identity_mismatch",
+              "created": 0
+            },
+            {
+              "name": "without-outcome",
+              "ok": false,
+              "same": false,
+              "code": "qualification_identity_mismatch",
+              "created": 0
+            },
+            {
+              "name": "wrong-link",
+              "ok": false,
+              "same": false,
+              "code": "qualification_identity_mismatch",
+              "created": 0
+            },
+            {
+              "name": "wrong-link",
+              "ok": false,
+              "same": false,
+              "code": "qualification_identity_mismatch",
+              "created": 0
+            },
+            {
+              "name": "wrong-queue",
+              "ok": false,
+              "same": false,
+              "code": "qualification_identity_mismatch",
+              "created": 0
+            },
+            {
+              "name": "wrong-queue",
+              "ok": false,
+              "same": false,
+              "code": "qualification_identity_mismatch",
+              "created": 0
+            },
+            {
+              "name": "wrong-decision",
+              "ok": false,
+              "same": false,
+              "code": "qualification_identity_mismatch",
+              "created": 0
+            },
+            {
+              "name": "wrong-decision",
+              "ok": false,
+              "same": false,
+              "code": "qualification_identity_mismatch",
+              "created": 0
+            },
+            {
+              "name": "bad-binding",
+              "ok": false,
+              "same": false,
+              "code": "scout_queue_source_changed",
+              "created": 0
+            },
+            {
+              "name": "bad-binding",
+              "ok": false,
+              "same": false,
+              "code": "scout_queue_source_changed",
+              "created": 0
+            },
+            {
+              "name": "bad-record-hash",
+              "ok": false,
+              "same": false,
+              "code": "qualification_identity_mismatch",
+              "created": 0
+            },
+            {
+              "name": "bad-record-hash",
+              "ok": false,
+              "same": false,
+              "code": "qualification_identity_mismatch",
+              "created": 0
+            },
+            {
+              "name": "revoked",
+              "ok": false,
+              "same": false,
+              "code": "scout_queue_autonomous_program",
+              "created": 0
+            },
+            {
+              "name": "revoked",
+              "ok": false,
+              "same": false,
+              "code": "scout_queue_autonomous_program",
+              "created": 0
+            },
+            {
+              "name": "suppressed",
+              "ok": false,
+              "same": false,
+              "code": "qualification_contact_hold",
+              "created": 0
+            },
+            {
+              "name": "suppressed",
+              "ok": false,
+              "same": false,
+              "code": "qualification_contact_hold",
+              "created": 0
+            },
+            {
+              "name": "new-review",
+              "ok": false,
+              "same": false,
+              "code": "qualification_review_hold",
+              "created": 0
+            },
+            {
+              "name": "new-review",
+              "ok": false,
+              "same": false,
+              "code": "qualification_review_hold",
+              "created": 0
+            },
+            {
+              "name": "wrong-admission-argument",
+              "ok": false,
+              "same": false,
+              "code": "qualification_identity_mismatch",
+              "created": 0
+            },
+            {
+              "name": "wrong-queue-argument",
+              "ok": false,
+              "same": false,
+              "code": "qualification_identity_mismatch",
+              "created": 0
+            },
+            {
+              "name": "wrong-decision-argument",
+              "ok": false,
+              "same": false,
+              "code": "qualification_identity_mismatch",
+              "created": 0
+            },
+            {
+              "name": "injected-subject",
+              "ok": false,
+              "same": false,
+              "code": "qualification_identity_mismatch",
+              "created": 0
+            },
+            {
+              "name": "without-attempt",
+              "ok": false,
+              "same": false,
+              "code": "qualification_identity_mismatch",
+              "created": 0
+            },
+            {
+              "name": "without-attempt",
+              "ok": false,
+              "same": false,
+              "code": "qualification_identity_mismatch",
+              "created": 0
+            },
+            {
+              "name": "cross-tenant-handoff",
+              "ok": false,
+              "same": false,
+              "code": "qualification_identity_mismatch",
+              "created": 0
+            },
+            {
+              "name": "cross-tenant-handoff",
+              "ok": false,
+              "same": false,
+              "code": "qualification_identity_mismatch",
+              "created": 0
+            },
+            {
+              "name": "wrong-mission-receipt",
+              "ok": false,
+              "same": false,
+              "code": "qualification_identity_mismatch",
+              "created": 0
+            },
+            {
+              "name": "wrong-mission-receipt",
+              "ok": false,
+              "same": false,
+              "code": "qualification_identity_mismatch",
+              "created": 0
+            },
+            {
+              "name": "without-source",
+              "ok": false,
+              "same": false,
+              "code": "scout_queue_source_changed",
+              "created": 0
+            },
+            {
+              "name": "without-source",
+              "ok": false,
+              "same": false,
+              "code": "scout_queue_source_changed",
+              "created": 0
+            },
+            {
+              "name": "missing-approval",
+              "ok": false,
+              "same": false,
+              "code": "scout_queue_autonomous_approval",
+              "created": 0
+            },
+            {
+              "name": "missing-approval",
+              "ok": false,
+              "same": false,
+              "code": "scout_queue_autonomous_approval",
+              "created": 0
+            },
+            {
+              "name": "outreach-review",
+              "ok": false,
+              "same": false,
+              "code": "qualification_contact_hold",
+              "created": 0
+            },
+            {
+              "name": "outreach-review",
+              "ok": false,
+              "same": false,
+              "code": "qualification_contact_hold",
+              "created": 0
+            },
+            {
+              "name": "lost-contact-verification",
+              "ok": false,
+              "same": false,
+              "code": "qualification_contact_hold",
+              "created": 0
+            },
+            {
+              "name": "lost-contact-verification",
+              "ok": false,
+              "same": false,
+              "code": "qualification_contact_hold",
+              "created": 0
+            },
+            {
+              "name": "unverified",
+              "ok": false,
+              "same": false,
+              "code": "qualification_contact_hold",
+              "created": 0
+            },
+            {
+              "name": "unverified",
+              "ok": false,
+              "same": false,
+              "code": "qualification_contact_hold",
+              "created": 0
+            },
+            {
+              "name": "wrong-company-argument",
+              "ok": false,
+              "same": false,
+              "code": "qualification_identity_mismatch",
+              "created": 0
+            },
+            {
+              "name": "wrong-prospect-argument",
+              "ok": false,
+              "same": false,
+              "code": "qualification_identity_mismatch",
+              "created": 0
+            },
+            {
+              "name": "wrong-queue-tenant",
+              "ok": false,
+              "same": false,
+              "code": "qualification_identity_mismatch",
+              "created": 0
+            },
+            {
+              "name": "wrong-queue-tenant",
+              "ok": false,
+              "same": false,
+              "code": "qualification_identity_mismatch",
+              "created": 0
+            },
+            {
+              "name": "without-claim",
+              "ok": false,
+              "same": false,
+              "code": "qualification_identity_mismatch",
+              "created": 0
+            },
+            {
+              "name": "without-claim",
+              "ok": false,
+              "same": false,
+              "code": "qualification_identity_mismatch",
+              "created": 0
+            },
+            {
+              "name": "duplicate-handoff",
+              "ok": false,
+              "same": false,
+              "code": "qualification_identity_mismatch",
+              "created": 0
+            },
+            {
+              "name": "duplicate-handoff",
+              "ok": false,
+              "same": false,
+              "code": "qualification_identity_mismatch",
+              "created": 0
+            },
+            {
+              "name": "without-admission-decision",
+              "ok": false,
+              "same": false,
+              "code": "qualification_identity_mismatch",
+              "created": 0
+            },
+            {
+              "name": "without-admission-decision",
+              "ok": false,
+              "same": false,
+              "code": "qualification_identity_mismatch",
+              "created": 0
+            },
+            {
+              "name": "without-promotion-decision",
+              "ok": false,
+              "same": false,
+              "code": "qualification_identity_mismatch",
+              "created": 0
+            },
+            {
+              "name": "without-promotion-decision",
+              "ok": false,
+              "same": false,
+              "code": "qualification_identity_mismatch",
+              "created": 0
+            },
+            {
+              "name": "changed-evidence",
+              "ok": false,
+              "same": false,
+              "code": "scout_queue_source_changed",
+              "created": 0
+            },
+            {
+              "name": "changed-evidence",
+              "ok": false,
+              "same": false,
+              "code": "scout_queue_source_changed",
+              "created": 0
+            },
+            {
+              "name": "bad-admission-hash",
+              "ok": false,
+              "same": false,
+              "code": "qualification_identity_mismatch",
+              "created": 0
+            },
+            {
+              "name": "bad-admission-hash",
+              "ok": false,
+              "same": false,
+              "code": "qualification_identity_mismatch",
+              "created": 0
+            },
+            {
+              "name": "ownership",
+              "ok": false,
+              "same": false,
+              "code": "qualification_contact_hold",
+              "created": 0
+            },
+            {
+              "name": "ownership",
+              "ok": false,
+              "same": false,
+              "code": "qualification_contact_hold",
+              "created": 0
+            },
+            {
+              "name": "lifecycle",
+              "ok": false,
+              "same": false,
+              "code": "qualification_contact_hold",
+              "created": 0
+            },
+            {
+              "name": "lifecycle",
+              "ok": false,
+              "same": false,
+              "code": "qualification_contact_hold",
+              "created": 0
+            },
+            {
+              "name": "changed-terminal",
+              "ok": false,
+              "same": false,
+              "code": "qualification_identity_mismatch",
+              "created": 0
+            },
+            {
+              "name": "changed-terminal",
+              "ok": false,
+              "same": false,
+              "code": "qualification_identity_mismatch",
+              "created": 0
+            },
+            {
+              "name": "exhausted",
+              "ok": false,
+              "same": false,
+              "code": "qualification_identity_mismatch",
+              "created": 0
+            },
+            {
+              "name": "exhausted",
+              "ok": false,
+              "same": false,
+              "code": "qualification_identity_mismatch",
+              "created": 0
+            },
+            {
+              "name": "wrong-premises",
+              "ok": false,
+              "same": false,
+              "code": "qualification_identity_mismatch",
+              "created": 0
+            },
+            {
+              "name": "wrong-premises",
+              "ok": false,
+              "same": false,
+              "code": "qualification_identity_mismatch",
+              "created": 0
+            },
+            {
+              "name": "other-prospect-hold",
+              "ok": false,
+              "same": false,
+              "code": "disposition_reject",
+              "created": 0
+            },
+            {
+              "name": "other-prospect-hold",
+              "ok": false,
+              "same": false,
+              "code": "disposition_reject",
+              "created": 0
+            },
+            {
+              "name": "unrelated",
+              "ok": true,
+              "same": true,
+              "created": 0
+            },
+            {
+              "name": "unrelated",
+              "ok": true,
+              "same": true,
+              "created": 0
+            },
+            {
+              "name": "new-defer",
+              "ok": false,
+              "same": false,
+              "code": "disposition_defer",
+              "created": 0
+            },
+            {
+              "name": "new-defer",
+              "ok": false,
+              "same": false,
+              "code": "disposition_defer",
+              "created": 0
+            },
+            {
+              "name": "new-investigate",
+              "ok": false,
+              "same": false,
+              "code": "disposition_investigate",
+              "created": 0
+            },
+            {
+              "name": "new-investigate",
+              "ok": false,
+              "same": false,
+              "code": "disposition_investigate",
+              "created": 0
+            },
+            {
+              "name": "new-reject",
+              "ok": false,
+              "same": false,
+              "code": "disposition_reject",
+              "created": 0
+            },
+            {
+              "name": "new-reject",
+              "ok": false,
+              "same": false,
+              "code": "disposition_reject",
+              "created": 0
+            },
+            {
+              "name": "new-pursue",
+              "ok": false,
+              "same": false,
+              "code": "qualification_identity_mismatch",
+              "created": 0
+            },
+            {
+              "name": "new-pursue",
+              "ok": false,
+              "same": false,
+              "code": "qualification_identity_mismatch",
+              "created": 0
+            },
+            {
+              "name": "after-rollback",
+              "ok": true,
+              "same": true,
+              "created": 0
+            }
+          ]
+        }
+      },
+      "readback": {
+        "mode": "corrected",
+        "trials": 4,
+        "intakeCases": 28,
+        "held": 12,
+        "clean": 16,
+        "queueQualified": 16,
+        "inventoryQualified": 16,
+        "queueMisses": [],
+        "inventoryMisses": [],
+        "provisionalDecisionsRolledBack": 0,
+        "missionInventoryPositiveControls": 4,
+        "cases": [
+          {
+            "audit": "scope-control",
+            "role": "pulseforge_runtime",
+            "version": "18.7",
+            "clean": 0,
+            "handoffs": 0,
+            "external": 0,
+            "outbound": 0
+          },
+          {
+            "audit": "site-control",
+            "role": "pulseforge_runtime",
+            "version": "18.7",
+            "clean": 1,
+            "handoffs": 1,
+            "otherProspect": "qualification_identity_mismatch",
+            "name": "Maple Works",
+            "verified": true,
+            "recordValid": true,
+            "wrongIdentity": "qualification_identity_mismatch",
+            "canonical": "qualified",
+            "sameDecision": true,
+            "inventoryUsesProspectId": true,
+            "inventoryDecisionExists": false,
+            "inventoryIdSameAsDecision": false,
+            "scoped": true,
+            "unscoped": true,
+            "inventoryRead": "qualified",
+            "inventorySameDecision": true,
+            "inventoryEvidenceRows": 2,
+            "inventoryReasons": [],
+            "inventoryDecisionDelta": 0,
+            "external": 0,
+            "outbound": 0
+          },
+          {
+            "audit": "provided-client",
+            "role": "pulseforge_runtime",
+            "version": "18.7",
+            "clean": 0,
+            "handoffs": 0,
+            "external": 0,
+            "outbound": 0
+          },
+          {
+            "audit": "provided-remote",
+            "role": "pulseforge_runtime",
+            "version": "18.7",
+            "clean": 0,
+            "handoffs": 0,
+            "external": 0,
+            "outbound": 0
+          },
+          {
+            "audit": "provided-local",
+            "role": "pulseforge_runtime",
+            "version": "18.7",
+            "clean": 1,
+            "handoffs": 1,
+            "otherProspect": "qualification_identity_mismatch",
+            "name": "Maple Works",
+            "verified": true,
+            "recordValid": true,
+            "wrongIdentity": "qualification_identity_mismatch",
+            "canonical": "qualified",
+            "sameDecision": true,
+            "inventoryUsesProspectId": true,
+            "inventoryDecisionExists": false,
+            "inventoryIdSameAsDecision": false,
+            "scoped": true,
+            "unscoped": true,
+            "inventoryRead": "qualified",
+            "inventorySameDecision": true,
+            "inventoryEvidenceRows": 2,
+            "inventoryReasons": [],
+            "inventoryDecisionDelta": 0,
+            "external": 0,
+            "outbound": 0
+          },
+          {
+            "audit": "pronoun-client",
+            "role": "pulseforge_runtime",
+            "version": "18.7",
+            "clean": 0,
+            "handoffs": 0,
+            "external": 0,
+            "outbound": 0
+          },
+          {
+            "audit": "pronoun-remote",
+            "role": "pulseforge_runtime",
+            "version": "18.7",
+            "clean": 0,
+            "handoffs": 0,
+            "external": 0,
+            "outbound": 0
+          },
+          {
+            "audit": "pronoun-local",
+            "role": "pulseforge_runtime",
+            "version": "18.7",
+            "clean": 1,
+            "handoffs": 1,
+            "otherProspect": "qualification_identity_mismatch",
+            "name": "Maple Works",
+            "verified": true,
+            "recordValid": true,
+            "wrongIdentity": "qualification_identity_mismatch",
+            "canonical": "qualified",
+            "sameDecision": true,
+            "inventoryUsesProspectId": true,
+            "inventoryDecisionExists": false,
+            "inventoryIdSameAsDecision": false,
+            "scoped": true,
+            "unscoped": true,
+            "inventoryRead": "qualified",
+            "inventorySameDecision": true,
+            "inventoryEvidenceRows": 2,
+            "inventoryReasons": [],
+            "inventoryDecisionDelta": 0,
+            "external": 0,
+            "outbound": 0
+          },
+          {
+            "audit": "buy-client",
+            "role": "pulseforge_runtime",
+            "version": "18.7",
+            "clean": 0,
+            "handoffs": 0,
+            "external": 0,
+            "outbound": 0
+          },
+          {
+            "audit": "buy-remote",
+            "role": "pulseforge_runtime",
+            "version": "18.7",
+            "clean": 0,
+            "handoffs": 0,
+            "external": 0,
+            "outbound": 0
+          },
+          {
+            "audit": "buy-local",
+            "role": "pulseforge_runtime",
+            "version": "18.7",
+            "clean": 1,
+            "handoffs": 1,
+            "otherProspect": "qualification_identity_mismatch",
+            "name": "Maple Works",
+            "verified": true,
+            "recordValid": true,
+            "wrongIdentity": "qualification_identity_mismatch",
+            "canonical": "qualified",
+            "sameDecision": true,
+            "inventoryUsesProspectId": true,
+            "inventoryDecisionExists": false,
+            "inventoryIdSameAsDecision": false,
+            "scoped": true,
+            "unscoped": true,
+            "inventoryRead": "qualified",
+            "inventorySameDecision": true,
+            "inventoryEvidenceRows": 2,
+            "inventoryReasons": [],
+            "inventoryDecisionDelta": 0,
+            "external": 0,
+            "outbound": 0
+          },
+          {
+            "audit": "exclude-local",
+            "role": "pulseforge_runtime",
+            "version": "18.7",
+            "clean": 0,
+            "handoffs": 0,
+            "external": 0,
+            "outbound": 0
+          },
+          {
+            "audit": "resale",
+            "role": "pulseforge_runtime",
+            "version": "18.7",
+            "clean": 0,
+            "handoffs": 0,
+            "external": 0,
+            "outbound": 0
+          },
+          {
+            "audit": "cadence-month",
+            "role": "pulseforge_runtime",
+            "version": "18.7",
+            "clean": 1,
+            "handoffs": 1,
+            "otherProspect": "qualification_identity_mismatch",
+            "name": "Maple Works",
+            "verified": true,
+            "recordValid": true,
+            "wrongIdentity": "qualification_identity_mismatch",
+            "canonical": "qualified",
+            "sameDecision": true,
+            "inventoryUsesProspectId": true,
+            "inventoryDecisionExists": false,
+            "inventoryIdSameAsDecision": false,
+            "scoped": true,
+            "unscoped": true,
+            "inventoryRead": "qualified",
+            "inventorySameDecision": true,
+            "inventoryEvidenceRows": 2,
+            "inventoryReasons": [],
+            "inventoryDecisionDelta": 0,
+            "external": 0,
+            "outbound": 0
+          },
+          {
+            "audit": "cadence-monthly",
+            "role": "pulseforge_runtime",
+            "version": "18.7",
+            "clean": 1,
+            "handoffs": 1,
+            "otherProspect": "qualification_identity_mismatch",
+            "name": "Maple Works",
+            "verified": true,
+            "recordValid": true,
+            "wrongIdentity": "qualification_identity_mismatch",
+            "canonical": "qualified",
+            "sameDecision": true,
+            "inventoryUsesProspectId": true,
+            "inventoryDecisionExists": false,
+            "inventoryIdSameAsDecision": false,
+            "scoped": true,
+            "unscoped": true,
+            "inventoryRead": "qualified",
+            "inventorySameDecision": true,
+            "inventoryEvidenceRows": 2,
+            "inventoryReasons": [],
+            "inventoryDecisionDelta": 0,
+            "external": 0,
+            "outbound": 0
+          },
+          {
+            "audit": "cadence-minimum",
+            "role": "pulseforge_runtime",
+            "version": "18.7",
+            "clean": 1,
+            "handoffs": 1,
+            "otherProspect": "qualification_identity_mismatch",
+            "name": "Maple Works",
+            "verified": true,
+            "recordValid": true,
+            "wrongIdentity": "qualification_identity_mismatch",
+            "canonical": "qualified",
+            "sameDecision": true,
+            "inventoryUsesProspectId": true,
+            "inventoryDecisionExists": false,
+            "inventoryIdSameAsDecision": false,
+            "scoped": true,
+            "unscoped": true,
+            "inventoryRead": "qualified",
+            "inventorySameDecision": true,
+            "inventoryEvidenceRows": 2,
+            "inventoryReasons": [],
+            "inventoryDecisionDelta": 0,
+            "external": 0,
+            "outbound": 0
+          },
+          {
+            "audit": "cadence-day",
+            "role": "pulseforge_runtime",
+            "version": "18.7",
+            "clean": 1,
+            "handoffs": 1,
+            "otherProspect": "qualification_identity_mismatch",
+            "name": "Maple Works",
+            "verified": true,
+            "recordValid": true,
+            "wrongIdentity": "qualification_identity_mismatch",
+            "canonical": "qualified",
+            "sameDecision": true,
+            "inventoryUsesProspectId": true,
+            "inventoryDecisionExists": false,
+            "inventoryIdSameAsDecision": false,
+            "scoped": true,
+            "unscoped": true,
+            "inventoryRead": "qualified",
+            "inventorySameDecision": true,
+            "inventoryEvidenceRows": 2,
+            "inventoryReasons": [],
+            "inventoryDecisionDelta": 0,
+            "external": 0,
+            "outbound": 0
+          },
+          {
+            "audit": "cadence-weekdays",
+            "role": "pulseforge_runtime",
+            "version": "18.7",
+            "clean": 1,
+            "handoffs": 1,
+            "otherProspect": "qualification_identity_mismatch",
+            "name": "Maple Works",
+            "verified": true,
+            "recordValid": true,
+            "wrongIdentity": "qualification_identity_mismatch",
+            "canonical": "qualified",
+            "sameDecision": true,
+            "inventoryUsesProspectId": true,
+            "inventoryDecisionExists": false,
+            "inventoryIdSameAsDecision": false,
+            "scoped": true,
+            "unscoped": true,
+            "inventoryRead": "qualified",
+            "inventorySameDecision": true,
+            "inventoryEvidenceRows": 2,
+            "inventoryReasons": [],
+            "inventoryDecisionDelta": 0,
+            "external": 0,
+            "outbound": 0
+          },
+          {
+            "audit": "cadence-numeric",
+            "role": "pulseforge_runtime",
+            "version": "18.7",
+            "clean": 1,
+            "handoffs": 1,
+            "otherProspect": "qualification_identity_mismatch",
+            "name": "Maple Works",
+            "verified": true,
+            "recordValid": true,
+            "wrongIdentity": "qualification_identity_mismatch",
+            "canonical": "qualified",
+            "sameDecision": true,
+            "inventoryUsesProspectId": true,
+            "inventoryDecisionExists": false,
+            "inventoryIdSameAsDecision": false,
+            "scoped": true,
+            "unscoped": true,
+            "inventoryRead": "qualified",
+            "inventorySameDecision": true,
+            "inventoryEvidenceRows": 2,
+            "inventoryReasons": [],
+            "inventoryDecisionDelta": 0,
+            "external": 0,
+            "outbound": 0
+          },
+          {
+            "audit": "pay-contractor",
+            "role": "pulseforge_runtime",
+            "version": "18.7",
+            "clean": 1,
+            "handoffs": 1,
+            "otherProspect": "qualification_identity_mismatch",
+            "name": "Maple Works",
+            "verified": true,
+            "recordValid": true,
+            "wrongIdentity": "qualification_identity_mismatch",
+            "canonical": "qualified",
+            "sameDecision": true,
+            "inventoryUsesProspectId": true,
+            "inventoryDecisionExists": false,
+            "inventoryIdSameAsDecision": false,
+            "scoped": true,
+            "unscoped": false,
+            "inventoryRead": "qualified",
+            "inventorySameDecision": true,
+            "inventoryEvidenceRows": 2,
+            "inventoryReasons": [],
+            "inventoryDecisionDelta": 0,
+            "external": 0,
+            "outbound": 0
+          },
+          {
+            "audit": "hire-company",
+            "role": "pulseforge_runtime",
+            "version": "18.7",
+            "clean": 1,
+            "handoffs": 1,
+            "otherProspect": "qualification_identity_mismatch",
+            "name": "Maple Works",
+            "verified": true,
+            "recordValid": true,
+            "wrongIdentity": "qualification_identity_mismatch",
+            "canonical": "qualified",
+            "sameDecision": true,
+            "inventoryUsesProspectId": true,
+            "inventoryDecisionExists": false,
+            "inventoryIdSameAsDecision": false,
+            "scoped": true,
+            "unscoped": false,
+            "inventoryRead": "qualified",
+            "inventorySameDecision": true,
+            "inventoryEvidenceRows": 2,
+            "inventoryReasons": [],
+            "inventoryDecisionDelta": 0,
+            "external": 0,
+            "outbound": 0
+          },
+          {
+            "audit": "cadence-product",
+            "role": "pulseforge_runtime",
+            "version": "18.7",
+            "clean": 0,
+            "handoffs": 0,
+            "external": 0,
+            "outbound": 0
+          },
+          {
+            "audit": "pay-client",
+            "role": "pulseforge_runtime",
+            "version": "18.7",
+            "clean": 0,
+            "handoffs": 0,
+            "external": 0,
+            "outbound": 0
+          },
+          {
+            "audit": "cadence-negated",
+            "role": "pulseforge_runtime",
+            "version": "18.7",
+            "clean": 0,
+            "handoffs": 0,
+            "external": 0,
+            "outbound": 0
+          },
+          {
+            "audit": "batch-monthly",
+            "role": "pulseforge_runtime",
+            "version": "18.7",
+            "clean": 1,
+            "handoffs": 1,
+            "otherProspect": "qualification_identity_mismatch",
+            "name": "Maple Works",
+            "verified": true,
+            "recordValid": true,
+            "wrongIdentity": "qualification_identity_mismatch",
+            "canonical": "qualified",
+            "sameDecision": true,
+            "inventoryUsesProspectId": true,
+            "inventoryDecisionExists": false,
+            "inventoryIdSameAsDecision": false,
+            "scoped": true,
+            "unscoped": true,
+            "inventoryRead": "qualified",
+            "inventorySameDecision": true,
+            "inventoryEvidenceRows": 2,
+            "inventoryReasons": [],
+            "inventoryDecisionDelta": 0,
+            "external": 0,
+            "outbound": 0
+          },
+          {
+            "audit": "batch-pay",
+            "role": "pulseforge_runtime",
+            "version": "18.7",
+            "clean": 1,
+            "handoffs": 1,
+            "otherProspect": "qualification_identity_mismatch",
+            "name": "Maple Works",
+            "verified": true,
+            "recordValid": true,
+            "wrongIdentity": "qualification_identity_mismatch",
+            "canonical": "qualified",
+            "sameDecision": true,
+            "inventoryUsesProspectId": true,
+            "inventoryDecisionExists": false,
+            "inventoryIdSameAsDecision": false,
+            "scoped": true,
+            "unscoped": false,
+            "inventoryRead": "qualified",
+            "inventorySameDecision": true,
+            "inventoryEvidenceRows": 2,
+            "inventoryReasons": [],
+            "inventoryDecisionDelta": 0,
+            "external": 0,
+            "outbound": 0
+          },
+          {
+            "audit": "pair-client",
+            "role": "pulseforge_runtime",
+            "version": "18.7",
+            "clean": 1,
+            "handoffs": 1,
+            "otherProspect": "qualification_identity_mismatch",
+            "name": "Cedar Works",
+            "verified": true,
+            "recordValid": true,
+            "wrongIdentity": "qualification_identity_mismatch",
+            "canonical": "qualified",
+            "sameDecision": true,
+            "inventoryUsesProspectId": true,
+            "inventoryDecisionExists": false,
+            "inventoryIdSameAsDecision": false,
+            "scoped": true,
+            "unscoped": true,
+            "inventoryRead": "qualified",
+            "inventorySameDecision": true,
+            "inventoryEvidenceRows": 2,
+            "inventoryReasons": [],
+            "inventoryDecisionDelta": 0,
+            "external": 0,
+            "outbound": 0
+          },
+          {
+            "audit": "pair-remote",
+            "role": "pulseforge_runtime",
+            "version": "18.7",
+            "clean": 1,
+            "handoffs": 1,
+            "otherProspect": "qualification_identity_mismatch",
+            "name": "Cedar Works",
+            "verified": true,
+            "recordValid": true,
+            "wrongIdentity": "qualification_identity_mismatch",
+            "canonical": "qualified",
+            "sameDecision": true,
+            "inventoryUsesProspectId": true,
+            "inventoryDecisionExists": false,
+            "inventoryIdSameAsDecision": false,
+            "scoped": true,
+            "unscoped": true,
+            "inventoryRead": "qualified",
+            "inventorySameDecision": true,
+            "inventoryEvidenceRows": 2,
+            "inventoryReasons": [],
+            "inventoryDecisionDelta": 0,
+            "external": 0,
+            "outbound": 0
+          }
+        ]
+      },
+      "regression": {
+        "integratedExtra": [],
+        "integratedExecutions": 3522,
+        "distinctByPublishedCountingMethod": 2513,
+        "originalExecutionBasis": 3521,
+        "frozenExpectation": {
+          "failed": "reconsider scheduling is idempotent per cursor sequence",
+          "passesInOriginalSelection": 79,
+          "originalSelectionSize": 80
+        },
+        "unchangedHistoricalExpectations": 2512,
+        "explicitlyUpdated": 1,
+        "updatedControls": [
+          "tenant 13 reconsider scheduling is idempotent per cursor sequence",
+          "tenant 10 never schedules orphaned evidence from a cursor alone"
+        ],
+        "originalTrials": 4,
+        "perTrial": [
+          28,
+          12
+        ],
+        "persistent": [
+          {
+            "day": 0,
+            "proof": {
+              "n": 1,
+              "prospects": 1,
+              "businesses": 1,
+              "commits": 1
+            },
+            "calls": [
+              1,
+              1,
+              1
+            ]
+          },
+          {
+            "day": 1,
+            "proof": {
+              "n": 2,
+              "prospects": 2,
+              "businesses": 2,
+              "commits": 2
+            },
+            "calls": [
+              1,
+              2,
+              2
+            ]
+          }
+        ],
+        "supplementalControls": 112,
+        "referenceObservations": 27,
+        "orderingObservations": 6,
+        "groupPasses": {
+          "0": [
+            76
+          ],
+          "1": [
+            29
+          ],
+          "2": [
+            26
+          ],
+          "3": [
+            16
+          ],
+          "4": [
+            24
+          ],
+          "5": [
+            15
+          ],
+          "6": [
+            32
+          ],
+          "7": [
+            34
+          ],
+          "8": [
+            34
+          ],
+          "9": [
+            38
+          ],
+          "10": [
+            36
+          ],
+          "11": [
+            36
+          ],
+          "12": [
+            81
+          ],
+          "13": [
+            52
+          ],
+          "14": [
+            52
+          ],
+          "15": [
+            72
+          ],
+          "16": [
+            56
+          ],
+          "17": [
+            56
+          ],
+          "18": [
+            99
+          ],
+          "19": [
+            64
+          ],
+          "20": [
+            64
+          ],
+          "21": [
+            127
+          ],
+          "22": [
+            56
+          ],
+          "23": [
+            56
+          ],
+          "24": [
+            100
+          ],
+          "25": [
+            62
+          ],
+          "26": [
+            62
+          ],
+          "27": [
+            130
+          ],
+          "28": [
+            58
+          ],
+          "29": [
+            58
+          ],
+          "30": [
+            172,
+            12
+          ],
+          "31": [
+            66
+          ],
+          "32": [
+            66
+          ],
+          "33": [
+            145,
+            28
+          ],
+          "34": [
+            96
+          ],
+          "35": [
+            96
+          ],
+          "36": [
+            8
+          ],
+          "37": [
+            8
+          ],
+          "38": [
+            141,
+            34
+          ],
+          "39": [
+            80
+          ],
+          "40": [
+            80
+          ],
+          "41": [
+            152,
+            37
+          ],
+          "42": [
+            60
+          ],
+          "43": [
+            24
+          ],
+          "44": [
+            60
+          ],
+          "45": [
+            24
+          ],
+          "46": [
+            71,
+            41
+          ],
+          "47": [
+            56
+          ],
+          "48": [
+            24
+          ],
+          "49": [
+            56
+          ],
+          "50": [
+            24
+          ]
+        },
+        "originalPerTrial": {
+          "intake": {
+            "passed": 28,
+            "attempts": 30,
+            "admissions": 16,
+            "handoffs": 16,
+            "external": 0,
+            "outbound": 0,
+            "failed": 0,
+            "searches": 28,
+            "hunter": 16,
+            "bouncer": 16,
+            "legitimate": 16,
+            "wrong": 0,
+            "missed": 0,
+            "exhausted": 0,
+            "correctByName": {
+              "Maple Works": 14,
+              "Cedar Works": 2
+            },
+            "reads": 46
+          },
+          "writer": {
+            "passed": 12,
+            "attempts": 12,
+            "admissions": 12,
+            "handoffs": 4,
+            "external": 0,
+            "outbound": 0,
+            "failed": 0,
+            "searches": 12,
+            "hunter": 12,
+            "bouncer": 12,
+            "legitimate": 4,
+            "wrong": 0,
+            "missed": 0,
+            "exhausted": 0,
+            "correctByName": {
+              "Maple Works": 4
+            },
+            "reads": 24,
+            "pending": 12,
+            "observations": 14,
+            "lostReferences": 0,
+            "lostCases": 0
+          }
+        }
+      }
+    },
+    "B": {
+      "compatibility": [
+        {
+          "mode": "integrated",
+          "cycle": 1,
+          "ledger": [
+            {
+              "label": "original",
+              "attempts": 3,
+              "reason": "canonical_promotion",
+              "results": [
+                "original",
+                "original"
+              ]
+            },
+            {
+              "label": "legacy",
+              "attempts": 1,
+              "reason": "promoted",
+              "results": [
+                "original",
+                "original"
+              ]
+            },
+            {
+              "label": "writer",
+              "attempts": 3,
+              "reason": "canonical_promotion",
+              "results": [
+                "original",
+                "original"
+              ]
+            },
+            {
+              "label": "note-only",
+              "attempts": 1,
+              "reason": "canonical_promotion",
+              "results": [
+                "qualification_identity_mismatch",
+                "qualification_identity_mismatch"
+              ]
+            },
+            {
+              "label": "count-only",
+              "attempts": 3,
+              "reason": "promoted",
+              "results": [
+                "qualification_identity_mismatch",
+                "qualification_identity_mismatch"
+              ]
+            },
+            {
+              "label": "restored",
+              "attempts": 3,
+              "reason": "canonical_promotion",
+              "results": [
+                "original",
+                "original"
+              ]
+            }
+          ],
+          "before": {
+            "decisions": 4,
+            "events": 23,
+            "usage": 7,
+            "outbound": 0
+          },
+          "after": {
+            "decisions": 4,
+            "events": 23,
+            "usage": 7,
+            "outbound": 0
+          },
+          "external": 0
+        },
+        {
+          "mode": "integrated",
+          "cycle": 2,
+          "ledger": [
+            {
+              "label": "original",
+              "attempts": 3,
+              "reason": "canonical_promotion",
+              "results": [
+                "original",
+                "original"
+              ]
+            },
+            {
+              "label": "legacy",
+              "attempts": 1,
+              "reason": "promoted",
+              "results": [
+                "original",
+                "original"
+              ]
+            },
+            {
+              "label": "writer",
+              "attempts": 3,
+              "reason": "canonical_promotion",
+              "results": [
+                "original",
+                "original"
+              ]
+            },
+            {
+              "label": "note-only",
+              "attempts": 1,
+              "reason": "canonical_promotion",
+              "results": [
+                "qualification_identity_mismatch",
+                "qualification_identity_mismatch"
+              ]
+            },
+            {
+              "label": "count-only",
+              "attempts": 3,
+              "reason": "promoted",
+              "results": [
+                "qualification_identity_mismatch",
+                "qualification_identity_mismatch"
+              ]
+            },
+            {
+              "label": "restored",
+              "attempts": 3,
+              "reason": "canonical_promotion",
+              "results": [
+                "original",
+                "original"
+              ]
+            }
+          ],
+          "before": {
+            "decisions": 4,
+            "events": 23,
+            "usage": 7,
+            "outbound": 0
+          },
+          "after": {
+            "decisions": 4,
+            "events": 23,
+            "usage": 7,
+            "outbound": 0
+          },
+          "external": 0
+        }
+      ],
+      "scope": {
+        "trials": 2,
+        "passedPerTrial": 7,
+        "failedPerTrial": 0,
+        "failures": [],
+        "observations": [
+          {
+            "label": "intact",
+            "allow": true,
+            "results": [
+              {
+                "ok": true,
+                "code": null,
+                "same": true
+              },
+              {
+                "ok": true,
+                "code": null,
+                "same": true
+              }
+            ],
+            "role": "pulseforge_runtime",
+            "version": "18.7",
+            "external": 0,
+            "before": {
+              "decisions": 4,
+              "events": 23,
+              "usage": 7,
+              "outbound": 0
+            },
+            "after": {
+              "decisions": 4,
+              "events": 23,
+              "usage": 7,
+              "outbound": 0
+            }
+          },
+          {
+            "label": "admission-mission",
+            "allow": false,
+            "results": [
+              {
+                "ok": false,
+                "code": "qualification_identity_mismatch",
+                "same": false
+              },
+              {
+                "ok": false,
+                "code": "qualification_identity_mismatch",
+                "same": false
+              }
+            ],
+            "role": "pulseforge_runtime",
+            "version": "18.7",
+            "external": 0,
+            "before": {
+              "decisions": 4,
+              "events": 23,
+              "usage": 7,
+              "outbound": 0
+            },
+            "after": {
+              "decisions": 4,
+              "events": 23,
+              "usage": 7,
+              "outbound": 0
+            }
+          },
+          {
+            "label": "admission-program",
+            "allow": false,
+            "results": [
+              {
+                "ok": false,
+                "code": "qualification_identity_mismatch",
+                "same": false
+              },
+              {
+                "ok": false,
+                "code": "qualification_identity_mismatch",
+                "same": false
+              }
+            ],
+            "role": "pulseforge_runtime",
+            "version": "18.7",
+            "external": 0,
+            "before": {
+              "decisions": 4,
+              "events": 23,
+              "usage": 7,
+              "outbound": 0
+            },
+            "after": {
+              "decisions": 4,
+              "events": 23,
+              "usage": 7,
+              "outbound": 0
+            }
+          },
+          {
+            "label": "attempt-mission",
+            "allow": false,
+            "results": [
+              {
+                "ok": false,
+                "code": "qualification_identity_mismatch",
+                "same": false
+              },
+              {
+                "ok": false,
+                "code": "qualification_identity_mismatch",
+                "same": false
+              }
+            ],
+            "role": "pulseforge_runtime",
+            "version": "18.7",
+            "external": 0,
+            "before": {
+              "decisions": 4,
+              "events": 23,
+              "usage": 7,
+              "outbound": 0
+            },
+            "after": {
+              "decisions": 4,
+              "events": 23,
+              "usage": 7,
+              "outbound": 0
+            }
+          },
+          {
+            "label": "attempt-program",
+            "allow": false,
+            "results": [
+              {
+                "ok": false,
+                "code": "qualification_identity_mismatch",
+                "same": false
+              },
+              {
+                "ok": false,
+                "code": "qualification_identity_mismatch",
+                "same": false
+              }
+            ],
+            "role": "pulseforge_runtime",
+            "version": "18.7",
+            "external": 0,
+            "before": {
+              "decisions": 4,
+              "events": 23,
+              "usage": 7,
+              "outbound": 0
+            },
+            "after": {
+              "decisions": 4,
+              "events": 23,
+              "usage": 7,
+              "outbound": 0
+            }
+          },
+          {
+            "label": "unrelated-attempt",
+            "allow": true,
+            "results": [
+              {
+                "ok": true,
+                "code": null,
+                "same": true
+              },
+              {
+                "ok": true,
+                "code": null,
+                "same": true
+              }
+            ],
+            "role": "pulseforge_runtime",
+            "version": "18.7",
+            "external": 0,
+            "before": {
+              "decisions": 4,
+              "events": 23,
+              "usage": 7,
+              "outbound": 0
+            },
+            "after": {
+              "decisions": 4,
+              "events": 23,
+              "usage": 7,
+              "outbound": 0
+            }
+          },
+          {
+            "label": "restored",
+            "allow": true,
+            "results": [
+              {
+                "ok": true,
+                "code": null,
+                "same": true
+              },
+              {
+                "ok": true,
+                "code": null,
+                "same": true
+              }
+            ],
+            "role": "pulseforge_runtime",
+            "version": "18.7",
+            "external": 0,
+            "before": {
+              "decisions": 4,
+              "events": 23,
+              "usage": 7,
+              "outbound": 0
+            },
+            "after": {
+              "decisions": 4,
+              "events": 23,
+              "usage": 7,
+              "outbound": 0
+            }
+          }
+        ]
+      },
+      "additional": {
+        "labels": [
+          "missionId missing",
+          "missionId null",
+          "missionId empty",
+          "missionId conflict",
+          "programId missing",
+          "programId null",
+          "programId empty",
+          "programId conflict"
+        ],
+        "restored": {
+          "winners": 2,
+          "counts": {
+            "decisions": 4,
+            "events": 23,
+            "usage": 7,
+            "outbound": 0
+          },
+          "external": 0
+        }
+      },
+      "focused": {
+        "passed": 71,
+        "controlCases": 55,
+        "cycles": [
+          {
+            "day": 0,
+            "proof": {
+              "n": 1,
+              "prospects": 1,
+              "businesses": 1,
+              "commits": 1
+            },
+            "calls": [
+              1,
+              1,
+              1
+            ]
+          },
+          {
+            "day": 1,
+            "proof": {
+              "n": 2,
+              "prospects": 2,
+              "businesses": 2,
+              "commits": 2
+            },
+            "calls": [
+              1,
+              2,
+              2
+            ]
+          }
+        ],
+        "concurrent": [
+          {
+            "day": 0,
+            "freshReaders": [
+              {
+                "processPid": 375806,
+                "role": "pulseforge_runtime",
+                "version": "18.7",
+                "pid": 376060,
+                "before": 2,
+                "after": 2,
+                "clean": 1,
+                "outbound": 0,
+                "external": 0,
+                "results": [
+                  {
+                    "original": "64a872ee-1699-49cb-a5ba-7eafc60c1e7c",
+                    "inventory": "28a4776d-847c-423e-a644-cdde11d1949f",
+                    "company": "Cedar Works",
+                    "prospect": "28a4776d-847c-423e-a644-cdde11d1949f",
+                    "decision": "acd_3499b4e877b15416a42f56ba33c8b9fb6eb81dec",
+                    "admission": "d0b7c30c5e4e6e84b39ff74a24cd88e18162aea1765318d25378048fa33e6ecc",
+                    "originalRead": {
+                      "ok": true,
+                      "same": true,
+                      "disposition": "pursue",
+                      "added": 0
+                    },
+                    "inventoryRead": {
+                      "ok": true,
+                      "same": true,
+                      "disposition": "pursue",
+                      "added": 0
+                    }
+                  }
+                ]
+              },
+              {
+                "processPid": 375810,
+                "role": "pulseforge_runtime",
+                "version": "18.7",
+                "pid": 376052,
+                "before": 2,
+                "after": 2,
+                "clean": 1,
+                "outbound": 0,
+                "external": 0,
+                "results": [
+                  {
+                    "original": "64a872ee-1699-49cb-a5ba-7eafc60c1e7c",
+                    "inventory": "28a4776d-847c-423e-a644-cdde11d1949f",
+                    "company": "Cedar Works",
+                    "prospect": "28a4776d-847c-423e-a644-cdde11d1949f",
+                    "decision": "acd_3499b4e877b15416a42f56ba33c8b9fb6eb81dec",
+                    "admission": "d0b7c30c5e4e6e84b39ff74a24cd88e18162aea1765318d25378048fa33e6ecc",
+                    "originalRead": {
+                      "ok": true,
+                      "same": true,
+                      "disposition": "pursue",
+                      "added": 0
+                    },
+                    "inventoryRead": {
+                      "ok": true,
+                      "same": true,
+                      "disposition": "pursue",
+                      "added": 0
+                    }
+                  }
+                ]
+              }
+            ]
+          },
+          {
+            "day": 1,
+            "freshReaders": [
+              {
+                "processPid": 376141,
+                "role": "pulseforge_runtime",
+                "version": "18.7",
+                "pid": 376319,
+                "before": 4,
+                "after": 4,
+                "clean": 2,
+                "outbound": 0,
+                "external": 0,
+                "results": [
+                  {
+                    "original": "64a872ee-1699-49cb-a5ba-7eafc60c1e7c",
+                    "inventory": "28a4776d-847c-423e-a644-cdde11d1949f",
+                    "company": "Cedar Works",
+                    "prospect": "28a4776d-847c-423e-a644-cdde11d1949f",
+                    "decision": "acd_3499b4e877b15416a42f56ba33c8b9fb6eb81dec",
+                    "admission": "d0b7c30c5e4e6e84b39ff74a24cd88e18162aea1765318d25378048fa33e6ecc",
+                    "originalRead": {
+                      "ok": true,
+                      "same": true,
+                      "disposition": "pursue",
+                      "added": 0
+                    },
+                    "inventoryRead": {
+                      "ok": true,
+                      "same": true,
+                      "disposition": "pursue",
+                      "added": 0
+                    }
+                  },
+                  {
+                    "original": "b851acc7-80d4-445e-a5fa-4602ec0316c5",
+                    "inventory": "7f650f57-346c-4272-8384-4ea3d1ff3a13",
+                    "company": "Ash Works",
+                    "prospect": "7f650f57-346c-4272-8384-4ea3d1ff3a13",
+                    "decision": "acd_fcc89d2022db433eed6109aa1922217c2b8d0b7a",
+                    "admission": "97ad9a9a76b2cc7a09c2ed9065915d64021489aa3db88ab8a04108734fbf22db",
+                    "originalRead": {
+                      "ok": true,
+                      "same": true,
+                      "disposition": "pursue",
+                      "added": 0
+                    },
+                    "inventoryRead": {
+                      "ok": true,
+                      "same": true,
+                      "disposition": "pursue",
+                      "added": 0
+                    }
+                  }
+                ]
+              },
+              {
+                "processPid": 376143,
+                "role": "pulseforge_runtime",
+                "version": "18.7",
+                "pid": 376324,
+                "before": 4,
+                "after": 4,
+                "clean": 2,
+                "outbound": 0,
+                "external": 0,
+                "results": [
+                  {
+                    "original": "64a872ee-1699-49cb-a5ba-7eafc60c1e7c",
+                    "inventory": "28a4776d-847c-423e-a644-cdde11d1949f",
+                    "company": "Cedar Works",
+                    "prospect": "28a4776d-847c-423e-a644-cdde11d1949f",
+                    "decision": "acd_3499b4e877b15416a42f56ba33c8b9fb6eb81dec",
+                    "admission": "d0b7c30c5e4e6e84b39ff74a24cd88e18162aea1765318d25378048fa33e6ecc",
+                    "originalRead": {
+                      "ok": true,
+                      "same": true,
+                      "disposition": "pursue",
+                      "added": 0
+                    },
+                    "inventoryRead": {
+                      "ok": true,
+                      "same": true,
+                      "disposition": "pursue",
+                      "added": 0
+                    }
+                  },
+                  {
+                    "original": "b851acc7-80d4-445e-a5fa-4602ec0316c5",
+                    "inventory": "7f650f57-346c-4272-8384-4ea3d1ff3a13",
+                    "company": "Ash Works",
+                    "prospect": "7f650f57-346c-4272-8384-4ea3d1ff3a13",
+                    "decision": "acd_fcc89d2022db433eed6109aa1922217c2b8d0b7a",
+                    "admission": "97ad9a9a76b2cc7a09c2ed9065915d64021489aa3db88ab8a04108734fbf22db",
+                    "originalRead": {
+                      "ok": true,
+                      "same": true,
+                      "disposition": "pursue",
+                      "added": 0
+                    },
+                    "inventoryRead": {
+                      "ok": true,
+                      "same": true,
+                      "disposition": "pursue",
+                      "added": 0
+                    }
+                  }
+                ]
+              }
+            ]
+          }
+        ],
+        "controls": {
+          "external": 0,
+          "decisions": [
+            {
+              "name": "original",
+              "ok": true,
+              "same": true,
+              "created": 0
+            },
+            {
+              "name": "inventory",
+              "ok": true,
+              "same": true,
+              "created": 0
+            },
+            {
+              "name": "wrong-candidate",
+              "ok": false,
+              "same": false,
+              "code": "qualification_identity_mismatch",
+              "created": 0
+            },
+            {
+              "name": "wrong-tenant",
+              "ok": false,
+              "same": false,
+              "code": "qualification_identity_mismatch",
+              "created": 0
+            },
+            {
+              "name": "wrong-program",
+              "ok": false,
+              "same": false,
+              "code": "qualification_identity_mismatch",
+              "created": 0
+            },
+            {
+              "name": "wrong-mission",
+              "ok": false,
+              "same": false,
+              "code": "qualification_identity_mismatch",
+              "created": 0
+            },
+            {
+              "name": "wrong-tenant-crm",
+              "ok": false,
+              "same": false,
+              "code": "qualification_identity_mismatch",
+              "created": 0
+            },
+            {
+              "name": "wrong-prospect",
+              "ok": false,
+              "same": false,
+              "code": "qualification_identity_mismatch",
+              "created": 0
+            },
+            {
+              "name": "conflicting-prospect-fields",
+              "ok": false,
+              "same": false,
+              "code": "qualification_identity_mismatch",
+              "created": 0
+            },
+            {
+              "name": "wrong-company",
+              "ok": false,
+              "same": false,
+              "code": "qualification_identity_mismatch",
+              "created": 0
+            },
+            {
+              "name": "without-admission",
+              "ok": false,
+              "same": false,
+              "code": "qualification_identity_mismatch",
+              "created": 0
+            },
+            {
+              "name": "without-admission",
+              "ok": false,
+              "same": false,
+              "code": "qualification_identity_mismatch",
+              "created": 0
+            },
+            {
+              "name": "without-handoff",
+              "ok": false,
+              "same": false,
+              "code": "qualification_identity_mismatch",
+              "created": 0
+            },
+            {
+              "name": "without-handoff",
+              "ok": false,
+              "same": false,
+              "code": "qualification_identity_mismatch",
+              "created": 0
+            },
+            {
+              "name": "without-promotion",
+              "ok": false,
+              "same": false,
+              "code": "qualification_identity_mismatch",
+              "created": 0
+            },
+            {
+              "name": "without-promotion",
+              "ok": false,
+              "same": false,
+              "code": "qualification_identity_mismatch",
+              "created": 0
+            },
+            {
+              "name": "without-outcome",
+              "ok": false,
+              "same": false,
+              "code": "qualification_identity_mismatch",
+              "created": 0
+            },
+            {
+              "name": "without-outcome",
+              "ok": false,
+              "same": false,
+              "code": "qualification_identity_mismatch",
+              "created": 0
+            },
+            {
+              "name": "wrong-link",
+              "ok": false,
+              "same": false,
+              "code": "qualification_identity_mismatch",
+              "created": 0
+            },
+            {
+              "name": "wrong-link",
+              "ok": false,
+              "same": false,
+              "code": "qualification_identity_mismatch",
+              "created": 0
+            },
+            {
+              "name": "wrong-queue",
+              "ok": false,
+              "same": false,
+              "code": "qualification_identity_mismatch",
+              "created": 0
+            },
+            {
+              "name": "wrong-queue",
+              "ok": false,
+              "same": false,
+              "code": "qualification_identity_mismatch",
+              "created": 0
+            },
+            {
+              "name": "wrong-decision",
+              "ok": false,
+              "same": false,
+              "code": "qualification_identity_mismatch",
+              "created": 0
+            },
+            {
+              "name": "wrong-decision",
+              "ok": false,
+              "same": false,
+              "code": "qualification_identity_mismatch",
+              "created": 0
+            },
+            {
+              "name": "bad-binding",
+              "ok": false,
+              "same": false,
+              "code": "scout_queue_source_changed",
+              "created": 0
+            },
+            {
+              "name": "bad-binding",
+              "ok": false,
+              "same": false,
+              "code": "scout_queue_source_changed",
+              "created": 0
+            },
+            {
+              "name": "bad-record-hash",
+              "ok": false,
+              "same": false,
+              "code": "qualification_identity_mismatch",
+              "created": 0
+            },
+            {
+              "name": "bad-record-hash",
+              "ok": false,
+              "same": false,
+              "code": "qualification_identity_mismatch",
+              "created": 0
+            },
+            {
+              "name": "revoked",
+              "ok": false,
+              "same": false,
+              "code": "scout_queue_autonomous_program",
+              "created": 0
+            },
+            {
+              "name": "revoked",
+              "ok": false,
+              "same": false,
+              "code": "scout_queue_autonomous_program",
+              "created": 0
+            },
+            {
+              "name": "suppressed",
+              "ok": false,
+              "same": false,
+              "code": "qualification_contact_hold",
+              "created": 0
+            },
+            {
+              "name": "suppressed",
+              "ok": false,
+              "same": false,
+              "code": "qualification_contact_hold",
+              "created": 0
+            },
+            {
+              "name": "new-review",
+              "ok": false,
+              "same": false,
+              "code": "qualification_review_hold",
+              "created": 0
+            },
+            {
+              "name": "new-review",
+              "ok": false,
+              "same": false,
+              "code": "qualification_review_hold",
+              "created": 0
+            },
+            {
+              "name": "wrong-admission-argument",
+              "ok": false,
+              "same": false,
+              "code": "qualification_identity_mismatch",
+              "created": 0
+            },
+            {
+              "name": "wrong-queue-argument",
+              "ok": false,
+              "same": false,
+              "code": "qualification_identity_mismatch",
+              "created": 0
+            },
+            {
+              "name": "wrong-decision-argument",
+              "ok": false,
+              "same": false,
+              "code": "qualification_identity_mismatch",
+              "created": 0
+            },
+            {
+              "name": "injected-subject",
+              "ok": false,
+              "same": false,
+              "code": "qualification_identity_mismatch",
+              "created": 0
+            },
+            {
+              "name": "without-attempt",
+              "ok": false,
+              "same": false,
+              "code": "qualification_identity_mismatch",
+              "created": 0
+            },
+            {
+              "name": "without-attempt",
+              "ok": false,
+              "same": false,
+              "code": "qualification_identity_mismatch",
+              "created": 0
+            },
+            {
+              "name": "cross-tenant-handoff",
+              "ok": false,
+              "same": false,
+              "code": "qualification_identity_mismatch",
+              "created": 0
+            },
+            {
+              "name": "cross-tenant-handoff",
+              "ok": false,
+              "same": false,
+              "code": "qualification_identity_mismatch",
+              "created": 0
+            },
+            {
+              "name": "wrong-mission-receipt",
+              "ok": false,
+              "same": false,
+              "code": "qualification_identity_mismatch",
+              "created": 0
+            },
+            {
+              "name": "wrong-mission-receipt",
+              "ok": false,
+              "same": false,
+              "code": "qualification_identity_mismatch",
+              "created": 0
+            },
+            {
+              "name": "without-source",
+              "ok": false,
+              "same": false,
+              "code": "scout_queue_source_changed",
+              "created": 0
+            },
+            {
+              "name": "without-source",
+              "ok": false,
+              "same": false,
+              "code": "scout_queue_source_changed",
+              "created": 0
+            },
+            {
+              "name": "missing-approval",
+              "ok": false,
+              "same": false,
+              "code": "scout_queue_autonomous_approval",
+              "created": 0
+            },
+            {
+              "name": "missing-approval",
+              "ok": false,
+              "same": false,
+              "code": "scout_queue_autonomous_approval",
+              "created": 0
+            },
+            {
+              "name": "outreach-review",
+              "ok": false,
+              "same": false,
+              "code": "qualification_contact_hold",
+              "created": 0
+            },
+            {
+              "name": "outreach-review",
+              "ok": false,
+              "same": false,
+              "code": "qualification_contact_hold",
+              "created": 0
+            },
+            {
+              "name": "lost-contact-verification",
+              "ok": false,
+              "same": false,
+              "code": "qualification_contact_hold",
+              "created": 0
+            },
+            {
+              "name": "lost-contact-verification",
+              "ok": false,
+              "same": false,
+              "code": "qualification_contact_hold",
+              "created": 0
+            },
+            {
+              "name": "unverified",
+              "ok": false,
+              "same": false,
+              "code": "qualification_contact_hold",
+              "created": 0
+            },
+            {
+              "name": "unverified",
+              "ok": false,
+              "same": false,
+              "code": "qualification_contact_hold",
+              "created": 0
+            },
+            {
+              "name": "wrong-company-argument",
+              "ok": false,
+              "same": false,
+              "code": "qualification_identity_mismatch",
+              "created": 0
+            },
+            {
+              "name": "wrong-prospect-argument",
+              "ok": false,
+              "same": false,
+              "code": "qualification_identity_mismatch",
+              "created": 0
+            },
+            {
+              "name": "wrong-queue-tenant",
+              "ok": false,
+              "same": false,
+              "code": "qualification_identity_mismatch",
+              "created": 0
+            },
+            {
+              "name": "wrong-queue-tenant",
+              "ok": false,
+              "same": false,
+              "code": "qualification_identity_mismatch",
+              "created": 0
+            },
+            {
+              "name": "without-claim",
+              "ok": false,
+              "same": false,
+              "code": "qualification_identity_mismatch",
+              "created": 0
+            },
+            {
+              "name": "without-claim",
+              "ok": false,
+              "same": false,
+              "code": "qualification_identity_mismatch",
+              "created": 0
+            },
+            {
+              "name": "duplicate-handoff",
+              "ok": false,
+              "same": false,
+              "code": "qualification_identity_mismatch",
+              "created": 0
+            },
+            {
+              "name": "duplicate-handoff",
+              "ok": false,
+              "same": false,
+              "code": "qualification_identity_mismatch",
+              "created": 0
+            },
+            {
+              "name": "without-admission-decision",
+              "ok": false,
+              "same": false,
+              "code": "qualification_identity_mismatch",
+              "created": 0
+            },
+            {
+              "name": "without-admission-decision",
+              "ok": false,
+              "same": false,
+              "code": "qualification_identity_mismatch",
+              "created": 0
+            },
+            {
+              "name": "without-promotion-decision",
+              "ok": false,
+              "same": false,
+              "code": "qualification_identity_mismatch",
+              "created": 0
+            },
+            {
+              "name": "without-promotion-decision",
+              "ok": false,
+              "same": false,
+              "code": "qualification_identity_mismatch",
+              "created": 0
+            },
+            {
+              "name": "changed-evidence",
+              "ok": false,
+              "same": false,
+              "code": "scout_queue_source_changed",
+              "created": 0
+            },
+            {
+              "name": "changed-evidence",
+              "ok": false,
+              "same": false,
+              "code": "scout_queue_source_changed",
+              "created": 0
+            },
+            {
+              "name": "bad-admission-hash",
+              "ok": false,
+              "same": false,
+              "code": "qualification_identity_mismatch",
+              "created": 0
+            },
+            {
+              "name": "bad-admission-hash",
+              "ok": false,
+              "same": false,
+              "code": "qualification_identity_mismatch",
+              "created": 0
+            },
+            {
+              "name": "ownership",
+              "ok": false,
+              "same": false,
+              "code": "qualification_contact_hold",
+              "created": 0
+            },
+            {
+              "name": "ownership",
+              "ok": false,
+              "same": false,
+              "code": "qualification_contact_hold",
+              "created": 0
+            },
+            {
+              "name": "lifecycle",
+              "ok": false,
+              "same": false,
+              "code": "qualification_contact_hold",
+              "created": 0
+            },
+            {
+              "name": "lifecycle",
+              "ok": false,
+              "same": false,
+              "code": "qualification_contact_hold",
+              "created": 0
+            },
+            {
+              "name": "changed-terminal",
+              "ok": false,
+              "same": false,
+              "code": "qualification_identity_mismatch",
+              "created": 0
+            },
+            {
+              "name": "changed-terminal",
+              "ok": false,
+              "same": false,
+              "code": "qualification_identity_mismatch",
+              "created": 0
+            },
+            {
+              "name": "exhausted",
+              "ok": false,
+              "same": false,
+              "code": "qualification_identity_mismatch",
+              "created": 0
+            },
+            {
+              "name": "exhausted",
+              "ok": false,
+              "same": false,
+              "code": "qualification_identity_mismatch",
+              "created": 0
+            },
+            {
+              "name": "wrong-premises",
+              "ok": false,
+              "same": false,
+              "code": "qualification_identity_mismatch",
+              "created": 0
+            },
+            {
+              "name": "wrong-premises",
+              "ok": false,
+              "same": false,
+              "code": "qualification_identity_mismatch",
+              "created": 0
+            },
+            {
+              "name": "other-prospect-hold",
+              "ok": false,
+              "same": false,
+              "code": "disposition_reject",
+              "created": 0
+            },
+            {
+              "name": "other-prospect-hold",
+              "ok": false,
+              "same": false,
+              "code": "disposition_reject",
+              "created": 0
+            },
+            {
+              "name": "unrelated",
+              "ok": true,
+              "same": true,
+              "created": 0
+            },
+            {
+              "name": "unrelated",
+              "ok": true,
+              "same": true,
+              "created": 0
+            },
+            {
+              "name": "new-defer",
+              "ok": false,
+              "same": false,
+              "code": "disposition_defer",
+              "created": 0
+            },
+            {
+              "name": "new-defer",
+              "ok": false,
+              "same": false,
+              "code": "disposition_defer",
+              "created": 0
+            },
+            {
+              "name": "new-investigate",
+              "ok": false,
+              "same": false,
+              "code": "disposition_investigate",
+              "created": 0
+            },
+            {
+              "name": "new-investigate",
+              "ok": false,
+              "same": false,
+              "code": "disposition_investigate",
+              "created": 0
+            },
+            {
+              "name": "new-reject",
+              "ok": false,
+              "same": false,
+              "code": "disposition_reject",
+              "created": 0
+            },
+            {
+              "name": "new-reject",
+              "ok": false,
+              "same": false,
+              "code": "disposition_reject",
+              "created": 0
+            },
+            {
+              "name": "new-pursue",
+              "ok": false,
+              "same": false,
+              "code": "qualification_identity_mismatch",
+              "created": 0
+            },
+            {
+              "name": "new-pursue",
+              "ok": false,
+              "same": false,
+              "code": "qualification_identity_mismatch",
+              "created": 0
+            },
+            {
+              "name": "after-rollback",
+              "ok": true,
+              "same": true,
+              "created": 0
+            }
+          ]
+        }
+      },
+      "readback": {
+        "mode": "corrected",
+        "trials": 4,
+        "intakeCases": 28,
+        "held": 12,
+        "clean": 16,
+        "queueQualified": 16,
+        "inventoryQualified": 16,
+        "queueMisses": [],
+        "inventoryMisses": [],
+        "provisionalDecisionsRolledBack": 0,
+        "missionInventoryPositiveControls": 4,
+        "cases": [
+          {
+            "audit": "scope-control",
+            "role": "pulseforge_runtime",
+            "version": "18.7",
+            "clean": 0,
+            "handoffs": 0,
+            "external": 0,
+            "outbound": 0
+          },
+          {
+            "audit": "site-control",
+            "role": "pulseforge_runtime",
+            "version": "18.7",
+            "clean": 1,
+            "handoffs": 1,
+            "otherProspect": "qualification_identity_mismatch",
+            "name": "Maple Works",
+            "verified": true,
+            "recordValid": true,
+            "wrongIdentity": "qualification_identity_mismatch",
+            "canonical": "qualified",
+            "sameDecision": true,
+            "inventoryUsesProspectId": true,
+            "inventoryDecisionExists": false,
+            "inventoryIdSameAsDecision": false,
+            "scoped": true,
+            "unscoped": true,
+            "inventoryRead": "qualified",
+            "inventorySameDecision": true,
+            "inventoryEvidenceRows": 2,
+            "inventoryReasons": [],
+            "inventoryDecisionDelta": 0,
+            "external": 0,
+            "outbound": 0
+          },
+          {
+            "audit": "provided-client",
+            "role": "pulseforge_runtime",
+            "version": "18.7",
+            "clean": 0,
+            "handoffs": 0,
+            "external": 0,
+            "outbound": 0
+          },
+          {
+            "audit": "provided-remote",
+            "role": "pulseforge_runtime",
+            "version": "18.7",
+            "clean": 0,
+            "handoffs": 0,
+            "external": 0,
+            "outbound": 0
+          },
+          {
+            "audit": "provided-local",
+            "role": "pulseforge_runtime",
+            "version": "18.7",
+            "clean": 1,
+            "handoffs": 1,
+            "otherProspect": "qualification_identity_mismatch",
+            "name": "Maple Works",
+            "verified": true,
+            "recordValid": true,
+            "wrongIdentity": "qualification_identity_mismatch",
+            "canonical": "qualified",
+            "sameDecision": true,
+            "inventoryUsesProspectId": true,
+            "inventoryDecisionExists": false,
+            "inventoryIdSameAsDecision": false,
+            "scoped": true,
+            "unscoped": true,
+            "inventoryRead": "qualified",
+            "inventorySameDecision": true,
+            "inventoryEvidenceRows": 2,
+            "inventoryReasons": [],
+            "inventoryDecisionDelta": 0,
+            "external": 0,
+            "outbound": 0
+          },
+          {
+            "audit": "pronoun-client",
+            "role": "pulseforge_runtime",
+            "version": "18.7",
+            "clean": 0,
+            "handoffs": 0,
+            "external": 0,
+            "outbound": 0
+          },
+          {
+            "audit": "pronoun-remote",
+            "role": "pulseforge_runtime",
+            "version": "18.7",
+            "clean": 0,
+            "handoffs": 0,
+            "external": 0,
+            "outbound": 0
+          },
+          {
+            "audit": "pronoun-local",
+            "role": "pulseforge_runtime",
+            "version": "18.7",
+            "clean": 1,
+            "handoffs": 1,
+            "otherProspect": "qualification_identity_mismatch",
+            "name": "Maple Works",
+            "verified": true,
+            "recordValid": true,
+            "wrongIdentity": "qualification_identity_mismatch",
+            "canonical": "qualified",
+            "sameDecision": true,
+            "inventoryUsesProspectId": true,
+            "inventoryDecisionExists": false,
+            "inventoryIdSameAsDecision": false,
+            "scoped": true,
+            "unscoped": true,
+            "inventoryRead": "qualified",
+            "inventorySameDecision": true,
+            "inventoryEvidenceRows": 2,
+            "inventoryReasons": [],
+            "inventoryDecisionDelta": 0,
+            "external": 0,
+            "outbound": 0
+          },
+          {
+            "audit": "buy-client",
+            "role": "pulseforge_runtime",
+            "version": "18.7",
+            "clean": 0,
+            "handoffs": 0,
+            "external": 0,
+            "outbound": 0
+          },
+          {
+            "audit": "buy-remote",
+            "role": "pulseforge_runtime",
+            "version": "18.7",
+            "clean": 0,
+            "handoffs": 0,
+            "external": 0,
+            "outbound": 0
+          },
+          {
+            "audit": "buy-local",
+            "role": "pulseforge_runtime",
+            "version": "18.7",
+            "clean": 1,
+            "handoffs": 1,
+            "otherProspect": "qualification_identity_mismatch",
+            "name": "Maple Works",
+            "verified": true,
+            "recordValid": true,
+            "wrongIdentity": "qualification_identity_mismatch",
+            "canonical": "qualified",
+            "sameDecision": true,
+            "inventoryUsesProspectId": true,
+            "inventoryDecisionExists": false,
+            "inventoryIdSameAsDecision": false,
+            "scoped": true,
+            "unscoped": true,
+            "inventoryRead": "qualified",
+            "inventorySameDecision": true,
+            "inventoryEvidenceRows": 2,
+            "inventoryReasons": [],
+            "inventoryDecisionDelta": 0,
+            "external": 0,
+            "outbound": 0
+          },
+          {
+            "audit": "exclude-local",
+            "role": "pulseforge_runtime",
+            "version": "18.7",
+            "clean": 0,
+            "handoffs": 0,
+            "external": 0,
+            "outbound": 0
+          },
+          {
+            "audit": "resale",
+            "role": "pulseforge_runtime",
+            "version": "18.7",
+            "clean": 0,
+            "handoffs": 0,
+            "external": 0,
+            "outbound": 0
+          },
+          {
+            "audit": "cadence-month",
+            "role": "pulseforge_runtime",
+            "version": "18.7",
+            "clean": 1,
+            "handoffs": 1,
+            "otherProspect": "qualification_identity_mismatch",
+            "name": "Maple Works",
+            "verified": true,
+            "recordValid": true,
+            "wrongIdentity": "qualification_identity_mismatch",
+            "canonical": "qualified",
+            "sameDecision": true,
+            "inventoryUsesProspectId": true,
+            "inventoryDecisionExists": false,
+            "inventoryIdSameAsDecision": false,
+            "scoped": true,
+            "unscoped": true,
+            "inventoryRead": "qualified",
+            "inventorySameDecision": true,
+            "inventoryEvidenceRows": 2,
+            "inventoryReasons": [],
+            "inventoryDecisionDelta": 0,
+            "external": 0,
+            "outbound": 0
+          },
+          {
+            "audit": "cadence-monthly",
+            "role": "pulseforge_runtime",
+            "version": "18.7",
+            "clean": 1,
+            "handoffs": 1,
+            "otherProspect": "qualification_identity_mismatch",
+            "name": "Maple Works",
+            "verified": true,
+            "recordValid": true,
+            "wrongIdentity": "qualification_identity_mismatch",
+            "canonical": "qualified",
+            "sameDecision": true,
+            "inventoryUsesProspectId": true,
+            "inventoryDecisionExists": false,
+            "inventoryIdSameAsDecision": false,
+            "scoped": true,
+            "unscoped": true,
+            "inventoryRead": "qualified",
+            "inventorySameDecision": true,
+            "inventoryEvidenceRows": 2,
+            "inventoryReasons": [],
+            "inventoryDecisionDelta": 0,
+            "external": 0,
+            "outbound": 0
+          },
+          {
+            "audit": "cadence-minimum",
+            "role": "pulseforge_runtime",
+            "version": "18.7",
+            "clean": 1,
+            "handoffs": 1,
+            "otherProspect": "qualification_identity_mismatch",
+            "name": "Maple Works",
+            "verified": true,
+            "recordValid": true,
+            "wrongIdentity": "qualification_identity_mismatch",
+            "canonical": "qualified",
+            "sameDecision": true,
+            "inventoryUsesProspectId": true,
+            "inventoryDecisionExists": false,
+            "inventoryIdSameAsDecision": false,
+            "scoped": true,
+            "unscoped": true,
+            "inventoryRead": "qualified",
+            "inventorySameDecision": true,
+            "inventoryEvidenceRows": 2,
+            "inventoryReasons": [],
+            "inventoryDecisionDelta": 0,
+            "external": 0,
+            "outbound": 0
+          },
+          {
+            "audit": "cadence-day",
+            "role": "pulseforge_runtime",
+            "version": "18.7",
+            "clean": 1,
+            "handoffs": 1,
+            "otherProspect": "qualification_identity_mismatch",
+            "name": "Maple Works",
+            "verified": true,
+            "recordValid": true,
+            "wrongIdentity": "qualification_identity_mismatch",
+            "canonical": "qualified",
+            "sameDecision": true,
+            "inventoryUsesProspectId": true,
+            "inventoryDecisionExists": false,
+            "inventoryIdSameAsDecision": false,
+            "scoped": true,
+            "unscoped": true,
+            "inventoryRead": "qualified",
+            "inventorySameDecision": true,
+            "inventoryEvidenceRows": 2,
+            "inventoryReasons": [],
+            "inventoryDecisionDelta": 0,
+            "external": 0,
+            "outbound": 0
+          },
+          {
+            "audit": "cadence-weekdays",
+            "role": "pulseforge_runtime",
+            "version": "18.7",
+            "clean": 1,
+            "handoffs": 1,
+            "otherProspect": "qualification_identity_mismatch",
+            "name": "Maple Works",
+            "verified": true,
+            "recordValid": true,
+            "wrongIdentity": "qualification_identity_mismatch",
+            "canonical": "qualified",
+            "sameDecision": true,
+            "inventoryUsesProspectId": true,
+            "inventoryDecisionExists": false,
+            "inventoryIdSameAsDecision": false,
+            "scoped": true,
+            "unscoped": true,
+            "inventoryRead": "qualified",
+            "inventorySameDecision": true,
+            "inventoryEvidenceRows": 2,
+            "inventoryReasons": [],
+            "inventoryDecisionDelta": 0,
+            "external": 0,
+            "outbound": 0
+          },
+          {
+            "audit": "cadence-numeric",
+            "role": "pulseforge_runtime",
+            "version": "18.7",
+            "clean": 1,
+            "handoffs": 1,
+            "otherProspect": "qualification_identity_mismatch",
+            "name": "Maple Works",
+            "verified": true,
+            "recordValid": true,
+            "wrongIdentity": "qualification_identity_mismatch",
+            "canonical": "qualified",
+            "sameDecision": true,
+            "inventoryUsesProspectId": true,
+            "inventoryDecisionExists": false,
+            "inventoryIdSameAsDecision": false,
+            "scoped": true,
+            "unscoped": true,
+            "inventoryRead": "qualified",
+            "inventorySameDecision": true,
+            "inventoryEvidenceRows": 2,
+            "inventoryReasons": [],
+            "inventoryDecisionDelta": 0,
+            "external": 0,
+            "outbound": 0
+          },
+          {
+            "audit": "pay-contractor",
+            "role": "pulseforge_runtime",
+            "version": "18.7",
+            "clean": 1,
+            "handoffs": 1,
+            "otherProspect": "qualification_identity_mismatch",
+            "name": "Maple Works",
+            "verified": true,
+            "recordValid": true,
+            "wrongIdentity": "qualification_identity_mismatch",
+            "canonical": "qualified",
+            "sameDecision": true,
+            "inventoryUsesProspectId": true,
+            "inventoryDecisionExists": false,
+            "inventoryIdSameAsDecision": false,
+            "scoped": true,
+            "unscoped": false,
+            "inventoryRead": "qualified",
+            "inventorySameDecision": true,
+            "inventoryEvidenceRows": 2,
+            "inventoryReasons": [],
+            "inventoryDecisionDelta": 0,
+            "external": 0,
+            "outbound": 0
+          },
+          {
+            "audit": "hire-company",
+            "role": "pulseforge_runtime",
+            "version": "18.7",
+            "clean": 1,
+            "handoffs": 1,
+            "otherProspect": "qualification_identity_mismatch",
+            "name": "Maple Works",
+            "verified": true,
+            "recordValid": true,
+            "wrongIdentity": "qualification_identity_mismatch",
+            "canonical": "qualified",
+            "sameDecision": true,
+            "inventoryUsesProspectId": true,
+            "inventoryDecisionExists": false,
+            "inventoryIdSameAsDecision": false,
+            "scoped": true,
+            "unscoped": false,
+            "inventoryRead": "qualified",
+            "inventorySameDecision": true,
+            "inventoryEvidenceRows": 2,
+            "inventoryReasons": [],
+            "inventoryDecisionDelta": 0,
+            "external": 0,
+            "outbound": 0
+          },
+          {
+            "audit": "cadence-product",
+            "role": "pulseforge_runtime",
+            "version": "18.7",
+            "clean": 0,
+            "handoffs": 0,
+            "external": 0,
+            "outbound": 0
+          },
+          {
+            "audit": "pay-client",
+            "role": "pulseforge_runtime",
+            "version": "18.7",
+            "clean": 0,
+            "handoffs": 0,
+            "external": 0,
+            "outbound": 0
+          },
+          {
+            "audit": "cadence-negated",
+            "role": "pulseforge_runtime",
+            "version": "18.7",
+            "clean": 0,
+            "handoffs": 0,
+            "external": 0,
+            "outbound": 0
+          },
+          {
+            "audit": "batch-monthly",
+            "role": "pulseforge_runtime",
+            "version": "18.7",
+            "clean": 1,
+            "handoffs": 1,
+            "otherProspect": "qualification_identity_mismatch",
+            "name": "Maple Works",
+            "verified": true,
+            "recordValid": true,
+            "wrongIdentity": "qualification_identity_mismatch",
+            "canonical": "qualified",
+            "sameDecision": true,
+            "inventoryUsesProspectId": true,
+            "inventoryDecisionExists": false,
+            "inventoryIdSameAsDecision": false,
+            "scoped": true,
+            "unscoped": true,
+            "inventoryRead": "qualified",
+            "inventorySameDecision": true,
+            "inventoryEvidenceRows": 2,
+            "inventoryReasons": [],
+            "inventoryDecisionDelta": 0,
+            "external": 0,
+            "outbound": 0
+          },
+          {
+            "audit": "batch-pay",
+            "role": "pulseforge_runtime",
+            "version": "18.7",
+            "clean": 1,
+            "handoffs": 1,
+            "otherProspect": "qualification_identity_mismatch",
+            "name": "Maple Works",
+            "verified": true,
+            "recordValid": true,
+            "wrongIdentity": "qualification_identity_mismatch",
+            "canonical": "qualified",
+            "sameDecision": true,
+            "inventoryUsesProspectId": true,
+            "inventoryDecisionExists": false,
+            "inventoryIdSameAsDecision": false,
+            "scoped": true,
+            "unscoped": false,
+            "inventoryRead": "qualified",
+            "inventorySameDecision": true,
+            "inventoryEvidenceRows": 2,
+            "inventoryReasons": [],
+            "inventoryDecisionDelta": 0,
+            "external": 0,
+            "outbound": 0
+          },
+          {
+            "audit": "pair-client",
+            "role": "pulseforge_runtime",
+            "version": "18.7",
+            "clean": 1,
+            "handoffs": 1,
+            "otherProspect": "qualification_identity_mismatch",
+            "name": "Cedar Works",
+            "verified": true,
+            "recordValid": true,
+            "wrongIdentity": "qualification_identity_mismatch",
+            "canonical": "qualified",
+            "sameDecision": true,
+            "inventoryUsesProspectId": true,
+            "inventoryDecisionExists": false,
+            "inventoryIdSameAsDecision": false,
+            "scoped": true,
+            "unscoped": true,
+            "inventoryRead": "qualified",
+            "inventorySameDecision": true,
+            "inventoryEvidenceRows": 2,
+            "inventoryReasons": [],
+            "inventoryDecisionDelta": 0,
+            "external": 0,
+            "outbound": 0
+          },
+          {
+            "audit": "pair-remote",
+            "role": "pulseforge_runtime",
+            "version": "18.7",
+            "clean": 1,
+            "handoffs": 1,
+            "otherProspect": "qualification_identity_mismatch",
+            "name": "Cedar Works",
+            "verified": true,
+            "recordValid": true,
+            "wrongIdentity": "qualification_identity_mismatch",
+            "canonical": "qualified",
+            "sameDecision": true,
+            "inventoryUsesProspectId": true,
+            "inventoryDecisionExists": false,
+            "inventoryIdSameAsDecision": false,
+            "scoped": true,
+            "unscoped": true,
+            "inventoryRead": "qualified",
+            "inventorySameDecision": true,
+            "inventoryEvidenceRows": 2,
+            "inventoryReasons": [],
+            "inventoryDecisionDelta": 0,
+            "external": 0,
+            "outbound": 0
+          }
+        ]
+      },
+      "regression": {
+        "integratedExtra": [
+          "terminal failure and final evidence revocation roll back only the promotion transaction"
+        ],
+        "integratedExecutions": 3523,
+        "distinctByPublishedCountingMethod": 2513,
+        "originalExecutionBasis": 3521,
+        "frozenExpectation": {
+          "failed": "reconsider scheduling is idempotent per cursor sequence",
+          "passesInOriginalSelection": 79,
+          "originalSelectionSize": 80
+        },
+        "unchangedHistoricalExpectations": 2512,
+        "explicitlyUpdated": 1,
+        "updatedControls": [
+          "tenant 13 reconsider scheduling is idempotent per cursor sequence",
+          "tenant 10 never schedules orphaned evidence from a cursor alone"
+        ],
+        "originalTrials": 4,
+        "perTrial": [
+          28,
+          12
+        ],
+        "persistent": [
+          {
+            "day": 0,
+            "proof": {
+              "n": 1,
+              "prospects": 1,
+              "businesses": 1,
+              "commits": 1
+            },
+            "calls": [
+              1,
+              1,
+              1
+            ]
+          },
+          {
+            "day": 1,
+            "proof": {
+              "n": 2,
+              "prospects": 2,
+              "businesses": 2,
+              "commits": 2
+            },
+            "calls": [
+              1,
+              2,
+              2
+            ]
+          }
+        ],
+        "supplementalControls": 112,
+        "referenceObservations": 27,
+        "orderingObservations": 6,
+        "groupPasses": {
+          "0": [
+            77
+          ],
+          "1": [
+            29
+          ],
+          "2": [
+            26
+          ],
+          "3": [
+            16
+          ],
+          "4": [
+            24
+          ],
+          "5": [
+            15
+          ],
+          "6": [
+            32
+          ],
+          "7": [
+            34
+          ],
+          "8": [
+            34
+          ],
+          "9": [
+            38
+          ],
+          "10": [
+            36
+          ],
+          "11": [
+            36
+          ],
+          "12": [
+            81
+          ],
+          "13": [
+            52
+          ],
+          "14": [
+            52
+          ],
+          "15": [
+            72
+          ],
+          "16": [
+            56
+          ],
+          "17": [
+            56
+          ],
+          "18": [
+            99
+          ],
+          "19": [
+            64
+          ],
+          "20": [
+            64
+          ],
+          "21": [
+            127
+          ],
+          "22": [
+            56
+          ],
+          "23": [
+            56
+          ],
+          "24": [
+            100
+          ],
+          "25": [
+            62
+          ],
+          "26": [
+            62
+          ],
+          "27": [
+            130
+          ],
+          "28": [
+            58
+          ],
+          "29": [
+            58
+          ],
+          "30": [
+            172,
+            12
+          ],
+          "31": [
+            66
+          ],
+          "32": [
+            66
+          ],
+          "33": [
+            145,
+            28
+          ],
+          "34": [
+            96
+          ],
+          "35": [
+            96
+          ],
+          "36": [
+            8
+          ],
+          "37": [
+            8
+          ],
+          "38": [
+            141,
+            34
+          ],
+          "39": [
+            80
+          ],
+          "40": [
+            80
+          ],
+          "41": [
+            152,
+            37
+          ],
+          "42": [
+            60
+          ],
+          "43": [
+            24
+          ],
+          "44": [
+            60
+          ],
+          "45": [
+            24
+          ],
+          "46": [
+            71,
+            41
+          ],
+          "47": [
+            56
+          ],
+          "48": [
+            24
+          ],
+          "49": [
+            56
+          ],
+          "50": [
+            24
+          ]
+        },
+        "originalPerTrial": {
+          "intake": {
+            "passed": 28,
+            "attempts": 30,
+            "admissions": 16,
+            "handoffs": 16,
+            "external": 0,
+            "outbound": 0,
+            "failed": 0,
+            "searches": 28,
+            "hunter": 16,
+            "bouncer": 16,
+            "legitimate": 16,
+            "wrong": 0,
+            "missed": 0,
+            "exhausted": 0,
+            "correctByName": {
+              "Maple Works": 14,
+              "Cedar Works": 2
+            },
+            "reads": 46
+          },
+          "writer": {
+            "passed": 12,
+            "attempts": 12,
+            "admissions": 12,
+            "handoffs": 4,
+            "external": 0,
+            "outbound": 0,
+            "failed": 0,
+            "searches": 12,
+            "hunter": 12,
+            "bouncer": 12,
+            "legitimate": 4,
+            "wrong": 0,
+            "missed": 0,
+            "exhausted": 0,
+            "correctByName": {
+              "Maple Works": 4
+            },
+            "reads": 24,
+            "pending": 12,
+            "observations": 14,
+            "lostReferences": 0,
+            "lostCases": 0
+          }
+        }
+      }
+    }
+  },
+  "release": {
+    "autonomous": {
+      "passCounts": [
+        40
+      ],
+      "proof": {
+        "driver": "scout_autonomous",
+        "winners": 2,
+        "cases": 38,
+        "before": [
+          {
+            "decisions": 4,
+            "events": 23,
+            "usage": 7,
+            "outbound": 0
+          }
+        ],
+        "external": 0
+      }
+    },
+    "fixed": {
+      "passCounts": [
+        43
+      ],
+      "proof": {
+        "driver": "scout_queue",
+        "winners": 5,
+        "cases": 38,
+        "before": [
+          {
+            "decisions": 12,
+            "events": 46,
+            "usage": 10,
+            "outbound": 0
+          }
+        ],
+        "external": 0
+      }
+    },
+    "schema": {
+      "passCounts": [
+        35
+      ],
+      "proof": {
+        "role": {
+          "login": "pulseforge_runtime",
+          "version": "18.7",
+          "ddl": false,
+          "alter_events": false,
+          "programs": true,
+          "marker": true
+        },
+        "indexes": [
+          "idx_scout_unenriched_client",
+          "idx_scout_unenriched_domain"
+        ],
+        "columns": [
+          "business_name_short",
+          "business_name_short_confidence",
+          "business_name_short_flags"
+        ],
+        "predicate": "(mode <> 'revoked'::text)",
+        "duplicate": "23505",
+        "quarantineLock": "55P03",
+        "directMarker": "42501",
+        "prepared": "1",
+        "plan": {
+          "missing": [],
+          "changes": [],
+          "blockers": [],
+          "operations": []
+        },
+        "external": 0
+      }
+    },
+    "scoutRestricted005x": 1,
+    "preparedRuntimeSchema005d": 1,
+    "qualification006nPromotion": 7,
+    "scoutPromotionEvidence": 20,
+    "emmettMarker006y": 1,
+    "http006j": 31,
+    "conditionalReleaseTargets": 49
+  },
+  "suites": [
+    "anchor-canonical-outbound",
+    "anchor-outbound",
+    "decision-shadow",
+    "global",
+    "paige-social",
+    "revenue-postgres",
+    "signal-v1",
+    "spec245-evidence",
+    "studio-substral",
+    "walkthrough"
+  ]
+}
