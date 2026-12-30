@@ -170,16 +170,24 @@ function historicalPremises(location,{includePartial=false}={}) {
   }
   return [...variants];
 }
+// The commercial_office classifier already recognizes both of these forms.
+// Use the full noun for site evidence, without making "building" a generic
+// premises label or changing what can identify a purchasing beneficiary.
+const officeBuilding='(?:commercial|professional) office building';
+
 // Location is a constraint on a physical predicate. A coordinated
 // shipping/service predicate may have its own destination. Analyze each
 // operating reference, including later predicates, before accepting it.
 const places='(?:branches|branch|campus|plant|facility|factory|warehouse|worksite|site|office|location|headquarters|premises|address)';
 const qualifier='([a-z0-9-]+(?: [a-z0-9-]+){0,7}?)';
-const namedSite=new RegExp('\\b(?:at|on|in|inside|from|within) (?:our |the |this )?'+qualifier+' '+places+'\\b','g');
-const namedObject=new RegExp('\\b(?:operates?|runs?) (?:our|the) '+qualifier+' '+places+'\\b','g');
+// Keep any geographic qualifier outside the compound noun.
+const namedPlace='(?:'+officeBuilding+'|'+qualifier+' (?:'+officeBuilding+'|'+places+'))\\b';
+const namedSite=new RegExp('\\b(?:at|on|in|inside|from|within) (?:our |the |this )?'+namedPlace,'g');
+const namedObject=new RegExp('\\b(?:operates?|runs?) (?:our|the) '+namedPlace,'g');
+const officeLabel=new RegExp('(?:^(?:our|the|this)|\\b(?:operates?|runs?) an?) '+qualifier+' '+officeBuilding+'\\b','g');
 const siteObject=new RegExp('^(?:our |the |this )?(.*?) ?'+places+'$');
 const update='(?:(?:now|currently|presently|today|exclusively|only|solely|strictly) )*';
-const cityStatement=new RegExp('\\b(?:(?:'+places+'|facilities|operations) (?:is |are )?'+update+
+const cityStatement=new RegExp('\\b(?:(?:office building|'+places+'|facilities|operations) (?:is |are )?'+update+
   '(?:located |based |operational |active )?|(?:located|based|operates?|operating|runs?) )'+update+
   '(?:in|from|within|at|outside) '+update,'g');
 const addressDeclaration=new RegExp('\\b(?:address|location) (?:is )?'+update+'(?=\\d)','g');
@@ -244,10 +252,29 @@ function numberedConflict(tail,site) {
   const rest=tail.slice(match[0].length).trim();
   return !!rest && !nextClause.test(rest) && !localReference(rest,site,true);
 }
+
+// An office building can carry a location before or after the noun.
+// Require a local reference on either side. Do not take a longer object
+// (e.g. office building software) or a third-party destination as a site.
+function localOfficeBuilding(description,tail,site) {
+  const prefix=normalize(description).replace(/^(?:an?|our|the|this) /,'');
+  if(!localQualifier(prefix,site)) return false;
+  if(/^[.!?]?$/.test(tail)) return true;
+  const where=/^(?:(?:located|based) )?(?:at|in|from|within) (.+)$/.exec(address(tail))?.[1];
+  if(!site || !where) return false;
+  return /^\d/.test(where) ? !numberedConflict(where,site) : localReference(where,site);
+}
+
 function operatingConflict(text,site) {
   if(!site) return false;
   const normalized=address(text);
+  // A contrary branch also vetoes an otherwise valid statement on the
+  // page. In "a facility in this ...", namedSite checks the second site.
+  for(const [,part] of normalized.matchAll(officeLabel)) {
+    if(!/\b(?:at|on|in|inside|from|within)\b/.test(part) && !localQualifier(part,site)) return true;
+  }
   for(const [reference,part] of [...normalized.matchAll(namedSite),...normalized.matchAll(namedObject)]) {
+    if(!part) continue;
     // A supplier can precede a destination. Check the destination itself,
     // retaining any actual geographic qualifier on the facility.
     const place=reference.startsWith('from ') ?
@@ -270,4 +297,4 @@ function operatingConflict(text,site) {
   }
   return false;
 }
-module.exports={genericSite,localBeneficiary,compareSites,withoutDeliveryPostcodes,operatingConflict,parse,postal,address,complete,compatible,historicalPremises,city,street,addressEnd};
+module.exports={officeBuilding,localOfficeBuilding,genericSite,localBeneficiary,compareSites,withoutDeliveryPostcodes,operatingConflict,parse,postal,address,complete,compatible,historicalPremises,city,street,addressEnd};

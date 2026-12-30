@@ -19,7 +19,7 @@ function visible(html) {
 // Conservative spelling equivalence, never fuzzy company or premises matching.
 const words = value => String(value || '').toLowerCase().replace(/&/g,' and ')
   .replace(/[^a-z0-9]+/g,' ').trim();
-const {parse,withoutDeliveryPostcodes,operatingConflict,address,city,postal,complete,compatible,historicalPremises,street,addressEnd}=require('./scoutPremises');
+const {officeBuilding,parse,withoutDeliveryPostcodes,operatingConflict,address,city,postal,complete,compatible,historicalPremises,street,addressEnd}=require('./scoutPremises');
 
 // Keep legal designators at the end of a name separate from initials in
 // the business itself. The underlying listing and snapshot stay verbatim.
@@ -73,6 +73,8 @@ function topicHeading(line) {
   const topic=/^(?:our )?(?:(?:production|industrial|technical|manufacturing|engineering|company) )?(?:[a-z]+ities|services|processes|operations|products|equipment|overview|expertise|resources)$/;
   return topic.test(words(line));
 }
+const operatingSite='(?:(?:manufacturing|distribution|commercial|industrial|production|office|warehouse) )?(?:facility|plant|warehouse|office|center)';
+const addressPredicate=new RegExp(' (?:is located at|operates (?:an? |the )?(?:'+officeBuilding+'|'+operatingSite+') at|located at)$');
 function inspect(page,company) {
   const {doc,content,body}=typeof page==='string' ? visible('<div>'+page+'</div>') : page;
   const location=address(company.location);
@@ -162,7 +164,7 @@ function inspect(page,company) {
     const base=normalized.replace(/( nh \d{5}) \d{4}$/,'$1');
     if(base.endsWith(' '+expected.key)) {
       const prefix=base.slice(0,-expected.key.length).trim();
-      const subject=prefix.replace(/ (?:is located at|operates (?:an? |the )?(?:(?:manufacturing|distribution|commercial|industrial|production|office|warehouse) )?(?:facility|plant|warehouse|office|center) at|located at)$/,'');
+      const subject=prefix.replace(addressPredicate,'');
       if(label(subject)) quotes.push(first);
       // A matching address restatement corroborates the card but cannot
       // independently bind a first-person pronoun to the business.
@@ -213,6 +215,8 @@ function speaker(company) {
 }
 
 const clause=/\s*(?:[,;:|–—()]|\s+-\s+|\s+(?:who|which|and|based in|located in|specializing in)\b)/i;
+const claim=new RegExp('\\b(?:'+officeBuilding+'|manufactur\\w*|distribution|warehouse|facilit(?:y|ies)|plant|'+
+  'janitorial|cleaning|procurement|purchas\\w*|vendors?|contracts?|rfps?|bids?|outsourc\\w*)\\b','i');
 const declaration=/\b(?:our|the) (?:registered |legal |trading )?(?:(?:business|company|organization|corporate|trade)(?:'s|’s)? )?name\s*(?:is\b|[:–—-])\s*(.+)/i;
 const affiliation=/\b(?:on behalf of|the team at|our company is|we represent|we work for)\s+(.+)/i;
 function conflictingDeclaration(sentence,own) {
@@ -309,7 +313,6 @@ function qualificationPage(html,company) {
 
   const fragments=[];
   const role=internalRole;
-  const claim=/\b(?:manufactur\w*|distribution|warehouse|facilit(?:y|ies)|plant|janitorial|cleaning|procurement|purchas\w*|vendors?|contracts?|rfps?|bids?|outsourc\w*)\b/i;
   // A short standalone name can introduce another speaker even if it ends
   // in punctuation ("Birch Machines, Inc.") or has no semantic heading tag.
   const title=/^(?:[A-Z][\w&'’-]*[.,]?\s+){1,8}[A-Z][\w&'’-]*[.:]?$/;

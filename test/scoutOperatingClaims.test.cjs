@@ -183,3 +183,59 @@ test('026G a pre-classification business binding cannot stand in for current evi
   const digest=repo('./services/scoutBoundedAcquisitionBudget').hash;
   assert.notEqual(admission.businessBinding(row),digest(['scout_business_evidence_v4',row.id,name,domain,location]));
 });
+
+const office='We operate a commercial office building.';
+for(const [label,statement,header] of [
+  ['named operator at its full address',name+' operates a commercial office building at '+location+'.',''],
+  ['operator on an address card',office,card()],
+  ['matching locality','We operate a commercial office building in Manchester, NH.',card()],
+  ['local branch','Our Manchester commercial office building is operational.',card()],
+  ['professional premises',name+' operates the professional office building at '+location+'.',''],
+]) test('office building accepts '+label,async t=>{
+  const {check,originals}=setup(t,[header+page(statement+' '+buyer)]);
+  const {packet,materialize}=await check();
+  assert.equal(packet.company.vertical,'commercial_office');
+  assert.equal(packet.company.description,statement);
+  assert.deepEqual(packet.pages[0].statements,[statement,buyer]);
+  originals[0].html+=' ';
+  await assert.rejects(intake.replay(packet,true),{code:'scout_queue_source_changed'});
+  assert.throws(materialize,{code:'scout_queue_snapshot'});
+});
+
+for(const [reason,html] of [
+  ['no purchaser',card()+page(office)],
+  ['no address',page(office+' '+buyer)],
+  ['different operator',page('Birch Tools operates a commercial office building at '+location+'. '+buyer)],
+  ['other premises',page(name+' operates a commercial office building at 89 Oak Street, Manchester, NH 03101. '+buyer)],
+  ['software',card()+page('We operate commercial office building software. '+buyer)],
+  ['maintenance service',card()+page('We operate a commercial office building maintenance service. '+buyer)],
+  ['virtual site',card()+page('We operate a virtual commercial office building. '+buyer)],
+  ['customer activity',card()+page('Our clients operate a commercial office building. '+buyer)],
+  ['other beneficiary',card()+page('We operate a commercial office building for another company. '+buyer)],
+  ['different town',card()+page('We operate a commercial office building in a different town. '+buyer)],
+  ['other branch',card()+page('We operate a Nashua commercial office building. '+buyer)],
+  ['other subject location',card()+page('Our Nashua commercial office building is operational. '+buyer)],
+  ['future site',card()+page('We will operate a commercial office building. '+buyer)],
+  ['closed site',card()+page('Our commercial office building is permanently closed. '+buyer)],
+]) test('office building holds '+reason,t=>{
+  assert.throws(setup(t,[html]).prepare,held);
+});
+
+for(const statement of [
+  'We operate a commercial office building in Nashua.',
+  'We operate a Nashua commercial office building.',
+  'Our Nashua commercial office building is operational.',
+  'Our professional office building is located in Manchester, VT.',
+  'We operate a commercial office building at 61 Union Street, Suite 9.',
+  'We operate a commercial office building outside Manchester.',
+  'Birch Tools operates a commercial office building.',
+]) test('office building conflict blocks the entire capture — '+statement,async t=>{
+  const {originals,check,prepare}=setup(t,[card()+page('We operate a facility in this commercial office building. '+buyer)]);
+  const {packet,spec,materialize}=await check();
+  originals[0].html+=page(statement);
+  // Preserve the cited sentences and refresh the digest to isolate attribution.
+  packet.pages[0].snapshotSha256=spec.pages[0].snapshotSha256=hash(originals[0].html);
+  assert.throws(prepare,held);
+  await assert.rejects(intake.replay(packet,true),held);
+  assert.throws(materialize,held);
+});
