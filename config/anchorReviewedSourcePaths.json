@@ -1,0 +1,300 @@
+{
+  "panerabread.com": [
+    {
+      "path": "/locations/bedford-bedford-grove-center",
+      "providers": [
+        "exa",
+        "parallel"
+      ]
+    }
+  ],
+  "thirstymoosetaphouse.com": [
+    {
+      "path": "/menu-loc-merrimack",
+      "providers": [
+        "exa"
+      ]
+    }
+  ],
+  "chenyangli.com": [
+    {
+      "path": "/contact",
+      "providers": [
+        "parallel"
+      ]
+    }
+  ],
+  "locations.carrabbas.com": [
+    {
+      "path": "/new-hampshire/bedford/2-upjohn-street",
+      "providers": [
+        "exa",
+        "parallel"
+      ]
+    }
+  ],
+  "vallartatequilabar.com": [
+    {
+      "path": "/story",
+      "providers": [
+        "exa",
+        "parallel"
+      ]
+    },
+    {
+      "path": "/page/contact-us",
+      "providers": [
+        "parallel"
+      ]
+    }
+  ],
+  "sweetgingerthai.com": [
+    {
+      "path": "/contact",
+      "providers": [
+        "exa",
+        "parallel"
+      ]
+    }
+  ],
+  "murphystaproom.com": [
+    {
+      "path": "/about",
+      "providers": [
+        "parallel"
+      ]
+    },
+    {
+      "path": "/bedford-functions",
+      "providers": [
+        "parallel"
+      ]
+    }
+  ],
+  "novafarmschool.com": [
+    {
+      "path": "/our-team",
+      "providers": [
+        "exa"
+      ]
+    },
+    {
+      "path": "/contact",
+      "providers": [
+        "exa",
+        "parallel"
+      ]
+    }
+  ],
+  "goffstowncreativekids.com": [
+    {
+      "path": "/about-us",
+      "providers": [
+        "exa",
+        "parallel"
+      ]
+    },
+    {
+      "path": "/contact",
+      "providers": [
+        "exa",
+        "parallel"
+      ]
+    }
+  ],
+  "mclaughlin.mansd.org": [
+    {
+      "path": "/staff",
+      "providers": [
+        "exa"
+      ]
+    }
+  ],
+  "thelearningtreenh.com": [
+    {
+      "path": "/contact-us-2",
+      "providers": [
+        "exa",
+        "parallel"
+      ]
+    },
+    {
+      "path": "/about-us",
+      "providers": [
+        "exa",
+        "parallel"
+      ]
+    }
+  ],
+  "mtstmaryacademy.com": [
+    {
+      "path": "/about-us/our-staff.cfm",
+      "providers": [
+        "parallel"
+      ]
+    },
+    {
+      "path": "/about-us",
+      "providers": [
+        "exa",
+        "parallel"
+      ]
+    }
+  ],
+  "affordablecarz.com": [
+    {
+      "path": "/about",
+      "providers": [
+        "parallel"
+      ]
+    },
+    {
+      "path": "/contact",
+      "providers": [
+        "exa",
+        "parallel"
+      ]
+    }
+  ],
+  "lokiautosales.com": [
+    {
+      "path": "/meetourstaff",
+      "providers": [
+        "parallel"
+      ]
+    },
+    {
+      "path": "/aboutus",
+      "providers": [
+        "parallel"
+      ]
+    }
+  ],
+  "fcmotorsllc.com": [
+    {
+      "path": "/ourstaff",
+      "providers": [
+        "parallel"
+      ]
+    },
+    {
+      "path": "/contact",
+      "providers": [
+        "exa",
+        "parallel"
+      ]
+    }
+  ],
+  "trinity-hs.org": [
+    {
+      "path": "/about/faculty-staff-directory.cfm",
+      "providers": [
+        "exa",
+        "parallel"
+      ]
+    },
+    {
+      "path": "/about/contact-us.cfm",
+      "providers": [
+        "exa",
+        "parallel"
+      ]
+    }
+  ],
+  "manchester.unh.edu": [
+    {
+      "path": "/about/faculty-staff-resources/facilities",
+      "providers": [
+        "exa",
+        "parallel"
+      ]
+    },
+    {
+      "path": "/person/robert-beecher-0",
+      "providers": [
+        "exa",
+        "parallel"
+      ]
+    }
+  ],
+  "imscorp-us.com": [
+    {
+      "path": "/contact",
+      "providers": [
+        "exa",
+        "parallel"
+      ]
+    },
+    {
+      "path": "/about-us",
+      "providers": [
+        "exa",
+        "parallel"
+      ]
+    }
+  ],
+  "tinkermfg.com": [
+    {
+      "path": "/about",
+      "providers": [
+        "exa",
+        "parallel"
+      ]
+    },
+    {
+      "path": "/contact",
+      "providers": [
+        "exa",
+        "parallel"
+      ]
+    }
+  ],
+  "svnmasiellogroup.com": [
+    {
+      "path": "/about",
+      "providers": [
+        "exa",
+        "parallel"
+      ]
+    },
+    {
+      "path": "/contact",
+      "providers": [
+        "exa",
+        "parallel"
+      ]
+    }
+  ],
+  "primmer.com": [
+    {
+      "path": "/locations/manchester-nh",
+      "providers": [
+        "exa",
+        "parallel"
+      ]
+    },
+    {
+      "path": "/about-us/firm-management",
+      "providers": [
+        "exa",
+        "parallel"
+      ]
+    }
+  ],
+  "ameraware.net": [
+    {
+      "path": "/meet-our-leadership-team",
+      "providers": [
+        "exa",
+        "parallel"
+      ]
+    },
+    {
+      "path": "/contact",
+      "providers": [
+        "exa",
+        "parallel"
+      ]
+    }
+  ]
+}
