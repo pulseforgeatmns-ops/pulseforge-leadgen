@@ -371,12 +371,26 @@ for (const [name,params,calls] of [
   ['source drift',{changed:true},0],['provider outage',{status:503},2],
   ['wrong domain',{known:true,email:'lee@other.example'},2],
   ['shared mailbox',{known:true,email:'info@granite.example'},2],
-  ['unverified',{known:true,verified:false},2],['failed run',{runStatus:'FAILED'},2],
+  ['malformed verification',{known:true,verified:'false'},2],
+  ['shared unverified',{known:true,verified:false,email:'events@granite.example'},2],
+  ['unverified wrong domain',{known:true,verified:false,email:'lee@fake.example'},2],['failed run',{runStatus:'FAILED'},2],
 ]) test('Monid stops without retry or fallback on '+name,async t=>{
   const x=monidFixture(t,params);
   await assert.rejects(x.run());
   assert.equal(x.requests.length,calls);
   assert.ok(!x.events.some(e=>e.status==='completed'));
+});
+test('Monid negative verification retains only a pending suppression-checked work route',async t=>{
+  const x=monidFixture(t,{known:true,verified:false});
+  const r=await x.run();
+  assert.equal(r.findings.length,1);
+  const [contact]=r.findings;
+  assert.equal(contact.contactRoute,'lee@granite.example');
+  assert.equal(contact.contactVerification,'unverified');
+  assert.equal(contact.postContactSuppression,'clear');
+  assert.ok(r.restrictions.includes('no_outbound') && r.restrictions.includes('no_crm_creation'));
+  assert.equal(x.requests.length,2);
+  await assert.rejects(x.run(),{code:'authority_consumed'});
 });
 test('Monid strips duplicate email before recording the response',async t=>{
   const x=monidFixture(t,{known:true,duplicate:true});

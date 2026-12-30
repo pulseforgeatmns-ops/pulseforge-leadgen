@@ -189,8 +189,10 @@ function createMonidProvider({ db, candidate, authority, premisesKey, recheck })
     if (output === null) return result([]);
     const email = typeof output.email === 'string' ? output.email.trim().toLowerCase() : '';
     if ((output.employer != null && (typeof output.employer !== 'object' || Array.isArray(output.employer)))
-      || output.verified !== true || invalidOutreachEmailReason(email) || email.split('@')[1] !== domain
-      || /^(info|admin|contact|support|office|hello|sales|team|help|no-?reply|director|reception)@/.test(email)
+      // A boolean false is only a lead for independent verification. Neither
+      // value can yield a verified contact, admission or send authority here.
+      || typeof output.verified !== 'boolean' || invalidOutreachEmailReason(email) || email.split('@')[1] !== domain
+      || /^(info|admin|contact|support|customersupport|office|hello|sales|team|help|no-?reply|director|reception|billing|staff|careers|jobs|events|leasing|admissions|service|mail|frontdesk|general|manager|facilities|operations|hr|marketing|accounts)(?:[+._-].*)?@/.test(email)
       || (output.employer?.domain && String(output.employer.domain).toLowerCase() !== domain)
       || (output.employer?.name && org(output.employer.name) !== org(candidate.company)))
       deny('monid_email_unconfirmed');
