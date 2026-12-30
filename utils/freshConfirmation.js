@@ -9,7 +9,7 @@
 // replayed by a concurrent request and consuming it never re-saves (or
 // resurrects) a session that was logged out in another tab.
 const SCOUT_PLAN_PURPOSES = ['scout_queue_intake', 'scout_queue_admission', 'scout_autonomous_approve',
-  'scout_autonomous_successor_approve', 'scout_autonomous_revoke'];
+  'scout_autonomous_successor_approve', 'scout_bedford_replace', 'scout_autonomous_revoke'];
 const PURPOSES = Object.freeze([...SCOUT_PLAN_PURPOSES, 'scout_research_approval', 'scout_research_cycle_release',
   'scout_historical_facility_recovery', 'mission_authorization_amendment']);
 const VALID_MS = 2 * 60 * 1000;
