@@ -61,3 +61,24 @@ test('A prior Wednesday receipt schedules step 2 after the weekend without repea
   for(const patch of [{status:'uncertain'},{recipient:'other@graniteworks.net'},{messageId:''}])
     assert.equal(ramp.planDay({book,rows:[{...row,receipts:[{...first,...patch}]}],limit:2,now}).entries.length,0);
 });
+test('inventory authority expires and does not survive a release, revoke or scope change',()=>{
+  const w=require('../services/anchorInventoryWorker');
+  const revision='a'.repeat(40);
+  const grant=w.bounds({actorId:'33',revision,startsAt:new Date(base.startsAt).toISOString(),expiresAt:new Date(base.expiresAt).toISOString()});
+  const payload={scope:grant,previousId:null,type:'anchor_inventory_approved'};
+  const event={event_type:payload.type,id:hash(payload),payload};
+  assert.equal(w.validateEvent(event,revision,+now).id,event.id);
+  assert.throws(()=>w.validateEvent(event,'b'.repeat(40),+now));
+  assert.throws(()=>w.validateEvent(event,revision,Date.parse(grant.expiresAt)));
+  assert.throws(()=>w.validateEvent({...event,event_type:'anchor_inventory_revoked'},revision,+now));
+  for(const patch of [{tenantId:'21'},{actorId:'1'},{bouncerCredits:1},{send:true},{per24Hours:31},{costUSD:1}]){
+    const changed={...payload,scope:{...grant,...patch}};
+    assert.throws(()=>w.validateEvent({...event,payload:changed,id:hash(changed)},revision,+now));
+  }
+});
+test('past attempts including failures are never resubmitted and raw records need independent review',()=>{
+  const row={client_id:10,id:'x',eligibility:'eligible_now',location:'Nashua, NH',source:'governed_research_reconciliation',vertical:'school'};
+  assert.equal(inv.disposition({...row,prior_attempt:true},'graniteworks.net',null,false),'prior_lookup');
+  assert.equal(inv.disposition(row,'graniteworks.net',null,false),'assess_monid');
+  assert.notEqual(inv.disposition({...row,source:'google_places'},'graniteworks.net',null,false),'assess_monid');
+});

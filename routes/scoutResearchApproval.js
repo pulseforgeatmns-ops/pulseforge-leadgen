@@ -31,6 +31,8 @@ function createScoutResearchApprovalRouter({ pool, env = process.env } = {}) {
   const router = express.Router();
   const db = () => pool || require('../db');
   const adminOnly = [requireAuth, requireRole('admin')];
+  if(env.ANCHOR_INVENTORY_WORKER_ENABLED==='true')
+    require('../services/anchorInventoryWorker').schedule(db());
 
   router.get([PAGE_PATH, ...Object.keys(ASSETS)], ...adminOnly, (req, res) => {
     guard(res);
@@ -149,6 +151,14 @@ function createScoutResearchApprovalRouter({ pool, env = process.env } = {}) {
   const passwordBody=express.json({limit:'4kb',strict:true});
   router.post(CONFIRM_PATH,passwordBody,...adminOnly,confirm);
   router.post(queueApi+'/confirm',requireAuth,managerOnly,passwordBody,confirm);
+  router.post(queueApi+'/inventory',requireAuth,managerOnly,express.json({limit:'2kb',strict:true}),async(req,res)=>{
+    if(!sameOrigin(req,env))return res.status(403).json({error:'inventory_origin'});
+    try {
+      const actor=req.scoutQueueActor;
+      if(req.body?.planHash)req.session=null;
+      return res.json(await require('../services/anchorInventoryWorker').approval(db(),actor,req.body));
+    } catch {return res.status(409).json({error:'inventory_approval_blocked'});}
+  });
   router.post(queueApi+'/:mode',requireAuth,managerOnly,packetBody,queueAction);
 
   return router;

@@ -80,11 +80,12 @@ async function reserveFreeRun(db, endpoint) {
   });
 }
 
-async function lookup(endpoint, body, expiresAt, db) {
+async function lookup(endpoint, body, expiresAt, db, beforeRun) {
   if (![SEARCH, ENRICH].includes(endpoint)) deny('monid_endpoint');
   const target = { provider: 'sft', endpoint };
   const signal = AbortSignal.timeout(120000);
   checkPrice(await exchange('inspect', target, expiresAt, signal), endpoint);
+  await beforeRun();
   await reserveFreeRun(db, endpoint);
   let data = await exchange('run', { ...target, input: { body } }, expiresAt, signal);
   const id = data?.runId;
@@ -136,6 +137,10 @@ function createMonidProvider({ db, candidate, authority, premisesKey, recheck })
     || isHostedBuilderDomain(domain) || invalidOutreachEmailReason('contact@' + domain)
     || !/^[\p{L}\d &.,'’()/-]{2,120}$/u.test(candidate.company || '')) deny('monid_company');
   guard(authority.expiresAt);
+  async function checkGrant() {
+    if(String(authority.id).startsWith('anchor-inventory-'))
+      await require('./anchorInventoryWorker').current(db,authority.executionRef);
+  }
   const result = findings => ({ provider:'monid', sourceType:'provider_api', spendUsd:0, findings });
   const finding = (person, id, email = null) => ({
     tenantId:'10', candidateId:Number(candidate.id), premisesKey, contactIdentity:person.name,
@@ -170,7 +175,7 @@ function createMonidProvider({ db, candidate, authority, premisesKey, recheck })
       const { id, output } = await lookup(SEARCH, {
         description: 'Current facilities managers, office managers, operations directors, directors or owners at '
           + candidate.company + ' (' + domain + ') in ' + city + ', New Hampshire, United States',
-      }, authority.expiresAt, db);
+      }, authority.expiresAt, db, checkGrant);
       if (!Array.isArray(output?.people) || output.people.length > 10) deny('monid_search_shape');
       const matches = new Map();
       for (const p of output.people) {
@@ -185,7 +190,7 @@ function createMonidProvider({ db, candidate, authority, premisesKey, recheck })
     }
     if (!selected) deny('monid_no_unique_contact');
     const [firstName,lastName] = selected.name.split(' ');
-    const { id, output } = await lookup(ENRICH, { firstName,lastName,companyDomain:domain }, authority.expiresAt, db);
+    const { id, output } = await lookup(ENRICH, { firstName,lastName,companyDomain:domain }, authority.expiresAt, db, checkGrant);
     if (output === null) return result([]);
     const email = typeof output.email === 'string' ? output.email.trim().toLowerCase() : '';
     if ((output.employer != null && (typeof output.employer !== 'object' || Array.isArray(output.employer)))

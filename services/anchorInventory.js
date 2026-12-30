@@ -49,16 +49,23 @@ function disposition(row, domain, prior, blocked) {
   if (!CITY.test(row.location || '')) return 'geography_review';
   if (!domain || isHostedBuilderDomain(domain) || isPersonalEmailProviderDomain(domain)) return 'domain_review';
   if (!seriesFor(row.vertical)) return 'vertical_review';
+  // Existing reconciliations use the authoritative maturity assessment,
+  // not the raw queue's abbreviated facility evidence in notes.
+  if (row.source==='governed_research_reconciliation' && !prior?.email)
+    return row.prior_attempt ? 'prior_lookup' : 'assess_monid';
   const evidence = deferPaidVerificationBeforeBouncer(row);
   if (evidence) return evidence.reason;
   if (prior?.email) return 'retained_contact_review';
   // Raw inventory is never relabelled as an assessed Scout candidate.
-  if (row.source !== 'governed_research_reconciliation') return 'reconciliation_required';
-  return 'assess_monid';
+  return 'reconciliation_required';
 }
 async function inventory(db) {
   const condition = buildEnrichmentEligibilitySql({alias:'u.',verticals:'$1::text[]',retryInterval:"INTERVAL '168 hours'"});
   const {rows} = await db.query('SELECT u.*, ('+condition+') eligibility FROM scout_unenriched u WHERE u.client_id=10 ORDER BY u.id',[Object.keys(RELATIONSHIP)]);
+  const used = await db.query(`SELECT DISTINCT c.reconciled_queue_id FROM scout_research_candidates c
+    JOIN scout_candidate_execution_receipts r ON r.tenant_id=c.tenant_id AND c.id=ANY(r.candidate_ids)
+    WHERE c.tenant_id='10' AND r.kind='enrichment' AND c.reconciled_queue_id IS NOT NULL`);
+  const consumed=new Set(used.rows.map(c=>String(c.reconciled_queue_id)));
   const store = new GovernedOutboundStore(db,'10');
   const results = [];
   for (const row of rows) {
@@ -78,7 +85,7 @@ async function inventory(db) {
           || !!await store.suppression({...item,email,companyId:''});
       }
     }
-    const state = disposition(row,domain,prior,blocked);
+    const state = disposition({...row,prior_attempt:consumed.has(String(row.id))},domain,prior,blocked);
     const address = blocked ? 'hold' : routeAddress(prior?.email,domain);
     results.push({id:String(row.id),state,series:seriesFor(row.vertical),
       scope:row.vertical==='restaurant'?'front_of_house_only':null,
