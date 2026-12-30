@@ -1,13 +1,14 @@
 'use strict';
 
-const {operatingConflict,localBeneficiary,genericSite}=require('./scoutPremises');
+const {officeBuilding,localOfficeBuilding,operatingConflict,localBeneficiary,genericSite}=require('./scoutPremises');
 
 // Claims are evaluated before truncation or assignment of an evidence kind.
 // A schedule describes access, a project describes intent, and neither is
 // evidence of operating a site. A contrary fact anywhere still vetoes use.
 // In a compound noun such as "office facilities", identify the head
 // before evaluating what follows. "Office software" is not a physical site.
-const site=/\b(?:(?:office|plant|warehouse) )?(?:facilit(?:y|ies)|plants?|factories|factory|warehouses?|offices?|worksites?|sites?|premises|distribution cent(?:er|re)s?)\b/i;
+const site=new RegExp('\\b(?:(?<officeBuilding>'+officeBuilding+')|(?:(?:office|plant|warehouse) )?'+
+  '(?:facilit(?:y|ies)|plants?|factories|factory|warehouses?|offices?|worksites?|sites?|premises|distribution cent(?:er|re)s?))\\b','i');
 const procurement=/\b(?:janitorial|clean|cleaning|(?:facility|facilities|building) maintenance|procure\w*|purchas\w*|vendor\w*|contracts?|rfps?|bids?|outsourc\w*|buy(?:er|ing)?|authority|facilities (?:director|manager|team))\b/i;
 const activity=/\b(?:operat\w*|manufactur\w*|distribution|maintenance|production)\b/i;
 const denial=/\b(?:not|no|none|zero|never|neither|without|lack(?:s|ed|ing)?|absen(?:t|ce)|unavailable|unable|unauthori[sz]ed|cannot|formerly|former|used to|ceas(?:e|ed|ing)|discontinued|stopped|nothing)\b|n['’]t\b/i;
@@ -117,12 +118,13 @@ function relation(line) {
 }
 
 const serviceObject=/\b(?:software|simulat\w*|virtual|training|models?|consult\w*|advis\w*|directories|directory|vendors?|clients?|customers?|services?|tours?|visitors?|replicas?|designs?|plans?|their|other companies)\b/i;
-function physicalObject(text) {
+function physicalObject(text,premises) {
   const noun=site.exec(text);
   if(!noun) return false;
   const description=text.slice(0,noun.index);
   if(serviceObject.test(description) || /\b(?:for|of|to|at|in|that|who|whose|operating|operates|on behalf)\b/i.test(description)) return false;
   const tail=text.slice(noun.index+noun[0].length);
+  if(noun.groups.officeBuilding) return localOfficeBuilding(description,tail,premises);
   return /^(?:$|[.,;:!?]| (?:at|on|in|from|only|solely|strictly|exclusively|where|which|that|with|serving|of|located|based|for|throughout|since|and)\b)/i.test(tail);
 }
 function operation(line,own) {
@@ -131,20 +133,20 @@ function operation(line,own) {
     const {subject,predicates}=claim;
     if(!/^(?:we|(?:our|the) (?:company|team|organization))$/i.test(subject) && !own(subject)) return false;
     return predicates.some(({verb,object})=>{
-      if(/^(?:operates?|runs?)$/.test(verb)) return physicalObject(object);
+      if(/^(?:operates?|runs?)$/.test(verb)) return physicalObject(object,own.premises);
       // Direct production must be at the speaker's physical premises. The
       // product alone, a client site or a customer profile is insufficient.
       if(/^(?:manufactures?|produces?|assembles?|fabricates?)$/.test(verb)) {
         const place=/\b(?:at|in|inside|within|from) (?:our|this|the) (.+)/i.exec(object);
         if(!place) return false;
         const product=object.slice(0,place.index);
-        return !subordinate.test(product) && !serviceObject.test(product) && physicalObject(place[1]);
+        return !subordinate.test(product) && !serviceObject.test(product) && physicalObject(place[1],own.premises);
       }
       return false;
     });
   }
   const physicalSubject=/^(?:our|the|this)\s+(.+?)\s+(?:(?:has|have|is|are|remains?) )?(?:(?:currently|now|still) )?(?:operational|operating|running|active|operates|opened|reopened|in operation|in production)\b/i.exec(line);
-  return !!physicalSubject && physicalObject(physicalSubject[1]);
+  return !!physicalSubject && physicalObject(physicalSubject[1],own.premises);
 }
 
 function accessPolicy(line) {
