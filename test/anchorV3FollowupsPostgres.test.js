@@ -4,6 +4,14 @@ const assert=require('node:assert/strict');
 const fs=require('node:fs');
 const {Pool}=require('pg');
 const {startDisposablePostgres}=require('./helpers/disposablePostgres');
+test('Anchor follow-up permissions match the restricted runtime startup policy', () => {
+  const { permissions } = require('../scripts/database/runtime-policy.cjs');
+  const { columns } = require('../scripts/database/runtime-grants.json');
+  assert.deepEqual(permissions.get('anchor_v3_followups'), ['SELECT', 'INSERT']);
+  assert.deepEqual(columns.anchor_v3_followups, {
+    UPDATE: ['status', 'provider_message_id', 'sent_at']
+  });
+});
 test('Anchor follow-up storage keeps first-touch uniqueness, single claims and tenant scope',async()=>{
   const pg=await startDisposablePostgres('anchor-followups-');
   const db=new Pool({connectionString:pg.connectionString});
