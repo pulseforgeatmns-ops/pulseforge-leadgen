@@ -271,7 +271,7 @@ test('missing or ambiguous identity and unavailable or invalid suppression evide
 
 function monidFixture(t, { known = false, people, price = 0, email = 'lee@granite.example',
   verified = true, status = 200, blocked = false, duplicate = false, lateHold = false,
-  responseCost = 0, recent = 0, daily = 0, http = 200, paused = false, changed = false, runStatus = 'COMPLETED' } = {}) {
+  responseCost = 0, recent = 0, daily = 0, http = 200, staleReceipt = false, paused = true, changed = false, runStatus = 'COMPLETED' } = {}) {
   const { c, records, a } = assessment();
   Object.assign(c, { reconciled_at:observedAt, reconciled_queue_id:'queue-1',
     website_url:'https://granite.example',vertical:'commercial_office' });
@@ -307,6 +307,7 @@ function monidFixture(t, { known = false, people, price = 0, email = 'lee@granit
       return rows([{}]);
     }
     if (/UPDATE scout_candidate_execution_receipts/.test(sql)) {
+      if (sql.includes('monidRequest')) return rows(staleReceipt ? [] : [{}]);
       if (sql.includes('jsonb_set')) events.push(JSON.parse(args[1]));
       return rows([{}]);
     }
@@ -362,6 +363,7 @@ for (const [name,params,count] of [
   assert.equal(x.requests.length,2);
 });
 for (const [name,params,calls] of [
+  ['receipt mismatch',{staleReceipt:true},0],
   ['HTTP 503',{http:503},2],['HTTP 429',{http:429},2],
   ['minute limit',{recent:'3'},1],['daily limit',{daily:'30'},1],
   ['nonzero quote',{price:1},1],['nonzero billing',{responseCost:1},2],
@@ -401,4 +403,15 @@ test('A provider no-match produces no address and never makes another run',async
   const receipt=await x.run();
   assert.deepEqual(receipt.findings,[]);
   assert.equal(x.requests.length,2);
+});
+test('Anchor pause stays armed before and after approved Monid calls and denies forged permits',async t=>{
+  const x=monidFixture(t);
+  const gate=require('../utils/anchorResearchProviderPause');
+  const denied=()=>assert.throws(()=>gate.assertResearchProviderAllowed('monid','10',{}),
+    {code:'anchor_research_provider_paused'});
+  denied();
+  await x.run();
+  denied();
+  assert.equal(gate.armed(),true);
+  assert.throws(()=>gate.withResearchProviderScope('10',()=>{},'monid'),{code:'anchor_research_provider_paused'});
 });

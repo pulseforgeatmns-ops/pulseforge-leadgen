@@ -13,12 +13,16 @@ const ENRICH = '/free/people/enrich';
 const ORIGIN = 'https://api.monid.ai/v1/';
 function deny(code) { throw Object.assign(new Error(code), { code }); }
 
+// A synchronous, single-use capability for one HTTP check. The generic
+// research scope, an environment flag, or a caller-supplied object cannot mint it.
+const permits = new WeakSet();
+function consumePermit(permit) { return permits.delete(permit); }
+
 function guard(expiresAt) {
   if (process.env.ANCHOR_MONID_ENABLED !== 'true') deny('monid_disabled');
   if (!(Date.parse(expiresAt) > Date.now())) deny('monid_expired');
   // Existing paid/trigger budgets don't confer permission to use this provider.
   if (getResearchBudgetScope()) deny('monid_wrong_budget');
-  assertResearchProviderAllowed('monid', '10');
   const token = process.env.ANCHOR_MONID_API_KEY;
   if (!/^monid_live_[a-zA-Z0-9._-]{15,240}$/.test(token || '')) deny('monid_key_unavailable');
   return token;
@@ -36,6 +40,10 @@ function checkPrice(data, endpoint) {
 }
 async function exchange(path, payload, expiresAt, signal) {
   const token = guard(expiresAt);
+  const permit = {};
+  permits.add(permit);
+  try { assertResearchProviderAllowed('monid', '10', permit); }
+  finally { permits.delete(permit); }
   if (signal.aborted) deny('monid_timeout');
   try {
     const res = await fetch(ORIGIN + path, {
@@ -145,6 +153,19 @@ function createMonidProvider({ db, candidate, authority, premisesKey, recheck })
       || request.objective !== authority.objectives[index]) deny('monid_plan');
     index++;
     await recheck();
+    // The agent has already committed both the durable reservation and
+    // request checkpoint. Refuse stale or replayed grants before inspection.
+    const { hash } = require('./scoutBoundedAcquisitionBudget');
+    const claimed = await db.query(`UPDATE scout_candidate_execution_receipts
+      SET result=jsonb_set(result,'{monidRequest}',to_jsonb($2::int))
+      WHERE authority_id=$1 AND tenant_id='10' AND kind='enrichment' AND status='claimed'
+      AND request_count=$2 AND authority_hash=$3 AND reserved_spend_usd=0
+      AND research_mission_id=$4 AND candidate_ids=ARRAY[$5::bigint]
+      AND COALESCE((result->>'monidRequest')::int,0)=$2-1
+      AND result->'events'->-1->>'status'='request_checkpoint'
+      AND result->'events'->-1->'request'=$6::jsonb`,
+      [authority.id,index,hash(authority),authority.missionId,candidate.id,JSON.stringify(request)]);
+    if (claimed.rowCount !== 1) deny('monid_receipt_mismatch');
     if (request.objective === 'professional_role') {
       const { id, output } = await lookup(SEARCH, {
         description: 'Current facilities managers, office managers, operations directors, directors or owners at '
@@ -177,4 +198,4 @@ function createMonidProvider({ db, candidate, authority, premisesKey, recheck })
     return result([finding(selected, id, email)]);
   }};
 }
-module.exports = { validPlan, createMonidProvider };
+module.exports = { validPlan, createMonidProvider, consumePermit };
