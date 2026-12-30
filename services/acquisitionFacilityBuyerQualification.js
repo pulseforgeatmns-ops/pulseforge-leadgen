@@ -195,6 +195,13 @@ async function applyFacilityBuyerQualification(prioritizationPayload, { mission,
         evaluation.disposition = 'defer';
         evaluation.code = 'anchor_v3_review_required';
       } else {
+        if (mission.crmPreparation) {
+          const { bindEvidence } = require('./anchorV3CrmHandoff');
+          const record = evaluation.record;
+          record.evidence = await bindEvidence(pool, review, record.evidence);
+          const byId = new Map(record.evidence.map(e => [e.id, e]));
+          record.purchasingSignals = record.purchasingSignals.map(e => byId.get(e.id));
+        }
         evaluation.record.facilityContext.anchorV3 = review;
       }
     }

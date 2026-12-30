@@ -154,6 +154,9 @@ async function resolve(db, mission, candidateId, now = new Date()) {
   const review = reviewFor(mission,id,decision.record.prospectId,decision.record.companyId);
   need(review && require('node:util').isDeepStrictEqual(review,decision.record.facilityContext?.anchorV3),
     'anchor_v3_review_changed');
+  if (mission.crmPreparation) {
+    await require('./anchorV3CrmHandoff').bindEvidence(db, review, decision.record.evidence);
+  }
   const {rows} = await db.query(`SELECT p.*, c.domain as company_domain, c.name as company_name
     FROM prospects p JOIN companies c ON p.company_id=c.id AND p.client_id=c.client_id
     WHERE p.client_id=10 AND p.id::text=$1 AND c.id::text=$2`,
