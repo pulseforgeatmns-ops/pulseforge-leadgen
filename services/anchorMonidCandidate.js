@@ -1,0 +1,161 @@
+'use strict';
+
+// Anchor's only Monid transport. The caller owns one durable reservation per
+// logical lookup. Inspect and GET never submit work. A POST is never replayed.
+const { setTimeout: delay } = require('node:timers/promises');
+const { assertResearchProviderAllowed } = require('../utils/anchorResearchProviderPause');
+const { getResearchBudgetScope } = require('./anchorTriggerEventResearchBudget');
+const SEARCH = '/free/people/search-by-description';
+const ENRICH = '/free/people/enrich';
+const ORIGIN = 'https://api.monid.ai/v1/';
+function deny(code) { throw Object.assign(new Error(code), { code }); }
+
+function guard(expiresAt) {
+  if (process.env.ANCHOR_MONID_ENABLED !== 'true') deny('monid_disabled');
+  if (!(Date.parse(expiresAt) > Date.now())) deny('monid_expired');
+  // Existing paid/trigger budgets don't confer permission to use this provider.
+  if (getResearchBudgetScope()) deny('monid_wrong_budget');
+  assertResearchProviderAllowed('monid', '10');
+  const token = process.env.ANCHOR_MONID_API_KEY;
+  if (!/^monid_live_[a-zA-Z0-9._-]{15,240}$/.test(token || '')) deny('monid_key_unavailable');
+  return token;
+}
+
+function zero(amount, currency) {
+  return typeof amount === 'number' ? amount === 0 && currency === 'USD'
+    : amount?.value === 0 && amount.currency === 'USD';
+}
+function checkPrice(data, endpoint) {
+  const price = data?.price;
+  if (data?.provider !== 'sft' || data.endpoint !== endpoint || price?.type !== 'PER_CALL'
+    || !zero(price.amount, price.currency) || (price.flatFee ?? 0) !== 0)
+    deny('monid_free_price_unconfirmed');
+}
+async function exchange(path, payload, expiresAt, signal) {
+  const token = guard(expiresAt);
+  if (signal.aborted) deny('monid_timeout');
+  try {
+    const res = await fetch(ORIGIN + path, {
+      method: payload ? 'POST' : 'GET', redirect: 'error', signal,
+      headers: { Authorization: 'Bearer ' + token, 'Content-Type': 'application/json' },
+      body: payload ? JSON.stringify(payload) : undefined,
+    });
+    if (![200, 202].includes(res.status)) {
+      await res.body?.cancel();
+      deny(res.status === 429 ? 'monid_rate_limited' : 'monid_http_error');
+    }
+    return await res.json();
+  } catch (err) {
+    if (['monid_rate_limited','monid_http_error'].includes(err?.code)) deny(err.code);
+    deny(signal.aborted ? 'monid_timeout' : 'monid_unavailable');
+  }
+}
+
+async function lookup(endpoint, body, expiresAt) {
+  if (![SEARCH, ENRICH].includes(endpoint)) deny('monid_endpoint');
+  const target = { provider: 'sft', endpoint };
+  const signal = AbortSignal.timeout(120000);
+  checkPrice(await exchange('inspect', target, expiresAt, signal), endpoint);
+  let data = await exchange('run', { ...target, input: { body } }, expiresAt, signal);
+  const id = data?.runId;
+  if (typeof id !== 'string' || !/^[a-zA-Z0-9_-]{1,100}$/.test(id)) deny('monid_run_identity');
+  for (let poll = 0; ; poll++) {
+    if (data?.runId !== id) deny('monid_run_identity');
+    checkPrice(data, endpoint);
+    const costs = ['actualCost','reportedCost','calculatedCost']
+      .map(k => data.billing?.[k]).filter(v => v != null);
+    if (!costs.every(v => zero(v, data.billing?.currency))) deny('monid_cost_mismatch');
+    if (data.status === 'COMPLETED') {
+      if (!costs.length) deny('monid_missing_cost');
+      const status = data.providerResponse?.httpStatus;
+      if (status === 404 && endpoint === ENRICH) return { id, output: null };
+      if (status !== 200 || !data.output) deny('monid_provider_error');
+      return { id, output: data.output };
+    }
+    if (!['RUNNING','PENDING','QUEUED'].includes(data.status) || poll >= 12) deny('monid_incomplete');
+    await delay(3000, undefined, { signal }).catch(() => deny('monid_timeout'));
+    data = await exchange('runs/' + id, null, expiresAt, signal);
+  }
+}
+
+const { resolveOfficialEnrichmentDomain, isPersonalEmailProviderDomain,
+  isHostedBuilderDomain } = require('../utils/canonicalEmailEligibility');
+const { invalidOutreachEmailReason } = require('../utils/emailGuard');
+const NAME = /^[\p{L}][\p{L}'’.-]{0,49} [\p{L}][\p{L}'’.-]{0,49}$/u;
+const ROLE = /\b(?:owner|principal|superintendent|director|administrator|(?:facilities|facility|office|property|practice|operations|procurement|general|business) manager)\b/i;
+const EXCLUDE = /\b(?:former|retired|sales|marketing|student|patient|child|parent|family|intern|assistant to|deputy to)\b/i;
+const CITY = /\b(Manchester|Bedford|Londonderry|Hooksett|Auburn|Goffstown|Nashua|Merrimack),?\s+(?:NH|New Hampshire)\b/i;
+const org = s => String(s || '').normalize('NFKC').toLowerCase().replace(/[.,]/g,'').replace(/\s+/g,' ').trim();
+function deny(code) { throw Object.assign(new Error(code), { code }); }
+function contactOk(p) {
+  return typeof p?.name === 'string' && NAME.test(p.name) && !EXCLUDE.test(p.name)
+    && typeof p.title === 'string' && /^[\p{L} /&.,’'()-]{2,100}$/u.test(p.title)
+    && ROLE.test(p.title) && !EXCLUDE.test(p.title);
+}
+function validPlan(a) {
+  const plan = a?.knownContact == null ? ['professional_role','business_contact_route'] : ['business_contact_route'];
+  return a?.kind === 'enrichment' && String(a.tenantId) === '10'
+    && JSON.stringify(a.providers) === '["monid"]' && JSON.stringify(a.sourceTypes) === '["provider_api"]'
+    && a.maxSpendUsd === 0 && a.providerCostUsd?.monid === 0 && a.maxRequests === plan.length
+    && JSON.stringify(a.objectives) === JSON.stringify(plan)
+    && (a.knownContact == null || contactOk(a.knownContact));
+}
+function createMonidProvider({ candidate, authority, premisesKey, recheck }) {
+  if (!validPlan(authority) || String(candidate.tenant_id) !== '10'
+    || !Number.isSafeInteger(Number(candidate.id)) || String(candidate.id) !== String(authority.candidateId) || !premisesKey
+    || premisesKey !== authority.premisesKey || typeof recheck !== 'function') deny('monid_scope');
+  const domain = resolveOfficialEnrichmentDomain(candidate);
+  const city = candidate.location?.match(CITY)?.[1]?.toLowerCase();
+  if (!city || !domain || domain !== candidate.domain?.toLowerCase() || isPersonalEmailProviderDomain(domain)
+    || isHostedBuilderDomain(domain) || invalidOutreachEmailReason('contact@' + domain)
+    || !/^[\p{L}\d &.,'’()/-]{2,120}$/u.test(candidate.company || '')) deny('monid_company');
+  guard(authority.expiresAt);
+  const result = findings => ({ provider:'monid', sourceType:'provider_api', spendUsd:0, findings });
+  const finding = (person, id, email = null) => ({
+    tenantId:'10', candidateId:Number(candidate.id), premisesKey, contactIdentity:person.name,
+    professionalRole:person.title, organizationAffiliation:candidate.company, contactRoute:email,
+    contactVerification:'unverified', sourceType:'provider_api', observedAt:new Date().toISOString(),
+    sourceRef:'https://api.monid.ai/v1/runs/' + id,
+    statement: email ? 'Monid returned a work address requiring independent verification'
+      : 'Monid returned a candidate role requiring employer review',
+  });
+  let selected = authority.knownContact;
+  let index = 0;
+  return { boundToExisting:true, async request({ request }) {
+    if (request.provider !== 'monid' || request.sourceType !== 'provider_api'
+      || request.requestNumber !== index + 1 || index >= authority.maxRequests
+      || request.objective !== authority.objectives[index]) deny('monid_plan');
+    index++;
+    await recheck();
+    if (request.objective === 'professional_role') {
+      const { id, output } = await lookup(SEARCH, {
+        description: 'Current facilities managers, office managers, operations directors, directors or owners at '
+          + candidate.company + ' (' + domain + ') in ' + city + ', New Hampshire, United States',
+      }, authority.expiresAt);
+      if (!Array.isArray(output?.people) || output.people.length > 10) deny('monid_search_shape');
+      const matches = new Map();
+      for (const p of output.people) {
+        if (!contactOk(p) || org(p.company) !== org(candidate.company)
+          || typeof p.location !== 'string' || p.location.match(CITY)?.[1]?.toLowerCase() !== city) continue;
+        matches.set(org(p.name), { name:p.name, title:p.title });
+      }
+      const people = [...matches.values()];
+      selected = people.length === 1 ? people[0] : null;
+      // Multiple plausible contacts remain separate review findings. Never guess.
+      return { ...result(people.map(p => finding(p, id))), stop: !selected };
+    }
+    if (!selected) deny('monid_no_unique_contact');
+    const [firstName,lastName] = selected.name.split(' ');
+    const { id, output } = await lookup(ENRICH, { firstName,lastName,companyDomain:domain }, authority.expiresAt);
+    if (output === null) return result([]);
+    const email = typeof output.email === 'string' ? output.email.trim().toLowerCase() : '';
+    if (output.verified !== true || invalidOutreachEmailReason(email) || email.split('@')[1] !== domain
+      || /^(info|admin|contact|support|office|hello|sales|team|help|no-?reply|director|reception)@/.test(email)
+      || (output.employer?.domain && String(output.employer.domain).toLowerCase() !== domain)
+      || (output.employer?.name && org(output.employer.name) !== org(candidate.company)))
+      deny('monid_email_unconfirmed');
+    await recheck();
+    return result([finding(selected, id, email)]);
+  }};
+}
+module.exports = { validPlan, createMonidProvider };
