@@ -305,17 +305,19 @@ function startAnchorUnenrichedEnrichmentScheduler({ queueOnly = false, autonomou
   // schedule hint for that process only. It does not authorize execution.
   let singleWindow;
   let checking = false;
-  const tick = async () => {
+  const checkWindow = async () => {
+    checking = true;
+    try {
+      singleWindow = await require('./services/scoutAutonomousAuthority').bedfordHint(pool);
+    } catch {
+      console.error('[scout_queue] scheduled recovery held', 'schedule_unavailable');
+      return;
+    } finally { checking = false; }
+    return tick();
+  };
+  const tick = () => {
     if (running || checking) return;
-    if (autonomous && singleWindow === undefined) {
-      checking = true;
-      try {
-        singleWindow = await require('./services/scoutAutonomousAuthority').bedfordHint(pool);
-      } catch {
-        console.error('[scout_queue] scheduled recovery held', 'schedule_unavailable');
-        return;
-      } finally { checking = false; }
-    }
+    if (autonomous && singleWindow === undefined) return checkWindow();
     const now = new Date();
     const local = easternParts(now);
     if (lastRunDate === local.date) return;
