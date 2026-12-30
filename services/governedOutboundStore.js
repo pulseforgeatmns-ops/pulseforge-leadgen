@@ -513,6 +513,7 @@ class GovernedOutboundStore {
       if (p?.mode !== 'active') fail('program_not_active');
       const authorization = await assertRecoveryAdmission(db, { program: p, item, stage: 'claim' }, { now: at });
       const counts = await this.counts(p, day, { db, now: at });
+      if (p.policy.anchorRampGrant) await require('./anchorRampGrant').guard(db,p,day);
       if (p.policy.anchorV3 || program.policy.anchorV3) {
         if (p.policy_hash !== program.policy_hash || hash(p.policy) !== p.policy_hash ||
           counts.today >= await require('./anchorV3').limit(db,p,day)) fail('anchor_v3_limit_or_policy_changed');

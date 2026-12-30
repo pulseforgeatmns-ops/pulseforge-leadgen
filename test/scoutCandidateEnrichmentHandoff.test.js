@@ -328,7 +328,7 @@ function monidFixture(t, { known = false, people, price = 0, email = 'lee@granit
       providerResponse:{httpStatus:status},billing:{reportedCost:{currency:'USD',value:responseCost}},output });
   });
   const run = () => require('../scoutUnenrichedEnrichmentAgent').runGovernedCandidate({ db, authority:auth });
-  return { auth, requests, events, run };
+  return { auth, requests, events, run,db };
 }
 
 test('Anchor Monid binds both zero-cost runs to the existing one-use receipt and leaves Bouncer pending',async t=>{
@@ -371,12 +371,26 @@ for (const [name,params,calls] of [
   ['source drift',{changed:true},0],['provider outage',{status:503},2],
   ['wrong domain',{known:true,email:'lee@other.example'},2],
   ['shared mailbox',{known:true,email:'info@granite.example'},2],
-  ['unverified',{known:true,verified:false},2],['failed run',{runStatus:'FAILED'},2],
+  ['malformed verification',{known:true,verified:'false'},2],
+  ['shared unverified',{known:true,verified:false,email:'events@granite.example'},2],
+  ['unverified wrong domain',{known:true,verified:false,email:'lee@fake.example'},2],['failed run',{runStatus:'FAILED'},2],
 ]) test('Monid stops without retry or fallback on '+name,async t=>{
   const x=monidFixture(t,params);
   await assert.rejects(x.run());
   assert.equal(x.requests.length,calls);
   assert.ok(!x.events.some(e=>e.status==='completed'));
+});
+test('Monid negative verification retains only a pending suppression-checked work route',async t=>{
+  const x=monidFixture(t,{known:true,verified:false});
+  const r=await x.run();
+  assert.equal(r.findings.length,1);
+  const [contact]=r.findings;
+  assert.equal(contact.contactRoute,'lee@granite.example');
+  assert.equal(contact.contactVerification,'unverified');
+  assert.equal(contact.postContactSuppression,'clear');
+  assert.ok(r.restrictions.includes('no_outbound') && r.restrictions.includes('no_crm_creation'));
+  assert.equal(x.requests.length,2);
+  await assert.rejects(x.run(),{code:'authority_consumed'});
 });
 test('Monid strips duplicate email before recording the response',async t=>{
   const x=monidFixture(t,{known:true,duplicate:true});
@@ -414,4 +428,20 @@ test('Anchor pause stays armed before and after approved Monid calls and denies 
   denied();
   assert.equal(gate.armed(),true);
   assert.throws(()=>gate.withResearchProviderScope('10',()=>{},'monid'),{code:'anchor_research_provider_paused'});
+});
+
+test('independent preflight never claims, debits or calls Monid and cannot clear a hold',async t=>{
+  const x=monidFixture(t,{known:true});
+  const agent=require('../scoutUnenrichedEnrichmentAgent');
+  const preview=await agent.previewGovernedMonidCandidate(x.db,x.auth);
+  assert.equal(preview.eligible,true);
+  assert.equal(x.events.length,0);
+  assert.equal(x.requests.length,0);
+  assert.equal((await x.run()).requests,1);
+});
+test('preflight preserves contact suppression',async t=>{
+  const x=monidFixture(t,{known:true,blocked:true});
+  await assert.rejects(require('../scoutUnenrichedEnrichmentAgent').previewGovernedMonidCandidate(x.db,x.auth),
+    {code:'governed_eligibility_blocked'});
+  assert.equal(x.events.length+x.requests.length,0);
 });
