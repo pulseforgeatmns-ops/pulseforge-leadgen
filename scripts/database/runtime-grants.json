@@ -71,6 +71,7 @@
     "anchor_portal_evidence",
     "anchor_portal_scope_items",
     "anchor_scoped_resume_consumption",
+    "anchor_v3_followups",
     "ao_advisory_debriefs",
     "ao_followup_drafts",
     "ao_prospect_activity",
@@ -398,6 +399,13 @@
         "company_id",
         "state",
         "next_action"
+      ]
+    },
+    "anchor_v3_followups": {
+      "UPDATE": [
+        "status",
+        "provider_message_id",
+        "sent_at"
       ]
     }
   }
