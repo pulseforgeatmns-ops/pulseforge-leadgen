@@ -24,13 +24,18 @@ function assertPilotPaidResearchAllowed(provider, explicitTenant) {
   const denied = pilotPolicy.anyTenantDenies(scoped, pilotPolicy.CAPABILITY.PAID_RESEARCH, { provider });
   if (denied) throw pilotPolicy.denialError(denied, { provider });
 }
-function assertResearchProviderAllowed(provider, explicitTenant) {
+function assertResearchProviderAllowed(provider, explicitTenant, permit) {
   assertPilotPaidResearchAllowed(provider, explicitTenant);
   if (!armed()) return;
   const values = [...(authority.getStore()?.tenants || []), ...(explicitTenant == null ? [] : [explicitTenant])];
   const tenants = values.map(normalize);
   if (!tenants.length || tenants.some(value => value === null)) reject('research_provider_tenant_required');
   if (new Set(tenants).size !== 1) reject('research_provider_tenant_mismatch');
+  if (tenants[0] === '10' && provider === 'monid') {
+    if (!permit || !require('../services/anchorMonidCandidate').consumePermit(permit))
+      reject('anchor_research_provider_paused');
+    return;
+  }
   if (tenants[0] === '10'
     && !((process.env.SCOUT_P0_QUEUE_ENABLED === 'true' || process.env.SCOUT_P0_AUTONOMOUS_ENABLED === 'true') &&
       require('../services/scoutQueueRecovery').allows(provider, tenants[0]))

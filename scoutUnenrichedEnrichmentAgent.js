@@ -3,7 +3,6 @@ const { withResearchProviderScope, isResearchProviderControlError } = require('.
 const { logResearchProviderBlock } = require('./utils/researchProviderBlockLog');
 const { ensureScoutUnenrichedTable } = require('./utils/scoutUnenrichedSchema');
 const { ensureEmailVerificationColumns } = require('./utils/emailVerificationSchema');
-const { promoteRecord } = require('./scripts/promoteUnenriched');
 const { ENRICHABLE_SCOUT_VERTICALS } = require('./utils/replenishmentVertical');
 
 const { buildEnrichmentEligibilitySql, LONG_HOLD_AFTER_ATTEMPT } = require('./utils/scoutEnrichmentEligibility');
@@ -46,8 +45,11 @@ function governedVerticals(candidate, records) {
 // synthetic one. No scheduler invokes this entry point.
 async function runGovernedCandidate({ db, authority, provider, now = new Date(), isolated = false }) {
   if (!db?.query || !db?.connect) throw Object.assign(new Error('governed_database_required'), { code: 'governed_database_required' });
+  const monid = !isolated && authority?.providers?.[0] === 'monid';
+  if (monid) authority = structuredClone(authority);
   if (isolated ? (authority?.providers?.length !== 1 || authority.providers[0] !== 'synthetic'
     || !provider?.request || authority.maxSpendUsd !== 0)
+    : monid ? provider != null || !require('./services/anchorMonidCandidate').validPlan(authority)
     : (provider != null || authority?.providers?.length !== 1
       || !['prospeo','hunter'].includes(authority.providers[0])
       || JSON.stringify(authority.sourceTypes) !== JSON.stringify(['provider_api'])
@@ -68,7 +70,7 @@ async function runGovernedCandidate({ db, authority, provider, now = new Date(),
     throw Object.assign(new Error('governed_queue_identity'), { code: 'governed_queue_identity' });
   const records = (await db.query(`SELECT * FROM scout_candidate_maturity_records
     WHERE tenant_id='10' AND research_candidate_id=$1 ORDER BY created_at,id`, [candidate.id])).rows;
-  const queue = (await db.query(`SELECT u.*,(${ENRICHMENT_ELIGIBILITY_SQL}) AS eligibility
+  const queue = (await db.query(`SELECT u.*, ${monid ? "to_jsonb(u) AS snapshot," : ""}(${ENRICHMENT_ELIGIBILITY_SQL}) AS eligibility
     FROM scout_unenriched u WHERE u.client_id=$1 AND u.id::text=$4`,
   [10, DEFAULT_MAX_ATTEMPTS, DEFAULT_RETRY_HOURS, String(candidate.reconciled_queue_id),
     governedVerticals(candidate, records)])).rows[0];
@@ -109,14 +111,29 @@ async function runGovernedCandidate({ db, authority, provider, now = new Date(),
       return result.rowCount === 1;
     },
     async append(id, event) {
-      await db.query(`UPDATE scout_candidate_execution_receipts
+      const updated = await db.query(`UPDATE scout_candidate_execution_receipts
         SET result=jsonb_set(result,'{events}',COALESCE(result->'events','[]'::jsonb)||$2::jsonb),
           status=CASE WHEN $3 IN ('completed','failed') THEN $3 ELSE status END,
           completed_at=CASE WHEN $3 IN ('completed','failed') THEN clock_timestamp() ELSE completed_at END
-        WHERE authority_id=$1`, [id,JSON.stringify(event),event.status]);
+        WHERE authority_id=$1 AND status='claimed'`, [id,JSON.stringify(event),event.status]);
+      if (monid && updated.rowCount !== 1) throw new Error('monid_receipt_lost');
     },
   };
-  const existingProvider = isolated ? provider : { boundToExisting:true,
+  const existingProvider = isolated ? provider : monid
+    ? require('./services/anchorMonidCandidate').createMonidProvider({
+      db, candidate, authority, premisesKey: assessment.premisesKey,
+      async recheck() {
+        const identity = { candidateId: String(candidate.id), queueId: String(queue.id),
+          premisesKey: assessment.premisesKey, company: candidate.company, domain: candidate.domain,
+          website: candidate.website_url, location: candidate.location };
+        const current = await db.query(`SELECT u.id FROM scout_unenriched u
+          WHERE u.client_id=10 AND u.id=$1 AND to_jsonb(u)=$2::jsonb`,
+          [queue.id, queue.snapshot]);
+        const owned = await classifyInventoryOwnership(store, identity, { pool: db, clientId: 10 });
+        if (!current.rowCount || owned.kind !== require('./services/outboundInventory').OWNERSHIP_KINDS.CLEAR
+          || await store.preContactSuppression(identity)) throw new Error('monid_eligibility_changed');
+      },
+    }) : { boundToExisting:true,
     async request({ request }) {
       const result = await require('./leadgen').runGovernedContactProvider(request.provider,queue.domain,'10');
       const cost = authority.providerCostUsd[request.provider]; // reserved upper bound
@@ -131,8 +148,12 @@ async function runGovernedCandidate({ db, authority, provider, now = new Date(),
     } };
   return H.executeEnrichment({ candidate, records, assessment, authority, queue,
     provider:existingProvider, receiptStore, now, isolated,
-    suppressContact: async finding => store.suppression({ candidateId:String(candidate.id),
-      company:candidate.company,domain:candidate.domain,email:finding.contactRoute || '',companyId:'' }) });
+    suppressContact: async finding => {
+      if (monid && (await db.query('SELECT 1 FROM prospects WHERE lower(email)=lower($1) LIMIT 1',
+        [finding.contactRoute])).rowCount) return 'duplicate_email';
+      return store.suppression({ candidateId:String(candidate.id), company:candidate.company,
+        domain:candidate.domain,email:finding.contactRoute || '',companyId:'' });
+    } });
 }
 
 function easternParts(now = new Date()) {
@@ -187,7 +208,7 @@ async function runScoped(params = {}) {
     ? params.verticals
     : clientId === ANCHOR_CLIENT_ID ? ANCHOR_PRIORITY_VERTICALS : null;
   const db = params.db || pool;
-  const promote = params.promote || promoteRecord;
+  const promote = params.promote || require('./scripts/promoteUnenriched').promoteRecord;
 
   await ensureScoutUnenrichedTable(db);
   await ensureEmailVerificationColumns(db);

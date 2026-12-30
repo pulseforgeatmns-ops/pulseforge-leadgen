@@ -206,6 +206,7 @@ async function executeEnrichment({ candidate, records, assessment, authority, qu
       findings.push(...normalized);
       await receiptStore.append(authority.id, { status: 'response', request,
         spendUsd: receipt.spendUsd, findings: normalized });
+      if (request.provider === 'monid' && response.stop === true) break;
     }
     await receiptStore.append(authority.id, { status: 'completed', requests: receipt.requests,
       spendUsd: receipt.spendUsd });

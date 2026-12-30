@@ -268,3 +268,150 @@ test('missing or ambiguous identity and unavailable or invalid suppression evide
   assert.equal(await new GovernedOutboundStore({async query(){throw Error('database_unavailable')}},'10')
     .preContactSuppression(identity),'pre_contact_suppression_unavailable');
 });
+
+function monidFixture(t, { known = false, people, price = 0, email = 'lee@granite.example',
+  verified = true, status = 200, blocked = false, duplicate = false, lateHold = false,
+  responseCost = 0, recent = 0, daily = 0, http = 200, staleReceipt = false, paused = true, changed = false, runStatus = 'COMPLETED' } = {}) {
+  const { c, records, a } = assessment();
+  Object.assign(c, { reconciled_at:observedAt, reconciled_queue_id:'queue-1',
+    website_url:'https://granite.example',vertical:'commercial_office' });
+  const person = { name:'Lee Ames', title:'Facilities Manager', company:c.company, location:'Nashua, NH' };
+  const auth = authority('enrichment', c, a, { providers:['monid'], providerCostUsd:{monid:0},
+    sourceTypes:['provider_api'], objectives:known ? ['business_contact_route'] : ['professional_role','business_contact_route'],
+    maxRequests:known ? 1 : 2, ...(known ? { knownContact:{name:person.name,title:person.title} } : {}) });
+  const requests = [], events = [];
+  const env = { ANCHOR_MONID_ENABLED:'true', ANCHOR_MONID_API_KEY:'monid_live_' + 'x'.repeat(24),
+    ANCHOR_RESEARCH_PROVIDERS_PAUSED:String(paused) };
+  for (const [key,value] of Object.entries(env)) {
+    const prior = process.env[key];
+    t.after(() => { if (prior == null) delete process.env[key]; else process.env[key] = prior; });
+    process.env[key] = value;
+  }
+  let claimed = false;
+  const db = { async connect() {
+    return {release(){},async query(sql) {
+      if(sql.includes('FROM agent_log'))return {rows:[{recent,daily}]};
+      if(sql.includes('INSERT INTO agent_log'))return {rowCount:1};
+      assert.match(sql,/^(BEGIN|COMMIT|ROLLBACK|SELECT pg_advisory_xact_lock|SET LOCAL)/);
+    }};
+  }, async query(sql, args) {
+    const rows = list => ({ rows:list,rowCount:list.length });
+    if (/FROM scout_research_candidates/.test(sql)) return rows([c]);
+    if (/FROM scout_candidate_maturity_records/.test(sql)) return rows(records);
+    if (/SELECT u.id FROM scout_unenriched/.test(sql)) return rows(changed ? [] : [{id:auth.queueId}]);
+    if (/FROM scout_unenriched/.test(sql)) return rows([{ ...c, id:'queue-1', source:'governed_research_reconciliation',
+      eligibility:'eligible_now',snapshot:{} }]);
+    if (/INSERT INTO scout_candidate_execution_receipts/.test(sql)) {
+      if (claimed) return rows([]);
+      claimed = true;
+      return rows([{}]);
+    }
+    if (/UPDATE scout_candidate_execution_receipts/.test(sql)) {
+      if (sql.includes('monidRequest')) return rows(staleReceipt ? [] : [{}]);
+      if (sql.includes('jsonb_set')) events.push(JSON.parse(args[1]));
+      return rows([{}]);
+    }
+    if (/SELECT 1 FROM prospects WHERE lower/.test(sql) && duplicate) return rows([{}]);
+    if (/FROM acquisition_outbound_lifecycle l/.test(sql) && (blocked || (lateHold && requests.length)))
+      return rows([{state:'held',candidate_id:String(c.id)}]);
+    assert.match(sql.trim(), /^SELECT/i);
+    return rows([]);
+  }};
+  t.mock.method(globalThis, 'fetch', async (url, options) => {
+    const data = JSON.parse(options.body);
+    requests.push({url,data,redirect:options.redirect});
+    const card = { provider:'sft',endpoint:data.endpoint,price:{type:'PER_CALL',amount:{currency:'USD',value:price}} };
+    if (url.endsWith('/inspect')) return Response.json(card);
+    if (http !== 200) return new Response('upstream body omitted', { status:http });
+    const output = data.endpoint.endsWith('/enrich') ? { email,verified,employer:null } : { people:people ?? [person] };
+    return Response.json({ ...card, status:runStatus, runId:'run-' + requests.length,
+      providerResponse:{httpStatus:status},billing:{reportedCost:{currency:'USD',value:responseCost}},output });
+  });
+  const run = () => require('../scoutUnenrichedEnrichmentAgent').runGovernedCandidate({ db, authority:auth });
+  return { auth, requests, events, run };
+}
+
+test('Anchor Monid binds both zero-cost runs to the existing one-use receipt and leaves Bouncer pending',async t=>{
+  const x = monidFixture(t);
+  const r = await x.run();
+  assert.equal(r.requests,2);
+  assert.equal(r.spendUsd,0);
+  assert.equal(r.findings[1].contactRoute,'lee@granite.example');
+  assert.equal(r.findings[1].contactVerification,'unverified');
+  assert.equal(r.findings[1].confirmedPurchasingAuthority,'unknown');
+  assert.ok(r.restrictions.includes('no_outbound'));
+  assert.deepEqual(x.requests.map(x=>x.url),['inspect','run','inspect','run'].map(p=>'https://api.monid.ai/v1/'+p));
+  assert.ok(x.requests.every(x=>x.redirect==='error' && x.data.provider==='sft'));
+  assert.deepEqual(x.requests[3].data.input.body,{firstName:'Lee',lastName:'Ames',companyDomain:'granite.example'});
+  assert.equal(x.events.at(-1).status,'completed');
+  await assert.rejects(x.run(),{code:'authority_consumed'});
+  assert.equal(x.requests.length,4);
+});
+test('known decision maker uses only the free name and domain lookup',async t=>{
+  const x=monidFixture(t,{known:true});
+  assert.equal((await x.run()).requests,1);
+  assert.equal(x.requests[1].data.endpoint,'/free/people/enrich');
+});
+for (const [name,params,count] of [
+  ['wrong employer',{people:[{name:'Lee Ames',company:'Other',title:'Director',location:'Nashua, NH'}]},0],
+  ['wrong city',{people:[{name:'Lee Ames',company:'Granite Distribution',title:'Director',location:'Bedford, NH'}]},0],
+  ['ambiguous',{people:['Lee Ames','Pat West'].map(name=>({name,title:'Director',location:'Nashua, NH',company:'Granite Distribution'}))},2],
+]) test('Monid skips email enrichment when '+name,async t=>{
+  const x=monidFixture(t,params);
+  const r=await x.run();
+  assert.equal(r.findings.length,count);
+  assert.equal(x.requests.length,2);
+});
+for (const [name,params,calls] of [
+  ['receipt mismatch',{staleReceipt:true},0],
+  ['HTTP 503',{http:503},2],['HTTP 429',{http:429},2],
+  ['minute limit',{recent:'3'},1],['daily limit',{daily:'30'},1],
+  ['nonzero quote',{price:1},1],['nonzero billing',{responseCost:1},2],
+  ['pre-contact hold',{blocked:true},0],['late hold',{lateHold:true},2],
+  ['source drift',{changed:true},0],['provider outage',{status:503},2],
+  ['wrong domain',{known:true,email:'lee@other.example'},2],
+  ['shared mailbox',{known:true,email:'info@granite.example'},2],
+  ['unverified',{known:true,verified:false},2],['failed run',{runStatus:'FAILED'},2],
+]) test('Monid stops without retry or fallback on '+name,async t=>{
+  const x=monidFixture(t,params);
+  await assert.rejects(x.run());
+  assert.equal(x.requests.length,calls);
+  assert.ok(!x.events.some(e=>e.status==='completed'));
+});
+test('Monid strips duplicate email before recording the response',async t=>{
+  const x=monidFixture(t,{known:true,duplicate:true});
+  assert.equal((await x.run()).findings[0].contactRoute,null);
+  assert.ok(!JSON.stringify(x.events).includes('lee@'));
+});
+test('Monid denies unapproved budgets, providers, scopes and disabled operation',async t=>{
+  const x=monidFixture(t);
+  const initial=structuredClone(x.auth);
+  for (const change of [{tenantId:'21'},{maxSpendUsd:1},{maxRequests:3},{providerCostUsd:{monid:1}},
+    {providers:['monid','hunter']},{objectives:['professional_role','contact_verification']},{expiresAt:observedAt}]) {
+    Object.assign(x.auth,initial,change);
+    await assert.rejects(x.run());
+  }
+  Object.assign(x.auth,initial);
+  delete process.env.ANCHOR_MONID_API_KEY;
+  await assert.rejects(x.run(),{code:'monid_key_unavailable'});
+  process.env.ANCHOR_MONID_ENABLED='false';
+  await assert.rejects(x.run(),{code:'monid_disabled'});
+  assert.equal(x.requests.length,0);
+});
+test('A provider no-match produces no address and never makes another run',async t=>{
+  const x=monidFixture(t,{known:true,status:404});
+  const receipt=await x.run();
+  assert.deepEqual(receipt.findings,[]);
+  assert.equal(x.requests.length,2);
+});
+test('Anchor pause stays armed before and after approved Monid calls and denies forged permits',async t=>{
+  const x=monidFixture(t);
+  const gate=require('../utils/anchorResearchProviderPause');
+  const denied=()=>assert.throws(()=>gate.assertResearchProviderAllowed('monid','10',{}),
+    {code:'anchor_research_provider_paused'});
+  denied();
+  await x.run();
+  denied();
+  assert.equal(gate.armed(),true);
+  assert.throws(()=>gate.withResearchProviderScope('10',()=>{},'monid'),{code:'anchor_research_provider_paused'});
+});
