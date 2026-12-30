@@ -10,6 +10,7 @@ const fresh = require('../utils/freshConfirmation');
 const P = require('./scoutQueueRecoveryPolicy');
 const W = require('./scoutQueueWindow');
 const ledger = require('./scoutRecoveryLedger');
+const bedford = require('./scoutBedfordWindow');
 const { actor, targetingHash } = require('../config/scoutQueueSuccessor');
 
 const prices = Object.freeze({ google_places:40000, ...W.prices });
@@ -108,7 +109,7 @@ async function handledSearches(db,sectors) {
   return rows.map(({normalized_query})=>byQuery.get(normalized_query));
 }
 
-async function proposal(db,input,now,locked) {
+async function proposal(db,input,now,locked,replacement=null) {
   const e = controls();
   const successor = Boolean(input && Object.hasOwn(input,'successorBudget'));
   const keys = 'tenantId parentMissionId start sectors limits prices approvalRef';
@@ -116,7 +117,7 @@ async function proposal(db,input,now,locked) {
     input.tenantId === '10' && ref(input.parentMissionId) && ref(input.approvalRef),'policy');
   const source = await readMission(db,input.parentMissionId,locked);
   const scope = checkSource(source);
-  const schedule = await W.schedule(db,input.start);
+  const schedule = replacement?.schedule || await W.schedule(db,input.start);
   need(+now < Date.parse(schedule.opensAt),'expired');
   const allowed = missionCompatibleVerticals({missionSegments:scope.eligibleSubsegments.length ? scope.eligibleSubsegments : [scope.segment]});
   need(Array.isArray(input.sectors) && input.sectors.length >= 1 && input.sectors.length <= 5 &&
@@ -140,7 +141,7 @@ async function proposal(db,input,now,locked) {
   const previouslySearched=input.sectors.filter(s=>searched.includes(s));
   need(previouslySearched.length<input.sectors.length,'discovery_previously_searched');
   const reviewed = {...input,version:successor ? 2 : 1,release:e.RENDER_GIT_COMMIT,targetingHash,
-    parentHash:hash(source),schedule,...(successor ? {openingLedger,previouslySearched} : {})};
+    parentHash:hash(source),schedule,...(replacement ? {replacement:replacement.binding} : {}),...(successor ? {openingLedger,previouslySearched} : {})};
   return {source,reviewed,id:hash(reviewed)};
 }
 
@@ -165,6 +166,60 @@ async function authorityEvent(db,id,type) {
   return result.rows[0] || null;
 }
 
+// Replace a single unused grant under the same exclusive lock as revocation.
+// The environment still needs a separate binding to the new authority ID.
+async function prepareBedford(db,input,now,locked) {
+  need(input.replaceBedford===true && (exact(input,'replaceBedford opensAt') ||
+    (!locked && exact(input,'replaceBedford'))),'bedford_input');
+  const priorId=currentAuthority();
+  const row=await authorityEvent(db,priorId,'scout_autonomous_approved');
+  const usage=await ledger.readLedger(db,{authority:priorId});
+  bedford.checkPrior(row,usage);
+  const {reviewed:old}=await issuedScope(db,priorId,bedford.previous.release,locked);
+  const claims=await db.query(`SELECT 1 FROM acquisition_outbound_events WHERE tenant_id='10'
+    AND program_id=$1 AND event_type LIKE 'scout_autonomous_%'
+    AND event_type<>'scout_autonomous_approved' LIMIT 1`,[row.program_id]);
+  need(!claims.rowCount,'bedford_used');
+  const schedule=bedford.calendar(now,input.opensAt);
+  const binding={priorId,programId:row.program_id,digest:bedford.previous.digest};
+  const {tenantId,parentMissionId,sectors,limits,prices}=old;
+  const spec={tenantId,parentMissionId,sectors,limits,prices,start:schedule.days[0],
+    approvalRef:bedford.reference};
+  if(old.version===2) spec.successorBudget={...old.successorBudget,approvalRef:bedford.reference+'-budget'};
+  const prepared=await proposal(db,spec,now,locked,{schedule,binding});
+  need(prepared.reviewed.parentHash===old.parentHash && prepared.reviewed.version===old.version &&
+    prepared.reviewed.release!==old.release,'bedford_scope');
+  return prepared;
+}
+async function retireBedford(db,binding,receipt) {
+  const retired=await db.query(`UPDATE acquisition_outbound_programs SET mode='revoked'
+    WHERE tenant_id='10' AND id=$1 AND mode='shadow' RETURNING id`,[binding.programId]);
+  need(retired.rowCount===1,'revocation_program');
+  const type='scout_autonomous_revoked';
+  await db.query(`INSERT INTO acquisition_outbound_events(id,tenant_id,program_id,event_type,payload)
+    VALUES($1,'10',$2,$3,$4)`,[hash([type,binding.priorId]),binding.programId,type,
+    {...receipt,id:binding.priorId,replacedBy:receipt.id}]);
+}
+// Read the actual outcome before offering the existing manager revocation.
+// A hold, missing receipt, or unmatched debit must never look like success.
+async function bedfordResult(db,id,locked) {
+  const {reviewed,program}=await issuedScope(db,id,process.env.RENDER_GIT_COMMIT,locked);
+  need(bedford.matches(reviewed),'bedford_scope');
+  const {rows}=await db.query(`SELECT event_type,payload FROM acquisition_outbound_events
+    WHERE tenant_id='10' AND program_id=$1 AND event_type IN
+      ('scout_autonomous_claim','scout_autonomous_outcome','scout_autonomous_handoff')`,[program.id]);
+  const ofType=kind=>rows.filter(x=>x.event_type==='scout_autonomous_'+kind).map(x=>x.payload);
+  const claims=ofType('claim'), outcomes=ofType('outcome'), handoffs=ofType('handoff');
+  const result=outcomes[0];
+  need(claims.length===1 && outcomes.length===1 && result.halted===false && result.fence &&
+    rows.every(({payload:p})=>p.authority===id && p.fence===result.fence && p.programId===program.id &&
+      p.release===reviewed.release && p.day===reviewed.start) &&
+    handoffs.length===(result.reason==='verified_internal_handoff'?1:0),'bedford_receipts');
+  const usage=await ledger.readLedger(db,{authority:id,day:reviewed.start});
+  need(!usage.blocked && +usage.spent<=reviewed.limits.maxMicros && +usage.daily<=reviewed.limits.dailyMicros &&
+    +usage.cumulative===240500+Number(usage.spent),'bedford_ledger');
+  return {reason:result.reason,handoffs:handoffs.length,reservedMicros:Number(usage.spent)};
+}
 async function processApproval(pool,input,confirmed,manager,revoke = false) {
   input = structuredClone(input);
   need(manager?.id === actor && manager.role === 'manager' && manager.sessionId,'operator');
@@ -172,35 +227,42 @@ async function processApproval(pool,input,confirmed,manager,revoke = false) {
     if (confirmed) await lock(db,true);
     else await db.query('SET TRANSACTION ISOLATION LEVEL REPEATABLE READ READ ONLY');
     const e = controls();
-    if (!revoke) need([undefined,'false'].includes(e.SCOUT_P0_AUTONOMOUS_ENABLED) &&
+    const replacing=!revoke && input?.replaceBedford===true;
+    if (!revoke && !replacing) need([undefined,'false'].includes(e.SCOUT_P0_AUTONOMOUS_ENABLED) &&
       !Object.hasOwn(e,'SCOUT_P0_AUTONOMOUS_AUTHORITY'),'install_controls');
     await require('./scoutQueueAdmission').operator(db,actor,'manager');
     const now = await require('./emmettExactCanary').containment(db);
-    let prepared, id, programId;
+    let prepared, id, programId, result;
     if (revoke) {
-      need(exact(input,'authorityId') && hex(input.authorityId),'revocation');
-      id = input.authorityId;
+      if(exact(input,'closeBedford') && input.closeBedford===true) {
+        id=currentAuthority();
+        result=await bedfordResult(db,id,!!confirmed);
+      } else {
+        need(exact(input,'authorityId') && hex(input.authorityId),'revocation');
+        id = input.authorityId;
+      }
       const approval = await authorityEvent(db,id,'scout_autonomous_approved');
       need(approval && !await authorityEvent(db,id,'scout_autonomous_revoked'),'revocation');
       programId = approval.program_id;
     } else {
-      prepared = await proposal(db,input,now,!!confirmed);
+      prepared = replacing ? await prepareBedford(db,input,now,!!confirmed) : await proposal(db,input,now,!!confirmed);
       id = prepared.id;
       need(!await authorityEvent(db,id,'scout_autonomous_approved'),'approval_reused');
       // Only one live lease. This does not amend the retired fixed roster.
       const overlapping = await db.query(`SELECT 1 FROM acquisition_outbound_events a
         WHERE a.tenant_id='10' AND a.event_type='scout_autonomous_approved'
+        AND ($3::text IS NULL OR (a.payload->>'id') IS DISTINCT FROM $3::text)
         AND (a.payload#>>'{reviewed,schedule,expiresAt}')::timestamptz>$1::timestamptz
         AND (a.payload#>>'{reviewed,schedule,opensAt}')::timestamptz<$2::timestamptz
         AND NOT EXISTS (SELECT 1 FROM acquisition_outbound_events r WHERE r.tenant_id=a.tenant_id
           AND r.event_type='scout_autonomous_revoked' AND r.payload->>'id'=a.payload->>'id') LIMIT 1`,
-      [prepared.reviewed.schedule.opensAt,prepared.reviewed.schedule.expiresAt]);
+      [prepared.reviewed.schedule.opensAt,prepared.reviewed.schedule.expiresAt,prepared.reviewed.replacement?.priorId || null]);
       need(!overlapping.rowCount,'overlap');
       programId = shadow({id,approvedAt:now.toISOString()},prepared.source).programId;
     }
-    const purpose = revoke ? purposes[1] : prepared.reviewed.version===2 ? successorPurpose : purposes[0];
-    const planHash = hash([purpose,id,programId,e.RENDER_GIT_COMMIT,actor]);
-    const preview = {authorityId:id,programId,planHash,operation:purpose,
+    const purpose = revoke ? purposes[1] : replacing ? 'scout_bedford_replace' : prepared.reviewed.version===2 ? successorPurpose : purposes[0];
+    const planHash = hash([purpose,id,programId,e.RENDER_GIT_COMMIT,actor,...(result?[result]:[])]);
+    const preview = {authorityId:id,programId,planHash,operation:purpose,...(result?{result}:{}),
       ...(prepared ? {policy:prepared.reviewed} : {}),applied:false};
     if (!confirmed) return preview;
     need(confirmed === planHash && await fresh.consume(db,{sessionId:manager.sessionId,userId:actor,purpose,planHash}),'confirmation');
@@ -209,6 +271,7 @@ async function processApproval(pool,input,confirmed,manager,revoke = false) {
     const at = now.toISOString();
     let payload = {id,actor,planHash,approvedAt:at};
     if (!revoke) {
+      if(replacing) await retireBedford(db,prepared.reviewed.replacement,payload);
       const {mission,policy,scopeHash} = shadow({id,approvedAt:at},prepared.source);
       need((await require('./insertAnchorMission')(db,mission)).rowCount === 1,'mission_conflict');
       const program = await new GovernedOutboundStore(db,'10').createProgram(policy,scopeHash,actor);
@@ -265,7 +328,8 @@ async function authorize(db,id) {
   const {issued,store,program,scope,reviewed}=await issuedScope(db,id,process.env.RENDER_GIT_COMMIT,true);
   const day = (await db.query("SELECT to_char(t AT TIME ZONE 'America/New_York','YYYY-MM-DD HH24:MI') AS eastern FROM clock_timestamp() t")).rows[0].eastern;
   const [date,time] = day.split(' ');
-  need(reviewed.schedule.days.includes(date) && time >= '17:00' && time < '17:15' &&
+  need(reviewed.schedule.days.includes(date) && (reviewed.replacement ? bedford.matches(reviewed) :
+    time >= '17:00' && time < '17:15') &&
     +now>=Date.parse(reviewed.schedule.opensAt) && +now<Date.parse(reviewed.schedule.expiresAt) &&
     Object.values(reviewed.prices).every(q=>+now>=Date.parse(q.verifiedAt) && +now<Date.parse(q.validUntil)),'window');
   const cfg = await store.one('SELECT service_area FROM clients WHERE id=10 AND active IS TRUE');
@@ -278,4 +342,13 @@ function searchTerm(sector) {
   return `${verticalTerms[sector.vertical]} in ${sector.city}, New Hampshire`;
 }
 
-module.exports = {currentAuthority,authorize,verifyHistoricalScope,lock,processApproval,prices,searchTerm,handledSearches,requireSharedRequestLimits};
+// Scheduler hint only. Every claim and provider operation must still pass
+// authorize() against the database clock and the live, unrevoked grant.
+async function bedfordHint(db) {
+  const id=currentAuthority();
+  const row=await authorityEvent(db,id,'scout_autonomous_approved');
+  const reviewed=row?.payload?.reviewed;
+  return bedford.matches(reviewed) && reviewed.release===process.env.RENDER_GIT_COMMIT &&
+    hash(reviewed)===id ? reviewed.schedule : null;
+}
+module.exports = {bedfordHint,currentAuthority,authorize,verifyHistoricalScope,lock,processApproval,prices,searchTerm,handledSearches,requireSharedRequestLimits};

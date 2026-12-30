@@ -301,11 +301,32 @@ function startAnchorUnenrichedEnrichmentScheduler({ queueOnly = false, autonomou
   if (!governed && (process.env.SCOUT_P0_QUEUE_ENABLED === 'true' || process.env.SCOUT_P0_AUTONOMOUS_ENABLED === 'true')) return;
   let lastRunDate = null;
   let running = false;
+  // A fresh release binding requires a process restart. Cache the signed
+  // schedule hint for that process only. It does not authorize execution.
+  let singleWindow;
+  let checking = false;
+  const checkWindow = async () => {
+    checking = true;
+    try {
+      singleWindow = await require('./services/scoutAutonomousAuthority').bedfordHint(pool);
+    } catch {
+      console.error('[scout_queue] scheduled recovery held', 'schedule_unavailable');
+      return;
+    } finally { checking = false; }
+    return tick();
+  };
   const tick = () => {
+    if (running || checking) return;
+    if (autonomous && singleWindow === undefined) return checkWindow();
     const now = new Date();
     const local = easternParts(now);
-    if (!scheduledWindowOpen(now) || running || lastRunDate === local.date) return;
-    if (governed && (local.hour !== SCHEDULED_HOUR_ET || now.getUTCMinutes() >= 15)) return;
+    if (lastRunDate === local.date) return;
+    if (singleWindow) {
+      if (!require('./services/scoutBedfordWindow').active(singleWindow, now)) return;
+    } else {
+      if (!scheduledWindowOpen(now)) return;
+      if (governed && (local.hour !== SCHEDULED_HOUR_ET || now.getUTCMinutes() >= 15)) return;
+    }
     running = true;
     lastRunDate = local.date;
     const job = governed ? require('./services/scoutQueueRecovery')[autonomous ? 'runAutonomousScheduled' : 'runScheduled'](pool)

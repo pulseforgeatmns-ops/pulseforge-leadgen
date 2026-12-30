@@ -585,6 +585,66 @@
     });
   }
 
+  function setupBedford(endpoint) {
+    const review=$('bedfordReview'), result=$('bedfordResult');
+    const close=$('bedfordClose');
+    close.onclick=async()=>{
+      close.disabled=true;
+      let submitted=false;
+      try {
+        const input={closeBedford:true};
+        const plan=await call(endpoint+'autonomous-revoke-plan',{input});
+        const {operation,planHash,result:receipt}=plan;
+        if(operation!=='scout_autonomous_revoke' || !HEX64.test(planHash) || !receipt)
+          throw Error('Unexpected result');
+        const answer=await confirmDialog({title:'Close the completed Bedford run?',password:true,
+          action:'Close run',description:'Confirm after reconciling the outcome. This retires Scout’s one-time authority. Outreach stays off.',
+          pairs:[['Result',receipt.reason],['Internal handoffs',String(receipt.handoffs)],
+            ['Reserved','$'+(receipt.reservedMicros/1000000).toFixed(4)],['Program',plan.programId,true],['Plan',planHash,true]]});
+        if(!answer) return;
+        await call(endpoint+'confirm',{purpose:operation,planHash,password:answer.password});
+        submitted=true;
+        const saved=await call(endpoint+'autonomous-revoke',{input,planHash});
+        if(!saved.applied || saved.planHash!==planHash) throw Error('Unconfirmed');
+        result.textContent='Closed Bedford run. '+saved.programId;
+      } catch(error) {
+        result.textContent=(error.data?.error || 'Outcome unavailable')+
+          (submitted ? '. Check the closure receipt before any further action.' : '. No closure submitted.');
+      } finally { close.disabled=submitted; }
+    };
+    review.onclick=async()=>{
+      review.disabled=true;
+      result.textContent='Checking the existing grant and spending history…';
+      let submitted=false;
+      try {
+        const plan=await call(endpoint+'autonomous-plan',{input:{replaceBedford:true}});
+        const {policy,operation,planHash}=plan;
+        if(operation!=='scout_bedford_replace' || !HEX64.test(planHash) || !policy?.replacement)
+          throw Error('Unexpected plan');
+        const {opensAt,expiresAt}=policy.schedule;
+        const time=iso=>new Date(iso).toLocaleString('en-US',{timeZone:'America/New_York',timeZoneName:'short'});
+        result.textContent='Confirm before '+time(opensAt)+'.';
+        const answer=await confirmDialog({title:'Replace the five Bedford windows?',password:true,
+          action:'Approve one run',description:'Retire the unused plan and approve one internal research run. The release must bind the new authority before it can run. Sending stays disabled.',
+          pairs:[['Scope','Bedford, NH · commercial offices'],['Opens',time(opensAt)],['Closes',time(expiresAt)],
+            ['Limits','1 Google Places search, up to 2 Hunter and 2 Bouncer requests, subject to daily limits'],
+            ['Spending','$0.0715 daily, $0.1030 total. Previous reservations stay charged.'],
+            ['Prior program',policy.replacement.programId,true],['Release',policy.release,true],['Plan',planHash,true]]});
+        if(!answer){ result.textContent='No change made.'; return; }
+        await call(endpoint+'confirm',{purpose:operation,planHash,password:answer.password});
+        submitted=true;
+        const receipt=await call(endpoint+'autonomous-approve',{input:{replaceBedford:true,opensAt},planHash});
+        if(!receipt.applied || receipt.planHash!==planHash || receipt.authorityId!==plan.authorityId) throw Error('Unconfirmed');
+        result.textContent='Approved. Bind the new authority to this release before '+time(expiresAt)+
+          '. No run has been verified.\n'+JSON.stringify({authorityId:receipt.authorityId,programId:receipt.programId,
+          planHash,opensAt,expiresAt},null,2);
+      } catch(error) {
+        result.textContent=(error.data?.error || 'Bedford plan unavailable')+
+          (submitted ? '. Check the approval receipt before any further action.' : '. No replacement submitted.');
+      } finally { review.disabled=submitted; }
+    };
+  }
+
   function setupIntake(endpoint) {
     const file=$('intakeFile'), preview=$('intakePreview'), save=$('intakeSave'), result=$('intakeResult');
     let plan;
@@ -672,6 +732,7 @@
       } finally { input.disabled = preview.disabled = false; }
     };
     if (scoped) {
+      if ($('bedfordReview')) setupBedford(endpoint);
       if ($('intakeFile')) setupIntake(endpoint);
       preview.disabled = true;
       call(endpoint+'subjects',{}).then(subjects=>{
