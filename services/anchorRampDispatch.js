@@ -9,6 +9,11 @@ const {GovernedOutboundStore}=require('./governedOutboundStore');
 const {transaction}=require('./scoutBoundedAcquisitionBudget');
 const {governedOutboundEnabledForTenant}=require('./governedOutboundTenant');
 const recovery=require('./anchorEmailRecoveryIntegration');
+function reviewable(m,operatorId) {
+  return !!m && m.stage==='ready' && m.pendingOperatorDecision?.kind==='execution_approval' &&
+    !m.planCancelled && !/cancel/i.test(m.status) && String(m.createdBy)===operatorId &&
+    m.crmPreparation?.preparationOnly===true && m.crmPreparation.providerCalls===0;
+}
 async function choose(db,parent,g,day) {
   const active=await db.query(`SELECT 1 FROM acquisition_outbound_envelopes e
     WHERE e.tenant_id='10' AND ((e.local_day=$1 AND e.status NOT IN ('cancelled','expired'))
@@ -24,8 +29,7 @@ async function choose(db,parent,g,day) {
   for(const {id} of rows) {
     const snapshot=await require('./acquisitionMissionPersistence').loadMissionSnapshot(id,'10',db,{skipEnsure:true});
     const m=snapshot?.mission;
-    if(!m || m.pendingOperatorDecision || /cancel/i.test(m.status) || m.stage!=='ready'
-      || m.createdBy==null || String(m.createdBy)!==g.scope.operatorId)continue;
+    if(!reviewable(m,g.scope.operatorId))continue;
     const p=grant.childPolicy(g.scope,g.id,id);
     try {
       sourceOnly({policy:p,source_mission_id:id},snapshot);
@@ -63,6 +67,9 @@ async function activate(pool,program,envelope) {
   return transaction(pool,async db=>{
     const current=(await db.query("SELECT * FROM acquisition_outbound_programs WHERE id=$1 AND tenant_id='10' AND mode='shadow' FOR UPDATE",[program.id])).rows[0];
     need(current?.policy_hash===program.policy_hash && current.policy.anchorRampGrant,'anchor_ramp_changed');
+    const existing=await db.query(`SELECT 1 FROM acquisition_outbound_events WHERE tenant_id='10'
+      AND program_id=$1 AND event_type IN ('anchor_ramp_shadow_passed','program_mode_changed') LIMIT 1`,[current.id]);
+    need(!existing.rowCount,'anchor_ramp_manual_mode');
     const active={...current,mode:'active'};
     const g=await grant.current(db,active);
     const {rows:[frozen]}=await db.query(`SELECT * FROM acquisition_outbound_envelopes WHERE tenant_id='10'
@@ -72,7 +79,7 @@ async function activate(pool,program,envelope) {
       frozen.manifest_hash===envelope.manifest_hash && governedOutboundEnabledForTenant('10'),'anchor_ramp_shadow');
     const src=await require('./acquisitionMissionPersistence').loadMissionSnapshot(current.source_mission_id,'10',db,{skipEnsure:true});
     sourceOnly(current,src);
-    need(hash(missionScope(src.mission))===current.scope_hash,'anchor_ramp_shadow_scope');
+    need(reviewable(src.mission,g.scope.operatorId) && hash(missionScope(src.mission))===current.scope_hash,'anchor_ramp_shadow_scope');
     const store=new GovernedOutboundStore(db,'10');
     for(const entry of frozen.manifest){
       await require('./anchorV3').recheck(db,src.mission,entry,current.policy,g.now);
@@ -188,7 +195,9 @@ async function follow(pool,adapters,program,g,plan,budget) {
           AND NOT EXISTS(SELECT 1 FROM email_events WHERE client_id=10 AND event_at>=$6
             AND lower(regexp_replace(event_type,'[^A-Za-z]','','g')) IN ('hardbounce','spam','complaint','spamcomplaint'))`,
         [i.id,step.step,digest,program.id,g.id,g.scope.startsAt]);
-      const end=new Date(latest.now);end.setUTCHours(22,0,0,0); // This one December–January authorization is EST.
+      const end=new Date(latest.now);
+      end.setUTCMinutes(0,0,0);
+      end.setUTCHours(end.getUTCHours()+g.scope.endHour-clock(latest.now).hour);
       need(ok.rowCount===1 && governedOutboundEnabledForTenant('10') &&
         Date.now()-Number(latest.now)<15000,'anchor_followup_closed');
       const send=adapters.sendFor(program,{item:i,envelope:{id:i.envelope_id}});
@@ -210,7 +219,7 @@ async function tick(pool,program,adapters) {
   if(program.id!==grant.ROOT && !program.policy.anchorRampGrant)return null;
   const record=await grant.latest(pool);
   if(!record && program.id===grant.ROOT)return null;
-  if(record?.event_type!=='anchor_ramp_approved')return {sent:0,halted:'program_disabled'};
+  if(record?.event_type!=='anchor_ramp_approved' || Date.parse(record.payload?.scope?.expiresAt)<=Date.now())return {sent:0,halted:'program_disabled'};
   if(!governedOutboundEnabledForTenant('10'))return {sent:0,halted:'environment_kill_switch'};
   if(program.mode==='shadow' && program.policy.anchorRampGrant) {
     const shadow=await grant.current(pool,{...program,mode:'active'});
@@ -229,4 +238,4 @@ async function tick(pool,program,adapters) {
   if(program.id===grant.ROOT)return {sent:0,halted:'verified_inventory_shortfall',budget};
   return null;
 }
-module.exports={thread,tick,activate};
+module.exports={thread,tick,activate,reviewable};

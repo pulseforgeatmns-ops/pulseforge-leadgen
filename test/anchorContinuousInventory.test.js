@@ -119,3 +119,12 @@ test('followups require an exact frozen identity and contiguous accepted receipt
     assert.throws(()=>thread(first,review,[{...second,...patch}],book,date));
   assert.throws(()=>thread(first,{...review,validUntil:'2026-12-30'},[],book,date));
 });
+test('only the canonical READY operator prompt can enter a ramp shadow',()=>{
+  const {reviewable}=require('../services/anchorRampDispatch');
+  const m={stage:'ready',pendingOperatorDecision:{kind:'execution_approval'},createdBy:'33',
+    crmPreparation:{preparationOnly:true,providerCalls:0}};
+  assert.ok(reviewable(m,'33'));
+  for(const change of [{createdBy:'1'},{stage:'execute'},{planCancelled:true},{pendingOperatorDecision:null},
+    {pendingOperatorDecision:{kind:'approve_prioritization'}},{crmPreparation:{preparationOnly:true,providerCalls:1}}])
+    assert.equal(reviewable({...m,...change},'33'),false);
+});

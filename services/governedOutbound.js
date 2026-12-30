@@ -669,6 +669,12 @@ function service({
       const reason = candidateReason(queueItem, crm, message, current.policy)
         || await store.suppression(item.snapshot, envelope.mission_id);
       if (reason) { await store.finish(item, 'suppressed', reason); fail(reason); }
+      if(current.policy.anchorRampGrant) {
+        const budget=await require('./anchorRampGrant').guard(pool,current,clock(now()).day);
+        const infra=await adapters.infrastructure(current,now(),item,{mode:'dispatch'});
+        const safe=Math.min(infra.cap,infra.operating?.dispatchCapacityNow);
+        if(!Number.isSafeInteger(safe) || safe<=budget.today)fail('emmett_capacity_exhausted');
+      }
       await adapters.liveGate(current, item, prepared, now());
       await store.claim(item, current, clock(now()).day, now());
       claimed = true;

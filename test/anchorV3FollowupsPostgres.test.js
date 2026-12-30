@@ -15,6 +15,19 @@ test('Anchor follow-up storage keeps first-touch uniqueness, single claims and t
       INSERT INTO acquisition_outbound_programs VALUES ('program');
       INSERT INTO acquisition_outbound_items VALUES ('one','10','a@example.invalid','company',now());`);
     await db.query(fs.readFileSync(require.resolve('../migrations/2026-12-30-anchor-v3-followups.sql'),'utf8'));
+    await db.query(`CREATE ROLE pulseforge_runtime;
+      GRANT SELECT, INSERT, UPDATE(status,provider_message_id,sent_at) ON public.anchor_v3_followups TO pulseforge_runtime;`);
+    const privileges=(await db.query(`SELECT column_name FROM information_schema.column_privileges
+      WHERE grantee='pulseforge_runtime' AND table_schema='public' AND table_name='anchor_v3_followups'
+        AND privilege_type='UPDATE' ORDER BY 1`)).rows;
+    assert.deepEqual(privileges.map(r=>r.column_name),['provider_message_id','sent_at','status']);
+    const conn=await db.connect();
+    try {
+      await conn.query('SET ROLE pulseforge_runtime');
+      await assert.rejects(conn.query("UPDATE public.anchor_v3_followups SET email='other@test.net'"),{code:'42501'});
+      await assert.rejects(conn.query("DELETE FROM public.anchor_v3_followups"),{code:'42501'});
+      await conn.query('SELECT * FROM public.anchor_v3_followups');
+    } finally {conn.release(true);}
     const claim=(tenant,step,prev='<1@x.test>')=>db.query(`INSERT INTO anchor_v3_followups
       (tenant_id,first_item_id,step,program_id,approval_ref,company_id,prospect_id,email,previous_message_id,payload_hash,status)
       VALUES ($1,'one',$2,'program','grant','company','a','a@example.invalid',$3,repeat('f',64),'attempted')`,[tenant,step,prev]);
