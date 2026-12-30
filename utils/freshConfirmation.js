@@ -8,7 +8,7 @@
 // still bind. The marker is consumed atomically in SQL, so it cannot be
 // replayed by a concurrent request and consuming it never re-saves (or
 // resurrects) a session that was logged out in another tab.
-const SCOUT_PLAN_PURPOSES = ['anchor_transfer_30_v1','anchor_emmett_v3_30d','anchor_inventory_monid_v1', 'scout_queue_intake', 'scout_queue_admission', 'scout_autonomous_approve',
+const SCOUT_PLAN_PURPOSES = ['anchor_search_evidence_v1','anchor_search_transfer_v2','anchor_transfer_30_v1','anchor_emmett_v3_30d','anchor_inventory_monid_v1', 'scout_queue_intake', 'scout_queue_admission', 'scout_autonomous_approve',
   'scout_autonomous_successor_approve', 'scout_bedford_replace', 'scout_autonomous_revoke'];
 const PURPOSES = Object.freeze([...SCOUT_PLAN_PURPOSES, 'scout_research_approval', 'scout_research_cycle_release',
   'scout_historical_facility_recovery', 'mission_authorization_amendment']);

@@ -804,6 +804,38 @@
       } finally { input.disabled = preview.disabled = false; }
     };
     if (scoped) {
+      if ($('transferReview')) {
+        const refresh=el('button',{type:'button'},'Check Scout research');
+        const panel=el('div',{'aria-live':'polite'});
+        $('transferStatus').after(refresh,panel);
+        refresh.onclick=async()=>{
+          refresh.disabled=true;
+          try {
+            const {results}=await call(endpoint+'search-results',{});
+            panel.replaceChildren(el('p',null,results.filter(x=>x.index!==null).length+' of 30 reviewed. Evidence requires separate admission before outreach.'),
+              table(['Business','Result','Review'],results.map(({id,domain,reason})=>{
+                const action=el('button',{type:'button'},'Replay sources');
+                action.onclick=async()=>{
+                  action.disabled=true;
+                  try {
+                    const p=await call(endpoint+'search-results',{id});
+                    const answer=await confirmDialog({title:p.company,action:'Attach reviewed evidence',password:true,
+                      description:'Update evidence on this Scout record only. No admission, paid verification or email.',
+                      pairs:[['Location',p.location],...p.statements.map(s=>[s.source_url,s.statement]),['Plan',p.planHash,true]]});
+                    if(!answer)return;
+                    await call(endpoint+'confirm',{purpose:'anchor_search_evidence_v1',password:answer.password,planHash:p.planHash});
+                    const saved=await call(endpoint+'search-results',{id,planHash:p.planHash});
+                    if(saved.planHash!==p.planHash||saved.admitted!==false)throw Error('receipt');
+                    action.replaceWith('Evidence attached. Awaiting admission.');
+                  }catch{action.textContent='Held. Check current record and sources.';}
+                  finally{action.disabled=false;}
+                };
+                return [domain,reason.replaceAll('_',' '),reason==='manager_admission_required'?action:null];
+              })));
+          }catch{panel.textContent='Research results unavailable. Check the active transfer and session.';}
+          finally{refresh.disabled=false;}
+        };
+      }
       if ($('transferReview')) $('transferReview').onclick=async()=>{
         const button=$('transferReview'),out=$('transferStatus');
         button.disabled=true;
@@ -811,9 +843,9 @@
         try {
           const {plan:p,planHash}=await call(endpoint+'transfer',{});
           if(!HEX64.test(planHash)||p.tenant!=='10'||p.actor!=='33'||p.count!==30||
-            p.purpose!=='anchor_transfer_30_v1'||p.from===p.to)throw Error('scope');
+            p.purpose!=='anchor_search_transfer_v2'||!p.freeOnly||p.perProvider24h!==30||p.from===p.to)throw Error('scope');
           const answer=await confirmDialog({title:'Continue both Anchor approvals?',action:'Confirm transfer',
-            password:true,description:'Keep all attempts, holds, sender stops and original expiry. One 30-business review, up to 38 public pages. No paid verification or automatic admission.',
+            password:true,description:'Keep all attempts, holds, sender stops and original expiry. Confirm both accounts have free credits only with no overage or automatic reload. Scout reviews the same 30 first, then eligible Anchor inventory once per record. Up to 30 searches per provider per rolling day, four public pages per business. No paid verification or automatic admission.',
             pairs:[['Sender',p.sender],['Ramp ends',utc(p.rampEnd)],['Inventory ends',utc(p.inventoryEnd)],
               ['Limits','879 total including follow-ups, up to 50 per weekday, 9 minutes apart'],
               ['Monid','Free only, 3 per minute and 30 per 24 hours per tool'],
