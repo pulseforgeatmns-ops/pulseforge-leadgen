@@ -68,7 +68,8 @@ function validateEvent(record,revision,now) {
 }
 async function current(db,expected) {
   const {revision,now}=await context(db);
-  const grant=validateEvent(await last(db),revision,now);
+  const row=await last(db);
+  const grant=validateEvent(row,await require('./anchorReleaseTransfer').bound(db,row,revision,'inventory'),now);
   need(!expected || grant.id===expected,'anchor_inventory_changed');
   await operator(db,'33','manager');
   need(process.env.ANCHOR_MONID_ENABLED==='true' && process.env.ANCHOR_RESEARCH_PROVIDERS_PAUSED==='true',
@@ -114,7 +115,7 @@ function schedule(pool,logger=console) {
   const tick=async()=>{
     if(busy || process.env.ANCHOR_INVENTORY_WORKER_ENABLED!=='true')return;
     busy=true;
-    try {await run(pool);}
+    try {await run(pool);await require('./anchorThirtyReview').run(pool);}
     catch(err) {
       if(err.code!=='anchor_inventory_inactive')logger.error('[anchor-inventory]',String(err.code||'worker_held').slice(0,80));
     } finally {busy=false;}
@@ -122,5 +123,5 @@ function schedule(pool,logger=console) {
   timer=setInterval(tick,60000);
   timer.unref();
 }
-module.exports={approval,run,validateEvent,bounds,current,schedule};
+module.exports={last,approval,run,validateEvent,bounds,current,schedule};
 module.exports.context=context;

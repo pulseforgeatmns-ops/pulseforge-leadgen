@@ -82,7 +82,7 @@ function childPolicy(scope,id,sourceMissionId) {
 }
 async function current(db,program) {
   const {now,revision}=await context(db);
-  const row=await latest(db),scope=validate(row,revision,now);
+  const row=await latest(db),scope=validate(row,await require('./anchorReleaseTransfer').bound(db,row,revision,'ramp'),now);
   need(program?.mode==='active' && program.tenant_id==='10' && program.authorized_by==='33' &&
     hash(program.policy)===program.policy_hash && (program.id===ROOT?
       program.policy_hash===scope.priorHash && program.scope_hash===scope.priorScope :
