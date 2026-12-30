@@ -14,9 +14,10 @@ async function receipt(db) {
   return (await db.query("SELECT payload FROM acquisition_outbound_events WHERE tenant_id='10' AND id=$1 AND event_type=$2",[key,event])).rows[0]?.payload;
 }
 function linked(p,prior,revision){
-  return p?.purpose===purpose && p.from===FROM && p.to===revision && revision!==FROM &&
+  return !!prior && prior.to===FROM && p?.purpose===purpose && p.from===FROM && p.to===revision && revision!==FROM &&
     p.tenant==='10' && p.actor==='33' && p.parent===hash(prior) &&
-    p.inventory===prior.inventory && p.ramp===prior.ramp && p.freeOnly===true;
+    p.inventory===prior.inventory && p.ramp===prior.ramp && p.freeOnly===true && p.perProvider24h===30 && p.count===domains.length &&
+    p.rampEnd===prior.rampEnd && p.inventoryEnd===prior.inventoryEnd && p.sender===prior.sender;
 }
 async function bound(db,row,revision,kind){
   const prior=await parent.receipt(db);

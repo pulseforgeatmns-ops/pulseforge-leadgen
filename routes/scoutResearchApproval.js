@@ -151,6 +151,15 @@ function createScoutResearchApprovalRouter({ pool, env = process.env } = {}) {
   const passwordBody=express.json({limit:'4kb',strict:true});
   router.post(CONFIRM_PATH,passwordBody,...adminOnly,confirm);
   router.post(queueApi+'/confirm',requireAuth,managerOnly,passwordBody,confirm);
+  router.post(queueApi+'/search-results',requireAuth,managerOnly,express.json({limit:'2kb',strict:true}),async(req,res)=>{
+    if(!sameOrigin(req,env))return res.status(403).json({error:'search_origin'});
+    try {
+      const evidence=require('../services/anchorSearchEvidence');
+      if(Object.keys(req.body).length===0)return res.json(await evidence.list(db()));
+      if(req.body.planHash)req.session=null;
+      return res.json(await evidence.attach(db(),req.scoutQueueActor,req.body));
+    }catch {return res.status(409).json({error:'search_review_held'});}
+  });
   router.post(queueApi+'/transfer',requireAuth,managerOnly,express.json({limit:'2kb',strict:true}),async(req,res)=>{
     if(!sameOrigin(req,env))return res.status(403).json({error:'transfer_origin'});
     try {

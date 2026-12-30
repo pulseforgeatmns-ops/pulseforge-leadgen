@@ -804,6 +804,38 @@
       } finally { input.disabled = preview.disabled = false; }
     };
     if (scoped) {
+      if ($('transferReview')) {
+        const refresh=el('button',{type:'button'},'Check Scout research');
+        const panel=el('div',{'aria-live':'polite'});
+        $('transferStatus').after(refresh,panel);
+        refresh.onclick=async()=>{
+          refresh.disabled=true;
+          try {
+            const {results}=await call(endpoint+'search-results',{});
+            panel.replaceChildren(el('p',null,results.filter(x=>x.index!==null).length+' of 30 reviewed. Evidence requires separate admission before outreach.'),
+              table(['Business','Result','Review'],results.map(({id,domain,reason})=>{
+                const action=el('button',{type:'button'},'Replay sources');
+                action.onclick=async()=>{
+                  action.disabled=true;
+                  try {
+                    const p=await call(endpoint+'search-results',{id});
+                    const answer=await confirmDialog({title:p.company,action:'Attach reviewed evidence',password:true,
+                      description:'Update evidence on this Scout record only. No admission, paid verification or email.',
+                      pairs:[['Location',p.location],...p.statements.map(s=>[s.source_url,s.statement]),['Plan',p.planHash,true]]});
+                    if(!answer)return;
+                    await call(endpoint+'confirm',{purpose:'anchor_search_evidence_v1',password:answer.password,planHash:p.planHash});
+                    const saved=await call(endpoint+'search-results',{id,planHash:p.planHash});
+                    if(saved.planHash!==p.planHash||saved.admitted!==false)throw Error('receipt');
+                    action.replaceWith('Evidence attached. Awaiting admission.');
+                  }catch{action.textContent='Held. Check current record and sources.';}
+                  finally{action.disabled=false;}
+                };
+                return [domain,reason.replaceAll('_',' '),reason==='manager_admission_required'?action:null];
+              })));
+          }catch{panel.textContent='Research results unavailable. Check the active transfer and session.';}
+          finally{refresh.disabled=false;}
+        };
+      }
       if ($('transferReview')) $('transferReview').onclick=async()=>{
         const button=$('transferReview'),out=$('transferStatus');
         button.disabled=true;

@@ -47,8 +47,8 @@ async function research(row,domain,check,record) {
   if(!identity.bound(observations))return {...result,reason:'premises_unverified'};
   if(sources.some(x=>x.failure))return {...result,reason:'partial_source'};
   try {
-    const statements=require('./scoutQueueAdmission').substantiveEvidence(facts,row);
-    return {...result,statements,reason:'manager_admission_required'};
+    const statements=require('./scoutQueueAdmission').substantiveEvidence([...new Map(facts.map(x=>[x.statement,x])).values()],row);
+    return {...result,statements,verifiedAt:new Date().toISOString(),rowHash:require('./scoutBoundedAcquisitionBudget').hash(row),reason:'manager_admission_required'};
   }catch{return {...result,reason:'insufficient_verified_evidence'};}
 }
 async function cycle(db,p,prior) {
@@ -81,7 +81,11 @@ async function cycle(db,p,prior) {
   for(const {row,index,domain} of work){
     const id=hash([T.key,index===null?'inventory':'benchmark',index??row.id]);
     if(ids.has(id)){
-      if(!ids.has(hash([id,'anchor_search_result'])))return;
+      if(!ids.has(hash([id,'anchor_search_result']))){
+        // Under the exclusive worker lock a prior interrupted attempt must never re-spend.
+        await db.query("INSERT INTO acquisition_outbound_events(id,tenant_id,event_type,payload) SELECT $1,'10','anchor_search_result',payload || $2::jsonb FROM acquisition_outbound_events WHERE id=$3 AND tenant_id='10' AND event_type='anchor_search_claim' ON CONFLICT DO NOTHING",
+          [hash([id,'anchor_search_result']),JSON.stringify({reason:'interrupted_hold'}),id]);
+      }
       continue;
     }
     let reason=null;
@@ -95,7 +99,13 @@ async function cycle(db,p,prior) {
     const insert=(key,type,data)=>db.query("INSERT INTO acquisition_outbound_events(id,tenant_id,event_type,payload) VALUES($1,'10',$2,$3) ON CONFLICT DO NOTHING",[key,type,{...base,...data}]);
     const record=(type,data)=>insert(hash([id,type]),type,data);
     if(!(await insert(id,'anchor_search_claim',{reserved:!reason})).rowCount)return;
-    const result=reason?{reason}:await research(row,domain,check,record);
+    let result;
+    try { result=reason?{reason}:await research(row,domain,check,record); }
+    catch(error){
+      await check();
+      if(error.code)throw error;
+      result={reason:'research_error'};
+    }
     await record('anchor_search_result',result);
     if(!reason)return;
   }
