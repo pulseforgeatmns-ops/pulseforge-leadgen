@@ -804,6 +804,30 @@
       } finally { input.disabled = preview.disabled = false; }
     };
     if (scoped) {
+      if ($('transferReview')) $('transferReview').onclick=async()=>{
+        const button=$('transferReview'),out=$('transferStatus');
+        button.disabled=true;
+        let submitted=false;
+        try {
+          const {plan:p,planHash}=await call(endpoint+'transfer',{});
+          if(!HEX64.test(planHash)||p.tenant!=='10'||p.actor!=='33'||p.count!==30||
+            p.purpose!=='anchor_transfer_30_v1'||p.from===p.to)throw Error('scope');
+          const answer=await confirmDialog({title:'Continue both Anchor approvals?',action:'Confirm transfer',
+            password:true,description:'Keep all attempts, holds, sender stops and original expiry. One 30-business review, up to 38 public pages. No paid verification or automatic admission.',
+            pairs:[['Sender',p.sender],['Ramp ends',utc(p.rampEnd)],['Inventory ends',utc(p.inventoryEnd)],
+              ['Limits','879 total including follow-ups, up to 50 per weekday, 9 minutes apart'],
+              ['Monid','Free only, 3 per minute and 30 per 24 hours per tool'],
+              ['From',p.from,true],['To',p.to,true],['Plan',planHash,true]]});
+          if(!answer)return;
+          await call(endpoint+'confirm',{purpose:p.purpose,planHash,password:answer.password});
+          submitted=true;
+          const saved=await call(endpoint+'transfer',{planHash});
+          if(saved.id!==planHash)throw Error('receipt');
+          out.textContent='Transfer saved. Check the scheduled review results. '+saved.id;
+        } catch {
+          out.textContent=submitted?'Check the transfer receipt before retrying.':'Transfer unavailable. Check the release, session and active grants.';
+        } finally {button.disabled=submitted;}
+      };
       if ($('bedfordReview')) setupBedford(endpoint);
       if ($('inventoryReview')) setupInventory(endpoint);
       if ($('rampReview')) setupRamp(endpoint);
