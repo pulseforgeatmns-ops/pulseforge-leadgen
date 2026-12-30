@@ -159,6 +159,14 @@ function createScoutResearchApprovalRouter({ pool, env = process.env } = {}) {
       return res.json(await require('../services/anchorInventoryWorker').approval(db(),actor,req.body));
     } catch {return res.status(409).json({error:'inventory_approval_blocked'});}
   });
+  router.post(queueApi+'/ramp',requireAuth,managerOnly,express.json({limit:'2kb',strict:true}),async(req,res)=>{
+    if(!sameOrigin(req,env))return res.status(403).json({error:'ramp_origin'});
+    try {
+      const actor=req.scoutQueueActor;
+      if(req.body?.planHash)req.session=null;
+      return res.json(await require('../services/anchorRampGrant').approval(db(),actor,req.body));
+    } catch {return res.status(409).json({error:'ramp_approval_blocked'});}
+  });
   router.post(queueApi+'/:mode',requireAuth,managerOnly,packetBody,queueAction);
 
   return router;

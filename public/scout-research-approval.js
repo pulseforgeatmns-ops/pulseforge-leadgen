@@ -585,6 +585,40 @@
     });
   }
 
+  function setupRamp(endpoint) {
+    const review=$('rampReview'),stop=$('rampRevoke'),status=$('rampResult');
+    async function request(revoke){
+      review.disabled=stop.disabled=true;
+      let submitted=false;
+      try {
+        const req=revoke?{revoke:true}:{startsAt:new Date().toISOString()};
+        const {planHash,plan}=await call(endpoint+'ramp',req);
+        const s=plan?.scope;
+        if(!HEX64.test(planHash)||s?.purpose!=='anchor_emmett_v3_30d'||s.tenantId!=='10'||
+            (revoke?plan.type!=='anchor_ramp_revoked':(plan.type!=='anchor_ramp_approved'
+              ||s.dailyCap!==50||s.totalCap!==879||s.minimumSpacing!==9||s.maxSequenceStep!==4
+              ||s.startsAt!==req.startsAt||Date.parse(s.expiresAt)-Date.parse(s.startsAt)!==30*86400000)))throw Error('scope');
+        const pairs=revoke?[['Grant',plan.previousId,true]]:[['From',s.sender],['Start',utc(s.startsAt)],
+          ['End',utc(s.expiresAt)],['Limits','879 total, up to 50 per weekday including follow-ups'],
+          ['Hours','9 a.m. to 5 p.m. Eastern, at least 9 minutes apart'],['Catalog',s.catalog,true]];
+        pairs.push(['Release',s.revision,true],['Plan',planHash,true]);
+        const answer=await confirmDialog({title:revoke?'Stop Anchor outbound?':'Authorize live Anchor outbound?',
+          password:true,action:revoke?'Stop ramp':'Authorize ramp',pairs,
+          description:revoke?'A send already in progress may finish.':'Approved V3 segments only. Every new batch must pass a no-send review. No credits or provider changes.'});
+        if(!answer)return;
+        await call(endpoint+'confirm',{purpose:s.purpose,planHash,password:answer.password});
+        submitted=true;
+        const saved=await call(endpoint+'ramp',{...req,planHash});
+        if(saved.id!==planHash||saved.type!==plan.type)throw Error('receipt');
+        status.textContent=(revoke?'Revoked. ':'Authorized. Delivery depends on reviewed inventory and sender health. ')+saved.id;
+      } catch {
+        status.textContent=submitted?'Receipt uncertain. Check the grant before trying again.':'Review unavailable. Check the manager session, release and current grant.';
+      } finally {review.disabled=stop.disabled=false;}
+    }
+    review.onclick=()=>request(false);
+    stop.onclick=()=>request(true);
+  }
+
   function setupInventory(endpoint) {
     const review=$('inventoryReview'),revokeButton=$('inventoryRevoke'),status=$('inventoryResult');
     async function submit(revoke) {
@@ -772,6 +806,7 @@
     if (scoped) {
       if ($('bedfordReview')) setupBedford(endpoint);
       if ($('inventoryReview')) setupInventory(endpoint);
+      if ($('rampReview')) setupRamp(endpoint);
       if ($('intakeFile')) setupIntake(endpoint);
       preview.disabled = true;
       call(endpoint+'subjects',{}).then(subjects=>{

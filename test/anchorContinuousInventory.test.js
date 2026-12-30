@@ -82,3 +82,40 @@ test('past attempts including failures are never resubmitted and raw records nee
   assert.equal(inv.disposition(row,'graniteworks.net',null,false),'assess_monid');
   assert.notEqual(inv.disposition({...row,source:'google_places'},'graniteworks.net',null,false),'assess_monid');
 });
+test('ramp is bound to one release, one actor and the existing exhausted Anchor program',()=>{
+  const {validate,ROOT,childPolicy}=require('../services/anchorRampGrant');
+  const spec={...scope,operatorId:'33',purpose:'anchor_emmett_v3_30d',revision:'d'.repeat(40),prior:ROOT};
+  function row(delta){
+    const payload={scope:{...spec,...delta},type:'anchor_ramp_approved',previousId:null};
+    return {id:hash(payload),event_type:payload.type,payload};
+  }
+  const valid=row({});
+  assert.deepEqual(validate(valid,spec.revision,+now),spec);
+  for(const patch of [{tenantId:'21'},{dailyCap:51},{totalCap:880},{minimumSpacing:8},{prior:'old'},
+    {operatorId:'6'},{revision:'c'.repeat(40)},{weekdays:[1,2,3,4,5,6]},{endHour:19},{expiresAt:'2027-02-01'}])
+    assert.throws(()=>validate(row(patch),spec.revision,+now));
+  assert.throws(()=>validate({...valid,event_type:'anchor_ramp_revoked'},spec.revision,+now));
+  assert.throws(()=>validate(valid,spec.revision,Date.parse(spec.expiresAt)));
+  assert.equal(childPolicy(spec,valid.id,'next').anchorRampGrant,valid.id);
+  const {policy}=require('../packages/acquisition-mission/DailyOutboundPolicy');
+  assert.throws(()=>policy({...base.program.policy,anchorV3:null,aoOwnerIds:[1],dailyCap:50,totalCap:879,
+    startsAt:scope.startsAt,expiresAt:scope.expiresAt,spacingMinutes:9},now));
+});
+test('followups require an exact frozen identity and contiguous accepted receipts',()=>{
+  const {thread}=require('../services/anchorRampDispatch');
+  const book={series:{office:{kind:'relationship'}}};
+  const review={catalog:DIGEST,series:'office',email:'x@graniteworks.net',candidateId:'1',
+    prospectId:'1',companyId:'a',validUntil:'2027-01-21'};
+  const first={id:'f',approval_id:'approved',program_id:'p',mission_id:'m',candidate_id:'1',
+    company_id:'a',prospect_id:'1',email:review.email,status:'sent',provider_message_id:'<first@x.com>',
+    sent_at:'2026-12-30T14:01:00.000Z',snapshot:{...review,message:{qualificationRecordHash:'qualified'}}};
+  const second={tenant_id:'10',first_item_id:'f',company_id:'a',prospect_id:'1',email:review.email,step:2,
+    sent_at:'2027-01-04T15:03:00Z',status:'sent',provider_message_id:'<second@x.com>',previous_message_id:first.provider_message_id};
+  assert.equal(thread(first,review,[],book,now).step,2);
+  const date=new Date('2027-01-07T14:00:00Z');
+  assert.equal(thread(first,review,[second],book,date).step,3);
+  for(const patch of [{tenant_id:'21'},{status:'attempted'},{status:'uncertain'},{step:3},
+    {first_item_id:'other'},{previous_message_id:'<wrong@x.com>'},{email:'other@graniteworks.net'}])
+    assert.throws(()=>thread(first,review,[{...second,...patch}],book,date));
+  assert.throws(()=>thread(first,{...review,validUntil:'2026-12-30'},[],book,date));
+});

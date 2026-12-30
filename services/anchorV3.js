@@ -192,6 +192,12 @@ async function recheck(db,mission,entry,policy,now) {
 // Calendar changes alone never advance the ramp. Count distinct active days
 // for this grant. The tenant-wide attempt count includes every sequence step.
 async function limit(db,program,day) {
+  if(program.policy.anchorRampGrant) {
+    const grant=await require('./anchorRampGrant').current(db,program.mode==='shadow'?{...program,mode:'active'}:program);
+    const budget=await require('./anchorRamp').usage(db,grant.scope,grant.now,50);
+    need(day===budget.day,'anchor_ramp_date');
+    return budget.stage;
+  }
   const {rows} = await db.query(`SELECT count(DISTINCT e.local_day)::int AS days
     FROM acquisition_outbound_items i JOIN acquisition_outbound_envelopes e ON e.id=i.envelope_id
     WHERE i.tenant_id='10' AND e.tenant_id='10' AND e.program_id=$1 AND e.local_day<$2::date

@@ -123,3 +123,4 @@ function schedule(pool,logger=console) {
   timer.unref();
 }
 module.exports={approval,run,validateEvent,bounds,current,schedule};
+module.exports.context=context;

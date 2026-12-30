@@ -682,6 +682,10 @@ function service({
       const finalProgram = await store.program();
       const finalItem = (await store.items(envelope.id)).find(x => x.id === item.id);
       const stop = await store.one('SELECT 1 FROM acquisition_outbound_lifecycle WHERE tenant_id=$1 AND suppressed AND (email=$2 OR company_id=$3) LIMIT 1', [resolvedTenantId, item.email, item.company_id]);
+      if (program.policy.anchorRampGrant) {
+        const liveGrant=await require('./anchorRampGrant').current(pool,finalProgram);
+        if (windowReason(liveGrant.scope,liveGrant.now,true)) fail('anchor_ramp_closed');
+      }
       if (!enabledForCommand(finalProgram, command) || finalProgram?.mode !== 'active' || finalItem?.status !== 'attempted'
         || (program.policy.anchorV3 && (finalProgram.id !== program.id || finalProgram.policy_hash !== program.policy_hash))
         || ((exact || program.policy.anchorV3) && (hash(finalItem.snapshot) !== hash(item.snapshot) || finalItem.email !== item.email
@@ -987,6 +991,11 @@ function service({
       if (program.policy?.preparationOnly) return { halted: 'preparation_only_grant', sent: 0 };
       const day = clock(now()).day;
       try {
+        if (resolvedTenantId==='10' && program.policy?.anchorV3 && isEnabled()
+          && (program.id===require('./anchorRampGrant').ROOT || program.policy.anchorRampGrant)) {
+          const outcome=await require('./anchorRampDispatch').tick(pool,program,adapters);
+          if(outcome){await store.health(program);await recordTickEvaluated(program,day,outcome);return outcome;}
+        }
         const source = await validateProgram(program);
         await store.expire(day);
         const counts = await store.counts(program, day);
@@ -998,6 +1007,8 @@ function service({
         if (!envelope) envelope = await prepare(program, source, day);
         if (envelope.program_id !== program.id) fail('daily_envelope_already_used');
         if (program.mode === 'shadow') {
+          if (resolvedTenantId==='10' && program.policy.anchorRampGrant && isEnabled())
+            await require('./anchorRampDispatch').activate(pool,program,envelope);
           await store.health(program);
           const shadowResult = { mode: 'shadow', envelopeId: envelope.id, planned: envelope.manifest.length, sent: 0 };
           await recordTickEvaluated(program, day, { halted: 'shadow_mode', ...shadowResult });

@@ -67,6 +67,16 @@ async function sendEmail(input = {}) {
   };
   if (tags.length) payload.tags = tags.map(String);
   if (input.idempotencyKey) payload.headers = { 'Idempotency-Key': String(input.idempotencyKey) };
+  if (input.anchorThread !== undefined) {
+    const refs=input.anchorThread,auth=input.outreachAuthorization;
+    if (String(auth?.clientId)!=='10' || !auth?.prospectId || !input.governedRecoveryContext?.itemId
+      || !input.idempotencyKey || !Array.isArray(refs) || !refs.length || refs.length>3
+      || new Set(refs).size!==refs.length ||
+      !refs.every(ref=>typeof ref==='string' && /^<[a-zA-Z0-9._+-]{1,200}@[a-zA-Z0-9.-]{1,180}>$/.test(ref)))
+      throw Object.assign(Error('Invalid Anchor thread'),{code:'anchor_thread_invalid'});
+    payload.headers['In-Reply-To']=refs.at(-1);
+    payload.headers.References=refs.join(' ');
+  }
 
   // The same immutable request is checked and submitted; a reconstructed
   // logical command alone is not evidence of the actual provider recipients.

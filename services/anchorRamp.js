@@ -44,18 +44,28 @@ function capacity(scope,usage,now) {
 async function usage(db,scope,now,safeRemaining) {
   // A change of mission cannot increase the budget. Count attempts on every
   // Anchor program in the window, and include the predecessor for ramp days.
-  const {rows:[r]}=await db.query(`SELECT
-    count(*) FILTER(WHERE e.local_day=$1::date)::int AS today,
-    count(*) FILTER(WHERE i.attempted_at>=$2::timestamptz)::int AS total,
-    count(DISTINCT e.local_day) FILTER(WHERE e.local_day<$1::date AND i.status='sent'
-      AND i.provider_message_id IS NOT NULL AND (e.program_id=$3 OR i.attempted_at>=$2::timestamptz))::int AS days,
-    max(i.attempted_at) AS last, count(*) FILTER(WHERE i.status IN ('attempted','uncertain'))::int AS unclear,
+  const recovery=require('./anchorEmailRecoveryIntegration');
+  const isolated=await recovery.uncertaintyState(db,'10',{programId:scope.prior});
+  const {rows:[r]}=await db.query(`WITH attempts AS (
+    SELECT e.local_day,e.program_id,i.attempted_at,i.status,i.provider_message_id,false followup
+      FROM acquisition_outbound_items i JOIN acquisition_outbound_envelopes e ON i.envelope_id=e.id
+      WHERE i.tenant_id='10' AND e.tenant_id='10' AND i.attempted_at IS NOT NULL
+    UNION ALL SELECT local_day,program_id,attempted_at,status,provider_message_id,true
+      FROM public.anchor_v3_followups WHERE tenant_id='10')
+    SELECT count(*) FILTER(WHERE local_day=$1::date)::int AS today,
+    count(*) FILTER(WHERE attempted_at>=$2::timestamptz)::int AS total,
+    count(DISTINCT local_day) FILTER(WHERE local_day<$1::date AND status='sent'
+      AND provider_message_id IS NOT NULL AND (program_id=$3 OR attempted_at>=$2::timestamptz))::int AS days,
+    max(attempted_at) AS last,
+    count(*) FILTER(WHERE NOT followup AND status IN ('attempted','uncertain'))::int AS uncertain,
+    count(*) FILTER(WHERE followup AND status IN ('attempted','uncertain'))::int AS unresolved,
     EXISTS(SELECT 1 FROM email_events WHERE client_id=10 AND event_at>=LEAST($2::timestamptz,
       (SELECT authorized_at FROM acquisition_outbound_programs WHERE tenant_id='10' AND id=$3))
       AND lower(regexp_replace(event_type,'[^A-Za-z]','','g')) IN ('hardbounce','spam','complaint','spamcomplaint')) incident
-    FROM acquisition_outbound_items i JOIN acquisition_outbound_envelopes e ON i.envelope_id=e.id
-    WHERE i.tenant_id='10' AND e.tenant_id='10' AND i.attempted_at IS NOT NULL`,[clock(now).day,scope.startsAt,scope.prior]);
-  return capacity(scope,{...r,safeRemaining,lastAttempt:r.last,uncertain:r.unclear!==0},now);
+    FROM attempts`,[clock(now).day,scope.startsAt,scope.prior]);
+  const result=capacity(scope,{...r,safeRemaining,lastAttempt:r.last?.toISOString(),
+    uncertain:r.unresolved!==0 || recovery.blockingUncertainty(isolated||r)!==0},now);
+  return {...result,today:r.today,total:r.total,days:r.days};
 }
 function planDay({book,rows,limit,now}) {
   need(Number.isSafeInteger(limit)&&limit>=0&&limit<=50,'anchor_day_bounds');
