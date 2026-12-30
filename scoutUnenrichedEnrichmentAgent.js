@@ -121,7 +121,7 @@ async function runGovernedCandidate({ db, authority, provider, now = new Date(),
   };
   const existingProvider = isolated ? provider : monid
     ? require('./services/anchorMonidCandidate').createMonidProvider({
-      candidate, authority, premisesKey: assessment.premisesKey,
+      db, candidate, authority, premisesKey: assessment.premisesKey,
       async recheck() {
         const identity = { candidateId: String(candidate.id), queueId: String(queue.id),
           premisesKey: assessment.premisesKey, company: candidate.company, domain: candidate.domain,

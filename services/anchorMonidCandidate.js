@@ -5,6 +5,9 @@
 const { setTimeout: delay } = require('node:timers/promises');
 const { assertResearchProviderAllowed } = require('../utils/anchorResearchProviderPause');
 const { getResearchBudgetScope } = require('./anchorTriggerEventResearchBudget');
+const { resolveOfficialEnrichmentDomain, isPersonalEmailProviderDomain,
+  isHostedBuilderDomain } = require('../utils/canonicalEmailEligibility');
+const { invalidOutreachEmailReason } = require('../utils/emailGuard');
 const SEARCH = '/free/people/search-by-description';
 const ENRICH = '/free/people/enrich';
 const ORIGIN = 'https://api.monid.ai/v1/';
@@ -51,11 +54,30 @@ async function exchange(path, payload, expiresAt, signal) {
   }
 }
 
-async function lookup(endpoint, body, expiresAt) {
+// Serialize reservations across API replicas. Count uncertain attempts too.
+// Never put the identity, email, request body, key or response into agent_log.
+async function reserveFreeRun(db, endpoint) {
+  const { transaction } = require('./scoutBoundedAcquisitionBudget');
+  await transaction(db, async client => {
+    await client.query('SELECT pg_advisory_xact_lock(hashtext($1))', ['anchor:monid:' + endpoint]);
+    const { rows:[usage] } = await client.query(`SELECT
+      count(*) FILTER (WHERE ran_at >= statement_timestamp() - interval '1 minute') AS recent,
+      count(*) AS daily FROM agent_log WHERE client_id=10 AND agent_name='scout_monid'
+      AND action='reserve_free_run' AND payload->>'tool'=$1 AND ran_at >= statement_timestamp() - interval '24 hours'`, [endpoint]);
+    if (!(Number(usage?.recent) < 3 && Number(usage?.daily) < 30)) deny('monid_free_limit');
+    const saved = await client.query(`INSERT INTO agent_log(agent_name,action,payload,status,ran_at,client_id)
+      VALUES ('scout_monid','reserve_free_run',$1::jsonb,'success',clock_timestamp(),10)`,
+      [JSON.stringify({tool:endpoint})]);
+    if (saved.rowCount !== 1) deny('monid_counter_unavailable');
+  });
+}
+
+async function lookup(endpoint, body, expiresAt, db) {
   if (![SEARCH, ENRICH].includes(endpoint)) deny('monid_endpoint');
   const target = { provider: 'sft', endpoint };
   const signal = AbortSignal.timeout(120000);
   checkPrice(await exchange('inspect', target, expiresAt, signal), endpoint);
+  await reserveFreeRun(db, endpoint);
   let data = await exchange('run', { ...target, input: { body } }, expiresAt, signal);
   const id = data?.runId;
   if (typeof id !== 'string' || !/^[a-zA-Z0-9_-]{1,100}$/.test(id)) deny('monid_run_identity');
@@ -72,21 +94,17 @@ async function lookup(endpoint, body, expiresAt) {
       if (status !== 200 || !data.output) deny('monid_provider_error');
       return { id, output: data.output };
     }
-    if (!['RUNNING','PENDING','QUEUED'].includes(data.status) || poll >= 12) deny('monid_incomplete');
+    if (!['RUNNING','PENDING','QUEUED'].includes(data.status) || poll >= 36) deny('monid_incomplete');
     await delay(3000, undefined, { signal }).catch(() => deny('monid_timeout'));
     data = await exchange('runs/' + id, null, expiresAt, signal);
   }
 }
 
-const { resolveOfficialEnrichmentDomain, isPersonalEmailProviderDomain,
-  isHostedBuilderDomain } = require('../utils/canonicalEmailEligibility');
-const { invalidOutreachEmailReason } = require('../utils/emailGuard');
 const NAME = /^[\p{L}][\p{L}'’.-]{0,49} [\p{L}][\p{L}'’.-]{0,49}$/u;
 const ROLE = /\b(?:owner|principal|superintendent|director|administrator|(?:facilities|facility|office|property|practice|operations|procurement|general|business) manager)\b/i;
 const EXCLUDE = /\b(?:former|retired|sales|marketing|student|patient|child|parent|family|intern|assistant to|deputy to)\b/i;
 const CITY = /\b(Manchester|Bedford|Londonderry|Hooksett|Auburn|Goffstown|Nashua|Merrimack),?\s+(?:NH|New Hampshire)\b/i;
 const org = s => String(s || '').normalize('NFKC').toLowerCase().replace(/[.,]/g,'').replace(/\s+/g,' ').trim();
-function deny(code) { throw Object.assign(new Error(code), { code }); }
 function contactOk(p) {
   return typeof p?.name === 'string' && NAME.test(p.name) && !EXCLUDE.test(p.name)
     && typeof p.title === 'string' && /^[\p{L} /&.,’'()-]{2,100}$/u.test(p.title)
@@ -100,7 +118,7 @@ function validPlan(a) {
     && JSON.stringify(a.objectives) === JSON.stringify(plan)
     && (a.knownContact == null || contactOk(a.knownContact));
 }
-function createMonidProvider({ candidate, authority, premisesKey, recheck }) {
+function createMonidProvider({ db, candidate, authority, premisesKey, recheck }) {
   if (!validPlan(authority) || String(candidate.tenant_id) !== '10'
     || !Number.isSafeInteger(Number(candidate.id)) || String(candidate.id) !== String(authority.candidateId) || !premisesKey
     || premisesKey !== authority.premisesKey || typeof recheck !== 'function') deny('monid_scope');
@@ -131,7 +149,7 @@ function createMonidProvider({ candidate, authority, premisesKey, recheck }) {
       const { id, output } = await lookup(SEARCH, {
         description: 'Current facilities managers, office managers, operations directors, directors or owners at '
           + candidate.company + ' (' + domain + ') in ' + city + ', New Hampshire, United States',
-      }, authority.expiresAt);
+      }, authority.expiresAt, db);
       if (!Array.isArray(output?.people) || output.people.length > 10) deny('monid_search_shape');
       const matches = new Map();
       for (const p of output.people) {
@@ -146,10 +164,11 @@ function createMonidProvider({ candidate, authority, premisesKey, recheck }) {
     }
     if (!selected) deny('monid_no_unique_contact');
     const [firstName,lastName] = selected.name.split(' ');
-    const { id, output } = await lookup(ENRICH, { firstName,lastName,companyDomain:domain }, authority.expiresAt);
+    const { id, output } = await lookup(ENRICH, { firstName,lastName,companyDomain:domain }, authority.expiresAt, db);
     if (output === null) return result([]);
     const email = typeof output.email === 'string' ? output.email.trim().toLowerCase() : '';
-    if (output.verified !== true || invalidOutreachEmailReason(email) || email.split('@')[1] !== domain
+    if ((output.employer != null && (typeof output.employer !== 'object' || Array.isArray(output.employer)))
+      || output.verified !== true || invalidOutreachEmailReason(email) || email.split('@')[1] !== domain
       || /^(info|admin|contact|support|office|hello|sales|team|help|no-?reply|director|reception)@/.test(email)
       || (output.employer?.domain && String(output.employer.domain).toLowerCase() !== domain)
       || (output.employer?.name && org(output.employer.name) !== org(candidate.company)))

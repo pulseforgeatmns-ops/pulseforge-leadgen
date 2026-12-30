@@ -271,7 +271,7 @@ test('missing or ambiguous identity and unavailable or invalid suppression evide
 
 function monidFixture(t, { known = false, people, price = 0, email = 'lee@granite.example',
   verified = true, status = 200, blocked = false, duplicate = false, lateHold = false,
-  responseCost = 0, paused = false, changed = false, runStatus = 'COMPLETED' } = {}) {
+  responseCost = 0, recent = 0, daily = 0, http = 200, paused = false, changed = false, runStatus = 'COMPLETED' } = {}) {
   const { c, records, a } = assessment();
   Object.assign(c, { reconciled_at:observedAt, reconciled_queue_id:'queue-1',
     website_url:'https://granite.example',vertical:'commercial_office' });
@@ -288,7 +288,13 @@ function monidFixture(t, { known = false, people, price = 0, email = 'lee@granit
     process.env[key] = value;
   }
   let claimed = false;
-  const db = { connect() { throw new Error('unexpected connection'); }, async query(sql, args) {
+  const db = { async connect() {
+    return {release(){},async query(sql) {
+      if(sql.includes('FROM agent_log'))return {rows:[{recent,daily}]};
+      if(sql.includes('INSERT INTO agent_log'))return {rowCount:1};
+      assert.match(sql,/^(BEGIN|COMMIT|ROLLBACK|SELECT pg_advisory_xact_lock|SET LOCAL)/);
+    }};
+  }, async query(sql, args) {
     const rows = list => ({ rows:list,rowCount:list.length });
     if (/FROM scout_research_candidates/.test(sql)) return rows([c]);
     if (/FROM scout_candidate_maturity_records/.test(sql)) return rows(records);
@@ -315,6 +321,7 @@ function monidFixture(t, { known = false, people, price = 0, email = 'lee@granit
     requests.push({url,data,redirect:options.redirect});
     const card = { provider:'sft',endpoint:data.endpoint,price:{type:'PER_CALL',amount:{currency:'USD',value:price}} };
     if (url.endsWith('/inspect')) return Response.json(card);
+    if (http !== 200) return new Response('upstream body omitted', { status:http });
     const output = data.endpoint.endsWith('/enrich') ? { email,verified,employer:null } : { people:people ?? [person] };
     return Response.json({ ...card, status:runStatus, runId:'run-' + requests.length,
       providerResponse:{httpStatus:status},billing:{reportedCost:{currency:'USD',value:responseCost}},output });
@@ -355,6 +362,8 @@ for (const [name,params,count] of [
   assert.equal(x.requests.length,2);
 });
 for (const [name,params,calls] of [
+  ['HTTP 503',{http:503},2],['HTTP 429',{http:429},2],
+  ['minute limit',{recent:'3'},1],['daily limit',{daily:'30'},1],
   ['nonzero quote',{price:1},1],['nonzero billing',{responseCost:1},2],
   ['pre-contact hold',{blocked:true},0],['late hold',{lateHold:true},2],
   ['source drift',{changed:true},0],['provider outage',{status:503},2],
@@ -381,7 +390,15 @@ test('Monid denies unapproved budgets, providers, scopes and disabled operation'
     await assert.rejects(x.run());
   }
   Object.assign(x.auth,initial);
+  delete process.env.ANCHOR_MONID_API_KEY;
+  await assert.rejects(x.run(),{code:'monid_key_unavailable'});
   process.env.ANCHOR_MONID_ENABLED='false';
   await assert.rejects(x.run(),{code:'monid_disabled'});
   assert.equal(x.requests.length,0);
+});
+test('A provider no-match produces no address and never makes another run',async t=>{
+  const x=monidFixture(t,{known:true,status:404});
+  const receipt=await x.run();
+  assert.deepEqual(receipt.findings,[]);
+  assert.equal(x.requests.length,2);
 });
