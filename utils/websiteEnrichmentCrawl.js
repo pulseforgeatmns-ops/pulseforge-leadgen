@@ -199,6 +199,15 @@ class CrawlQueue {
     return true;
   }
 
+  enqueueReviewed(url) {
+    const existing = this.items.find(item => item.url === canonicalizeUrl(url));
+    if (!existing) return this.enqueue(url, CRAWL_PRIORITY.DISCOVERED);
+    if (existing.priority === CRAWL_PRIORITY.GUESSED) {
+      existing.priority = CRAWL_PRIORITY.DISCOVERED;
+      existing.seq = this.seq++;
+    }
+  }
+
   dequeue() {
     if (!this.items.length) return null;
     this.items.sort((a, b) => a.priority - b.priority || a.seq - b.seq);
@@ -291,6 +300,21 @@ async function crawlWebsite(domain, fetchPage, options = {}) {
         continue;
       }
 
+      // Search results are navigation hints only. Keep both original homepage
+      // checks and the same request, robots, redirect and page limits.
+      if (!preferredHost && options.anchorDeferredTenant === 10 &&
+          options.purpose === CRAWL_PURPOSE.FACILITY_BUYER_EVIDENCE &&
+          next.priority === CRAWL_PRIORITY.HOMEPAGE) {
+        const reviewed = require('../config/anchorReviewedSourcePaths.json');
+        const host = new URL(finalUrl).hostname;
+        if (Object.hasOwn(reviewed, normalizedDomain) &&
+            (host === normalizedDomain || host === 'www.' + normalizedDomain)) {
+          for (const { path } of reviewed[normalizedDomain].slice(0, 2)) {
+            if (!/^\/[a-z0-9_-]+(?:\/[a-z0-9_-]+)*(?:\.cfm)?$/i.test(path)) continue;
+            queue.enqueueReviewed('https://' + host + path);
+          }
+        }
+      }
       preferredHost = new URL(finalUrl).hostname;
       successfulPaths.add(new URL(next.url).pathname + new URL(next.url).search);
       pages.push({ url: finalUrl, text, status: response?.status || 200 });
