@@ -43,8 +43,15 @@ function governedVerticals(candidate, records) {
 // promotion loop. It cannot select other queue rows or create a CRM prospect.
 // The caller supplies a separately authorized provider port; tests use a
 // synthetic one. No scheduler invokes this entry point.
-async function runGovernedCandidate({ db, authority, provider, now = new Date(), isolated = false }) {
-  if (!db?.query || !db?.connect) throw Object.assign(new Error('governed_database_required'), { code: 'governed_database_required' });
+async function runGovernedCandidate(input) {
+  return assessOrRun(input,false);
+}
+async function previewGovernedMonidCandidate(db,authority) {
+  if(authority?.providers?.[0]!=='monid')throw Object.assign(Error('monid_required'),{code:'monid_required'});
+  return assessOrRun({db,authority},true);
+}
+async function assessOrRun({ db, authority, provider, now = new Date(), isolated = false }, previewOnly) {
+  if (!db?.query || (!previewOnly && !db?.connect)) throw Object.assign(new Error('governed_database_required'), { code: 'governed_database_required' });
   const monid = !isolated && authority?.providers?.[0] === 'monid';
   if (monid) authority = structuredClone(authority);
   if (isolated ? (authority?.providers?.length !== 1 || authority.providers[0] !== 'synthetic'
@@ -93,6 +100,7 @@ async function runGovernedCandidate({ db, authority, provider, now = new Date(),
       status: 'allowed' }, authority });
   if (!assessment.executionPermitted) throw Object.assign(new Error('governed_eligibility_blocked'),
     { code: 'governed_eligibility_blocked', assessment });
+  if(previewOnly)return {eligible:true,candidateId:String(candidate.id),queueId:String(queue.id)};
   const receiptStore = {
     async claim(receipt) {
       const result = await db.query(`INSERT INTO scout_candidate_execution_receipts
@@ -370,6 +378,7 @@ function startAnchorUnenrichedEnrichmentScheduler({ queueOnly = false, autonomou
 module.exports = {
   run,
   runGovernedCandidate,
+  previewGovernedMonidCandidate,
   startAnchorUnenrichedEnrichmentScheduler,
   _test: { ENRICHMENT_ELIGIBILITY_SQL, easternParts, scheduledWindowOpen, ANCHOR_PRIORITY_VERTICALS,
     DEFAULT_MAX_ATTEMPTS, governedVerticals },

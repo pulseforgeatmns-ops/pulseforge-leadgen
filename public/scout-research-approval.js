@@ -585,6 +585,44 @@
     });
   }
 
+  function setupInventory(endpoint) {
+    const review=$('inventoryReview'),revokeButton=$('inventoryRevoke'),status=$('inventoryResult');
+    async function submit(revoke) {
+      review.disabled=revokeButton.disabled=true;
+      let submitted=false;
+      try {
+        const days=Number($('inventoryDays').value);
+        if(!revoke && (!Number.isInteger(days) || days<1 || days>30)){
+          status.textContent='Choose a whole number of days from 1 through 30.';return;
+        }
+        const now=Date.now();
+        const request=revoke?{revoke:true}:{startsAt:new Date(now).toISOString(),expiresAt:new Date(now+days*86400000).toISOString()};
+        const {planHash,plan}=await call(endpoint+'inventory',request);
+        const s=plan?.scope;
+        if(!HEX64.test(planHash)||s?.purpose!=='anchor_inventory_monid_v1'||s.tenantId!=='10'
+          || (revoke?plan.type!=='anchor_inventory_revoked':(plan.type!=='anchor_inventory_approved'
+          ||s.costUSD!==0||s.bouncerCredits!==0||s.send!==false||s.crm!==false||s.perMinute!==3||s.per24Hours!==30
+          ||s.startsAt!==request.startsAt||s.expiresAt!==request.expiresAt)))throw Error('scope');
+        const pairs=revoke?[['Approval',plan.previousId,true]]:[['Start',utc(s.startsAt)],['End',utc(s.expiresAt)],
+          ['Per free tool','3 per minute, 30 in 24 hours'],['Cost','$0'],['Bouncer credits','0']];
+        pairs.push(['Release',s.revision,true],['Plan',planHash,true]);
+        const answer=await confirmDialog({title:revoke?'Revoke Anchor inventory approval?':'Allow free Anchor lookups?',
+          password:true,action:revoke?'Revoke':'Approve lookups',pairs,
+          description:revoke?'Stop future requests. An in-flight lookup may finish.':'Only eligible, reconciled Anchor businesses. No CRM changes or email sends.'});
+        if(!answer)return;
+        await call(endpoint+'confirm',{purpose:s.purpose,planHash,password:answer.password});
+        submitted=true;
+        const saved=await call(endpoint+'inventory',{...request,planHash});
+        if(saved.id!==planHash||saved.type!==plan.type)throw Error('receipt');
+        status.textContent=(revoke?'Revoked. ':'Approved for the reviewed release. Worker status must be checked separately. ')+saved.id;
+      }catch{
+        status.textContent=submitted?'Receipt uncertain. Check the approval before retrying.':'Review unavailable. Check the current approval, release and manager session.';
+      }finally{review.disabled=revokeButton.disabled=false;}
+    }
+    review.onclick=()=>submit(false);
+    revokeButton.onclick=()=>submit(true);
+  }
+
   function setupBedford(endpoint) {
     const review=$('bedfordReview'), result=$('bedfordResult');
     const close=$('bedfordClose');
@@ -733,6 +771,7 @@
     };
     if (scoped) {
       if ($('bedfordReview')) setupBedford(endpoint);
+      if ($('inventoryReview')) setupInventory(endpoint);
       if ($('intakeFile')) setupIntake(endpoint);
       preview.disabled = true;
       call(endpoint+'subjects',{}).then(subjects=>{

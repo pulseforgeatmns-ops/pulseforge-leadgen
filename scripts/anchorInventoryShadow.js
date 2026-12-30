@@ -30,7 +30,7 @@ async function run(pool) {
       WHERE i.tenant_id='10' AND e.tenant_id='10' AND e.program_id=$1 AND i.attempted_at IS NOT NULL
       ORDER BY i.attempted_at`,[program.id]);
     const first=history.filter(i=>i.status==='sent' && i.provider_message_id);
-    const next=await nextLookup(db,{id:'shadow',expiresAt:now.toISOString()},plan);
+    const next=await nextLookup(db,{id:'shadow',expiresAt:new Date(+now+600000).toISOString()},plan);
     return {...result,nextMonidEligible:!!next,program:{mode:program.mode,expiresAt:program.policy.expiresAt,
       expired:+now>=Date.parse(program.policy.expiresAt),dailyLimit:program.policy.dailyCap,
       totalRemaining:Math.max(0,program.policy.totalCap-counts.total),today:counts.today,

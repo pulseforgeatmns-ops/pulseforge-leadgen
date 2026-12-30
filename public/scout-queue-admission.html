@@ -16,6 +16,14 @@
   <h1>Scout inventory admission</h1>
   <p class="lead">Check the original sources and the mission before admitting a candidate. Each approval requires your password and applies to internal inventory only.</p>
   <aside class="boundary">Scout can research prospects for internal review only. Outreach and sending stay off.</aside>
+  <section class="card" id="inventoryPanel">
+    <h2>Anchor inventory</h2>
+    <p>Check eligible, reconciled businesses every five minutes. Only the two free Monid tools can run. A match stays pending independent verification. CRM changes, Bouncer credits and sending are outside this approval.</p>
+    <label>Days to authorize (1–30)<input type="number" min="1" max="30" step="1" value="1" id="inventoryDays"></label>
+    <button type="button" id="inventoryReview">Review free lookups</button>
+    <button type="button" id="inventoryRevoke">Revoke lookups</button>
+    <pre id="inventoryResult" aria-live="polite"></pre>
+  </section>
   <section class="card" id="bedfordPanel">
     <h2>Bedford commercial offices</h2>
     <p>Replace the five scheduled windows with one 15-minute run. Review the exact times and limits before confirming. Only the approved release can use this plan.</p>

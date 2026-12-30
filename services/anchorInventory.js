@@ -115,6 +115,15 @@ async function nextLookup(db,grant,plan) {
       routingAssessmentRef:H.routeRef(c,route),maturityAssessmentRef:route.maturityAssessmentRef,
       executionRef:grant.id,expiresAt:grant.expiresAt,providers:['monid'],sourceTypes:['provider_api'],
       objectives:['professional_role','business_contact_route'],providerCostUsd:{monid:0},maxSpendUsd:0,maxRequests:2};
+    // Run exactly the same read-only checks as the executor. A held row
+    // must neither consume provider quota nor starve later candidates.
+    try {
+      await require('../scoutUnenrichedEnrichmentAgent').previewGovernedMonidCandidate(db,authority);
+    } catch(error) {
+      if(['governed_eligibility_blocked','governed_queue_policy_or_identity',
+        'governed_candidate_not_reconciled'].includes(error.code)) continue;
+      throw error;
+    }
     return authority;
   }
   return null;
