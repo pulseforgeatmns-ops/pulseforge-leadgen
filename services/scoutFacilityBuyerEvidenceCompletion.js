@@ -190,7 +190,7 @@ function exceptionFailure(error) {
   return { reason: 'unknown_fetch_failure', retryable: false };
 }
 
-async function acquireFacilityBuyerEvidence(candidate, context, { fetchPage, reportOutcome = false } = {}) {
+async function acquireFacilityBuyerEvidence(candidate, context, { fetchPage, reportOutcome = false, anchorDeferredTenant } = {}) {
   let crawl = { attempts: 0, successfulPages: 0, failedPages: 0, partial: false };
   const finish = (outcome, result = null, reason = 'no_buyer_evidence_found', extra = {}) =>
     (reportOutcome === true ? { outcome, result, reason, crawl, ...extra } : result);
@@ -228,6 +228,7 @@ async function acquireFacilityBuyerEvidence(candidate, context, { fetchPage, rep
   };
 
   const { pages, errors, fetchCounts } = await crawlWebsite(domain, observedFetcher, {
+    anchorDeferredTenant,
     maxSuccessfulPages: 4,
     maxRequests: 8,
     purpose: CRAWL_PURPOSE.FACILITY_BUYER_EVIDENCE,
@@ -376,7 +377,11 @@ async function attemptBuyerEvidenceCompletionBeforeBouncer(db, record, {
         website_url: record.website_url,
         company: record.company,
         location: record.location,
-      }, admissionContext, { reportOutcome: true, ...(fetchPage ? { fetchPage } : {}) });
+      }, admissionContext, {
+        anchorDeferredTenant: Number(record.client_id) === 10 && Number(clientId) === 10 &&
+          Number(admissionContext.tenantId ?? 10) === 10 ? 10 : undefined,
+        reportOutcome: true, ...(fetchPage ? { fetchPage } : {}),
+      });
       telemetry.pagesFetched += Number(researchOutcome?.crawl?.attempts || 0);
     } catch (error) {
       if (isResearchProviderControlError(error)) {
