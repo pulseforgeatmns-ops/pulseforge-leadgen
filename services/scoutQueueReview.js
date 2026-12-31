@@ -97,7 +97,7 @@ async function replayPage(page,domain) {
   const web=require('./scoutCommercialEvidenceCollection');
   const url=web.validatedUrl(page.sourceUrl,domain);
   const res=await require('./scoutSourceFailure').read(web,url,
-    {timeoutMs:10000,responseBytes:256*1024},'source_replay');
+    require('./anchorSearchHttp').pageLimits,'source_replay');
   const {restoreReviewedSnapshot}=require('./scoutReviewedSnapshot');
   try {return originalCapture(restoreReviewedSnapshot(res.body,page) ?? res.body,page)}
   catch(error) {error.sourceFailure=require('./scoutSourceFailure').details('source_replay',error,res.status);throw error}

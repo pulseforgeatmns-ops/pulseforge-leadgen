@@ -55,3 +55,15 @@ for(const provider of ['exa','parallel'])test(provider+' returns only same-site 
     await assert.rejects(search(provider,domain,'Company','Bedford',fixture(),async()=>new Response('',{status:402})),/provider_402/);
   }finally{if(prev===undefined)delete process.env[key];else process.env[key]=prev;}
 });
+
+test('accept complete larger HTML and reject oversize even without a length header',async()=>{
+  const web=fixture();
+  let body='a'.repeat(300000);
+  web.httpsTransport=async(u,ip,limits)=>{
+    assert.equal(limits.responseBytes,2097152);
+    return {status:200,headers:{'content-type':'text/html'},body};
+  };
+  assert.equal((await capture(web,url,domain,()=>{})).html.length,300000);
+  body='a'.repeat(2097153);
+  await assert.rejects(capture(web,url,domain,()=>{}),/invalid_page/);
+});
