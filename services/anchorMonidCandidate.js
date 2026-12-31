@@ -194,12 +194,16 @@ function createMonidProvider({ db, candidate, authority, premisesKey, recheck })
       if (!Array.isArray(output?.people) || output.people.length > 10) deny('monid_search_shape');
       const matches = new Map();
       for (const p of output.people) {
-        if (!contactOk(p) || org(p.company) !== org(candidate.company)
+        // Keep ambiguous director observations for review, without treating a
+        // generic title as authority to enrich.
+        const observation=p?.title==='Director' && typeof p.name==='string' &&
+          NAME.test(p.name) && !EXCLUDE.test(p.name);
+        if ((!contactOk(p) && !observation) || org(p.company) !== org(candidate.company)
           || typeof p.location !== 'string' || p.location.match(CITY)?.[1]?.toLowerCase() !== city) continue;
         matches.set(org(p.name), { name:p.name, title:p.title });
       }
       const people = [...matches.values()];
-      selected = people.length === 1 ? people[0] : null;
+      selected = people.length === 1 && contactOk(people[0]) ? people[0] : null;
       // Multiple plausible contacts remain separate review findings. Never guess.
       return { ...result(people.map(p => finding(p, id))), stop: !selected };
     }
