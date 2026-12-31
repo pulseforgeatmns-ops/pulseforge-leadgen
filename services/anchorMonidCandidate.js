@@ -205,4 +205,132 @@ function createMonidProvider({ db, candidate, authority, premisesKey, recheck })
     return result([finding(selected, id, email)]);
   }};
 }
+// The eight-fit worker owns the claim. Never expose the transport or a
+// caller-supplied query, destination, endpoint or price to a queue request.
+async function researchFit(pool,domain) {
+  const worker=require('./anchorContactPolicy');
+  const job=await claimFit(pool,domain);
+  if(!job)return;
+  const {company,city,employer,expiresAt,check}=job;
+  try{
+    const search=await lookup(SEARCH,{description:
+      'Current facilities, operations, purchasing or general manager, school director, principal or owner responsible for the site at '+
+      company+' ('+employer+'), '+city+', New Hampshire, United States. Return full names, titles, employer and work location.'
+    },expiresAt,pool,()=>check('search'));
+    if(!Array.isArray(search.output?.people)||search.output.people.length>10)deny('monid_search_shape');
+    const person=worker.select(job,search.output.people.filter(contactOk));
+    if(!person)return await job.finish({status:'no_unique_local_buyer',search:search.id});
+    const [firstName,lastName]=person.name.split(' ');
+    const enriched=await lookup(ENRICH,{firstName,lastName,companyDomain:employer},expiresAt,pool,()=>check('enrich'));
+    const contact={...person,search:search.id,enrichment:enriched.id};
+    const email=worker.address(job,person,enriched.output);
+    if(!email || invalidOutreachEmailReason(email) || isPersonalEmailProviderDomain(employer) ||
+      isHostedBuilderDomain(employer))return await job.finish({...contact,status:'direct_address_missing'});
+    return await job.verify({...contact,email});
+  }catch(err){
+    await job.finish({status:/^monid_[a-z_]+$/.test(err.code)?err.code:'contact_held'});
+  }
+}
 module.exports = { validPlan, createMonidProvider, consumePermit };
+
+const verifierPermits=new WeakSet();
+module.exports.consumeFitVerifier=permit=>verifierPermits.delete(permit);
+const fitHash=v=>require('../packages/acquisition-mission/DailyOutboundPolicy').hash(v);
+const fitId=(domain,step)=>fitHash(['anchor_contact_v6','10',domain,step]);
+async function claimFit(pool,domain){
+  const T=require('./anchorContactTransfer');
+  if(!T.targets.includes(domain))deny('monid_scope');
+  const p=await T.receipt(pool);
+  if(!p || p.to!==process.env.RENDER_GIT_COMMIT)return;
+  const index=T.domains.indexOf(domain);
+  const id=fitHash([fitHash([T.key,'benchmark',index]),'anchor_search_result']);
+  const cohort=require('./anchorThirtyReview');
+  const current=async()=>{
+    const {contactResearch}=await require('./anchorSearchEvidence').list(pool);
+    if(!contactResearch.some(x=>x.id===id && x.domain===domain))deny('monid_fit_changed');
+    const row=(await cohort.cohort(pool))[index];
+    const origin=await require('./anchorReleaseTransfer').receipt(pool);
+    if(!row||row.client_id!==10||resolveOfficialEnrichmentDomain(row)!==domain||
+      cohort.fingerprint(row)!==origin.rows[index]||
+      require('./scoutFacilityBuyerEvidenceCompletion').readPendingContactResolution(row.notes)?.email ||
+      (await pool.query(`SELECT 1 FROM scout_research_candidates c JOIN scout_candidate_execution_receipts r
+       ON r.tenant_id=c.tenant_id AND c.id=ANY(r.candidate_ids) WHERE c.tenant_id='10'
+       AND c.reconciled_queue_id::text=$1 AND r.kind='enrichment' LIMIT 1`,[String(row.id)])).rowCount)deny('monid_fit_changed');
+    return row;
+  };
+  const row=await current();
+  const city=row.location.match(CITY)?.[1],company=row.company;
+  const policy=require('./anchorContactPolicy');
+  const employer=policy.employerFor(domain);
+  if(!city||!company||company.length>120||/[\r\n]/.test(company)||isPersonalEmailProviderDomain(employer)||
+    isHostedBuilderDomain(employer))deny('monid_company');
+  const expiresAt=new Date(Math.min(Date.parse(p.inventoryEnd),Date.parse(p.rampEnd))).toISOString();
+  guard(expiresAt);
+  const base={domain,index,queueId:row.id,source:id,approval:fitHash(p)};
+  async function record(step,data={}){
+    const saved=await pool.query(`INSERT INTO acquisition_outbound_events(id,tenant_id,event_type,payload)
+      VALUES($1,'10',$2,$3) ON CONFLICT DO NOTHING`,
+      [fitId(domain,step),'anchor_contact_'+step,{...base,...data}]);
+    if(saved.rowCount!==1)deny('monid_duplicate_attempt');
+  }
+  await record('claim');
+  const check=async step=>{await current();await record(step);};
+  const finish=data=>record('result',data);
+  async function verify(contact){
+    const {email}=contact;
+    const {GovernedOutboundStore}=require('./governedOutboundStore');
+    async function clear(){
+      await current();
+      const store=new GovernedOutboundStore(pool,'10');
+      const item={candidateId:String(row.id),queueId:String(row.id),domain,website:row.website_url,
+        company,location:row.location,email,companyId:''};
+      if((await pool.query('SELECT 1 FROM prospects WHERE lower(email)=$1 LIMIT 1',[email])).rowCount ||
+        await store.suppression(item) || await store.preContactSuppression(item,{unenrichedQueue:true}))
+        deny('monid_suppression');
+    }
+    await clear();
+    if(process.env.BOUNCER_ENABLED!=='true'||!process.env.BOUNCER_API_KEY?.trim()||
+      getResearchBudgetScope())deny('monid_verification_unavailable');
+    const spend=require('../utils/apiSpendControl');
+    const start=Date.now();
+    // Each reservation is permanent even on network failure or process restart.
+    await record('bouncer',{recipient:fitHash(email)});
+    const permit={};
+    verifierPermits.add(permit);
+    try {assertResearchProviderAllowed('bouncer','10',permit);}
+    finally {verifierPermits.delete(permit);}
+    const {raw,response}=await require('../utils/bouncerSpend').meteredBouncerEmailVerify({
+      tenantId:'10',email,apiKey:process.env.BOUNCER_API_KEY,signal:AbortSignal.timeout(12000),
+      spend:{...spend,db:pool,reserveApiCall:m=>spend.reserveApiCall(m,{db:pool,existingSchemaOnly:true})},
+      fetchImpl:async(url,opts)=>{
+        await clear();
+        await record('bouncer_request',{recipient:fitHash(email)});
+        return fetch(url,{...opts,redirect:'error'});
+      }
+    });
+    const ok=response.ok && policy.deliverable(raw,email);
+    const verifiedAt=new Date().toISOString();
+    const proof={email,status:ok?'deliverable':'unknown',verifiedAt};
+    await pool.query(`INSERT INTO verifier_call_log(vendor,email,status,response_payload,duration_ms)
+      VALUES('bouncer',$1,$2,$3,$4)`,[email,ok?'valid':'unknown',proof,Date.now()-start]);
+    if(!ok)return finish({...contact,status:'verification_held'});
+    await clear();
+    await finish({...contact,verifiedAt,provider:'bouncer',status:'verified_pending_admission'});
+  }
+  return {company,city,domain,employer,expiresAt,check,finish,verify};
+}
+async function runFit(pool){
+  const T=require('./anchorContactTransfer');
+  const p=await T.receipt(pool);
+  if(!p||p.to!==process.env.RENDER_GIT_COMMIT)return;
+  const {rows}=await pool.query("SELECT id FROM acquisition_outbound_events WHERE tenant_id='10' AND event_type='anchor_contact_claim'");
+  const seen=new Set(rows.map(x=>x.id));
+  if(T.targets.every(d=>seen.has(fitId(d,'claim'))))return;
+  if((await pool.query(`SELECT 1 FROM agent_log WHERE client_id=10 AND agent_name='scout_monid'
+    AND action='reserve_free_run' AND ran_at>=now()-interval '24 hours' GROUP BY payload->>'tool'
+    HAVING count(*)>=30 OR count(*) FILTER(WHERE ran_at>=now()-interval '1 minute')>=3`)).rowCount)return;
+  const {contactResearch}=await require('./anchorSearchEvidence').list(pool);
+  const next=contactResearch.find(x=>T.targets.includes(x.domain)&&!seen.has(fitId(x.domain,'claim')));
+  if(next)await researchFit(pool,next.domain);
+}
+module.exports.runFit=runFit;

@@ -814,7 +814,7 @@
             const {results,contactResearch=[]}=await call(endpoint+'search-results',{});
             const priority=new Map(contactResearch.map((x,i)=>[x.id,i]));
             results.sort((a,b)=>(priority.get(a.id)??100)-(priority.get(b.id)??100));
-            panel.replaceChildren(el('p',null,results.filter(x=>x.index!==null).length+' of 30 reviewed. '+contactResearch.length+' ready for contact research. Business fit requires independent site evidence. Separate admission required before outreach.'),
+            panel.replaceChildren(el('p',null,results.filter(x=>x.index!==null).length+' of 30 reviewed. '+contactResearch.length+' business fits. '+results.filter(x=>x.qualification?.published).length+' in Emmett review. Admission is required before sending.'),
               table(['Business','Admission check','Business fit','Contact research','Outreach','Review'],results.map(({id,domain,reason,qualification:q})=>{
                 const action=el('button',{type:'button'},'Replay sources');
                 action.onclick=async()=>{
@@ -849,10 +849,10 @@
         try {
           const {plan:p,planHash}=await call(endpoint+'transfer',{});
           if(!HEX64.test(planHash)||p.tenant!=='10'||p.actor!=='33'||p.count!==30||
-            p.purpose!=='anchor_qualification_transfer_v5'||!p.freeOnly||p.perProvider24h!==30||p.from===p.to)throw Error('scope');
-          const answer=await confirmDialog({title:'Resume Scout and Emmett for Anchor?',action:'Confirm transfer',
-            password:true,description:'Keep all attempts, holds, sender stops and original expiry. Confirm both accounts have free credits only with no overage or automatic reload. Scout rechecks the same 30 using saved URLs and fresh official pages only. The 12 prior holds remain. No new provider searches for this recheck. Existing eligible inventory continues once per record. Up to 30 searches per provider per rolling day, four public pages per business. No paid verification or automatic admission.',
-            pairs:[['Sender',p.sender],['Ramp ends',utc(p.rampEnd)],['Inventory ends',utc(p.inventoryEnd)],
+            p.purpose!=='anchor_contact_transfer_v6'||p.targets?.length!==8||p.bouncerCredits!==8||p.autoAdmit!==false||p.maxSpendUsd!==0||!p.freeOnly||p.perProvider24h!==30||p.from===p.to)throw Error('scope');
+          const answer=await confirmDialog({title:'Research eight Anchor decision makers?',action:'Confirm transfer',
+            password:true,description:'Preserve all prior attempts, stops, limits and end dates. Keep Exa and Parallel free only. No benchmark replay. Authorize one free Monid search and enrichment per listed business and up to one confirmed free Bouncer verification each (eight total). Confirm no paid balance, overage or automatic reload will be used. Verified contacts enter Emmett review. No automatic CRM admission or new send permission.',
+            pairs:[['Sites',p.targets.join(', ')],['Sender',p.sender],['Ramp ends',utc(p.rampEnd)],['Inventory ends',utc(p.inventoryEnd)],
               ['Limits','879 total including follow-ups, up to 50 per weekday, 9 minutes apart'],
               ['Monid','Free only, 3 per minute and 30 per 24 hours per tool'],
               ['From',p.from,true],['To',p.to,true],['Plan',planHash,true]]});

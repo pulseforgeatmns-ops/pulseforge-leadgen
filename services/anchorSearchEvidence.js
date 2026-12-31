@@ -3,7 +3,7 @@
 // No CRM, verification, admission, scheduling or dispatch authority.
 const {hash,transaction}=require('./scoutBoundedAcquisitionBudget');
 const {need}=require('./anchorV3');
-const T=require('./anchorQualificationTransfer');
+const T=require('./anchorContactTransfer');
 const fresh=require('../utils/freshConfirmation');
 const review=require('./scoutQueueReview');
 const admission=require('./scoutQueueAdmission');
@@ -80,7 +80,40 @@ async function list(pool){
   const ids=new Set(saved.rows.map(r=>r.id));
   const results=rows.map(({id,payload:p})=>({id,domain:p.domain,index:p.index,qualification:qualification(p),
     reason:ids.has(marker(id))?'evidence_attached_pending_admission':p.reason}));
-  return {results,contactResearch:worklist(results)};
+  const contactResearch=worklist(results);
+  const transfer=await T.receipt(pool);
+  const tasks=await pool.query("SELECT id,payload FROM acquisition_outbound_events WHERE tenant_id='10' AND event_type='anchor_contact_result'");
+  const policyHash=require('../packages/acquisition-mission/DailyOutboundPolicy').hash;
+  for(const task of contactResearch){
+    const record=tasks.rows.find(x=>x.id===policyHash(['anchor_contact_v6','10',task.domain,'result']))?.payload;
+    if(!record || record.source!==task.id || record.domain!==task.domain || record.approval!==policyHash(transfer))continue;
+    const q=results.find(r=>r.id===task.id).qualification;
+    q.contact=record.status.replaceAll('_',' ');
+    q.person=record.name;
+    q.role=record.title;
+    if(record.status==='verified_pending_admission' && record.provider==='bouncer' &&
+      Date.parse(record.verifiedAt)<=now && now-Date.parse(record.verifiedAt)<=30*86400000){
+      const store=new (require('./governedOutboundStore').GovernedOutboundStore)(pool,'10');
+      const row=subjects[record.index];
+      if(!row || row.id!==record.queueId || T.domains[record.index]!==task.domain ||
+        (await pool.query('SELECT 1 FROM prospects WHERE lower(email)=$1 LIMIT 1',[record.email])).rowCount ||
+        await store.suppression({candidateId:String(row.id),queueId:String(row.id),domain:task.domain,
+          company:row.company,location:row.location,companyId:'',email:record.email})){
+        q.contact='held for review';continue;
+      }
+      q.published=record.email;
+      q.outreach='Emmett review · admission required';
+    }
+  }
+  return {results,contactResearch};
+}
+async function emmettIntake(pool){
+  const t=await T.receipt(pool);
+  if(!t || t.to!==process.env.RENDER_GIT_COMMIT)return [];
+  const {results}=await list(pool);
+  return results.filter(r=>r.qualification?.published && r.qualification?.business==='qualified')
+    .map(r=>({source:r.id,domain:r.domain,person:r.qualification.person,role:r.qualification.role,
+      email:r.qualification.published,status:'pending_admission'}));
 }
 async function attach(pool,actor,{id,planHash}){
   need(actor?.id==='33' && actor.role==='manager' && actor.sessionId && /^[a-f0-9]{64}$/.test(id),'anchor_search_actor');
@@ -114,4 +147,4 @@ async function attach(pool,actor,{id,planHash}){
     return {planHash,review:spec,admitted:false};
   });
 }
-module.exports={list,attach,prepare};
+module.exports={list,attach,prepare,emmettIntake};
