@@ -60,8 +60,7 @@ async function current(db){
 }
 async function list(pool){
   const {now}=await current(pool);
-  const {assess,worklist}=require('./anchorCommercialQualification');
-  const reviewData=require('../config/anchorBusinessReview.json');
+  const {readDecision,worklist}=require('./anchorCommercialQualification');
   const cohort=require('./anchorThirtyReview');
   const originals=await require('./anchorReleaseTransfer').receipt(pool);
   const subjects=await cohort.cohort(pool);
@@ -71,16 +70,8 @@ async function list(pool){
     const row=subjects[p.index];
     const state=plan.find(x=>x.id===String(p.queueId))?.state;
     const blocked=!row || row.id!==p.queueId || p.domain!==T.domains[p.index] ||
-      cohort.fingerprint(row)!==originals.rows[p.index] || state!=='qualification_evidence_deferred' ||
-      !['research_exhausted','premises_unverified','source_unavailable','prior_review_hold'].includes(p.reason);
-    const record=reviewData.records[p.index];
-    const decision=assess(row,row && resolveOfficialEnrichmentDomain(row),record,reviewData.reviewedOn,now,
-      blocked || (p.reason==='prior_review_hold' && !record?.hold));
-    if(p.branchReview?.reason==='operating status review')return p.branchReview;
-    if(!blocked && !record?.hold && p.reason!=='prior_review_hold' && decision.reason==='refresh sources' &&
-       p.branchReview?.business==='qualified' && p.sources?.some(x=>x.final===p.branchReview.sources?.[0] &&
-         Date.parse(x.at)<=now && now-Date.parse(x.at)<=30*86400000))return p.branchReview;
-    return decision;
+      cohort.fingerprint(row)!==originals.rows[p.index] || state!=='qualification_evidence_deferred';
+    return readDecision(p,row,row&&resolveOfficialEnrichmentDomain(row),now,blocked);
   }
   const {rows}=await pool.query(`SELECT id,payload FROM acquisition_outbound_events
     WHERE tenant_id='10' AND event_type='anchor_search_result' AND payload->>'transfer'=$1

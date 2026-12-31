@@ -814,8 +814,8 @@
             const {results,contactResearch=[]}=await call(endpoint+'search-results',{});
             const priority=new Map(contactResearch.map((x,i)=>[x.id,i]));
             results.sort((a,b)=>(priority.get(a.id)??100)-(priority.get(b.id)??100));
-            panel.replaceChildren(el('p',null,results.filter(x=>x.index!==null).length+' of 30 reviewed. '+contactResearch.length+' ready for contact research. Published addresses are unverified. Separate admission required before outreach.'),
-              table(['Business','Prior result','Business fit','Contact research','Outreach','Review'],results.map(({id,domain,reason,qualification:q})=>{
+            panel.replaceChildren(el('p',null,results.filter(x=>x.index!==null).length+' of 30 reviewed. '+contactResearch.length+' ready for contact research. Business fit requires independent site evidence. Separate admission required before outreach.'),
+              table(['Business','Admission check','Business fit','Contact research','Outreach','Review'],results.map(({id,domain,reason,qualification:q})=>{
                 const action=el('button',{type:'button'},'Replay sources');
                 action.onclick=async()=>{
                   action.disabled=true;
