@@ -77,11 +77,17 @@
       "street": "2 Upjohn Street",
       "activity": "dining hours",
       "urls": [
-        "https://locations.carrabbas.com/new-hampshire/bedford/2-upjohn-street"
+        "https://locations.carrabbas.com/new-hampshire/bedford/2-upjohn-street",
+        "https://portal.clubrunner.ca/2908/stories"
       ],
       "city": "Bedford",
       "state": "NH",
-      "zip": "03110"
+      "zip": "03110",
+      "contact": {
+        "name": "Rick Macklin",
+        "role": "managing partner",
+        "confirmRole": true
+      }
     },
     {
       "name": "Krispy Krunchy Chicken",
@@ -131,10 +137,15 @@
       "street": "393 Route 101",
       "activity": "Bedford ordering page",
       "urls": [
-        "https://murphystaproom.com/order/murphys-taproom-bedford-393-route-101"
+        "https://murphystaproom.com/order/murphys-taproom-bedford-393-route-101",
+        "https://murphystaproom.com/about"
       ],
       "city": "Bedford",
-      "state": "NH"
+      "state": "NH",
+      "contact": {
+        "name": "Keith Murphy",
+        "role": "owner"
+      }
     },
     {
       "name": "St. Peter's Home",
@@ -210,11 +221,17 @@
       "street": "201 Jack Lovering Drive",
       "activity": "school registration and directory",
       "urls": [
-        "https://mclaughlin.mansd.org/"
+        "https://mclaughlin.mansd.org/",
+        "https://mclaughlin.mansd.org/o/mclaughlin/article/1657411"
       ],
       "city": "Manchester",
       "state": "NH",
-      "zip": "03109"
+      "zip": "03109",
+      "contact": {
+        "name": "Kelly Williams",
+        "role": "principal",
+        "confirmRole": true
+      }
     },
     {
       "name": "The Learning Tree",
@@ -224,11 +241,17 @@
       "activity": "school explicitly lists both sites",
       "urls": [
         "https://www.thelearningtreenh.com/contact-us-2/",
-        "https://www.thelearningtreenh.com/"
+        "https://www.thelearningtreenh.com/",
+        "https://www.dnb.com/contact-directory/contact-profile.bibinaz-pirayesh.023dd201358b2bb9113d0cedcd030b80.html"
       ],
       "city": "Londonderry",
       "state": "NH",
-      "zip": "03053"
+      "zip": "03053",
+      "contact": {
+        "name": "Bibinaz Pirayesh",
+        "role": "owner",
+        "confirmRole": true
+      }
     },
     {
       "name": "Mount Saint Mary Early Childhood Center",

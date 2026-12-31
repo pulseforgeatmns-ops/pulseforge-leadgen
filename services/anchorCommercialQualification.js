@@ -30,8 +30,8 @@ function assess(row,domain,record,reviewedOn,now,blocked=false){
      !/^\d/.test(site[1])||street(site[1])!==street(record.street)||record.zip && site[3]!==record.zip)
     return held('branch or unit mismatch');
   const c=record.contact;
-  const relevant=!!c && roles.has(c.role) && /^[\p{L}'-]{2,}(?: [\p{L}'-]{2,})+$/u.test(c.name);
-  const next=!relevant?'research decision maker':!c.email?'find named address':
+  const relevant=!!c && !c.confirmRole && roles.has(c.role) && /^[\p{L}'-]{2,}(?: [\p{L}'-]{2,})+$/u.test(c.name);
+  const next=c?.confirmRole?'confirm current role':!relevant?'research decision maker':!c.email?'find named address':
     c.email.split('@')[1]!==domain?'review alternate email domain':'verify published email';
   return {business:'qualified',scope:row.vertical==='restaurant'?'front of house only':row.vertical,
     contact:next,person:c?.name,role:c?.role,published:relevant?c.email:undefined,
@@ -83,7 +83,7 @@ function fromPages(row,domain,pages,now){
 }
 // A separate worklist for the manager. It cannot supply a send or provider grant.
 function worklist(results){
-  const rank=['verify published email','review alternate email domain','find named address','research decision maker'];
+  const rank=['verify published email','review alternate email domain','find named address','confirm current role','research decision maker'];
   const counts=new Map();
   for(const {domain} of results)counts.set(domain,(counts.get(domain)||0)+1);
   return results.filter(({index,domain,qualification:q})=>Number.isInteger(index) && index>=0 && index<30 &&
