@@ -1,7 +1,7 @@
 'use strict';
 const {hash}=require('../packages/acquisition-mission/DailyOutboundPolicy');
 const {resolveOfficialEnrichmentDomain}=require('../utils/canonicalEmailEligibility');
-const T=require('./anchorSearchTransfer');
+const T=require('./anchorSearchResumeTransfer');
 const original=require('./anchorReleaseTransfer');
 const review=require('./anchorThirtyReview');
 const net=require('./anchorSearchHttp');
@@ -63,7 +63,8 @@ async function cycle(db,p,prior) {
   }
   await check();
   const seen=await db.query("SELECT id,event_type FROM acquisition_outbound_events WHERE tenant_id='10' AND event_type IN ('anchor_search_claim','anchor_search_stop','anchor_search_result')");
-  if(seen.rows.some(x=>x.event_type==='anchor_search_stop'))return;
+  const resolved=hash([hash([p.resumes,'benchmark',0]),'anchor_search_stop']);
+  if(seen.rows.some(x=>x.event_type==='anchor_search_stop' && x.id!==resolved))return;
   const ids=new Set(seen.rows.map(x=>x.id));
   const quota=await db.query("SELECT count(*) AS n FROM acquisition_outbound_events WHERE tenant_id='10' AND event_type='anchor_search_claim' AND (payload->>'reserved')='true' AND created_at>=now()-interval '24 hours'");
   if(Number(quota.rows[0].n)>=30)return;

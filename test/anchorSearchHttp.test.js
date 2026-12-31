@@ -41,6 +41,14 @@ for(const provider of ['exa','parallel'])test(provider+' returns only same-site 
       assert.equal(endpoint,provider==='exa'?'https://api.exa.ai/search':'https://api.parallel.ai/v1/search');
       assert.equal(opts.redirect,'error');
       assert.equal(opts.headers['x-api-key'],'fixture');
+      const body=JSON.parse(opts.body);
+      if(provider==='parallel'){
+        assert.deepEqual(Object.keys(body).sort(),['advanced_settings','objective','search_queries']);
+        assert.deepEqual(body.advanced_settings,{max_results:5});
+        assert.equal(body.search_queries.length,1);
+        assert.match(body.search_queries[0],/^site:company\.org Bedford NH/);
+        assert.notEqual(body.objective,body.search_queries[0]);
+      }else assert.equal(body.numResults,5);
       return Response.json({results:[{url,text:'do not trust'},{url},{url:'https://unrelated.org/'}]});
     });
     assert.deepEqual(result,[url]);
