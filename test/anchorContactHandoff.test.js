@@ -1,0 +1,85 @@
+'use strict';
+const test=require('node:test'),assert=require('node:assert/strict');
+const policy=require('../services/anchorContactPolicy');
+const job={domain:'trinity-hs.org',employer:'trinity-hs.org',city:'Manchester',company:'Trinity High School'};
+const person={name:'Jane Doe',title:'Director of Facilities',company:job.company,location:'Manchester, NH'};
+const email='jdoe@trinity-hs.org';
+const proof={email,status:'deliverable',domain:{acceptAll:'no',disposable:'no'},account:{role:'no'}};
+test('require a unique relevant professional at the local employer',()=>{
+  assert.equal(policy.select(job,[person]).name,person.name);
+  for(const override of [{location:'Manchester, CT'},{company:'Other School'},{title:'Director of Athletics'},{title:'Former Facilities Director'}])
+    assert.equal(policy.select(job,[{...person,...override}]),null);
+  assert.equal(policy.select(job,[person,{...person,name:'Jan Doe'}]),null);
+  assert.equal(policy.employerFor('locations.carrabbas.com'),'carrabbas.com');
+  assert.equal(policy.employerFor('manchester.unh.edu'),'unh.edu');
+});
+test('no guessing, shared inboxes, cross-company or catch-all verification',()=>{
+  assert.equal(policy.address(job,person,{email,verified:false}),email);
+  for(const address of ['admin@trinity-hs.org','jdoe@other.org','other@trinity-hs.org',null])
+    assert.equal(policy.address(job,person,{email:address,verified:true}),null);
+  assert.equal(policy.deliverable(proof,email),true);
+  for(const override of [{status:'unknown'},{reason:'accept_all'},{domain:{acceptAll:'yes'}},{account:{role:'yes'}},{email:'unbound'}])
+    assert.equal(policy.deliverable({...proof,...override},email),false);
+});
+function harness(){
+  const log=new Map(),calls=[];
+  const row={id:'row',company:job.company,client_id:10,location:'Manchester, NH'};
+  const hash=x=>JSON.stringify(x);
+  const id=hash([hash(['k','benchmark',0]),'anchor_search_result']);
+  const p={to:'rev',inventoryEnd:new Date(Date.now()+600000).toISOString(),rampEnd:new Date(Date.now()+600000).toISOString()};
+  const db={query:async(sql,args)=>{
+    if(sql.includes('INSERT INTO acquisition_outbound_events')){
+      if(log.has(args[0]))return {rowCount:0};
+      log.set(args[0],args[2]);
+      return {rowCount:1};
+    }
+    if(sql.includes('SELECT id FROM acquisition_outbound_events'))return {rows:[...log.keys()].map(id=>({id}))};
+    if(sql.includes('AS recent'))return {rows:[{recent:0,daily:0}]};
+    if(sql.includes('INSERT INTO'))return {rowCount:1};
+    return {rowCount:0,rows:[]};
+  }};
+  const state={calls,log,db,price:0,block:false};
+  const deps={
+    './anchorContactPolicy':policy,
+    './anchorContactTransfer':{targets:[job.domain],domains:[job.domain],key:'k',receipt:async()=>p},
+    './anchorThirtyReview':{cohort:async()=>[row],fingerprint:()=>1},
+    './anchorReleaseTransfer':{receipt:async()=>({rows:[1]})},
+    './anchorSearchEvidence':{list:async()=>({contactResearch:[{id,domain:job.domain}]})},
+    './scoutFacilityBuyerEvidenceCompletion':{readPendingContactResolution:()=>null},
+    './governedOutboundStore':{GovernedOutboundStore:class {async suppression(){return state.block;}async preContactSuppression(){return false;}}},
+    './scoutBoundedAcquisitionBudget':{transaction:(db,fn)=>fn(db)},
+    '../packages/acquisition-mission/DailyOutboundPolicy':{hash},
+    '../utils/anchorResearchProviderPause':{assertResearchProviderAllowed:()=>{}},
+    './anchorTriggerEventResearchBudget':{getResearchBudgetScope:()=>null},
+    '../utils/canonicalEmailEligibility':{resolveOfficialEnrichmentDomain:()=>job.domain,isPersonalEmailProviderDomain:()=>false,isHostedBuilderDomain:()=>false},
+    '../utils/emailGuard':{invalidOutreachEmailReason:()=>false},
+    '../utils/apiSpendControl':{},
+    '../utils/bouncerSpend':{meteredBouncerEmailVerify:async o=>{
+      await o.fetchImpl('verifier',{});return {response:{ok:true},raw:proof};
+    }}
+  };
+  const simulated=async(url,opt)=>{
+    if(url==='verifier'){calls.push('verify');return {};}
+    const {endpoint,input}=JSON.parse(opt.body);
+    if(input)calls.push(endpoint);
+    return {status:200,json:async()=>({provider:'sft',endpoint,price:{type:'PER_CALL',amount:state.price,currency:'USD'},
+      billing:{actualCost:0,currency:'USD'},runId:'fixture',status:'COMPLETED',providerResponse:{httpStatus:200},
+      output:endpoint.endsWith('enrich')?{email,verified:false}:{people:[person]}})};
+  };
+  const m={};
+  const src=require('node:fs').readFileSync(require.resolve('../services/anchorMonidCandidate'),'utf8');
+  new Function('module','require','fetch','process',src)(m,n=>deps[n]||require(n),simulated,{env:{
+    RENDER_GIT_COMMIT:'rev',ANCHOR_MONID_API_KEY:'monid_live_'+('x'.repeat(20)),ANCHOR_MONID_ENABLED:'true',BOUNCER_ENABLED:'true',BOUNCER_API_KEY:'test'}});
+  return {...{state},run:()=>m.exports.runFit(db)};
+}
+test('a retry cannot re-spend and only verified proof creates a pending admission',async()=>{
+  const {run,state}=harness();
+  await run();await run();
+  assert.deepEqual(state.calls,['/free/people/search-by-description','/free/people/enrich','verify']);
+  assert.equal([...state.log.values()].at(-1).status,'verified_pending_admission');
+});
+test('nonzero quote stops before submission and suppression stops before Bouncer',async()=>{
+  const a=harness();a.state.price=1;await a.run();assert.equal(a.state.calls.length,0);
+  const b=harness();b.state.block=true;await b.run();assert.equal(b.state.calls.length,2);
+  assert.equal([...b.state.log.values()].at(-1).status,'monid_suppression');
+});

@@ -31,6 +31,8 @@ function assertResearchProviderAllowed(provider, explicitTenant, permit) {
   const tenants = values.map(normalize);
   if (!tenants.length || tenants.some(value => value === null)) reject('research_provider_tenant_required');
   if (new Set(tenants).size !== 1) reject('research_provider_tenant_mismatch');
+  if (tenants[0] === '10' && provider === 'bouncer' && permit &&
+    require('../services/anchorMonidCandidate').consumeFitVerifier(permit)) return;
   if (tenants[0] === '10' && provider === 'monid') {
     if (!permit || !require('../services/anchorMonidCandidate').consumePermit(permit))
       reject('anchor_research_provider_paused');

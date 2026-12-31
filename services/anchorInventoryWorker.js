@@ -118,7 +118,10 @@ function schedule(pool,logger=console) {
     try {await run(pool);await require('./anchorThirtyReview').run(pool);await require('./anchorSearchWorker').run(pool);}
     catch(err) {
       if(err.code!=='anchor_inventory_inactive')logger.error('[anchor-inventory]',String(err.code||'worker_held').slice(0,80));
-    } finally {busy=false;}
+    }
+    try {await require('./anchorMonidCandidate').runFit(pool);}
+    catch(err){logger.error('[anchor-contact]',String(err.code||'contact_held').slice(0,80));}
+    finally {busy=false;}
   };
   timer=setInterval(tick,60000);
   timer.unref();

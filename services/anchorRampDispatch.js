@@ -235,7 +235,13 @@ async function tick(pool,program,adapters) {
   await store.expire(budget.day);
   const promoted=await promote(pool,program,g,budget.day);
   if(promoted)return {sent:0,mode:'shadow',programId:promoted.id};
-  if(program.id===grant.ROOT)return {sent:0,halted:'verified_inventory_shortfall',budget};
+  if(program.id===grant.ROOT){
+    // Verified contact intake is upstream of the immutable READY mission.
+    // Never dispatch a queue entry directly or construct a review for it.
+    const intake=await require('./anchorSearchEvidence').emmettIntake(pool);
+    return {sent:0,halted:intake.length?'contact_admission_required':'verified_inventory_shortfall',
+      ...(intake.length?{pendingAdmission:intake.length}:{}),budget};
+  }
   return null;
 }
 module.exports={thread,tick,activate,reviewable};
