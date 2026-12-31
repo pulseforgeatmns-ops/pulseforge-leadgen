@@ -21,7 +21,9 @@ test('no guessing, shared inboxes, cross-company or catch-all verification',()=>
   for(const override of [{status:'unknown'},{reason:'accept_all'},{domain:{acceptAll:'yes'}},{account:{role:'yes'}},{email:'unbound'}])
     assert.equal(policy.deliverable({...proof,...override},email),false);
 });
-function harness(){
+function harness(trinity=false){
+  const job=trinity?{domain:'trinity-hs.org',company:'Trinity High School'}:{domain:'manchester.unh.edu',company:'University of New Hampshire at Manchester'};
+  const email=trinity?'tmanager@trinity-hs.org':'jdoe@unh.edu';
   const log=new Map(),calls=[];
   const row={id:'row',company:job.company,client_id:10,location:'Manchester, NH'};
   const hash=x=>JSON.stringify(x);
@@ -41,8 +43,10 @@ function harness(){
   const state={calls,log,db,price:0,block:false};
   const deps={
     './anchorContactPolicy':policy,
+    './anchorOfficialDirectory':{read:async()=>({source:{digest:'directory'},assessment:state.ambiguous?null:
+      {person:{name:'Test Manager',title:'Facilities Manager'},decisions:[]}})},
     './anchorBuyerRole':require('../services/anchorBuyerRole'),
-    './anchorRoleReplay':{runs:{[job.domain]:'saved'},targets:[job.domain],domains:[job.domain],key:'k',receipt:async()=>p},
+    './anchorDirectoryGrant':{runs:{[job.domain]:'saved'},targets:[job.domain],domains:[job.domain],key:'k',receipt:async()=>p},
     './anchorThirtyReview':{cohort:async()=>[row],fingerprint:()=>state.stale?2:1},
     './anchorReleaseTransfer':{receipt:async()=>({rows:[1]})},
     './anchorSearchEvidence':{list:async()=>({contactResearch:[{id,domain:job.domain}]})},
@@ -56,7 +60,7 @@ function harness(){
     '../utils/emailGuard':{invalidOutreachEmailReason:()=>false},
     '../utils/apiSpendControl':{},
     '../utils/bouncerSpend':{meteredBouncerEmailVerify:async o=>{
-      await o.fetchImpl('verifier',{});return {response:{ok:true},raw:proof};
+      await o.fetchImpl('verifier',{});return {response:{ok:true},raw:{...proof,email}};
     }}
   };
   const simulated=async(url,opt)=>{
@@ -70,6 +74,7 @@ function harness(){
     }
     const {endpoint,input}=JSON.parse(opt.body);
     if(input){
+      if(trinity)assert.deepEqual(input.body,{firstName:'Test',lastName:'Manager',companyDomain:'trinity-hs.org'});
       calls.push(endpoint);
       assert.equal(JSON.parse(opt.body).maxCost,0);
       assert.ok(opt.headers['Idempotency-Key']);
@@ -117,4 +122,13 @@ test('timeout records a sanitized diagnostic without retry or verification',asyn
   const receipt=[...a.state.log.values()].at(-1);
   assert.deepEqual(receipt.diagnostic,{stage:'submit',http:408,runId:'timeout-1',state:'TIMED_OUT'});
   assert.equal(receipt.status,'monid_run_timeout');
+});
+
+test('directory conflict consumes nothing and unique resolution is attempted once',async()=>{
+  const a=harness(true);a.state.ambiguous=true;await a.run();
+  assert.deepEqual(a.state.calls,[]);
+  assert.equal([...a.state.log.values()].at(-1).status,'directory_unresolved');
+  const b=harness(true);await b.run();await b.run();
+  assert.deepEqual(b.state.calls,['/free/people/enrich','verify']);
+  assert.equal([...b.state.log.values()].at(-1).status,'verified_pending_admission');
 });

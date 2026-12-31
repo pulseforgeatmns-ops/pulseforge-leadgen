@@ -814,7 +814,7 @@
             const {results,contactResearch=[]}=await call(endpoint+'search-results',{});
             const priority=new Map(contactResearch.map((x,i)=>[x.id,i]));
             results.sort((a,b)=>(priority.get(a.id)??100)-(priority.get(b.id)??100));
-            panel.replaceChildren(el('p',null,results.filter(x=>x.index!==null).length+' of 30 reviewed. '+contactResearch.length+' business fits. '+results.filter(x=>x.qualification?.published).length+' in Emmett review. Admission is required before sending.'),
+            panel.replaceChildren(el('p',null,results.filter(x=>x.index!==null).length+' of 30 reviewed. '+contactResearch.length+' business fits. '+results.filter(x=>x.qualification?.admitted).length+' admitted to Emmett’s queue. '+results.filter(x=>x.qualification?.published&&!x.qualification.admitted).length+' in Emmett review. Admission is required before sending.'),
               table(['Business','Admission check','Business fit','Contact research','Outreach','Review'],results.map(({id,domain,reason,qualification:q})=>{
                 const action=el('button',{type:'button'},'Replay sources');
                 action.onclick=async()=>{
@@ -832,11 +832,31 @@
                   }catch{action.textContent='Held. Check current record and sources.';}
                   finally{action.disabled=false;}
                 };
+                const canAdmit=q?.published&&!q.admitted&&q.business==='qualified';
+                if(canAdmit){
+                  action.textContent='Admit to Emmett';
+                  action.onclick=async()=>{
+                    action.disabled=true;
+                    try{
+                      const p=await call(endpoint+'verified-admission',{id});
+                      if(p.email!==q.published||p.domain!==domain||p.person!==q.person||p.role!==q.role||!HEX64.test(p.planHash))throw Error('changed');
+                      const answer=await confirmDialog({title:'Admit '+p.person+' to Emmett’s queue?',action:'Confirm admission',
+                        password:true,description:'One verified contact only. Sending requires a reviewed READY mission and the existing outbound checks.',
+                        pairs:[['Business',domain],['Role',p.role],['Verified address',p.email],['Plan',p.planHash,true]]});
+                      if(!answer)return;
+                      await call(endpoint+'confirm',{purpose:'anchor_verified_admit_v1',password:answer.password,planHash:p.planHash});
+                      const saved=await call(endpoint+'verified-admission',{id,planHash:p.planHash});
+                      if(!saved.admitted||saved.planHash!==p.planHash)throw Error('receipt');
+                      await refresh.onclick();
+                    }catch{action.textContent='Check Scout research before retrying';}
+                    finally{action.disabled=false;}
+                  };
+                }
                 const fit=q ? [q.business,q.scope,q.reason].filter(Boolean).join(' · ') : null;
                 const contact=q ? [q.person,q.role,q.published,q.contact].filter(Boolean).join(' · ') : null;
                 const details=q?.sources ? el('div',null,fit,q.sources.map((href,i)=>
                   el('a',{href,target:'_blank',rel:'noopener noreferrer'},' Source '+(i+1)))) : fit;
-                return [domain,reason.replaceAll('_',' '),details,contact,q?.outreach,reason==='manager_admission_required'?action:null];
+                return [domain,reason.replaceAll('_',' '),details,contact,q?.outreach,(canAdmit||(!q?.published&&reason==='manager_admission_required'))?action:null];
               })));
           }catch{panel.textContent='Research results unavailable. Check the active transfer and session.';}
           finally{refresh.disabled=false;}
@@ -849,9 +869,9 @@
         try {
           const {plan:p,planHash}=await call(endpoint+'transfer',{});
           if(!HEX64.test(planHash)||p.tenant!=='10'||p.actor!=='33'||p.count!==30||
-            p.purpose!=='anchor_role_replay_v8'||p.targets?.length!==2||p.bouncerCredits!==8||p.autoAdmit!==false||p.maxSpendUsd!==0||!p.freeOnly||p.perProvider24h!==30||p.from===p.to)throw Error('scope');
-          const answer=await confirmDialog({title:'Replay UNH and Trinity contacts?',action:'Confirm transfer',
-            password:true,description:'Keep prior attempts, stops, limits and expiry. Use the two saved searches only. Allow one unused free Monid enrichment for UNH. Do not repeat Trinity’s previous enrichment. Keep the original one free Bouncer check per business, eight total. No overage, paid balance, auto-reload, automatic CRM admission or new send permission. Continue existing free-only inventory.',
+            p.purpose!=='anchor_directory_review_v9'||p.targets?.length!==1||p.targets[0]!=='trinity-hs.org'||p.bouncerCredits!==8||p.autoAdmit!==false||p.maxSpendUsd!==0||!p.freeOnly||p.perProvider24h!==30||p.from===p.to)throw Error('scope');
+          const answer=await confirmDialog({title:'Resume Anchor and check Trinity’s directory?',action:'Confirm transfer',
+            password:true,description:'Keep prior attempts, stops, limits and expiry. Keep UNH’s verified result for separate admission. Check Trinity’s official directory and allow one free Monid enrichment only for a unique current facilities manager. Do not repeat the prior lookup. Keep the original one free Bouncer check per business, eight total. No overage, paid balance, auto-reload, automatic CRM admission or new send permission. Continue existing free-only inventory.',
             pairs:[['Sites',p.targets.join(', ')],['Sender',p.sender],['Ramp ends',utc(p.rampEnd)],['Inventory ends',utc(p.inventoryEnd)],
               ['Limits','879 total including follow-ups, up to 50 per weekday, 9 minutes apart'],
               ['Monid','Free only, 3 per minute and 30 per 24 hours per tool'],

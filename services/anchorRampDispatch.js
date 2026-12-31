@@ -239,6 +239,9 @@ async function tick(pool,program,adapters) {
     // Verified contact intake is upstream of the immutable READY mission.
     // Never dispatch a queue entry directly or construct a review for it.
     const intake=await require('./anchorSearchEvidence').emmettIntake(pool);
+    const admitted=intake.filter(r=>r.status==='admitted');
+    if(admitted.length)return {sent:0,halted:'ready_mission_required',admitted:admitted.length,
+      pendingAdmission:intake.length-admitted.length,budget};
     return {sent:0,halted:intake.length?'contact_admission_required':'verified_inventory_shortfall',
       ...(intake.length?{pendingAdmission:intake.length}:{}),budget};
   }
