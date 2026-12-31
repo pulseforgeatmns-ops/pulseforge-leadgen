@@ -415,6 +415,7 @@ async function continuousEnrich(pool,expected,candidate){
   const task=fitHash([candidate,b.researchId,'enrich']);
   const before=async()=>{
     await continuousBinding(pool,expected,candidate,'enrich');
+    if(!await require('./anchorContinuousWorker').clear(pool,b.row))deny('continuous_suppression');
     await b.G.reserve(pool,expected,'monid_enrich',task);
   };
   const out=await lookup(ENRICH,{firstName,lastName,companyDomain:b.employer},b.g.expiresAt,pool,before,{
@@ -427,7 +428,7 @@ async function continuousSearch(pool,expected,candidate){
   if(b.r.contact?.person)deny('continuous_search_scope');
   const task=fitHash([candidate,b.researchId,'search']);
   const out=await lookup(SEARCH,{description:'Current facilities manager, purchasing manager, office manager or operations director at '+b.company+' ('+b.domain+') in '+b.city+', NH',limit:2},
-    b.g.expiresAt,pool,async()=>{await continuousBinding(pool,expected,candidate,'search');await b.G.reserve(pool,expected,'monid_search',task);},
+    b.g.expiresAt,pool,async()=>{await continuousBinding(pool,expected,candidate,'search');if(!await require('./anchorContinuousWorker').clear(pool,b.row))deny('continuous_suppression');await b.G.reserve(pool,expected,'monid_search',task);},
     {key:task,save:runId=>pool.query("INSERT INTO acquisition_outbound_events(id,tenant_id,event_type,payload) VALUES($1,'10','anchor_continuous_monid_run',$2) ON CONFLICT DO NOTHING",
       [fitHash([task,'run']),{candidate,runId,researchId:b.researchId,grant:expected}])});
   if(!Array.isArray(out.output?.people)||out.output.people.length>2)deny('continuous_search_response');
@@ -446,11 +447,7 @@ async function continuousVerify(pool,expected,candidate){
     deny('continuous_verify_scope');
   const clear=async()=>{
     await continuousBinding(pool,expected,candidate,'verify');
-    const store=new (require('./governedOutboundStore').GovernedOutboundStore)(pool,'10');
-    const item={candidateId:String(b.row.id),queueId:String(b.row.id),company:b.company,domain:b.domain,website:b.row.website_url,
-      location:b.row.location,email,companyId:''};
-    if((await pool.query('SELECT 1 FROM prospects WHERE lower(email)=$1 LIMIT 1',[email])).rowCount||
-      await store.suppression(item)||await store.preContactSuppression(item,{unenrichedQueue:true}))deny('continuous_suppression');
+    if(!await require('./anchorContinuousWorker').clear(pool,b.row,email))deny('continuous_suppression');
   };
   await clear();
   if(process.env.BOUNCER_ENABLED!=='true'||!process.env.BOUNCER_API_KEY?.trim()||getResearchBudgetScope())deny('continuous_verifier_unavailable');

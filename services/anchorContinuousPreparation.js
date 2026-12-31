@@ -28,8 +28,22 @@ function fieldsFor(book,row,proof,contact){
     city,town:city,location:city,address:street,'street address':street,role:contact.title,'job title':contact.title,
     'first name':contact.person.split(' ')[0]
   };
+  const patterns={
+    'evening use':/\b(?:evening classes|evening programs|evening events|night classes|evening hours|evening appointments)\b/i,
+    program:/\b(?:home basketball games|after-school program(?:s)?|after school program(?:s)?|evening classes|evening programs|athletic events|summer camp(?:s)?)\b/i,
+    building:/\b(?:[A-Z][a-zA-Z]+ ){1,3}(?:Hall|Building|Mill|Center|Centre|Pavilion)\b/g,
+    service:/\b(?:dental services|patient care|tax preparation|accounting services|warehousing|distribution services|property management|office leasing|dinner service)\b/i
+  };
   for(const key of needed){
-    const value=values[norm(key)],f=facts.find(f=>value&&f.statement.includes(value));
+    const lookup=norm(key),wanted=values[lookup];
+    let value,f;
+    if(wanted){
+      f=facts.find(a=>a.statement.toLowerCase().includes(wanted.toLowerCase()));
+      if(f){const index=f.statement.toLowerCase().indexOf(wanted.toLowerCase());value=f.statement.slice(index,index+wanted.length);}
+    }else if(patterns[lookup]){
+      const matches=facts.flatMap(f=>[...f.statement.matchAll(new RegExp(patterns[lookup].source,patterns[lookup].flags.replace('g','')+'g'))].map(m=>({f,value:m[0]})));
+      if(new Set(matches.map(m=>m.value.toLowerCase())).size===1&&matches.length)({f,value}=matches[0]);
+    }
     need(value&&f,'continuous_copy_field_review');
     map[key]={value,fact:f};
   }

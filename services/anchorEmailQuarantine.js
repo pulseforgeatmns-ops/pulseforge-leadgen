@@ -124,6 +124,28 @@ async function assertQueueNotQuarantined(db, { tenantId, candidateId, queueId, c
   return verifyPreContact(db, { candidateId, companyName, companyDomain, website });
 }
 
+// Bind a continuously discovered business to the append-only research intake
+// rather than pretending that an unmaterialized business has a legacy queue ID.
+async function assertContinuousNotQuarantined(db, {tenantId,candidateId,queueId,companyName,companyDomain,website} = {}) {
+  if(tenantId!=='10'||!/^([a-f0-9]{64})$/.test(candidateId||'')||!queueId)fail('anchor_quarantine_candidate_identity_required');
+  const {hash}=require('../packages/acquisition-mission/DailyOutboundPolicy');
+  const id=hash(['anchor_continuous_v1',candidateId,'discovered',null]);
+  const p=(await db.query("SELECT payload FROM acquisition_outbound_events WHERE tenant_id='10' AND id=$1 AND event_type='anchor_continuous_discovered'",[id])).rows[0]?.payload;
+  const r=p?.row, S=require('./anchorContinuousResearch');
+  if(!r||p.candidate!==candidateId||S.stableCandidate(r)!==candidateId||r.client_id!==10||String(r.id)!==String(queueId)||
+    r.company!==companyName||r.domain!==companyDomain||r.website_url!==website||!S.rowFor(r,r.domain))fail('anchor_quarantine_candidate_identity_required');
+  if(p.source==='existing_inventory'){
+    const found=(await db.query("SELECT * FROM scout_unenriched WHERE id::text=$1 AND client_id=10",[String(queueId)])).rows;
+    if(found.length!==1||!['max_buffer_replenishment','google_places','governed_research_reconciliation'].includes(found[0].source)||
+      hash(S.rowFor(found[0],require('../utils/canonicalEmailEligibility').resolveOfficialEnrichmentDomain(found[0])))!==hash(r))
+      fail('anchor_quarantine_candidate_identity_required');
+  }else{
+    if(p.sourceUrl!==website||!p.proof||p.proof.sourceUrl!==website||!/^([a-f0-9]{64})$/.test(p.proof.digest)||
+      !Number.isFinite(Date.parse(p.proof.capturedAt)))fail('anchor_quarantine_candidate_identity_required');
+  }
+  return verifyPreContact(db,{candidateId,companyName,companyDomain,website});
+}
+
 async function verifyPreContact(db, { candidateId, companyName, companyDomain, website }) {
   const identity = companyIdentity({ name: companyName, domain: companyDomain, website });
   const { rows } = await db.query('SELECT * FROM anchor_email_quarantines WHERE tenant_id=$1 ORDER BY item_id', ['10']);
@@ -279,6 +301,6 @@ async function applyQuarantine(pool, input) {
   return result?.halted ? { ...result, outcome: 'UNKNOWN', retryAllowed: false, applied: false } : result;
 }
 module.exports = { verifiedQuarantine, RECOVERY_LOCK_KEY, DECISION_KEYS, normalizeDecision, decisionHash, validAttemptToken,
-  requireQuarantine, assertNotQuarantined, assertCandidateNotQuarantined, assertPreContactNotQuarantined, assertQueueNotQuarantined,
+  requireQuarantine, assertNotQuarantined, assertCandidateNotQuarantined, assertPreContactNotQuarantined, assertQueueNotQuarantined, assertContinuousNotQuarantined,
   listUnresolved, classifyBlockingRows, inspectQuarantine, applyQuarantine, identityLockKeys,
   companyIdentity, authoritativeDomain };

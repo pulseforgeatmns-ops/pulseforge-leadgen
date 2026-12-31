@@ -54,3 +54,14 @@ test('durable event ids and provider balance on disposable PostgreSQL',{skip:pro
   await G.hold(pool,'g','bouncer','verification_timeout');
   assert.equal((await G.counts(pool,g,'bouncer')).remaining,0);
 });
+
+test('discovered business quarantine check binds immutable intake and rejects altered identity',async ()=>{
+  const Q=require('../services/anchorEmailQuarantine');
+  const candidate=research.stableCandidate(row),capture=office(),
+    payload={candidate,row:{...row,website_url:capture.sourceUrl},sourceUrl:capture.sourceUrl,proof:research.pageProof(capture)};
+  // stable identity is independent from a URL path, not the premises or domain
+  const item={tenantId:'10',candidateId:candidate,queueId:String(row.id),companyName:row.company,companyDomain:row.domain,website:capture.sourceUrl};
+  const db={query:async sql=>({rows:sql.includes('acquisition_outbound_events')?[{payload}]:[]})};
+  assert.equal((await Q.assertContinuousNotQuarantined(db,item)).emailSpecific,'unknown');
+  await assert.rejects(Q.assertContinuousNotQuarantined(db,{...item,companyName:'Another Business'}),{code:'anchor_quarantine_candidate_identity_required'});
+});

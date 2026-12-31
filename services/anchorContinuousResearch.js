@@ -140,6 +140,25 @@ function discoveredRows(page,expectedTown,expectedVertical){
       if(rowFor(row,domain))out.push(row);
     }
   }
+  // Many genuine local operators do not publish LocalBusiness JSON-LD.
+  // Accept a single explicitly visible address and branded heading/title as a
+  // discovery hint, then require the same independent operating fit checks.
+  if(!out.length){
+    const addressPattern=new RegExp('\\b(\\d+[A-Za-z]? (?:[A-Za-z0-9.\\-]+ ){1,6}(?:Street|St\\.?|Road|Rd\\.?|Avenue|Ave\\.?|Drive|Dr\\.?|Lane|Ln\\.?|Boulevard|Blvd\\.?|Court|Ct\\.?|Way|Highway|Hwy\\.?)(?: (?:Suite|Ste\\.?|Unit) [A-Za-z0-9-]+)?),?\\s+'+expectedTown+',?\\s+(?:NH|New Hampshire)\\s+(03\\d{3}(?:-\\d{4})?)\\b','gi');
+    const matches=[...body.matchAll(addressPattern)],addresses=[...new Set(matches.map(m=>normalized(m[1]+' '+m[2])))];
+    if(addresses.length===1){
+      const heading=DomUtils.findAll(n=>n.name==='h1'||n.name==='title',doc.children)
+        .map(n=>DomUtils.textContent(n).trim().split(/\s+[|–—-]\s+/)[0].trim()).filter(n=>n.length>=4&&n.length<=100);
+      const branded=heading.find(n=>!/^\b(?:home|welcome|contact|about|services|locations|our team)\b/i.test(n)&&
+        normalized(body).includes(normalized(n))&&normalized(n).split(' ').some(t=>t.length>=4&&domain.replace(/[^a-z0-9]/g,'').includes(t)));
+      if(branded){
+        const [_,street,zip]=matches[0],row={id:hash([domain,branded,street,expectedTown]),client_id:10,company:branded,
+          location:street+', '+expectedTown+', NH '+zip,vertical:expectedVertical,domain,website_url:page.sourceUrl};
+        const check=qualify(row,[page],Date.now());
+        if(rowFor(row,domain)&&check.business==='qualified')out.push(row);
+      }
+    }
+  }
   return [...new Map(out.map(r=>[stableCandidate(r),r])).values()];
 }
-module.exports={rowFor,stableCandidate,cityOf,officialLinks,directoryContacts,qualify,research,discoveredRows,scopes,TOWNS,routes};
+module.exports={pageProof,rowFor,stableCandidate,cityOf,officialLinks,directoryContacts,qualify,research,discoveredRows,scopes,TOWNS,routes};

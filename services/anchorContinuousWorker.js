@@ -15,10 +15,10 @@ async function write(db,candidate,step,token,payload){
 }
 const reason=e=>/^[a-z_0-9]{3,90}$/.test(e?.code||'')?e.code:'continuous_work_held';
 async function clear(db,row,email){
-  const store=new GovernedOutboundStore(db,'10'),item={candidateId:String(row.id),queueId:String(row.id),domain:row.domain,
+  const store=new GovernedOutboundStore(db,'10'),item={candidateId:S.stableCandidate(row),queueId:String(row.id),domain:row.domain,
     website:row.website_url,company:row.company,location:row.location,companyId:'',...(email?{email}:{})};
   if((await classifyInventoryOwnership(store,item,{pool:db,clientId:10})).kind!=='clear')return false;
-  if(await store.preContactSuppression(item,{unenrichedQueue:true}))return false;
+  if(await store.preContactSuppression(item,{continuous:true}))return false;
   if(email&&((await db.query("SELECT 1 FROM prospects WHERE lower(email)=$1 LIMIT 1",[email])).rowCount||await store.suppression(item)))return false;
   return true;
 }
@@ -86,7 +86,7 @@ async function researchOne(pool,g,row,candidate,token){
 }
 async function lookupContact(pool,g,id,c){
   const r=c.anchor_continuous_research_result;
-  if(r?.payload?.business!=='qualified'||c.anchor_continuous_contact_result||!await clear(pool,r.payload.row))return false;
+  if(r?.payload?.business!=='qualified'||c.anchor_continuous_contact_result?.payload?.researchId===r.id||!await clear(pool,r.payload.row))return false;
   const provider=r.payload.contact?.person?'monid_enrich':'monid_search';
   if(!(await G.counts(pool,g,provider)).remaining||process.env.ANCHOR_MONID_ENABLED!=='true')return false;
   if(!await write(pool,id,'contact_claim',r.id,{grant:g.id,researchId:r.id}))return false;
@@ -104,9 +104,39 @@ async function lookupContact(pool,g,id,c){
   }catch(e){await G.hold(pool,g.id,provider,reason(e));await write(pool,id,'hold',r.id,{grant:g.id,reason:reason(e),stage:'contact'});}
   return true;
 }
+async function corroborateOne(pool,g,id,c){
+  const r=c.anchor_continuous_research_result,k=c.anchor_continuous_contact_result;
+  const suggestion=k?.payload?.suggestion,row=r?.payload?.row;
+  if(!suggestion||!row||k.payload.researchId!==r.id||r.payload.contact?.person||
+    r.payload.business!=='qualified'||!await clear(pool,row))return false;
+  const providers=[];
+  for(const provider of ['exa','parallel'])
+    if((await G.counts(pool,g,provider)).remaining&&process.env[provider.toUpperCase()+'_API_KEY']?.trim())providers.push(provider);
+  if(!providers.length)return false;
+  const token=hash([r.id,k.id,g.id,'corroboration']);
+  if(!await write(pool,id,'corroboration_claim',token,{grant:g.id,researchId:r.id,contactId:k.id}))return false;
+  const check=async()=>{await current(pool,g.id);if(!await clear(pool,row))throw Object.assign(Error('continuous_suppression'),{code:'continuous_suppression'});};
+  try{
+    const web=require('./scoutCommercialEvidenceCollection'),hints=[];
+    for(const provider of providers){
+      await G.reserve(pool,g.id,provider,hash([id,token,provider]));
+      try{await check();hints.push(...await net.search(provider,row.domain,row.company,S.cityOf(row.location),web,fetch,suggestion.name));}
+      catch(e){await G.hold(pool,g.id,provider,net.failure(e));}
+    }
+    const result=await S.research(row,check,hints);
+    if(result.business==='qualified'&&result.contact?.person===suggestion.name){
+      await check();
+      const researchId=key(id,'research_result',token);
+      await write(pool,id,'research_result',token,{...result,row,grant:g.id,corroborates:k.id});
+      if(result.contact.email)await write(pool,id,'contact_result',researchId,{grant:g.id,researchId,person:result.contact.person,
+        title:result.contact.title,email:result.contact.email,source:'official_directory',evidence:result.contact.evidence});
+    }else await write(pool,id,'hold',token,{grant:g.id,reason:result.contact?.person?'conflicting_identities':'official_role_corroboration_required',stage:'contact'});
+  }catch(e){await write(pool,id,'hold',token,{grant:g.id,reason:reason(e),stage:'contact'});}
+  return true;
+}
 async function verifyOne(pool,g,id,c){
   const r=c.anchor_continuous_research_result,k=c.anchor_continuous_contact_result;
-  if(!k?.payload?.email||!r||k.payload.researchId!==r.id||c.anchor_continuous_verification_result||
+  if(!k?.payload?.email||!r||k.payload.researchId!==r.id||c.anchor_continuous_verification_result?.payload?.contactId===k.id||
      !await clear(pool,r.payload.row,k.payload.email))return false;
   if(!(await G.counts(pool,g,'bouncer')).remaining||process.env.BOUNCER_ENABLED!=='true')return false;
   if(!await write(pool,id,'verify_claim',k.id,{grant:g.id,researchId:r.id,contactId:k.id}))return false;
@@ -123,20 +153,21 @@ async function discoverOne(pool,g){
   const week=Math.floor(g.now/(7*86400000));
   for(const provider of ['exa','parallel']){
     if(!(await G.counts(pool,g,provider)).remaining||!process.env[provider.toUpperCase()+'_API_KEY']?.trim())continue;
-    for(const town of S.TOWNS)for(const vertical of S.scopes.concat(['early_learning','str_manager','multi_site','professional_office','executive_office','daycare','childcare'])){
-      const task=hash(['anchor_continuous_discovery',week,provider,town,vertical]);
-      if(!await write(pool,task,'discovery_claim',null,{grant:g.id,provider,town,vertical,week}))continue;
+    const lanes=['relationship','renewal','opening','records','turnover','hiring'];
+    const start=Math.floor(g.now/86400000)%lanes.length;
+    for(const town of S.TOWNS)for(const vertical of S.scopes.concat(['early_learning','str_manager','multi_site','professional_office','executive_office','daycare','childcare']))for(const lane of [...lanes.slice(start),...lanes.slice(0,start)]){
+      const task=hash(['anchor_continuous_discovery',week,provider,town,vertical,lane]);
+      if(!await write(pool,task,'discovery_claim',null,{grant:g.id,provider,town,vertical,week,lane}))continue;
       try{
         await G.reserve(pool,g.id,provider,task);
         const check=()=>current(pool,g.id);
         await check();
-        const urls=await net.discover(provider,town,vertical,web);
+        const urls=await net.discover(provider,town,vertical,web,fetch,lane);
         for(const {domain,url} of urls){
           try{
             const page=await net.capture(web,url,domain,check);
             for(const row of S.discoveredRows(page,town,vertical)){
-              if(!await clear(pool,row))continue;
-              await write(pool,S.stableCandidate(row),'discovered',null,{grant:g.id,row,sourceUrl:page.sourceUrl,query:task});
+              await write(pool,S.stableCandidate(row),'discovered',null,{grant:g.id,row,sourceUrl:page.sourceUrl,proof:S.pageProof(page),query:task,lane});
             }
           }catch{/* Unsupported pages remain discovery hints only. */}
         }
@@ -157,6 +188,7 @@ async function cycle(pool,g){
   }catch(e){if(!e.code)throw e;await write(pool,hash([g.id,'preparation']),'hold',hash([g.id,e.code]),{grant:g.id,reason:e.code,stage:'preparation'});}
   // Always advance existing work before discovering another business.
   for(const [id,c] of map)if(await verifyOne(pool,g,id,c))return {step:'verification'};
+  for(const [id,c] of map)if(await corroborateOne(pool,g,id,c))return {step:'corroboration'};
   for(const [id,c] of map)if(await lookupContact(pool,g,id,c))return {step:'contact'};
   const pending=await inventory(pool);
   const found=[...map].filter(([,c])=>c.anchor_continuous_discovered).map(([candidate,c])=>({candidate,row:c.anchor_continuous_discovered.payload.row}));
@@ -169,8 +201,8 @@ async function cycle(pool,g){
     // current qualification is retained while provider capacity is exhausted.
     if(original&&original.payload.business==='qualified'&&g.now-Date.parse(original.created_at)<30*86400000)continue;
     const token=hash([row,Math.floor(g.now/(7*86400000))]);
-    if(!await clear(pool,row))continue;
     await write(pool,candidate,'discovered',null,{grant:g.id,row,source:'existing_inventory'});
+    if(!await clear(pool,row))continue;
     if(await researchOne(pool,g,row,candidate,token))return {step:'research'};
   }
   if(await discoverOne(pool,g))return {step:'discovery'};

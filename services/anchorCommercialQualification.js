@@ -13,7 +13,7 @@ const evidence={
   medical:/\b(?:patient appointments|schedule an appointment|patient care|medical services|new patients|primary care)\b/,
   dental:/\b(?:dental services|new patients|dental appointments|family dentistry|dentist|dental care)\b/,
   law_firm:/\b(?:attorneys|practice areas|our lawyers)\b/,
-  commercial_office:/\b(?:office leasing|onsite management|tenant services|available suites)\b/
+  commercial_office:/\b(?:office leasing|onsite management|tenant services|available suites|office hours|visit our office|in person appointments|in office consultations|professional services)\b/
 };
 const clean=s=>String(s||'').toLowerCase().replace(/[’']/g,'').replace(/&/g,' and ')
   .replace(/[^a-z0-9]+/g,' ').trim();
@@ -69,7 +69,7 @@ function reason(row,domain,pages,now){
       return hold('closure or relocation');
     if(!identified)continue;
     if(/\b(?:not located at|no longer at|old address|former address|tenant directory|our previous address)\b/.test(body))return hold('ambiguous address attribution');
-    if(/\b(?:property listing|former tenant|vacant premises|example address|our client is)\b/.test(body))continue;
+    if(/\b(?:property listing|former tenant|vacant premises|example address|our client is|virtual office only|mailing address only|remote only)\b/.test(body))continue;
     named=true;
     const base=target.replace(/ (?:ste|unit|floor|building) [a-z0-9]+$/,'');
     const pair=new RegExp('(?:^| )we are located at ('+target+') and \\d+[a-z]? (?:[a-z0-9]+ ){1,4}(?:rd|ln|st|dr|ave) '+town+' nh '+zip+'(?= |$)');
