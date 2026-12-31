@@ -82,6 +82,10 @@ function reason(row,domain,pages,now){
 
       if(/(?:former|previous|mailing only|not at|directions from|across from|near|next to|client|customer|neighbor|vendor) $/.test(address.slice(0,m.index).trim()+' '))return hold('ambiguous address attribution');
       if(/^(?:ste|unit|floor|building) [a-z0-9]+\b/.test(address.slice(m.index+m[0].length).trim()))return hold('trailing unit');
+      const prefix=address.slice(0,m.index).trim();
+      if(/\b(?:cafe|restaurant|hotel|school|academy|warehouse|dealership|inc|llc|grill|kitchen|motors|auto sales|taproom)$/.test(prefix)
+        && !prefix.endsWith(norm(row.company)) && !prefix.endsWith(norm(business)))
+        return hold('other business at address');
       if(!m[2]){
         if(contains(address,business+' '+target+' '+town+' nh'))partial.push(page);
         continue;
@@ -100,7 +104,7 @@ function reason(row,domain,pages,now){
       (page.hours && body.match(/\b(?:opening hours|business hours|hours monday)\b/)) ||
       (row.vertical==='restaurant' && /\b(?:dinner|takeout|menu|lunch)\b/.test(body) &&
        body.match(/\bhours of operation\b.{0,65}\b(?:monday|tuesday|wednesday|thursday|friday|saturday|sunday)\b/));
-    const active=signal && !/\b(?:no|not|without|discontinued|formerly|suspended) $/.test(signal.input.slice(0,signal.index)) &&
+    const active=signal && !/\b(?:no|not|not accepting|no longer accepting|not taking|not offering|no longer offering|without|discontinued|formerly|suspended) $/.test(signal.input.slice(0,signal.index)) &&
       !/^(?: suspended| unavailable| disabled| discontinued| closed| not available)/.test(signal.input.slice(signal.index+signal[0].length));
     if(exact)places.push({page,other:other&&!headquarters});
     if(active)signals.push({page,signal:signal[0],other});

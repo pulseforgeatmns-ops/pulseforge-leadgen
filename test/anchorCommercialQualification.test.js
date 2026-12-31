@@ -20,7 +20,7 @@ test('uncertain or contradictory facts stay on hold',()=>{
   for(const pages of [[page(place)],[page('Bedford NH 03110 Dinner menu')],[page('Near '+place+' Order online')],
     [ok,page('We have moved to Nashua')],[ok,page(place.replace('03110','03111'))],
     [ok,page(place.replace('Court','Court Suite 3'))],[page(place+'-1111 Order online'),page(place+'-2222')],
-    [page(place+' No reservations')],[page(place+' Order online unavailable')],
+    [page('Another Cafe '+place+' Order now')],[page(place+' Not accepting reservations')],[page(place+' No reservations')],[page(place+' Order online unavailable')],
     [page(place),page('9 Main St Nashua NH 03060 View menu','/other')],
     [page(place+' 9 Main St Nashua NH 03060 Order now')],[page('Former address '+place+' Order now')],
     [{...ok,title:'Other Cafe'}],[{...ok,sourceUrl:'https://example.org.invalid/'}],
