@@ -59,7 +59,7 @@ function allowance({provider,account,usage,now}){
   check(Object.hasOwn(providerCaps,provider)&&[usage.daily,usage.total,usage.minute].every(int),'continuous_provider');
   if(provider.startsWith('monid_'))return Math.max(0,Math.min(30-usage.daily,usage.minute>=3?0:30));
   if(!account||account.freeOnly!==true||account.noPaidOverage!==true||account.noAutoReload!==true||
-     !int(account.credits)||!Number.isFinite(Date.parse(account.confirmedAt))||
+     !Number.isFinite(+now)||!Number.isFinite(Date.parse(account.until))||!int(account.credits)||!Number.isFinite(Date.parse(account.confirmedAt))||
      Date.parse(account.confirmedAt)>now||now>=Date.parse(account.until)||Date.parse(account.until)>Date.parse(account.confirmedAt)+DAY)return 0;
   return Math.max(0,Math.min(providerCaps[provider]-usage.daily,account.credits-usage.total));
 }

@@ -47,13 +47,15 @@ function accounts(value,now){
 }
 async function approve(pool,actor,request){
   need(actor?.id==='33'&&actor.role==='manager'&&actor.sessionId&&request&&
-    Object.keys(request).every(k=>['planHash','accounts','revoke'].includes(k)),'continuous_actor');
+    Object.keys(request).every(k=>['planHash','accounts','freeOnlyConfirmed','revoke'].includes(k)),'continuous_actor');
   const confirmed=Object.hasOwn(request,'planHash'),revoke=request.revoke===true;
+  need(request.revoke===undefined||typeof request.revoke==='boolean','continuous_request');
+  need(revoke||!Object.values(request.accounts||{}).some(Boolean)||request.freeOnlyConfirmed===true,'continuous_free_confirmation');
   return transaction(pool,async db=>{
     if(confirmed){
       for(const k of ['anchor_emmett_v3_30d','anchor_inventory_monid_v1',PURPOSE])
         await db.query('SELECT pg_advisory_xact_lock(hashtext($1))',[k]);
-    }else await db.query('SET TRANSACTION ISOLATION LEVEL REPEATABLE READ ONLY');
+    }else await db.query('SET TRANSACTION ISOLATION LEVEL REPEATABLE READ READ ONLY');
     await require('./scoutQueueAdmission').operator(db,actor.id,actor.role);
     const {revision,now}=await I().context(db);
     const release=await parentBinding(db,revision),prior=await latest(db);

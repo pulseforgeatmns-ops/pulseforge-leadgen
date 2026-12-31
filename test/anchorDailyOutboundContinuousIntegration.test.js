@@ -17,6 +17,14 @@ test('beyond benchmark: independently qualify a local dental office and its uniq
   assert.equal(r.contact.email,'jsample@example-dental.test');assert.equal(r.contact.evidence.sourceUrl,office().sourceUrl);
   assert.ok(r.pages[0].digest);assert.equal(r.contact.reason,null);
 });
+test('bind the exact official directory identity and source before verification and CRM',()=>{
+  const capture=office(),r={...research.qualify(row,[capture],now),row,candidate:research.stableCandidate(row)};
+  const k={...r.contact,source:'official_directory'};
+  assert.equal(research.boundContact(r,k),true);
+  assert.equal(research.boundContact(r,{...k,email:'janesample@example-dental.test'}),false);
+  assert.equal(research.boundContact(r,{...k,evidence:{...k.evidence,sourceDigest:hash('another')}}),false);
+  assert.equal(research.directoryContacts(row,[{...capture,sourceUrl:'https://unrelated.test/staff'}]).person,undefined);
+});
 test('hold hidden contacts, mismatched locations, catch-all addresses, and conflicting equal roles',()=>{
   const conflict=research.directoryContacts(row,[office(),office('Mary Person','Practice Manager','mperson@example-dental.test')]);
   assert.equal(conflict.reason,'conflicting_identities');

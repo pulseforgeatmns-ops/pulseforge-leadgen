@@ -400,7 +400,7 @@ async function continuousBinding(pool,expected,candidate,step){
   if(!r||r.business!=='qualified'||r.candidate!==candidate||
      !r.row||r.row.client_id!==10||!r.pages?.length||
      !r.pages.every(p=>Date.parse(p.capturedAt)<=g.now&&g.now-Date.parse(p.capturedAt)<30*86400000)||
-     (step==='verify'&&(!k?.email||!k.person||k.researchId!==found.id)))deny('continuous_contact_scope');
+     (step==='verify'&&(!k?.email||!k.person||k.researchId!==found.id||!require('./anchorContinuousResearch').boundContact(r,k))))deny('continuous_contact_scope');
   const row=r.row,domain=row.domain,company=row.company,city=require('./anchorContinuousResearch').cityOf(row.location);
   if(!city||!domain||resolveOfficialEnrichmentDomain(row)!==domain)deny('continuous_contact_scope');
   return {G,g,r,k,row,domain,company,city,employer:require('./anchorContactPolicy').employerFor(domain),researchId:found.id};

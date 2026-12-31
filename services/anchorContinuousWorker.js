@@ -138,6 +138,14 @@ async function verifyOne(pool,g,id,c){
   const r=c.anchor_continuous_research_result,k=c.anchor_continuous_contact_result;
   if(!k?.payload?.email||!r||k.payload.researchId!==r.id||c.anchor_continuous_verification_result?.payload?.contactId===k.id||
      !await clear(pool,r.payload.row,k.payload.email))return false;
+  // Preserve verification credits when the approved sequence cannot be filled.
+  if(!S.boundContact(r.payload,k.payload))return false;
+  try{
+    require('./anchorContinuousPreparation').reviewCopy(require('./anchorV3').catalog(),r.payload.row,r.payload,k.payload);
+  }catch(e){
+    if(!e.code)throw e;
+    await write(pool,id,'hold',hash([k.id,e.code]),{grant:g.id,reason:reason(e),stage:'copy'});return false;
+  }
   if(!(await G.counts(pool,g,'bouncer')).remaining||process.env.BOUNCER_ENABLED!=='true')return false;
   if(!await write(pool,id,'verify_claim',k.id,{grant:g.id,researchId:r.id,contactId:k.id}))return false;
   try{

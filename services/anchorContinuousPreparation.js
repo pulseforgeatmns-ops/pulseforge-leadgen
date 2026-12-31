@@ -19,28 +19,58 @@ function fieldsFor(book,row,proof,contact){
   const needed=[...new Set(template.steps.flatMap(t=>[...(t.subject+' '+t.body).matchAll(/\[([^\]]+)\]/g)].map(m=>m[1])))].filter(k=>k!=='First name');
   const facts=[...proof.facts,contact.evidence].filter(f=>f?.statement&&f.sourceUrl&&(f.observedAt||f.at));
   need(facts.length>0,'continuous_copy_evidence');
-  const map={};
+  const map=Object.create(null);
   const name=row.company,city=require('./anchorContinuousResearch').cityOf(row.location),street=row.location.split(',')[0];
   const values={
     company:name,business:name,'business name':name,'company name':name,organization:name,'organization name':name,
-    campus:name,school:name,restaurant:name,dealership:name,practice:name,office:name,firm:name,facility:name,
+    center:name,campus:name,school:name,restaurant:name,dealership:name,practice:name,office:name,firm:name,facility:name,
     'property name':name,'facility name':name,'practice name':name,'school name':name,'campus name':name,
     city,town:city,location:city,address:street,'street address':street,role:contact.title,'job title':contact.title,
     'first name':contact.person.split(' ')[0]
   };
   const patterns={
+    'client space':/\b(?:waiting room|reception area|conference room|client lounge|meeting room)\b/i,
+    'shared area':/\b(?:shared lobby|common areas|shared hallway|shared entrance|common hallway)\b/i,
+    'facility type':/\b(?:distribution center|fulfillment center|warehouse)\b/i,
+    shift:/\b(?:first|second|third|night|evening|day) shift\b/i,
     'evening use':/\b(?:evening classes|evening programs|evening events|night classes|evening hours|evening appointments)\b/i,
     program:/\b(?:home basketball games|after-school program(?:s)?|after school program(?:s)?|evening classes|evening programs|athletic events|summer camp(?:s)?)\b/i,
     building:/\b(?:[A-Z][a-zA-Z]+ ){1,3}(?:Hall|Building|Mill|Center|Centre|Pavilion)\b/g,
     service:/\b(?:dental services|patient care|tax preparation|accounting services|warehousing|distribution services|property management|office leasing|dinner service)\b/i
   };
+  // Match both times and their weekday in the same explicit office-hours row.
+  // Never combine days or assume a closing time from an isolated clock value.
+  const hours=[];
+  for(const f of proof.facts){
+    const re=/\b(Monday|Tuesday|Wednesday|Thursday|Friday|Saturday|Sunday)\s*:?\s+((?:1[0-2]|0?[1-9])(?::[0-5]\d)?\s*a\.?m\.?)\s*(?:-|–|—|to)\s*((?:1[0-2]|0?[1-9])(?::[0-5]\d)?\s*p\.?m\.?)\b/gi;
+    for(const m of f.statement.matchAll(re)){
+      if(/(?:holiday|closed|except|special|temporary|event|former|previous|until|from|[-–—]|\bto)\s*$/i.test(f.statement.slice(0,m.index)))continue;
+      const minutes=t=>{const [,h,v]=t.match(/^(\d+)(?::(\d+))?/);return (+h%12)*60+Number(v||0);};
+      hours.push({f,day:m[1],open:m[2],close:m[3],start:minutes(m[2]),end:minutes(m[3])+720});
+    }
+  }
+  const timeFields=Object.create(null);
+  if(hours.length){
+    const byDay=new Map(hours.map(h=>[h.day.toLowerCase(),h]));
+    if(hours.every(h=>{const a=byDay.get(h.day.toLowerCase());return a.start===h.start&&a.end===h.end;})){
+      const latest=hours.filter(h=>h.end===Math.max(...hours.map(x=>x.end)));
+      const h=latest[0],single=new Set(latest.map(x=>x.day.toLowerCase())).size===1;
+      if(new Set(hours.map(x=>x.start)).size===1)timeFields['opening time']={value:h.open,f:h.f};
+      if(single||new Set(hours.map(x=>x.end)).size===1)timeFields['closing time']={value:h.close,f:h.f};
+      if(single){
+        timeFields.day={value:h.day,f:h.f};
+        if(h.end>=18*60)timeFields['late day']=timeFields.day;
+      }
+    }
+  }
   for(const key of needed){
     const lookup=norm(key),wanted=values[lookup];
     let value,f;
-    if(wanted){
+    if(Object.hasOwn(timeFields,lookup))({value,f}=timeFields[lookup]);
+    else if(wanted){
       f=facts.find(a=>a.statement.toLowerCase().includes(wanted.toLowerCase()));
       if(f){const index=f.statement.toLowerCase().indexOf(wanted.toLowerCase());value=f.statement.slice(index,index+wanted.length);}
-    }else if(patterns[lookup]){
+    }else if(Object.hasOwn(patterns,lookup)){
       const matches=facts.flatMap(f=>[...f.statement.matchAll(new RegExp(patterns[lookup].source,patterns[lookup].flags.replace('g','')+'g'))].map(m=>({f,value:m[0]})));
       if(new Set(matches.map(m=>m.value.toLowerCase())).size===1&&matches.length)({f,value}=matches[0]);
     }
@@ -67,6 +97,14 @@ async function authorization(db,operation,mission){
   }
   return {b,g};
 }
+function reviewCopy(book,row,research,contact){
+  const copy=fieldsFor(book,row,research,contact);
+  const statements=[...new Map(copy.facts.map(f=>[f.statement.toLowerCase(),f.statement])).values()];
+  need(require('./acquisitionFacilityBuyerQualification').hasSubstantiveBuyerEvidence(
+    statements.map(statement=>({statement,kind:'facility_operator',source:'public_company_website'}))),
+    'continuous_facility_evidence');
+  return copy;
+}
 async function eligible(db,id,now,book){
   const rows=(await db.query("SELECT id,event_type,payload FROM acquisition_outbound_events WHERE tenant_id='10' AND payload->>'candidate'=$1 AND event_type=ANY($2::text[]) ORDER BY created_at DESC,id DESC",
     [id,['anchor_continuous_research_result','anchor_continuous_contact_result','anchor_continuous_verification_result','anchor_continuous_prepared']])).rows;
@@ -76,6 +114,7 @@ async function eligible(db,id,now,book){
   if(!row||r.payload.business!=='qualified'||contact?.researchId!==r.id||proof?.researchId!==r.id||
     proof?.contactId!==k.id||proof.status!=='verified'||proof.provider!=='bouncer'||proof.email!==contact.email||
     !(Date.parse(proof.verifiedAt)<=now&&now-Date.parse(proof.verifiedAt)<30*86400000)||
+    !require('./anchorContinuousResearch').boundContact(r.payload,contact)||
     !r.payload.pages?.every(p=>Date.parse(p.capturedAt)<=now&&now-Date.parse(p.capturedAt)<30*86400000)||
     contact.person!==r.payload.contact?.person||contact.title!==r.payload.contact?.title)return null;
   const reservation=(await db.query("SELECT payload FROM acquisition_outbound_events WHERE tenant_id='10' AND id=$1 AND event_type='anchor_continuous_provider_reserved'",[proof.reservation])).rows[0]?.payload;
@@ -87,7 +126,7 @@ async function eligible(db,id,now,book){
   const companies=(await db.query("SELECT name,domain,website FROM companies WHERE client_id=10")).rows;
   if(companies.some(c=>ownershipNameKey(c.name)===ownershipNameKey(row.company)||
     [c.domain,c.website].some(d=>[row.domain,contact.email.split('@')[1]].map(ownershipDomain).includes(ownershipDomain(d)))))return null;
-  const copy=fieldsFor(book,row,r.payload,contact);
+  const copy=reviewCopy(book,row,r.payload,contact);
   return {candidate:id,row,r,k,v,copy};
 }
 async function materialize(db,item,operation,g){
@@ -112,7 +151,14 @@ async function materialize(db,item,operation,g){
   const evidence=[],fields={};
   for(const fact of copy.facts){
     const id=hash([operation,candidate,fact.sourceUrl,fact.statement]);
-    if(evidence.some(e=>e.id===id))continue;
+    const prior=evidence.find(e=>e.statement.toLowerCase()===fact.statement.toLowerCase());
+    if(prior){
+      for(const [key,f] of Object.entries(copy.map))if(f.fact===fact){
+        need(prior.statement.includes(f.value),'continuous_fact_binding');
+        fields[key]={value:f.value,evidenceId:prior.id};
+      }
+      continue;
+    }
     const observedAt=fact.observedAt||fact.at;
     need(r.payload.pages.some(p=>p.sourceUrl===fact.sourceUrl&&p.capturedAt===observedAt),'continuous_fact_binding');
     const body={...ids,id,statement:fact.statement,kind:'facility_operator',source:'public_company_website',
@@ -130,7 +176,7 @@ async function materialize(db,item,operation,g){
   const decision=await persistDecision(db,{...ids,missionId:childId(operation),programId:R.ROOT,disposition:'pursue',
     facilityContext:{vertical:row.vertical,facilityBuyer:true,anchorV3:review},targetingAlignment:{facilityBuyer:true},evidence,
     contactEvidence:{resultId:v.id,source:r.id,verifiedAt:verified.verifiedAt},
-    targetingRationale:row.company+' — '+r.payload.reason+'. '+contact.title+' confirmed on the official site.',
+    targetingRationale:evidence.find(e=>e.statement.length>=8).statement.slice(0,160)+' — '+r.payload.reason+'. '+contact.title+' confirmed on the official site.',
     uncertainties:['No buying intent or contract timing established.'],decidedAt:new Date(g.now).toISOString()});
   need(decision.persisted,'continuous_decision');
   return {review,admission,candidate,draft:hash(preview(catalog(),copy.series,1,copy.raw))};
@@ -209,4 +255,4 @@ async function run(pool,events,max){
   if(!batch)return null;
   return require('./anchorScopedResumeCrmPreparation').prepareContinuousBatch(pool,batch.operation);
 }
-module.exports={fieldsFor,batchId,sourceId,childId,record,authorization,binding,markReady,run,create};
+module.exports={reviewCopy,fieldsFor,batchId,sourceId,childId,record,authorization,binding,markReady,run,create};

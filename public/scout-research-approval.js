@@ -827,7 +827,7 @@
             const accounts=revoke?{}:{exa:Number($('continuousExa').value),parallel:Number($('continuousParallel').value),bouncer:Number($('continuousBouncer').value)};
             if(Object.values(accounts).some(n=>!Number.isInteger(n)||n<0||n>30)||(!revoke&&Object.values(accounts).some(Boolean)&&!$('continuousAttest').checked))
               throw Error('Confirm unused free balances with no paid overage or auto-reload.');
-            const request={accounts,revoke},response=await call(endpoint+'continuous-grant',request),p=response.plan,planHash=response.planHash;
+            const request={accounts,revoke,freeOnlyConfirmed:!revoke&&$('continuousAttest').checked},response=await call(endpoint+'continuous-grant',request),p=response.plan,planHash=response.planHash;
             if(!HEX64.test(planHash)||p.purpose!=='anchor_continuous_v1'||p.tenant!=='10'||p.actor!=='33'||p.maxSpendUsd!==0||p.autoAdmit===revoke)
               throw Error('Scope changed.');
             const answer=await confirmDialog({title:revoke?'Revoke Scout’s standing authorization?':'Approve continuous Anchor replenishment?',password:true,

@@ -42,10 +42,27 @@ function officialLinks(page,domain){
 }
 const namePattern=/^[\p{L}][\p{L}'’.-]{0,49} [\p{L}][\p{L}'’.-]{0,49}$/u;
 const shared=/^(?:info|sales|hello|director|facilities|office|admin|team|manager|service|contact|operations|hr|staff|general|help|support|reception|billing|admissions|jobs|events|mail|enquiries|marketing|noreply)(?:[._-]|$)/i;
+function official(row,page){
+  try{
+    const url=new URL(page.sourceUrl);
+    return url.protocol==='https:'&&!url.username&&!url.password&&!url.port&&canonical(url.hostname)===row.domain;
+  }catch{return false;}
+}
+function boundContact(r,k){
+  const c=r?.contact,e=c?.evidence;
+  if(!e||!k?.email||!k.evidence||!r.row||stableCandidate(r.row)!==r.candidate||
+    !official(r.row,e)||hash(k.evidence)!==hash(e)||e.name!==c.person||e.title!==c.title||
+    e.company!==r.row.company||e.location!==cityOf(r.row.location)+', NH'||c.person!==k.person||c.title!==k.title||
+    !/^[a-f0-9]{64}$/.test(e.sourceDigest)||!r.pages?.some(p=>p.sourceUrl===e.sourceUrl&&
+      p.capturedAt===e.observedAt&&p.digest===e.sourceDigest))return false;
+  return k.source==='official_directory'?c.email===k.email&&e.email===k.email:
+    k.source==='provider_chain'&&!c.email&&!e.email&&!!k.runId;
+}
 function directoryContacts(row,pages){
   const domain=row.domain,employer=contactPolicy.employerFor(domain),city=cityOf(row.location);
   const people=[];
   for(const page of pages){
+    if(!official(row,page))continue;
     const {doc,content,body}=require('./scoutIntakeIdentity').visible(page.html);
     const {DomUtils}=require('htmlparser2');
     if(!normalized(body).includes(normalized(row.company))||
@@ -85,6 +102,7 @@ function directoryContacts(row,pages){
   return {person:x.name,title:x.title,email:x.email,evidence:{...x},reason:x.email?null:'direct_address_missing'};
 }
 function qualify(row,pages,now){
+  pages=pages.filter(page=>official(row,page));
   const category=routes[row.vertical]||row.vertical;
   const result=require('./anchorCommercialQualification').fromPages({...row,vertical:category},row.domain,pages,now);
   const proofs=pages.map(pageProof);
@@ -95,9 +113,17 @@ function qualify(row,pages,now){
   const facts=pages.filter(p=>result.sources.includes(p.sourceUrl)).flatMap(p=>{
     const t=pageText(p),location=row.location.split(',')[0],index=t.toLowerCase().indexOf(location.toLowerCase());
     const text=index>=0?t.slice(Math.max(0,index-160),index+location.length+160):t.slice(0,320);
-    const excerpts=[text];
+    const {doc,content}=require('./scoutIntakeIdentity').visible(p.html);
+    const {DomUtils}=require('htmlparser2');
+    // Preserve distinct visible address and hours blocks without concatenating
+    // unrelated staff or footer text into the statement.
+    const blocks=DomUtils.findAll(n=>['p','address','tr'].includes(n.name),doc.children)
+      .map(n=>content(n).replace(/\s+/g,' ').trim()).filter(v=>v.length>=8&&v.length<=350&&
+        (v.toLowerCase().includes(location.toLowerCase())||v.toLowerCase().includes(row.company.toLowerCase())||
+         /\b(?:Monday|Tuesday|Wednesday|Thursday|Friday|Saturday|Sunday)\b/i.test(v))).slice(0,12);
+    const excerpts=[text,...blocks];
     for(const term of [row.company,signal]){const at=t.toLowerCase().indexOf(term.toLowerCase());if(at>=0)excerpts.push(t.slice(Math.max(0,at-100),at+term.length+100));}
-    return [...new Set(excerpts)].map(statement=>({statement,sourceUrl:p.sourceUrl,observedAt:p.capturedAt}));
+    return [...new Set(excerpts)].map(statement=>({statement:statement.trim(),sourceUrl:p.sourceUrl,observedAt:p.capturedAt}));
   }).filter(x=>x.statement.trim());
   return {...result,scope:row.vertical==='restaurant'?'front of house only':row.vertical,contact,pages:proofs,facts};
 }
@@ -161,4 +187,4 @@ function discoveredRows(page,expectedTown,expectedVertical){
   }
   return [...new Map(out.map(r=>[stableCandidate(r),r])).values()];
 }
-module.exports={pageProof,rowFor,stableCandidate,cityOf,officialLinks,directoryContacts,qualify,research,discoveredRows,scopes,TOWNS,routes};
+module.exports={boundContact,pageProof,rowFor,stableCandidate,cityOf,officialLinks,directoryContacts,qualify,research,discoveredRows,scopes,TOWNS,routes};

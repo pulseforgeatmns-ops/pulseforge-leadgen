@@ -34,6 +34,7 @@ test('free allowances never accept stale, paid, unknown or exhausted balances',(
   const input={provider:'bouncer',account,usage,now:t};
   assert.equal(allowance(input),4);
   assert.equal(allowance({...input,account:null}),0);
+  assert.equal(allowance({...input,account:{...account,until:"invalid"}}),0);
   assert.equal(allowance({...input,account:{...account,noPaidOverage:false}}),0);
   assert.equal(allowance({...input,now:Date.parse(account.until)}),0);
   assert.equal(allowance({...input,usage:{...usage,total:8}}),0);

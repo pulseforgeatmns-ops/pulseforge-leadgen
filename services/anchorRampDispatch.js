@@ -21,10 +21,15 @@ async function choose(db,parent,g,day) {
         SELECT 1 FROM acquisition_outbound_items WHERE envelope_id=e.id AND status IN ('pending','attempted','uncertain')))`,[day]);
   // A second continuous batch may use remaining capacity after today's
   // immutable prior envelope is complete. Never replace unresolved work.
-  const unresolved=active.rowCount&&await db.query(`SELECT 1 FROM acquisition_outbound_envelopes e JOIN acquisition_outbound_items i ON i.envelope_id=e.id
-    WHERE e.tenant_id='10' AND i.tenant_id='10' AND (i.status IN ('attempted','uncertain') OR
-      (i.status='pending' AND e.status IN ('frozen','authorized'))) LIMIT 1`);
-  if(unresolved?.rowCount)return null;
+  if(active.rowCount){
+    const pending=await db.query(`SELECT 1 FROM acquisition_outbound_envelopes e JOIN acquisition_outbound_items i ON i.envelope_id=e.id
+      WHERE e.tenant_id='10' AND i.tenant_id='10' AND i.status='pending' AND e.status IN ('frozen','authorized') LIMIT 1`);
+    if(pending.rowCount)return null;
+    // Apply the same verified quarantine and unresolved-attempt rules as the ramp itself.
+    const state=await recovery.uncertaintyState(db,'10',{programId:g.scope.prior});
+    if(state?recovery.blockingUncertainty(state)!==0:(await db.query(
+      "SELECT 1 FROM acquisition_outbound_items WHERE tenant_id='10' AND status IN ('attempted','uncertain') LIMIT 1")).rowCount)return null;
+  }
   const {rows}=await db.query(`SELECT m.id FROM acquisition_missions m
     WHERE m.tenant_id='10' AND m.stage='ready' AND m.payload->'structuredMission'->>'anchorV3'=$1
       AND m.payload->'crmPreparation'->>'preparationOnly'='true'
