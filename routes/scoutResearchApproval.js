@@ -173,8 +173,16 @@ function createScoutResearchApprovalRouter({ pool, env = process.env } = {}) {
     try {
       const actor=req.scoutQueueActor;
       if(req.body?.planHash)req.session=null;
-      res.json(await require('../services/anchorDirectoryGrant').approve(db(),actor,req.body));
+      res.json(await require('../services/anchorMissionTransfer').approve(db(),actor,req.body));
     } catch {res.status(409).json({error:'transfer_unavailable'});}
+  });
+  router.post(queueApi+'/ready-pair',requireAuth,managerOnly,express.json({limit:'2kb',strict:true}),async(req,res)=>{
+    if(!sameOrigin(req,env))return res.status(403).json({error:'pair_origin'});
+    try {
+      const actor=req.scoutQueueActor;
+      if(req.body?.planHash)req.session=null;
+      res.json(await require('../services/anchorReadyPair').approve(db(),actor,req.body));
+    } catch(e){res.status(409).json({error:/^[a-z_]{3,80}$/.test(e.code)?e.code:'pair_held'});}
   });
   router.post(queueApi+'/inventory',requireAuth,managerOnly,express.json({limit:'2kb',strict:true}),async(req,res)=>{
     if(!sameOrigin(req,env))return res.status(403).json({error:'inventory_origin'});

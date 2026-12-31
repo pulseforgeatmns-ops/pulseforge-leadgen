@@ -30,6 +30,13 @@ async function choose(db,parent,g,day) {
     const snapshot=await require('./acquisitionMissionPersistence').loadMissionSnapshot(id,'10',db,{skipEnsure:true});
     const m=snapshot?.mission;
     if(!reviewable(m,g.scope.operatorId))continue;
+    const pair=require('./anchorReadyPair');
+    if(m.id===pair.childId || m.orchestrationMissionId===pair.sourceId || m.crmPreparation.operationId===pair.key){
+      const receipt=(await db.query("SELECT payload FROM acquisition_outbound_events WHERE tenant_id='10' AND id=$1 AND event_type='anchor_pair_ready'",
+        [hash([pair.key,'ready'])])).rows[0]?.payload;
+      if(m.id!==pair.childId || m.orchestrationMissionId!==pair.sourceId || receipt?.missionId!==m.id ||
+          receipt.missionHash!==hash(missionScope(m)) || receipt.planHash!==(await pair.receipt(db))?.planHash)continue;
+    }
     const p=grant.childPolicy(g.scope,g.id,id);
     try {
       sourceOnly({policy:p,source_mission_id:id},snapshot);
