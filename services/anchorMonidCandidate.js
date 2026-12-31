@@ -232,7 +232,16 @@ async function researchFit(pool,domain) {
   if(!job)return;
   const {company,city,employer,expiresAt,check}=job;
   try{
-    const id=require('./anchorRoleReplay').runs[domain];
+    let person,search;
+    if(domain==='trinity-hs.org'){
+      await check('directory');
+      const {source,assessment}=await require('./anchorOfficialDirectory').read(job);
+      job.assess({...source,decisions:assessment?.decisions||[],conflict:!assessment?.person});
+      if(!assessment?.person)return await job.finish({status:'directory_unresolved'});
+      person=assessment.person;
+      search={id:source.digest};
+    }else{
+    const id=require('./anchorDirectoryGrant').runs[domain];
     await check('replay');
     const data=await exchange('runs/'+id,null,expiresAt,AbortSignal.timeout(20000));
     const expected='facilities or operations manager at '+company+' in '+city+', NH';
@@ -244,10 +253,10 @@ async function researchFit(pool,domain) {
       deny('monid_saved_search_mismatch');
     const assessment=require('./anchorBuyerRole').evaluate(job,data.output.people);
     job.assess({search:id,observedAt:data.createdAt,decisions:assessment.decisions,conflict:assessment.conflict});
-    const person=assessment.person;
+    person=assessment.person;
     if(!person)return await job.finish({status:assessment.conflict?'conflicting_identities':'no_unique_local_buyer',search:id});
-    if(domain==='trinity-hs.org')return await job.finish({...person,status:'prior_enrichment_held',search:id});
-    const search={id};
+    search={id};
+    }
     const [firstName,lastName]=person.name.split(' ');
     const enriched=await lookup(ENRICH,{firstName,lastName,companyDomain:employer},expiresAt,pool,()=>check('enrich'),job.checkpoint('enrich'));
     const contact={...person,search:search.id,enrichment:enriched.id};
@@ -267,9 +276,9 @@ module.exports = { validPlan, createMonidProvider, consumePermit };
 const verifierPermits=new WeakSet();
 module.exports.consumeFitVerifier=permit=>verifierPermits.delete(permit);
 const fitHash=v=>require('../packages/acquisition-mission/DailyOutboundPolicy').hash(v);
-const fitId=(domain,step)=>fitHash([['claim','result','replay'].includes(step)?'anchor_contact_v8':'anchor_contact_v6','10',domain,step]);
+const fitId=(domain,step)=>fitHash([['claim','result','directory','replay','enrich','enrich_run'].includes(step)?'anchor_contact_v9':'anchor_contact_v6','10',domain,step]);
 async function claimFit(pool,domain){
-  const T=require('./anchorRoleReplay');
+  const T=require('./anchorDirectoryGrant');
   if(!T.targets.includes(domain))deny('monid_scope');
   const p=await T.receipt(pool);
   if(!p || p.to!==process.env.RENDER_GIT_COMMIT)return;
@@ -360,7 +369,7 @@ async function claimFit(pool,domain){
   return {company,city,domain,employer,expiresAt,check,finish,verify,assess:value=>{base.assessment=value;},checkpoint,vertical:row.vertical,pending:pending?.trim().toLowerCase()};
 }
 async function runFit(pool){
-  const T=require('./anchorRoleReplay');
+  const T=require('./anchorDirectoryGrant');
   const p=await T.receipt(pool);
   if(!p||p.to!==process.env.RENDER_GIT_COMMIT)return;
   const {rows}=await pool.query("SELECT id FROM acquisition_outbound_events WHERE tenant_id='10' AND event_type='anchor_contact_claim'");

@@ -42,7 +42,7 @@ function harness(){
   const deps={
     './anchorContactPolicy':policy,
     './anchorBuyerRole':require('../services/anchorBuyerRole'),
-    './anchorRoleReplay':{runs:{[job.domain]:'saved'},targets:[job.domain],domains:[job.domain],key:'k',receipt:async()=>p},
+    './anchorDirectoryGrant':{runs:{[job.domain]:'saved'},targets:[job.domain],domains:[job.domain],key:'k',receipt:async()=>p},
     './anchorThirtyReview':{cohort:async()=>[row],fingerprint:()=>state.stale?2:1},
     './anchorReleaseTransfer':{receipt:async()=>({rows:[1]})},
     './anchorSearchEvidence':{list:async()=>({contactResearch:[{id,domain:job.domain}]})},

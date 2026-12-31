@@ -160,12 +160,20 @@ function createScoutResearchApprovalRouter({ pool, env = process.env } = {}) {
       return res.json(await evidence.attach(db(),req.scoutQueueActor,req.body));
     }catch {return res.status(409).json({error:'search_review_held'});}
   });
+  router.post(queueApi+'/verified-admission',requireAuth,managerOnly,express.json({limit:'2kb',strict:true}),async(req,res)=>{
+    if(!sameOrigin(req,env))return res.status(403).json({error:'admission_origin'});
+    try {
+      const actor=req.scoutQueueActor;
+      if(req.body?.planHash)req.session=null;
+      res.json(await require('../services/anchorSearchEvidence').admit(db(),actor,req.body));
+    } catch {res.status(409).json({error:'admission_unavailable'});}
+  });
   router.post(queueApi+'/transfer',requireAuth,managerOnly,express.json({limit:'2kb',strict:true}),async(req,res)=>{
     if(!sameOrigin(req,env))return res.status(403).json({error:'transfer_origin'});
     try {
       const actor=req.scoutQueueActor;
       if(req.body?.planHash)req.session=null;
-      res.json(await require('../services/anchorRoleReplay').approve(db(),actor,req.body));
+      res.json(await require('../services/anchorDirectoryGrant').approve(db(),actor,req.body));
     } catch {res.status(409).json({error:'transfer_unavailable'});}
   });
   router.post(queueApi+'/inventory',requireAuth,managerOnly,express.json({limit:'2kb',strict:true}),async(req,res)=>{
