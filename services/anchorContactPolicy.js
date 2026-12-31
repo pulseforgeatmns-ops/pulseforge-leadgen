@@ -11,20 +11,8 @@ function sameCompany(job,s){
   };
   return [job.company,...(aliases[job.domain]||[])].some(name=>norm(s)===norm(name));
 }
-function rank(title){
-  if(/\b(?:former|retired|sales|marketing|student|academic|athletic|assistant to|associate professor|program|medical|admissions|regional|development|technology|finance|hr|human resources|interim)\b/i.test(title))return 0;
-  if(/\b(?:facilities|facility|physical plant|buildings and grounds|building services|procurement|purchasing)\b/i.test(title))return 4;
-  if(/\b(?:owner|general manager|managing partner|operations)\b/i.test(title))return 3;
-  if(/^(?:school |camp |center |executive |site |preschool )?(?:director|principal|administrator|office manager|business manager)$/i.test(title))return 2;
-  return 0;
-}
 function select(job,people){
-  const matches=people.filter(p=>sameCompany(job,p.company)&&rank(p.title)>0 &&
-    typeof p.location==='string' && new RegExp('^'+job.city+',? (?:NH|New Hampshire)(?: [0-9]{5})?(?:, (?:US|USA|United States))?$','i').test(p.location.trim()));
-  const best=Math.max(...matches.map(p=>rank(p.title)));
-  const top=matches.filter(p=>rank(p.title)===best);
-  if(!top.length || new Set(top.map(p=>norm(p.name))).size!==1)return null;
-  return {name:top[0].name,title:top[0].title};
+  return require('./anchorBuyerRole').evaluate(job,people).person;
 }
 function address(job,person,out){
   const mail=typeof out?.email==='string'?out.email.toLowerCase().trim():'';

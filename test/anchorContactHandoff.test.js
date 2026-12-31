@@ -1,9 +1,9 @@
 'use strict';
 const test=require('node:test'),assert=require('node:assert/strict');
 const policy=require('../services/anchorContactPolicy');
-const job={domain:'trinity-hs.org',employer:'trinity-hs.org',city:'Manchester',company:'Trinity High School'};
+const job={domain:'manchester.unh.edu',employer:'unh.edu',city:'Manchester',company:'University of New Hampshire at Manchester'};
 const person={name:'Jane Doe',title:'Director of Facilities',company:job.company,location:'Manchester, NH'};
-const email='jdoe@trinity-hs.org';
+const email='jdoe@unh.edu';
 const proof={email,status:'deliverable',domain:{acceptAll:'no',disposable:'no'},account:{role:'no'}};
 test('require a unique relevant professional at the local employer',()=>{
   assert.equal(policy.select(job,[person]).name,person.name);
@@ -15,7 +15,7 @@ test('require a unique relevant professional at the local employer',()=>{
 });
 test('no guessing, shared inboxes, cross-company or catch-all verification',()=>{
   assert.equal(policy.address(job,person,{email,verified:false}),email);
-  for(const address of ['admin@trinity-hs.org','jdoe@other.org','other@trinity-hs.org',null])
+  for(const address of ['admin@unh.edu','jdoe@other.org','other@unh.edu',null])
     assert.equal(policy.address(job,person,{email:address,verified:true}),null);
   assert.equal(policy.deliverable(proof,email),true);
   for(const override of [{status:'unknown'},{reason:'accept_all'},{domain:{acceptAll:'yes'}},{account:{role:'yes'}},{email:'unbound'}])
@@ -41,7 +41,8 @@ function harness(){
   const state={calls,log,db,price:0,block:false};
   const deps={
     './anchorContactPolicy':policy,
-    './anchorContactResume':{targets:[job.domain],domains:[job.domain],key:'k',receipt:async()=>p},
+    './anchorBuyerRole':require('../services/anchorBuyerRole'),
+    './anchorRoleReplay':{runs:{[job.domain]:'saved'},targets:[job.domain],domains:[job.domain],key:'k',receipt:async()=>p},
     './anchorThirtyReview':{cohort:async()=>[row],fingerprint:()=>state.stale?2:1},
     './anchorReleaseTransfer':{receipt:async()=>({rows:[1]})},
     './anchorSearchEvidence':{list:async()=>({contactResearch:[{id,domain:job.domain}]})},
@@ -60,6 +61,13 @@ function harness(){
   };
   const simulated=async(url,opt)=>{
     if(url==='verifier'){calls.push('verify');return {};}
+    if(opt.method==='GET'){
+      assert.ok(url.endsWith('/runs/saved'));
+      return {status:200,json:async()=>({provider:'sft',endpoint:'/free/people/search-by-description',
+        input:{body:{description:'facilities or operations manager at '+job.company+' in Manchester, NH',limit:2}},
+        runId:'saved',createdAt:new Date().toISOString(),status:'COMPLETED',providerResponse:{httpStatus:200},
+        cost:{value:0,currency:'USD'},output:{people:[person]}})};
+    }
     const {endpoint,input}=JSON.parse(opt.body);
     if(input){
       calls.push(endpoint);
@@ -81,20 +89,20 @@ function harness(){
 test('a retry cannot re-spend and only verified proof creates a pending admission',async()=>{
   const {run,state}=harness();
   await run();await run();
-  assert.deepEqual(state.calls,['/free/people/search-by-description','/free/people/enrich','verify']);
+  assert.deepEqual(state.calls,['/free/people/enrich','verify']);
   assert.equal([...state.log.values()].at(-1).status,'verified_pending_admission');
 });
 test('nonzero quote stops before submission and suppression stops before Bouncer',async()=>{
   const a=harness();a.state.price=1;await a.run();assert.equal(a.state.calls.length,0);
-  const b=harness();b.state.block=true;await b.run();assert.equal(b.state.calls.length,2);
+  const b=harness();b.state.block=true;await b.run();assert.equal(b.state.calls.length,1);
   assert.equal([...b.state.log.values()].at(-1).status,'monid_suppression');
 });
 
 test('a retained address must match an independently researched identity',async()=>{
   const a=harness();a.state.pending={email};await a.run();
   assert.equal(a.state.calls.at(-1),'verify');
-  const b=harness();b.state.pending={email:'different@trinity-hs.org'};await b.run();
-  assert.equal(b.state.calls.length,2);
+  const b=harness();b.state.pending={email:'different@unh.edu'};await b.run();
+  assert.equal(b.state.calls.length,1);
   assert.equal([...b.state.log.values()].at(-1).status,'retained_address_conflict');
 });
 test('a changed fit is recorded once and leaves the selection path',async()=>{
