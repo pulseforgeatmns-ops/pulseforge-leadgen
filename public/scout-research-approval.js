@@ -869,9 +869,9 @@
         try {
           const {plan:p,planHash}=await call(endpoint+'transfer',{});
           if(!HEX64.test(planHash)||p.tenant!=='10'||p.actor!=='33'||p.count!==30||
-            p.purpose!=='anchor_directory_review_v9'||p.targets?.length!==1||p.targets[0]!=='trinity-hs.org'||p.bouncerCredits!==8||p.autoAdmit!==false||p.maxSpendUsd!==0||!p.freeOnly||p.perProvider24h!==30||p.from===p.to)throw Error('scope');
-          const answer=await confirmDialog({title:'Resume Anchor and check Trinity’s directory?',action:'Confirm transfer',
-            password:true,description:'Keep prior attempts, stops, limits and expiry. Keep UNH’s verified result for separate admission. Check Trinity’s official directory and allow one free Monid enrichment only for a unique current facilities manager. Do not repeat the prior lookup. Keep the original one free Bouncer check per business, eight total. No overage, paid balance, auto-reload, automatic CRM admission or new send permission. Continue existing free-only inventory.',
+            p.purpose!=='anchor_ready_transfer_v10'||p.targets?.join(',')!=='manchester.unh.edu,trinity-hs.org'||p.bouncerCredits!==8||p.autoAdmit!==false||p.maxSpendUsd!==0||!p.freeOnly||p.perProvider24h!==30||p.from===p.to)throw Error('scope');
+          const answer=await confirmDialog({title:'Resume Scout and Emmett on this release?',action:'Confirm transfer',
+            password:true,description:'Keep the same free-only limits, attempts, expiry and approved sender. Preserve both admissions. No new enrichment or Bouncer checks for this pair. Review the two messages separately after transfer.',
             pairs:[['Sites',p.targets.join(', ')],['Sender',p.sender],['Ramp ends',utc(p.rampEnd)],['Inventory ends',utc(p.inventoryEnd)],
               ['Limits','879 total including follow-ups, up to 50 per weekday, 9 minutes apart'],
               ['Monid','Free only, 3 per minute and 30 per 24 hours per tool'],
@@ -881,10 +881,29 @@
           submitted=true;
           const saved=await call(endpoint+'transfer',{planHash});
           if(saved.id!==planHash)throw Error('receipt');
-          out.textContent='Transfer saved. Check the scheduled review results. '+saved.id;
+          out.textContent='Transfer saved. Select Review Robert and Sy. '+saved.id;
         } catch {
           out.textContent=submitted?'Check the transfer receipt before retrying.':'Transfer unavailable. Check the release, session and active grants.';
         } finally {button.disabled=submitted;}
+      };
+      if ($('pairReview')) $('pairReview').onclick=async()=>{
+        const button=$('pairReview'),out=$('pairStatus');
+        button.disabled=true;
+        try{
+          const p=await call(endpoint+'ready-pair',{});
+          if(p.purpose!=='anchor_ready_pair_v1'||!HEX64.test(p.planHash)||p.contacts.length!==2)throw Error('scope');
+          const answer=await confirmDialog({title:'Approve these two first emails?',password:true,action:'Prepare mission and allow scheduled sends',
+            description:'Confirm the contacts, sources, offer and exact drafts. Create two CRM records using their current verification. Emmett can send after shadow checks under the existing Anchor ramp. No new lookup or additional sending allowance.',
+            pairs:[['From',p.sender],...p.contacts.flatMap(x=>[[x.name,x.role+' · '+x.email],['Subject',x.message.subject],
+              ['First email',x.message.body,true],['Sources',x.sources.join('\\n'),true]]),['Plan',p.planHash,true]]});
+          if(!answer)return;
+          await call(endpoint+'confirm',{purpose:p.purpose,password:answer.password,planHash:p.planHash});
+          out.textContent='Checking contact evidence and preparing the two messages…';
+          const saved=await call(endpoint+'ready-pair',{planHash:p.planHash});
+          if(!saved.readyForReview||saved.candidateCount!==2)throw Error('receipt');
+          out.textContent='READY · Both messages await scheduler checks. No delivery confirmed yet. '+saved.missionId;
+        }catch(e){out.textContent='Preparation held. Check the mission receipt. '+(e.data?.error||'');}
+        finally{button.disabled=false;}
       };
       if ($('bedfordReview')) setupBedford(endpoint);
       if ($('inventoryReview')) setupInventory(endpoint);

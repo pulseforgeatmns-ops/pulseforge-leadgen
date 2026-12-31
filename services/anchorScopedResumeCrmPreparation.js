@@ -86,6 +86,9 @@ async function bindings(db, input, options) {
   if (!source || source.stage !== 'discover' || hash(source) !== input.sourceMissionHash
     || hash(missionScope(source)) !== grant.scopeHash) fail('anchor_crm_preparation_source_changed');
   if (preparationAuthority.isPreparationAuthority(grant)) preparationAuthority.assertPreparationSource(source, grant);
+  return eligibleRows(db,authority,program,admissions,source);
+}
+async function eligibleRows(db,authority,program,admissions,source) {
   const store = new GovernedOutboundStore(db, '10'), rows = [];
   for (const admission of admissions) {
     const bound = await scope.readScopedIdentity(db, { tenantId: '10', ...admission });
@@ -184,9 +187,43 @@ async function prepareWithTrace(pool, rawInput, options, trace) {
   await control.consumeScopedOperation(pool, { manifest: reviewed.manifest, capability: 'preparation', operation: OPERATION,
     operationId, identities: reviewed.admissions }, { ...options, now: time(options) });
   trace.claimCommitted();
+  return prepareClaimed(pool,input,options,trace,reviewed,operationId,bindings);
+}
+
+async function pairBindings(db) {
+  const pair=require('./anchorReadyPair');
+  const b=await pair.verifyBinding(db);
+  return eligibleRows(db,b,b.program,b.admissions,b.source);
+}
+async function preflightPair(db) {
+  const reviewed=await pairBindings(db);
+  await infrastructure(db,reviewed,{});
+  return {planHash:reviewed.manifest.planHash};
+}
+async function prepareApprovedPair(pool,planHash) {
+  const trace=createPreparationTrace();
+  const pair=require('./anchorReadyPair');
+  const reviewed=await locked(pool,async db=>{
+    const b=await pairBindings(db);
+    if(!planHash||b.manifest.planHash!==planHash)fail('pair_plan_changed');
+    await infrastructure(db,b,{});
+    return b;
+  },trace,'preflight');
+  const input={programId:reviewed.program.id,sourceMissionHash:hash(reviewed.source)};
+  trace.operation(pair.key);
+  return prepareClaimed(pool,input,{},trace,reviewed,pair.key,pairBindings);
+}
+
+async function prepareClaimed(pool,input,options,trace,reviewed,operationId,checkBindings) {
   return locked(pool, async db => {
+    if(checkBindings===pairBindings){
+      await db.query('SELECT pg_advisory_xact_lock(hashtext($1))',[operationId]);
+      const once=await db.query("INSERT INTO acquisition_outbound_events(id,tenant_id,event_type,payload) VALUES($1,'10','anchor_pair_build',$2) ON CONFLICT DO NOTHING",
+        [hash([operationId,'build']),{operationId}]);
+      if(once.rowCount!==1)fail('pair_already_prepared');
+    }
     trace.enter('postclaim_bindings');
-    let binding = await bindings(db, input, options);
+    let binding = await checkBindings(db, input, options);
     if (hash(binding.manifest) !== hash(reviewed.manifest)) fail('anchor_crm_preparation_grant_changed');
     trace.enter('postclaim_infrastructure');
     let snapshot = await infrastructure(db, binding, options);
@@ -242,7 +279,7 @@ async function prepareWithTrace(pool, rawInput, options, trace) {
       for (let step = 0; step < 6; step++) {
         trace.stage(step, null);
         trace.enter('stage_bindings');
-        binding = await bindings(db, input, options);
+        binding = await checkBindings(db, input, options);
         trace.enter('stage_infrastructure');
         snapshot = await infrastructure(db, binding, options);
         trace.enter('stage_intent');
@@ -268,7 +305,7 @@ async function prepareWithTrace(pool, rawInput, options, trace) {
         if (routed.executionResult?.rolledBack) throw routed.executionResult.error || new Error(routed.executionResult.rollbackReason);
       }
       trace.enter('final_bindings');
-      binding = await bindings(db, input, options);
+      binding = await checkBindings(db, input, options);
       trace.enter('final_snapshot');
       const result = await persistence.loadMissionSnapshot(missionId, '10', canonical, { skipEnsure: true });
       trace.enter('final_validation');
@@ -288,6 +325,16 @@ async function prepareWithTrace(pool, rawInput, options, trace) {
           && String(item.paige?.candidateId) === key);
         if (matches.length !== 1 || matches[0].paige?.ready !== true || !matches[0].paige?.subject || !matches[0].paige?.body) fail('anchor_crm_preparation_output_identity_changed');
       }
+      if(checkBindings===pairBindings){
+        const pair=require('./anchorReadyPair');
+        const p=await pair.receipt(db);
+        for(const [i,a] of binding.admissions.entries()){
+          const item=payload.queue.items.find(x=>x.crmProspectId===a.prospectId);
+          if(!item||hash({subject:item.paige.subject,body:item.paige.body})!==p.drafts[i])fail('pair_copy_changed');
+        }
+        await db.query("INSERT INTO acquisition_outbound_events(id,tenant_id,event_type,payload) VALUES($1,'10','anchor_pair_ready',$2)",
+          [hash([operationId,'ready']),{missionId,planHash:p.planHash,missionHash:hash(missionScope(result.mission))}]);
+      }
       trace.enter('ready_event');
       await new GovernedOutboundStore(db, '10').event('scoped_crm_preparation_ready', operationId, { programId: input.programId,
         missionId, operationId, selectedDraftCount: binding.admissions.length, sourceMissionHash: input.sourceMissionHash, providerReadiness: 'not_checked', providerCalls: 0 });
@@ -304,4 +351,4 @@ async function prepareExistingCrm(pool, rawInput, options = {}) {
   try { return await prepareWithTrace(pool, rawInput, options, trace); }
   catch (error) { trace.failure(error); throw error; }
 }
-module.exports = { prepareExistingCrm };
+module.exports = { prepareExistingCrm, preflightPair, prepareApprovedPair };
