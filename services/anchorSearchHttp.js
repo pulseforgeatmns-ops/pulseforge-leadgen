@@ -1,6 +1,7 @@
 'use strict';
 // Providers discover URLs only. Never send notes, contacts or customer identifiers.
 const endpoints={exa:'https://api.exa.ai/search',parallel:'https://api.parallel.ai/v1/search'};
+const pageLimits=Object.freeze({timeoutMs:15000,responseBytes:2*1024*1024});
 function safe(web,raw,domain) {
   const url=web.validatedUrl(raw,domain);
   if(url.search || url.href.length>512 || !/^\/[a-zA-Z0-9._~/-]*$/.test(url.pathname) ||
@@ -41,14 +42,14 @@ async function capture(web,raw,domain,check) {
     seen.add(url.href);
     await check();
     const ip=await web.resolvePublicHost(url.hostname);
-    const res=await web.httpsTransport(url,ip,{timeoutMs:10000,responseBytes:262144});
+    const res=await web.httpsTransport(url,ip,pageLimits);
     if([301,302,303,307,308].includes(res.status)&&res.headers.location) {
       url=safe(web,new URL(res.headers.location,url),domain);
       continue;
     }
     if(res.status!==200)throw Error('http_'+res.status);
     if(!/^text\/(?:html|plain)\b/i.test(res.headers['content-type']||'') ||
-      !res.body?.trim() || res.body.includes('\uFFFD') || Buffer.byteLength(res.body)>262144)throw Error('invalid_page');
+      !res.body?.trim() || res.body.includes('\uFFFD') || Buffer.byteLength(res.body)>pageLimits.responseBytes)throw Error('invalid_page');
     return {sourceUrl:url.href,html:res.body,capturedAt:new Date().toISOString()};
   }
   throw Error('redirect_limit');
@@ -57,4 +58,4 @@ function failure(e) {
   return /^(?:(?:http|provider)_\d{3}|redirect_loop|redirect_limit|invalid_page|request_timeout|response_too_large|unsafe_path)$/.test(e?.message)
     ? e.message : 'fetch_failed';
 }
-module.exports={capture,search,failure};
+module.exports={capture,search,failure,pageLimits};

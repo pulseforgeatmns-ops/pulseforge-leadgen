@@ -181,6 +181,22 @@ function inspect(page,company) {
     if(!compatible(line,company.location)) return conflict;
     quotes.push(clean(previous)+' '+line);
   }
+  // Some official contact cards put the name, street and city in
+  // separate child blocks. Never assemble fields across listing boundaries.
+  for(const card of DomUtils.findAll(n=>n.name==='address' ||
+    /^(?:div|section|footer)$/.test(n.name) &&
+    (n.attribs.class||'').split(/\s+/).some(x=>/^(?:contact-info|location-card|company-address|postal-address|business-address|footer-address)$/.test(x)),doc.children)){
+    if(DomUtils.findOne(n=>/^(?:address|section|article|li|table|nav|aside|header|footer|blockquote)$/.test(n.name) ||
+      Object.hasOwn(n.attribs,'itemscope'),card.children))continue;
+    const lines=card.children.filter(n=>clean(n));
+    if(lines.length<2 || lines.length>6 || !label(clean(lines[0])))continue;
+    const parts=lines.slice(1).map(clean);
+    if(/^(?:(?:phone|tel|fax)\s*:?\s*)?(?:\+?1[ .-]?)?\(?\d{3}\)?[ .-]\d{3}[ .-]\d{4}$/i.test(parts.at(-1)))parts.pop();
+    const full=parts.join(' ');
+    const quote=clean(lines[0])+' '+full;
+    if(quote.length<=400 && address(full).replace(/( nh \d{5}) \d{4}$/,'$1')===expected.key &&
+      body.includes(quote))quotes.push(quote);
+  }
   // Each accepted quote has independently matched both the canonical
   // business and the complete location, including any unit designators.
   return {quote:quotes[0] || null,conflict:false,extension:[...extensions][0] || null};
