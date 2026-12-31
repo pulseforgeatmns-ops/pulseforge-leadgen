@@ -843,9 +843,9 @@
         try {
           const {plan:p,planHash}=await call(endpoint+'transfer',{});
           if(!HEX64.test(planHash)||p.tenant!=='10'||p.actor!=='33'||p.count!==30||
-            p.purpose!=='anchor_search_transfer_v2'||!p.freeOnly||p.perProvider24h!==30||p.from===p.to)throw Error('scope');
+            p.purpose!=='anchor_search_resume_v3'||!p.freeOnly||p.perProvider24h!==30||p.from===p.to)throw Error('scope');
           const answer=await confirmDialog({title:'Continue both Anchor approvals?',action:'Confirm transfer',
-            password:true,description:'Keep all attempts, holds, sender stops and original expiry. Confirm both accounts have free credits only with no overage or automatic reload. Scout reviews the same 30 first, then eligible Anchor inventory once per record. Up to 30 searches per provider per rolling day, four public pages per business. No paid verification or automatic admission.',
+            password:true,description:'Keep all attempts, holds, sender stops and original expiry. Confirm both accounts have free credits only with no overage or automatic reload. Scout retries only the interrupted Parallel 422 business and continues the remaining 29, then eligible Anchor inventory once per record. Up to 30 searches per provider per rolling day, four public pages per business. No paid verification or automatic admission.',
             pairs:[['Sender',p.sender],['Ramp ends',utc(p.rampEnd)],['Inventory ends',utc(p.inventoryEnd)],
               ['Limits','879 total including follow-ups, up to 50 per weekday, 9 minutes apart'],
               ['Monid','Free only, 3 per minute and 30 per 24 hours per tool'],

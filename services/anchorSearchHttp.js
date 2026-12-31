@@ -13,7 +13,9 @@ async function search(provider,domain,company,city,web,request=fetch) {
   if(!key?.trim())throw Error('missing_key');
   const query=('site:'+domain+' '+company+' '+city+' NH facilities operations management purchasing custodial vendors contact').slice(0,350);
   const body=provider==='exa'?{query,type:'auto',numResults:5,includeDomains:[domain]}:
-    {objective:query,search_queries:[query],max_results:5};
+    {objective:('Find official pages for '+company+' in '+city+', NH confirming current operations and who manages facilities or selects cleaning vendors.').slice(0,400),
+      search_queries:['site:'+domain+' '+city+' NH facilities operations management'],
+      advanced_settings:{max_results:5}};
   const res=await request(endpoints[provider],{method:'POST',redirect:'error',signal:AbortSignal.timeout(15000),
     headers:{'content-type':'application/json','x-api-key':key},body:JSON.stringify(body)});
   if(!res.ok){await res.body?.cancel();throw Error('provider_'+res.status);}
