@@ -849,10 +849,10 @@
         try {
           const {plan:p,planHash}=await call(endpoint+'transfer',{});
           if(!HEX64.test(planHash)||p.tenant!=='10'||p.actor!=='33'||p.count!==30||
-            p.purpose!=='anchor_contact_resume_v7'||p.targets?.length!==8||p.bouncerCredits!==8||p.autoAdmit!==false||p.maxSpendUsd!==0||!p.freeOnly||p.perProvider24h!==30||p.from===p.to)throw Error('scope');
-          const answer=await confirmDialog({title:'Resume eight Anchor contacts?',action:'Confirm transfer',
-            password:true,description:'Preserve all prior attempts, stops, limits and end dates. Keep Exa and Parallel free only. No benchmark replay. Resume five unstarted contacts and authorize one corrected free search for each of the three HTTP errors. One free Monid enrichment per business. Keep the original limit of one free Bouncer check each (eight total). Existing addresses must match the identified person. Confirm no paid balance, overage or automatic reload will be used. Verified contacts enter Emmett review. No automatic CRM admission or new send permission.',
-            pairs:[['Retry',p.retry.join(', ')],['Sites',p.targets.join(', ')],['Sender',p.sender],['Ramp ends',utc(p.rampEnd)],['Inventory ends',utc(p.inventoryEnd)],
+            p.purpose!=='anchor_role_replay_v8'||p.targets?.length!==2||p.bouncerCredits!==8||p.autoAdmit!==false||p.maxSpendUsd!==0||!p.freeOnly||p.perProvider24h!==30||p.from===p.to)throw Error('scope');
+          const answer=await confirmDialog({title:'Replay UNH and Trinity contacts?',action:'Confirm transfer',
+            password:true,description:'Keep prior attempts, stops, limits and expiry. Use the two saved searches only. Allow one unused free Monid enrichment for UNH. Do not repeat Trinity’s previous enrichment. Keep the original one free Bouncer check per business, eight total. No overage, paid balance, auto-reload, automatic CRM admission or new send permission. Continue existing free-only inventory.',
+            pairs:[['Sites',p.targets.join(', ')],['Sender',p.sender],['Ramp ends',utc(p.rampEnd)],['Inventory ends',utc(p.inventoryEnd)],
               ['Limits','879 total including follow-ups, up to 50 per weekday, 9 minutes apart'],
               ['Monid','Free only, 3 per minute and 30 per 24 hours per tool'],
               ['From',p.from,true],['To',p.to,true],['Plan',planHash,true]]});
