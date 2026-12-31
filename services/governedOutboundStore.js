@@ -175,7 +175,7 @@ class GovernedOutboundStore {
         missionId, revision, manifestHash: hash(manifest), count: manifest.length }, db);
       await db.query('COMMIT');
     } catch (e) { await db.query('ROLLBACK'); throw e; } finally { db.release(); }
-    return this.envelope(day);
+    return this.envelope(day, this.tenantId==='10' && program.policy.anchorContinuousOperation ? program.id : null);
   }
   // Caller holds the program row lock. Count all prepared items, including
   // expired/unsent ones, so a new day cannot reset the lifetime preparation cap.

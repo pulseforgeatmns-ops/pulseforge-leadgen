@@ -130,12 +130,43 @@ test('new public business through reserved verification, CRM, READY, replay and 
   const usage=await require('../services/anchorRamp').usage(pool,scope,live.now,50);
   assert.equal((await P.status(pool)).demand.covered,1);
   assert.equal(usage.today,1);assert.equal(usage.due,true);
+  await pool.query("INSERT INTO anchor_v3_followups(first_item_id,step,status,tenant_id,local_day,program_id,attempted_at,provider_message_id) VALUES('historical',2,'sent','10','2026-10-19',$1,'2026-10-19T12:00:00Z','<followup@example.test>')",[f.program.id]);
+  const withFollowup=await require('../services/anchorRamp').usage(pool,scope,live.now,50);
+  assert.equal(withFollowup.today,2);assert.equal(withFollowup.total,usage.total+1);
+  assert.equal(withFollowup.stage,usage.stage);
+  assert.equal((await P.status(pool)).demand.windows[0].capacity,withFollowup.remaining);
+  await pool.query("UPDATE anchor_v3_followups SET status='uncertain' WHERE first_item_id='historical'");
+  await assert.rejects(require('../services/anchorRamp').usage(pool,scope,live.now,50),{code:'anchor_ramp_hold'});
+  await pool.query("UPDATE anchor_v3_followups SET status='sent' WHERE first_item_id='historical'");
   assert.equal(batch.source.structuredMission.anchorV3Reviews[0].fields['Late day'].value,'Thursday');
   const step=await require('../services/anchorRampDispatch').tick(pool,await store.program(),{sendFor:blocked});
   assert.equal(step?.mode,'shadow',JSON.stringify(step));assert.equal(step.sent,0);
   const shadow=await store.program();
   assert.equal(shadow.mode,'shadow');assert.equal(shadow.source_mission_id,result.missionId);
   assert.equal(shadow.policy.anchorContinuousOperation,batch.operation);
+  // Match production's program/day index. Keep the earlier completed
+  // envelope intact and require a separate shadow manifest for this cohort.
+  await pool.query("ALTER TABLE acquisition_outbound_envelopes DROP CONSTRAINT recovery_day_unique;"+
+    "CREATE UNIQUE INDEX test_program_day ON acquisition_outbound_envelopes(tenant_id,program_id,local_day) WHERE status NOT IN ('cancelled','expired');"+
+    "ALTER TABLE acquisition_outbound_programs ADD COLUMN last_tick_at timestamptz, ADD COLUMN last_error text;"+
+    "ALTER TABLE prospects ADD COLUMN notes text,ADD COLUMN website_url text,ADD COLUMN employee_count_estimate int,ADD COLUMN practice_area text,ADD COLUMN firm_size text,ADD COLUMN icp_score int,ADD COLUMN created_at timestamptz;"+
+    "ALTER TABLE companies ADD COLUMN google_place_id text,ADD COLUMN size text,ADD COLUMN practice_area text,ADD COLUMN firm_size text;"+
+    "CREATE TABLE agent_actions(created_by text,action_type text,title text,description text,payload jsonb,client_id int,status text)");
+  const real=require('../services/governedOutboundAdapters').adapters(pool,{tenantId:'10'});
+  const adapters={...real,sendFor:blocked,execute:blocked,approve:blocked,
+    loadMission:id=>real.loadMission(id,{preinitializedSchema:true}),
+    validateTenant:p=>real.validateTenant(p,{preinitializedSchema:true}),
+    prepared:(snapshot,p)=>real.prepared(snapshot,p,{preinitializedSchema:true}),
+    infrastructure:async()=>({operating:{governor:'proceed',planningDailyCapacity:5}})};
+
+  const tick=await require('../services/governedOutbound').service({pool,adapters,tenantId:'10'}).tick();
+  assert.equal(tick.mode,'shadow',JSON.stringify(tick));assert.equal(tick.sent,0);
+  assert.equal(tick.planned,1);
+  const frozen=await store.envelope('2026-10-19',shadow.id);
+  assert.equal(frozen.status,'frozen');assert.equal(frozen.approval_id,null);
+  assert.equal(frozen.manifest[0].email,'jsample@example-dental.test');
+  assert.equal(hash({subject:frozen.manifest[0].message.subject,body:frozen.manifest[0].message.body}),batch.drafts[0]);
+  assert.equal((await pool.query("SELECT 1 FROM acquisition_outbound_events WHERE event_type='anchor_ramp_shadow_passed' AND program_id=$1",[shadow.id])).rowCount,1);
   assert.equal(hash([prior,ramp,inventory]),before);
   assert.equal(ramp.id,hash(ramp.payload));assert.equal(inventory.id,hash(inventory.payload));
   assert.equal((await pool.query("SELECT 1 FROM acquisition_outbound_items WHERE status='sent'")).rowCount,1);
