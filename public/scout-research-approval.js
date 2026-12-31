@@ -849,8 +849,8 @@
         try {
           const {plan:p,planHash}=await call(endpoint+'transfer',{});
           if(!HEX64.test(planHash)||p.tenant!=='10'||p.actor!=='33'||p.count!==30||
-            p.purpose!=='anchor_retrieval_transfer_v4'||!p.freeOnly||p.perProvider24h!==30||p.from===p.to)throw Error('scope');
-          const answer=await confirmDialog({title:'Continue both Anchor approvals?',action:'Confirm transfer',
+            p.purpose!=='anchor_qualification_transfer_v5'||!p.freeOnly||p.perProvider24h!==30||p.from===p.to)throw Error('scope');
+          const answer=await confirmDialog({title:'Resume Scout and Emmett for Anchor?',action:'Confirm transfer',
             password:true,description:'Keep all attempts, holds, sender stops and original expiry. Confirm both accounts have free credits only with no overage or automatic reload. Scout rechecks the same 30 using saved URLs and fresh official pages only. The 12 prior holds remain. No new provider searches for this recheck. Existing eligible inventory continues once per record. Up to 30 searches per provider per rolling day, four public pages per business. No paid verification or automatic admission.',
             pairs:[['Sender',p.sender],['Ramp ends',utc(p.rampEnd)],['Inventory ends',utc(p.inventoryEnd)],
               ['Limits','879 total including follow-ups, up to 50 per weekday, 9 minutes apart'],

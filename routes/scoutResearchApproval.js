@@ -165,7 +165,7 @@ function createScoutResearchApprovalRouter({ pool, env = process.env } = {}) {
     try {
       const actor=req.scoutQueueActor;
       if(req.body?.planHash)req.session=null;
-      res.json(await require('../services/anchorRetrievalTransfer').approve(db(),actor,req.body));
+      res.json(await require('../services/anchorQualificationTransfer').approve(db(),actor,req.body));
     } catch {res.status(409).json({error:'transfer_unavailable'});}
   });
   router.post(queueApi+'/inventory',requireAuth,managerOnly,express.json({limit:'2kb',strict:true}),async(req,res)=>{
