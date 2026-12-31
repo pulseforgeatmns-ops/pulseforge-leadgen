@@ -869,19 +869,20 @@
         try {
           const {plan:p,planHash}=await call(endpoint+'transfer',{});
           if(!HEX64.test(planHash)||p.tenant!=='10'||p.actor!=='33'||p.count!==30||
-            p.purpose!=='anchor_ready_transfer_v10'||p.targets?.join(',')!=='manchester.unh.edu,trinity-hs.org'||p.bouncerCredits!==8||p.autoAdmit!==false||p.maxSpendUsd!==0||!p.freeOnly||p.perProvider24h!==30||p.from===p.to)throw Error('scope');
-          const answer=await confirmDialog({title:'Resume Scout and Emmett on this release?',action:'Confirm transfer',
-            password:true,description:'Keep the same free-only limits, attempts, expiry and approved sender. Preserve both admissions. No new enrichment or Bouncer checks for this pair. Review the two messages separately after transfer.',
-            pairs:[['Sites',p.targets.join(', ')],['Sender',p.sender],['Ramp ends',utc(p.rampEnd)],['Inventory ends',utc(p.inventoryEnd)],
+            p.purpose!=='anchor_pair_resume_v11'||!HEX64.test(p.approvedPlan)||p.targets?.join(',')!=='manchester.unh.edu,trinity-hs.org'||p.bouncerCredits!==8||p.autoAdmit!==false||p.maxSpendUsd!==0||!p.freeOnly||p.perProvider24h!==30||p.from===p.to)throw Error('scope');
+          const answer=await confirmDialog({title:'Resume Robert and Sy’s approved mission?',action:'Confirm transfer and resume',
+            password:true,description:'Resume preparation of the two approved first emails using the existing CRM records and verification. Emmett can send after the normal shadow checks. Keep the same sender, limits, usage and end dates. No new contact lookups.',
+            pairs:[['Approved email plan',p.approvedPlan,true],['Sites',p.targets.join(', ')],['Sender',p.sender],['Ramp ends',utc(p.rampEnd)],['Inventory ends',utc(p.inventoryEnd)],
               ['Limits','879 total including follow-ups, up to 50 per weekday, 9 minutes apart'],
               ['Monid','Free only, 3 per minute and 30 per 24 hours per tool'],
               ['From',p.from,true],['To',p.to,true],['Plan',planHash,true]]});
           if(!answer)return;
           await call(endpoint+'confirm',{purpose:p.purpose,planHash,password:answer.password});
           submitted=true;
+          out.textContent='Confirming the transfer and preparing the approved mission…';
           const saved=await call(endpoint+'transfer',{planHash});
           if(saved.id!==planHash)throw Error('receipt');
-          out.textContent='Transfer saved. Select Review Robert and Sy. '+saved.id;
+          out.textContent=saved.ready?'Transfer saved. Mission READY. Awaiting scheduled checks and send receipts.':'Transfer saved. Preparation held. '+(saved.code||'Check mission receipt.');
         } catch {
           out.textContent=submitted?'Check the transfer receipt before retrying.':'Transfer unavailable. Check the release, session and active grants.';
         } finally {button.disabled=submitted;}

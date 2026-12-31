@@ -50,7 +50,7 @@ async function current(db){
   const program=await store.program();
   need(program?.id===R.ROOT,'pair_parent_changed');
   const g=await R.current(db,program);
-  const transfer=await require('./anchorMissionTransfer').receipt(db);
+  const transfer=await require('./anchorPairResume').receipt(db);
   need(transfer?.to===process.env.RENDER_GIT_COMMIT && transfer.ramp===g.id,'pair_release');
   const book=catalog();
   need(g.scope.sender===book.sender && g.scope.catalog===DIGEST,'pair_sender');
@@ -130,7 +130,8 @@ async function receipt(db){
 }
 async function verifyBinding(db){
   const p=await receipt(db),{program,g,transfer}=await current(db);
-  need(p?.release===transfer.to && p.ramp===g.id && p.actor==='33' && p.tenant==='10' &&
+  need(require('./anchorPairResume').approved(p,await require('./anchorMissionTransfer').receipt(db)) &&
+    transfer.approvedPlan===p.planHash && p.ramp===g.id && p.actor==='33' && p.tenant==='10' &&
     p.admissions.length===2 && p.source.id===sourceId && p.purpose===purpose,'pair_approval_changed');
   const source=(await db.query("SELECT payload FROM acquisition_missions WHERE tenant_id='10' AND id=$1 FOR SHARE",[sourceId])).rows[0]?.payload;
   need(source?.stage==='discover' && hash(source)===hash(p.source),'pair_source_changed');
