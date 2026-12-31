@@ -201,6 +201,7 @@ async function preflightPair(db) {
   return {planHash:reviewed.manifest.planHash};
 }
 async function prepareApprovedPair(pool,planHash) {
+  if(typeof pool?.query!=='function'||typeof pool.connect!=='function')fail('pair_lease_pool_required');
   const trace=createPreparationTrace();
   const pair=require('./anchorReadyPair');
   const reviewed=await locked(pool,async db=>{
@@ -297,7 +298,9 @@ async function prepareClaimed(pool,input,options,trace,reviewed,operationId,chec
         // MAX-P0-004 criterion 1 — task-owned when durable tasks are enabled; the key
         // derives from the replay-stable operationId and the step, so a retry of
         // the same logical step replays its task instead of running again.
-        const routed = await amo.routeExecutionRequest(request, { engine, tenantId: '10', pool: canonical, persist: true,
+        // The bounded read client cannot check out a dedicated connection for a mission lease.
+        const stagePool = checkBindings === pairBindings ? pool : canonical;
+        const routed = await amo.routeExecutionRequest(request, { engine, tenantId: '10', pool: stagePool, persist: true,
           durableTasks: require('../packages/acquisition-mission/DurableTaskRouting').resolveDurableTasks({ pool }),
           durableTaskKey: `anchor-crm-prep:${operationId}:${step}:${intent}`,
           preinitializedSchema: true, operatorId: binding.manifest.operatorId, allowFixtureFallback: false,

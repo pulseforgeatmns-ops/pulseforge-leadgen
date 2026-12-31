@@ -50,8 +50,8 @@ function prepare(row,result,captures,now){
 async function current(db){
   const I=require('./anchorInventoryWorker'),R=require('./anchorRampGrant');
   const {now,revision}=await I.context(db);
-  const p=await require("./anchorMissionTransfer").receipt(db),prior=await require('./anchorReleaseTransfer').receipt(db);
-  need(prior && require("./anchorMissionTransfer").linked(p,prior,revision),'anchor_search_release');
+  const p=await require("./anchorPairResume").receipt(db),prior=await require('./anchorReleaseTransfer').receipt(db);
+  need(prior && require("./anchorPairResume").linked(p,prior,revision),'anchor_search_release');
   await I.current(db,p.inventory);
   const r=await R.latest(db);
   need(r?.id===p.ramp,'anchor_search_ramp');
@@ -130,7 +130,7 @@ async function list(pool){
   return {results,contactResearch};
 }
 async function emmettIntake(pool){
-  const t=await require("./anchorMissionTransfer").receipt(pool);
+  const t=await require("./anchorPairResume").receipt(pool);
   if(!t || t.to!==process.env.RENDER_GIT_COMMIT)return [];
   const {results}=await list(pool);
   return results.filter(r=>r.qualification?.published && r.qualification?.business==='qualified')
