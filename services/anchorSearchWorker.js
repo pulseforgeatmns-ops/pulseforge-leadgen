@@ -51,6 +51,11 @@ async function research(row,domain,check,record,prior) {
   }
   const result={sources,hits:prior?[]:providers.map(p=>[p,discovered[p].length])};
   if(!pages.size)return {...result,reason:'source_unavailable'};
+  // Only the bounded benchmark may generate a contact research task.
+  if(prior && row.client_id===10 && prior.queueId===row.id && prior.domain===domain){
+    result.branchReview={version:2,...require('./anchorCommercialQualification').fromPages(
+      row,domain,[...pages.values()],Date.now())};
+  }
   const identity=require('./scoutIntakeIdentity');
   const observations=[],facts=[],bindings=[];
   for(const {html,sourceUrl} of pages.values()){

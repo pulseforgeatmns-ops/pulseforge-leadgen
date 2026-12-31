@@ -811,9 +811,11 @@
         refresh.onclick=async()=>{
           refresh.disabled=true;
           try {
-            const {results}=await call(endpoint+'search-results',{});
-            panel.replaceChildren(el('p',null,results.filter(x=>x.index!==null).length+' of 30 reviewed. Evidence requires separate admission before outreach.'),
-              table(['Business','Result','Review'],results.map(({id,domain,reason})=>{
+            const {results,contactResearch=[]}=await call(endpoint+'search-results',{});
+            const priority=new Map(contactResearch.map((x,i)=>[x.id,i]));
+            results.sort((a,b)=>(priority.get(a.id)??100)-(priority.get(b.id)??100));
+            panel.replaceChildren(el('p',null,results.filter(x=>x.index!==null).length+' of 30 reviewed. '+contactResearch.length+' ready for contact research. Business fit requires independent site evidence. Separate admission required before outreach.'),
+              table(['Business','Admission check','Business fit','Contact research','Outreach','Review'],results.map(({id,domain,reason,qualification:q})=>{
                 const action=el('button',{type:'button'},'Replay sources');
                 action.onclick=async()=>{
                   action.disabled=true;
@@ -830,7 +832,11 @@
                   }catch{action.textContent='Held. Check current record and sources.';}
                   finally{action.disabled=false;}
                 };
-                return [domain,reason.replaceAll('_',' '),reason==='manager_admission_required'?action:null];
+                const fit=q ? [q.business,q.scope,q.reason].filter(Boolean).join(' · ') : null;
+                const contact=q ? [q.person,q.role,q.published,q.contact].filter(Boolean).join(' · ') : null;
+                const details=q?.sources ? el('div',null,fit,q.sources.map((href,i)=>
+                  el('a',{href,target:'_blank',rel:'noopener noreferrer'},' Source '+(i+1)))) : fit;
+                return [domain,reason.replaceAll('_',' '),details,contact,q?.outreach,reason==='manager_admission_required'?action:null];
               })));
           }catch{panel.textContent='Research results unavailable. Check the active transfer and session.';}
           finally{refresh.disabled=false;}

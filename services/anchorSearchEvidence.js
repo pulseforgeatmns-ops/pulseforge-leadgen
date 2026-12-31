@@ -59,14 +59,28 @@ async function current(db){
   return {now,revision};
 }
 async function list(pool){
-  await current(pool);
+  const {now}=await current(pool);
+  const {readDecision,worklist}=require('./anchorCommercialQualification');
+  const cohort=require('./anchorThirtyReview');
+  const originals=await require('./anchorReleaseTransfer').receipt(pool);
+  const subjects=await cohort.cohort(pool);
+  const plan=await require('./anchorInventory').inventory(pool);
+  function qualification(p){
+    if(!Number.isInteger(p.index)||p.index<0||p.index>=30)return null;
+    const row=subjects[p.index];
+    const state=plan.find(x=>x.id===String(p.queueId))?.state;
+    const blocked=!row || row.id!==p.queueId || p.domain!==T.domains[p.index] ||
+      cohort.fingerprint(row)!==originals.rows[p.index] || state!=='qualification_evidence_deferred';
+    return readDecision(p,row,row&&resolveOfficialEnrichmentDomain(row),now,blocked);
+  }
   const {rows}=await pool.query(`SELECT id,payload FROM acquisition_outbound_events
     WHERE tenant_id='10' AND event_type='anchor_search_result' AND payload->>'transfer'=$1
     ORDER BY created_at,id`,[T.key]);
   const saved=await pool.query("SELECT id FROM acquisition_outbound_events WHERE tenant_id='10' AND event_type='anchor_search_evidence'");
   const ids=new Set(saved.rows.map(r=>r.id));
-  return {results:rows.map(({id,payload:p})=>({id,domain:p.domain,index:p.index,
-    reason:ids.has(marker(id))?'evidence_attached_pending_admission':p.reason}))};
+  const results=rows.map(({id,payload:p})=>({id,domain:p.domain,index:p.index,qualification:qualification(p),
+    reason:ids.has(marker(id))?'evidence_attached_pending_admission':p.reason}));
+  return {results,contactResearch:worklist(results)};
 }
 async function attach(pool,actor,{id,planHash}){
   need(actor?.id==='33' && actor.role==='manager' && actor.sessionId && /^[a-f0-9]{64}$/.test(id),'anchor_search_actor');

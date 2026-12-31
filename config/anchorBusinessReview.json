@@ -1,0 +1,477 @@
+{
+  "reviewedOn": "2026-12-31",
+  "records": [
+    {
+      "name": "Panera Bread",
+      "vertical": "restaurant",
+      "domain": "panerabread.com",
+      "street": "7 Colby Court",
+      "activity": "cafe hours",
+      "urls": [
+        "https://www.panerabread.com/content/panerabread_com/en-us/cafe/locations/nh/bedford/7-colby-court"
+      ],
+      "city": "Bedford",
+      "state": "NH",
+      "zip": "03110"
+    },
+    {
+      "name": "Apotheca Flowers",
+      "vertical": "restaurant",
+      "domain": "apothecaflowers.com",
+      "street": "24 Main Street",
+      "activity": "florist with separate cafe operator",
+      "hold": "category",
+      "urls": [
+        "https://flightcoffeeco.com/pages/goffstown-cafe",
+        "https://shop.apothecaflowers.com/"
+      ],
+      "city": "Goffstown",
+      "state": "NH"
+    },
+    {
+      "name": "Thirsty Moose Taphouse",
+      "vertical": "restaurant",
+      "domain": "thirstymoosetaphouse.com",
+      "street": "360 Daniel Webster Highway",
+      "activity": "menu and hours",
+      "urls": [
+        "https://www.thirstymoosetaphouse.com/menu-loc-merrimack"
+      ],
+      "city": "Merrimack",
+      "state": "NH",
+      "zip": "03054"
+    },
+    {
+      "name": "Putnam's Waterview Restaurant",
+      "vertical": "restaurant",
+      "domain": "putnamswaterview.com",
+      "street": "40 Main Street",
+      "activity": "restaurant marketed for sale",
+      "hold": "operator",
+      "urls": [
+        "https://putnamswaterview.com/",
+        "https://www.tiegerrealty.com/listings/Goffstown/NH/03045/40%2BMain%2BStreet%2C%2BGoffstown%2C%2BNH%2B03045/246413747/"
+      ],
+      "city": "Goffstown",
+      "state": "NH"
+    },
+    {
+      "name": "Chen Yang Li Restaurant",
+      "vertical": "restaurant",
+      "domain": "chenyangli.com",
+      "street": "124 South River Road Suite 10",
+      "activity": "restaurant ordering and suite corroboration",
+      "urls": [
+        "https://www.chenyangli.com/terms",
+        "https://www.ubereats.com/store/chen-yang-li-124-south-river-rd-ste-10/Fm35lm8FR6u-MTCdpzwZYw",
+        "https://www.chenyangli.com/"
+      ],
+      "city": "Bedford",
+      "state": "NH",
+      "zip": "03110"
+    },
+    {
+      "name": "Carrabba's Italian Grill",
+      "vertical": "restaurant",
+      "domain": "locations.carrabbas.com",
+      "street": "2 Upjohn Street",
+      "activity": "dining hours",
+      "urls": [
+        "https://locations.carrabbas.com/new-hampshire/bedford/2-upjohn-street",
+        "https://portal.clubrunner.ca/2908/stories"
+      ],
+      "city": "Bedford",
+      "state": "NH",
+      "zip": "03110",
+      "contact": {
+        "name": "Rick Macklin",
+        "role": "managing partner",
+        "confirmRole": true
+      }
+    },
+    {
+      "name": "Krispy Krunchy Chicken",
+      "vertical": "restaurant",
+      "domain": "locations.krispykrunchy.com",
+      "street": "566 Mast St",
+      "activity": "hosted inside K2 Mobil",
+      "hold": "street and host",
+      "urls": [
+        "https://locations.krispykrunchy.com/nh/goffstown/566-mast-st"
+      ],
+      "city": "Goffstown",
+      "state": "NH",
+      "zip": "03045"
+    },
+    {
+      "name": "Vallarta Tequila Bar",
+      "vertical": "restaurant",
+      "domain": "vallartatequilabar.com",
+      "street": "827 Elm Street",
+      "activity": "dining hours",
+      "urls": [
+        "https://vallartatequilabar.com/"
+      ],
+      "city": "Manchester",
+      "state": "NH",
+      "zip": "03101"
+    },
+    {
+      "name": "Sweet Ginger",
+      "vertical": "restaurant",
+      "domain": "sweetgingerthai.com",
+      "street": "6 Dobson Way",
+      "activity": "restaurant menu and contact",
+      "urls": [
+        "https://www.sweetgingerthai.com/contact",
+        "https://www.sweetgingerthai.com/"
+      ],
+      "city": "Merrimack",
+      "state": "NH",
+      "zip": "03054"
+    },
+    {
+      "name": "Murphy's Taproom & Carriage House",
+      "vertical": "restaurant",
+      "domain": "murphystaproom.com",
+      "street": "393 Route 101",
+      "activity": "Bedford ordering page",
+      "urls": [
+        "https://murphystaproom.com/order/murphys-taproom-bedford-393-route-101",
+        "https://murphystaproom.com/about"
+      ],
+      "city": "Bedford",
+      "state": "NH",
+      "contact": {
+        "name": "Keith Murphy",
+        "role": "owner"
+      }
+    },
+    {
+      "name": "St. Peter's Home",
+      "vertical": "school",
+      "domain": "stpetershome.com",
+      "street": "300 Kelley Street",
+      "activity": "childcare directory",
+      "hold": "leadership",
+      "urls": [
+        "https://stpetershome.com/index.php?page=contact"
+      ],
+      "city": "Manchester",
+      "state": "NH",
+      "contact": {
+        "name": "Lisa Cormier",
+        "role": "director"
+      },
+      "zip": "03102"
+    },
+    {
+      "name": "Bartlett Elementary School",
+      "vertical": "school",
+      "domain": "sau19.org",
+      "street": "689 Mast Road",
+      "activity": "district directory",
+      "hold": "address review",
+      "urls": [
+        "https://www.sau19.org/index.php/en/bartlett-home"
+      ],
+      "city": "Goffstown",
+      "state": "NH",
+      "contact": {
+        "name": "Suzanne Pyszka",
+        "role": "principal"
+      }
+    },
+    {
+      "name": "Nova Farm School",
+      "vertical": "school",
+      "domain": "novafarmschool.com",
+      "street": "97 Shirley Hill Rd",
+      "activity": "school staff and programs",
+      "urls": [
+        "https://www.novafarmschool.com/contact",
+        "https://www.novafarmschool.com/our-team"
+      ],
+      "city": "Goffstown",
+      "state": "NH",
+      "contact": {
+        "name": "Lydia Benedikt von Schwanenfluegel",
+        "role": "founding director",
+        "email": "Lydia@novafarmschool.com"
+      },
+      "zip": "03045"
+    },
+    {
+      "name": "Goffstown Creative Kids Academy",
+      "vertical": "school",
+      "domain": "goffstowncreativekids.com",
+      "street": "231 Mast Road",
+      "activity": "state childcare program listing",
+      "urls": [
+        "https://new-hampshire.my.site.com/nhccis/NH_childcaresearchaccountdetail?id=001t000000UiY4HAAV"
+      ],
+      "city": "Goffstown",
+      "state": "NH",
+      "zip": "03045"
+    },
+    {
+      "name": "Henry J. McLaughlin Jr Middle School",
+      "vertical": "school",
+      "domain": "mclaughlin.mansd.org",
+      "street": "201 Jack Lovering Drive",
+      "activity": "school registration and directory",
+      "urls": [
+        "https://mclaughlin.mansd.org/",
+        "https://mclaughlin.mansd.org/o/mclaughlin/article/1657411"
+      ],
+      "city": "Manchester",
+      "state": "NH",
+      "zip": "03109",
+      "contact": {
+        "name": "Kelly Williams",
+        "role": "principal",
+        "confirmRole": true
+      }
+    },
+    {
+      "name": "The Learning Tree",
+      "vertical": "school",
+      "domain": "thelearningtreenh.com",
+      "street": "2 Young Road",
+      "activity": "school explicitly lists both sites",
+      "urls": [
+        "https://www.thelearningtreenh.com/contact-us-2/",
+        "https://www.thelearningtreenh.com/",
+        "https://www.dnb.com/contact-directory/contact-profile.bibinaz-pirayesh.023dd201358b2bb9113d0cedcd030b80.html"
+      ],
+      "city": "Londonderry",
+      "state": "NH",
+      "zip": "03053",
+      "contact": {
+        "name": "Bibinaz Pirayesh",
+        "role": "owner",
+        "confirmRole": true
+      }
+    },
+    {
+      "name": "Mount Saint Mary Early Childhood Center",
+      "vertical": "school",
+      "domain": "mtstmaryacademy.com",
+      "street": "2291 Elm Street",
+      "activity": "academy name differs from center",
+      "hold": "entity",
+      "urls": [
+        "https://www.mtstmaryacademy.com/",
+        "https://my.doe.nh.gov/myNHDOE/Help/PublicReports.aspx?ReportName=SchoolsNonPublicByTown"
+      ],
+      "city": "Manchester",
+      "state": "NH",
+      "zip": "03104"
+    },
+    {
+      "name": "Affordable Carz",
+      "vertical": "dealership",
+      "domain": "affordablecarz.com",
+      "street": "207B Mast Rd",
+      "activity": "dealer hours",
+      "urls": [
+        "https://www.affordablecarz.com/contact"
+      ],
+      "city": "Goffstown",
+      "state": "NH",
+      "zip": "03045"
+    },
+    {
+      "name": "Loki Auto Sales",
+      "vertical": "dealership",
+      "domain": "lokiautosales.com",
+      "street": "403 Amherst Street",
+      "activity": "used car sales",
+      "urls": [
+        "https://lokiautosales.com/sendcomments"
+      ],
+      "city": "Manchester",
+      "state": "NH",
+      "zip": "03104"
+    },
+    {
+      "name": "Bob & Sons Automotive Inc.",
+      "vertical": "dealership",
+      "domain": "bobandsonsauto.com",
+      "street": "321 Kelley Street",
+      "activity": "auto repair",
+      "hold": "category",
+      "urls": [
+        "https://www.bobandsonsauto.com/directions"
+      ],
+      "city": "Manchester",
+      "state": "NH",
+      "zip": "03102"
+    },
+    {
+      "name": "Auto City Sales and Service",
+      "vertical": "dealership",
+      "domain": "autocitysalesandservice.net",
+      "street": "90 South Commercial Street #2610",
+      "activity": "directory only",
+      "hold": "physical site",
+      "urls": [
+        "https://www.loc8nearme.com/new-hampshire/manchester/auto-city-sales-and-service/4449905/"
+      ],
+      "city": "Manchester",
+      "state": "NH"
+    },
+    {
+      "name": "FC Motors",
+      "vertical": "dealership",
+      "domain": "fcmotorsllc.com",
+      "street": "1086 Candia Rd",
+      "activity": "dealership hours",
+      "urls": [
+        "https://fcmotorsllc.com/contact",
+        "https://fcmotorsllc.com/about"
+      ],
+      "city": "Manchester",
+      "state": "NH",
+      "contact": {
+        "name": "Mariya F.",
+        "role": "general manager"
+      },
+      "zip": "03109"
+    },
+    {
+      "name": "Trinity High School",
+      "vertical": "campus",
+      "domain": "trinity-hs.org",
+      "street": "581 Bridge Street",
+      "activity": "school leadership directory",
+      "urls": [
+        "https://www.trinity-hs.org/about/contact-us.cfm",
+        "https://www.trinity-hs.org/about/faculty-staff-directory.cfm"
+      ],
+      "city": "Manchester",
+      "state": "NH",
+      "contact": {
+        "name": "Nathan Stanton",
+        "role": "president",
+        "email": "nstanton@thsstj.org"
+      },
+      "zip": "03104"
+    },
+    {
+      "name": "University of New Hampshire at Manchester",
+      "vertical": "campus",
+      "domain": "manchester.unh.edu",
+      "street": "88 Commercial Street",
+      "activity": "campus facilities team",
+      "urls": [
+        "https://manchester.unh.edu/about/faculty-staff-resources/facilities",
+        "https://manchester.unh.edu/about/directions-parking"
+      ],
+      "city": "Manchester",
+      "state": "NH",
+      "contact": {
+        "name": "Robert Beecher",
+        "role": "facilities maintenance manager",
+        "email": "Robert.Beecher@unh.edu"
+      },
+      "zip": "03101"
+    },
+    {
+      "name": "Intelligent Manufacturing Solutions (IMS)",
+      "vertical": "manufacturer",
+      "domain": "imscorp-us.com",
+      "street": "12 Innovation Way Suite 1",
+      "activity": "manufacturing office",
+      "hold": "unit missing in inventory",
+      "urls": [
+        "https://imscorp-us.com/contact/",
+        "https://imscorp-us.com/about-us/"
+      ],
+      "city": "Londonderry",
+      "state": "NH",
+      "zip": "03053"
+    },
+    {
+      "name": "Tinker Manufacturing",
+      "vertical": "manufacturer",
+      "domain": "tinkermfg.com",
+      "street": "26 Harvey Road Unit 3",
+      "activity": "machining and business hours",
+      "urls": [
+        "https://tinkermfg.com/about/"
+      ],
+      "city": "Bedford",
+      "state": "NH",
+      "zip": "03110"
+    },
+    {
+      "name": "SVN The Masiello Group",
+      "vertical": "property_manager",
+      "domain": "svnmasiellogroup.com",
+      "street": "163 South River Road",
+      "activity": "commercial services including property management",
+      "urls": [
+        "https://svnmasiellogroup.com/contact/",
+        "https://svnmasiellogroup.com/advisors/brian-dano/?brokerId=97128",
+        "https://svnmasiellogroup.com/services/"
+      ],
+      "city": "Bedford",
+      "state": "NH",
+      "contact": {
+        "name": "Brian Dano",
+        "role": "managing director",
+        "email": "brian.dano@svn.com"
+      },
+      "zip": "03110"
+    },
+    {
+      "name": "MILLYARD OFFICE PARK",
+      "vertical": "commercial_office",
+      "domain": "millyardtechnologypark.com",
+      "street": "10 Technology Way",
+      "activity": "park management office",
+      "hold": "address",
+      "urls": [
+        "https://millyardtechnologypark.com/meet-the-team/"
+      ],
+      "city": "Nashua",
+      "state": "NH",
+      "contact": {
+        "name": "Sean Gordon",
+        "role": "maintenance director"
+      }
+    },
+    {
+      "name": "Primmer Piper Eggleston & Cramer PC",
+      "vertical": "law_firm",
+      "domain": "primmer.com",
+      "street": "900 Elm Street 19th Floor",
+      "activity": "law office",
+      "hold": "missing street in inventory",
+      "urls": [
+        "https://www.primmer.com/locations/manchester-nh/"
+      ],
+      "city": "Manchester",
+      "state": "NH"
+    },
+    {
+      "name": "American Warehouse, Inc.",
+      "vertical": "warehouse",
+      "domain": "ameraware.net",
+      "street": "23 Dumaine Avenue",
+      "activity": "Nashua warehouse listed separately from Hudson",
+      "urls": [
+        "https://www.ameraware.net/contact/",
+        "https://www.ameraware.net/meet-our-leadership-team/"
+      ],
+      "city": "Nashua",
+      "state": "NH",
+      "contact": {
+        "name": "Bob Gibbs",
+        "role": "president"
+      },
+      "zip": "03063"
+    }
+  ]
+}
