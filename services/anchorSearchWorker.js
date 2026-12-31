@@ -1,7 +1,7 @@
 'use strict';
 const {hash}=require('../packages/acquisition-mission/DailyOutboundPolicy');
 const {resolveOfficialEnrichmentDomain}=require('../utils/canonicalEmailEligibility');
-const T=require('./anchorContactTransfer');
+const T=require('./anchorContactResume');
 const original=require('./anchorReleaseTransfer');
 const review=require('./anchorThirtyReview');
 const net=require('./anchorSearchHttp');

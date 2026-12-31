@@ -41,11 +41,11 @@ function harness(){
   const state={calls,log,db,price:0,block:false};
   const deps={
     './anchorContactPolicy':policy,
-    './anchorContactTransfer':{targets:[job.domain],domains:[job.domain],key:'k',receipt:async()=>p},
-    './anchorThirtyReview':{cohort:async()=>[row],fingerprint:()=>1},
+    './anchorContactResume':{targets:[job.domain],domains:[job.domain],key:'k',receipt:async()=>p},
+    './anchorThirtyReview':{cohort:async()=>[row],fingerprint:()=>state.stale?2:1},
     './anchorReleaseTransfer':{receipt:async()=>({rows:[1]})},
     './anchorSearchEvidence':{list:async()=>({contactResearch:[{id,domain:job.domain}]})},
-    './scoutFacilityBuyerEvidenceCompletion':{readPendingContactResolution:()=>null},
+    './scoutFacilityBuyerEvidenceCompletion':{readPendingContactResolution:()=>state.pending},
     './governedOutboundStore':{GovernedOutboundStore:class {async suppression(){return state.block;}async preContactSuppression(){return false;}}},
     './scoutBoundedAcquisitionBudget':{transaction:(db,fn)=>fn(db)},
     '../packages/acquisition-mission/DailyOutboundPolicy':{hash},
@@ -61,7 +61,13 @@ function harness(){
   const simulated=async(url,opt)=>{
     if(url==='verifier'){calls.push('verify');return {};}
     const {endpoint,input}=JSON.parse(opt.body);
-    if(input)calls.push(endpoint);
+    if(input){
+      calls.push(endpoint);
+      assert.equal(JSON.parse(opt.body).maxCost,0);
+      assert.ok(opt.headers['Idempotency-Key']);
+      if(endpoint.endsWith('description'))assert.equal(input.body.limit,2);
+      if(state.error)return {status:408,json:async()=>({status:'TIMED_OUT',runId:'timeout-1',message:'sensitive text'})};
+    }
     return {status:200,json:async()=>({provider:'sft',endpoint,price:{type:'PER_CALL',amount:state.price,currency:'USD'},
       billing:{actualCost:0,currency:'USD'},runId:'fixture',status:'COMPLETED',providerResponse:{httpStatus:200},
       output:endpoint.endsWith('enrich')?{email,verified:false}:{people:[person]}})};
@@ -82,4 +88,25 @@ test('nonzero quote stops before submission and suppression stops before Bouncer
   const a=harness();a.state.price=1;await a.run();assert.equal(a.state.calls.length,0);
   const b=harness();b.state.block=true;await b.run();assert.equal(b.state.calls.length,2);
   assert.equal([...b.state.log.values()].at(-1).status,'monid_suppression');
+});
+
+test('a retained address must match an independently researched identity',async()=>{
+  const a=harness();a.state.pending={email};await a.run();
+  assert.equal(a.state.calls.at(-1),'verify');
+  const b=harness();b.state.pending={email:'different@trinity-hs.org'};await b.run();
+  assert.equal(b.state.calls.length,2);
+  assert.equal([...b.state.log.values()].at(-1).status,'retained_address_conflict');
+});
+test('a changed fit is recorded once and leaves the selection path',async()=>{
+  const a=harness();a.state.stale=true;await a.run();await a.run();
+  assert.equal(a.state.calls.length,0);
+  assert.equal(a.state.log.size,2);
+  assert.equal([...a.state.log.values()].at(-1).status,'monid_fit_changed');
+});
+test('timeout records a sanitized diagnostic without retry or verification',async()=>{
+  const a=harness();a.state.error=true;await a.run();await a.run();
+  assert.equal(a.state.calls.length,1);
+  const receipt=[...a.state.log.values()].at(-1);
+  assert.deepEqual(receipt.diagnostic,{stage:'submit',http:408,runId:'timeout-1',state:'TIMED_OUT'});
+  assert.equal(receipt.status,'monid_run_timeout');
 });

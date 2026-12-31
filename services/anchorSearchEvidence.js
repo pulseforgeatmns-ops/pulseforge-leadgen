@@ -3,7 +3,7 @@
 // No CRM, verification, admission, scheduling or dispatch authority.
 const {hash,transaction}=require('./scoutBoundedAcquisitionBudget');
 const {need}=require('./anchorV3');
-const T=require('./anchorContactTransfer');
+const T=require('./anchorContactResume');
 const fresh=require('../utils/freshConfirmation');
 const review=require('./scoutQueueReview');
 const admission=require('./scoutQueueAdmission');
@@ -85,10 +85,12 @@ async function list(pool){
   const tasks=await pool.query("SELECT id,payload FROM acquisition_outbound_events WHERE tenant_id='10' AND event_type='anchor_contact_result'");
   const policyHash=require('../packages/acquisition-mission/DailyOutboundPolicy').hash;
   for(const task of contactResearch){
-    const record=tasks.rows.find(x=>x.id===policyHash(['anchor_contact_v6','10',task.domain,'result']))?.payload;
+    const record=tasks.rows.find(x=>x.id===policyHash(['anchor_contact_v7','10',task.domain,'result']))?.payload;
     if(!record || record.source!==task.id || record.domain!==task.domain || record.approval!==policyHash(transfer))continue;
     const q=results.find(r=>r.id===task.id).qualification;
-    q.contact=record.status.replaceAll('_',' ');
+    const detail=record.diagnostic;
+    q.contact=[record.status.replaceAll('_',' '),detail?.stage,detail?.http && 'HTTP '+detail.http,
+      detail?.state,detail?.errorCode,detail?.providerStatus && 'provider '+detail.providerStatus].filter(Boolean).join(' · ');
     q.person=record.name;
     q.role=record.title;
     if(record.status==='verified_pending_admission' && record.provider==='bouncer' &&
