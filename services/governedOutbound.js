@@ -68,6 +68,10 @@ function service({
     if (input.reviewHash !== reviewHash) return { reviewRequired: true, reviewHash, policy: p, scopeHash };
     return store.createProgram(p, scopeHash, String(actor.id));
   }
+  // Only the authenticated Anchor continuous cohort can follow a completed
+  // same-day program. Ramp usage, suppression and uncertainty stay tenant-wide.
+  const envelopeProgram = p => resolvedTenantId==='10' && p.policy?.anchorRampGrant &&
+    p.policy.anchorV3 && p.policy.anchorContinuousOperation ? p.id : null;
   async function validateProgram(program, sending = false, exactAction = null) {
     if (program?.policy?.scoutQueueOnly) fail('scout_queue_only');
     if (program?.policy?.exactCanary && !exactAction) fail('exact_manual_only');
@@ -584,7 +588,7 @@ function service({
         if (changed.rows.length !== 1) fail('anchor_scoped_resume_envelope_changed');
         await store.event('envelope_authorized', envelope.id, { envelopeId: envelope.id, approvalId: approval.id }, db);
         await db.query('COMMIT'); begun = false;
-        return store.envelope(approvalDay, null, { activeOnly: true });
+        return store.envelope(approvalDay, envelopeProgram(program), { activeOnly: true });
       } finally { if (begun) await db.query('ROLLBACK'); db.release(); }
     }
     const approval = await adapters.approve(snapshot, program, binding);
@@ -593,7 +597,7 @@ function service({
         || approval.payload.preparedArtifactRevision !== envelope.revision)) fail('exact_approval_binding');
     if (hash(approval?.payload?.dailyEnvelope) !== hash(binding)) fail('approval_binding_mismatch');
     await store.approve(envelope, approval.id);
-    return store.envelope(approvalDay, null, { activeOnly: true });
+    return store.envelope(approvalDay, envelopeProgram(program), { activeOnly: true });
   }
   async function finishPreProviderAttempt(item, envelope, error, tracker) {
     const reason = terminalPreProviderReason(error);
@@ -622,7 +626,7 @@ function service({
       const current = await store.program();
       if (current?.id !== program.id || current.mode !== 'active' || !enabledForCommand(current, command)) fail('kill_switch');
       await validateProgram(current, true, exact ? 'dispatch' : null);
-      const liveEnvelope = await store.envelope(clock(now()).day, null, { activeOnly: true });
+      const liveEnvelope = await store.envelope(clock(now()).day, envelopeProgram(current), { activeOnly: true });
       if (liveEnvelope?.id !== envelope.id || liveEnvelope.status !== 'authorized'
         || liveEnvelope.approval_id !== envelope.approval_id || hash(liveEnvelope.manifest) !== envelope.manifest_hash) fail('envelope_invalid');
       const live = (await store.items(envelope.id)).find(x => x.id === item.id);
@@ -1009,7 +1013,7 @@ function service({
         const operatorDailyCeiling = resolveOperatorDelegatedMaximumDailyCapacity(program.policy) ?? program.policy.dailyCap;
         if (program.policy.anchorV3 && counts.today >= await require('./anchorV3').limit(pool,program,day)) fail('anchor_v3_cap');
         if (counts.total >= program.policy.totalCap || counts.today >= operatorDailyCeiling) fail('cap_reached');
-        let envelope = await store.envelope(day, null, { activeOnly: true });
+        let envelope = await store.envelope(day, envelopeProgram(program), { activeOnly: true });
         if (!envelope) envelope = await prepare(program, source, day);
         if (envelope.program_id !== program.id) fail('daily_envelope_already_used');
         if (program.mode === 'shadow') {

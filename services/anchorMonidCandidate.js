@@ -384,3 +384,89 @@ async function runFit(pool){
   if(next)await researchFit(pool,next.domain);
 }
 module.exports.runFit=runFit;
+
+
+// Continuous Scout uses the same private free transport and verifier permit.
+// The exact persisted qualification/contact and standing grant are loaded
+// again here; an HTTP caller cannot substitute an email or a provider budget.
+async function continuousBinding(pool,expected,candidate,step){
+  const G=require('./anchorContinuousGrant'),g=await G.current(pool);
+  if(g.id!==expected||!/^[a-f0-9]{64}$/.test(candidate))deny('continuous_grant_changed');
+  const {rows}=await pool.query(`SELECT id,payload,event_type FROM acquisition_outbound_events
+    WHERE tenant_id='10' AND event_type=ANY($1::text[]) AND payload->>'candidate'=$2 ORDER BY created_at DESC,id DESC`,
+    [['anchor_continuous_research_result','anchor_continuous_contact_result'],candidate]);
+  const found=rows.find(r=>r.event_type==='anchor_continuous_research_result'),r=found?.payload;
+  const k=rows.find(r=>r.event_type==='anchor_continuous_contact_result')?.payload;
+  if(!r||r.business!=='qualified'||r.candidate!==candidate||
+     !r.row||r.row.client_id!==10||!r.pages?.length||
+     !r.pages.every(p=>Date.parse(p.capturedAt)<=g.now&&g.now-Date.parse(p.capturedAt)<30*86400000)||
+     (step==='verify'&&(!k?.email||!k.person||k.researchId!==found.id||!require('./anchorContinuousResearch').boundContact(r,k))))deny('continuous_contact_scope');
+  const row=r.row,domain=row.domain,company=row.company,city=require('./anchorContinuousResearch').cityOf(row.location);
+  if(!city||!domain||resolveOfficialEnrichmentDomain(row)!==domain)deny('continuous_contact_scope');
+  return {G,g,r,k,row,domain,company,city,employer:require('./anchorContactPolicy').employerFor(domain),researchId:found.id};
+}
+async function continuousEnrich(pool,expected,candidate){
+  const b=await continuousBinding(pool,expected,candidate,'enrich');
+  const p=b.r.contact;
+  if(!p?.person||!p.title||p.email)deny('continuous_enrich_scope');
+  const person={name:p.person,title:p.title};
+  if(!contactOk(person)||!b.r.pages.some(s=>s.sourceUrl===p.evidence?.sourceUrl&&s.digest===p.evidence?.sourceDigest))deny('continuous_role_scope');
+  const [firstName,lastName]=person.name.split(' ');
+  const task=fitHash([candidate,b.researchId,'enrich']);
+  const before=async()=>{
+    await continuousBinding(pool,expected,candidate,'enrich');
+    if(!await require('./anchorContinuousWorker').clear(pool,b.row))deny('continuous_suppression');
+    await b.G.reserve(pool,expected,'monid_enrich',task);
+  };
+  const out=await lookup(ENRICH,{firstName,lastName,companyDomain:b.employer},b.g.expiresAt,pool,before,{
+    key:task,save:runId=>pool.query("INSERT INTO acquisition_outbound_events(id,tenant_id,event_type,payload) VALUES($1,'10','anchor_continuous_monid_run',$2) ON CONFLICT DO NOTHING",
+      [fitHash([task,'run']),{candidate,runId,researchId:b.researchId,grant:expected}])});
+  return {email:require('./anchorContactPolicy').address(b,person,out.output),runId:out.id};
+}
+async function continuousSearch(pool,expected,candidate){
+  const b=await continuousBinding(pool,expected,candidate,'search');
+  if(b.r.contact?.person)deny('continuous_search_scope');
+  const task=fitHash([candidate,b.researchId,'search']);
+  const out=await lookup(SEARCH,{description:'Current facilities manager, purchasing manager, office manager or operations director at '+b.company+' ('+b.domain+') in '+b.city+', NH',limit:2},
+    b.g.expiresAt,pool,async()=>{await continuousBinding(pool,expected,candidate,'search');if(!await require('./anchorContinuousWorker').clear(pool,b.row))deny('continuous_suppression');await b.G.reserve(pool,expected,'monid_search',task);},
+    {key:task,save:runId=>pool.query("INSERT INTO acquisition_outbound_events(id,tenant_id,event_type,payload) VALUES($1,'10','anchor_continuous_monid_run',$2) ON CONFLICT DO NOTHING",
+      [fitHash([task,'run']),{candidate,runId,researchId:b.researchId,grant:expected}])});
+  if(!Array.isArray(out.output?.people)||out.output.people.length>2)deny('continuous_search_response');
+  const result=require('./anchorBuyerRole').evaluate(b,out.output.people);
+  // Provider-only suggestions are queued for independent official role review.
+  // They do not become an admitted contact.
+  return {suggestion:result.person,conflict:result.conflict,runId:out.id};
+}
+async function continuousVerify(pool,expected,candidate){
+  const b=await continuousBinding(pool,expected,candidate,'verify'),email=b.k.email;
+  const policy=require('./anchorContactPolicy');
+  const official=b.r.contact;
+  if(official?.person!==b.k.person||official.title!==b.k.title||
+    !policy.address(b,{name:b.k.person,title:b.k.title},{email,verified:false})||
+    invalidOutreachEmailReason(email)||isPersonalEmailProviderDomain(b.employer)||isHostedBuilderDomain(b.employer))
+    deny('continuous_verify_scope');
+  const clear=async()=>{
+    await continuousBinding(pool,expected,candidate,'verify');
+    if(!await require('./anchorContinuousWorker').clear(pool,b.row,email))deny('continuous_suppression');
+  };
+  await clear();
+  if(process.env.BOUNCER_ENABLED!=='true'||!process.env.BOUNCER_API_KEY?.trim()||getResearchBudgetScope())deny('continuous_verifier_unavailable');
+  const task=fitHash([candidate,b.researchId,email,'verify']);
+  const reservation=await b.G.reserve(pool,expected,'bouncer',task);
+  const permit={};verifierPermits.add(permit);
+  try{assertResearchProviderAllowed('bouncer','10',permit);}finally{verifierPermits.delete(permit);}
+  const spend=require('../utils/apiSpendControl'),start=Date.now();
+  const {raw,response}=await require('../utils/bouncerSpend').meteredBouncerEmailVerify({
+    tenantId:'10',email,apiKey:process.env.BOUNCER_API_KEY,signal:AbortSignal.timeout(12000),
+    spend:{...spend,db:pool,reserveApiCall:m=>spend.reserveApiCall(m,{db:pool,existingSchemaOnly:true})},
+    fetchImpl:async(url,opts)=>{await clear();return fetch(url,{...opts,redirect:'error'});}
+  });
+  const verifiedAt=new Date().toISOString(),ok=response.ok&&policy.deliverable(raw,email);
+  await pool.query("INSERT INTO verifier_call_log(vendor,email,status,response_payload,duration_ms) VALUES('bouncer',$1,$2,$3,$4)",
+    [email,ok?'valid':'unknown',{email,status:ok?'deliverable':'unknown',verifiedAt},Date.now()-start]);
+  await clear();
+  return {email,verifiedAt,provider:'bouncer',reservation,status:ok?'verified':'held',reason:ok?null:'verification_held'};
+}
+module.exports.continuousEnrich=continuousEnrich;
+module.exports.continuousSearch=continuousSearch;
+module.exports.continuousVerify=continuousVerify;

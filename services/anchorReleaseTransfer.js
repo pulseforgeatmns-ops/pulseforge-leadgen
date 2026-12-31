@@ -51,6 +51,9 @@ function matches(p,revision,row,kind) {
 }
 async function bound(db,row,revision,kind) {
   if(!row || row.payload?.scope?.revision===revision)return revision;
+  const continuous=require('./anchorContinuousGrant');
+  if(revision!==continuous.FROM&&(await require('./anchorPairResume').receipt(db))?.to===continuous.FROM)
+    return continuous.bound(db,row,revision,kind);
   if(revision!=='f6fd36d5104ca1425840dd3e21dc91490de8302d' && (await receipt(db))?.to==='f6fd36d5104ca1425840dd3e21dc91490de8302d')
     return require('./anchorPairResume').bound(db,row,revision,kind);
   need(matches(await receipt(db),revision,row,kind),'anchor_release_not_confirmed');

@@ -71,14 +71,15 @@ async function approval(pool,actor,req) {
     return {id,type};
   });
 }
-function childPolicy(scope,id,sourceMissionId) {
+function childPolicy(scope,id,sourceMissionId,continuousOperation) {
   return {tenantId:'10',anchorV3:DIGEST,anchorRampGrant:id,sourceMissionId,
     senderEmail:scope.sender,inboxIntegrationId:scope.inbox,aoOwnerIds:scope.owners,
     dailyCap:50,totalCap:879,spacingMinutes:9,startsAt:scope.startsAt,expiresAt:scope.expiresAt,
     startHour:9,endHour:17,timeZone:'America/New_York',weekdays:[1,2,3,4,5],
     // Only first touches go into the existing immutable envelope. Steps 2–4
     // have a separate receipt ledger, under the same signed ceiling.
-    maxSequenceStep:1,anchorAcquisitionGates:true,enrichmentLimit:0,preparationAttemptsPerDay:3};
+    maxSequenceStep:1,anchorAcquisitionGates:true,enrichmentLimit:0,preparationAttemptsPerDay:3,
+    ...(continuousOperation?{anchorContinuousOperation:continuousOperation}:{})};
 }
 async function current(db,program) {
   const {now,revision}=await context(db);
@@ -86,8 +87,13 @@ async function current(db,program) {
   need(program?.mode==='active' && program.tenant_id==='10' && program.authorized_by==='33' &&
     hash(program.policy)===program.policy_hash && (program.id===ROOT?
       program.policy_hash===scope.priorHash && program.scope_hash===scope.priorScope :
-      hash(childPolicy(scope,row.id,program.source_mission_id))===program.policy_hash),'anchor_ramp_program');
+      hash(childPolicy(scope,row.id,program.source_mission_id,program.policy.anchorContinuousOperation))===program.policy_hash),'anchor_ramp_program');
   await operator(db,'33','manager');
+  if(program.policy.anchorContinuousOperation){
+    const m=(await db.query("SELECT payload FROM acquisition_missions WHERE tenant_id='10' AND id=$1",[program.source_mission_id])).rows[0]?.payload;
+    need(m,'continuous_mission_missing');
+    await require('./anchorContinuousPreparation').authorization(db,program.policy.anchorContinuousOperation,m);
+  }
   return {id:row.id,scope,now:new Date(now)};
 }
 async function guard(db,program,day) {

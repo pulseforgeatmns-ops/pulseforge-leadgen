@@ -215,8 +215,18 @@ async function prepareApprovedPair(pool,planHash) {
   return prepareClaimed(pool,input,{},trace,reviewed,pair.key,pairBindings);
 }
 
-async function prepareClaimed(pool,input,options,trace,reviewed,operationId,checkBindings) {
+async function prepareContinuousBatch(pool,operationId) {
+  if(!/^[a-f0-9]{64}$/.test(operationId)||typeof pool?.connect!=='function')fail('continuous_preparation_scope');
+  const trace=createPreparationTrace(),service=require('./anchorContinuousPreparation');
+  const check=async db=>{const b=await service.binding(db,operationId);return eligibleRows(db,b,b.program,b.admissions,b.source);};
+  const reviewed=await locked(pool,async db=>{const b=await check(db);await infrastructure(db,b,{});return b;},trace,'continuous_preflight');
+  trace.operation(operationId);
+  const input={programId:reviewed.program.id,sourceMissionHash:hash(reviewed.source)};
+  return prepareClaimed(pool,input,{},trace,reviewed,operationId,check,true);
+}
+async function prepareClaimed(pool,input,options,trace,reviewed,operationId,checkBindings,continuous=false) {
   return locked(pool, async db => {
+    if(continuous)await db.query('SELECT pg_advisory_xact_lock(hashtext($1))',[operationId]);
     if(checkBindings===pairBindings){
       await db.query('SELECT pg_advisory_xact_lock(hashtext($1))',[operationId]);
       const once=await db.query("INSERT INTO acquisition_outbound_events(id,tenant_id,event_type,payload) VALUES($1,'10','anchor_pair_build',$2) ON CONFLICT DO NOTHING",
@@ -230,7 +240,7 @@ async function prepareClaimed(pool,input,options,trace,reviewed,operationId,chec
     let snapshot = await infrastructure(db, binding, options);
     const missionId = `mission_crm_${operationId.slice(0, 32)}`;
     trace.enter('existing_child_check');
-    if ((await db.query('SELECT id FROM acquisition_missions WHERE id=$1', [missionId])).rows.length) fail('anchor_crm_preparation_already_exists');
+    if (!continuous && (await db.query('SELECT id FROM acquisition_missions WHERE id=$1', [missionId])).rows.length) fail('anchor_crm_preparation_already_exists');
     trace.enter('canonical_connect');
     const canonical = await connection(pool);
     try {
@@ -242,13 +252,20 @@ async function prepareClaimed(pool,input,options,trace,reviewed,operationId,chec
         anchorCrmPreparation: { sourceMissionId: binding.source.id, childMissionId: missionId } });
       trace.enter('child_creation');
       const engine = runtime.engine();
-      if (engine.get(missionId, '10')) fail('anchor_crm_preparation_already_exists');
-      const mission = engine.create({ ...missionScope(binding.source), id: missionId, tenantId: '10', clientId: 10,
+      let mission=engine.get(missionId,'10');
+      if(mission){
+        if(!continuous||mission.orchestrationMissionId!==binding.source.id||
+          mission.crmPreparation?.operationId!==operationId||mission.crmPreparation?.sourceMissionHash!==input.sourceMissionHash||
+          mission.crmPreparation?.manifestHash!==hash(binding.manifest)||
+          hash(mission.crmPreparation?.admissions)!==hash(binding.admissions)||mission.planCancelled)fail('continuous_child_changed');
+      }else{
+      mission = engine.create({ ...missionScope(binding.source), id: missionId, tenantId: '10', clientId: 10,
         title: 'Reviewed existing CRM preparation', createdBy: binding.manifest.operatorId,
         orchestrationMissionId: binding.source.id });
       mission.crmPreparation = { operationId, sourceMissionHash: input.sourceMissionHash, manifestHash: hash(binding.manifest),
         admissions: binding.admissions, providerReadiness: 'not_checked', providerCalls: 0, preparationOnly: true };
       engine.store.putMission(mission);
+      }
       trace.enter('specialist_setup');
       const crmByProspectId = new Map();
       for (const row of binding.rows) { const crm = { ...row, prospect_id: String(row.id) };
@@ -299,10 +316,11 @@ async function prepareClaimed(pool,input,options,trace,reviewed,operationId,chec
         // derives from the replay-stable operationId and the step, so a retry of
         // the same logical step replays its task instead of running again.
         // The bounded read client cannot check out a dedicated connection for a mission lease.
-        const stagePool = checkBindings === pairBindings ? pool : canonical;
+        const stagePool = continuous || checkBindings === pairBindings ? pool : canonical;
+        const durableStep=continuous?['APPROVE_DISCOVERY','APPROVE_PRIORITIZATION','DECIDE_ACQUISITION_APPROACH','GENERATE_VARIANTS','GENERATE_CAPACITY'].indexOf(intent):step;
         const routed = await amo.routeExecutionRequest(request, { engine, tenantId: '10', pool: stagePool, persist: true,
           durableTasks: require('../packages/acquisition-mission/DurableTaskRouting').resolveDurableTasks({ pool }),
-          durableTaskKey: `anchor-crm-prep:${operationId}:${step}:${intent}`,
+          durableTaskKey: `anchor-crm-prep:${operationId}:${durableStep}:${intent}`,
           preinitializedSchema: true, operatorId: binding.manifest.operatorId, allowFixtureFallback: false,
           runScout, runPaige, runEmmett, infrastructureSnapshot: snapshot });
         if (routed.executionResult?.rolledBack) throw routed.executionResult.error || new Error(routed.executionResult.rollbackReason);
@@ -338,6 +356,7 @@ async function prepareClaimed(pool,input,options,trace,reviewed,operationId,chec
         await db.query("INSERT INTO acquisition_outbound_events(id,tenant_id,event_type,payload) VALUES($1,'10','anchor_pair_ready',$2)",
           [hash([operationId,'ready']),{missionId,planHash:p.planHash,missionHash:hash(missionScope(result.mission))}]);
       }
+      if(continuous)await require('./anchorContinuousPreparation').markReady(db,operationId,result,payload);
       trace.enter('ready_event');
       await new GovernedOutboundStore(db, '10').event('scoped_crm_preparation_ready', operationId, { programId: input.programId,
         missionId, operationId, selectedDraftCount: binding.admissions.length, sourceMissionHash: input.sourceMissionHash, providerReadiness: 'not_checked', providerCalls: 0 });
@@ -354,4 +373,4 @@ async function prepareExistingCrm(pool, rawInput, options = {}) {
   try { return await prepareWithTrace(pool, rawInput, options, trace); }
   catch (error) { trace.failure(error); throw error; }
 }
-module.exports = { prepareExistingCrm, preflightPair, prepareApprovedPair };
+module.exports = { prepareExistingCrm, preflightPair, prepareApprovedPair, prepareContinuousBatch };

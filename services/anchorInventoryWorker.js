@@ -115,7 +115,12 @@ function schedule(pool,logger=console) {
   const tick=async()=>{
     if(busy || process.env.ANCHOR_INVENTORY_WORKER_ENABLED!=='true')return;
     busy=true;
-    try {await run(pool);await require('./anchorThirtyReview').run(pool);await require('./anchorSearchWorker').run(pool);}
+    try {
+      const continuous=require('./anchorContinuousGrant');
+      if((await continuous.receipt(pool))?.to===process.env.RENDER_GIT_COMMIT){
+        await require('./anchorContinuousWorker').run(pool);busy=false;return;
+      }
+      await run(pool);await require('./anchorThirtyReview').run(pool);await require('./anchorSearchWorker').run(pool);}
     catch(err) {
       if(err.code!=='anchor_inventory_inactive')logger.error('[anchor-inventory]',String(err.code||'worker_held').slice(0,80));
     }

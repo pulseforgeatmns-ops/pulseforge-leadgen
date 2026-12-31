@@ -175,7 +175,7 @@ class GovernedOutboundStore {
         missionId, revision, manifestHash: hash(manifest), count: manifest.length }, db);
       await db.query('COMMIT');
     } catch (e) { await db.query('ROLLBACK'); throw e; } finally { db.release(); }
-    return this.envelope(day);
+    return this.envelope(day, this.tenantId==='10' && program.policy.anchorContinuousOperation ? program.id : null);
   }
   // Caller holds the program row lock. Count all prepared items, including
   // expired/unsent ones, so a new day cannot reset the lifetime preparation cap.
@@ -352,10 +352,10 @@ class GovernedOutboundStore {
       || [row.email, row.domain, row.website, ...(row.emails || [])].some(value => domains.has(ownershipDomain(value))))
       ? 'ao_owned_alias' : null;
   }
-  async preContactSuppression(item, { unenrichedQueue = false } = {}) {
+  async preContactSuppression(item, { unenrichedQueue = false, continuous = false } = {}) {
     try {
       const quarantine = require('./anchorEmailQuarantine');
-      const check = unenrichedQueue ? quarantine.assertQueueNotQuarantined : quarantine.assertPreContactNotQuarantined;
+      const check = continuous ? quarantine.assertContinuousNotQuarantined : unenrichedQueue ? quarantine.assertQueueNotQuarantined : quarantine.assertPreContactNotQuarantined;
       const identity = await check(this.pool, {
         tenantId:this.tenantId, candidateId:item.candidateId, queueId:item.queueId,
         premisesKey:item.premisesKey, companyName:item.company,

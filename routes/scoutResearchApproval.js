@@ -168,6 +168,19 @@ function createScoutResearchApprovalRouter({ pool, env = process.env } = {}) {
       res.json(await require('../services/anchorSearchEvidence').admit(db(),actor,req.body));
     } catch {res.status(409).json({error:'admission_unavailable'});}
   });
+  router.post(queueApi+'/continuous-status',requireAuth,managerOnly,express.json({limit:'2kb',strict:true}),async(req,res)=>{
+    if(!sameOrigin(req,env))return res.status(403).json({error:'continuous_origin'});
+    try {return res.json(await require('../services/anchorContinuousProjection').status(db()));}
+    catch(e){return res.status(409).json({error:/^[a-z_]{3,80}$/.test(e.code)?e.code:'continuous_status_held'});}
+  });
+  router.post(queueApi+'/continuous-grant',requireAuth,managerOnly,express.json({limit:'2kb',strict:true}),async(req,res)=>{
+    if(!sameOrigin(req,env))return res.status(403).json({error:'continuous_origin'});
+    try{
+      const actor=req.scoutQueueActor;
+      if(req.body?.planHash)req.session=null;
+      return res.json(await require('../services/anchorContinuousGrant').approve(db(),actor,req.body));
+    }catch(e){return res.status(409).json({error:/^[a-z_]{3,80}$/.test(e.code)?e.code:'continuous_approval_held'});}
+  });
   router.post(queueApi+'/transfer',requireAuth,managerOnly,express.json({limit:'2kb',strict:true}),async(req,res)=>{
     if(!sameOrigin(req,env))return res.status(403).json({error:'transfer_origin'});
     try {
