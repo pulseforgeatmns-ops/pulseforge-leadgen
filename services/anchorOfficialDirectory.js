@@ -9,7 +9,7 @@ function resolve(job,html){
   const text=node=>DomUtils.getText(node).replace(/\s+/g,' ').trim();
   const page=text(doc.children);
   if(!/Trinity High School/i.test(page)||!/Faculty\s*(?:&|and)\s*Staff Directory/i.test(page)||
-    !/Manchester,?\s+NH\b/i.test(page))return null;
+    !/Manchester,?\s+(?:NH|New Hampshire)\b/i.test(page))return null;
   const people=[];
   for(const row of DomUtils.findAll(n=>n.name==='tr',doc.children)){
     const cells=row.children.filter(n=>n.name==='td').map(text);

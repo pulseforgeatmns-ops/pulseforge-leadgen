@@ -97,9 +97,9 @@ async function list(pool){
     const detail=record.diagnostic;
     q.contact=[record.assessment?.decisions?.map(d=>d.classification.replaceAll('_',' ')+' ('+d.reason+')').join('; '),record.status.replaceAll('_',' '),detail?.stage,detail?.http && 'HTTP '+detail.http,
       detail?.state,detail?.errorCode,detail?.providerStatus && 'provider '+detail.providerStatus].filter(Boolean).join(' · ');
-    q.person=record.name;
-    q.role=record.title;
-    if(record.status==='verified_pending_admission' && record.provider==='bouncer' &&
+    q.person=record.name||record.assessment?.person?.name;
+    q.role=record.title||record.assessment?.person?.title;
+    if(record.name && record.title && record.status==='verified_pending_admission' && record.provider==='bouncer' &&
       Date.parse(record.verifiedAt)<=now && now-Date.parse(record.verifiedAt)<=30*86400000){
       const store=new (require('./governedOutboundStore').GovernedOutboundStore)(pool,'10');
       const row=subjects[record.index];

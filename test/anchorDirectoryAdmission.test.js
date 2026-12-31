@@ -9,6 +9,7 @@ const row='<tr><td></td><td>Tebbetts, Sy</td><td>Facilities Manager</td><td>Main
 const page=body=>'<title>Trinity High School</title><h2>Faculty &amp; Staff Directory</h2><table>'+body+'</table>Manchester, NH';
 test('one exact manager in the local directory, never a guessed alias',()=>{
   assert.equal(resolve(job,page(row)).person.name,'Sy Tebbetts');
+  assert.equal(resolve(job,page(row).replace('NH','New Hampshire 03104')).person.name,'Sy Tebbetts');
   for(const body of [row+row,row.replace('Tebbetts, Sy','Clement, Ray'),row.replace('Manager','Assistant'),''])
     assert.equal(resolve(job,page(body)),null);
   assert.equal(resolve(job,page(row).replace('Manchester','Concord')),null);

@@ -236,12 +236,13 @@ async function researchFit(pool,domain) {
     if(domain==='trinity-hs.org'){
       await check('directory');
       const {source,assessment}=await require('./anchorOfficialDirectory').read(job);
-      job.assess({...source,decisions:assessment?.decisions||[],conflict:!assessment?.person});
+      job.assess({...source,person:assessment?.person||null,decisions:assessment?.decisions||[],conflict:!assessment?.person});
       if(!assessment?.person)return await job.finish({status:'directory_unresolved'});
       person=assessment.person;
       search={id:source.digest};
     }else{
-    const id=require('./anchorDirectoryGrant').runs[domain];
+    const id=require('./anchorDirectoryGrant').runs?.[domain];
+    if(!id)deny('monid_scope');
     await check('replay');
     const data=await exchange('runs/'+id,null,expiresAt,AbortSignal.timeout(20000));
     const expected='facilities or operations manager at '+company+' in '+city+', NH';
