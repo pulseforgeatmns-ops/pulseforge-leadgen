@@ -38,7 +38,16 @@ function checkPrice(data, endpoint) {
     || !zero(price.amount, price.currency) || (price.flatFee ?? 0) !== 0)
     deny('monid_free_price_unconfirmed');
 }
-async function exchange(path, payload, expiresAt, signal) {
+function runError(code,path,http,data){
+  const stage=path==='run'?'submit':path==='inspect'?'inspect':'poll';
+  const details={stage,http:Number.isInteger(http)?http:null};
+  if(typeof data?.runId==='string' && /^[a-zA-Z0-9_-]{1,100}$/.test(data.runId))details.runId=data.runId;
+  if(typeof data?.errorCode==='string' && /^[A-Z][A-Z0-9_]{1,64}$/.test(data.errorCode))details.errorCode=data.errorCode;
+  if(['TIMED_OUT','FAILED','BLOCKED','COMPLETED','STOPPED'].includes(data?.status))details.state=data.status;
+  if(Number.isInteger(data?.providerResponse?.httpStatus))details.providerStatus=data.providerResponse.httpStatus;
+  throw Object.assign(new Error(code),{code,details});
+}
+async function exchange(path, payload, expiresAt, signal, key) {
   const token = guard(expiresAt);
   const permit = {};
   permits.add(permit);
@@ -48,17 +57,20 @@ async function exchange(path, payload, expiresAt, signal) {
   try {
     const res = await fetch(ORIGIN + path, {
       method: payload ? 'POST' : 'GET', redirect: 'error', signal,
-      headers: { Authorization: 'Bearer ' + token, 'Content-Type': 'application/json' },
+      headers: { Authorization: 'Bearer ' + token, 'Content-Type': 'application/json', ...(key?{'Idempotency-Key':key}:{}) },
       body: payload ? JSON.stringify(payload) : undefined,
     });
-    if (![200, 202].includes(res.status)) {
-      await res.body?.cancel();
-      deny(res.status === 429 ? 'monid_rate_limited' : 'monid_http_error');
+    const data=await res.json().catch(()=>null);
+    if(![200,202].includes(res.status)){
+      const code=res.status===429?'monid_rate_limited':res.status===408?'monid_run_timeout':
+        res.status===403?'monid_scope_denied':'monid_http_error';
+      runError(code,path,res.status,data);
     }
-    return await res.json();
+    if(!data)runError('monid_invalid_response',path,res.status);
+    return data;
   } catch (err) {
-    if (['monid_rate_limited','monid_http_error'].includes(err?.code)) deny(err.code);
-    deny(signal.aborted ? 'monid_timeout' : 'monid_unavailable');
+    if(err.details)throw err;
+    runError(signal.aborted?'monid_timeout':'monid_unavailable',path);
   }
 }
 
@@ -80,19 +92,23 @@ async function reserveFreeRun(db, endpoint) {
   });
 }
 
-async function lookup(endpoint, body, expiresAt, db, beforeRun) {
+async function lookup(endpoint, body, expiresAt, db, beforeRun, checkpoint) {
   if (![SEARCH, ENRICH].includes(endpoint)) deny('monid_endpoint');
   const target = { provider: 'sft', endpoint };
   const signal = AbortSignal.timeout(120000);
   checkPrice(await exchange('inspect', target, expiresAt, signal), endpoint);
   await beforeRun();
   await reserveFreeRun(db, endpoint);
-  let data = await exchange('run', { ...target, input: { body } }, expiresAt, signal);
+  let data = await exchange('run', { ...target, input: { body }, ...(checkpoint?{maxCost:0}:{}) }, expiresAt, signal,checkpoint?.key);
   const id = data?.runId;
   if (typeof id !== 'string' || !/^[a-zA-Z0-9_-]{1,100}$/.test(id)) deny('monid_run_identity');
+  if(checkpoint)await checkpoint.save(id);
   for (let poll = 0; ; poll++) {
     if (data?.runId !== id) deny('monid_run_identity');
-    checkPrice(data, endpoint);
+    const phase=poll?'poll':'run';
+    if(['FAILED','TIMED_OUT','STOPPED','BLOCKED'].includes(data.status))
+      runError('monid_'+data.status.toLowerCase(),phase,null,data);
+    if(data.price || data.status==='COMPLETED')checkPrice(data, endpoint);
     const costs = ['actualCost','reportedCost','calculatedCost']
       .map(k => data.billing?.[k]).filter(v => v != null);
     if (!costs.every(v => zero(v, data.billing?.currency))) deny('monid_cost_mismatch');
@@ -100,10 +116,10 @@ async function lookup(endpoint, body, expiresAt, db, beforeRun) {
       if (!costs.length) deny('monid_missing_cost');
       const status = data.providerResponse?.httpStatus;
       if (status === 404 && endpoint === ENRICH) return { id, output: null };
-      if (status !== 200 || !data.output) deny('monid_provider_error');
+      if (status !== 200 || !data.output) runError('monid_provider_error',phase,null,data);
       return { id, output: data.output };
     }
-    if (!['RUNNING','PENDING','QUEUED'].includes(data.status) || poll >= 36) deny('monid_incomplete');
+    if (!['READY','RUNNING','PENDING','QUEUED'].includes(data.status) || poll >= 36) deny('monid_incomplete');
     await delay(3000, undefined, { signal }).catch(() => deny('monid_timeout'));
     data = await exchange('runs/' + id, null, expiresAt, signal);
   }
@@ -213,22 +229,25 @@ async function researchFit(pool,domain) {
   if(!job)return;
   const {company,city,employer,expiresAt,check}=job;
   try{
-    const search=await lookup(SEARCH,{description:
-      'Current facilities, operations, purchasing or general manager, school director, principal or owner responsible for the site at '+
-      company+' ('+employer+'), '+city+', New Hampshire, United States. Return full names, titles, employer and work location.'
-    },expiresAt,pool,()=>check('search'));
+    const role=job.vertical==='restaurant'?'owner or general manager':
+      job.vertical==='school'?'school director or principal':'facilities or operations manager';
+    const search=await lookup(SEARCH,{description:role+' at '+company+' in '+city+', NH',limit:2},
+      expiresAt,pool,()=>check('search'),job.checkpoint('search'));
     if(!Array.isArray(search.output?.people)||search.output.people.length>10)deny('monid_search_shape');
     const person=worker.select(job,search.output.people.filter(contactOk));
     if(!person)return await job.finish({status:'no_unique_local_buyer',search:search.id});
     const [firstName,lastName]=person.name.split(' ');
-    const enriched=await lookup(ENRICH,{firstName,lastName,companyDomain:employer},expiresAt,pool,()=>check('enrich'));
+    const enriched=await lookup(ENRICH,{firstName,lastName,companyDomain:employer},expiresAt,pool,()=>check('enrich'),job.checkpoint('enrich'));
     const contact={...person,search:search.id,enrichment:enriched.id};
     const email=worker.address(job,person,enriched.output);
     if(!email || invalidOutreachEmailReason(email) || isPersonalEmailProviderDomain(employer) ||
       isHostedBuilderDomain(employer))return await job.finish({...contact,status:'direct_address_missing'});
+    if(job.pending && job.pending!==email)
+      return await job.finish({...contact,status:'retained_address_conflict'});
     return await job.verify({...contact,email});
   }catch(err){
-    await job.finish({status:/^monid_[a-z_]+$/.test(err.code)?err.code:'contact_held'});
+    await job.finish({status:/^monid_[a-z_]+$/.test(err.code)?err.code:'contact_held',
+      ...(err.details && /^monid_/.test(err.code)?{diagnostic:err.details}:{})});
   }
 }
 module.exports = { validPlan, createMonidProvider, consumePermit };
@@ -236,9 +255,9 @@ module.exports = { validPlan, createMonidProvider, consumePermit };
 const verifierPermits=new WeakSet();
 module.exports.consumeFitVerifier=permit=>verifierPermits.delete(permit);
 const fitHash=v=>require('../packages/acquisition-mission/DailyOutboundPolicy').hash(v);
-const fitId=(domain,step)=>fitHash(['anchor_contact_v6','10',domain,step]);
+const fitId=(domain,step)=>fitHash([['claim','result','search'].includes(step)?'anchor_contact_v7':'anchor_contact_v6','10',domain,step]);
 async function claimFit(pool,domain){
-  const T=require('./anchorContactTransfer');
+  const T=require('./anchorContactResume');
   if(!T.targets.includes(domain))deny('monid_scope');
   const p=await T.receipt(pool);
   if(!p || p.to!==process.env.RENDER_GIT_COMMIT)return;
@@ -252,28 +271,37 @@ async function claimFit(pool,domain){
     const origin=await require('./anchorReleaseTransfer').receipt(pool);
     if(!row||row.client_id!==10||resolveOfficialEnrichmentDomain(row)!==domain||
       cohort.fingerprint(row)!==origin.rows[index]||
-      require('./scoutFacilityBuyerEvidenceCompletion').readPendingContactResolution(row.notes)?.email ||
       (await pool.query(`SELECT 1 FROM scout_research_candidates c JOIN scout_candidate_execution_receipts r
        ON r.tenant_id=c.tenant_id AND c.id=ANY(r.candidate_ids) WHERE c.tenant_id='10'
        AND c.reconciled_queue_id::text=$1 AND r.kind='enrichment' LIMIT 1`,[String(row.id)])).rowCount)deny('monid_fit_changed');
     return row;
   };
-  const row=await current();
+  // Claim before a per-record hold so one bad row cannot monopolize every tick.
+  const base={domain,index,source:id,approval:fitHash(p)};
+  await record('claim');
+  let row;
+  try {row=await current();}
+  catch(err){
+    await record('result',{status:err.code==='monid_fit_changed'?err.code:'contact_precheck_held'});
+    return;
+  }
+  base.queueId=row.id;
+  const pending=require('./scoutFacilityBuyerEvidenceCompletion').readPendingContactResolution(row.notes)?.email;
   const city=row.location.match(CITY)?.[1],company=row.company;
   const policy=require('./anchorContactPolicy');
   const employer=policy.employerFor(domain);
   if(!city||!company||company.length>120||/[\r\n]/.test(company)||isPersonalEmailProviderDomain(employer)||
-    isHostedBuilderDomain(employer))deny('monid_company');
+    isHostedBuilderDomain(employer)){await record('result',{status:'monid_company'});return;}
   const expiresAt=new Date(Math.min(Date.parse(p.inventoryEnd),Date.parse(p.rampEnd))).toISOString();
   guard(expiresAt);
-  const base={domain,index,queueId:row.id,source:id,approval:fitHash(p)};
+
   async function record(step,data={}){
     const saved=await pool.query(`INSERT INTO acquisition_outbound_events(id,tenant_id,event_type,payload)
       VALUES($1,'10',$2,$3) ON CONFLICT DO NOTHING`,
       [fitId(domain,step),'anchor_contact_'+step,{...base,...data}]);
     if(saved.rowCount!==1)deny('monid_duplicate_attempt');
   }
-  await record('claim');
+  const checkpoint=step=>({key:fitId(domain,step),save:runId=>record(step+'_run',{runId})});
   const check=async step=>{await current();await record(step);};
   const finish=data=>record('result',data);
   async function verify(contact){
@@ -317,10 +345,10 @@ async function claimFit(pool,domain){
     await clear();
     await finish({...contact,verifiedAt,provider:'bouncer',status:'verified_pending_admission'});
   }
-  return {company,city,domain,employer,expiresAt,check,finish,verify};
+  return {company,city,domain,employer,expiresAt,check,finish,verify,checkpoint,vertical:row.vertical,pending:pending?.trim().toLowerCase()};
 }
 async function runFit(pool){
-  const T=require('./anchorContactTransfer');
+  const T=require('./anchorContactResume');
   const p=await T.receipt(pool);
   if(!p||p.to!==process.env.RENDER_GIT_COMMIT)return;
   const {rows}=await pool.query("SELECT id FROM acquisition_outbound_events WHERE tenant_id='10' AND event_type='anchor_contact_claim'");
