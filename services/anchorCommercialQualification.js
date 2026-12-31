@@ -9,6 +9,9 @@ const evidence={
   warehouse:/\b(?:warehousing|distribution services|fulfillment services|logistics services|pallet storage)\b/,
   manufacturer:/\b(?:cnc machining|our capabilities|assembly services|production capabilities)\b/,
   property_manager:/\b(?:property management|managed properties|tenant services|building management)\b/,
+  cpa:/\b(?:accounting services|tax preparation|audit services|bookkeeping|certified public accountants)\b/,
+  medical:/\b(?:patient appointments|schedule an appointment|patient care|medical services|new patients|primary care)\b/,
+  dental:/\b(?:dental services|new patients|dental appointments|family dentistry|dentist|dental care)\b/,
   law_firm:/\b(?:attorneys|practice areas|our lawyers)\b/,
   commercial_office:/\b(?:office leasing|onsite management|tenant services|available suites)\b/
 };

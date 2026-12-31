@@ -16,12 +16,21 @@
   <h1>Scout inventory admission</h1>
   <p class="lead">Check the original sources and the mission before admitting a candidate. Your password confirms the specific action you review.</p>
   <aside class="boundary">Scout approvals cover internal inventory only. Emmett requires a separate outbound approval.</aside>
-  <section class="card">
-    <h2>Continue Scout and Emmett on this release</h2>
-    <p>Keep the existing usage, limits and end dates. Review the 30 benchmark businesses first, then check eligible Anchor inventory using free Exa and Parallel credits. No paid lookups or automatic admission.</p>
-    <button type="button" id="transferReview">Review transfer</button>
-    <pre id="transferStatus" aria-live="polite"></pre>
-    <p>Transfer resumes the approved first emails for Robert Beecher and Sy Tebbetts. Their existing CRM records and verification will be reused.</p>
+  <section class="card" id="continuousPanel">
+    <h2>Continuous Scout replenishment</h2>
+    <p>Keep Emmett’s existing sender, sending days, total allowance and end date. Scout researches eligible Anchor businesses when the queue has fewer than three sending days of inventory. Only evidence-bound, verified decision-makers can advance.</p>
+    <p>Free Monid tools remain limited to 3 calls per minute and 30 per rolling 24 hours per tool. Enter only confirmed unused free credits for the other providers. Leave a provider at zero if its free balance or protection against paid overage is unknown.</p>
+    <label for="continuousExa">Exa free credits</label>
+    <input id="continuousExa" type="number" min="0" max="30" step="1" value="0">
+    <label for="continuousParallel">Parallel free credits</label>
+    <input id="continuousParallel" type="number" min="0" max="30" step="1" value="0">
+    <label for="continuousBouncer">Bouncer free credits</label>
+    <input id="continuousBouncer" type="number" min="0" max="30" step="1" value="0">
+    <label><input id="continuousAttest" type="checkbox"> I confirmed that every nonzero balance consists of unused free credits and that paid overage and auto-reload are disabled. Maximum new paid expenditure is $0.</label>
+    <button type="button" id="continuousReview">Review standing authorization</button>
+    <button type="button" id="continuousRevoke">Revoke continuous research and admission</button>
+    <button type="button" id="continuousRefresh">Check queue coverage</button>
+    <pre id="continuousStatus" aria-live="polite"></pre>
   </section>
   <section class="card" id="rampPanel">
     <h2>Emmett · Anchor V3</h2>

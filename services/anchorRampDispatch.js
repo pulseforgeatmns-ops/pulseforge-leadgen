@@ -19,7 +19,12 @@ async function choose(db,parent,g,day) {
     WHERE e.tenant_id='10' AND ((e.local_day=$1 AND e.status NOT IN ('cancelled','expired'))
       OR e.status IN ('frozen','authorized') AND EXISTS(
         SELECT 1 FROM acquisition_outbound_items WHERE envelope_id=e.id AND status IN ('pending','attempted','uncertain')))`,[day]);
-  if(active.rowCount)return null;
+  // A second continuous batch may use remaining capacity after today's
+  // immutable prior envelope is complete. Never replace unresolved work.
+  const unresolved=active.rowCount&&await db.query(`SELECT 1 FROM acquisition_outbound_envelopes e JOIN acquisition_outbound_items i ON i.envelope_id=e.id
+    WHERE e.tenant_id='10' AND i.tenant_id='10' AND (i.status IN ('attempted','uncertain') OR
+      (i.status='pending' AND e.status IN ('frozen','authorized'))) LIMIT 1`);
+  if(unresolved?.rowCount)return null;
   const {rows}=await db.query(`SELECT m.id FROM acquisition_missions m
     WHERE m.tenant_id='10' AND m.stage='ready' AND m.payload->'structuredMission'->>'anchorV3'=$1
       AND m.payload->'crmPreparation'->>'preparationOnly'='true'
@@ -37,8 +42,28 @@ async function choose(db,parent,g,day) {
       if(m.id!==pair.childId || m.orchestrationMissionId!==pair.sourceId || receipt?.missionId!==m.id ||
           receipt.missionHash!==hash(missionScope(m)) || receipt.planHash!==(await pair.receipt(db))?.planHash)continue;
     }
-    const p=grant.childPolicy(g.scope,g.id,id);
+    const continuous=String(m.orchestrationMissionId||'').startsWith('mission_continuous_');
+    if(active.rowCount&&!continuous)continue;
+    const operation=continuous?m.crmPreparation.operationId:undefined;
+    const p=grant.childPolicy(g.scope,g.id,id,operation);
     try {
+      if(continuous){
+        await require('./anchorContinuousPreparation').authorization(db,operation,m);
+        // If the active continuous cohort has an unattempted, still valid
+        // contact, allow its existing new-day approval to carry that contact
+        // forward before switching cohorts.
+        if(parent.id!==grant.ROOT){
+          const old=(await require('./acquisitionMissionPersistence').loadMissionSnapshot(parent.source_mission_id,'10',db,{skipEnsure:true}))?.mission;
+          if(old&&!old.planCancelled){
+            for(const r of old.structuredMission?.anchorV3Reviews||[]){
+              try {
+                await resolve(db,old,r.candidateId,g.now);
+                if(!await new GovernedOutboundStore(db,'10').suppression(r,old.id))return null;
+              }catch(e){if(!e.code)throw e;}
+            }
+          }
+        }
+      }
       sourceOnly({policy:p,source_mission_id:id},snapshot);
       const reviews=m.structuredMission.anchorV3Reviews;
       need(reviews.length && reviews.length===m.crmPreparation.admissions.length,'anchor_crm_incomplete');
@@ -132,13 +157,17 @@ async function next(db,g,onlyId=null,excludeStep=null) {
   for(const i of rows) {
     if(i.program_id===grant.ROOT)need(hash({id:i.id,provider_message_id:i.provider_message_id,snapshot:i.snapshot})===g.scope.firstReceipt &&
       i.policy_hash===g.scope.priorHash,'anchor_parent_changed');
-    else need(i.policy_hash===hash(grant.childPolicy(g.scope,g.id,i.mission_id)),'anchor_cohort_changed');
+    else need(i.policy_hash===hash(grant.childPolicy(g.scope,g.id,i.mission_id,i.policy.anchorContinuousOperation)),'anchor_cohort_changed');
     need(i.policy_hash===hash(i.policy) && hash(i.manifest)===i.manifest_hash &&
       i.manifest.some(r=>hash(r)===hash(i.snapshot)),'anchor_ramp_manifest');
     const {rows:[m]}=await db.query("SELECT payload FROM acquisition_missions WHERE id=$1 AND tenant_id='10'",[i.mission_id]);
     const mission=m?.payload;
     if(!mission || mission.planCancelled || mission.pendingOperatorDecision || /cancel/i.test(mission.status) ||
       hash(missionScope(mission))!==i.scope_hash)continue;
+    if(i.policy.anchorContinuousOperation){
+      try{await require('./anchorContinuousPreparation').authorization(db,i.policy.anchorContinuousOperation,mission);}
+      catch(e){if(e.code)continue;throw e;}
+    }
     const review=reviewFor(mission,i.candidate_id,i.prospect_id,i.company_id);
     if(!review || Date.parse(review.validUntil)<=+g.now)continue;
     const previous=(await db.query(`SELECT * FROM public.anchor_v3_followups WHERE first_item_id=$1

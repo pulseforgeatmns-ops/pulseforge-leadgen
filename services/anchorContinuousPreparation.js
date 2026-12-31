@@ -1,0 +1,198 @@
+'use strict';
+const {hash,missionScope}=require('../packages/acquisition-mission/DailyOutboundPolicy');
+const {need,DIGEST,catalog,preview,resolve}=require('./anchorV3');
+const {transaction}=require('./scoutBoundedAcquisitionBudget');
+const {GovernedOutboundStore,ownershipNameKey,ownershipDomain}=require('./governedOutboundStore');
+const scope=require('./anchorScopedResume'),G=require('./anchorContinuousGrant'),R=require('./anchorRampGrant');
+const {seriesFor}=require('./anchorInventory');
+const {persistDecision}=require('./acquisitionCandidateDecision');
+const batchEvent='anchor_continuous_batch',readyEvent='anchor_continuous_batch_ready';
+const batchId=operation=>hash(['anchor_continuous_batch',operation]);
+const childId=operation=>'mission_crm_'+operation.slice(0,32);
+const sourceId=operation=>'mission_continuous_'+operation.slice(0,32);
+const norm=x=>String(x||'').toLowerCase().replace(/[^a-z0-9]+/g,' ').trim();
+// Only fields whose exact values occur in captured official evidence. Do not
+// insert a guessed event, service area, room, schedule, or purchasing need.
+function fieldsFor(book,row,proof,contact){
+  const series=seriesFor(row.vertical),template=book.series?.[series];
+  need(template?.kind==='relationship'&&template.steps?.length===4,'continuous_copy_series');
+  const needed=[...new Set(template.steps.flatMap(t=>[...(t.subject+' '+t.body).matchAll(/\[([^\]]+)\]/g)].map(m=>m[1])))].filter(k=>k!=='First name');
+  const facts=[...proof.facts,contact.evidence].filter(f=>f?.statement&&f.sourceUrl&&(f.observedAt||f.at));
+  need(facts.length>0,'continuous_copy_evidence');
+  const map={};
+  const name=row.company,city=require('./anchorContinuousResearch').cityOf(row.location),street=row.location.split(',')[0];
+  const values={
+    company:name,business:name,'business name':name,'company name':name,organization:name,'organization name':name,
+    campus:name,school:name,restaurant:name,dealership:name,practice:name,office:name,firm:name,facility:name,
+    'property name':name,'facility name':name,'practice name':name,'school name':name,'campus name':name,
+    city,town:city,location:city,address:street,'street address':street,role:contact.title,'job title':contact.title,
+    'first name':contact.person.split(' ')[0]
+  };
+  for(const key of needed){
+    const value=values[norm(key)],f=facts.find(f=>value&&f.statement.includes(value));
+    need(value&&f,'continuous_copy_field_review');
+    map[key]={value,fact:f};
+  }
+  const raw=Object.fromEntries(Object.entries(map).map(([k,v])=>[k,v.value]));
+  raw['First name']=contact.person.split(' ')[0];
+  for(let step=1;step<=4;step++)preview(book,series,step,raw);
+  return {series,map,facts,raw};
+}
+async function record(db,operation){
+  return (await db.query("SELECT payload FROM acquisition_outbound_events WHERE tenant_id='10' AND id=$1 AND event_type=$2",[batchId(operation),batchEvent])).rows[0]?.payload;
+}
+async function authorization(db,operation,mission){
+  const b=await record(db,operation),g=await G.current(db);
+  need(b?.operation===operation&&b.tenant==='10'&&b.ramp===g.scope.ramp&&b.release===g.scope.to&&b.actor==='33'&&
+    b.source.id===sourceId(operation)&&b.child===childId(operation)&&b.scopeHash===hash(missionScope(b.source)),'continuous_batch_binding');
+  if(mission){
+    const receipt=(await db.query("SELECT payload FROM acquisition_outbound_events WHERE tenant_id='10' AND id=$1 AND event_type=$2",
+      [hash([operation,'ready']),readyEvent])).rows[0]?.payload;
+    need(mission.id===b.child&&mission.orchestrationMissionId===b.source.id&&mission.crmPreparation?.operationId===operation&&
+      receipt?.missionHash===hash(missionScope(mission))&&receipt?.batchHash===hash(b),'continuous_ready_binding');
+  }
+  return {b,g};
+}
+async function eligible(db,id,now,book){
+  const rows=(await db.query("SELECT id,event_type,payload FROM acquisition_outbound_events WHERE tenant_id='10' AND payload->>'candidate'=$1 AND event_type=ANY($2::text[]) ORDER BY created_at DESC,id DESC",
+    [id,['anchor_continuous_research_result','anchor_continuous_contact_result','anchor_continuous_verification_result','anchor_continuous_prepared']])).rows;
+  if(rows.some(r=>r.event_type==='anchor_continuous_prepared'))return null;
+  const r=rows.find(r=>r.event_type==='anchor_continuous_research_result'),k=rows.find(r=>r.event_type==='anchor_continuous_contact_result'),v=rows.find(r=>r.event_type==='anchor_continuous_verification_result');
+  const row=r?.payload.row,contact=k?.payload,proof=v?.payload;
+  if(!row||r.payload.business!=='qualified'||contact?.researchId!==r.id||proof?.researchId!==r.id||
+    proof?.contactId!==k.id||proof.status!=='verified'||proof.provider!=='bouncer'||proof.email!==contact.email||
+    !(Date.parse(proof.verifiedAt)<=now&&now-Date.parse(proof.verifiedAt)<30*86400000)||
+    !r.payload.pages?.every(p=>Date.parse(p.capturedAt)<=now&&now-Date.parse(p.capturedAt)<30*86400000)||
+    contact.person!==r.payload.contact?.person||contact.title!==r.payload.contact?.title)return null;
+  const reservation=(await db.query("SELECT payload FROM acquisition_outbound_events WHERE tenant_id='10' AND id=$1 AND event_type='anchor_continuous_provider_reserved'",[proof.reservation])).rows[0]?.payload;
+  need(reservation?.provider==='bouncer'&&reservation.grant===proof.grant&&reservation.task===hash([id,r.id,contact.email,'verify']),'continuous_verifier_binding');
+  const check=require('./anchorContinuousWorker').clear;
+  if(!await check(db,row,contact.email))return null;
+  // Refuse cross-company identity conflicts. Existing CRM integration remains
+  // available for explicit review; never overwrite an existing contact.
+  const companies=(await db.query("SELECT name,domain,website FROM companies WHERE client_id=10")).rows;
+  if(companies.some(c=>ownershipNameKey(c.name)===ownershipNameKey(row.company)||
+    [c.domain,c.website].some(d=>[row.domain,contact.email.split('@')[1]].map(ownershipDomain).includes(ownershipDomain(d)))))return null;
+  const copy=fieldsFor(book,row,r.payload,contact);
+  return {candidate:id,row,r,k,v,copy};
+}
+async function materialize(db,item,operation,g){
+  const {candidate,row,r,k,v,copy}=item,contact=k.payload,verified=v.payload;
+  const [first,last]=contact.person.split(' '),email=contact.email,mail=email.split('@')[1];
+  const source=contact.source==='provider_chain'?'provider_chain':'website_email';
+  const provenance={source,provider:contact.source==='provider_chain'?'monid':'official_directory',runId:contact.runId||k.id,
+    resolved_at:verified.verifiedAt,verification:'bouncer',resultId:v.id};
+  const metadata={contactResolution:{finalState:'VERIFIED_ROLE_EMAIL',bestEmail:email},scoutSource:r.id,queueId:row.id};
+  const companyId=(await db.query(`INSERT INTO companies(client_id,name,domain,website,location,industry)
+    VALUES(10,$1,$2,$3,$4,$5) RETURNING id`,[row.company,mail,'https://'+row.domain+'/',row.location,row.vertical])).rows[0].id;
+  const prospectId=(await db.query(`INSERT INTO prospects(client_id,company_id,first_name,last_name,job_title,email,vertical,
+    email_verified,email_status,email_verification_method,verified_at,enrichment_provenance,acquisition_metadata,
+    ao_outreach_review_required,do_not_contact,is_synthetic)
+    VALUES(10,$1,$2,$3,$4,$5,$6,true,'valid','bouncer',$7,$8,$9,false,false,false) RETURNING id`,
+    [companyId,first,last,contact.title,email,row.vertical,verified.verifiedAt,{email:provenance},metadata])).rows[0].id;
+  const ids={tenantId:'10',candidateId:companyId,companyId,prospectId};
+  const identity=await scope.readScopedIdentity(db,{...ids,recipientEmail:email});
+  const admission={companyId,prospectId,recipientEmail:email,companyNameKey:identity.companyNameKey,
+    companyDomain:identity.companyDomain,identityFingerprint:identity.identityFingerprint};
+  await scope.assertScopedFirstTouch(db,admission,'__continuous__');
+  const evidence=[],fields={};
+  for(const fact of copy.facts){
+    const id=hash([operation,candidate,fact.sourceUrl,fact.statement]);
+    if(evidence.some(e=>e.id===id))continue;
+    const observedAt=fact.observedAt||fact.at;
+    need(r.payload.pages.some(p=>p.sourceUrl===fact.sourceUrl&&p.capturedAt===observedAt),'continuous_fact_binding');
+    const body={...ids,id,statement:fact.statement,kind:'facility_operator',source:'public_company_website',
+      sourceUrl:fact.sourceUrl,observedAt};
+    const meta={...ids,paigeEvidenceStatus:'verified',verifiedAt:observedAt,verifiedBy:'33',sourceSystem:body.source,
+      sourceRecordId:fact.sourceUrl,scoutSource:r.id,approval:g.id};
+    await db.query("INSERT INTO knowledge_evidence(tenant_id,id,body,metadata,created_at,updated_at) VALUES('10',$1,$2,$3,now(),now())",[id,body,meta]);
+    evidence.push(body);
+    for(const [key,f] of Object.entries(copy.map))if(f.fact===fact)fields[key]={value:f.value,evidenceId:id};
+  }
+  const validUntil=new Date(Math.min(Date.parse(verified.verifiedAt)+30*86400000,
+    ...r.payload.pages.map(p=>Date.parse(p.capturedAt)+30*86400000),Date.parse(g.scope.rampEnd))).toISOString();
+  const review={candidateId:companyId,companyId,prospectId,catalog:DIGEST,series:copy.series,fields,
+    firstNameConfirmed:true,email,offerConfirmed:true,channel:'direct',validUntil};
+  const decision=await persistDecision(db,{...ids,missionId:childId(operation),programId:R.ROOT,disposition:'pursue',
+    facilityContext:{vertical:row.vertical,facilityBuyer:true,anchorV3:review},targetingAlignment:{facilityBuyer:true},evidence,
+    contactEvidence:{resultId:v.id,source:r.id,verifiedAt:verified.verifiedAt},
+    targetingRationale:row.company+' — '+r.payload.reason+'. '+contact.title+' confirmed on the official site.',
+    uncertainties:['No buying intent or contract timing established.'],decidedAt:new Date(g.now).toISOString()});
+  need(decision.persisted,'continuous_decision');
+  return {review,admission,candidate,draft:hash(preview(catalog(),copy.series,1,copy.raw))};
+}
+async function create(pool,list,max){
+  return transaction(pool,async db=>{
+    await db.query('SET TRANSACTION ISOLATION LEVEL SERIALIZABLE');
+    await db.query("SELECT pg_advisory_xact_lock(hashtext('anchor_continuous_batch_create'))");
+    const g=await G.current(db),book=catalog();
+    const prior=(await db.query("SELECT payload FROM acquisition_outbound_events WHERE tenant_id='10' AND event_type=$1 ORDER BY created_at DESC LIMIT 1",[batchEvent])).rows[0]?.payload;
+    if(prior&&!(await db.query("SELECT 1 FROM acquisition_outbound_events WHERE tenant_id='10' AND event_type=$1 AND id=$2",[readyEvent,hash([prior.operation,'ready'])])).rowCount)
+      return prior; // resume the committed operation, never create a duplicate
+    const chosen=[],names=new Set(),domains=new Set();
+    for(const id of list){
+      let item;try{item=await eligible(db,id,g.now,book);}catch(e){
+        if(!e.code)throw e;
+        await require('./anchorContinuousWorker').write(db,id,'hold',hash([id,e.code]),{reason:e.code,stage:'copy'});continue;
+      }
+      if(!item)continue;
+      if(chosen.length&&item.row.vertical!==chosen[0].row.vertical)continue;
+      const name=ownershipNameKey(item.row.company),domain=ownershipDomain(item.k.payload.email);
+      if(names.has(name)||domains.has(domain))continue;
+      names.add(name);domains.add(domain);chosen.push(item);
+      if(chosen.length>=max)break;
+    }
+    if(!chosen.length)return null;
+    const operation=hash(['anchor_continuous_batch_v1',chosen.map(c=>[c.candidate,c.v.id])]);
+    const existing=await record(db,operation);
+    if(existing)return existing;
+    const entries=[];
+    for(const i of chosen)entries.push(await materialize(db,i,operation,g));
+    const amo=require('../packages/acquisition-mission'),segment=chosen[0].row.vertical;
+    const cities=[...new Set(chosen.map(c=>require('./anchorContinuousResearch').cityOf(c.row.location)))];
+    const objective='Prepare evidence-bound commercial cleaning outreach to verified Anchor facilities.';
+    const structuredMission=amo.freezeStructuredMission(amo.createStructuredMission({objective,tenantId:'10',missionType:'acquisition',
+      market:{segment},geography:{region:'Southern New Hampshire',cities},anchorV3:DIGEST,anchorV3Reviews:entries.map(e=>e.review)}),
+    {approvedAt:new Date(g.now).toISOString(),approvedBy:'33'});
+    const source=amo.createMission({tenantId:'10',clientId:10,id:sourceId(operation),createdBy:'33',objective,targetSegment:segment,
+      structuredMission,title:'Scout continuously qualified facilities'});
+    need((await require('./insertAnchorMission')(db,source)).rowCount===1,'continuous_source_conflict');
+    const payload={operation,tenant:'10',actor:'33',ramp:g.scope.ramp,release:g.scope.to,grant:g.id,child:childId(operation),
+      scopeHash:hash(missionScope(source)),source,admissions:entries.map(e=>e.admission),candidates:entries.map(e=>e.candidate),drafts:entries.map(e=>e.draft)};
+    need((await db.query("INSERT INTO acquisition_outbound_events(id,tenant_id,event_type,payload) VALUES($1,'10',$2,$3) ON CONFLICT DO NOTHING",[batchId(operation),batchEvent,payload])).rowCount===1,'continuous_batch_conflict');
+    return payload;
+  });
+}
+async function binding(db,operation){
+  const {b,g}=await authorization(db,operation);
+  const store=new GovernedOutboundStore(db,'10'),program=await store.program();
+  need(program?.mode==='active','continuous_program_unavailable');
+  const live=await R.current(db,program);
+  need(live.id===b.ramp&&live.scope.sender===g.scope.sender,'continuous_ramp_changed');
+  const source=(await db.query("SELECT payload FROM acquisition_missions WHERE tenant_id='10' AND id=$1 FOR SHARE",[b.source.id])).rows[0]?.payload;
+  need(source?.stage==='discover'&&hash(source)===hash(b.source),'continuous_source_changed');
+  for(const [i,a] of b.admissions.entries()){
+    const draft=await resolve(db,{...source,id:b.child,crmPreparation:{preparationOnly:true}},a.companyId,live.now);
+    need(hash(draft.message)===b.drafts[i],'continuous_copy_changed');
+  }
+  const manifest={operatorId:'33',senderEmail:live.scope.sender,senderName:catalog().name,sendingDomain:live.scope.sender.split('@')[1],
+    inboxIntegrationId:live.scope.inbox,admissions:b.admissions,release:g.scope.to,sourceMissionId:source.id,scopeHash:b.scopeHash,planHash:hash(b)};
+  return {manifest,program:{...program,policy:R.childPolicy(live.scope,live.id,b.child)},source,admissions:b.admissions};
+}
+async function markReady(db,operation,result,payload){
+  const {b}=await authorization(db,operation);
+  for(const [i,a] of b.admissions.entries()){
+    const item=payload.queue.items.find(x=>x.crmProspectId===a.prospectId);
+    need(item&&hash({subject:item.paige.subject,body:item.paige.body})===b.drafts[i],'continuous_copy_changed');
+  }
+  need((await db.query("INSERT INTO acquisition_outbound_events(id,tenant_id,event_type,payload) VALUES($1,'10',$2,$3) ON CONFLICT DO NOTHING",
+    [hash([operation,'ready']),readyEvent,{missionId:result.mission.id,missionHash:hash(missionScope(result.mission)),batchHash:hash(b)}])).rowCount===1,'continuous_ready_conflict');
+  for(const candidate of b.candidates)await require('./anchorContinuousWorker').write(db,candidate,'prepared',operation,{missionId:result.mission.id,operation,grant:b.grant});
+}
+async function run(pool,events,max){
+  const candidates=events.filter(e=>e.event_type==='anchor_continuous_verification_result'&&e.payload.status==='verified').map(e=>e.payload.candidate);
+  const batch=await create(pool,[...new Set(candidates)],Math.max(1,Math.min(5,max)));
+  if(!batch)return null;
+  return require('./anchorScopedResumeCrmPreparation').prepareContinuousBatch(pool,batch.operation);
+}
+module.exports={fieldsFor,batchId,sourceId,childId,record,authorization,binding,markReady,run,create};

@@ -804,6 +804,53 @@
       } finally { input.disabled = preview.disabled = false; }
     };
     if (scoped) {
+      if($('continuousReview')){
+        const out=$('continuousStatus');
+        const refresh=async()=>{
+          try{
+            const r=await call(endpoint+'continuous-status',{});
+            const lines=['Mode: '+r.mode];
+            if(r.hold)lines.push('Hold: '+r.hold.replaceAll('_',' '));
+            if(r.demand)lines.push('Coverage: '+r.demand.state+' · '+r.demand.covered+'/'+r.demand.target+' eligible first touches, shortage '+r.demand.shortage,
+              ...r.demand.windows.map(w=>w.day+' · '+w.capacity+' sends, '+w.followups+' follow-ups, '+w.covered+'/'+w.firstTouches+' first touches ready'));
+            if(r.ramp)lines.push('Ramp: '+r.ramp.stage+'/day · '+r.ramp.today+' attempted today · '+r.ramp.total+' lifetime · '+r.ramp.spacing+' minutes spacing');
+            for(const [k,n] of Object.entries(r.stages||{}))if(k!=='holds')lines.push(k+': '+n);
+            for(const [k,n] of Object.entries(r.stages?.holds||{}))lines.push('Hold '+k.replaceAll('_',' ')+': '+n);
+            for(const [k,n] of Object.entries(r.providerCapacity||{}))lines.push(k+' free capacity: '+n);
+            out.textContent=lines.join('\n');
+          }catch(e){out.textContent=e.data?.error||'Coverage unavailable.';}
+        };
+        const review=async revoke=>{
+          const button=$(revoke?'continuousRevoke':'continuousReview');
+          button.disabled=true;
+          try{
+            const accounts=revoke?{}:{exa:Number($('continuousExa').value),parallel:Number($('continuousParallel').value),bouncer:Number($('continuousBouncer').value)};
+            if(Object.values(accounts).some(n=>!Number.isInteger(n)||n<0||n>30)||(!revoke&&Object.values(accounts).some(Boolean)&&!$('continuousAttest').checked))
+              throw Error('Confirm unused free balances with no paid overage or auto-reload.');
+            const request={accounts,revoke},response=await call(endpoint+'continuous-grant',request),p=response.plan,planHash=response.planHash;
+            if(!HEX64.test(planHash)||p.purpose!=='anchor_continuous_v1'||p.tenant!=='10'||p.actor!=='33'||p.maxSpendUsd!==0||p.autoAdmit===revoke)
+              throw Error('Scope changed.');
+            const answer=await confirmDialog({title:revoke?'Revoke Scout’s standing authorization?':'Approve continuous Anchor replenishment?',password:true,
+              action:revoke?'Revoke continuous authority':'Confirm standing authorization',
+              description:revoke?'Stop new continuous research, admission and preparation. Previously approved Robert and Sy mission receipts remain intact.':
+                'Allow Scout to discover and qualify Anchor businesses, resolve and verify relevant decision-makers, create CRM records and prepare evidence-bound V3 missions for Emmett’s existing shadow and send checks. Keep the same ramp, sender, usage and end dates. Paid fallback is prohibited. Finite provider balances expire after 24 hours and require fresh confirmation to replenish.',
+              pairs:[['Sender',p.sender],['Ramp ends',utc(p.rampEnd)],['Inventory ends',utc(p.inventoryEnd)],
+                ['Daily ramp','5, 8, 12, 18, 25, 35, 50; 879 total including follow-ups'],['Exa free credits',String(p.providerAccounts.exa.credits)],
+                ['Parallel free credits',String(p.providerAccounts.parallel.credits)],['Bouncer free credits',String(p.providerAccounts.bouncer.credits)],
+                ['New paid spend','$0'],['Plan',planHash,true]]});
+            if(!answer)return;
+            await call(endpoint+'confirm',{purpose:p.purpose,planHash,password:answer.password});
+            const saved=await call(endpoint+'continuous-grant',{...request,planHash});
+            if(saved.id!==planHash)throw Error('Check the authorization receipt.');
+            await refresh();
+          }catch(e){out.textContent=e.data?.error||e.message||'Authorization held.';}
+          finally{button.disabled=false;}
+        };
+        $('continuousReview').onclick=()=>review(false);
+        $('continuousRevoke').onclick=()=>review(true);
+        $('continuousRefresh').onclick=refresh;
+        refresh();
+      }
       if ($('transferReview')) {
         const refresh=el('button',{type:'button'},'Check Scout research');
         const panel=el('div',{'aria-live':'polite'});
