@@ -133,7 +133,7 @@ async function lookupContact(pool,g,id,c){
     }else{
       const result=await monid.continuousSearch(pool,g.id,id,options);
       await write(pool,id,'contact_result',r.id,{grant:g.id,researchId:r.id,suggestion:result.suggestion,runId:result.runId,
-        reason:result.conflict?'conflicting_identities':'official_role_corroboration_required'});
+        reason:result.conflict?'conflicting_identities':result.noMatch?'decision_maker_no_match':'official_role_corroboration_required'});
     }
   }catch(e){
     const failure={grant:g.id,researchId:r.id,attempt:action.attempt,reason:reason(e),diagnostic:diagnostic(e),stage:'contact'};
@@ -166,6 +166,26 @@ async function corroborateOne(pool,g,id,c){
   if(!contact&&contactAction(r,c,g.now)&&process.env.ANCHOR_MONID_ENABLED==='true'&&(await G.counts(pool,g,provider)).remaining)return false;
   const identity=r.payload.contact?.person||contact?.suggestion?.name;
   const check=async()=>{await current(pool,g.id);if(!await clear(pool,row))throw Object.assign(Error('continuous_suppression'),{code:'continuous_suppression'});};
+  // One bounded, zero-provider-credit re-crawl per retained research receipt.
+  // Existing paid-provider claims remain immutable; this does not replay them.
+  const directToken=hash([r.id,'official-contact-recovery-v2']);
+  let didDirect=false;
+  if(await write(pool,id,'corroboration_claim',directToken,{grant:g.id,researchId:r.id,provider:'official_direct',contactId:k?.id||null})){
+    didDirect=true;
+    try{
+      const result=await S.research(row,check);
+      if(improvesContact(r.payload,result,contact?.suggestion)){
+        await check();
+        const researchId=key(id,'research_result',directToken);
+        await write(pool,id,'research_result',directToken,{...result,row,grant:g.id,corroborates:k?.id||null,previousResearch:r.id});
+        if(result.contact.email)await write(pool,id,'contact_result',researchId,{grant:g.id,researchId,person:result.contact.person,
+          title:result.contact.title,email:result.contact.email,source:'official_directory',evidence:result.contact.evidence});
+        return true;
+      }
+      await write(pool,id,'hold',directToken,{grant:g.id,researchId:r.id,reason:result.contact?.person&&identity&&result.contact.person!==identity?
+        'conflicting_identities':identity?'direct_address_missing':'official_role_corroboration_required',stage:'contact'});
+    }catch(e){await write(pool,id,'hold',directToken,{grant:g.id,researchId:r.id,reason:reason(e),stage:'contact'});}
+  }
   for(const provider of ['exa','parallel']){
     if(!(await G.counts(pool,g,provider)).remaining||!process.env[provider.toUpperCase()+'_API_KEY']?.trim())continue;
     // One search per provider and unchanged research receipt, across grants.
@@ -191,7 +211,7 @@ async function corroborateOne(pool,g,id,c){
     }catch(e){await write(pool,id,'hold',token,{grant:g.id,researchId:r.id,reason:reason(e),stage:'contact'});}
     return true;
   }
-  return false;
+  return didDirect;
 }
 async function verifyOne(pool,g,id,c){
   const r=c.anchor_continuous_research_result,k=c.anchor_continuous_contact_result;
