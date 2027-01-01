@@ -156,7 +156,7 @@ function improvesContact(previous,next,suggestion){
 }
 async function corroborateOne(pool,g,id,c){
   const r=c.anchor_continuous_research_result,k=c.anchor_continuous_contact_result;
-  const row=r?.payload?.row,contact=k?.payload?.researchId===r?.id?k.payload:null;
+  const row=r?.payload?.row,contact=r&&k?.payload?.researchId===r.id?k.payload:null;
   if(!row||r.payload.business!=='qualified'||r.payload.contact?.email||contact?.email||
      c.anchor_continuous_verification_result||!await clear(pool,row))return false;
   // Let a live, unattempted Monid lookup run first. If it is unavailable,
