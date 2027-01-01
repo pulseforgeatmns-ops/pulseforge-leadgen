@@ -216,7 +216,7 @@ test('saved qualified business recovers failed contact, transfers release, reser
   // A third revision must have its own confirmed release; retain both
   // predecessor receipts, grants, original ramp and inventory intact.
   const predecessor=await G.receipt(pool,revision);
-  revision='b'.repeat(40);
+  revision=G.RESUME_RECOVERY_FROM;
   await assert.rejects(G.current(pool),{code:'continuous_inactive'});
   await assert.rejects(G.bound(pool,ramp,revision,'ramp'),{code:'anchor_release_not_confirmed'});
   const thirdRequest={accounts:{exa:0,parallel:0,bouncer:0},freeOnlyConfirmed:true};
@@ -230,6 +230,20 @@ test('saved qualified business recovers failed contact, transfers release, reser
   assert.equal((await G.current(pool)).id,third.planHash);
   assert.equal(hash(await G.receipt(pool,G.CONTACT_RECOVERY_FROM)),hash(predecessor));
   assert.equal(hash(await G.receipt(pool,G.RECOVERY_FROM)),oldReleaseHash);
+  assert.equal(await G.bound(pool,ramp,revision,'ramp'),G.FROM);
+  const resumePredecessor=await G.receipt(pool,revision);
+  revision='c'.repeat(40);
+  await assert.rejects(G.current(pool),{code:'continuous_inactive'});
+  await assert.rejects(G.bound(pool,ramp,revision,'ramp'),{code:'anchor_release_not_confirmed'});
+  const fourth=await G.approve(pool,actor,thirdRequest);
+  assert.equal(fourth.plan.from,G.RESUME_RECOVERY_FROM);
+  assert.equal(fourth.plan.parentHash,hash(resumePredecessor));
+  assert.equal(fourth.plan.ramp,ramp.id);assert.equal(fourth.plan.inventory,inventory.id);
+  await G.approve(pool,actor,{...thirdRequest,planHash:fourth.planHash});
+  await pool.query("UPDATE acquisition_outbound_events SET created_at=$1 WHERE id=$2",[new Date(now-250).toISOString(),third.planHash]);
+  await pool.query("UPDATE acquisition_outbound_events SET created_at=$1 WHERE id=$2",[at,fourth.planHash]);
+  assert.equal((await G.current(pool)).id,fourth.planHash);
+  assert.equal(hash(await G.receipt(pool,G.RESUME_RECOVERY_FROM)),hash(resumePredecessor));
   assert.equal(await G.bound(pool,ramp,revision,'ramp'),G.FROM);
   assert.equal(verifications,1);assert.equal(monidAttempts,1);
 });
