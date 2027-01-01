@@ -1,0 +1,113 @@
+'use strict';
+
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const { enabled, project, dialTarget, mount, checkSession } = require('../routes/aoWorkspace');
+const { aoWorkingEligibilitySql } = require('../utils/aoWorkingEligibility');
+const identity = { clientId: 10, aoUserId: 24, acting: false };
+
+function sources() {
+  const base = { date: '2027-01-05', tenant_id: '10', ao_user: { id: '24', name: 'Sam' } };
+  const rows = ['A','B','C','D','E','F','G'].map(id => ({
+    prospect_id:id, assigned_ao_id:'24', company_name:id, current_status:'ready_to_call',
+  }));
+  rows[2].ao_paused = true;
+  rows[3].assigned_ao_id = '9';
+  rows[4].ao_review_bucket = 'needs_reassignment';
+  rows[5].current_status = 'lost';
+  rows[6].next_action_owner = 'manager';
+  return [
+    { ...base, summary:{ ao_queue_eligible:true }, sections:{ my_accounts:rows, today_queue:[...rows,rows[0]] } },
+    { ...base, sections:{ priority_accounts:[{ prospect_id:'unassigned',assigned_ao_id:'24' },...rows.slice().reverse()],
+      conversations_to_continue:rows.map(r=>({ ...r, session_id:r.prospect_id, conversation_status:'active' })) } },
+  ];
+}
+
+test('only an enabled effective AO can open the workspace or reuse its scope', async t => {
+  const prev = process.env.PF_AO_WORKSPACE;
+  t.after(() => {
+    if (prev == null) delete process.env.PF_AO_WORKSPACE;
+    else process.env.PF_AO_WORKSPACE = prev;
+  });
+  const ao = { role:'ao', id:24, client_id:10 };
+  const req = { user:ao, headers:{'x-ao-workspace':'10/24/0'}, query:{ ao_owner_id:9 } };
+  const routes = {};
+  const capture = (name,...handlers)=>{ routes[name] = handlers; };
+  const pass = (_req,_res,next)=>next();
+  mount({ get:capture, use:capture },{ requireAoRead:pass, refreshAoSession:pass });
+  const res = { set(){}, sendStatus:code=>code, sendFile:()=>200 };
+  const guard = profile => checkSession(req,res,()=>200,profile || { ...ao, active:true });
+  const page = () => routes['/workspace'].at(-1)(req,res);
+  delete process.env.PF_AO_WORKSPACE;
+  assert.equal(enabled(req),false);
+  assert.equal(page(),404);
+  assert.equal(guard(),403);
+  process.env.PF_AO_WORKSPACE = '1';
+  assert.equal(page(),200);
+  assert.equal(guard(),200);
+  req.effectiveUser = { ...ao, client_id:11 };
+  assert.equal(guard(),403);
+  req.effectiveUser = { ...ao, id:9 };
+  assert.equal(guard(),403);
+  req.effectiveUser = { role:'manager' };
+  assert.equal(page(),404);
+  assert.equal(guard(),403);
+  req.effectiveUser = ao;
+  req.session = { impersonation:{ active:true } };
+  assert.equal(page(),200);
+  assert.equal(guard(),403);
+  req.headers['x-ao-workspace'] = '10/24/1';
+  assert.equal(guard(),200);
+  assert.equal(guard({ ...ao,active:true,client_id:null }),403);
+  assert.equal(guard({ ...ao,active:false }),403);
+  assert.equal(guard({ ...ao,active:true,role:'manager' }),403);
+  req.method = 'POST';
+  assert.equal(guard({ ...ao,active:true,ao_operational_status:'paused' }),403);
+  req.method = 'GET';
+  assert.equal(guard({ ...ao,active:true,ao_operational_status:'paused' }),200);
+});
+
+test('CRM admits work, Command Center orders it, the AO cannot inherit another owner’s accounts', () => {
+  const [crm,center] = sources();
+  const view = project(identity,crm,center);
+  assert.deepEqual(view.queue,['B','A']);
+  assert.equal(view.accounts.some(a=>a.id==='D'),false);
+  assert.deepEqual(view.conversations.map(c=>c.id),['A','B','G']);
+  assert.equal(view.scope,'10/24/0');
+  assert.ok(view.reasons.some(r=>r.value==='other'));
+  assert.ok(!view.reasons.some(r=>r.value==='conversation_flag'));
+  crm.summary.ao_queue_eligible = false;
+  const held = project(identity,crm,center);
+  assert.deepEqual(held.queue,[]);
+  assert.deepEqual(held.conversations,[]);
+  assert.ok(held.accounts.every(a=>!a.available));
+});
+
+test('mixed owners, days and tenants fail closed', () => {
+  const [crm,center] = sources();
+  for (const change of [{ tenant_id:'11' },{ ao_user:{ id:'25' } },{ date:'2027-01-06' }]) {
+    assert.throws(()=>project(identity,crm,{ ...center,...change }),/scope/);
+  }
+});
+
+test('manual dialer checks current assignment, tenant, outreach eligibility and call restriction', async () => {
+  const id = 'dd1bf9fa-560d-4d43-b8de-a2d679fa5edf';
+  const allowed = { phone:'+1 (603) 555-0123', ao_current_status:'ready_to_call' };
+  let rows = [allowed], calls = 0;
+  const db = { async query(sql, args) {
+    assert.deepEqual(args,[id,10,24]);
+    assert.match(sql,/p\.assigned_ao_id = \$3/);
+    assert.match(sql,/u\.active IS TRUE/);
+    assert.ok(sql.includes(aoWorkingEligibilitySql('p')));
+    return { rows };
+  } };
+  const tel = phone => 'tel:' + phone.replace(/[^+\d]/g,'');
+  const allow = async (...args)=>{ calls++; assert.deepEqual(args,[db,id,10]); };
+  assert.equal(await dialTarget(db,identity,id,allow,tel),'tel:+16035550123');
+  await assert.rejects(dialTarget(db,identity,id,async()=>{ throw new Error('suppressed'); },tel),/suppressed/);
+  for (rows of [[],[{...allowed,ao_paused:true}],[{...allowed,ao_review_bucket:'needs_reassignment'}],
+    [{...allowed,phone:'5555555;ext=4'}],[{...allowed,ao_current_status:'won'}]]) {
+    assert.equal(await dialTarget(db,identity,id,allow,tel),null);
+  }
+  assert.equal(calls,1);
+});

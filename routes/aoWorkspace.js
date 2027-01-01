@@ -1,0 +1,134 @@
+'use strict';
+
+const path = require('node:path');
+const { getEffectiveActor, isImpersonating } = require('../utils/requestIdentity');
+const { aoWorkingEligibilitySql } = require('../utils/aoWorkingEligibility');
+const { accountIsActive } = require('../utils/aoCrmTypes');
+const { isAoEligibleForAssignment, isTransferredReviewAccount } = require('../utils/aoRosterOperational');
+const { AO_ACCOUNT_FLAG_REASONS } = require('../utils/aoAccountFlagTypes');
+
+function enabled(req) {
+  return process.env.PF_AO_WORKSPACE === '1' && getEffectiveActor(req)?.role === 'ao';
+}
+
+function scope(req) {
+  const actor = getEffectiveActor(req);
+  const clientId = Number(actor?.client_id);
+  const aoUserId = Number(actor?.id);
+  if (!enabled(req) || actor.active === false ||
+      ![clientId, aoUserId].every(id => Number.isSafeInteger(id) && id > 0)) return null;
+  return { clientId, aoUserId, aoUserName: actor.name, acting: isImpersonating(req) };
+}
+
+function scopeKey({ clientId, aoUserId, acting }) {
+  return [clientId, aoUserId, Number(acting)].join('/');
+}
+
+// Command Center supplies priority only. It cannot admit an account or a task.
+function project(identity, crm, center) {
+  const { clientId, aoUserId } = identity;
+  for (const source of [crm, center]) {
+    if (String(source.tenant_id) !== String(clientId) ||
+        String(source.ao_user.id) !== String(aoUserId) || source.date !== crm.date) {
+      throw new Error('Workspace scope changed');
+    }
+  }
+  const mine = row => row.prospect_id && String(row.assigned_ao_id) === String(aoUserId);
+  const ranks = new Map(center.sections.priority_accounts.filter(mine).map((row, i) =>
+    [row.prospect_id, { order: i, owner: row.next_action_owner, action: row.recommended_first_action }]));
+  const active = crm.summary.ao_queue_eligible === true;
+  const accounts = crm.sections.my_accounts.filter(mine).map(row => {
+    const rank = ranks.get(row.prospect_id);
+    const available = active && !isTransferredReviewAccount(row) &&
+      accountIsActive({ ao_current_status: row.current_status, ao_paused: row.ao_paused });
+    return {
+      id: row.prospect_id, name: row.company_name, segment: row.segment, status: row.current_status,
+      action: row.next_action || rank?.action || null, due: row.next_action_date,
+      overdue: !!row.overdue, today: !!row.due_today, help: row.help_requested,
+      why: row.why_account_matters || row.recommended_angle, note: row.latest_note_preview,
+      task: row.open_task_id, available, review: row.transferred_review_label,
+    };
+  });
+  const byId = new Map(accounts.map(a => [a.id, a]));
+  const order = id => ranks.get(id)?.order ?? Infinity;
+  const queue = [...new Set(crm.sections.today_queue.filter(mine).map(r => r.prospect_id))]
+    .filter(id => {
+      const owner = ranks.get(id)?.owner;
+      return byId.get(id)?.available && (!owner || owner === 'ao' || String(owner) === String(aoUserId));
+    }).sort((a, b) => order(a) - order(b));
+  const conversations = center.sections.conversations_to_continue
+    .filter(c => ['active', 'reopened'].includes(c.conversation_status) && c.session_id &&
+      c.prospect_id && byId.get(c.prospect_id)?.available)
+    .map(c => ({ id: c.prospect_id, session: c.session_id, preview: c.last_message_preview }));
+  return {
+    scope: scopeKey(identity), owner: String(aoUserId), acting: identity.acting,
+    name: crm.ao_user.name, greeting: center.ao_user.greeting, date: crm.date,
+    active, accounts, queue, conversations, outcomes: crm.outcomes, nextActions: crm.next_actions,
+    reasons: AO_ACCOUNT_FLAG_REASONS.filter(r => r.value !== 'conversation_flag'),
+  };
+}
+
+// A user-initiated handoff to the local dialer. Never accept a number from the browser.
+async function dialTarget(db, identity, prospectId, assertAllowed, buildTelUrl) {
+  if (!/^[a-f\d]{8}-(?:[a-f\d]{4}-){3}[a-f\d]{12}$/i.test(prospectId)) return null;
+  const { clientId, aoUserId } = identity;
+  const { rows } = await db.query(`
+    SELECT p.phone, p.ao_current_status, p.advisory_stage, p.ao_review_bucket, p.ao_paused
+    FROM prospects p JOIN users u ON u.id = p.assigned_ao_id AND u.client_id = p.client_id
+    WHERE p.id = $1 AND p.client_id = $2 AND p.assigned_ao_id = $3
+      AND u.active IS TRUE AND COALESCE(u.ao_operational_status,'active') = 'active'
+      AND ${aoWorkingEligibilitySql('p')}`, [prospectId, clientId, aoUserId]);
+  const row = rows[0];
+  if (!row || !accountIsActive(row) || isTransferredReviewAccount(row) ||
+      !/^\+?[\d ().-]+$/.test(String(row.phone || '').trim())) return null;
+  await assertAllowed(db, prospectId, clientId);
+  const tel = buildTelUrl(row.phone);
+  return /^tel:\+?\d{7,15}$/.test(tel) ? tel : null;
+}
+
+// The tab scope is a consistency check only. Authentication and ownership
+// remain with the existing route middleware and services.
+function checkSession(req, res, next, profile) {
+  const identity = scope(req);
+  const key = req.headers['x-ao-workspace'];
+  if (!identity || !profile || profile.role !== 'ao' || profile.active !== true ||
+      Number(profile.id) !== identity.aoUserId || Number(profile.client_id) !== identity.clientId ||
+      (key !== undefined && key !== scopeKey(identity)) ||
+      (req.method === 'POST' && !isAoEligibleForAssignment(profile))) return res.sendStatus(403);
+  res.set('Cache-Control', 'private, no-store');
+  return next();
+}
+
+function mount(router, { requireAoRead, refreshAoSession, pool, aoCrm, aoCommandCenter, buildTelUrl }) {
+  router.get('/workspace', requireAoRead, (req, res) => {
+    if (!enabled(req)) return res.sendStatus(404);
+    res.set('Cache-Control', 'private, no-store');
+    return res.sendFile(path.join(__dirname, '..', 'public', 'ao-workspace', 'index.html'));
+  });
+
+  function read(handler) {
+    return async (req, res) => {
+      res.set('Cache-Control', 'private, no-store');
+      const identity = scope(req);
+      if (!identity) return res.sendStatus(404);
+      try {
+        return res.json(await handler(req, identity));
+      } catch (err) {
+        if (err.code === 'CALL_SUPPRESSED') return res.json({ tel: null });
+        return res.status(503).json({ error: 'Workspace unavailable' });
+      }
+    };
+  }
+
+  router.get('/api/workspace', requireAoRead, refreshAoSession, read(async (_req, identity) => {
+    const crm = await aoCrm.getAoCrmDashboard(identity);
+    const center = await aoCommandCenter.getCommandCenter({ ...identity, date: crm.date });
+    return project(identity, crm, center);
+  }));
+  router.get('/api/workspace/accounts/:id/phone', requireAoRead, refreshAoSession,
+    read(async (req, identity) => ({
+      tel: await dialTarget(pool, identity, req.params.id, require('../utils/callEligibility').assertCallAllowed, buildTelUrl),
+    })));
+}
+
+module.exports = { enabled, mount, project, dialTarget, checkSession };

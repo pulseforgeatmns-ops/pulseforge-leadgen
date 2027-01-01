@@ -44,6 +44,8 @@ const {
 } = require('../utils/aoCommunicationIdentity');
 const { ensureAoCommunicationIdentitySchema } = require('../utils/aoCommunicationIdentitySchema');
 
+const workspace = require('./aoWorkspace');
+
 const router = express.Router();
 
 function aoClientId(req) {
@@ -77,11 +79,13 @@ function effectiveAoOwnerId(req) {
   return req.user?.id;
 }
 
-async function refreshAoSession(req, _res, next) {
+async function refreshAoSession(req, res, next) {
   const aoActor = getEffectiveActor(req);
-  if (aoActor?.role !== 'ao' || !aoActor?.id) return next();
+  const scoped = req.headers?.['x-ao-workspace'] !== undefined || req.path?.startsWith('/api/workspace');
+  if (aoActor?.role !== 'ao' || !aoActor?.id) return scoped ? res.sendStatus(403) : next();
+  let profile;
   try {
-    const profile = await aoField.getAoProfile(aoActor.id);
+    profile = await aoField.getAoProfile(aoActor.id);
     if (profile?.client_id && profile.client_id !== aoActor.client_id) {
       aoActor.client_id = profile.client_id;
       if (isImpersonating(req) && req.session?.impersonation?.effectiveUser) {
@@ -95,6 +99,7 @@ async function refreshAoSession(req, _res, next) {
   } catch (err) {
     console.error('[ao] session refresh failed:', err.message);
   }
+  if (scoped) return workspace.checkSession(req, res, next, profile);
   return next();
 }
 
@@ -135,7 +140,10 @@ function requireAoClient(req, res) {
   return clientId;
 }
 
-router.get('/', requireAoRead, (_req, res) => {
+workspace.mount(router, { requireAoRead, refreshAoSession, pool, aoCrm, aoCommandCenter, buildTelUrl });
+
+router.get('/', requireAoRead, (req, res) => {
+  if (workspace.enabled(req)) return res.redirect('/ao/workspace');
   res.redirect('/ao/crm');
 });
 
