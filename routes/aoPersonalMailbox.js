@@ -10,13 +10,15 @@ function authorized(req,scope) {
 }
 
 function mount(router,{requireAoWrite,refreshAoSession,scope,pool}) {
-  function write(handler) {
+  function write(handler, emptyBody=false) {
     return async (req,res)=>{
       const actor=scope(req);
       if (!authorized(req,actor) || !req.is('application/json') ||
           req.headers['x-ao-workspace']!=='10/24/0' || req.headers.origin!==google.config(actor).origin) {
         return res.sendStatus(403);
       }
+      if (emptyBody && (!req.body || typeof req.body!=='object' || Array.isArray(req.body) ||
+          Object.keys(req.body).length)) return res.sendStatus(400);
       try { return res.json(await handler(req,actor)); }
       catch { return res.status(503).json({error:'Mailbox unavailable'}); }
     };
@@ -24,6 +26,8 @@ function mount(router,{requireAoWrite,refreshAoSession,scope,pool}) {
   router.post('/api/workspace/mailbox/connect',requireAoWrite,refreshAoSession,write(async (req,actor)=>({
     url:await google.start(pool,actor,req.sessionID),
   })));
+  router.post('/api/workspace/mailbox/verify',requireAoWrite,refreshAoSession,write(
+    (_req,actor)=>google.verify(pool,actor),true));
   // No generic error logger here. Its originalUrl may contain the single-use code.
   router.get('/api/workspace/mailbox/callback',requireAoWrite,refreshAoSession,async(req,res)=>{
     res.set('Referrer-Policy','no-referrer');

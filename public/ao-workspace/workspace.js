@@ -207,6 +207,7 @@
       [human(next.action) || 'Review account',due(next),next.segment].filter(Boolean).join(' · ') :
       queue.length ? 'Check your flagged accounts for updates.' : 'Review your accounts or pick up an earlier conversation.';
     return `<div class="between"><h1>${esc(data.greeting || 'Your day')}</h1><p class="date">${esc(fmt(data.date,true))}</p></div>
+      ${homeMailbox()}
       <section class="hero stack">${wave()}<div class="kicker">Up next</div><h2>${esc(title)}</h2>
         <p>${esc(context)}</p><div class="actions">${next ?
           button('brief','Brief me','spark','primary',next.id) + contactButtons(next,next.canDial) +
@@ -232,6 +233,20 @@
     $('results').innerHTML = `<div class="tabs">${Object.keys(groups).map(k =>
       `<button data-act="filter" data-id="${k}" aria-pressed="${k === filter}" class="${k === filter ? 'on' : ''}">${labels[k]} · ${groups[k].length}</button>`).join('')}</div>
       <div>${rows.map(accountRow).join('') || quiet('No matching accounts.')}</div>`;
+  }
+
+  function homeMailbox() {
+    if (!data.active || data.acting || !data.mailbox) return '';
+    const {address,connected}=data.mailbox;
+    return `<section class="card between wrap setup-mail" aria-label="Anchor email">
+      <div class="grow"><h2>Anchor email</h2>
+        <p>${esc(address)}${connected ? ' · Connected' : ''}</p>
+        <small>${connected ? 'Check Gmail and sending access without sending a message.' :
+          'Google requests full mail access. Pulseforge uses it for your confirmed emails and replies to those conversations.'}</small></div>
+      <div class="actions">
+        ${connected ? button('verify-mail','Check connection','refresh') : ''}
+        ${button('connect-mail',connected?'Reconnect Google':'Connect Google','mail',connected?'bare':'primary')}
+      </div></section>`;
   }
 
   function mailboxCard(d) {
@@ -730,8 +745,16 @@
       $('prompt').focus();
       return;
     }
-    if (!selected) return;
-    if (action === 'connect-mail' && detail.mailbox && !data.acting) {
+    if (action === 'verify-mail' && page==='home' && data.active && !data.acting && data.mailbox?.connected) {
+      notice('Checking Gmail and sending access…');
+      try {
+        const result=await api('/workspace/mailbox/verify',{});
+        if (result.verified===true) return notice('Gmail and sending access verified. No email was sent.');
+      } catch { if (!data) return; }
+      return notice('Couldn’t verify the connection. Reconnect Google and try again.');
+    }
+    if (action === 'connect-mail' && data.active && !data.acting &&
+        (page==='home' ? data.mailbox : selected && detail.mailbox)) {
       const tab = window.open('about:blank','_blank');
       if (!tab) return notice('Allow pop-ups to connect Google.');
       tab.opener=null;
@@ -739,17 +762,21 @@
         const {url}=await api('/workspace/mailbox/connect',{});
         if (new URL(url).origin!=='https://accounts.google.com') throw new Error();
         tab.location.replace(url);
-        const id=selected.id;
+        const id=selected?.id;
         window.addEventListener('focus',()=>{
-          if (selected?.id===id && !$('editor').open) run(()=>openAccount(id));
+          if (data && !$('editor').open && !busy) {
+            if (id && selected?.id===id) run(()=>openAccount(id));
+            else if (page==='home') run(()=>load());
+          }
         },{once:true});
-        notice('Finish connecting in Google, then return to this account.');
+        notice('Finish connecting in Google, then return to this tab.');
       } catch {
         tab.close();
         if (data) notice('Couldn’t start Google sign-in. Try again.');
       }
       return;
     }
+    if (!selected) return;
     if (action === 'replies' && detail.mailbox?.connected && !data.acting) {
       const list=$('replies');
       list.textContent='Checking replies…';
@@ -785,7 +812,8 @@
     await window.AoImpersonationBanner.mountAoImpersonationBanner();
     const connection=new URLSearchParams(location.search).get('mailbox');
     if (connection) history.replaceState(null,'',location.pathname);
-    await load(connection==='connected' ? 'Google connected. Return to your account tab.' :
-      connection==='failed' ? 'Google didn’t connect. Return to your account and sign in with your Anchor email.' : '');
+    await load();
+    if (data && connection==='connected' && data.mailbox?.connected) notice('Google connected. You can return to your original tab.');
+    if (data && connection==='failed') notice('Google didn’t connect. Sign in with your Anchor email.');
   });
 })();

@@ -209,3 +209,13 @@ dialog.writing { width:min(1090px,96vw); max-width:none; max-height:94dvh; borde
   #mail-tools button { font-size:13px; padding:7px 9px }
   .writing .kicker { font-size:10px }
 }
+
+.setup-mail { gap:14px; padding:16px 20px; border-color:#454052; overflow-wrap:anywhere }
+.setup-mail .grow { min-width:0; flex:1 1 320px }
+.setup-mail p { margin:4px 0; color:var(--vio) }
+.setup-mail .actions { min-width:0; gap:8px }
+@media(max-width:760px) {
+  .setup-mail { padding:14px }
+  .setup-mail .actions { width:100% }
+  .setup-mail button { flex:1 1 auto }
+}

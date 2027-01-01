@@ -27,14 +27,15 @@ async function prepare() {
   await require('../../utils/aoFieldSchema').ensureAoFieldSchema();
   await require('../../utils/aoCrmSchema').ensureAoCrmSchema(db);
   await require('../../utils/aoCommunicationIdentitySchema').ensureAoCommunicationIdentitySchema(db);
+  await db.query("INSERT INTO users(id,client_id,role,name,email) VALUES(24,10,'ao','Tony','ao24@example.test')");
   await db.query(`UPDATE prospects SET
-    assigned_ao_id=CASE WHEN client_id=11 THEN 201 WHEN id=$1 THEN 102 ELSE 101 END,
+    assigned_ao_id=CASE WHEN client_id=11 THEN 201 WHEN id=$1 THEN 102 ELSE 24 END,
     prospect_motion='AO_LED', ao_current_status='ready_to_call', ao_next_action='call',
     do_not_contact=(id=$2), ao_call_suppressed=(id=$3)`, [ids.p3,ids.p4,ids.p2]);
   await db.query(`UPDATE prospects SET next_action_due_at=now()-interval '2 days' WHERE id=$1`,[ids.p1]);
   await db.query(`INSERT INTO ao_prospect_tasks
     (client_id,prospect_id,assigned_ao_id,assignment_category,motion,deadline)
-    VALUES(10,$1,101,'HIGH_VALUE_ICP','AO_LED',current_date)`,[ids.p1]);
+    VALUES(10,$1,24,'HIGH_VALUE_ICP','AO_LED',current_date)`,[ids.p1]);
 }
 
 // A simulated transport exercises review binding and the actual sender lookup.
@@ -84,10 +85,10 @@ async function checkManualReview() {
 
 async function run() {
   await prepare();
-  let user = {id:101,client_id:10,role:'ao',name:'AO One'};
+  let user = {id:24,client_id:10,role:'ao',name:'Tony'};
   const app = express();
   app.use(express.json());
-  app.use((req,res,next) => { req.session = {user:{...user}}; next(); });
+  app.use((req,res,next) => { req.sessionID = 'local'; req.session = {user:{...user}}; next(); });
   app.use('/ao',require('../../routes/ao'));
   const server = app.listen(0,'127.0.0.1');
   await once(server,'listening');
@@ -110,7 +111,7 @@ async function run() {
     process.env.PF_AO_WORKSPACE='1';
     assert.equal(await landing(),'/ao/workspace');
     const view = await call('workspace?ao_user_id=102');
-    assert.equal(view.scope,'10/101/0');
+    assert.equal(view.scope,'10/24/0');
     key = view.scope;
     assert.deepEqual(view.queue,[ids.p1,ids.p2]);
     assert.deepEqual(view.accounts.map(a=>a.id).sort(),[ids.p1,ids.p2]);
@@ -179,8 +180,9 @@ async function run() {
     assert.equal(duplicate.flag.id,created.flag.id);
     assert.equal(duplicate.duplicate,true);
     assert.equal((await db.query('SELECT count(*)::int AS n FROM ao_flag_notifications WHERE client_id=10 AND user_id=301')).rows[0].n,1);
-    assert.equal((await db.query('SELECT count(*)::int AS n FROM ao_followup_drafts WHERE tenant_id=10 AND assigned_ao_id=101')).rows[0].n,2);
+    assert.equal((await db.query('SELECT count(*)::int AS n FROM ao_followup_drafts WHERE tenant_id=10 AND assigned_ao_id=24')).rows[0].n,2);
     assert.equal((await db.query('SELECT count(*)::int AS n FROM touchpoints')).rows[0].n,0);
+    await db.query('UPDATE prospects SET assigned_ao_id=101 WHERE id=$1',[ids.p1]);
     await checkManualReview();
     await db.query('UPDATE prospects SET assigned_ao_id=102 WHERE id=$1',[ids.p1]);
     for (const [path,body] of [[history,null],['max/ask',ask],['max/prospect-brief',brief(ids.p1)],
@@ -190,15 +192,27 @@ async function run() {
     const after = await call('workspace');
     assert.ok(!after.accounts.some(a=>a.id===ids.p1));
     assert.ok(!after.conversations.some(c=>c.id===ids.p1));
-    await db.query("UPDATE users SET ao_operational_status='paused' WHERE id=101");
+    await db.query("UPDATE users SET ao_operational_status='paused' WHERE id=24");
     assert.deepEqual((await call('workspace')).queue,[]);
     await call(savedEmail,null,409);
     await call(flag,reason,403);
     user = {id:201,client_id:11,role:'ao',name:'Other AO'};
     await call('workspace',null,403);
     key = null;
-    assert.deepEqual((await call('workspace')).queue,[ids.foreign]);
-    await require('./aoPersonalMailboxAcceptance.cjs')(db,ids.p3);
+    assert.equal(await landing(),'/ao/crm');
+    await call('workspace',null,403);
+    user = {id:101,client_id:10,role:'ao',name:'AO One'};
+    assert.equal(await landing(),'/ao/crm');
+    await call('workspace',null,403);
+    user = {id:24,client_id:10,role:'ao',name:'Tony'};
+    await db.query("UPDATE users SET ao_operational_status='active' WHERE id=24");
+    await db.query('UPDATE prospects SET assigned_ao_id=102 WHERE assigned_ao_id=24');
+    await require('./aoPersonalMailboxAcceptance.cjs')(db,ids.p3, async () => {
+      const empty = await call('workspace');
+      assert.deepEqual(empty.accounts,[]);
+      assert.deepEqual(empty.queue,[]);
+      assert.deepEqual(empty.mailbox,{address:'tony@goanchorcleaning.com',connected:false});
+    });
     console.log('AO workspace PostgreSQL acceptance passed with two disposable tenants');
   } finally {
     server.closeAllConnections();

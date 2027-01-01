@@ -51,6 +51,7 @@ function setup(t) {
       m.grant={connection_id:params[1],encrypted_grant:params[2]};
       return rows({ao_id:24});
     }
+    if (q.includes('ao_lock_identity_10_24')) return rows({locked:m.owner && !m.lockDenied});
     if (q.includes('FROM ao_communication_identities')) return m.owner?rows({ao_id:24}):rows();
     if (q.includes('SELECT connection_id')) return m.grant?rows(m.grant):rows();
     if (q.startsWith('SELECT p.email')) return m.recipient?rows({email:m.recipient,company_id:'company',help_requested:m.help}):rows();
@@ -114,6 +115,8 @@ test('connection POST requires the exact origin and tab, and callback failures h
   const start=routes['/api/workspace/mailbox/connect'];
   assert.equal(await start(req,res),403);
   req.headers.origin=origin;
+  req.body={to:jacob};
+  assert.equal(await routes['/api/workspace/mailbox/verify'](req,res),400);
   const {url}=await start(req,res);
   assert.equal(new URL(url).origin,'https://accounts.google.com');
   req.query={state:new URL(url).searchParams.get('state'),error:'private denial'};
@@ -172,11 +175,16 @@ test('only a fresh human confirmation sends, with the unrelated Jacob campaign a
   });
   assert.equal((await request('review')).allowed,false);
   await connect();
+  for (const blocked of [jacob,'owner@gopulseforge.com']) {
+    m.recipient=input.contactEmail=blocked;
+    assert.equal((await request('review')).allowed,false);
+  }
+  m.recipient=input.contactEmail=email;
   const review=await request('review');
   assert.equal(review.from,google.ADDRESS);
   assert.equal(review.to,email);
   const confirmation={confirm:true,token:review.token};
-  for (const [key,value] of Object.entries({recipient:'other@northline.test',owner:false,help:true,overlap:true,
+  for (const [key,value] of Object.entries({recipient:'other@northline.test',lockDenied:true,owner:false,help:true,overlap:true,
     maintenance:true,quarantine:true,mode:'paused',sender:google.ADDRESS})) {
     const prev=m[key];m[key]=value;
     assert.equal((await request('send',confirmation)).allowed,false,key);
@@ -220,4 +228,30 @@ test('replies require an acknowledged personal message ID and both exact address
   assert.deepEqual(await replies(db,scope),[]);
   m.owner=false;
   await assert.rejects(()=>replies(db,scope));
+});
+
+test('connection verification rechecks the Gmail profile and authenticates SMTP without any message',async t=>{
+  const {db,m,connect}=setup(t);
+  await connect();
+  delete process.env.PF_AO_MANUAL_SEND;
+  let checks=0,closed=0;
+  const mailer={
+    async resolveSmtpAuth(integration,opts){
+      assert.equal(integration.mailboxAddress,google.ADDRESS);
+      assert.equal(opts.forceRefreshOAuth,true);
+      return {auth:{accessToken:'fake-access'}};
+    },
+    createSmtpTransport(integration){
+      assert.equal(integration.smtpHost,'smtp.gmail.com');
+      return {async verify(){checks++;return true;},close(){closed++;}};
+    },
+  };
+  assert.deepEqual(await google.verify(db,scope,mailer),{verified:true});
+  m.granted=jacob;
+  await assert.rejects(()=>google.verify(db,scope,mailer));
+  m.granted=google.ADDRESS;
+  await assert.rejects(()=>google.verify(db,{...scope,acting:true},mailer));
+  assert.equal(checks,1);
+  assert.equal(closed,1);
+  assert.deepEqual(m.calls,[]);
 });

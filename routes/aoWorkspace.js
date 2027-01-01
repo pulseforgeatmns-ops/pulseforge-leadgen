@@ -1,7 +1,8 @@
 'use strict';
 
 const path = require('node:path');
-const { getEffectiveActor, isImpersonating } = require('../utils/requestIdentity');
+const { getEffectiveActor, getAuthenticatedActor, isImpersonating } = require('../utils/requestIdentity');
+const google = require('../services/aoPersonalGoogle');
 const { aoWorkingEligibilitySql } = require('../utils/aoWorkingEligibility');
 const { accountIsActive } = require('../utils/aoCrmTypes');
 const { isAoEligibleForAssignment, isTransferredReviewAccount } = require('../utils/aoRosterOperational');
@@ -10,7 +11,10 @@ const { AO_ACCOUNT_FLAG_REASONS } = require('../utils/aoAccountFlagTypes');
 const uuid = /^[a-f\d]{8}-(?:[a-f\d]{4}-){3}[a-f\d]{12}$/i;
 
 function enabled(req) {
-  return process.env.PF_AO_WORKSPACE === '1' && getEffectiveActor(req)?.role === 'ao';
+  const tony = actor => actor?.role === 'ao' && actor.active !== false &&
+    google.personal({clientId:Number(actor.client_id), aoUserId:Number(actor.id)});
+  return process.env.PF_AO_WORKSPACE === '1' && !isImpersonating(req) &&
+    tony(getAuthenticatedActor(req)) && tony(getEffectiveActor(req));
 }
 
 function scope(req) {
@@ -183,10 +187,15 @@ function mount(router, { requireAoRead, refreshAoSession, pool, aoCrm, aoCommand
     };
   }
 
-  router.get('/api/workspace', requireAoRead, refreshAoSession, read(async (_req, identity) => {
+  router.get('/api/workspace', requireAoRead, refreshAoSession, read(async (req, identity) => {
     const crm = await aoCrm.getAoCrmDashboard(identity);
     const center = await aoCommandCenter.getCommandCenter({ ...identity, date: crm.date, forWorkspace:true });
-    return project(identity, crm, center);
+    const view = project(identity, crm, center);
+    // Personal setup belongs to the AO. It never requires or admits a prospect.
+    if (view.active && require('./aoPersonalMailbox').authorized(req,identity)) {
+      view.mailbox = await google.status(pool,identity);
+    }
+    return view;
   }));
   router.get('/api/workspace/accounts/:id/phone', requireAoRead, refreshAoSession,
     read(async (req, identity) => ({

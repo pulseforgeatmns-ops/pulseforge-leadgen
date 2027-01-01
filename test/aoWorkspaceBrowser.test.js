@@ -16,7 +16,7 @@ const tony = {
   reply: 'Thursday at 4 works for me. Come in through the main entrance and I’ll meet you at the front desk.',
 };
 
-function fixture({ walkthrough = false } = {}) {
+function fixture({ walkthrough = false, empty = false } = {}) {
   const accounts = ['Northline Dental','Elm Street Offices','Granite Day School','Oak & Pine','Civic Arts'].map((name,i) => ({
     id:'p'+i, name, action:['follow_up','visit','call','research_contact','email'][i], task:100+i,
     segment:['Dental practice','Professional offices','Education','Property management','Nonprofit'][i],
@@ -34,6 +34,7 @@ function fixture({ walkthrough = false } = {}) {
     data.greeting = 'Good morning, Tony.';
     data.accounts[0].action = 'Confirm walkthrough';
   }
+  if (empty) Object.assign(data,{accounts:[],queue:[],conversations:[]});
   const server = http.createServer(async (req,res) => {
     const url = req.url;
     if (url === '/ao/workspace' || url.startsWith('/public/ao-workspace/') || url.startsWith('/shared/aoImpersonationBanner.')) {
@@ -48,13 +49,16 @@ function fixture({ walkthrough = false } = {}) {
     const json = body=>res.end(JSON.stringify(body));
     if (url === '/api/v1/admin/impersonation') return json({ impersonation:{active:false} });
     if (denied) return res.writeHead(403).end();
-    if (url === '/ao/api/workspace') return json(data);
+    if (url === '/ao/api/workspace') return json(walkthrough
+      ? {...data,mailbox:{address:tony.from,connected}} : data);
     if (req.headers['x-ao-workspace'] !== data.scope) return res.writeHead(403).end();
     let buf = '';
     for await (const part of req) buf += part;
     const body = buf ? JSON.parse(buf) : {};
     if (req.method === 'POST') posts.push({ url,body });
     const id = url.split('/')[5];
+    if (empty && url.endsWith('/mailbox/connect')) return json({url:'https://example.invalid'});
+    if (empty && url.endsWith('/mailbox/verify')) return json({verified:connected});
     if (walkthrough && id === 'p0') {
       if (url === '/ao/api/crm/accounts/p0') return json({
         prospect_id:id, emailReviewEnabled:connected, mailbox:{address:tony.from, connected},
@@ -392,5 +396,53 @@ test('Tony can review his own copy, collaborate with Max and confirm once (synth
   assert.ok((await text('#replies')).includes(tony.reply));
   await capture('Reply');
   assert.equal(sends().length,1);
+  assert.deepEqual(errors,[]);
+});
+
+test('Tony can reach Google setup and verify access with zero eligible prospects', {
+  timeout:60000,skip:process.env.AO_WORKSPACE_BROWSER_TEST!=='1',
+},async t=>{
+  const {server,posts,connect}=fixture({walkthrough:true,empty:true});
+  await new Promise(resolve=>server.listen(0,'127.0.0.1',resolve));
+  t.after(()=>server.close());
+  const base='http://127.0.0.1:'+server.address().port;
+  const browser=await require('./helpers/puppeteerTestBrowser').launchTestBrowser(require('puppeteer'));
+  t.after(()=>browser.close());
+  const page=await browser.newPage();
+  const errors=[];
+  page.on('pageerror',e=>errors.push(e.message));
+  await page.setRequestInterception(true);
+  page.on('request',req=>{
+    if(req.url().startsWith(base+'/')) return req.continue();
+    errors.push('Unexpected external request');
+    return req.abort();
+  });
+  page.setDefaultTimeout(8000);
+  await page.goto(base+'/ao/workspace');
+  await page.waitForSelector('.setup-mail [data-act=connect-mail]');
+  assert.equal(await page.$('[data-act=email]'),null);
+  for(const [width,height] of [[1440,960],[1024,768],[390,844],[320,640]]){
+    await page.setViewport({width,height});
+    assert.ok(await page.evaluate(()=>{
+      const card=document.querySelector('.setup-mail');
+      const btn=card.querySelector('button').getBoundingClientRect();
+      return card.scrollWidth<=card.clientWidth+1 && btn.left>=0 && btn.right<=innerWidth &&
+        btn.bottom<=document.querySelector('#dock').getBoundingClientRect().top;
+    }), 'setup button visible and fits at '+width);
+    if(process.env.AO_WORKSPACE_QA_DIR && [390,1440].includes(width)){
+      fs.mkdirSync(process.env.AO_WORKSPACE_QA_DIR,{recursive:true});
+      await page.screenshot({path:path.join(process.env.AO_WORKSPACE_QA_DIR,'Tony-Setup-'+width+'.png')});
+    }
+  }
+  assert.equal(posts.length,0);
+  await page.click('[data-act=connect-mail]');
+  await page.waitForFunction(()=>document.querySelector('#notice').innerText.includes('Couldn’t start'));
+  assert.deepEqual(posts,[{url:'/ao/api/workspace/mailbox/connect',body:{}}]);
+  connect();
+  await page.reload();
+  await page.waitForSelector('[data-act=verify-mail]');
+  await page.click('[data-act=verify-mail]');
+  await page.waitForFunction(()=>document.querySelector('#notice').innerText.includes('No email was sent'));
+  assert.deepEqual(posts.slice(1),[{url:'/ao/api/workspace/mailbox/verify',body:{}}]);
   assert.deepEqual(errors,[]);
 });

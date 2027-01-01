@@ -56,7 +56,10 @@ const ownerSql = `FROM ao_communication_identities a
 async function connection(db, scope, lock = false) {
   const cfg = config(scope);
   if (!cfg) return null;
-  const { rows } = await db.query(`SELECT a.ao_id ${ownerSql} ${lock ? 'FOR SHARE OF a,u' : ''}`,[ADDRESS]);
+  // Lock before the ownership read so a concurrent change is checked after
+  // waiting. Only the fixed-row function can lock the read-only identity.
+  if (lock && (await db.query('SELECT public.ao_lock_identity_10_24() AS locked')).rows[0]?.locked !== true) return null;
+  const { rows } = await db.query(`SELECT a.ao_id ${ownerSql} ${lock ? 'FOR SHARE OF u' : ''}`,[ADDRESS]);
   if (rows.length !== 1) return null;
   const result = await db.query(`SELECT connection_id,encrypted_grant FROM ao_personal_mailboxes
     WHERE tenant_id=10 AND ao_id=24 AND address=$1 ${lock ? 'FOR SHARE' : ''}`,[ADDRESS]);
@@ -157,4 +160,21 @@ function transport(pool, grant) {
     secretResolver:ref=>ref===SENDER ? grant.refresh() : null};
 }
 
-module.exports={ ADDRESS, SENDER, CALLBACK, personal, config, status, start, complete, connection, reader, transport };
+// Explicit, recipient-free verification. No message, draft, send grant or
+// campaign integration is created. Verify the same transport used by Send.
+async function verify(db,scope,mailer=require('./tenantMailbox')) {
+  const grant=await connection(db,scope);
+  if (!grant?.id) fail();
+  const options=transport(db,grant);
+  const integration=await options.store.getIntegration('10',SENDER);
+  const auth=await mailer.resolveSmtpAuth(integration,{...options,forceRefreshOAuth:true});
+  const profile=await gmail(auth.auth.accessToken,'profile');
+  if (profile.emailAddress?.toLowerCase()!==ADDRESS) fail();
+  const smtp=mailer.createSmtpTransport(integration,auth);
+  try { if (!await smtp.verify()) fail(); }
+  finally { smtp.close?.(); }
+  if ((await connection(db,scope))?.id!==grant.id) fail();
+  return {verified:true};
+}
+
+module.exports={ ADDRESS, SENDER, CALLBACK, personal, config, status, start, complete, connection, reader, transport, verify };
