@@ -171,7 +171,9 @@ async function saveFollowUpDraft({
     prospectId,
     aoUserId,
     activityType: 'followup_draft_created',
-    notes: `AO Follow-Up Composer generated a draft for ${inputSnapshot.accountName || 'account'}.`,
+    notes: inputSnapshot.source==='ao_workspace'
+      ? 'Saved an email draft in the AO workspace.'
+      : `AO Follow-Up Composer generated a draft for ${inputSnapshot.accountName || 'account'}.`,
     metadata: {
       draft_id: saved.id,
       approval_path: draft.approvalPath,

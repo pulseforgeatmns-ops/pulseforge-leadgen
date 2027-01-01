@@ -176,11 +176,13 @@ dialog.writing { width:min(1090px,96vw); max-width:none; max-height:94dvh; borde
 #email-policy { padding-top:9px; border-top:1px solid #34333e; max-height:100px; overflow:auto }
 .writing #mail-tools .bare { margin-right:auto }
 #partner { background:linear-gradient(155deg,#262337,#1e1d28 55%); border-left:1px solid #393649 }
-#partner .orb { width:27px; height:27px; min-height:27px }
+#partner .orb { min-width:27px; width:27px; height:27px; min-height:27px }
 #partner .between small { color:#c9bcfa }
-#mail-thread { flex:1; overflow:auto; min-height:100px; padding:4px 5px 10px 1px; scrollbar-width:thin; overflow-wrap:anywhere }
+#mail-thread { position:relative; flex:1; overflow:auto; min-height:100px; padding:4px 5px 10px 1px; scrollbar-width:thin; overflow-wrap:anywhere }
 #mail-thread p { color:#e0deeb; line-height:1.55 }
 #mail-thread .question { background:#403859; color:#f4f0ff }
+.suggestion .actions { justify-content:flex-start; gap:6px }
+.suggestion .copy { margin:0; white-space:pre-wrap }
 .suggestion { gap:9px; background:#191822; border:1px solid #524869; border-radius:15px; padding:14px; margin-top:10px }
 .suggestion p { font-size:13px }
 .suggestion .entry { padding-top:8px }
@@ -200,6 +202,7 @@ dialog.writing { width:min(1090px,96vw); max-width:none; max-height:94dvh; borde
   .writing .head { padding:10px 14px }
   .writing h2 { font-size:18px }
   #letter { min-height:320px }
+  #partner .suggestion .actions button { flex:1 0 auto; padding-inline:9px }
   #partner { border-left:0; border-top:1px solid #47415b; min-height:310px }
   #mail-thread { min-height:70px; max-height:48dvh }
   #mail-ask textarea { font-size:16px }

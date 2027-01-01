@@ -37,6 +37,51 @@ async function prepare() {
     VALUES(10,$1,101,'HIGH_VALUE_ICP','AO_LED',current_date)`,[ids.p1]);
 }
 
+// A simulated transport exercises review binding and the actual sender lookup.
+// No mailbox credential or provider is configured in this worker.
+async function checkManualReview() {
+  const { delivery } = require('../../services/aoWorkspaceEmail');
+  await db.query(`
+    ALTER TABLE tenant_mailbox_integrations ADD COLUMN tenant_id text, ADD COLUMN status text,
+      ADD COLUMN mailbox_address text, ADD COLUMN disabled_at timestamptz, ADD COLUMN revoked_at timestamptz;
+    CREATE TABLE tenant_sending_identities(id text,tenant_id text,mailbox_integration_id text,
+      sender_email text,reply_to_address text,status text,disabled_at timestamptz,revoked_at timestamptz);
+    CREATE TABLE acquisition_outbound_programs(tenant_id text,mode text);
+    INSERT INTO tenant_mailbox_integrations(id,tenant_id,status,mailbox_address)
+      VALUES('own-box','10','active','ao@example.test');
+    INSERT INTO tenant_sending_identities VALUES
+      ('own-sender','10','own-box','ao@example.test','ao@example.test','active',NULL,NULL);
+    INSERT INTO ao_communication_identities(ao_id,tenant_id,email_address,reply_to_address,
+        sender_enabled,mailbox_status,mailbox_integration_id)
+      VALUES(101,10,'ao@example.test','ao@example.test',true,'ready','own-box');
+  `);
+  const session = {}, scope = {clientId:10,aoUserId:101,prospectId:ids.p1};
+  const draft = {subjectLine:'Visit',emailDraft:'What time works?',status:'draft_ready',approvalPath:'ao_can_send'};
+  const calls = [];
+  const request = (action,body={})=>delivery({db,scope,draft,action,session,body,
+    input:{contactEmail:'one@example.com'}}, {send:async payload=>{
+      calls.push(payload);
+      return {sent:true,message:{providerMessageId:'simulated-only'}};
+    }});
+  assert.equal((await request('review')).allowed,false);
+  process.env.PF_AO_MANUAL_SEND='10/101';
+  const review=await request('review');
+  assert.equal(review.allowed,true);
+  assert.equal(review.from,'ao@example.test');
+  const body={token:review.token,confirm:true};
+  await db.query("INSERT INTO acquisition_outbound_programs VALUES('10','active')");
+  assert.equal((await request('send',body)).allowed,false);
+  await db.query("UPDATE acquisition_outbound_programs SET mode='revoked'");
+  await db.query("UPDATE ao_communication_identities SET sender_enabled=false");
+  assert.equal((await request('send',body)).allowed,false);
+  assert.equal(calls.length,0);
+  await db.query("UPDATE ao_communication_identities SET sender_enabled=true");
+  assert.equal((await request('send',body)).sent,true);
+  assert.equal(calls.length,1);
+  assert.equal(calls[0].sendingIdentityId,'own-sender');
+  delete process.env.PF_AO_MANUAL_SEND;
+}
+
 async function run() {
   await prepare();
   let user = {id:101,client_id:10,role:'ao',name:'AO One'};
@@ -136,6 +181,7 @@ async function run() {
     assert.equal((await db.query('SELECT count(*)::int AS n FROM ao_flag_notifications WHERE client_id=10 AND user_id=301')).rows[0].n,1);
     assert.equal((await db.query('SELECT count(*)::int AS n FROM ao_followup_drafts WHERE tenant_id=10 AND assigned_ao_id=101')).rows[0].n,2);
     assert.equal((await db.query('SELECT count(*)::int AS n FROM touchpoints')).rows[0].n,0);
+    await checkManualReview();
     await db.query('UPDATE prospects SET assigned_ao_id=102 WHERE id=$1',[ids.p1]);
     for (const [path,body] of [[history,null],['max/ask',ask],['max/prospect-brief',brief(ids.p1)],
       [save,outcome],[account(ids.p1)+'/followup/save',draft]]) await call(path,body,409);

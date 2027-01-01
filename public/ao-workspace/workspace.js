@@ -427,12 +427,13 @@
       state.revision++;
       state.undo=null;
       error.textContent='';
-      if (state.proposal) state.proposal.stale=true;
+      const invalidate=state.proposal && !state.proposal.stale;
+      if (invalidate) state.proposal.stale=true;
       if (saved) {
         $('edit-title').textContent='Email follow-up';
       }
       keep();
-      render();
+      if(invalidate || $('undo-copy')) render();
     }
     function render() {
       const proposal=state.proposal;
@@ -441,9 +442,10 @@
         (pending ? '<p class="quiet">Reading your draft…</p>' : '') +
         (proposal ? `<div class="suggestion stack">
           <span class="kicker">Suggested revision</span>
-          ${section('Subject',proposal.subject)}${section('Message',proposal.message)}
+          ${section('Subject',proposal.subject)}${proposal.message ? '<p class="copy">'+esc(proposal.message)+'</p>' : ''}
+          <div class="actions">
           ${proposal.stale ? '<small>Your draft changed. Ask Max to review the latest version.</small>' : '<button type="button" class="primary" id="use-copy">Apply suggestion</button>'}
-          <button type="button" class="bare" id="keep-copy">Dismiss</button></div>` : '') +
+          <button type="button" class="bare" id="keep-copy">Dismiss</button></div></div>` : '') +
         (state.undo ? '<button type="button" id="undo-copy">Undo suggestion</button>' : '');
       if ($('use-copy')) $('use-copy').onclick=()=>{
         if (proposal.stale || proposal!==state.proposal || state.revision!==proposal.revision) return;
@@ -457,7 +459,9 @@
       };
       if ($('keep-copy')) $('keep-copy').onclick=()=>{state.proposal=null;render();};
       if ($('undo-copy')) $('undo-copy').onclick=()=>{fill(state.undo);changed();};
-      log.scrollTop=log.scrollHeight;
+      // Keep the opening of Max’s latest reply visible, even for a long revision.
+      const reply = log.querySelector('.suggestion')?.previousElementSibling;
+      log.scrollTop=reply ? Math.max(0,reply.offsetTop-6) : log.scrollHeight;
       $('mail-ask').querySelector('button').disabled=!!pending;
       for (const b of dialog.querySelectorAll('.writing-hints button')) b.disabled=!!pending;
     }
