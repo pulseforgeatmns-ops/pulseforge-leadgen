@@ -133,18 +133,23 @@ async function lookup(endpoint, body, expiresAt, db, beforeRun, checkpoint) {
     const costs = ['actualCost','reportedCost','calculatedCost']
       .map(k => data.billing?.[k]).filter(v => v != null);
     if (!costs.every(v => zero(v, data.billing?.currency))) deny('monid_cost_mismatch');
+    if(data.cost!=null&&!zero(data.cost))deny('monid_cost_mismatch');
     if (data.status === 'COMPLETED') {
-      if(searchNoMatch(data)){
+      // A synchronous POST can return a terminal summary without the original
+      // input. The persisted run GET is the authoritative input receipt.
+      // Never submit again; validate all observed prices/costs above before GET.
+      if(checkpoint&&!checkpoint.resume&&poll===0){
+        data=await exchange('runs/'+id,null,expiresAt,signal);
+        continue;
+      }
+      if(checkpoint||searchNoMatch(data)){
         if(require('../packages/acquisition-mission/DailyOutboundPolicy').hash(data.input?.body??null)!==
           require('../packages/acquisition-mission/DailyOutboundPolicy').hash(body))deny('monid_resume_mismatch');
-        // The catalog exposes actual terminal cost as cost; the transport
-        // may additionally expose billing totals. Never accept a nonzero or
-        // absent terminal cost, and never reinterpret a bare 404.
-        if(data.cost!=null&&!zero(data.cost))deny('monid_cost_mismatch');
-        if(!costs.length&&!zero(data.cost))deny('monid_missing_cost');
-        return {id,output:{people:[]},noMatch:true};
       }
-      if (!costs.length) deny('monid_missing_cost');
+      // The REST detail exposes terminal cost as cost, not necessarily billing.
+      // Every supplied amount must be zero and at least one must be present.
+      if(!costs.length&&!zero(data.cost))deny('monid_missing_cost');
+      if(searchNoMatch(data))return {id,output:{people:[]},noMatch:true};
       const status = data.providerResponse?.httpStatus;
       if (status === 404 && endpoint === ENRICH) return { id, output: null };
       if (status !== 200 || !data.output) runError('monid_provider_error',phase,null,data);
