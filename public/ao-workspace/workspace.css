@@ -54,7 +54,10 @@ header .grow { color:#dedde6; font-weight:550 }
 .hero { position:relative; isolation:isolate; overflow:hidden; padding:25px 28px; gap:10px; background:radial-gradient(ellipse at 84% 88%,#50398a77,transparent 48%),linear-gradient(105deg,#22202e,#1b1929); border-color:#413953 }
 .hero h2 { font-size:clamp(23px,2.2vw,29px); max-width:75% }
 .hero p { color:#d2cde1; max-width:62% }
-.hero .actions { margin-top:7px }
+.hero .actions { margin-top:7px; gap:8px }
+.hero .actions button:not(.primary,.bare) { background:#2f2c40; border-color:#49455c }
+.hero .actions button:not(.primary,.bare):hover { background:#433d58 }
+.email-panel { padding:18px 22px }
 .hero .bare { color:#e4def6 }
 .wave { position:absolute; width:55%; height:100%; inset:0 0 auto auto; z-index:-1; stroke-width:.95 }
 .columns { display:grid; grid-template-columns:1.06fr 1fr; gap:20px; align-items:start }
@@ -127,7 +130,10 @@ dialog [role=alert] { color:#ffcda3 }
   .hero { padding:19px; gap:10px }
   .hero h2,.hero p { max-width:100% }
   .wave { opacity:.4; top:15%; width:65% }
-  .hero .actions { gap:6px }
+  .hero .actions { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:8px }
+  .hero .actions button { padding:8px 4px; gap:6px; font-size:13px }
+  .hero .actions button:only-child { grid-column:1/-1 }
+  .email-panel { padding:14px }
   .card { padding:14px }
   .row { padding:12px 3px }
   .row>svg { display:none }

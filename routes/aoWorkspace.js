@@ -49,6 +49,7 @@ function project(identity, crm, center) {
     const available = active && !isTransferredReviewAccount(row) &&
       accountIsActive({ ao_current_status: row.current_status, ao_paused: row.ao_paused });
     return {
+      canDial: available && !callHeld && restriction?.hasPhone === true,
       id: row.prospect_id, name: row.company_name, segment: row.segment, status: callHeld && row.current_status === 'ready_to_call' ? 'call_restricted' : row.current_status,
       action: callHeld && (!row.next_action || /call/i.test(row.next_action))
         ? 'Review non-call options' : row.next_action || rank?.action || null, due: row.next_action_date,
@@ -115,6 +116,7 @@ async function checkAccount(req, res, next, db) {
   const brief = route === '/api/max/prospect-brief';
   const ask = route === '/api/max/ask';
   const resume = route === '/api/max/conversations/:id';
+  const savedEmail = route === '/api/crm/accounts/:prospectId/followup/drafts';
   if (!(brief || ask || resume || req.params.prospectId)) return next();
 
   const { clientId, aoUserId } = scope(req);
@@ -141,7 +143,7 @@ async function checkAccount(req, res, next, db) {
       FROM prospects p WHERE p.id=$1 AND p.client_id=$2 AND p.assigned_ao_id=$3
         AND ${aoWorkingEligibilitySql('p')}`, [id,clientId,aoUserId]);
     const row = rows[0];
-    if (!row || ((req.method === 'POST' || resume) &&
+    if (!row || ((req.method === 'POST' || resume || savedEmail) &&
         (!accountIsActive(row) || isTransferredReviewAccount(row)))) return changed();
     if (route === '/api/crm/accounts/:prospectId/outcome' &&
         (req.body?.task_id || null) !== row.task_id) return changed();

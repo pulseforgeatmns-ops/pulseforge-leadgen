@@ -55,7 +55,7 @@ async function fetchAssignedProspects({ clientId, aoUserId, db = pool, forWorksp
   const { rows } = await db.query(`
     SELECT
       p.id AS prospect_id,
-      ${forWorkspace ? 'p.client_id, p.ao_call_suppressed, p.is_synthetic, p.ao_outreach_review_required,' : ''}
+      ${forWorkspace ? 'p.client_id, p.ao_call_suppressed, p.is_synthetic, p.ao_outreach_review_required, LENGTH(TRIM(p.phone)) > 0 AS has_phone,' : ''}
       p.prospect_motion,
       p.ao_fit_score,
       p.ao_fit_reason,
@@ -304,7 +304,7 @@ async function getCommandCenter({
     const { callProhibited } = require('../utils/callEligibility');
     const permitted = require('../utils/tenantPilotPolicy').decide(clientId, 'outbound').allowed;
     workspaceAccounts = new Map(prospects.map(p => [p.prospect_id, {
-      owner:p.next_action_owner, callHeld:!permitted || callProhibited(p),
+      owner:p.next_action_owner, hasPhone:p.has_phone === true, callHeld:!permitted || callProhibited(p),
     }]));
   }
   return {

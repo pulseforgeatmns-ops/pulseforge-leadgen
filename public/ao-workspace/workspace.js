@@ -10,6 +10,8 @@
   const button = (action, label, glyph, style = '', id = '') =>
     `<button type="button" class="${style}" data-act="${action}" data-id="${esc(id)}" title="${esc(label)}" aria-label="${esc(label)}">
       ${glyph ? icon(glyph) : ''}${style.includes('square') ? '' : `<span>${esc(label)}</span>`}</button>`;
+  const contactButtons = (a, canDial) =>
+    (canDial ? button('dial','Phone','phone','',a.id) : '') + button('email','Email','mail','',a.id);
   const pill = (label, tone = '') => `<span class="pill ${tone}">${esc(label)}</span>`;
   const tile = (glyph, tone) => `<span class="tile ${tone}">${icon(glyph)}</span>`;
   const ext = (path, label, glyph, style = '') =>
@@ -205,7 +207,8 @@
     return `<div class="between"><h1>${esc(data.greeting || 'Your day')}</h1><p class="date">${esc(fmt(data.date,true))}</p></div>
       <section class="hero stack">${wave()}<div class="kicker">Up next</div><h2>${esc(title)}</h2>
         <p>${esc(context)}</p><div class="actions">${next ?
-          button('brief','Brief me','spark','primary',next.id) + button('open','View account','arrow','bare',next.id) :
+          button('brief','Brief me','spark','primary',next.id) + contactButtons(next,next.canDial) +
+          button('open','View account','arrow','bare',next.id) :
           button('accounts','My Accounts','book','primary')}</div></section>
       <div class="columns">
         <section class="card"><div class="between"><h2>Today’s queue</h2>${button('queue','View all ('+queue.length+')',null,'link')}</div>
@@ -245,8 +248,8 @@
           ${a.available ? `<div class="actions">${button('brief','Brief me','spark','primary')}
             ${button('outcome','Log outcome','pen')}</div>` : ''}
           ${section('Contact',context || 'No contact listed') }${section('Location',d.summary.address)}
-          ${a.available ? `<div class="actions">${contact.phone ? button('dial','Open dialer','phone') : ''}
-            ${button('followup','Draft follow-up','mail') }${button('flag','Flag for Jake','flag')}</div>` : ''}
+          ${a.available ? `<div class="actions">${contactButtons(a,contact.phone && !d.call_prohibited)}
+            ${button('flag','Flag for Jake','flag')}</div>` : ''}
         </section>
         <section class="card stack"><h2>Account context</h2>
           ${section('Why this account',d.summary.why_account_matters || a.why || 'No background recorded yet.')}
@@ -316,6 +319,57 @@
     $('thread').scrollTop = Math.max(0, $('thread').lastElementChild.offsetTop - 60);
   }
 
+  // A navigation shortcut in the Max bar. No model or send request is needed.
+  function emailRequest(message) {
+    const command = message.toLowerCase().replace(/\s+/g,' ').replace(/[.!?]+$/,'')
+      .replace(/^(?:(?:hey )?max[, ]+)?(?:(?:can|could|would) you )?(?:please )?/, '')
+      .replace(/,? please$/, '');
+    return /^(?:open|show(?: me)?|pull up|bring up|reopen) (?:(?:the|my|an?|our|that|this) )?(?:latest |last |saved )?(?:follow[- ]?up )?(?:e-?mail(?: draft)?|draft(?: e-?mail)?)(?: (?:for|to) (.+))?$/.exec(command);
+  }
+
+  async function emailFromMax(name) {
+    const eligible = [...accounts.values()].filter(a=>a.available);
+    const exact = name ? eligible.filter(a=>a.name?.toLowerCase() === name) : [];
+    if (exact.length === 1 || (!name && selected)) return openEmail(exact[0]?.id || selected.id);
+    // An unqualified request from Today must never silently choose the first account.
+    $('editor').innerHTML = `<div class="head between"><h2 id="edit-title">Which account?</h2>
+      ${button('close','Close','close','bare square')}</div>
+      <div class="stack email-panel">
+        <input id="email-search" type="search" placeholder="Search assigned accounts" aria-label="Search assigned accounts">
+        <div id="email-options"></div></div>`;
+    const list = $('email-options'), input = $('email-search');
+    input.value = name || '';
+    const filterChoices = () => {
+      const query = input.value.trim().toLowerCase();
+      list.innerHTML = eligible.filter(a=>a.name?.toLowerCase().includes(query))
+        .map(a=>row('email',a.id,a.name,a.segment || human(a.status),'mail','blue')).join('')
+        || quiet('No matching accounts available. Try a different name.');
+    };
+    input.oninput = filterChoices;
+    filterChoices();
+    $('editor').showModal();
+  }
+
+  async function openEmail(id) {
+    if ($('editor').open) $('editor').close();
+    if (!data.active || !accounts.get(id)?.available) return;
+    await openAccount(id);
+    if (!selected.available) return notice('Email is unavailable for this account.');
+    if (drafts.get(id)?.followup) return edit('followup');
+    const { drafts: saved } = await api(accountPath() + '/followup/drafts');
+    const latest = saved.find(d => d.emailDraft || d.subjectLine || d.alternateShortNote);
+    if (!latest) return edit('followup');
+    $('editor').innerHTML = `<div class="head between"><div><h2 id="edit-title">Saved email draft</h2>
+      <small>${esc(selected.name)}${latest.createdAt ? ' · ' + esc(fmt(latest.createdAt)) : ''}</small></div>
+      ${button('close','Close','close','bare square')}</div>
+      <div class="stack email-panel">${draftContent(latest)}
+        <small>Saved in the CRM. Nothing has been sent from this workspace.</small>
+        <div class="actions">${button('close','Close',null,'bare')}${button('new-email','New draft','mail','primary')}</div>
+      </div>`;
+    $('editor').showModal();
+    $('editor').scrollTop = 0;
+  }
+
   async function ask() {
     const t = chat();
     const message = t.prompt.trim();
@@ -324,6 +378,16 @@
     try {
       await restore();
       // The established brief action binds the prospect before the first account question.
+      const request = emailRequest(message);
+      if (request) {
+        t.prompt = $('prompt').value = '';
+        try { return await emailFromMax(request[1]); }
+        catch (err) {
+          if (data && err.message !== 'Work changed') notice('Couldn’t open that email. Check the account and try again.');
+          if (err.message === 'Work changed') throw err;
+          return;
+        }
+      }
       if (selected && !t.session) await brief();
       const result = await api('/max/ask', { message, session_id:t.session, prospect_id:selected?.id || null });
       if (!result.reply || !result.session_id || (t.session && result.session_id !== t.session)) {
@@ -337,7 +401,7 @@
     } finally { $('prompt').readOnly = false; }
   }
 
-  const titles = { outcome:'Log outcome', flag:'Flag for Jake', followup:'Draft follow-up' };
+  const titles = { outcome:'Log outcome', flag:'Flag for Jake', followup:'Email follow-up' };
   const options = values => values.map(o =>
     `<option value="${esc(o.value ?? o)}">${esc(o.label ?? human(o))}</option>`).join('');
   function fields(type) {
@@ -377,13 +441,17 @@
     if (!Object.keys(items).length) drafts.delete(selected.id);
   }
 
-  function preview(draft) {
-    $('preview').innerHTML = `<div class="stack">
+  function draftContent(draft) {
+    return `<div class="stack">
       ${section('Approach',draft.recommendedFollowUpAngle)}
       ${section('Approval', [draft.approvalPath,draft.approvalReason].filter(Boolean).join(' · '))}
       ${section('Review', (draft.warnings || []).join('\n'))}
       ${section('Subject',draft.subjectLine)}${section('Email draft',draft.emailDraft)}
       ${section('Short note',draft.alternateShortNote)}${section('Next action',draft.nextActionAfterSend)}</div>`;
+  }
+
+  function preview(draft) {
+    $('preview').innerHTML = draftContent(draft);
     $('confirm').textContent = 'Save draft to CRM';
   }
 
@@ -470,6 +538,19 @@
       return;
     }
     if (action === 'filter') { filter = id; return list(); }
+    if (action === 'dial') {
+      const account = accounts.get(id || selected?.id);
+      if (!data.active || !account?.available) return;
+      const { tel } = await api('/workspace/accounts/' + encodeURIComponent(account.id) + '/phone');
+      if (!/^tel:\+?\d{7,15}$/.test(tel)) return notice('Calling is unavailable for this account.');
+      location.assign(tel);
+      return;
+    }
+    if (action === 'email' || action === 'followup') return openEmail(id || selected?.id);
+    if (action === 'new-email' && selected?.available) {
+      $('editor').close();
+      return edit('followup');
+    }
     if (id && selected?.id !== id) await openAccount(id);
     if (action === 'open') return;
     if (!data.active || (selected && !selected.available)) return;
@@ -482,12 +563,6 @@
     }
     if (!selected) return;
     if (action === 'brief') return brief();
-    if (action === 'dial') {
-      const { tel } = await api('/workspace/accounts/' + encodeURIComponent(selected.id) + '/phone');
-      if (!/^tel:\+?\d{7,15}$/.test(tel)) return notice('Calling is unavailable for this account.');
-      location.assign(tel);
-      return;
-    }
     if (Object.hasOwn(titles,action)) edit(action);
   }
 

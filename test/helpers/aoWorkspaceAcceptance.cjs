@@ -71,6 +71,9 @@ async function run() {
     assert.deepEqual(view.accounts.map(a=>a.id).sort(),[ids.p1,ids.p2]);
     const first = view.accounts.find(a=>a.id===ids.p1);
     assert.ok(first.task);
+    assert.equal(first.canDial,true);
+    assert.equal(view.accounts.find(a=>a.id===ids.p2).canDial,false);
+    assert.equal('phone' in first,false);
     assert.equal(view.accounts.find(a=>a.id===ids.p2).action,'Review non-call options');
     const account = id => 'crm/accounts/'+id;
     const phone = id => 'workspace/accounts/'+id+'/phone';
@@ -99,6 +102,12 @@ async function run() {
     const draft = await call(account(ids.p1)+'/followup/draft',{aoNotes:'Confirm the walkthrough dates.'});
     await call(account(ids.p2)+'/followup/save',draft,409);
     assert.equal((await call(account(ids.p1)+'/followup/save',draft)).ok,true);
+    const savedEmail = account(ids.p1)+'/followup/drafts';
+    const saved = (await call(savedEmail)).drafts;
+    assert.equal(saved.length,1);
+    assert.equal(saved[0].emailDraft,draft.draft.emailDraft);
+    assert.equal(saved[0].approvalPath,draft.draft.approvalPath);
+    assert.deepEqual((await call(account(ids.p2)+'/followup/drafts')).drafts,[]);
     const outcome = {outcome:'interested',notes:'Requested a walkthrough next week.',
       next_action:'follow_up',next_action_date:'2099-01-01',task_id:first.task};
     const save = account(ids.p1)+'/outcome';
@@ -122,11 +131,13 @@ async function run() {
     await db.query('UPDATE prospects SET assigned_ao_id=102 WHERE id=$1',[ids.p1]);
     for (const [path,body] of [[history,null],['max/ask',ask],['max/prospect-brief',brief(ids.p1)],
       [save,outcome],[account(ids.p1)+'/followup/save',draft]]) await call(path,body,409);
+    await call(savedEmail,null,409);
     const after = await call('workspace');
     assert.ok(!after.accounts.some(a=>a.id===ids.p1));
     assert.ok(!after.conversations.some(c=>c.id===ids.p1));
     await db.query("UPDATE users SET ao_operational_status='paused' WHERE id=101");
     assert.deepEqual((await call('workspace')).queue,[]);
+    await call(savedEmail,null,409);
     await call(flag,reason,403);
     user = {id:201,client_id:11,role:'ao',name:'Other AO'};
     await call('workspace',null,403);

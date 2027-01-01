@@ -12,14 +12,14 @@ function fixture() {
   const accounts = ['Northline Dental','Elm Street Offices','Granite Day School','Oak & Pine','Civic Arts'].map((name,i) => ({
     id:'p'+i, name, action:['follow_up','visit','call','research_contact','email'][i], task:100+i,
     segment:['Dental practice','Professional offices','Education','Property management','Nonprofit'][i],
-    status:'ready_to_call', today:i===1, overdue:i===0, help:i===3, available:i!==4,
+    status:'ready_to_call', today:i===1, overdue:i===0, help:i===3, available:i!==4, canDial:i<2,
   }));
   const data = { scope:'10/24/0', acting:false, date:'2027-01-05', owner:'24', name:'Sam Murphy',
     greeting:'Good morning, Sam.', active:true, accounts, queue:['p0','p1','p2','p3'],
     outcomes:AO_CRM_OUTCOMES, nextActions:AO_CRM_NEXT_ACTIONS, reasons:AO_ACCOUNT_FLAG_REASONS,
     conversations:[{ id:'p1', session:'s1', preview:'Ask when the service contract renews.' },
       { id:'p2',session:'s2',preview:'Confirm who manages the facilities team.' }] };
-  const posts = [];
+  const posts = [], saved = new Map();
   let denied = false;
   const server = http.createServer(async (req,res) => {
     const url = req.url;
@@ -44,7 +44,7 @@ function fixture() {
     const id = url.split('/')[5];
     if (url === '/ao/api/crm/accounts/'+id) return json({
       prospect_id:id, summary:{ assigned_ao_id:24, address:'Manchester, NH', why_account_matters:'Review the renewal timeline.' },
-      contact:{ name:'Alex Taylor', role:'Office manager', phone:'6035550123', email:'alex@example.test' },
+      contact:{ name:'Alex Taylor', role:'Office manager', phone:accounts.find(a=>a.id===id)?.canDial ? '6035550123' : null, email:'alex@example.test' },
       sales_state:{ current_status:'contacted' }, history:[{ activity_type:'call', created_at:'2027-01-04', notes:'<img onerror=alert(1)> Call back after 3.' }],
     });
     if (url.endsWith('/phone')) return json({tel:null});
@@ -65,7 +65,11 @@ function fixture() {
     if (url.endsWith('/flag-for-jake')) return json({duplicate:true,flag:{id:2}});
     if (url.endsWith('/followup/draft')) return json({draft:{recommendedFollowUpAngle:'Discuss the walkthrough',emailDraft:'Hello Alex',approvalPath:'Review required'},
       input_snapshot:{tenantId:10,assignedAoId:24,accountId:id}});
-    if (url.endsWith('/followup/save')) return json({ok:true});
+    if (url.endsWith('/followup/drafts')) return json({drafts:saved.has(id) ? [saved.get(id)] : []});
+    if (url.endsWith('/followup/save')) {
+      saved.set(id,body.draft);
+      return json({ok:true});
+    }
     res.writeHead(404).end();
   });
   return { server, posts, deny:()=>{denied=true;} };
@@ -109,7 +113,31 @@ test('AO workspace on desktop, tablet and phone with isolated CRM and Max respon
   await wait('.hero'); await ready(); await checkWidth();
   assert.equal(posts.length,0);
   assert.match(await text('.hero'),/Northline Dental/);
+  assert.match(await text('.hero'),/Phone/);
+  assert.match(await text('.hero'),/Email/);
+  await click('.hero '+act('dial'));
+  assert.match(await text('#notice'),/unavailable/);
+  await click('.hero '+act('email'));
+  assert.match(await text('dialog'),/Northline Dental/);
+  await type('[name=aoNotes]','Confirm entrance');
+  await click(act('close'));
+  await type('#prompt','Max, can you open the email?');
+  await click('#ask .primary');
+  assert.equal(await page.evaluate(()=>document.querySelector('[name=aoNotes]').value),'Confirm entrance');
+  await click(act('discard'));
+  await click(act('home'));
+  await type('#prompt','Open the email');
+  await click('#ask .primary');
+  assert.match(await text('dialog'),/Which account/);
+  await type('#email-search','Elm');
+  await click('dialog [data-id=p1]');
+  assert.match(await text('dialog'),/Elm Street Offices/);
+  assert.equal(await page.evaluate(()=>document.querySelector('[name=aoNotes]').value),'');
+  await click(act('close'));
+  await click(act('home'));
+  assert.equal(posts.length,0);
   await resize(1024,768); await checkWidth();
+  await resize(320,640); await checkWidth();
   await resize(390,844); await checkWidth();
   await click(act('brief'));
   await checkWidth();
@@ -120,7 +148,7 @@ test('AO workspace on desktop, tablet and phone with isolated CRM and Max respon
   assert.equal(posts.at(-1).body.session_id,'s0');
   assert.equal(posts.at(-1).body.prospect_id,'p0');
   await click('#thread '+act('chat'));
- await click(act('dial')); assert.match(await text('#notice'),/unavailable/);
+  await click(act('dial')); assert.match(await text('#notice'),/unavailable/);
   await click(act('outcome')); await checkWidth();
   await type('[name=notes]','Discussed renewal');
   await click(act('close'));
@@ -147,11 +175,21 @@ test('AO workspace on desktop, tablet and phone with isolated CRM and Max respon
   await click('.hero [data-act=open]'); await click(act('flag')); await click('#confirm');
   assert.deepEqual(posts.at(-1).body,{reason:'other',note:''});
   assert.match(await text('#notice'),/Already flagged/);
-  await click('.hero [data-act=open]'); await click(act('followup')); await click('#confirm');
+  await click('.hero [data-act=open]'); await click(act('email')); await click('#confirm');
   assert.match(await text('#preview'),/Hello Alex/);
   await click('#confirm'); assert.match(posts.at(-1).url,/p1\/followup\/save$/);
   assert.equal(posts.at(-1).body.input_snapshot.accountId,'p1');
-  await click('.hero [data-act=open]');
+  const afterSave = posts.length;
+  await type('#prompt','Pull up the email for Elm Street Offices.');
+  await click('#ask .primary');
+  await checkWidth();
+  assert.match(await text('dialog'),/Saved email draft/);
+  assert.match(await text('dialog'),/Hello Alex/);
+  assert.match(await text('dialog'),/Review required/);
+  assert.equal(posts.length,afterSave);
+  await click(act('new-email'));
+  assert.doesNotMatch(await text('dialog'),/Hello Alex/);
+  await click(act('close'));
   await click(act('outcome'));
   await type('[name=notes]','reassigned');
   await page.evaluate(()=>{
@@ -163,12 +201,19 @@ test('AO workspace on desktop, tablet and phone with isolated CRM and Max respon
   assert.doesNotMatch(await text('main'),/Elm Street Offices|reassigned/);
   assert.equal(await page.evaluate(()=>document.querySelector('dialog').open),false);
   await resize(320,640); await checkWidth();
+  assert.equal(await page.evaluate(()=>document.querySelector('.hero [data-act=dial]')),null);
   await click(act('queue'));
   await click('[data-id=p2]');
+  assert.equal(await page.evaluate(()=>document.querySelector('[data-act=dial]')),null);
+  await click(act('email'));
+  assert.match(await text('dialog'),/Granite Day School/);
+  assert.doesNotMatch(await text('dialog'),/Hello Alex/);
+  await click(act('close'));
   await checkWidth();
   await click(act('outcome')); await checkWidth(); await click(act('close'));
   await click(act('search')); await type('#query','Civic'); await click('[data-id=p4]');
   assert.equal(await page.evaluate(()=>document.querySelector('[data-act=dial]')),null);
+  assert.equal(await page.evaluate(()=>document.querySelector('[data-act=email]')),null);
   deny(); await click(act('refresh'));
   assert.match(await text('main'),/session changed/);
   assert.doesNotMatch(await text('body'),/Northline|Civic/);

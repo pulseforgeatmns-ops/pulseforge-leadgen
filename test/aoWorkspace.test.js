@@ -117,12 +117,15 @@ test('a call hold keeps the account visible but removes phone recommendations, i
   crm.sections.my_accounts[1].next_action = 'call';
   center.sections.priority_accounts = [];
   center.workspaceAccounts = new Map([
-    ['B',{owner:'ao',callHeld:true}],['G',{owner:'manager',callHeld:false}],
+    ['B',{owner:'ao',callHeld:true,hasPhone:true}],['G',{owner:'manager',callHeld:false,hasPhone:true}],
   ]);
   const result = project(identity,crm,center);
   assert.deepEqual(result.accounts.map(a=>a.id),['B','G']);
   assert.deepEqual(result.queue,['B']);
   assert.equal(result.accounts[0].action,'Review non-call options');
   assert.equal(result.accounts[0].status,'call_restricted');
+  assert.deepEqual(result.accounts.map(a => a.canDial),[false,true]);
+  center.workspaceAccounts.get('G').hasPhone = false;
+  assert.equal(project(identity,crm,center).accounts[1].canDial,false);
   assert.equal(result.conversations.some(c=>c.id==='A'),false);
 });
