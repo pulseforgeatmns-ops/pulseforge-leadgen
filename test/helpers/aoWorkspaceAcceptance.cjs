@@ -160,7 +160,10 @@ async function run() {
     const written = (await call(savedEmail)).drafts[0];
     assert.equal(written.subjectLine,handwritten.subject);
     assert.equal(written.emailDraft,handwritten.message);
-    assert.equal((await call(mail+'send',{...handwritten,confirm:true})).allowed,false);
+    // Before personal mailbox setup, Tony may save but cannot request
+    // review or send. The route rejects both before invoking delivery.
+    await call(mail+'review',handwritten,403);
+    await call(mail+'send',{...handwritten,confirm:true},403);
     await call(mail+'save',{...handwritten,subject:'line\nbreak'},400);
     const outcome = {outcome:'interested',notes:'Requested a walkthrough next week.',
       next_action:'follow_up',next_action_date:'2099-01-01',task_id:first.task};
