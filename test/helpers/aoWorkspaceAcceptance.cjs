@@ -108,6 +108,14 @@ async function run() {
     assert.equal(saved[0].emailDraft,draft.draft.emailDraft);
     assert.equal(saved[0].approvalPath,draft.draft.approvalPath);
     assert.deepEqual((await call(account(ids.p2)+'/followup/drafts')).drafts,[]);
+    const mail = 'workspace/accounts/'+ids.p1+'/email/';
+    const handwritten = {subject:'Next steps',message:'Could we check the entrance on Thursday?\n\nTony'};
+    assert.equal((await call(mail+'save',handwritten)).ok,true);
+    const written = (await call(savedEmail)).drafts[0];
+    assert.equal(written.subjectLine,handwritten.subject);
+    assert.equal(written.emailDraft,handwritten.message);
+    assert.equal((await call(mail+'send',{...handwritten,confirm:true})).allowed,false);
+    await call(mail+'save',{...handwritten,subject:'line\nbreak'},400);
     const outcome = {outcome:'interested',notes:'Requested a walkthrough next week.',
       next_action:'follow_up',next_action_date:'2099-01-01',task_id:first.task};
     const save = account(ids.p1)+'/outcome';
@@ -126,12 +134,13 @@ async function run() {
     assert.equal(duplicate.flag.id,created.flag.id);
     assert.equal(duplicate.duplicate,true);
     assert.equal((await db.query('SELECT count(*)::int AS n FROM ao_flag_notifications WHERE client_id=10 AND user_id=301')).rows[0].n,1);
-    assert.equal((await db.query('SELECT count(*)::int AS n FROM ao_followup_drafts WHERE tenant_id=10 AND assigned_ao_id=101')).rows[0].n,1);
+    assert.equal((await db.query('SELECT count(*)::int AS n FROM ao_followup_drafts WHERE tenant_id=10 AND assigned_ao_id=101')).rows[0].n,2);
     assert.equal((await db.query('SELECT count(*)::int AS n FROM touchpoints')).rows[0].n,0);
     await db.query('UPDATE prospects SET assigned_ao_id=102 WHERE id=$1',[ids.p1]);
     for (const [path,body] of [[history,null],['max/ask',ask],['max/prospect-brief',brief(ids.p1)],
       [save,outcome],[account(ids.p1)+'/followup/save',draft]]) await call(path,body,409);
     await call(savedEmail,null,409);
+    for(const action of ['assist','review','send','save']) await call(mail+action,handwritten,409);
     const after = await call('workspace');
     assert.ok(!after.accounts.some(a=>a.id===ids.p1));
     assert.ok(!after.conversations.some(c=>c.id===ids.p1));

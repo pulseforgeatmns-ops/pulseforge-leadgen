@@ -158,3 +158,51 @@ dialog [role=alert] { color:#ffcda3 }
   .hero { padding:15px }
   .pill { font-size:11px }
 }
+
+/* Email and Max share the same draft, with independent scrolling. */
+dialog.writing { width:min(1090px,96vw); max-width:none; max-height:94dvh; border-color:#474454; overflow:auto }
+.writing .head { padding:16px 22px; background:#1b1b21; z-index:3 }
+.writing h2 { margin-top:3px; font-size:21px }
+.write-grid { display:grid; grid-template-columns:minmax(0,1.52fr) minmax(0,1fr); min-height:0 }
+.writing #edit,#partner { min-width:0; display:flex; flex-direction:column; padding:20px; gap:15px; height:clamp(435px,64dvh,666px) }
+.writing #edit { background:#19191f; overflow:auto }
+#letter { display:flex; flex-direction:column; flex:1; min-height:265px }
+.address,.subject { display:flex; align-items:center; flex-wrap:wrap; gap:10px; padding:10px 0; border-bottom:1px solid #34333e; color:#b5b3c2; font-weight:400; overflow-wrap:anywhere }
+.address { padding-top:0 }
+.address strong { color:#e4defb; font-weight:560 }
+.writing #letter input,.writing #letter textarea { border:none; background:transparent; border-radius:6px; color:#faf9ff; min-width:0 }
+.writing #letter input { flex:1; font-weight:590; font-size:16px; padding:4px; min-height:32px }
+.writing #letter textarea { flex:1; min-height:135px; padding:16px 4px; font-size:16px; line-height:1.65; resize:none }
+#email-policy { padding-top:9px; border-top:1px solid #34333e; max-height:100px; overflow:auto }
+.writing #mail-tools .bare { margin-right:auto }
+#partner { background:linear-gradient(155deg,#262337,#1e1d28 55%); border-left:1px solid #393649 }
+#partner .orb { width:27px; height:27px; min-height:27px }
+#partner .between small { color:#c9bcfa }
+#mail-thread { flex:1; overflow:auto; min-height:100px; padding:4px 5px 10px 1px; scrollbar-width:thin; overflow-wrap:anywhere }
+#mail-thread p { color:#e0deeb; line-height:1.55 }
+#mail-thread .question { background:#403859; color:#f4f0ff }
+.suggestion { gap:9px; background:#191822; border:1px solid #524869; border-radius:15px; padding:14px; margin-top:10px }
+.suggestion p { font-size:13px }
+.suggestion .entry { padding-top:8px }
+.suggestion h3 { font-size:13px; color:var(--muted) }
+.writing-hints { display:flex; gap:7px; flex-wrap:wrap }
+.writing-hints button { min-height:33px; padding:6px 11px; border:1px solid #504961; color:#d9cfff; font-size:13px; background:#2a2837; border-radius:20px }
+.writing-hints button:hover { background:#433b59 }
+#partner #mail-ask { display:flex; align-items:end; gap:8px; padding:8px; background:#16161e; border:1px solid #645780; border-radius:15px }
+#mail-ask textarea { padding:6px; min-height:52px; max-height:110px; border:none; background:none; font-size:14px }
+#mail-ask button { flex:none }
+#mail-thread button { font-size:13px }
+#final-copy { overflow-wrap:anywhere }
+@media(max-width:760px) {
+  .write-grid { grid-template-columns:minmax(0,1fr) }
+  .writing #edit,#partner { padding:14px; gap:12px; height:auto }
+  .writing #edit { overflow:visible }
+  .writing .head { padding:10px 14px }
+  .writing h2 { font-size:18px }
+  #letter { min-height:320px }
+  #partner { border-left:0; border-top:1px solid #47415b; min-height:310px }
+  #mail-thread { min-height:70px; max-height:48dvh }
+  #mail-ask textarea { font-size:16px }
+  #mail-tools button { font-size:13px; padding:7px 9px }
+  .writing .kicker { font-size:10px }
+}

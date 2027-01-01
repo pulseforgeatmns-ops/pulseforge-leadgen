@@ -194,4 +194,4 @@ function mount(router, { requireAoRead, refreshAoSession, pool, aoCrm, aoCommand
     })));
 }
 
-module.exports = { enabled, mount, project, dialTarget, checkSession, checkAccount };
+module.exports = { enabled, scope, mount, project, dialTarget, checkSession, checkAccount };

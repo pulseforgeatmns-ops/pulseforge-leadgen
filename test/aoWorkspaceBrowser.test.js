@@ -43,7 +43,7 @@ function fixture() {
     if (req.method === 'POST') posts.push({ url,body });
     const id = url.split('/')[5];
     if (url === '/ao/api/crm/accounts/'+id) return json({
-      prospect_id:id, summary:{ assigned_ao_id:24, address:'Manchester, NH', why_account_matters:'Review the renewal timeline.' },
+      prospect_id:id, emailReviewEnabled:id==='p1', summary:{ assigned_ao_id:24, address:'Manchester, NH', why_account_matters:'Review the renewal timeline.' },
       contact:{ name:'Alex Taylor', role:'Office manager', phone:accounts.find(a=>a.id===id)?.canDial ? '6035550123' : null, email:'alex@example.test' },
       sales_state:{ current_status:'contacted' }, history:[{ activity_type:'call', created_at:'2027-01-04', notes:'<img onerror=alert(1)> Call back after 3.' }],
     });
@@ -63,11 +63,15 @@ function fixture() {
       return json({ok:true});
     }
     if (url.endsWith('/flag-for-jake')) return json({duplicate:true,flag:{id:2}});
-    if (url.endsWith('/followup/draft')) return json({draft:{recommendedFollowUpAngle:'Discuss the walkthrough',emailDraft:'Hello Alex',approvalPath:'Review required'},
-      input_snapshot:{tenantId:10,assignedAoId:24,accountId:id}});
     if (url.endsWith('/followup/drafts')) return json({drafts:saved.has(id) ? [saved.get(id)] : []});
-    if (url.endsWith('/followup/save')) {
-      saved.set(id,body.draft);
+    if (url.endsWith('/email/assist')) {
+      if (body.question==='slow') await new Promise(resolve=>setTimeout(resolve,600));
+      if (body.question==='advice') return json({reply:'Keep the appointment time.'});
+      return json({reply:'A little shorter.',suggestion:{message:'Hello Alex, Thursday at 4?'}});
+    }
+    if (url.endsWith('/email/review')) return json({allowed:true,token:'t',from:'sam@example.test',to:body.to});
+    if (url.endsWith('/email/save')) {
+      saved.set(id,{subjectLine:body.subject,emailDraft:body.message,approvalPath:'Review required'});
       return json({ok:true});
     }
     res.writeHead(404).end();
@@ -75,7 +79,7 @@ function fixture() {
   return { server, posts, deny:()=>{denied=true;} };
 }
 
-test('AO workspace on desktop, tablet and phone with isolated CRM and Max responses', {timeout:90000, skip: process.env.AO_WORKSPACE_BROWSER_TEST !== '1' && process.env.AO_TEST_PLAYWRIGHT !== '1'}, async t => {
+test('AO workspace on desktop, tablet and phone with isolated CRM and Max responses', {timeout:150000, skip: process.env.AO_WORKSPACE_BROWSER_TEST !== '1' && process.env.AO_TEST_PLAYWRIGHT !== '1'}, async t => {
   const {server, posts, deny} = fixture();
   await new Promise(resolve=>server.listen(0,'127.0.0.1',resolve));
   t.after(()=>server.close());
@@ -87,7 +91,7 @@ test('AO workspace on desktop, tablet and phone with isolated CRM and Max respon
   const page = await browser.newPage();
   const errors = [];
   page.on('pageerror',err=>errors.push(err.message));
-  page.setDefaultTimeout(5000);
+  page.setDefaultTimeout(10000);
   const resize = (width,height) => local ? page.setViewportSize({width,height}) : page.setViewport({width,height});
   async function checkWidth() {
     assert.ok(await page.evaluate(()=>{
@@ -118,12 +122,12 @@ test('AO workspace on desktop, tablet and phone with isolated CRM and Max respon
   await click('.hero '+act('dial'));
   assert.match(await text('#notice'),/unavailable/);
   await click('.hero '+act('email'));
-  assert.match(await text('dialog'),/Northline Dental/);
-  await type('[name=aoNotes]','Confirm entrance');
+  assert.match(await text('dialog'),/Northline Dental/i);
+  await type('[name=message]','Confirm entrance');
   await click(act('close'));
   await type('#prompt','Max, can you open the email?');
   await click('#ask .primary');
-  assert.equal(await page.evaluate(()=>document.querySelector('[name=aoNotes]').value),'Confirm entrance');
+  assert.equal(await page.evaluate(()=>document.querySelector('[name=message]').value),'Confirm entrance');
   await click(act('discard'));
   await click(act('home'));
   await type('#prompt','Open the email');
@@ -131,8 +135,8 @@ test('AO workspace on desktop, tablet and phone with isolated CRM and Max respon
   assert.match(await text('dialog'),/Which account/);
   await type('#email-search','Elm');
   await click('dialog [data-id=p1]');
-  assert.match(await text('dialog'),/Elm Street Offices/);
-  assert.equal(await page.evaluate(()=>document.querySelector('[name=aoNotes]').value),'');
+  assert.match(await text('dialog'),/Elm Street Offices/i);
+  assert.equal(await page.evaluate(()=>document.querySelector('[name=message]').value),'');
   await click(act('close'));
   await click(act('home'));
   assert.equal(posts.length,0);
@@ -175,20 +179,48 @@ test('AO workspace on desktop, tablet and phone with isolated CRM and Max respon
   await click('.hero [data-act=open]'); await click(act('flag')); await click('#confirm');
   assert.deepEqual(posts.at(-1).body,{reason:'other',note:''});
   assert.match(await text('#notice'),/Already flagged/);
-  await click('.hero [data-act=open]'); await click(act('email')); await click('#confirm');
-  assert.match(await text('#preview'),/Hello Alex/);
-  await click('#confirm'); assert.match(posts.at(-1).url,/p1\/followup\/save$/);
-  assert.equal(posts.at(-1).body.input_snapshot.accountId,'p1');
+  await click('.hero [data-act=open]'); await click(act('email')); await checkWidth();
+  const value = sel=>page.evaluate(q=>document.querySelector(q).value,sel);
+  await type('[name=subject]','Thursday');
+  await type('[name=message]','Hello Alex, how about Thursday at four?');
+  await type('#mail-ask textarea','advice');
+  await click('#mail-ask button');
+  await wait('#mail-ask button:enabled');
+  assert.match(await text('#mail-thread'),/Keep the appointment/);
+  assert.equal(await value('[name=message]'),'Hello Alex, how about Thursday at four?');
+  await type('#mail-ask textarea','slow');
+  await click('#mail-ask button');
+  await page.evaluate(()=>{
+    const el=document.querySelector('[name=message]');
+    el.value+=' New edit';el.dispatchEvent(new Event('input',{bubbles:true}));
+  });
+  await wait('#mail-ask button:enabled');
+  assert.match(await text('#mail-thread'),/draft changed/);
+  assert.equal(await page.evaluate(()=>!!document.querySelector('#use-copy')),false);
+  await click('.writing-hints button');
+  await wait('#use-copy');
+  assert.equal(posts.at(-1).body.history.length,4);
+  assert.equal(posts.at(-1).body.subject,'Thursday');
+  assert.match(posts.at(-1).body.message,/New edit/);
+  await click('#use-copy');
+  assert.equal(await value('[name=message]'),'Hello Alex, Thursday at 4?');
+  await click('#undo-copy');
+  assert.match(await value('[name=message]'),/New edit/);
+  await click('#review-email');
+  assert.match(await text('#final-copy'),/sam@example.test/);
+  await click('#back-edit');
+  await click('#confirm'); assert.match(posts.at(-1).url,/p1\/email\/save$/);
+  assert.match(posts.at(-1).body.message,/New edit/);
   const afterSave = posts.length;
   await type('#prompt','Pull up the email for Elm Street Offices.');
   await click('#ask .primary');
   await checkWidth();
   assert.match(await text('dialog'),/Saved email draft/);
-  assert.match(await text('dialog'),/Hello Alex/);
+  assert.match(await value('[name=message]'),/Hello Alex/);
   assert.match(await text('dialog'),/Review required/);
   assert.equal(posts.length,afterSave);
   await click(act('new-email'));
-  assert.doesNotMatch(await text('dialog'),/Hello Alex/);
+  assert.equal(await value('[name=message]'),'');
   await click(act('close'));
   await click(act('outcome'));
   await type('[name=notes]','reassigned');
@@ -206,8 +238,10 @@ test('AO workspace on desktop, tablet and phone with isolated CRM and Max respon
   await click('[data-id=p2]');
   assert.equal(await page.evaluate(()=>document.querySelector('[data-act=dial]')),null);
   await click(act('email'));
-  assert.match(await text('dialog'),/Granite Day School/);
-  assert.doesNotMatch(await text('dialog'),/Hello Alex/);
+  assert.match(await text('dialog'),/Granite Day School/i);
+  assert.equal(await page.evaluate(()=>!!document.querySelector('#review-email')),false);
+  await checkWidth();
+  assert.equal(await value('[name=message]'),'');
   await click(act('close'));
   await checkWidth();
   await click(act('outcome')); await checkWidth(); await click(act('close'));
@@ -218,5 +252,5 @@ test('AO workspace on desktop, tablet and phone with isolated CRM and Max respon
   assert.match(await text('main'),/session changed/);
   assert.doesNotMatch(await text('body'),/Northline|Civic/);
   assert.deepEqual(errors,[]);
-  assert.ok(posts.every(p=>/^\/ao\/api\/(crm\/accounts\/p[01]\/(outcome|flag-for-jake|followup\/(draft|save))|max\/(ask|prospect-brief))$/.test(p.url)));
+  assert.ok(posts.every(p=>/^\/ao\/api\/(crm\/accounts\/p[01]\/(outcome|flag-for-jake|followup\/(draft|save))|workspace\/accounts\/p1\/email\/(assist|review|save)|max\/(ask|prospect-brief))$/.test(p.url)));
 });

@@ -63,18 +63,20 @@
     $('view').innerHTML = `<h2>${esc(message)}</h2><div class="actions">${button('reload','Reload','refresh')}<a href="/ao/crm">Open CRM</a></div>`;
   }
 
-  async function api(path, body) {
+  async function api(path, body, signal) {
     const res = await fetch('/ao/api' + path, {
-      credentials:'same-origin', cache:'no-store', redirect:'follow',
+      signal, credentials:'same-origin', cache:'no-store', redirect:'follow',
       headers:{ Accept:'application/json', ...(data ? { 'X-AO-Workspace':data.scope } : {}),
         ...(body ? { 'Content-Type':'application/json' } : {}) },
       ...(body ? { method:'POST', body:JSON.stringify(body) } : {}),
     });
+    if (signal?.aborted) throw new Error('Cancelled');
     if (res.redirected || [401,403].includes(res.status)) {
       reset('Your session changed. Sign in again to continue.');
       throw new Error('Workspace access changed.');
     }
     const result = await res.json().catch(() => null);
+    if (signal?.aborted) throw new Error('Cancelled');
     if (res.status === 409 && result?.code === 'AO_WORK_CHANGED') {
       $('editor').close();
       if (selected) chats.delete(selected.id);
@@ -355,19 +357,208 @@
     if (!data.active || !accounts.get(id)?.available) return;
     await openAccount(id);
     if (!selected.available) return notice('Email is unavailable for this account.');
-    if (drafts.get(id)?.followup) return edit('followup');
+    if (drafts.get(id)?.followup) return composeEmail();
     const { drafts: saved } = await api(accountPath() + '/followup/drafts');
-    const latest = saved.find(d => d.emailDraft || d.subjectLine || d.alternateShortNote);
-    if (!latest) return edit('followup');
-    $('editor').innerHTML = `<div class="head between"><div><h2 id="edit-title">Saved email draft</h2>
-      <small>${esc(selected.name)}${latest.createdAt ? ' · ' + esc(fmt(latest.createdAt)) : ''}</small></div>
+    composeEmail(saved.find(d => d.emailDraft || d.subjectLine || d.alternateShortNote));
+  }
+
+  function composeEmail(saved = null) {
+    const id = selected.id, dialog = $('editor');
+    const endpoint = '/workspace/accounts/' + encodeURIComponent(id) + '/email/';
+    const items = drafts.get(id) || {};
+    const initial = saved ? { subject:saved.subjectLine || '', message:saved.emailDraft || saved.alternateShortNote || '' }
+      : { subject:'', message:'' };
+    const state = items.followup || { ...initial, turns:[], prompt:'', undo:null, proposal:null, revision:0 };
+    const to = detail.contact.email || '';
+    const allowed = detail.emailReviewEnabled === true && !data.acting;
+    let pending = null, reviewed = null;
+    function keep() {
+      dialog.querySelector('[data-act=new-email]')?.remove();
+      const current = drafts.get(id) || {};
+      current.followup = state;
+      drafts.set(id,current);
+    }
+    const intro = saved ? 'Saved email draft' : 'Email follow-up';
+    dialog.classList.add('writing');
+    dialog.innerHTML = `<div class="head between">
+      <div class="grow"><span class="kicker">${esc(selected.name)}</span><h2 id="edit-title">${intro}</h2></div>
+      ${saved ? button('new-email','New draft','pen','bare') : ''}
       ${button('close','Close','close','bare square')}</div>
-      <div class="stack email-panel">${draftContent(latest)}
-        <small>Saved in the CRM. Nothing has been sent from this workspace.</small>
-        <div class="actions">${button('close','Close',null,'bare')}${button('new-email','New draft','mail','primary')}</div>
+      <div class="write-grid">
+        <form id="edit" autocomplete="off" data-type="followup">
+          <div id="letter">
+            <div class="address"><span>To</span><strong>${esc(detail.contact.name || selected.name)}</strong>
+            <span>${esc(to || 'No email on file')}</span></div>
+            <label class="subject">Subject<input name="subject" maxlength="240" placeholder="Add a subject"></label>
+            <textarea name="message" aria-label="Email body" maxlength="12000" spellcheck="true" placeholder="Write your email here…"></textarea>
+            <div id="email-policy"><small>${saved ? esc(human(saved.approvalPath))+' · ' : ''}${allowed && to ?
+            'Review the recipient and wording before sending.' : 'Draft only · '+(!to ? 'No recipient email on file.' : 'Sending isn’t enabled for this account.')}</small>
+            ${saved ? (saved.warnings||[]).map(w=>'<small>'+esc(w)+'</small>').join('') : ''}</div>
+          </div>
+          <section id="final-copy" class="stack" hidden></section>
+          <p role="alert"></p>
+          <div class="actions" id="mail-tools">
+            ${button('discard','Discard',null,'bare')}
+            <button id="confirm" type="button" class="${allowed && to?'':'primary'}">Save draft</button>
+            ${allowed && to ? '<button type="button" class="primary" id="review-email">Review &amp; send</button>' : ''}
+          </div>
+        </form>
+        <aside id="partner" aria-label="Write with Max">
+          <div class="between"><div class="flex"><span class="orb"></span><h2>Max</h2></div>
+          <small>Writing partner</small></div>
+          <div id="mail-thread" role="log" aria-label="Conversation with Max"></div>
+          <div class="writing-hints"><button type="button">Make it shorter</button><button type="button">Check my tone</button></div>
+          <form id="mail-ask" autocomplete="off">
+            <textarea aria-label="Ask Max about this email" rows="2" maxlength="1500" placeholder="Ask Max about this email…"></textarea>
+            <button class="primary square" aria-label="Ask Max">${icon('arrow')}</button>
+          </form>
+        </aside>
       </div>`;
-    $('editor').showModal();
-    $('editor').scrollTop = 0;
+    const form=$('edit'), subject=form.elements.subject, message=form.elements.message;
+    const error=form.querySelector('[role=alert]'), prompt=$('mail-ask').querySelector('textarea');
+    const log=$('mail-thread');
+    const live=()=>dialog.open && $('edit')===form && selected?.id===id;
+    function values() { return {subject:subject.value,message:message.value}; }
+    function fill(copy) { subject.value=copy.subject; message.value=copy.message; }
+    fill(state);
+    prompt.value=state.prompt;
+    function changed() {
+      Object.assign(state,values());
+      state.revision++;
+      state.undo=null;
+      error.textContent='';
+      if (state.proposal) state.proposal.stale=true;
+      if (saved) {
+        $('edit-title').textContent='Email follow-up';
+      }
+      keep();
+      render();
+    }
+    function render() {
+      const proposal=state.proposal;
+      log.innerHTML=(!state.turns.length ? '<p>Start writing, or ask me for a first pass. I can help with wording or talk through the approach.</p>' : '') +
+        state.turns.map(m=>`<p class="bubble ${m.role==='user'?'question':''}">${esc(m.text)}</p>`).join('') +
+        (pending ? '<p class="quiet">Reading your draft…</p>' : '') +
+        (proposal ? `<div class="suggestion stack">
+          <span class="kicker">Suggested revision</span>
+          ${section('Subject',proposal.subject)}${section('Message',proposal.message)}
+          ${proposal.stale ? '<small>Your draft changed. Ask Max to review the latest version.</small>' : '<button type="button" class="primary" id="use-copy">Apply suggestion</button>'}
+          <button type="button" class="bare" id="keep-copy">Dismiss</button></div>` : '') +
+        (state.undo ? '<button type="button" id="undo-copy">Undo suggestion</button>' : '');
+      if ($('use-copy')) $('use-copy').onclick=()=>{
+        if (proposal.stale || proposal!==state.proposal || state.revision!==proposal.revision) return;
+        const prior=values();
+        fill({subject:proposal.subject ?? prior.subject,message:proposal.message ?? prior.message});
+        state.proposal=null;
+        changed();
+        state.undo=prior;
+        render();
+        message.focus();
+      };
+      if ($('keep-copy')) $('keep-copy').onclick=()=>{state.proposal=null;render();};
+      if ($('undo-copy')) $('undo-copy').onclick=()=>{fill(state.undo);changed();};
+      log.scrollTop=log.scrollHeight;
+      $('mail-ask').querySelector('button').disabled=!!pending;
+      for (const b of dialog.querySelectorAll('.writing-hints button')) b.disabled=!!pending;
+    }
+    function stop() { pending?.abort(); pending=null; }
+    dialog.onclose=()=>{if(dialog.open)return;stop();dialog.classList.remove('writing');dialog.onclose=null;};
+    async function askWriter() {
+      const question=prompt.value.trim();
+      if (!question || pending || busy || reviewed || !live()) return;
+      const controller=new AbortController();
+      pending=controller;
+      const revision=state.revision;
+      const history=state.turns.slice(-8).map(({role,text,suggested})=>({
+        role,text:suggested ? text+'\n'+JSON.stringify(suggested) : text,
+      }));
+      state.turns.push({role:'user',text:question});
+      state.prompt=prompt.value='';
+      state.proposal=null;
+      keep();
+      render();
+      try {
+        const result=await api(endpoint+'assist',{...values(),question,history},controller.signal);
+        if (!live() || pending!==controller) return;
+        if (!result.reply) throw new Error();
+        const s=result.suggestion;
+        state.turns.push({role:'max',text:result.reply});
+        if(s && (s.subject || s.message)) state.proposal={
+          subject:s.subject,message:s.message,revision,stale:state.revision!==revision,
+        };
+        if(s) state.turns.at(-1).suggested=s;
+      } catch {
+        if (!live() || pending!==controller) return;
+        if (!prompt.value) state.prompt=prompt.value=question;
+        state.turns.pop();
+        error.textContent='Max couldn’t respond. You can keep writing or save your draft.';
+      } finally {
+        if (pending===controller) { pending=null; if(live()) render(); }
+      }
+    }
+    prompt.oninput=()=>{state.prompt=prompt.value;keep();};
+    prompt.onkeydown=e=>{if(e.key==='Enter' && !e.shiftKey && !e.isComposing){e.preventDefault();askWriter();}};
+    $('mail-ask').onsubmit=e=>{e.preventDefault();askWriter();};
+    for (const b of dialog.querySelectorAll('.writing-hints button')) {
+      b.onclick=()=>{prompt.value=b.textContent;askWriter();};
+    }
+    form.oninput=changed;
+    form.onsubmit=e=>e.preventDefault();
+    function finish(receipt) {
+      removeDraft('followup');
+      dialog.close();
+      return load(receipt+' · '+selected.name);
+    }
+    function backToEdit() {
+      reviewed=null;
+      $('letter').hidden=$('mail-tools').hidden=false;
+      $('partner').inert=false;
+      $('final-copy').hidden=true;
+      $('final-copy').replaceChildren();
+    }
+    async function work(action) {
+      error.textContent='';
+      if(!subject.value.trim() && !message.value.trim()) {
+        error.textContent='Add a subject or a message first.';return;
+      }
+      stop();
+      render();
+      keep();
+      let result;
+      try {
+        result=await api(endpoint+action,{...values(),to,...(action==='send' ? {token:reviewed.token,confirm:true} : {})});
+      } catch(err) {
+        if (!live() || err.message==='Work changed') throw err;
+        if (action!=='send') throw err;
+        result={uncertain:true};
+      }
+      if(action==='save' && result.ok) return finish('Draft saved to CRM');
+      if(action==='send' && result.sent) return finish(result.duplicate?'Already sent':'Email sent');
+      if(action==='review' && result.allowed && result.token && result.to===to) {
+        reviewed=result;
+        $('letter').hidden=$('mail-tools').hidden=true;
+        $('partner').inert=true;
+        const final=$('final-copy');
+        final.hidden=false;
+        final.innerHTML=`<h3>Review email</h3>${section('From',result.from)}${section('To',result.to)}
+          ${section('Subject',subject.value)}${section('Message',message.value)}
+          ${section('Review',(result.warnings || []).join('\n'))}
+          <div class="actions"><button type="button" id="back-edit">Edit</button>
+          <button type="button" class="primary" id="send-email">Confirm send</button></div>`;
+        $('back-edit').onclick=backToEdit;
+        $('send-email').onclick=()=>run(()=>work('send'));
+        return;
+      }
+      backToEdit();
+      error.textContent=result.uncertain ? 'Delivery is unconfirmed. Check the mailbox before trying again.' :
+        result.reason || 'Unable to confirm this action. Your draft is still here.';
+      if (result.uncertain) $('review-email').disabled=true;
+    }
+    $('confirm').onclick=()=>run(()=>work('save'),'Couldn’t save this draft. Your writing is still here.');
+    if ($('review-email')) $('review-email').onclick=()=>run(()=>work('review'),'Couldn’t verify sending. Save your draft or try again.');
+    dialog.showModal();
+    dialog.scrollTop=0;
+    render();
   }
 
   async function ask() {
@@ -401,7 +592,7 @@
     } finally { $('prompt').readOnly = false; }
   }
 
-  const titles = { outcome:'Log outcome', flag:'Flag for Jake', followup:'Email follow-up' };
+  const titles = { outcome:'Log outcome', flag:'Flag for Jake' };
   const options = values => values.map(o =>
     `<option value="${esc(o.value ?? o)}">${esc(o.label ?? human(o))}</option>`).join('');
   function fields(type) {
@@ -417,10 +608,6 @@
     if (type === 'flag') return `<label>Reason<select name="reason">${options(data.reasons)}</select></label>
       <label>Note (optional)<textarea name="note" placeholder="What do you need from Jake?"></textarea></label>
       <p>Jake will see this request in his review inbox.</p>`;
-    return `<label>Notes for the draft<textarea name="aoNotes" placeholder="What should the follow-up cover?"></textarea></label>
-      <label>Contact name<input name="contactName" value="${esc(detail.contact.name)}"></label>
-      <label>Contact email<input type="email" name="contactEmail" value="${esc(detail.contact.email)}"></label>
-      <p>Review and save a draft to this account. Nothing will be sent.</p><div id="preview"></div>`;
   }
 
   function rememberDraft() {
@@ -428,10 +615,6 @@
     const items = drafts.get(selected.id) || {};
     items[form.dataset.type] = { values:Object.fromEntries(new FormData(form)) };
     drafts.set(selected.id,items);
-    if (form.dataset.type === 'followup') {
-      $('preview').replaceChildren();
-      $('confirm').textContent = 'Generate draft';
-    }
   }
 
   function removeDraft(type) {
@@ -441,23 +624,9 @@
     if (!Object.keys(items).length) drafts.delete(selected.id);
   }
 
-  function draftContent(draft) {
-    return `<div class="stack">
-      ${section('Approach',draft.recommendedFollowUpAngle)}
-      ${section('Approval', [draft.approvalPath,draft.approvalReason].filter(Boolean).join(' · '))}
-      ${section('Review', (draft.warnings || []).join('\n'))}
-      ${section('Subject',draft.subjectLine)}${section('Email draft',draft.emailDraft)}
-      ${section('Short note',draft.alternateShortNote)}${section('Next action',draft.nextActionAfterSend)}</div>`;
-  }
-
-  function preview(draft) {
-    $('preview').innerHTML = draftContent(draft);
-    $('confirm').textContent = 'Save draft to CRM';
-  }
-
   function edit(type) {
     const saved = drafts.get(selected.id)?.[type];
-    const label = { outcome:'Save outcome', flag:'Flag for Jake', followup:'Generate draft' }[type];
+    const label = { outcome:'Save outcome', flag:'Flag for Jake' }[type];
     $('editor').innerHTML = `<div class="head between"><div><h2 id="edit-title">${titles[type]}</h2>
       <small>${esc(selected.name)}</small></div>${button('close','Close','close','bare square')}</div>
       <form id="edit" class="stack" autocomplete="off" data-type="${type}">${fields(type)}
@@ -466,7 +635,6 @@
         <button class="primary" id="confirm">${label}</button></div></form>`;
     if (saved) {
       for (const [key,value] of Object.entries(saved.values)) $('edit').elements.namedItem(key).value = value;
-      if (saved.generated) preview(saved.generated.draft);
     } else if (type === 'flag') $('edit').elements.reason.value = 'other';
     $('edit').oninput = rememberDraft;
     $('edit').onsubmit = e => {
@@ -493,26 +661,6 @@
       result = await api(accountPath() + '/flag-for-jake',values);
       if (!result.flag && !result.duplicate) throw new Error();
       receipt = result.duplicate ? 'Already flagged for Jake' : 'Flagged for Jake';
-    } else {
-      const generated = drafts.get(selected.id)?.followup?.generated;
-      if (!generated) {
-        result = await api(accountPath() + '/followup/draft',{
-          ...values, recommendedNextAction:detail.sales_state.next_action,
-        });
-        const snapshot = result.input_snapshot;
-        if (!result.draft || snapshot?.accountId !== selected.id || String(snapshot.assignedAoId) !== data.owner ||
-            String(snapshot.tenantId) !== data.scope.split('/')[0]) throw new Error();
-        rememberDraft();
-        drafts.get(selected.id).followup.generated = result;
-        preview(result.draft);
-        $('preview').scrollIntoView({ block:'start' });
-        return;
-      }
-      result = await api(accountPath() + '/followup/save',{
-        draft:generated.draft, input_snapshot:generated.input_snapshot,
-      });
-      if (result.ok !== true) throw new Error();
-      receipt = 'Draft saved to CRM';
     }
     removeDraft(type);
     $('editor').close();
@@ -548,8 +696,9 @@
     }
     if (action === 'email' || action === 'followup') return openEmail(id || selected?.id);
     if (action === 'new-email' && selected?.available) {
+      if (drafts.get(selected.id)?.followup) return;
       $('editor').close();
-      return edit('followup');
+      return composeEmail();
     }
     if (id && selected?.id !== id) await openAccount(id);
     if (action === 'open') return;

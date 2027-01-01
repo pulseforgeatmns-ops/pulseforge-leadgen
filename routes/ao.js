@@ -195,12 +195,31 @@ router.get('/api/crm/accounts/:prospectId', requireAoRead, refreshAoSession, wra
     aoUserId: aoOwnerId,
   });
   if (!detail) return res.status(404).json({ error: 'Account not found' });
+  if (req.aoWorkspace) {
+    detail.emailReviewEnabled = require('../services/aoWorkspaceEmail').canReview(workspace.scope(req));
+  }
   if (req.aoWorkspace?.callHeld) {
     detail.contact.phone = null;
     detail.call_prohibited = true;
   }
   res.json(detail);
 }));
+
+router.post('/api/workspace/accounts/:prospectId/email/:action', requireAoWrite, refreshAoSession,
+  wrapAoHandler(async (req,res) => {
+    const actor = workspace.scope(req);
+    if (!actor || !req.aoWorkspace || !req.is('application/json')) return res.sendStatus(403);
+    const scope = {...actor, prospectId:req.params.prospectId};
+    try {
+      const result = await require('../services/aoWorkspaceEmail').emailAction({
+        db:pool, scope, body:req.body, action:req.params.action, session:req.session,
+      });
+      if (result.status === 409) return res.status(409).json({code:'AO_WORK_CHANGED'});
+      return sendAoServiceResult(res,result);
+    } catch {
+      return res.status(503).json({error:'Email action unavailable'});
+    }
+  }));
 
 router.post('/api/crm/accounts/:prospectId/followup/draft', requireAoWrite, refreshAoSession, wrapAoHandler(async (req, res) => {
   await ensureAoCrmSchema();
