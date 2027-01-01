@@ -131,7 +131,7 @@ test('saved qualified business recovers failed contact, transfers release, reser
   // manager-bound recovery release with an explicit free Exa balance can
   // recover the already-qualified candidate through an official page.
   const oldGrantId=g.id,oldReleaseHash=hash(originalRelease);
-  revision='a'.repeat(40);
+  revision=G.CONTACT_RECOVERY_FROM;
   await assert.rejects(G.current(pool),{code:'continuous_inactive'});
   await assert.rejects(G.bound(pool,ramp,revision,'ramp'),{code:'anchor_release_not_confirmed'});
   const nextRequest={accounts:{exa:1,bouncer:1},freeOnlyConfirmed:true};
@@ -213,4 +213,23 @@ test('saved qualified business recovers failed contact, transfers release, reser
   assert.equal(ramp.id,hash(ramp.payload));assert.equal(inventory.id,hash(inventory.payload));
   assert.equal((await pool.query("SELECT 1 FROM acquisition_outbound_items WHERE status='sent'")).rowCount,1);
   assert.equal(verifications,1);
+  // A third revision must have its own confirmed release; retain both
+  // predecessor receipts, grants, original ramp and inventory intact.
+  const predecessor=await G.receipt(pool,revision);
+  revision='b'.repeat(40);
+  await assert.rejects(G.current(pool),{code:'continuous_inactive'});
+  await assert.rejects(G.bound(pool,ramp,revision,'ramp'),{code:'anchor_release_not_confirmed'});
+  const thirdRequest={accounts:{exa:0,parallel:0,bouncer:0},freeOnlyConfirmed:true};
+  const third=await G.approve(pool,actor,thirdRequest);
+  assert.equal(third.plan.from,G.CONTACT_RECOVERY_FROM);
+  assert.equal(third.plan.parentHash,hash(predecessor));
+  assert.equal(third.plan.ramp,ramp.id);assert.equal(third.plan.inventory,inventory.id);
+  await G.approve(pool,actor,{...thirdRequest,planHash:third.planHash});
+  await pool.query("UPDATE acquisition_outbound_events SET created_at=$1 WHERE id=$2",[new Date(now-500).toISOString(),nextPlan.planHash]);
+  await pool.query("UPDATE acquisition_outbound_events SET created_at=$1 WHERE id=$2",[at,third.planHash]);
+  assert.equal((await G.current(pool)).id,third.planHash);
+  assert.equal(hash(await G.receipt(pool,G.CONTACT_RECOVERY_FROM)),hash(predecessor));
+  assert.equal(hash(await G.receipt(pool,G.RECOVERY_FROM)),oldReleaseHash);
+  assert.equal(await G.bound(pool,ramp,revision,'ramp'),G.FROM);
+  assert.equal(verifications,1);assert.equal(monidAttempts,1);
 });
