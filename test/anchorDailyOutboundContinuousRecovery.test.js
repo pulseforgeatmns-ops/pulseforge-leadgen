@@ -77,17 +77,19 @@ test('completed bound Monid search 404 is an empty candidate result, not an outa
   const price={type:'PER_CALL',amount:{currency:'USD',value:0}};
   const receipt={runId:'known-no-match',provider:'sft',endpoint,input:{body},status:'COMPLETED',price,
     cost:{currency:'USD',value:0},providerResponse:{httpStatus:404,error:{error:{code:'not_found'}}},output:null};
-  let response=receipt,calls=0,reservations=0,saveCount=0;
+  let response=receipt,calls=0,reservations=0,saveCount=0,posts=0,gets=0;
+  let initialSummary={...receipt,input:undefined},getStatus=200;
   const fetch=async(url,opts)=>{
     calls++;
     if(url.endsWith('/inspect'))return {status:200,json:async()=>({provider:'sft',endpoint,price})};
     if(url.endsWith('/run')){
       assert.equal(opts.method,'POST');
       assert.equal(JSON.parse(opts.body).maxCost,0);
-      return {status:404,json:async()=>response};
+      posts++;return {status:404,json:async()=>initialSummary};
     }
     assert.equal(url,'https://api.monid.ai/v1/runs/known-no-match');assert.equal(opts.method,'GET');
-    return {status:404,json:async()=>response};
+    assert.equal(saveCount,1,'GET must follow durable checkpoint');
+    gets++;return {status:getStatus,json:async()=>response};
   };
   const db={query:async(sql)=>{
     if(sql.includes('count(*)'))return {rows:[{recent:0,daily:0}]};
@@ -105,7 +107,7 @@ test('completed bound Monid search 404 is an empty candidate result, not an outa
   },{filename});
   const expiry=new Date(Date.now()+60000).toISOString();
   const result=await mod.exports.testLookup(endpoint,body,expiry,db,async()=>{}, {key:'synthetic',save:async id=>{assert.equal(id,receipt.runId);saveCount++;}});
-  assert.equal(result.noMatch,true);assert.equal(result.output.people.length,0);assert.equal(reservations,1);assert.equal(saveCount,1);assert.equal(calls,2);
+  assert.equal(result.noMatch,true);assert.equal(result.output.people.length,0);assert.equal(reservations,1);assert.equal(saveCount,1);assert.equal(calls,3);assert.equal(posts,1);assert.equal(gets,1);
   const resume=()=>mod.exports.testLookup(endpoint,body,expiry,db,async()=>{}, {resume:receipt.runId});
   assert.equal((await resume()).noMatch,true);
   response={...receipt,cost:{currency:'USD',value:1}};
@@ -114,9 +116,19 @@ test('completed bound Monid search 404 is an empty candidate result, not an outa
   await assert.rejects(resume(),{code:'monid_missing_cost'});
   response={...receipt,input:{body:{description:'other',limit:2}}};
   await assert.rejects(resume(),{code:'monid_resume_mismatch'});
-  response={status:'COMPLETED',providerResponse:{httpStatus:404}};
+  response={...receipt,input:undefined};
+  await assert.rejects(resume(),{code:'monid_resume_mismatch'});
+  response={...receipt,runId:'other'};
+  await assert.rejects(resume(),{code:'monid_run_identity'});
+  response={...receipt,billing:{actualCost:1,currency:'USD'}};
+  await assert.rejects(resume(),{code:'monid_cost_mismatch'});
+  response={...receipt,providerResponse:{httpStatus:200},output:{people:[]}};
+  assert.equal((await resume()).id,receipt.runId);
+  response={...receipt,providerResponse:{httpStatus:404,error:{error:{code:'unknown'}}}};
+  await assert.rejects(resume(),{code:'monid_provider_error'});
+  getStatus=404;response={status:'COMPLETED',providerResponse:{httpStatus:404}};
   await assert.rejects(resume(),{code:'monid_http_error'});
-  assert.equal(reservations,1);
+  assert.equal(reservations,1);assert.equal(posts,1);
 });
 test('new searches use a short vertical-specific query',()=>{
   const {continuousSearchDescription}=require('../services/anchorMonidCandidate');
