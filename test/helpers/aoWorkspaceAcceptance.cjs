@@ -1,0 +1,141 @@
+'use strict';
+
+// Only run inside the AO routing suite with a new loopback database.
+const assert = require('node:assert/strict');
+const { workerData } = require('node:worker_threads');
+const { once } = require('node:events');
+const express = require('express');
+const { ids, connectionString } = workerData;
+assert.equal(new URL(connectionString).hostname, '127.0.0.1');
+assert.equal(process.env.DATABASE_URL, connectionString);
+const db = require('../../db');
+
+async function prepare() {
+  // The shared fixture already supplies users, clients and the routing migrations.
+  // Run the actual field, CRM, follow-up, flag and mailbox schema initializers.
+  require('../../utils/clientContext').ensureClientArchitecture = async () => {};
+  require('../../middleware/auth').ensureUsersTable = async () => {};
+  await db.query(`
+    ALTER TABLE ao_leads ADD COLUMN next_follow_up_date date;
+    ALTER TABLE prospects ADD COLUMN job_title text, ADD COLUMN is_synthetic boolean DEFAULT false;
+    ALTER TABLE touchpoints ADD COLUMN content_summary text;
+    CREATE TABLE tenant_mailbox_integrations (id text PRIMARY KEY);
+    CREATE TABLE agent_log (id bigserial PRIMARY KEY, agent_name text, action text, prospect_id uuid,
+      payload jsonb, status text, ran_at timestamptz, client_id integer);
+    INSERT INTO users (id,client_id,name,email,role) VALUES (301,10,'Test manager','review@example.test','manager');
+  `);
+  await require('../../utils/aoFieldSchema').ensureAoFieldSchema();
+  await require('../../utils/aoCrmSchema').ensureAoCrmSchema(db);
+  await require('../../utils/aoCommunicationIdentitySchema').ensureAoCommunicationIdentitySchema(db);
+  await db.query(`UPDATE prospects SET
+    assigned_ao_id=CASE WHEN client_id=11 THEN 201 WHEN id=$1 THEN 102 ELSE 101 END,
+    prospect_motion='AO_LED', ao_current_status='ready_to_call', ao_next_action='call',
+    do_not_contact=(id=$2), ao_call_suppressed=(id=$3)`, [ids.p3,ids.p4,ids.p2]);
+  await db.query(`UPDATE prospects SET next_action_due_at=now()-interval '2 days' WHERE id=$1`,[ids.p1]);
+  await db.query(`INSERT INTO ao_prospect_tasks
+    (client_id,prospect_id,assigned_ao_id,assignment_category,motion,deadline)
+    VALUES(10,$1,101,'HIGH_VALUE_ICP','AO_LED',current_date)`,[ids.p1]);
+}
+
+async function run() {
+  await prepare();
+  let user = {id:101,client_id:10,role:'ao',name:'AO One'};
+  const app = express();
+  app.use(express.json());
+  app.use((req,res,next) => { req.session = {user:{...user}}; next(); });
+  app.use('/ao',require('../../routes/ao'));
+  const server = app.listen(0,'127.0.0.1');
+  await once(server,'listening');
+  const base = 'http://127.0.0.1:' + server.address().port + '/ao';
+  let key;
+  async function call(path,body,status=200) {
+    const response = await fetch(base+'/api/'+path,{
+      method:body ? 'POST':'GET', redirect:'manual',
+      headers:{Accept:'application/json','Content-Type':'application/json',...(key ? {'X-AO-Workspace':key} : {})},
+      ...(body ? {body:JSON.stringify(body)} : {}),
+    });
+    const raw = await response.text();
+    assert.equal(response.status,status,path+' '+raw.slice(0,300));
+    return raw.startsWith('{') ? JSON.parse(raw) : raw;
+  }
+  try {
+    const landing = async () => (await fetch(base,{redirect:'manual'})).headers.get('location');
+    assert.equal(await landing(),'/ao/crm');
+    await call('workspace',null,403);
+    process.env.PF_AO_WORKSPACE='1';
+    assert.equal(await landing(),'/ao/workspace');
+    const view = await call('workspace?ao_user_id=102');
+    assert.equal(view.scope,'10/101/0');
+    key = view.scope;
+    assert.deepEqual(view.queue,[ids.p1,ids.p2]);
+    assert.deepEqual(view.accounts.map(a=>a.id).sort(),[ids.p1,ids.p2]);
+    const first = view.accounts.find(a=>a.id===ids.p1);
+    assert.ok(first.task);
+    const account = id => 'crm/accounts/'+id;
+    const phone = id => 'workspace/accounts/'+id+'/phone';
+    const brief = id => ({prospect_id:id,source:'crm_card_brief_button'});
+    for (const id of [ids.foreign,ids.p3,ids.p4]) {
+      await call(account(id),null,409);
+      await call('max/prospect-brief',brief(id),409);
+      assert.equal((await call(phone(id))).tel,null);
+    }
+    assert.equal((await call(phone(ids.p1))).tel,'tel:6035550101');
+    assert.equal((await call(phone(ids.p2))).tel,null);
+    const held = await call(account(ids.p2));
+    assert.equal(held.contact.phone,null);
+    const heldBrief = await call('max/prospect-brief',brief(ids.p2));
+    assert.doesNotMatch(heldBrief.brief,/6035550101/);
+    assert.match(heldBrief.brief,/non-call/);
+    const b = await call('max/prospect-brief',brief(ids.p1));
+    const ask = {session_id:b.session_id, prospect_id:ids.p1, message:'Why this account?'};
+    assert.equal((await call('max/ask',ask)).session_id,b.session_id);
+    const history = 'max/conversations/'+b.session_id;
+    const messages = (await call(history)).conversation.messages;
+    assert.ok(messages.some(m=>m.content===ask.message));
+    await call('max/ask',{...ask,prospect_id:ids.p2},409);
+    await call('max/prospect-brief',{...brief(ids.p2),session_id:b.session_id},409);
+    assert.deepEqual((await call(history)).conversation.messages,messages);
+    const draft = await call(account(ids.p1)+'/followup/draft',{aoNotes:'Confirm the walkthrough dates.'});
+    await call(account(ids.p2)+'/followup/save',draft,409);
+    assert.equal((await call(account(ids.p1)+'/followup/save',draft)).ok,true);
+    const outcome = {outcome:'interested',notes:'Requested a walkthrough next week.',
+      next_action:'follow_up',next_action_date:'2099-01-01',task_id:first.task};
+    const save = account(ids.p1)+'/outcome';
+    assert.equal((await call(save,outcome)).ok,true);
+    await call(save,outcome,409);
+    const updated = await call('workspace');
+    assert.ok(!updated.queue.includes(ids.p1));
+    assert.ok(updated.conversations.some(c=>c.session===b.session_id));
+    const detail = await call(account(ids.p1));
+    assert.equal(detail.sales_state.next_action,'follow_up');
+    assert.equal(detail.history.filter(h=>h.notes===outcome.notes).length,1);
+    const flag = account(ids.p2)+'/flag-for-jake';
+    const reason = {reason:'other',note:''};
+    const created = await call(flag,reason);
+    const duplicate = await call(flag,reason);
+    assert.equal(duplicate.flag.id,created.flag.id);
+    assert.equal(duplicate.duplicate,true);
+    assert.equal((await db.query('SELECT count(*)::int AS n FROM ao_flag_notifications WHERE client_id=10 AND user_id=301')).rows[0].n,1);
+    assert.equal((await db.query('SELECT count(*)::int AS n FROM ao_followup_drafts WHERE tenant_id=10 AND assigned_ao_id=101')).rows[0].n,1);
+    assert.equal((await db.query('SELECT count(*)::int AS n FROM touchpoints')).rows[0].n,0);
+    await db.query('UPDATE prospects SET assigned_ao_id=102 WHERE id=$1',[ids.p1]);
+    for (const [path,body] of [[history,null],['max/ask',ask],['max/prospect-brief',brief(ids.p1)],
+      [save,outcome],[account(ids.p1)+'/followup/save',draft]]) await call(path,body,409);
+    const after = await call('workspace');
+    assert.ok(!after.accounts.some(a=>a.id===ids.p1));
+    assert.ok(!after.conversations.some(c=>c.id===ids.p1));
+    await db.query("UPDATE users SET ao_operational_status='paused' WHERE id=101");
+    assert.deepEqual((await call('workspace')).queue,[]);
+    await call(flag,reason,403);
+    user = {id:201,client_id:11,role:'ao',name:'Other AO'};
+    await call('workspace',null,403);
+    key = null;
+    assert.deepEqual((await call('workspace')).queue,[ids.foreign]);
+    console.log('AO workspace PostgreSQL acceptance passed with two disposable tenants');
+  } finally {
+    server.closeAllConnections();
+    await new Promise(resolve=>server.close(resolve));
+  }
+}
+
+run().finally(()=>db.end()).catch(err=>{ throw err; });

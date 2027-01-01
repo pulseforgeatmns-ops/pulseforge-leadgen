@@ -43,7 +43,7 @@ async function fetchAoDisplayName(aoOwnerId, db = pool) {
   return rows[0]?.name || null;
 }
 
-async function buildProspectBriefById({ prospectId, clientId, aoOwnerId }) {
+async function buildProspectBriefById({ prospectId, clientId, aoOwnerId, nonCall = false }) {
   const bundle = await fetchProspectBundle(prospectId, clientId);
   if (!bundle) return null;
 
@@ -52,6 +52,16 @@ async function buildProspectBriefById({ prospectId, clientId, aoOwnerId }) {
     fetchRecentActivity({ prospectId, clientId }),
     fetchAoDisplayName(aoOwnerId),
   ]);
+  if (nonCall) {
+    const account = bundle.company?.name || 'Assigned account';
+    const state = String(bundle.prospect.ao_current_status || 'Assigned').replace(/_/g, ' ');
+    const guidance = 'Calling is unavailable. Review the account history and choose a permitted non-call follow-up.';
+    return {
+      prospect_id: prospectId, company: bundle.company, mission_id: task?.routing_snapshot?.mission_id || null,
+      brief: [account, guidance, 'Account status: ' + state, 'Recent activity entries: ' + activity.length].join('\n\n'),
+      brief_sections: { account_name:account, where_this_stands:state, next_action:guidance },
+    };
+  }
   const briefInput = {
     prospect: bundle.prospect,
     company: bundle.company,
@@ -96,7 +106,9 @@ async function requestProspectBrief({
   let result = null;
 
   if (prospectId) {
-    result = await buildProspectBriefById({ prospectId, clientId, aoOwnerId });
+    result = await buildProspectBriefById({
+      prospectId, clientId, aoOwnerId, nonCall: source === 'ao_workspace_non_call',
+    });
   } else if (leadId) {
     result = await buildLeadBriefById({ leadId, aoOwnerId, clientId });
     if (result?.prospect_id) {

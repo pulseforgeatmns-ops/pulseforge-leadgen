@@ -73,6 +73,12 @@
       throw new Error('Workspace access changed.');
     }
     const result = await res.json().catch(() => null);
+    if (res.status === 409 && result?.code === 'AO_WORK_CHANGED') {
+      $('editor').close();
+      if (selected) chats.delete(selected.id);
+      await load();
+      throw new Error('Work changed');
+    }
     if (!res.ok || !result || result.error || result.ok === false) throw new Error('Request failed');
     return result;
   }
@@ -87,7 +93,11 @@
     if (editing) editing.inert = true;
     $('app').setAttribute('aria-busy','true');
     try { await fn(); }
-    catch {
+    catch (err) {
+      if (err.message === 'Work changed') {
+        if (data) notice('The account or conversation changed. Review the refreshed queue before continuing.');
+        return;
+      }
       if ($('editor').open) {
         $('editor').querySelector('[role=alert]').textContent = failure;
         $('editor').scrollTop = $('editor').scrollHeight;
@@ -224,7 +234,7 @@
     const status = a.review || human(s.current_status);
     const context = [contact.name,contact.role,contact.email].filter(Boolean).join(' · ');
     const timeline = d.history.map(h => section(esc([human(h.outcome || h.activity_type),fmt(h.occurredOn || h.occurredAt || h.created_at)].filter(Boolean).join(' · ')),h.notes || 'Activity recorded')).join('');
-    const next = human(s.next_action || a.action);
+    const next = d.call_prohibited ? 'Review non-call options' : human(s.next_action || a.action);
     return `<div class="between wrap"><h1>${esc(a.name)}</h1>${pill(status)}</div>
       <div class="columns account">
       <div class="stack">
@@ -241,7 +251,7 @@
         <section class="card stack"><h2>Account context</h2>
           ${section('Why this account',d.summary.why_account_matters || a.why || 'No background recorded yet.')}
           ${section('Approach',d.summary.recommended_angle)}
-          ${section('Suggested opener',d.open_task?.suggested_opener)}</section>
+          ${section('Suggested opener',!d.call_prohibited && d.open_task?.suggested_opener)}</section>
       </div>
       <section class="card stack"><h2>Activity</h2>${timeline || quiet('No activity recorded yet.')}</section></div>`;
   }
@@ -315,7 +325,7 @@
       await restore();
       // The established brief action binds the prospect before the first account question.
       if (selected && !t.session) await brief();
-      const result = await api('/max/ask', { message, session_id:t.session });
+      const result = await api('/max/ask', { message, session_id:t.session, prospect_id:selected?.id || null });
       if (!result.reply || !result.session_id || (t.session && result.session_id !== t.session)) {
         t.session = null;
         throw new Error();

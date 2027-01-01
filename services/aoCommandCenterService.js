@@ -96,7 +96,7 @@ async function fetchAssignedProspects({ clientId, aoUserId, db = pool }) {
         SELECT 1 FROM ao_routing_issue_flags f
         WHERE f.prospect_id = p.id::text
           AND f.tenant_id = p.client_id::text
-          AND f.ao_user_id = $2::text
+          AND f.ao_user_id = $2::integer::text
           AND f.created_at >= NOW() - INTERVAL '14 days'
       ) AS has_open_flag
     FROM prospects p

@@ -41,6 +41,7 @@ async function createAccountFlag({
   conversationId = null,
   sourceContext = {},
   skipNotification = false,
+  workspaceFlag = false,
   db = pool,
 }) {
   await runAoFlagBackfill(clientId, db).catch(err => {
@@ -90,7 +91,8 @@ async function createAccountFlag({
     clientId,
     prospectId,
     aoUserId,
-    activityType: 'flag_for_jake',
+    // The CRM activity constraint accepts help_requested. The canonical flag stays in ao_account_flags.
+    activityType: workspaceFlag ? 'help_requested' : 'flag_for_jake',
     outcome: String(reason).trim(),
     notes: trimmedNote || `Flagged for Jake — ${label}`,
     metadata: { flag_id: flag.id, conversation_id: conversationId || null },

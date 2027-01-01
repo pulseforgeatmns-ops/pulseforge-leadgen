@@ -7,6 +7,8 @@ const { accountIsActive } = require('../utils/aoCrmTypes');
 const { isAoEligibleForAssignment, isTransferredReviewAccount } = require('../utils/aoRosterOperational');
 const { AO_ACCOUNT_FLAG_REASONS } = require('../utils/aoAccountFlagTypes');
 
+const uuid = /^[a-f\d]{8}-(?:[a-f\d]{4}-){3}[a-f\d]{12}$/i;
+
 function enabled(req) {
   return process.env.PF_AO_WORKSPACE === '1' && getEffectiveActor(req)?.role === 'ao';
 }
@@ -70,7 +72,7 @@ function project(identity, crm, center) {
 
 // A user-initiated handoff to the local dialer. Never accept a number from the browser.
 async function dialTarget(db, identity, prospectId, assertAllowed, buildTelUrl) {
-  if (!/^[a-f\d]{8}-(?:[a-f\d]{4}-){3}[a-f\d]{12}$/i.test(prospectId)) return null;
+  if (!uuid.test(prospectId)) return null;
   const { clientId, aoUserId } = identity;
   const { rows } = await db.query(`
     SELECT p.phone, p.ao_current_status, p.advisory_stage, p.ao_review_bucket, p.ao_paused
@@ -96,6 +98,60 @@ function checkSession(req, res, next, profile) {
       (key !== undefined && key !== scopeKey(identity)) ||
       (req.method === 'POST' && !isAoEligibleForAssignment(profile))) return res.sendStatus(403);
   res.set('Cache-Control', 'private, no-store');
+  return next();
+}
+
+
+// A tab can stay open across reassignment, a new hold or a closed Max session.
+// Validate the live record before passing a workspace action to an existing handler.
+async function checkAccount(req, res, next, db) {
+  if (!req.headers['x-ao-workspace']) return next();
+  const route = req.route?.path;
+  const brief = route === '/api/max/prospect-brief';
+  const ask = route === '/api/max/ask';
+  const resume = route === '/api/max/conversations/:id';
+  if (!(brief || ask || resume || req.params.prospectId)) return next();
+
+  const { clientId, aoUserId } = scope(req);
+  const changed = () => res.status(409).json({ code:'AO_WORK_CHANGED' });
+  const sessionId = resume ? req.params.id : (ask || brief) && req.body?.session_id;
+  let id = req.params.prospectId || req.body?.prospect_id || null;
+  try {
+    if (sessionId) {
+      if (!uuid.test(sessionId)) return changed();
+      const { rows } = await db.query(`SELECT prospect_id FROM ao_max_sessions
+        WHERE id=$1 AND client_id=$2 AND ao_owner_id=$3 AND mode='conversation'
+          AND status IN ('active','reopened') AND completed=false`, [sessionId,clientId,aoUserId]);
+      if (!rows.length || (!resume && rows[0].prospect_id !== id)) return changed();
+      id = rows[0].prospect_id;
+    }
+    if (ask && !id) return next(); // General Max thread.
+    if (!uuid.test(id) || (ask && !sessionId)) return changed();
+    const { rows } = await db.query(`
+      SELECT p.ao_paused, p.ao_review_bucket, p.ao_current_status, p.advisory_stage,
+        p.ao_call_suppressed, p.is_synthetic, p.ao_outreach_review_required, p.client_id,
+        (SELECT t.id FROM ao_prospect_tasks t WHERE t.client_id=p.client_id
+          AND t.prospect_id=p.id AND t.assigned_ao_id=p.assigned_ao_id
+          AND t.status IN ('open','in_progress') ORDER BY t.created_at DESC LIMIT 1) AS task_id
+      FROM prospects p WHERE p.id=$1 AND p.client_id=$2 AND p.assigned_ao_id=$3
+        AND ${aoWorkingEligibilitySql('p')}`, [id,clientId,aoUserId]);
+    const row = rows[0];
+    if (!row || ((req.method === 'POST' || resume) &&
+        (!accountIsActive(row) || isTransferredReviewAccount(row)))) return changed();
+    if (route === '/api/crm/accounts/:prospectId/outcome' &&
+        (req.body?.task_id || null) !== row.task_id) return changed();
+    if (route === '/api/crm/accounts/:prospectId/followup/save') {
+      const snapshot = req.body?.input_snapshot;
+      if (snapshot?.accountId !== id || Number(snapshot.tenantId) !== clientId ||
+          Number(snapshot.assignedAoId) !== aoUserId) return changed();
+    }
+    req.aoWorkspace = {
+      callHeld: require('../utils/callEligibility').callProhibited(row) ||
+        !require('../utils/tenantPilotPolicy').decide(clientId,'outbound').allowed,
+    };
+  } catch {
+    return res.status(503).json({ error:'Account check unavailable' });
+  }
   return next();
 }
 
@@ -131,4 +187,4 @@ function mount(router, { requireAoRead, refreshAoSession, pool, aoCrm, aoCommand
     })));
 }
 
-module.exports = { enabled, mount, project, dialTarget, checkSession };
+module.exports = { enabled, mount, project, dialTarget, checkSession, checkAccount };

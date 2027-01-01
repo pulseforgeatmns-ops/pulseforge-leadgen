@@ -99,7 +99,7 @@ async function refreshAoSession(req, res, next) {
   } catch (err) {
     console.error('[ao] session refresh failed:', err.message);
   }
-  if (scoped) return workspace.checkSession(req, res, next, profile);
+  if (scoped) return workspace.checkSession(req, res, () => workspace.checkAccount(req, res, next, pool), profile);
   return next();
 }
 
@@ -195,6 +195,10 @@ router.get('/api/crm/accounts/:prospectId', requireAoRead, refreshAoSession, wra
     aoUserId: aoOwnerId,
   });
   if (!detail) return res.status(404).json({ error: 'Account not found' });
+  if (req.aoWorkspace?.callHeld) {
+    detail.contact.phone = null;
+    detail.call_prohibited = true;
+  }
   res.json(detail);
 }));
 
@@ -303,6 +307,7 @@ router.post('/api/crm/accounts/:prospectId/flag-for-jake', requireAoWrite, refre
     creatorRole: effective?.role === 'ao' ? 'ao' : req.user.role,
     sourceContext: provenance ? { impersonation: provenance } : {},
     skipNotification,
+    workspaceFlag: Boolean(req.aoWorkspace),
   });
   if (provenance) {
     await logImpersonationAction(req, { action: 'flag_for_jake', route: req.originalUrl });
@@ -852,7 +857,7 @@ router.post('/api/max/prospect-brief', requireAoWrite, refreshAoSession, wrapAoH
     clientId,
     prospectId: prospectId || null,
     leadId: leadId || null,
-    source,
+    source: req.aoWorkspace?.callHeld ? 'ao_workspace_non_call' : source,
   });
   return sendAoServiceResult(res, result, {
     errorBody: r => ({ error: r.error }),
