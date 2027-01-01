@@ -69,3 +69,57 @@ test('known Monid run recovery polls with GET, checks original input and zero co
   await assert.rejects(mod.exports.testLookup(endpoint,body,expiry,{query:blocked},async()=>{}, {resume:'known-run',save:blocked}),{code:'monid_cost_mismatch'});
   assert.equal(calls,3);
 });
+
+test('completed bound Monid search 404 is an empty candidate result, not an outage; ordinary 404 remains held',async()=>{
+  const fs=require('node:fs'),vm=require('node:vm'),{createRequire}=require('node:module');
+  const filename=require.resolve('../services/anchorMonidCandidate'),local=createRequire(filename),mod={exports:{}};
+  const endpoint='/free/people/search-by-description',body={description:'practice manager at Example Dental in Bedford, NH',limit:2};
+  const price={type:'PER_CALL',amount:{currency:'USD',value:0}};
+  const receipt={runId:'known-no-match',provider:'sft',endpoint,input:{body},status:'COMPLETED',price,
+    cost:{currency:'USD',value:0},providerResponse:{httpStatus:404,error:{error:{code:'not_found'}}},output:null};
+  let response=receipt,calls=0,reservations=0,saveCount=0;
+  const fetch=async(url,opts)=>{
+    calls++;
+    if(url.endsWith('/inspect'))return {status:200,json:async()=>({provider:'sft',endpoint,price})};
+    if(url.endsWith('/run')){
+      assert.equal(opts.method,'POST');
+      assert.equal(JSON.parse(opts.body).maxCost,0);
+      return {status:404,json:async()=>response};
+    }
+    assert.equal(url,'https://api.monid.ai/v1/runs/known-no-match');assert.equal(opts.method,'GET');
+    return {status:404,json:async()=>response};
+  };
+  const db={query:async(sql)=>{
+    if(sql.includes('count(*)'))return {rows:[{recent:0,daily:0}]};
+    if(sql.includes('INSERT INTO agent_log'))reservations++;
+    return {rowCount:1};
+  }};
+  vm.runInNewContext(fs.readFileSync(filename,'utf8')+'\nmodule.exports.testLookup=lookup;',{
+    module:mod,exports:mod.exports,process:{env:{ANCHOR_MONID_ENABLED:'true',ANCHOR_MONID_API_KEY:'monid_live_synthetic_only_0123456789'}},
+    AbortSignal,fetch,Date,require(id){
+      if(id==='../utils/anchorResearchProviderPause')return {assertResearchProviderAllowed(){}};
+      if(id==='./anchorTriggerEventResearchBudget')return {getResearchBudgetScope:()=>null};
+      if(id==='./scoutBoundedAcquisitionBudget')return {transaction:async(pool,fn)=>fn(pool)};
+      return local(id);
+    }
+  },{filename});
+  const expiry=new Date(Date.now()+60000).toISOString();
+  const result=await mod.exports.testLookup(endpoint,body,expiry,db,async()=>{}, {key:'synthetic',save:async id=>{assert.equal(id,receipt.runId);saveCount++;}});
+  assert.equal(result.noMatch,true);assert.equal(result.output.people.length,0);assert.equal(reservations,1);assert.equal(saveCount,1);assert.equal(calls,2);
+  const resume=()=>mod.exports.testLookup(endpoint,body,expiry,db,async()=>{}, {resume:receipt.runId});
+  assert.equal((await resume()).noMatch,true);
+  response={...receipt,cost:{currency:'USD',value:1}};
+  await assert.rejects(resume(),{code:'monid_cost_mismatch'});
+  response={...receipt,cost:undefined};
+  await assert.rejects(resume(),{code:'monid_missing_cost'});
+  response={...receipt,input:{body:{description:'other',limit:2}}};
+  await assert.rejects(resume(),{code:'monid_resume_mismatch'});
+  response={status:'COMPLETED',providerResponse:{httpStatus:404}};
+  await assert.rejects(resume(),{code:'monid_http_error'});
+  assert.equal(reservations,1);
+});
+test('new searches use a short vertical-specific query',()=>{
+  const {continuousSearchDescription}=require('../services/anchorMonidCandidate');
+  assert.equal(continuousSearchDescription({row:{vertical:'dental'},company:'Example Dental',city:'Bedford'}),'practice manager at Example Dental in Bedford, NH');
+  assert.equal(continuousSearchDescription({row:{vertical:'restaurant'},company:'Example Cafe',city:'Merrimack'}),'general manager at Example Cafe in Merrimack, NH');
+});

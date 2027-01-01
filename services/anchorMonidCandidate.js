@@ -38,6 +38,11 @@ function checkPrice(data, endpoint) {
     || !zero(price.amount, price.currency) || (price.flatFee ?? 0) !== 0)
     deny('monid_free_price_unconfirmed');
 }
+// A completed provider no-match is a candidate outcome, not an outage.
+function searchNoMatch(data){
+  return data?.provider==='sft'&&data.endpoint===SEARCH&&data.status==='COMPLETED'&&
+    data.providerResponse?.httpStatus===404&&data.providerResponse?.error?.error?.code==='not_found';
+}
 function runError(code,path,http,data){
   const stage=path==='run'?'submit':path==='inspect'?'inspect':'poll';
   const details={stage,http:Number.isInteger(http)?http:null};
@@ -62,6 +67,10 @@ async function exchange(path, payload, expiresAt, signal, key) {
     });
     const data=await res.json().catch(()=>null);
     if(![200,202].includes(res.status)){
+      // Monid can expose the upstream 404 as the HTTP response for a completed
+      // run. Only the explicit, bound search no-match envelope may proceed to
+      // lookup's run identity, input, price and billing checks.
+      if(res.status===404&&(path==='run'||path.startsWith('runs/'))&&searchNoMatch(data))return data;
       const code=res.status===429?'monid_rate_limited':res.status===408?'monid_run_timeout':
         res.status===403?'monid_scope_denied':'monid_http_error';
       runError(code,path,res.status,data);
@@ -125,6 +134,16 @@ async function lookup(endpoint, body, expiresAt, db, beforeRun, checkpoint) {
       .map(k => data.billing?.[k]).filter(v => v != null);
     if (!costs.every(v => zero(v, data.billing?.currency))) deny('monid_cost_mismatch');
     if (data.status === 'COMPLETED') {
+      if(searchNoMatch(data)){
+        if(require('../packages/acquisition-mission/DailyOutboundPolicy').hash(data.input?.body??null)!==
+          require('../packages/acquisition-mission/DailyOutboundPolicy').hash(body))deny('monid_resume_mismatch');
+        // The catalog exposes actual terminal cost as cost; the transport
+        // may additionally expose billing totals. Never accept a nonzero or
+        // absent terminal cost, and never reinterpret a bare 404.
+        if(data.cost!=null&&!zero(data.cost))deny('monid_cost_mismatch');
+        if(!costs.length&&!zero(data.cost))deny('monid_missing_cost');
+        return {id,output:{people:[]},noMatch:true};
+      }
       if (!costs.length) deny('monid_missing_cost');
       const status = data.providerResponse?.httpStatus;
       if (status === 404 && endpoint === ENRICH) return { id, output: null };
@@ -425,7 +444,7 @@ async function continuousCheckpoint(pool,b,candidate,step,options={}){
   const runKey=fitHash([task,'run']);
   const checkpoint={key:task,save:async runId=>{
     const saved=await pool.query("INSERT INTO acquisition_outbound_events(id,tenant_id,event_type,payload) VALUES($1,'10','anchor_continuous_monid_run',$2) ON CONFLICT DO NOTHING",
-      [runKey,{candidate,runId,researchId:b.researchId,grant:b.g.id,step,attempt}]);
+      [runKey,{candidate,runId,researchId:b.researchId,grant:b.g.id,step,attempt,...(step==='search'?{queryVersion:2}:{})}]);
     if(saved.rowCount!==1)deny('continuous_monid_run_conflict');
   }};
   if(options.resume){
@@ -433,7 +452,7 @@ async function continuousCheckpoint(pool,b,candidate,step,options={}){
     if(!found||found.candidate!==candidate||found.researchId!==b.researchId||
        (found.step&&found.step!==step)||(found.attempt&&found.attempt!==attempt)||
        !/^[a-zA-Z0-9_-]{1,100}$/.test(found.runId||''))deny('monid_resume_mismatch');
-    checkpoint.resume=found.runId;
+    checkpoint.resume=found.runId;checkpoint.queryVersion=found.queryVersion;
   }
   return {task,checkpoint};
 }
@@ -453,18 +472,33 @@ async function continuousEnrich(pool,expected,candidate,options){
   const out=await lookup(ENRICH,{firstName,lastName,companyDomain:b.employer},b.g.expiresAt,pool,before,checkpoint);
   return {email:require('./anchorContactPolicy').address(b,person,out.output),runId:out.id};
 }
+// Short, sector-specific descriptions reduce search timeouts and preserve
+// exact official company/location corroboration after candidate discovery.
+function continuousSearchDescription(b){
+  const titles={restaurant:'general manager',school:'facilities manager',campus:'facilities manager',
+    daycare:'center director',childcare:'center director',early_learning:'center director',
+    dental:'practice manager',medical:'practice manager',law_firm:'office manager',
+    cpa:'office manager',property_manager:'property manager',str_manager:'property manager',
+    dealership:'general manager',warehouse:'facilities manager',manufacturer:'facilities manager'};
+  const title=titles[b.row.vertical]||'office manager';
+  return title+' at '+b.company+' in '+b.city+', NH';
+}
 async function continuousSearch(pool,expected,candidate,options){
   const b=await continuousBinding(pool,expected,candidate,'search');
   if(b.r.contact?.person)deny('continuous_search_scope');
   const {task,checkpoint}=await continuousCheckpoint(pool,b,candidate,'search',options);
-  const out=await lookup(SEARCH,{description:'Current facilities manager, purchasing manager, office manager or operations director at '+b.company+' ('+b.domain+') in '+b.city+', NH',limit:2},
+  // Resume the original exact input for known historical checkpoints; never
+  // resubmit it. New independent candidates receive the shorter query.
+  const oldDescription='Current facilities manager, purchasing manager, office manager or operations director at '+b.company+' ('+b.domain+') in '+b.city+', NH';
+  const description=options?.resume&&checkpoint.queryVersion!==2?oldDescription:continuousSearchDescription(b);
+  const out=await lookup(SEARCH,{description,limit:2},
     b.g.expiresAt,pool,async()=>{await continuousBinding(pool,expected,candidate,'search');if(!await require('./anchorContinuousWorker').clear(pool,b.row))deny('continuous_suppression');if(!checkpoint.resume)await b.G.reserve(pool,expected,'monid_search',task);},
     checkpoint);
   if(!Array.isArray(out.output?.people)||out.output.people.length>2)deny('continuous_search_response');
   const result=require('./anchorBuyerRole').evaluate(b,out.output.people);
   // Provider-only suggestions are queued for independent official role review.
   // They do not become an admitted contact.
-  return {suggestion:result.person,conflict:result.conflict,runId:out.id};
+  return {suggestion:result.person,conflict:result.conflict,runId:out.id,noMatch:out.noMatch===true};
 }
 async function continuousVerify(pool,expected,candidate){
   const b=await continuousBinding(pool,expected,candidate,'verify'),email=b.k.email;
@@ -499,3 +533,5 @@ async function continuousVerify(pool,expected,candidate){
 module.exports.continuousEnrich=continuousEnrich;
 module.exports.continuousSearch=continuousSearch;
 module.exports.continuousVerify=continuousVerify;
+
+module.exports.continuousSearchDescription=continuousSearchDescription;
