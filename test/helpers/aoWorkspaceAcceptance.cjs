@@ -71,6 +71,7 @@ async function run() {
     assert.deepEqual(view.accounts.map(a=>a.id).sort(),[ids.p1,ids.p2]);
     const first = view.accounts.find(a=>a.id===ids.p1);
     assert.ok(first.task);
+    assert.equal(view.accounts.find(a=>a.id===ids.p2).action,'Review non-call options');
     const account = id => 'crm/accounts/'+id;
     const phone = id => 'workspace/accounts/'+id+'/phone';
     const brief = id => ({prospect_id:id,source:'crm_card_brief_button'});

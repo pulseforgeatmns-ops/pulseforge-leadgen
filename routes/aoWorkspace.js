@@ -39,13 +39,19 @@ function project(identity, crm, center) {
   const ranks = new Map(center.sections.priority_accounts.filter(mine).map((row, i) =>
     [row.prospect_id, { order: i, owner: row.next_action_owner, action: row.recommended_first_action }]));
   const active = crm.summary.ao_queue_eligible === true;
-  const accounts = crm.sections.my_accounts.filter(mine).map(row => {
+  // A reassignment between the two reads must not revive an old CRM snapshot.
+  const latest = center.workspaceAccounts;
+  const accounts = crm.sections.my_accounts.filter(row =>
+    mine(row) && (!latest || latest.has(row.prospect_id))).map(row => {
+    const restriction = latest?.get(row.prospect_id);
+    const callHeld = restriction?.callHeld === true;
     const rank = ranks.get(row.prospect_id);
     const available = active && !isTransferredReviewAccount(row) &&
       accountIsActive({ ao_current_status: row.current_status, ao_paused: row.ao_paused });
     return {
-      id: row.prospect_id, name: row.company_name, segment: row.segment, status: row.current_status,
-      action: row.next_action || rank?.action || null, due: row.next_action_date,
+      id: row.prospect_id, name: row.company_name, segment: row.segment, status: callHeld && row.current_status === 'ready_to_call' ? 'call_restricted' : row.current_status,
+      action: callHeld && (!row.next_action || /call/i.test(row.next_action))
+        ? 'Review non-call options' : row.next_action || rank?.action || null, due: row.next_action_date,
       overdue: !!row.overdue, today: !!row.due_today, help: row.help_requested,
       why: row.why_account_matters || row.recommended_angle, note: row.latest_note_preview,
       task: row.open_task_id, available, review: row.transferred_review_label,
@@ -55,7 +61,7 @@ function project(identity, crm, center) {
   const order = id => ranks.get(id)?.order ?? Infinity;
   const queue = [...new Set(crm.sections.today_queue.filter(mine).map(r => r.prospect_id))]
     .filter(id => {
-      const owner = ranks.get(id)?.owner;
+      const owner = latest?.get(id)?.owner ?? ranks.get(id)?.owner;
       return byId.get(id)?.available && (!owner || owner === 'ao' || String(owner) === String(aoUserId));
     }).sort((a, b) => order(a) - order(b));
   const conversations = center.sections.conversations_to_continue
@@ -100,7 +106,6 @@ function checkSession(req, res, next, profile) {
   res.set('Cache-Control', 'private, no-store');
   return next();
 }
-
 
 // A tab can stay open across reassignment, a new hold or a closed Max session.
 // Validate the live record before passing a workspace action to an existing handler.
@@ -178,7 +183,7 @@ function mount(router, { requireAoRead, refreshAoSession, pool, aoCrm, aoCommand
 
   router.get('/api/workspace', requireAoRead, refreshAoSession, read(async (_req, identity) => {
     const crm = await aoCrm.getAoCrmDashboard(identity);
-    const center = await aoCommandCenter.getCommandCenter({ ...identity, date: crm.date });
+    const center = await aoCommandCenter.getCommandCenter({ ...identity, date: crm.date, forWorkspace:true });
     return project(identity, crm, center);
   }));
   router.get('/api/workspace/accounts/:id/phone', requireAoRead, refreshAoSession,

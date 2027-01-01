@@ -52,6 +52,12 @@ function fixture() {
     if (url.endsWith('/conversations/s1')) return json({conversation:{session_id:'s1',prospect_id:'p1',status:'active',messages:[{role:'max',content:'Office renewal'}]}});
     if (url.endsWith('/max/ask')) return json({session_id:body.session_id,reply:'Ask about their current provider.'});
     if (url.endsWith('/outcome')) {
+      if (body.notes === 'reassigned') {
+        data.accounts = data.accounts.filter(a=>a.id!==id);
+        data.queue = data.queue.filter(k=>k!==id);
+        data.conversations = data.conversations.filter(c=>c.id!==id);
+        return res.writeHead(409).end('{"code":"AO_WORK_CHANGED"}');
+      }
       if (body.notes === 'fail') return res.writeHead(503).end('{"error":"private DB error"}');
       data.queue = data.queue.filter(k=>k!==id);
       return json({ok:true});
@@ -112,6 +118,7 @@ test('AO workspace on desktop, tablet and phone with isolated CRM and Max respon
   assert.equal(await page.evaluate(()=>document.querySelectorAll('main img').length),0);
   await type('#prompt','Who should I ask for?'); await click('#ask .primary');
   assert.equal(posts.at(-1).body.session_id,'s0');
+  assert.equal(posts.at(-1).body.prospect_id,'p0');
   await click('#thread '+act('chat'));
  await click(act('dial')); assert.match(await text('#notice'),/unavailable/);
   await click(act('outcome')); await checkWidth();
@@ -144,6 +151,17 @@ test('AO workspace on desktop, tablet and phone with isolated CRM and Max respon
   assert.match(await text('#preview'),/Hello Alex/);
   await click('#confirm'); assert.match(posts.at(-1).url,/p1\/followup\/save$/);
   assert.equal(posts.at(-1).body.input_snapshot.accountId,'p1');
+  await click('.hero [data-act=open]');
+  await click(act('outcome'));
+  await type('[name=notes]','reassigned');
+  await page.evaluate(()=>{
+    document.querySelector('[name=outcome]').value='interested';
+    document.querySelector('[name=next_action]').value='follow_up';
+  });
+  await click('#confirm');
+  assert.match(await text('#notice'),/account or conversation changed/);
+  assert.doesNotMatch(await text('main'),/Elm Street Offices|reassigned/);
+  assert.equal(await page.evaluate(()=>document.querySelector('dialog').open),false);
   await resize(320,640); await checkWidth();
   await click(act('queue'));
   await click('[data-id=p2]');

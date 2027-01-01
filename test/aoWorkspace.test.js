@@ -111,3 +111,18 @@ test('manual dialer checks current assignment, tenant, outreach eligibility and 
   }
   assert.equal(calls,1);
 });
+
+test('a call hold keeps the account visible but removes phone recommendations, including unranked work', () => {
+  const [crm,center] = sources();
+  crm.sections.my_accounts[1].next_action = 'call';
+  center.sections.priority_accounts = [];
+  center.workspaceAccounts = new Map([
+    ['B',{owner:'ao',callHeld:true}],['G',{owner:'manager',callHeld:false}],
+  ]);
+  const result = project(identity,crm,center);
+  assert.deepEqual(result.accounts.map(a=>a.id),['B','G']);
+  assert.deepEqual(result.queue,['B']);
+  assert.equal(result.accounts[0].action,'Review non-call options');
+  assert.equal(result.accounts[0].status,'call_restricted');
+  assert.equal(result.conversations.some(c=>c.id==='A'),false);
+});
