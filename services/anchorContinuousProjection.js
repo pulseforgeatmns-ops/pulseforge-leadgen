@@ -6,7 +6,8 @@ const {GovernedOutboundStore}=require('./governedOutboundStore');
 const R=require('./anchorRampGrant');
 const G=require('./anchorContinuousGrant');
 const eventList=['anchor_continuous_discovered','anchor_continuous_research_result','anchor_continuous_contact_result',
-  'anchor_continuous_verification_result','anchor_continuous_prepared','anchor_continuous_hold'];
+  'anchor_continuous_verification_result','anchor_continuous_prepared','anchor_continuous_hold',
+  'anchor_continuous_contact_claim','anchor_continuous_contact_resume_claim','anchor_continuous_contact_failure','anchor_continuous_monid_run'];
 async function readEvents(db){
   return (await db.query(`SELECT id,event_type,payload,created_at FROM acquisition_outbound_events
     WHERE tenant_id='10' AND event_type=ANY($1::text[]) ORDER BY created_at,id`,[eventList])).rows;
@@ -80,30 +81,50 @@ async function followups(db,g,windows){
   return out;
 }
 function stageCounts(events){
-  const candidates=new Map(),holds={};
+  const candidates=new Map(),holds={},pending={};
+  const count=(bucket,reason)=>{bucket[reason]=(bucket[reason]||0)+1;};
   for(const e of events){
     const p=e.payload;if(!p?.candidate)continue;
     const c=candidates.get(p.candidate)||{};
-    c[e.event_type]=p;candidates.set(p.candidate,c);
+    c[e.event_type]=e;candidates.set(p.candidate,c);
   }
   let discovered=0,researched=0,qualified=0,identified=0,verificationReady=0,verified=0,prepared=0;
   for(const c of candidates.values()){
     if(c.anchor_continuous_discovered)discovered++;
-    const r=c.anchor_continuous_research_result,k=c.anchor_continuous_contact_result,v=c.anchor_continuous_verification_result;
+    const re=c.anchor_continuous_research_result,ke=c.anchor_continuous_contact_result,ve=c.anchor_continuous_verification_result;
+    const r=re?.payload,k=ke?.payload?.researchId===re?.id?ke?.payload:null;
+    const v=ve?.payload?.contactId===ke?.id&&k?ve?.payload:null;
     if(r){researched++;if(r.business==='qualified')qualified++;}
-    if(k?.person)identified++;
+    if(r?.business==='qualified'&&(r.contact?.person||k?.person))identified++;
     if(k?.email&&!v)verificationReady++;
     if(v?.status==='verified')verified++;
-    if(c.anchor_continuous_prepared)prepared++;
-    const reason=c.anchor_continuous_hold?.reason||v?.reason||k?.reason||r?.reason;
-    if(reason&&!c.anchor_continuous_prepared&&!v?.verifiedAt)holds[reason]=(holds[reason]||0)+1;
+    if(c.anchor_continuous_prepared){prepared++;continue;}
+    const h=c.anchor_continuous_hold,f=c.anchor_continuous_contact_failure;
+    // A completed stage supersedes only the relevant earlier hold. Never use a
+    // successful business's explanatory text as a contact failure.
+    const unresolved=[h,f].filter(e=>e?.payload?.reason&&
+      (!re||!e.payload.researchId||e.payload.researchId===re.id)&&
+      (!re||Date.parse(e.created_at)>=Date.parse(re.created_at))&&
+      (!k||Date.parse(e.created_at)>Date.parse(ke.created_at))&&
+      (!v||Date.parse(e.created_at)>Date.parse(ve.created_at)))
+      .sort((a,b)=>Date.parse(b.created_at)-Date.parse(a.created_at))[0]?.payload.reason;
+    if(v?.status==='verified'){count(pending,'preparation_pending');continue;}
+    if(unresolved){count(holds,unresolved);continue;}
+    if(r&&r.business!=='qualified'){count(holds,r.reason||'business_evidence_missing');continue;}
+    if(v?.reason){count(holds,v.reason);continue;}
+    if(r?.business==='qualified'){
+      if(k?.email)count(pending,'verification_pending');
+      else if(r.contact?.person||k?.person)count(pending,'direct_address_missing');
+      else if(k?.reason==='conflicting_identities'||r.contact?.reason==='conflicting_identities')count(holds,'conflicting_identities');
+      else count(pending,'decision_maker_pending');
+    }
   }
-  return {discovered,researched,qualified,identified,verificationReady,verified,prepared,holds};
+  return {discovered,researched,qualified,identified,verificationReady,verified,prepared,holds,pending};
 }
 async function status(db){
-  const stages=stageCounts(await readEvents(db));
+  const stages=stageCounts(await readEvents(db)),authorization=await G.summary(db);
   let g;
-  try{g=await getRamp(db);}catch(e){if(!e.code)throw e;return {mode:'review_only',stages,hold:e.code};}
+  try{g=await getRamp(db);}catch(e){if(!e.code)throw e;return {mode:'review_only',stages,authorization,hold:e.code};}
   const available=await ready(db,g);
   const args={now:g.now.toISOString(),scope:g.scope,usage:g.usage,ready:available,verificationReady:stages.verificationReady};
   const forecastDays=forecast(args).windows;
@@ -113,7 +134,7 @@ async function status(db){
   const providerCapacity={};
   if(grant)for(const p of Object.keys(require('./anchorContinuousPolicy').providerCaps))
     providerCapacity[p]=(await G.counts(db,grant,p)).remaining;
-  return {mode:grant?'active':'review_only',demand,stages,providerCapacity,
+  return {mode:grant?'active':'review_only',demand,stages,providerCapacity,authorization,
     ramp:{stage:g.usage.stage,today:g.usage.today,total:g.usage.total,remaining:g.usage.remaining,spacing:g.usage.spacing,stop:g.usage.stop,
       expiresAt:g.scope.expiresAt}};
 }

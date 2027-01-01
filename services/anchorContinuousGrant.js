@@ -6,7 +6,9 @@ const fresh=require('../utils/freshConfirmation');
 const policy=require('./anchorContinuousPolicy');
 const FROM='16ef47edfd5d71cf3c70f7ab89fc45b7f46de9dc';
 const PURPOSE='anchor_continuous_v1';
+const RECOVERY_FROM='94f9c624f1a39ac276a87e3f9a72738a674e98e2';
 const releaseKey=hash([PURPOSE,FROM,'10','release']);
+const recoveryKey=hash([PURPOSE,RECOVERY_FROM,'10','release']);
 const event='anchor_continuous_release';
 const grantEvent='anchor_continuous_grant';
 const revokeEvent='anchor_continuous_revoked';
@@ -14,7 +16,14 @@ const parent=()=>require('./anchorPairResume');
 const I=()=>require('./anchorInventoryWorker');
 const R=()=>require('./anchorRampGrant');
 const typed=async(db,id,type)=>(await db.query("SELECT id,event_type,payload,created_at FROM acquisition_outbound_events WHERE tenant_id='10' AND id=$1 AND event_type=$2",[id,type])).rows[0];
-const receipt=async db=>(await typed(db,releaseKey,event))?.payload;
+const originalReceipt=async db=>(await typed(db,releaseKey,event))?.payload;
+// Preserve the original transfer byte-for-byte. A new revision is not authorized until
+// a fresh manager confirmation binds the recovery release to that exact revision.
+async function receipt(db,revision=process.env.RENDER_GIT_COMMIT){
+  const original=await originalReceipt(db);
+  return original?.to===RECOVERY_FROM&&revision&&revision!==RECOVERY_FROM
+    ? (await typed(db,recoveryKey,event))?.payload : original;
+}
 async function latest(db){
   return (await db.query("SELECT id,event_type,payload,created_at FROM acquisition_outbound_events WHERE tenant_id='10' AND event_type=ANY($1::text[]) ORDER BY created_at DESC,id DESC LIMIT 1",[[grantEvent,revokeEvent]])).rows[0];
 }
@@ -25,11 +34,17 @@ async function parentBinding(db,revision){
   const ramp=R().validate(r,await parent().bound(db,r,FROM,'ramp'),now);
   const inventory=I().validateEvent(i,await parent().bound(db,i,FROM,'inventory'),now);
   need(revision!==FROM&&/^[a-f0-9]{40}$/.test(revision),'continuous_revision');
-  return {ramp:r.id,inventory:i.id,rampEnd:ramp.expiresAt,inventoryEnd:inventory.expiresAt,
+  const base={ramp:r.id,inventory:i.id,rampEnd:ramp.expiresAt,inventoryEnd:inventory.expiresAt,
     sender:ramp.sender,parentHash:hash(old),from:FROM,to:revision,tenant:'10',actor:'33',purpose:PURPOSE};
+  const prior=await originalReceipt(db);
+  if(prior?.to===RECOVERY_FROM&&revision!==RECOVERY_FROM){
+    need(hash(prior)===hash({...base,to:RECOVERY_FROM}),'continuous_recovery_parent');
+    return {...base,from:RECOVERY_FROM,parentHash:hash(prior)};
+  }
+  return base;
 }
 async function bound(db,row,revision,kind){
-  const release=await receipt(db),expected=await parentBinding(db,revision);
+  const release=await receipt(db,revision),expected=await parentBinding(db,revision);
   need(release&&hash(release)===hash(expected)&&release[kind]===row.id,'anchor_release_not_confirmed');
   return parent().bound(db,row,FROM,kind);
 }
@@ -59,7 +74,7 @@ async function approve(pool,actor,request){
     await require('./scoutQueueAdmission').operator(db,actor.id,actor.role);
     const {revision,now}=await I().context(db);
     const release=await parentBinding(db,revision),prior=await latest(db);
-    const saved=await receipt(db);
+    const saved=await receipt(db,revision);
     need(!saved||hash(saved)===hash(release),'continuous_release_changed');
     need(!revoke||prior?.event_type===grantEvent,'continuous_inactive');
     const scope={...release,catalog:require('./anchorV3').DIGEST,autoAdmit:!revoke,
@@ -68,14 +83,14 @@ async function approve(pool,actor,request){
     const id=hash(scope);
     if(!confirmed)return {plan:scope,planHash:id};
     need(request.planHash===id&&await fresh.consume(db,{userId:actor.id,sessionId:actor.sessionId,purpose:PURPOSE,planHash:id}),'continuous_confirmation');
-    if(!saved)need((await db.query("INSERT INTO acquisition_outbound_events(id,tenant_id,event_type,payload) VALUES($1,'10',$2,$3) ON CONFLICT DO NOTHING",[releaseKey,event,release])).rowCount===1,'continuous_release_conflict');
+    if(!saved)need((await db.query("INSERT INTO acquisition_outbound_events(id,tenant_id,event_type,payload) VALUES($1,'10',$2,$3) ON CONFLICT DO NOTHING",[release.from===RECOVERY_FROM?recoveryKey:releaseKey,event,release])).rowCount===1,'continuous_release_conflict');
     need((await db.query("INSERT INTO acquisition_outbound_events(id,tenant_id,event_type,payload) VALUES($1,'10',$2,$3) ON CONFLICT DO NOTHING",[id,scope.type,scope])).rowCount===1,'continuous_grant_conflict');
     return {id,active:!revoke};
   });
 }
 async function current(db){
   const {revision,now}=await I().context(db),row=await latest(db),scope=row?.payload;
-  const expected=await parentBinding(db,revision),saved=await receipt(db);
+  const expected=await parentBinding(db,revision),saved=await receipt(db,revision);
   need(row?.event_type===grantEvent&&row.id===hash(scope)&&scope.type===grantEvent&&scope.autoAdmit===true&&
     scope.research===true&&scope.maxSpendUsd===0&&scope.catalog===require('./anchorV3').DIGEST&&saved&&
     hash(saved)===hash(expected)&&Object.keys(expected).every(k=>scope[k]===expected[k])&&
@@ -84,6 +99,12 @@ async function current(db){
   const expiresAt=new Date(Math.min(Date.parse(scope.rampEnd),Date.parse(scope.inventoryEnd))).toISOString();
   need(Date.parse(expiresAt)>now,'continuous_expired');
   return {id:row.id,scope,now,expiresAt,createdAt:new Date(row.created_at).toISOString()};
+}
+async function summary(db){
+  const row=await latest(db),p=row?.payload;
+  if(!p||row.id!==hash(p)||!p.providerAccounts)return null;
+  const previous=Object.fromEntries(['exa','parallel','bouncer'].map(k=>[k,p.providerAccounts[k]?.credits??0]));
+  return {previous,confirmedAt:new Date(row.created_at).toISOString(),revision:p.to,active:row.event_type===grantEvent};
 }
 async function counts(db,grant,provider){
   const {rows:[u]}=await db.query(`SELECT
@@ -123,4 +144,4 @@ async function hold(db,grant,provider,reason){
   await db.query("INSERT INTO acquisition_outbound_events(id,tenant_id,event_type,payload) VALUES($1,'10','anchor_continuous_provider_hold',$2) ON CONFLICT DO NOTHING",
     [hash([PURPOSE,grant,provider,'hold']),{grant,provider,reason}]);
 }
-module.exports={FROM,PURPOSE,receipt,bound,approve,current,counts,reserve,accounts,hold};
+module.exports={FROM,RECOVERY_FROM,PURPOSE,receipt,bound,approve,current,summary,counts,reserve,accounts,hold};
