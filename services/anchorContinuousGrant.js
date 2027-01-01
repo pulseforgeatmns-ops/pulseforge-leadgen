@@ -7,8 +7,10 @@ const policy=require('./anchorContinuousPolicy');
 const FROM='16ef47edfd5d71cf3c70f7ab89fc45b7f46de9dc';
 const PURPOSE='anchor_continuous_v1';
 const RECOVERY_FROM='94f9c624f1a39ac276a87e3f9a72738a674e98e2';
+const CONTACT_RECOVERY_FROM='a0b04cf25411fb16fb15f65ea895059fa2a0e708';
 const releaseKey=hash([PURPOSE,FROM,'10','release']);
 const recoveryKey=hash([PURPOSE,RECOVERY_FROM,'10','release']);
+const contactRecoveryKey=hash([PURPOSE,CONTACT_RECOVERY_FROM,'10','release']);
 const event='anchor_continuous_release';
 const grantEvent='anchor_continuous_grant';
 const revokeEvent='anchor_continuous_revoked';
@@ -21,8 +23,10 @@ const originalReceipt=async db=>(await typed(db,releaseKey,event))?.payload;
 // a fresh manager confirmation binds the recovery release to that exact revision.
 async function receipt(db,revision=process.env.RENDER_GIT_COMMIT){
   const original=await originalReceipt(db);
-  return original?.to===RECOVERY_FROM&&revision&&revision!==RECOVERY_FROM
-    ? (await typed(db,recoveryKey,event))?.payload : original;
+  if(original?.to!==RECOVERY_FROM||!revision||revision===RECOVERY_FROM)return original;
+  const recovery=(await typed(db,recoveryKey,event))?.payload;
+  return recovery?.to===CONTACT_RECOVERY_FROM&&revision!==CONTACT_RECOVERY_FROM
+    ? (await typed(db,contactRecoveryKey,event))?.payload : recovery;
 }
 async function latest(db){
   return (await db.query("SELECT id,event_type,payload,created_at FROM acquisition_outbound_events WHERE tenant_id='10' AND event_type=ANY($1::text[]) ORDER BY created_at DESC,id DESC LIMIT 1",[[grantEvent,revokeEvent]])).rows[0];
@@ -39,7 +43,13 @@ async function parentBinding(db,revision){
   const prior=await originalReceipt(db);
   if(prior?.to===RECOVERY_FROM&&revision!==RECOVERY_FROM){
     need(hash(prior)===hash({...base,to:RECOVERY_FROM}),'continuous_recovery_parent');
-    return {...base,from:RECOVERY_FROM,parentHash:hash(prior)};
+    const next={...base,from:RECOVERY_FROM,parentHash:hash(prior)};
+    const recovery=(await typed(db,recoveryKey,event))?.payload;
+    if(recovery?.to===CONTACT_RECOVERY_FROM&&revision!==CONTACT_RECOVERY_FROM){
+      need(hash(recovery)===hash({...next,to:CONTACT_RECOVERY_FROM}),'continuous_contact_recovery_parent');
+      return {...next,from:CONTACT_RECOVERY_FROM,parentHash:hash(recovery)};
+    }
+    return next;
   }
   return base;
 }
@@ -83,7 +93,7 @@ async function approve(pool,actor,request){
     const id=hash(scope);
     if(!confirmed)return {plan:scope,planHash:id};
     need(request.planHash===id&&await fresh.consume(db,{userId:actor.id,sessionId:actor.sessionId,purpose:PURPOSE,planHash:id}),'continuous_confirmation');
-    if(!saved)need((await db.query("INSERT INTO acquisition_outbound_events(id,tenant_id,event_type,payload) VALUES($1,'10',$2,$3) ON CONFLICT DO NOTHING",[release.from===RECOVERY_FROM?recoveryKey:releaseKey,event,release])).rowCount===1,'continuous_release_conflict');
+    if(!saved)need((await db.query("INSERT INTO acquisition_outbound_events(id,tenant_id,event_type,payload) VALUES($1,'10',$2,$3) ON CONFLICT DO NOTHING",[release.from===CONTACT_RECOVERY_FROM?contactRecoveryKey:release.from===RECOVERY_FROM?recoveryKey:releaseKey,event,release])).rowCount===1,'continuous_release_conflict');
     need((await db.query("INSERT INTO acquisition_outbound_events(id,tenant_id,event_type,payload) VALUES($1,'10',$2,$3) ON CONFLICT DO NOTHING",[id,scope.type,scope])).rowCount===1,'continuous_grant_conflict');
     return {id,active:!revoke};
   });
@@ -144,4 +154,4 @@ async function hold(db,grant,provider,reason){
   await db.query("INSERT INTO acquisition_outbound_events(id,tenant_id,event_type,payload) VALUES($1,'10','anchor_continuous_provider_hold',$2) ON CONFLICT DO NOTHING",
     [hash([PURPOSE,grant,provider,'hold']),{grant,provider,reason}]);
 }
-module.exports={FROM,RECOVERY_FROM,PURPOSE,receipt,bound,approve,current,summary,counts,reserve,accounts,hold};
+module.exports={FROM,RECOVERY_FROM,CONTACT_RECOVERY_FROM,PURPOSE,receipt,bound,approve,current,summary,counts,reserve,accounts,hold};
