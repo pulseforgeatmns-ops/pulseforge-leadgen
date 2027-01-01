@@ -31,7 +31,7 @@ function syntheticCatalog(t){
   t.after(()=>{if(old)require.cache[filename]=old;else delete require.cache[filename];});
 }
 
-test('new public business through reserved verification, CRM, READY, replay and shadow without sending',
+test('saved qualified business recovers failed contact, transfers release, reserves verification, CRM, READY and shadow without sending',
   {skip:process.env.ANCHOR_OUTBOUND_TEST_POSTGRES!=='true',timeout:120000},async t=>{
   const pg=await startDisposablePostgres('anchor-continuous-handoff-');
   const pool=new Pool({connectionString:pg.connectionString,max:12});
@@ -43,7 +43,7 @@ test('new public business through reserved verification, CRM, READY, replay and 
   syntheticCatalog(t);
   const at='2026-10-19T16:00:00Z',now=Date.parse(at);
   t.mock.timers.enable({apis:['Date'],now});
-  const env={ANCHOR_RESEARCH_PROVIDERS_PAUSED:'true',ANCHOR_GOVERNED_OUTBOUND_ENABLED:'true',BOUNCER_ENABLED:'true',BOUNCER_API_KEY:'synthetic-test'};
+  const env={ANCHOR_RESEARCH_PROVIDERS_PAUSED:'true',ANCHOR_GOVERNED_OUTBOUND_ENABLED:'true',BOUNCER_ENABLED:'true',BOUNCER_API_KEY:'synthetic-test',ANCHOR_MONID_ENABLED:'true',EXA_API_KEY:'synthetic-test'};
   for(const [key,value] of Object.entries(env)){
     const old=process.env[key];process.env[key]=value;
     t.after(()=>{if(old===undefined)delete process.env[key];else process.env[key]=old;});
@@ -72,7 +72,8 @@ test('new public business through reserved verification, CRM, READY, replay and 
   const original={type:'anchor_inventory_approved',scope:I.bounds({startsAt:scope.startsAt,expiresAt:scope.expiresAt,revision:G.FROM,actorId:'33'})};
   const inventory={id:hash(original),event_type:original.type,payload:original};
   const prior={to:G.FROM,ramp:ramp.id,inventory:inventory.id},before=hash([prior,ramp,inventory]);
-  t.mock.method(I,'context',async()=>({revision:'a'.repeat(40),now}));
+  let revision=G.RECOVERY_FROM;
+  t.mock.method(I,'context',async()=>({revision,now}));
   t.mock.method(I,'last',async()=>inventory);
 
   t.mock.method(pair,'receipt',async()=>prior);
@@ -89,13 +90,25 @@ test('new public business through reserved verification, CRM, READY, replay and 
   const {planHash}=await G.approve(pool,actor,request);
   await G.approve(pool,actor,{...request,planHash});
   await pool.query("UPDATE acquisition_outbound_events SET created_at=$1 WHERE id=$2",[at,planHash]);
-  const g=await G.current(pool);
+  let g=await G.current(pool);
+  const originalRelease=await G.receipt(pool,revision),originalGrant=hash(g.scope);
   const page={sourceUrl:'https://example-dental.test/',capturedAt:new Date(now).toISOString(),
     html:'<html><head><title>Example Dental</title></head><body><h1>Example Dental</h1><p>42 Main Street, Bedford, NH 03110</p><p>New patients and dental services</p><p>Office hours Thursday: 8:00 AM to 7:00 PM</p><article><h3>Jane Sample</h3><p>Practice Manager</p><p>jsample@example-dental.test</p></article></body></html>'};
-  const rows=S.discoveredRows(page,'Bedford','dental');assert.equal(rows.length,1);
+  const initial={...page,html:page.html.replace('<p>jsample@example-dental.test</p>','')};
+  const rows=S.discoveredRows(initial,'Bedford','dental');assert.equal(rows.length,1);
   const row=rows[0],candidate=S.stableCandidate(row);
-  await worker.write(pool,candidate,'discovered',null,{grant:g.id,row,sourceUrl:page.sourceUrl,proof:S.pageProof(page)});
-  t.mock.method(require('../services/anchorSearchHttp'),'capture',async()=>page);
+  await worker.write(pool,candidate,'discovered',null,{grant:g.id,row,sourceUrl:initial.sourceUrl,proof:S.pageProof(initial)});
+  let fallbackCalls=0,monidAttempts=0;
+  const net=require('../services/anchorSearchHttp');
+  t.mock.method(net,'capture',async(_web,url)=>url.endsWith('/staff')?{...page,sourceUrl:url}:initial);
+  t.mock.method(net,'search',async(provider,domain,company,city,web,request,person)=>{
+    assert.equal(provider,'exa');assert.equal(person,'Jane Sample');fallbackCalls++;
+    assert.equal((await G.counts(pool,g,'exa')).remaining,0);
+    return ['https://example-dental.test/staff'];
+  });
+  t.mock.method(require('../services/anchorMonidCandidate'),'continuousEnrich',async()=>{
+    monidAttempts++;throw Object.assign(Error('synthetic ambiguous rejection'),{code:'monid_http_error'});
+  });
   t.mock.method(require('../services/anchorInventory'),'inventory',async()=>[]);
   await pool.query('CREATE TABLE scout_unenriched(id int,client_id int)');
   t.mock.method(require('../services/anchorReleaseTransfer'),'bound',async()=>G.FROM);
@@ -109,6 +122,35 @@ test('new public business through reserved verification, CRM, READY, replay and 
   const missing=S.qualify(row,[altered],now);
   assert.throws(()=>prep.reviewCopy(require('../services/anchorV3').catalog(),row,missing,missing.contact),{code:'continuous_copy_field_review'});
   assert.equal((await worker.cycle(pool,g)).step,'research');
+  assert.equal((await worker.cycle(pool,g)).step,'contact');
+  const beforeRecovery=await P.readEvents(pool);
+  assert.equal(P.stageCounts(beforeRecovery).qualified,1);
+  assert.equal(P.stageCounts(beforeRecovery).holds.monid_http_error,1);
+  assert.equal(monidAttempts,1);
+  // The original, opaque submission failure is never retried. Only a new,
+  // manager-bound recovery release with an explicit free Exa balance can
+  // recover the already-qualified candidate through an official page.
+  const oldGrantId=g.id,oldReleaseHash=hash(originalRelease);
+  revision='a'.repeat(40);
+  await assert.rejects(G.current(pool),{code:'continuous_inactive'});
+  await assert.rejects(G.bound(pool,ramp,revision,'ramp'),{code:'anchor_release_not_confirmed'});
+  const nextRequest={accounts:{exa:1,bouncer:1},freeOnlyConfirmed:true};
+  const nextPlan=await G.approve(pool,actor,nextRequest);
+  assert.equal(nextPlan.plan.from,G.RECOVERY_FROM);
+  assert.equal(nextPlan.plan.ramp,ramp.id);
+  assert.equal(nextPlan.plan.inventory,inventory.id);
+  await G.approve(pool,actor,{...nextRequest,planHash:nextPlan.planHash});
+  await pool.query("UPDATE acquisition_outbound_events SET created_at=$1 WHERE id=$2",[new Date(now-1000).toISOString(),oldGrantId]);
+  await pool.query("UPDATE acquisition_outbound_events SET created_at=$1 WHERE id=$2",[at,nextPlan.planHash]);
+  g=await G.current(pool);
+  assert.equal(g.id,nextPlan.planHash);
+  assert.equal(hash(await G.receipt(pool,G.RECOVERY_FROM)),oldReleaseHash);
+  const storedOld=(await pool.query("SELECT payload FROM acquisition_outbound_events WHERE id=$1",[oldGrantId])).rows[0];
+  assert.ok(storedOld);assert.equal(hash(storedOld.payload),originalGrant);
+  assert.equal(await G.bound(pool,ramp,revision,'ramp'),G.FROM);
+  assert.equal((await worker.cycle(pool,g)).step,'corroboration');
+  assert.equal(monidAttempts,1);
+  assert.equal(fallbackCalls,1);
   assert.equal((await worker.cycle(pool,g)).step,'verification');
   const events=await P.readEvents(pool);
   assert.equal(events.at(-1).payload.status,'verified',JSON.stringify(events.at(-1).payload));

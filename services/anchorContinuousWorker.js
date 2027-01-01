@@ -84,55 +84,114 @@ async function researchOne(pool,g,row,candidate,token){
   }catch(e){await write(pool,candidate,'hold',token,{grant:g.id,reason:reason(e),stage:'research'});}
   return true;
 }
+// Redact the transport failure to bounded diagnostics; never log request bodies,
+// credentials, returned identities or raw response text.
+function diagnostic(e){
+  const d=e?.details||{},out={stage:['inspect','submit','poll'].includes(d.stage)?d.stage:'unknown',
+    http:Number.isInteger(d.http)&&d.http>=100&&d.http<=599?d.http:null};
+  if(Number.isInteger(d.providerStatus)&&d.providerStatus>=100&&d.providerStatus<=599)out.providerStatus=d.providerStatus;
+  if(/^[A-Z][A-Z0-9_]{1,64}$/.test(d.errorCode||''))out.errorCode=d.errorCode;
+  if(['TIMED_OUT','FAILED','BLOCKED','COMPLETED','STOPPED'].includes(d.state))out.state=d.state;
+  return out;
+}
+function safeInspectRetry(e){
+  const d=e?.diagnostic;
+  return d?.stage==='inspect'&&(d.http===408||d.http===429||d.http>=500||
+    (d.http===null&&['monid_timeout','monid_unavailable'].includes(e.reason)));
+}
+function contactAction(r,c,now){
+  const claim=c.anchor_continuous_contact_claim;
+  if(claim?.payload.researchId!==r.id)return {attempt:r.id,kind:'submit'};
+  const attempt=claim.payload.attempt||r.id,run=c.anchor_continuous_monid_run;
+  // A durable run checkpoint is the ONLY authorization to resume the known
+  // call by GET. Unknown/ambiguous historical submissions are never repeated.
+  if(run?.payload.researchId===r.id&&(run.payload.attempt||r.id)===attempt&&
+     c.anchor_continuous_contact_resume_claim?.payload.runEvent!==run.id)
+    return {attempt,kind:'resume',runEvent:run.id};
+  const failure=c.anchor_continuous_contact_failure;
+  if(attempt===r.id&&failure?.payload.researchId===r.id&&failure.payload.attempt===attempt&&
+     safeInspectRetry(failure.payload)&&now-Date.parse(failure.created_at)>=300000)
+    return {attempt:hash([r.id,'inspect-retry']),kind:'submit'};
+  return null;
+}
 async function lookupContact(pool,g,id,c){
   const r=c.anchor_continuous_research_result;
   if(r?.payload?.business!=='qualified'||c.anchor_continuous_contact_result?.payload?.researchId===r.id||!await clear(pool,r.payload.row))return false;
   const provider=r.payload.contact?.person?'monid_enrich':'monid_search';
-  if(!(await G.counts(pool,g,provider)).remaining||process.env.ANCHOR_MONID_ENABLED!=='true')return false;
-  if(!await write(pool,id,'contact_claim',r.id,{grant:g.id,researchId:r.id}))return false;
+  const action=contactAction(r,c,g.now);
+  if(!action||process.env.ANCHOR_MONID_ENABLED!=='true'||(action.kind!=='resume'&&!(await G.counts(pool,g,provider)).remaining))return false;
+  const resumable=action.kind==='resume',token=resumable?hash([action.runEvent,'resume']):action.attempt;
+  if(!await write(pool,id,resumable?'contact_resume_claim':'contact_claim',token,
+    {grant:g.id,researchId:r.id,attempt:action.attempt,...(resumable?{runEvent:action.runEvent}:{})}))return false;
+  const options={attempt:action.attempt,resume:resumable};
   try{
     if(provider==='monid_enrich'){
-      const result=await monid.continuousEnrich(pool,g.id,id);
+      const result=await monid.continuousEnrich(pool,g.id,id,options);
       const p=r.payload.contact;
       await write(pool,id,'contact_result',r.id,{grant:g.id,researchId:r.id,person:p.person,title:p.title,
         evidence:p.evidence,email:result.email,runId:result.runId,source:'provider_chain',reason:result.email?null:'direct_address_missing'});
     }else{
-      const result=await monid.continuousSearch(pool,g.id,id);
+      const result=await monid.continuousSearch(pool,g.id,id,options);
       await write(pool,id,'contact_result',r.id,{grant:g.id,researchId:r.id,suggestion:result.suggestion,runId:result.runId,
         reason:result.conflict?'conflicting_identities':'official_role_corroboration_required'});
     }
-  }catch(e){await G.hold(pool,g.id,provider,reason(e));await write(pool,id,'hold',r.id,{grant:g.id,reason:reason(e),stage:'contact'});}
+  }catch(e){
+    const failure={grant:g.id,researchId:r.id,attempt:action.attempt,reason:reason(e),diagnostic:diagnostic(e),stage:'contact'};
+    await write(pool,id,'contact_failure',token,failure);
+    // One pre-submit retry is safe only for a transient inspection failure.
+    // All other provider failures close that provider's grant; a known run can
+    // still be read, never re-submitted. An older opaque hold stays ambiguous.
+    if(!safeInspectRetry(failure)||action.attempt!==r.id||resumable)await G.hold(pool,g.id,provider,reason(e));
+    await write(pool,id,'hold',token,failure);
+  }
+  return true;
+}
+function improvesContact(previous,next,suggestion){
+  if(next.business!=='qualified'||!next.contact?.person)return false;
+  const prior=previous.contact;
+  if(suggestion&&next.contact.person!==suggestion.name)return false;
+  if(prior?.person)return next.contact.person===prior.person&&next.contact.title===prior.title&&
+    !prior.email&&!!next.contact.email;
   return true;
 }
 async function corroborateOne(pool,g,id,c){
   const r=c.anchor_continuous_research_result,k=c.anchor_continuous_contact_result;
-  const suggestion=k?.payload?.suggestion,row=r?.payload?.row;
-  if(!suggestion||!row||k.payload.researchId!==r.id||r.payload.contact?.person||
-    r.payload.business!=='qualified'||!await clear(pool,row))return false;
-  const providers=[];
-  for(const provider of ['exa','parallel'])
-    if((await G.counts(pool,g,provider)).remaining&&process.env[provider.toUpperCase()+'_API_KEY']?.trim())providers.push(provider);
-  if(!providers.length)return false;
-  const token=hash([r.id,k.id,g.id,'corroboration']);
-  if(!await write(pool,id,'corroboration_claim',token,{grant:g.id,researchId:r.id,contactId:k.id}))return false;
+  const row=r?.payload?.row,contact=r&&k?.payload?.researchId===r.id?k.payload:null;
+  if(!row||r.payload.business!=='qualified'||r.payload.contact?.email||contact?.email||
+     c.anchor_continuous_verification_result||!await clear(pool,row))return false;
+  // Let a live, unattempted Monid lookup run first. If it is unavailable,
+  // ambiguous, missing an address, or returned a suggestion, use search to
+  // find a first-party page. No failed submission is silently replayed.
+  const provider=r.payload.contact?.person?'monid_enrich':'monid_search';
+  if(!contact&&contactAction(r,c,g.now)&&process.env.ANCHOR_MONID_ENABLED==='true'&&(await G.counts(pool,g,provider)).remaining)return false;
+  const identity=r.payload.contact?.person||contact?.suggestion?.name;
   const check=async()=>{await current(pool,g.id);if(!await clear(pool,row))throw Object.assign(Error('continuous_suppression'),{code:'continuous_suppression'});};
-  try{
-    const web=require('./scoutCommercialEvidenceCollection'),hints=[];
-    for(const provider of providers){
-      await G.reserve(pool,g.id,provider,hash([id,token,provider]));
-      try{await check();hints.push(...await net.search(provider,row.domain,row.company,S.cityOf(row.location),web,fetch,suggestion.name));}
-      catch(e){await G.hold(pool,g.id,provider,net.failure(e));}
-    }
-    const result=await S.research(row,check,hints);
-    if(result.business==='qualified'&&result.contact?.person===suggestion.name){
+  for(const provider of ['exa','parallel']){
+    if(!(await G.counts(pool,g,provider)).remaining||!process.env[provider.toUpperCase()+'_API_KEY']?.trim())continue;
+    // One search per provider and unchanged research receipt, across grants.
+    // Do not permanently claim a provider just because capacity was exhausted.
+    const token=hash([r.id,provider,'contact-recovery']);
+    if(!await write(pool,id,'corroboration_claim',token,{grant:g.id,researchId:r.id,provider,contactId:k?.id||null}))continue;
+    try{
+      const web=require('./scoutCommercialEvidenceCollection');
+      await G.reserve(pool,g.id,provider,token);
       await check();
-      const researchId=key(id,'research_result',token);
-      await write(pool,id,'research_result',token,{...result,row,grant:g.id,corroborates:k.id});
-      if(result.contact.email)await write(pool,id,'contact_result',researchId,{grant:g.id,researchId,person:result.contact.person,
-        title:result.contact.title,email:result.contact.email,source:'official_directory',evidence:result.contact.evidence});
-    }else await write(pool,id,'hold',token,{grant:g.id,reason:result.contact?.person?'conflicting_identities':'official_role_corroboration_required',stage:'contact'});
-  }catch(e){await write(pool,id,'hold',token,{grant:g.id,reason:reason(e),stage:'contact'});}
-  return true;
+      let hints;
+      try{hints=await net.search(provider,row.domain,row.company,S.cityOf(row.location),web,fetch,identity);}
+      catch(e){await G.hold(pool,g.id,provider,net.failure(e));throw Object.assign(Error(net.failure(e)),{code:net.failure(e)});}
+      const result=await S.research(row,check,hints);
+      if(improvesContact(r.payload,result,contact?.suggestion)){
+        await check();
+        const researchId=key(id,'research_result',token);
+        await write(pool,id,'research_result',token,{...result,row,grant:g.id,corroborates:k?.id||null,previousResearch:r.id});
+        if(result.contact.email)await write(pool,id,'contact_result',researchId,{grant:g.id,researchId,person:result.contact.person,
+          title:result.contact.title,email:result.contact.email,source:'official_directory',evidence:result.contact.evidence});
+      }else await write(pool,id,'hold',token,{grant:g.id,researchId:r.id,reason:result.contact?.person&&identity&&result.contact.person!==identity?
+        'conflicting_identities':identity?'direct_address_missing':'official_role_corroboration_required',stage:'contact'});
+    }catch(e){await write(pool,id,'hold',token,{grant:g.id,researchId:r.id,reason:reason(e),stage:'contact'});}
+    return true;
+  }
+  return false;
 }
 async function verifyOne(pool,g,id,c){
   const r=c.anchor_continuous_research_result,k=c.anchor_continuous_contact_result;
@@ -196,8 +255,8 @@ async function cycle(pool,g){
   }catch(e){if(!e.code)throw e;await write(pool,hash([g.id,'preparation']),'hold',hash([g.id,e.code]),{grant:g.id,reason:e.code,stage:'preparation'});}
   // Always advance existing work before discovering another business.
   for(const [id,c] of map)if(await verifyOne(pool,g,id,c))return {step:'verification'};
-  for(const [id,c] of map)if(await corroborateOne(pool,g,id,c))return {step:'corroboration'};
   for(const [id,c] of map)if(await lookupContact(pool,g,id,c))return {step:'contact'};
+  for(const [id,c] of map)if(await corroborateOne(pool,g,id,c))return {step:'corroboration'};
   const pending=await inventory(pool);
   const found=[...map].filter(([,c])=>c.anchor_continuous_discovered).map(([candidate,c])=>({candidate,row:c.anchor_continuous_discovered.payload.row}));
   const unique=new Map([...pending,...found].map(x=>[x.candidate,x]));
@@ -228,4 +287,4 @@ async function run(pool){
     return await cycle(pool,await current(pool,grant.id));
   }finally{lock.release(true);}
 }
-module.exports={run,clear,write,key,latestByCandidate,inventory,cycle};
+module.exports={run,clear,write,key,latestByCandidate,inventory,cycle,diagnostic,safeInspectRetry,contactAction,improvesContact};

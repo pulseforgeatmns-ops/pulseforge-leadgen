@@ -806,15 +806,22 @@
     if (scoped) {
       if($('continuousReview')){
         const out=$('continuousStatus');
+        let previousAuthorization=null;
         const refresh=async()=>{
           try{
             const r=await call(endpoint+'continuous-status',{});
+            previousAuthorization=r.authorization||null;
             const lines=['Mode: '+r.mode];
             if(r.hold)lines.push('Hold: '+r.hold.replaceAll('_',' '));
             if(r.demand)lines.push('Coverage: '+r.demand.state+' · '+r.demand.covered+'/'+r.demand.target+' eligible first touches, shortage '+r.demand.shortage,
               ...r.demand.windows.map(w=>w.day+' · '+w.capacity+' sends, '+w.followups+' follow-ups, '+w.covered+'/'+w.firstTouches+' first touches ready'));
             if(r.ramp)lines.push('Ramp: '+r.ramp.stage+'/day · '+r.ramp.today+' attempted today · '+r.ramp.total+' lifetime · '+r.ramp.spacing+' minutes spacing');
-            for(const [k,n] of Object.entries(r.stages||{}))if(k!=='holds')lines.push(k+': '+n);
+            for(const [k,n] of Object.entries(r.stages||{}))if(k!=='holds'&&k!=='pending')lines.push(k+': '+n);
+            for(const [k,n] of Object.entries(r.stages?.pending||{}))lines.push('Pending '+k.replaceAll('_',' ')+': '+n);
+            if(previousAuthorization){
+              lines.push('Last confirmed balances (not current availability): '+Object.entries(previousAuthorization.previous).map(([k,n])=>k+' '+n).join(', '));
+              lines.push('Last confirmation: '+utc(previousAuthorization.confirmedAt));
+            }
             for(const [k,n] of Object.entries(r.stages?.holds||{}))lines.push('Hold '+k.replaceAll('_',' ')+': '+n);
             for(const [k,n] of Object.entries(r.providerCapacity||{}))lines.push(k+' free capacity: '+n);
             out.textContent=lines.join('\n');
@@ -833,11 +840,11 @@
             const answer=await confirmDialog({title:revoke?'Revoke Scout’s standing authorization?':'Approve continuous Anchor replenishment?',password:true,
               action:revoke?'Revoke continuous authority':'Confirm standing authorization',
               description:revoke?'Stop new continuous research, admission and preparation. Previously approved Robert and Sy mission receipts remain intact.':
-                'Allow Scout to discover and qualify Anchor businesses, resolve and verify relevant decision-makers, create CRM records and prepare evidence-bound V3 missions for Emmett’s existing shadow and send checks. Keep the same ramp, sender, usage and end dates. Paid fallback is prohibited. Finite provider balances expire after 24 hours and require fresh confirmation to replenish.',
+                'Allow Scout to discover and qualify Anchor businesses, resolve and verify relevant decision-makers, create CRM records and prepare evidence-bound V3 missions for Emmett’s existing shadow and send checks. Keep the same ramp, sender, usage and end dates. Paid fallback is prohibited. Finite provider balances expire after 24 hours and require fresh confirmation to replenish. This replaces ALL three prior confirmed balances; zero disables that provider.',
               pairs:[['Sender',p.sender],['Ramp ends',utc(p.rampEnd)],['Inventory ends',utc(p.inventoryEnd)],
                 ['Daily ramp','5, 8, 12, 18, 25, 35, 50; 879 total including follow-ups'],['Exa free credits',String(p.providerAccounts.exa.credits)],
                 ['Parallel free credits',String(p.providerAccounts.parallel.credits)],['Bouncer free credits',String(p.providerAccounts.bouncer.credits)],
-                ['New paid spend','$0'],['Plan',planHash,true]]});
+                ['Previous confirmed balances',previousAuthorization?Object.entries(previousAuthorization.previous).map(([k,n])=>k+' '+n).join(', '):'None loaded; all new values replace prior authorization'],['New paid spend','$0'],['Plan',planHash,true]]});
             if(!answer)return;
             await call(endpoint+'confirm',{purpose:p.purpose,planHash,password:answer.password});
             const saved=await call(endpoint+'continuous-grant',{...request,planHash});

@@ -96,16 +96,28 @@ async function lookup(endpoint, body, expiresAt, db, beforeRun, checkpoint) {
   if (![SEARCH, ENRICH].includes(endpoint)) deny('monid_endpoint');
   const target = { provider: 'sft', endpoint };
   const signal = AbortSignal.timeout(120000);
-  checkPrice(await exchange('inspect', target, expiresAt, signal), endpoint);
-  await beforeRun();
-  await reserveFreeRun(db, endpoint);
-  let data = await exchange('run', { ...target, input: { body }, ...(checkpoint?{maxCost:0}:{}) }, expiresAt, signal,checkpoint?.key);
-  const id = data?.runId;
-  if (typeof id !== 'string' || !/^[a-zA-Z0-9_-]{1,100}$/.test(id)) deny('monid_run_identity');
-  if(checkpoint)await checkpoint.save(id);
+  let data,id;
+  if(checkpoint?.resume){
+    // Resume only a run ID loaded from a durable bound checkpoint. GET cannot
+    // start work. Validate the same provider/endpoint and exact original input.
+    id=checkpoint.resume;
+    await beforeRun();
+    data=await exchange('runs/'+id,null,expiresAt,signal);
+    if(data.provider!=='sft'||data.endpoint!==endpoint||
+       require('../packages/acquisition-mission/DailyOutboundPolicy').hash(data.input?.body??null)!==
+       require('../packages/acquisition-mission/DailyOutboundPolicy').hash(body))deny('monid_resume_mismatch');
+  }else{
+    checkPrice(await exchange('inspect', target, expiresAt, signal), endpoint);
+    await beforeRun();
+    await reserveFreeRun(db, endpoint);
+    data = await exchange('run', { ...target, input: { body }, ...(checkpoint?{maxCost:0}:{}) }, expiresAt, signal,checkpoint?.key);
+    id=data?.runId;
+    if (typeof id !== 'string' || !/^[a-zA-Z0-9_-]{1,100}$/.test(id)) deny('monid_run_identity');
+    if(checkpoint)await checkpoint.save(id);
+  }
   for (let poll = 0; ; poll++) {
     if (data?.runId !== id) deny('monid_run_identity');
-    const phase=poll?'poll':'run';
+    const phase=poll||checkpoint?.resume?'poll':'run';
     if(['FAILED','TIMED_OUT','STOPPED','BLOCKED'].includes(data.status))
       runError('monid_'+data.status.toLowerCase(),phase,null,data);
     if(data.price || data.status==='COMPLETED')checkPrice(data, endpoint);
@@ -405,32 +417,49 @@ async function continuousBinding(pool,expected,candidate,step){
   if(!city||!domain||resolveOfficialEnrichmentDomain(row)!==domain)deny('continuous_contact_scope');
   return {G,g,r,k,row,domain,company,city,employer:require('./anchorContactPolicy').employerFor(domain),researchId:found.id};
 }
-async function continuousEnrich(pool,expected,candidate){
+async function continuousCheckpoint(pool,b,candidate,step,options={}){
+  const attempt=options.attempt||b.researchId;
+  if(!/^[a-f0-9]{64}$/.test(attempt))deny('continuous_contact_attempt');
+  // Initial task IDs remain compatible with pre-recovery immutable reservations.
+  const task=fitHash(attempt===b.researchId?[candidate,b.researchId,step]:[candidate,b.researchId,step,attempt]);
+  const runKey=fitHash([task,'run']);
+  const checkpoint={key:task,save:async runId=>{
+    const saved=await pool.query("INSERT INTO acquisition_outbound_events(id,tenant_id,event_type,payload) VALUES($1,'10','anchor_continuous_monid_run',$2) ON CONFLICT DO NOTHING",
+      [runKey,{candidate,runId,researchId:b.researchId,grant:b.g.id,step,attempt}]);
+    if(saved.rowCount!==1)deny('continuous_monid_run_conflict');
+  }};
+  if(options.resume){
+    const found=(await pool.query("SELECT payload FROM acquisition_outbound_events WHERE tenant_id='10' AND id=$1 AND event_type='anchor_continuous_monid_run'",[runKey])).rows[0]?.payload;
+    if(!found||found.candidate!==candidate||found.researchId!==b.researchId||
+       (found.step&&found.step!==step)||(found.attempt&&found.attempt!==attempt)||
+       !/^[a-zA-Z0-9_-]{1,100}$/.test(found.runId||''))deny('monid_resume_mismatch');
+    checkpoint.resume=found.runId;
+  }
+  return {task,checkpoint};
+}
+async function continuousEnrich(pool,expected,candidate,options){
   const b=await continuousBinding(pool,expected,candidate,'enrich');
   const p=b.r.contact;
   if(!p?.person||!p.title||p.email)deny('continuous_enrich_scope');
   const person={name:p.person,title:p.title};
   if(!contactOk(person)||!b.r.pages.some(s=>s.sourceUrl===p.evidence?.sourceUrl&&s.digest===p.evidence?.sourceDigest))deny('continuous_role_scope');
   const [firstName,lastName]=person.name.split(' ');
-  const task=fitHash([candidate,b.researchId,'enrich']);
+  const {task,checkpoint}=await continuousCheckpoint(pool,b,candidate,'enrich',options);
   const before=async()=>{
     await continuousBinding(pool,expected,candidate,'enrich');
     if(!await require('./anchorContinuousWorker').clear(pool,b.row))deny('continuous_suppression');
-    await b.G.reserve(pool,expected,'monid_enrich',task);
+    if(!checkpoint.resume)await b.G.reserve(pool,expected,'monid_enrich',task);
   };
-  const out=await lookup(ENRICH,{firstName,lastName,companyDomain:b.employer},b.g.expiresAt,pool,before,{
-    key:task,save:runId=>pool.query("INSERT INTO acquisition_outbound_events(id,tenant_id,event_type,payload) VALUES($1,'10','anchor_continuous_monid_run',$2) ON CONFLICT DO NOTHING",
-      [fitHash([task,'run']),{candidate,runId,researchId:b.researchId,grant:expected}])});
+  const out=await lookup(ENRICH,{firstName,lastName,companyDomain:b.employer},b.g.expiresAt,pool,before,checkpoint);
   return {email:require('./anchorContactPolicy').address(b,person,out.output),runId:out.id};
 }
-async function continuousSearch(pool,expected,candidate){
+async function continuousSearch(pool,expected,candidate,options){
   const b=await continuousBinding(pool,expected,candidate,'search');
   if(b.r.contact?.person)deny('continuous_search_scope');
-  const task=fitHash([candidate,b.researchId,'search']);
+  const {task,checkpoint}=await continuousCheckpoint(pool,b,candidate,'search',options);
   const out=await lookup(SEARCH,{description:'Current facilities manager, purchasing manager, office manager or operations director at '+b.company+' ('+b.domain+') in '+b.city+', NH',limit:2},
-    b.g.expiresAt,pool,async()=>{await continuousBinding(pool,expected,candidate,'search');if(!await require('./anchorContinuousWorker').clear(pool,b.row))deny('continuous_suppression');await b.G.reserve(pool,expected,'monid_search',task);},
-    {key:task,save:runId=>pool.query("INSERT INTO acquisition_outbound_events(id,tenant_id,event_type,payload) VALUES($1,'10','anchor_continuous_monid_run',$2) ON CONFLICT DO NOTHING",
-      [fitHash([task,'run']),{candidate,runId,researchId:b.researchId,grant:expected}])});
+    b.g.expiresAt,pool,async()=>{await continuousBinding(pool,expected,candidate,'search');if(!await require('./anchorContinuousWorker').clear(pool,b.row))deny('continuous_suppression');if(!checkpoint.resume)await b.G.reserve(pool,expected,'monid_search',task);},
+    checkpoint);
   if(!Array.isArray(out.output?.people)||out.output.people.length>2)deny('continuous_search_response');
   const result=require('./anchorBuyerRole').evaluate(b,out.output.people);
   // Provider-only suggestions are queued for independent official role review.
