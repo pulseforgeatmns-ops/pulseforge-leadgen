@@ -8,7 +8,15 @@ const http = require('node:http');
 const { AO_CRM_OUTCOMES, AO_CRM_NEXT_ACTIONS } = require('../utils/aoCrmTypes');
 const { AO_ACCOUNT_FLAG_REASONS } = require('../utils/aoAccountFlagTypes');
 
-function fixture() {
+const tony = {
+  from: 'tony@goanchorcleaning.com', to: 'alex@northline.example',
+  subject: 'Thursday at Northline Dental',
+  original: 'Hi Alex,\n\nThanks for taking my call. I wanted to see if Thursday at 4 still works for me to stop by and walk through the office with you. We can start with the waiting room and front desk.\n\nThanks,\nTony',
+  shorter: 'Hi Alex,\n\nDoes Thursday at 4 still work for a walkthrough? We can start with the waiting room and front desk.\n\nThanks,\nTony',
+  reply: 'Thursday at 4 works for me. Come in through the main entrance and I’ll meet you at the front desk.',
+};
+
+function fixture({ walkthrough = false } = {}) {
   const accounts = ['Northline Dental','Elm Street Offices','Granite Day School','Oak & Pine','Civic Arts'].map((name,i) => ({
     id:'p'+i, name, action:['follow_up','visit','call','research_contact','email'][i], task:100+i,
     segment:['Dental practice','Professional offices','Education','Property management','Nonprofit'][i],
@@ -20,7 +28,12 @@ function fixture() {
     conversations:[{ id:'p1', session:'s1', preview:'Ask when the service contract renews.' },
       { id:'p2',session:'s2',preview:'Confirm who manages the facilities team.' }] };
   const posts = [], saved = new Map();
-  let denied = false;
+  let denied = false, connected = false, sent = false;
+  if (walkthrough) {
+    data.name = 'Tony';
+    data.greeting = 'Good morning, Tony.';
+    data.accounts[0].action = 'Confirm walkthrough';
+  }
   const server = http.createServer(async (req,res) => {
     const url = req.url;
     if (url === '/ao/workspace' || url.startsWith('/public/ao-workspace/') || url.startsWith('/shared/aoImpersonationBanner.')) {
@@ -42,6 +55,27 @@ function fixture() {
     const body = buf ? JSON.parse(buf) : {};
     if (req.method === 'POST') posts.push({ url,body });
     const id = url.split('/')[5];
+    if (walkthrough && id === 'p0') {
+      if (url === '/ao/api/crm/accounts/p0') return json({
+        prospect_id:id, emailReviewEnabled:connected, mailbox:{address:tony.from, connected},
+        summary:{assigned_ao_id:24, address:'Manchester, NH',
+          why_account_matters:'Northline is reviewing its evening cleaning contract this month.',
+          recommended_angle:'Confirm when the last patient leaves and which rooms the team should see first.'},
+        contact:{name:'Alex Taylor',role:'Office Manager',phone:'6035550146',email:tony.to},
+        sales_state:{current_status:'contacted',next_action:'Confirm Thursday’s walkthrough'},
+        history:[{activity_type:'phone_call',created_at:'2027-01-04',notes:'Alex asked for a walkthrough after the last patient leaves.'}],
+      });
+      if (url.endsWith('/email/assist')) return json({
+        reply:'I’d lead with the time and keep the two areas you discussed.', suggestion:{message:tony.shorter},
+      });
+      if (url.endsWith('/email/review')) return json({allowed:connected,token:'sample',from:tony.from,to:tony.to});
+      if (url.endsWith('/email/send')) {
+        sent = connected && !sent && body.confirm === true && body.token === 'sample' && body.to === tony.to;
+        return json({sent});
+      }
+      if (url.endsWith('/replies')) return json({replies:sent ?
+        [{subject:'Re: '+tony.subject,message:tony.reply,receivedAt:'2027-01-05T14:00:00Z'}] : []});
+    }
     if (url === '/ao/api/crm/accounts/'+id) return json({
       mailbox:id==='p1' ? {address:'tony@goanchorcleaning.com',connected:true} : {address:'tony@goanchorcleaning.com',connected:false},
       prospect_id:id, emailReviewEnabled:id==='p1', summary:{ assigned_ao_id:24, address:'Manchester, NH', why_account_matters:'Review the renewal timeline.' },
@@ -78,7 +112,7 @@ function fixture() {
     }
     res.writeHead(404).end();
   });
-  return { server, posts, deny:()=>{denied=true;} };
+  return { server, posts, connect:()=>{connected=true;}, deny:()=>{denied=true;} };
 }
 
 test('AO workspace on desktop, tablet and phone with isolated CRM and Max responses', {timeout:150000, skip: process.env.AO_WORKSPACE_BROWSER_TEST !== '1' && process.env.AO_TEST_PLAYWRIGHT !== '1'}, async t => {
@@ -260,4 +294,103 @@ test('AO workspace on desktop, tablet and phone with isolated CRM and Max respon
   assert.doesNotMatch(await text('body'),/Northline|Civic/);
   assert.deepEqual(errors,[]);
   assert.ok(posts.every(p=>/^\/ao\/api\/(crm\/accounts\/p[01]\/(outcome|flag-for-jake|followup\/(draft|save))|workspace\/accounts\/p1\/(replies|email\/(assist|review|save))|max\/(ask|prospect-brief))$/.test(p.url)));
+});
+
+test('Tony can review his own copy, collaborate with Max and confirm once (synthetic only)', {
+  timeout:90000, skip:process.env.AO_WORKSPACE_BROWSER_TEST !== '1',
+}, async t=>{
+  const {server, posts, connect} = fixture({walkthrough:true});
+  await new Promise(resolve=>server.listen(0,'127.0.0.1',resolve));
+  t.after(()=>server.close());
+  const base = 'http://127.0.0.1:'+server.address().port;
+  const browser = await require('./helpers/puppeteerTestBrowser').launchTestBrowser(require('puppeteer'));
+  t.after(()=>browser.close());
+  const page = await browser.newPage();
+  const errors = [];
+  page.on('pageerror',err=>errors.push(err.message));
+  await page.setRequestInterception(true);
+  page.on('request',req=>{
+    if (req.url().startsWith(base+'/')) return req.continue();
+    errors.push('Unexpected external request');
+    return req.abort();
+  });
+  page.setDefaultTimeout(10000);
+  const ready = ()=>page.waitForSelector('#app:not([aria-busy])');
+  async function click(selector) {
+    await page.waitForSelector(selector,{visible:true});
+    await page.click(selector);
+    await ready();
+  }
+  const value = ()=>page.$eval('[name=message]',el=>el.value);
+  const text = selector=>page.$eval(selector,el=>el.innerText);
+  const sends = ()=>posts.filter(p=>p.url.endsWith('/email/send'));
+  async function capture(name) {
+    const dir = process.env.AO_WORKSPACE_QA_DIR;
+    if (!dir) return;
+    fs.mkdirSync(dir,{recursive:true});
+    await page.mouse.move(0,0);
+    await page.screenshot({path:path.join(dir,'Tony-'+name+'.png')});
+  }
+  await page.setViewport({width:1440,height:960});
+  await page.goto(base+'/ao/workspace');
+  await page.waitForSelector('.hero');
+  await ready();
+  assert.match(await text('main'),/Good morning, Tony/);
+  await capture('Today');
+  await page.setViewport({width:390,height:844});
+  await capture('Phone');
+  await page.setViewport({width:1440,height:960});
+  await click('.hero [data-act=open]');
+  assert.match(await text('main'),/Connect Google/);
+  await capture('Connect');
+  await click('[data-act=email]');
+  assert.match(await text('#email-policy'),/Draft only/);
+  assert.equal(await page.$('#review-email'),null);
+  await click('[data-act=close]');
+  await click('[data-act=home]');
+  connect(); // Only change the in-memory fixture. No live sign-in.
+  await page.type('#prompt','Max, open the email for Northline Dental.');
+  await click('#ask .primary');
+  await page.waitForSelector('#review-email');
+  assert.equal(posts.length,0);
+  assert.match(await text('#letter'),/alex@northline\.example/);
+  assert.ok(await page.evaluate(()=>document.querySelector('#edit').getBoundingClientRect().right <=
+    document.querySelector('#partner').getBoundingClientRect().left + 1));
+  await page.type('[name=subject]',tony.subject);
+  await page.type('[name=message]',tony.original);
+  await click('#review-email');
+  assert.equal(posts.length,1);
+  assert.equal(posts[0].body.message,tony.original);
+  assert.match(posts[0].url,/\/email\/review$/);
+  await click('#back-edit');
+  await page.type('#mail-ask textarea','Can we make it shorter and keep Thursday at 4?');
+  await click('#mail-ask button');
+  await page.waitForSelector('#use-copy');
+  assert.equal(await value(),tony.original);
+  await capture('Max');
+  await click('#use-copy');
+  assert.equal(await value(),tony.shorter);
+  await click('#undo-copy');
+  assert.equal(await value(),tony.original);
+  await click('.writing-hints button');
+  await click('#use-copy');
+  await click('#review-email');
+  const review = await text('#final-copy');
+  for (const part of [tony.from,tony.to,tony.subject,'Does Thursday at 4 still work','Confirm send']) {
+    assert.ok(review.includes(part),part);
+  }
+  assert.equal(sends().length,0);
+  await capture('Review');
+  await click('#send-email');
+  assert.equal(sends().length,1);
+  assert.deepEqual(sends()[0],{url:'/ao/api/workspace/accounts/p0/email/send',
+    body:{subject:tony.subject,message:tony.shorter,to:tony.to,token:'sample',confirm:true}});
+  assert.match(await text('#notice'),/Email sent/);
+  await click('.hero [data-act=open]');
+  assert.equal(await text('#replies'),'');
+  await click('[data-act=replies]');
+  assert.ok((await text('#replies')).includes(tony.reply));
+  await capture('Reply');
+  assert.equal(sends().length,1);
+  assert.deepEqual(errors,[]);
 });
