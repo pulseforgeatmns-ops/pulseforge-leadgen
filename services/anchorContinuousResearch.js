@@ -130,8 +130,9 @@ function qualify(row,pages,now){
 async function research(row,check,hints=[]){
   const web=require('./scoutCommercialEvidenceCollection'),pages=[],seen=new Set();
   const root='https://'+row.domain+'/',todo=[root,...hints];
+  if(row.website_url&&official(row,{sourceUrl:row.website_url})&&!todo.includes(row.website_url))todo.push(row.website_url);
   const failures=[];
-  while(todo.length&&seen.size<8&&pages.length<4){
+  while(todo.length&&seen.size<12&&pages.length<6){
     await check();
     const url=todo.shift();
     if(seen.has(url))continue;seen.add(url);
