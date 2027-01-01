@@ -140,6 +140,9 @@ function requireAoClient(req, res) {
   return clientId;
 }
 
+const personalGoogle = require('../services/aoPersonalGoogle');
+const personalMailbox = require('./aoPersonalMailbox');
+personalMailbox.mount(router,{requireAoWrite,refreshAoSession,scope:workspace.scope,pool});
 workspace.mount(router, { requireAoRead, refreshAoSession, pool, aoCrm, aoCommandCenter, buildTelUrl });
 
 router.get('/', requireAoRead, (req, res) => {
@@ -196,7 +199,10 @@ router.get('/api/crm/accounts/:prospectId', requireAoRead, refreshAoSession, wra
   });
   if (!detail) return res.status(404).json({ error: 'Account not found' });
   if (req.aoWorkspace) {
-    detail.emailReviewEnabled = require('../services/aoWorkspaceEmail').canReview(workspace.scope(req));
+    const actor=workspace.scope(req);
+    if (personalMailbox.authorized(req,actor)) detail.mailbox=await personalGoogle.status(pool,actor);
+    detail.emailReviewEnabled = require('../services/aoWorkspaceEmail').canReview(actor)
+      && (!personalGoogle.personal(actor) || detail.mailbox?.connected === true);
   }
   if (req.aoWorkspace?.callHeld) {
     detail.contact.phone = null;
@@ -209,6 +215,10 @@ router.post('/api/workspace/accounts/:prospectId/email/:action', requireAoWrite,
   wrapAoHandler(async (req,res) => {
     const actor = workspace.scope(req);
     if (!actor || !req.aoWorkspace || !req.is('application/json')) return res.sendStatus(403);
+    if (personalGoogle.personal(actor) && ['review','send'].includes(req.params.action) &&
+        (!personalMailbox.authorized(req,actor) || req.headers.origin!==personalGoogle.config(actor).origin)) {
+      return res.sendStatus(403);
+    }
     const scope = {...actor, prospectId:req.params.prospectId};
     try {
       const result = await require('../services/aoWorkspaceEmail').emailAction({

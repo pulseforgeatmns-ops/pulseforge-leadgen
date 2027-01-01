@@ -43,10 +43,12 @@ function fixture() {
     if (req.method === 'POST') posts.push({ url,body });
     const id = url.split('/')[5];
     if (url === '/ao/api/crm/accounts/'+id) return json({
+      mailbox:id==='p1' ? {address:'tony@goanchorcleaning.com',connected:true} : {address:'tony@goanchorcleaning.com',connected:false},
       prospect_id:id, emailReviewEnabled:id==='p1', summary:{ assigned_ao_id:24, address:'Manchester, NH', why_account_matters:'Review the renewal timeline.' },
       contact:{ name:'Alex Taylor', role:'Office manager', phone:accounts.find(a=>a.id===id)?.canDial ? '6035550123' : null, email:'alex@example.test' },
       sales_state:{ current_status:'contacted' }, history:[{ activity_type:'call', created_at:'2027-01-04', notes:'<img onerror=alert(1)> Call back after 3.' }],
     });
+    if (url.endsWith('/replies')) return json({replies:[{subject:'<img onerror=alert(1)>',message:'Thursday works.',receivedAt:'2027-01-05T14:00:00Z'}]});
     if (url.endsWith('/phone')) return json({tel:null});
     if (url.endsWith('/prospect-brief')) return json({ session_id:'s0', prospect_id:body.prospect_id, brief:'Check the renewal timeline before discussing scope.' });
     if (url.endsWith('/conversations/s1')) return json({conversation:{session_id:'s1',prospect_id:'p1',status:'active',messages:[{role:'max',content:'Office renewal'}]}});
@@ -179,7 +181,11 @@ test('AO workspace on desktop, tablet and phone with isolated CRM and Max respon
   await click('.hero [data-act=open]'); await click(act('flag')); await click('#confirm');
   assert.deepEqual(posts.at(-1).body,{reason:'other',note:''});
   assert.match(await text('#notice'),/Already flagged/);
-  await click('.hero [data-act=open]'); await click(act('email')); await checkWidth();
+  await click('.hero [data-act=open]'); await checkWidth();
+  await click(act('replies'));
+  assert.match(await text('#replies'),/Thursday works/);
+  assert.equal(await page.evaluate(()=>document.querySelectorAll('#replies img').length),0);
+  await click(act('email')); await checkWidth();
   const value = sel=>page.evaluate(q=>document.querySelector(q).value,sel);
   await type('[name=subject]','Thursday');
   await type('[name=message]','Hello Alex, how about Thursday at four?');
@@ -236,6 +242,7 @@ test('AO workspace on desktop, tablet and phone with isolated CRM and Max respon
   assert.equal(await page.evaluate(()=>document.querySelector('.hero [data-act=dial]')),null);
   await click(act('queue'));
   await click('[data-id=p2]');
+  assert.match(await text('main'),/Connect Google/);
   assert.equal(await page.evaluate(()=>document.querySelector('[data-act=dial]')),null);
   await click(act('email'));
   assert.match(await text('dialog'),/Granite Day School/i);
@@ -252,5 +259,5 @@ test('AO workspace on desktop, tablet and phone with isolated CRM and Max respon
   assert.match(await text('main'),/session changed/);
   assert.doesNotMatch(await text('body'),/Northline|Civic/);
   assert.deepEqual(errors,[]);
-  assert.ok(posts.every(p=>/^\/ao\/api\/(crm\/accounts\/p[01]\/(outcome|flag-for-jake|followup\/(draft|save))|workspace\/accounts\/p1\/email\/(assist|review|save)|max\/(ask|prospect-brief))$/.test(p.url)));
+  assert.ok(posts.every(p=>/^\/ao\/api\/(crm\/accounts\/p[01]\/(outcome|flag-for-jake|followup\/(draft|save))|workspace\/accounts\/p1\/(replies|email\/(assist|review|save))|max\/(ask|prospect-brief))$/.test(p.url)));
 });

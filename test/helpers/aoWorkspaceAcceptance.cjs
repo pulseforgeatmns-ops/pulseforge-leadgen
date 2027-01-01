@@ -198,6 +198,7 @@ async function run() {
     await call('workspace',null,403);
     key = null;
     assert.deepEqual((await call('workspace')).queue,[ids.foreign]);
+    await require('./aoPersonalMailboxAcceptance.cjs')(db,ids.p3);
     console.log('AO workspace PostgreSQL acceptance passed with two disposable tenants');
   } finally {
     server.closeAllConnections();

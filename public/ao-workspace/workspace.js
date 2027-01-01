@@ -234,6 +234,19 @@
       <div>${rows.map(accountRow).join('') || quiet('No matching accounts.')}</div>`;
   }
 
+  function mailboxCard(d) {
+    if (data.acting || !selected.available || !d.mailbox) return '';
+    const connected = d.mailbox.connected;
+    return `<section class="card stack"><h2>Anchor email</h2>
+      <p>${esc(d.mailbox.address)}</p>
+      ${connected ? '<div id="replies" class="stack" aria-live="polite"></div>' :
+        '<small>Google requests full mail access. Pulseforge uses it for your confirmed emails and replies to those conversations.</small>'}
+      <div class="actions">
+        ${connected && d.contact.email ? button('replies','Check replies','refresh') : ''}
+        ${button('connect-mail',connected?'Reconnect Google':'Connect Google','mail',connected?'bare':'')}
+      </div></section>`;
+  }
+
   function account() {
     const a = selected, d = detail, s = d.sales_state, contact = d.contact;
     const status = a.review || human(s.current_status);
@@ -258,7 +271,8 @@
           ${section('Approach',d.summary.recommended_angle)}
           ${section('Suggested opener',!d.call_prohibited && d.open_task?.suggested_opener)}</section>
       </div>
-      <section class="card stack"><h2>Activity</h2>${timeline || quiet('No activity recorded yet.')}</section></div>`;
+      <div class="stack">${mailboxCard(d)}
+      <section class="card stack"><h2>Activity</h2>${timeline || quiet('No activity recorded yet.')}</section></div></div>`;
   }
 
   function show(target) {
@@ -392,7 +406,9 @@
             <label class="subject">Subject<input name="subject" maxlength="240" placeholder="Add a subject"></label>
             <textarea name="message" aria-label="Email body" maxlength="12000" spellcheck="true" placeholder="Write your email here…"></textarea>
             <div id="email-policy"><small>${saved ? esc(human(saved.approvalPath))+' · ' : ''}${allowed && to ?
-            'Review the recipient and wording before sending.' : 'Draft only · '+(!to ? 'No recipient email on file.' : 'Sending isn’t enabled for this account.')}</small>
+            'Review the recipient and wording before sending.' : 'Draft only · '+(!to ? 'No recipient email on file.' :
+              detail.mailbox?.connected===false ? 'Close this draft to connect Google on the account. Your writing stays here.' :
+              'Sending isn’t enabled for this account.')}</small>
             ${saved ? (saved.warnings||[]).map(w=>'<small>'+esc(w)+'</small>').join('') : ''}</div>
           </div>
           <section id="final-copy" class="stack" hidden></section>
@@ -715,6 +731,35 @@
       return;
     }
     if (!selected) return;
+    if (action === 'connect-mail' && detail.mailbox && !data.acting) {
+      const tab = window.open('about:blank','_blank');
+      if (!tab) return notice('Allow pop-ups to connect Google.');
+      tab.opener=null;
+      try {
+        const {url}=await api('/workspace/mailbox/connect',{});
+        if (new URL(url).origin!=='https://accounts.google.com') throw new Error();
+        tab.location.replace(url);
+        const id=selected.id;
+        window.addEventListener('focus',()=>{
+          if (selected?.id===id && !$('editor').open) run(()=>openAccount(id));
+        },{once:true});
+        notice('Finish connecting in Google, then return to this account.');
+      } catch {
+        tab.close();
+        if (data) notice('Couldn’t start Google sign-in. Try again.');
+      }
+      return;
+    }
+    if (action === 'replies' && detail.mailbox?.connected && !data.acting) {
+      const list=$('replies');
+      list.textContent='Checking replies…';
+      try {
+        const result=await api('/workspace/accounts/'+encodeURIComponent(selected.id)+'/replies',{});
+        list.innerHTML=result.replies.map(r=>section(esc([fmt(r.receivedAt),r.subject].filter(Boolean).join(' · ')),r.message)).join('')
+          || quiet('No matching replies in recent inbox messages.');
+      } catch { list.textContent='Couldn’t check Gmail. Try again or reconnect Google.'; }
+      return;
+    }
     if (action === 'brief') return brief();
     if (Object.hasOwn(titles,action)) edit(action);
   }
@@ -738,6 +783,9 @@
   window.addEventListener('pageshow',e => { if (e.persisted) location.reload(); });
   run(async () => {
     await window.AoImpersonationBanner.mountAoImpersonationBanner();
-    await load();
+    const connection=new URLSearchParams(location.search).get('mailbox');
+    if (connection) history.replaceState(null,'',location.pathname);
+    await load(connection==='connected' ? 'Google connected. Return to your account tab.' :
+      connection==='failed' ? 'Google didn’t connect. Return to your account and sign in with your Anchor email.' : '');
   });
 })();

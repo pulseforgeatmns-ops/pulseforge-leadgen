@@ -2,6 +2,7 @@
 
 // Human-authored mail. Max returns text only and never receives a send capability.
 const { createHash, randomUUID } = require('node:crypto');
+const personalGoogle = require('./aoPersonalGoogle');
 const { decide } = require('../utils/tenantPilotPolicy');
 const text = (s, max) => typeof s === 'string' && s.length <= max && !s.includes('\0');
 const oneLine = (s, max) => text(s,max) && !/[\r\n]/.test(s);
@@ -73,6 +74,9 @@ async function senderFor(db, scope, input, draft) {
     || input.requiresJakeApproval || !draft.subjectLine.trim() || !draft.emailDraft.trim()) return null;
   const { clientId,aoUserId,prospectId }=scope;
   if (clientId===10 && (await require('./anchorEmailRecovery').loadRecoveryState(db)).mode!=='legacy') return null;
+  if (personalGoogle.personal(scope)) {
+    return require('./aoPersonalMailbox').manualSender(db,scope,input);
+  }
   const { rows }=await db.query(`
     SELECT s.id, s.sender_email AS sender, p.email AS recipient
     FROM prospects p JOIN users u ON u.id=p.assigned_ao_id AND u.client_id=p.client_id
@@ -113,18 +117,20 @@ async function delivery({db,scope,input,draft,action,body,session}, deps={}) {
     const key=hash([clientId,aoUserId,prospectId,id,from,to,draft.subjectLine,draft.emailDraft]);
     if (action==='review') {
       const token=randomUUID();
-      session.aoEmailReview={key,token,until:Date.now()+300000};
+      session.aoEmailReview={key,token,connection:sender.grant?.id,until:Date.now()+300000};
       return {allowed:true,token,from,to,warnings:draft.warnings};
     }
     const review=session.aoEmailReview;
     if (action!=='send' || body.confirm!==true || !review || review.key!==key ||
-        review.token!==body.token || review.until<=Date.now()) return held('Review this email again before sending.');
+        review.connection!==sender.grant?.id || review.token!==body.token || review.until<=Date.now()) return held('Review this email again before sending.');
     delete session.aoEmailReview;
     const send=deps.send || require('./tenantMailbox').sendTenantEmail;
+    const options=sender.grant ? (deps.transport || personalGoogle.transport)(db,sender.grant) : {pool:db};
     attempted=true;
     const result=await send({ tenantId:String(clientId),sendingIdentityId:id,prospectId,to,
+      ...(sender.grant ? {contactRef:id+':'+to.toLowerCase()} : {}),
       subject:draft.subjectLine,body:draft.emailDraft,idempotencyKey:'ao-manual:'+key,
-      metadata:{source:'ao_workspace',aoUserId} },{pool:db});
+      metadata:{source:'ao_workspace',aoUserId} },options);
     if (!(result.sent || result.duplicate) || !result.message?.providerMessageId) return {uncertain:true};
     return {sent:true,duplicate:!!result.duplicate};
   } catch (err) {
