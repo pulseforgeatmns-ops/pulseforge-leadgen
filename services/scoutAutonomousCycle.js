@@ -285,46 +285,6 @@ async function sourcePreflight(db,a,claim,candidate,queueId) {
   return ctx;
 }
 
-async function capture(candidate,scope,beforeRead,previousAuthority) {
-  const web=require('./scoutCommercialEvidenceCollection');
-  const url=web.validatedUrl(candidate.website,candidate.domain);
-  need(!url.search,'candidate_url');
-  const urls=[url.href];
-  const originals=[];
-  for(const href of urls){
-    const {now}=await beforeRead();
-    const source=new URL(href);
-    const response=await require('./scoutSourceFailure').read(web,source,{timeoutMs:8000,responseBytes:256*1024});
-    originals.push({sourceUrl:href,html:response.body,capturedAt:now.toISOString()});
-    // Follow only links actually observed on an official page, with the same
-    // URL safety checks and a four-capture ceiling. No guessed locations,
-    // directory evidence, redirects or paid location-detail requests.
-    try {
-      intake.prepareDiscoveredPacket({candidate,originals,previousAuthority,scope,now});
-      break;
-    } catch(error) {
-      if(!['scout_queue_intake_identity','scout_queue_insufficient_verified'].includes(error.code)) throw error;
-    }
-    if(urls.length<4) {
-      const {parseDocument,DomUtils}=require('htmlparser2');
-      const links=DomUtils.findAll(n=>n.name==='a' && n.attribs?.href,parseDocument(response.body).children);
-      for(const link of links) {
-        let target;
-        try {target=web.validatedUrl(new URL(link.attribs.href,source).href,candidate.domain)} catch {continue}
-        const city=intakeIdentity.city(candidate.address);
-        const locationPath=/(?:locations?|contact|facilit(?:y|ies))/i.test(target.pathname) ||
-          (city && intakeIdentity.words(target.pathname).includes(city));
-        if(target.search || urls.includes(target.href) || !locationPath) continue;
-        urls.push(target.href);
-        if(urls.length===4) break;
-      }
-      const root=new URL('/',url).href;
-      if(urls.length<4 && !urls.includes(root)) urls.push(root);
-    }
-  }
-  return originals;
-}
-
 function assertIntakeScope(db,ctx,company,verified) {
   const s=writer.getStore();
   need(s?.active && s.db===db && s.ctx===ctx && s.company===company && s.verified===verified &&
@@ -439,11 +399,9 @@ async function select(pool,a,claim,buy) {
     try{
       const scope={...ctx.scope,cities:[sector.city]};
       const beforeRead=()=>locked(pool,db=>sourcePreflight(db,a,claim,candidate,work.queueId));
-      const originals=await capture(candidate,scope,beforeRead,a.id);
-      const packet=intake.prepareDiscoveredPacket({candidate,originals,previousAuthority:a.id,scope,now:new Date(originals.at(-1).capturedAt)});
-      P.requireGate(packet.company.vertical===sector.vertical,'premises');
-      // Fresh network replay must match the complete original before admission.
-      const verified=await intake.replay(packet,true,beforeRead);
+      const {packet,verified}=await require('./scoutAutonomousSources').verify({
+        candidate,scope,beforeRead,previousAuthority:a.id,vertical:sector.vertical,
+      });
       return await locked(pool,db=>admit(db,a,claim,packet,verified,candidate));
     }catch(err){
       if(!candidateErrors.has(err.code) && !err.sourceFailure && err.code!=='scout_queue_autonomous_candidate_url') throw err;
