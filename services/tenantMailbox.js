@@ -257,6 +257,12 @@ function normalizeRecipients(to) {
   return list.map((value) => clean(value)).filter(Boolean);
 }
 
+// Manual AO replies are matched from the owner's authenticated Google account.
+// Shared IMAP and ordinary outreach must never inherit a personal conversation.
+function isPersonalThread(row) {
+  return String(row?.tenantId)==='10' && String(row.contactRef || '').startsWith('ao-personal-10-24:');
+}
+
 function normalizedSubject(subject) {
   return clean(subject).replace(/^re:\s*/i, '').trim().toLowerCase();
 }
@@ -589,7 +595,7 @@ class MemoryTenantMailboxStore {
       row.tenantId === tenantKey(input.tenantId)
       && (!input.missionId || row.missionId === input.missionId)
       && (!input.prospectId || row.prospectId === input.prospectId)
-      && (!input.contactRef || row.contactRef === input.contactRef)
+      && (input.contactRef ? row.contactRef === input.contactRef : !isPersonalThread(row))
     )) || null;
   }
 
@@ -603,6 +609,7 @@ class MemoryTenantMailboxStore {
       for (const msg of this.messages.values()) {
         if (
           msg.tenantId === tenantId
+          && !isPersonalThread(this.threads.get(msg.threadId))
           && msg.direction === MESSAGE_DIRECTION.OUTBOUND
           && (referenceIds.has(msg.rfcMessageId) || referenceIds.has(msg.providerMessageId))
         ) {
@@ -615,6 +622,7 @@ class MemoryTenantMailboxStore {
     const to = normalizeRecipients(input.to).map(lower);
     return [...this.threads.values()].find((thread) => (
       thread.tenantId === tenantId
+      && !isPersonalThread(thread)
       && subject
       && [...this.messages.values()].some((msg) => (
         msg.threadId === thread.id
@@ -868,6 +876,7 @@ class PostgresTenantMailboxStore {
          AND ($2::text IS NULL OR mission_id = $2)
          AND ($3::text IS NULL OR prospect_id = $3)
          AND ($4::text IS NULL OR contact_ref = $4)
+         AND ($4::text IS NOT NULL OR tenant_id<>'10' OR coalesce(contact_ref,'') NOT LIKE 'ao-personal-10-24:%')
        ORDER BY updated_at DESC LIMIT 1`,
       [tenantKey(input.tenantId), input.missionId || null, input.prospectId || null, input.contactRef || null]
     );
@@ -882,6 +891,7 @@ class PostgresTenantMailboxStore {
         `SELECT t.* FROM tenant_outreach_messages m
          JOIN tenant_outreach_threads t ON t.id = m.thread_id AND t.tenant_id = m.tenant_id
          WHERE m.tenant_id = $1 AND m.direction = 'OUTBOUND'
+           AND (t.tenant_id<>'10' OR coalesce(t.contact_ref,'') NOT LIKE 'ao-personal-10-24:%')
            AND (m.rfc_message_id = ANY($2::text[]) OR m.provider_message_id = ANY($2::text[]))
          ORDER BY m.sent_at DESC NULLS LAST LIMIT 1`,
         [tenantKey(input.tenantId), refs]
@@ -893,6 +903,7 @@ class PostgresTenantMailboxStore {
       `SELECT t.* FROM tenant_outreach_threads t
        JOIN tenant_outreach_messages m ON m.thread_id = t.id AND m.tenant_id = t.tenant_id
        WHERE t.tenant_id = $1
+         AND (t.tenant_id<>'10' OR coalesce(t.contact_ref,'') NOT LIKE 'ao-personal-10-24:%')
          AND lower(regexp_replace(m.subject, '^re:\\s*', '', 'i')) = $2
        ORDER BY t.updated_at DESC LIMIT 1`,
       [tenantKey(input.tenantId), normalizedSubject(input.subject)]

@@ -1,0 +1,221 @@
+* { box-sizing:border-box }
+:root { color-scheme:dark; --base:#101014; --surface:#1b1b21; --line:#303039; --vio:#c3b8ff; --muted:#aaaab8; --ink:#f6f5fb; --rail:216px }
+body { margin:0; height:100vh; height:100dvh; display:flex; flex-direction:column; background:var(--base); color:var(--ink); font:14px/1.5 "Segoe UI",system-ui,sans-serif }
+[hidden],.symbols,#notice:empty { display:none!important }
+svg { flex:none; width:19px; height:19px; fill:none; stroke:currentColor; stroke-width:1.7; stroke-linecap:round; stroke-linejoin:round }
+button,a,input,textarea,select { color:inherit; font:inherit }
+button,a { display:inline-flex; align-items:center; justify-content:center; gap:9px; min-height:40px; border:1px solid transparent; padding:9px 14px; border-radius:11px; font-weight:540; text-decoration:none; cursor:pointer; text-align:left; background:#2a2a33 }
+button:hover,a:hover { background:#353540; border-color:#494856; color:#fff }
+button:disabled { opacity:.58; cursor:wait }
+:focus-visible { outline:2px solid #b6a4ff; outline-offset:2px }
+input,textarea,select { display:block; width:100%; min-width:0; border:1px solid #42424e; border-radius:10px; padding:10px 12px; background:#15151b; color:var(--ink); min-height:42px }
+textarea { resize:vertical; min-height:104px }
+label { display:grid; gap:6px; font-weight:550; color:#dad8e3 }
+h1,h2,h3,p { margin:0; overflow-wrap:anywhere }
+h1,h2,h3 { line-height:1.22; font-weight:590; letter-spacing:-.03em }
+h1 { font-size:clamp(28px,3vw,38px); letter-spacing:-.046em }
+h2 { font-size:19px }
+h3 { font-size:15px }
+p,small,.muted { color:var(--muted) }
+small { display:block; font-size:12.5px; font-weight:400; margin-top:3px }
+strong { font-weight:600 }
+kbd { font:11px system-ui; padding:2px 5px; border:1px solid #41414a; border-radius:6px }
+.flex,.between,.actions,.brand,.user,#ask,header { display:flex; align-items:center; gap:11px }
+.between { justify-content:space-between }
+.actions,.wrap { flex-wrap:wrap }
+.grow { flex:1; min-width:0 }
+.cut { text-overflow:ellipsis; overflow:hidden; white-space:nowrap }
+.stack,main { display:grid; gap:16px; align-content:start; min-width:0 }
+.bare,.row,nav a,nav button { color:var(--muted); background:transparent }
+.bare { padding:7px 8px; font-size:13px }
+.primary { background:#ccbeff; color:#191428; font-weight:650 }
+.primary:hover { background:#e0d7ff; color:#15121f }
+.square { padding:9px; min-width:40px }
+.link { padding-inline:6px; color:var(--vio); background:none; font-size:13px }
+#app { display:flex; flex:1; min-height:0 }
+#body { position:relative; min-height:0; flex:1; min-width:0; display:flex; flex-direction:column }
+nav { width:var(--rail); background:#16161b; border-right:1px solid #292930; padding:25px 13px 14px; display:flex; flex-direction:column; gap:5px; overflow:auto }
+.brand { font-size:21px; letter-spacing:-.045em; font-weight:670; margin:0 10px 23px; gap:7px }
+.brand svg { width:28px; height:28px; color:var(--vio) }
+nav button,nav a { justify-content:flex-start; min-height:44px; width:100%; gap:12px; color:#bebdc9 }
+nav .on,.tabs .on,.tabs button:hover { background:#312c44; color:#d8ceff }
+nav .label,.kicker { font-weight:650; font-size:11px; text-transform:uppercase; letter-spacing:.12em; color:var(--vio) }
+nav .label { color:#9392a1; margin:20px 13px 6px }
+nav .count { margin-left:auto; font-size:12px; color:var(--vio) }
+.user { margin:8px 2px 0; border-top:1px solid var(--line); padding-top:18px; font-size:13px }
+.user small { font-size:11.5px }
+.user a { width:auto; min-width:36px; padding:6px }
+header { min-height:62px; padding:0 4%; border-bottom:1px solid #27272f; color:var(--muted) }
+header .grow { color:#dedde6; font-weight:550 }
+#view { min-height:0; grid-auto-rows:max-content; grid-template-columns:minmax(0,1fr); overflow:auto; flex:1; outline:none; padding:clamp(22px,4vh,46px) max(4%, (100% - 1070px)/2) 24px; gap:22px; scrollbar-gutter:stable both-edges }
+.card,.hero,dialog { background:var(--surface); border:1px solid var(--line); border-radius:20px; min-width:0 }
+.card { padding:20px; align-self:start }
+.card > .between:first-child { margin-bottom:6px; min-height:40px }
+.hero { position:relative; isolation:isolate; overflow:hidden; padding:25px 28px; gap:10px; background:radial-gradient(ellipse at 84% 88%,#50398a77,transparent 48%),linear-gradient(105deg,#22202e,#1b1929); border-color:#413953 }
+.hero h2 { font-size:clamp(23px,2.2vw,29px); max-width:75% }
+.hero p { color:#d2cde1; max-width:62% }
+.hero .actions { margin-top:7px; gap:8px }
+.hero .actions button:not(.primary,.bare) { background:#2f2c40; border-color:#49455c }
+.hero .actions button:not(.primary,.bare):hover { background:#433d58 }
+.email-panel { padding:18px 22px }
+.hero .bare { color:#e4def6 }
+.wave { position:absolute; width:55%; height:100%; inset:0 0 auto auto; z-index:-1; stroke-width:.95 }
+.columns { display:grid; grid-template-columns:1.06fr 1fr; gap:20px; align-items:start }
+.tile { display:inline-grid; place-items:center; border-radius:12px; width:39px; height:39px; background:color-mix(in srgb,currentColor 11%,#1b1b21); color:var(--vio); font-weight:650; flex:none }
+.mint { color:#88dbbb }
+.blue { color:#86cffa }
+.gold { color:#f2c083 }
+.row { width:100%; justify-content:flex-start; padding:13px 8px; gap:13px; color:var(--ink); min-width:0 }
+.row+.row { border-top-color:#2c2c34 }
+.row>svg { color:#90909e; width:16px }
+.row:hover { background:#25252e }
+.row strong { display:block }
+.pill { display:inline-flex; align-items:center; font-size:12px; font-weight:500; border:1px solid #43414f; background:#22222a; padding:4px 9px; border-radius:9px; max-width:100%; overflow-wrap:anywhere }
+.quiet { padding:20px 6px; color:var(--muted) }
+.tabs { display:flex; gap:6px; flex-wrap:wrap }
+.tabs button { background:#1d1d24; border-color:var(--line); font-size:13px }
+.tabs .on { border-color:#675c91 }
+.account .actions button { flex:1 0 auto }
+.entry { padding-top:13px; border-top:1px solid var(--line); overflow-wrap:anywhere }
+.entry p,.copy,.bubble { white-space:pre-wrap; overflow-wrap:anywhere; line-height:1.65; color:#d7d6e0; margin-top:4px }
+footer { position:relative; padding:6px 4% max(16px,env(safe-area-inset-bottom)); background:var(--base) }
+#ask,#thread { max-width:880px; margin:auto; padding:10px 13px; border:1px solid #544a72; border-radius:21px; background:linear-gradient(105deg,#24232f,#201f28); box-shadow:0 7px 40px #0005 }
+#ask input { flex:1; padding:8px 2px; border:0; background:none; font-size:15px; outline:none }
+#ask:focus-within { border-color:#ac9ce5 }
+.orb { min-height:36px; width:36px; flex:none; border-radius:50%; background:radial-gradient(circle at 34% 34%,#fff,#9edbff 15%,#9468f2 52%,#44316e); box-shadow:0 0 15px #956cff45 }
+.orb:hover { filter:brightness(1.18); background:radial-gradient(circle at 34% 34%,white,#9edbff 20%,#9468f2 55%,#44316e) }
+#thread { position:absolute; inset:auto 4% 100%; max-height:55dvh; overflow:auto; background:#202029; padding:0 18px 15px; z-index:2 }
+#thread>.between { position:sticky; top:0; background:#202029; padding:7px 0; border-bottom:1px solid var(--line) }
+.bubble { padding:9px 0; font-size:14px }
+.question { background:#342e49; margin-left:10%; padding:10px 15px; border-radius:14px }
+#notice { background:#252335; color:#ded8fa; border-radius:12px; padding:4px 12px; margin:0 4% 6px; display:flex; align-items:center; justify-content:space-between; gap:8px; overflow-wrap:anywhere }
+dialog { width:min(580px,94%); color:inherit; max-height:90dvh; padding:0; box-shadow:0 12px 70px #0008 }
+dialog::backdrop { background:#08080bc7; backdrop-filter:blur(4px) }
+dialog .head { position:sticky; background:var(--surface); top:0; padding:16px 22px 12px; border-bottom:1px solid var(--line); z-index:1 }
+dialog form { padding:20px 22px }
+dialog .actions { justify-content:flex-end }
+dialog small { overflow-wrap:anywhere }
+dialog [role=alert]:empty { display:none }
+dialog [role=alert] { color:#ffcda3 }
+@media(min-width:901px) and (max-height:850px) {
+  #view { padding-top:22px; gap:16px }
+  header { min-height:54px }
+  .hero { padding:18px 24px; gap:7px }
+  .card { padding:14px 17px }
+  .row { padding:10px 7px }
+}
+@media(max-width:1080px) {
+  :root { --rail:75px }
+  nav span:not(.tile),nav .label,.user .grow { display:none }
+  nav .brand,nav a,nav button,.user { margin-inline:0; justify-content:center; padding-inline:0 }
+  .columns { gap:14px }
+  .card { padding:16px }
+  .row { gap:9px }
+}
+@media(max-width:760px) {
+  #app { flex-direction:column }
+  nav { flex:none; width:100%; flex-direction:row; align-items:center; padding:5px 10px; gap:4px; border:0; border-bottom:1px solid var(--line) }
+  nav a,nav button,.user a { padding:0; min-width:44px; width:auto }
+  .brand,.user { margin:0; padding:0; border:0 }
+  .brand { margin-right:auto }
+  nav .grow,nav .secondary,header kbd,.date { display:none }
+  nav .brand { display:none }
+  nav a,nav button { flex:1; flex-direction:column; gap:3px; font-size:11px; white-space:nowrap }
+  nav a span:not(.tile),nav button span:not(.count) { display:block }
+  nav .user a { min-height:44px }
+  nav .user { flex:none }
+  header { min-height:50px; padding:0 12px; gap:5px }
+  #view { padding:16px 14px 24px; gap:16px; scrollbar-gutter:auto }
+  .columns { grid-template-columns:100% }
+  .hero { padding:19px; gap:10px }
+  .hero h2,.hero p { max-width:100% }
+  .wave { opacity:.4; top:15%; width:65% }
+  .hero .actions { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:8px }
+  .hero .actions button { padding:8px 4px; gap:6px; font-size:13px }
+  .hero .actions button:only-child { grid-column:1/-1 }
+  .email-panel { padding:14px }
+  .card { padding:14px }
+  .row { padding:12px 3px }
+  .row>svg { display:none }
+  .row .pill { max-width:96px }
+  .tabs { gap:5px }
+  .tabs button { flex:1; padding:8px }
+  .actions { gap:8px }
+  .actions>* { flex:1 1 auto }
+  button,a,.square,.orb { min-height:44px; min-width:44px }
+  #ask { padding:6px 8px; gap:8px }
+  #prompt,input,select,textarea { font-size:16px }
+  #ask label { position:absolute; width:1px; height:1px; overflow:hidden; clip-path:inset(50%) }
+  footer { padding:5px 10px max(8px,env(safe-area-inset-bottom)) }
+  #thread { left:10px; right:10px; max-height:min(54dvh,calc(100dvh - 145px)) }
+  dialog form { padding:15px }
+  dialog .head { padding:10px 15px }
+}
+@media(max-width:365px) {
+  nav { gap:1px; padding-inline:4px }
+  .brand { display:none }
+  nav button,nav a { flex:1; font-size:10px }
+  .hero { padding:15px }
+  .pill { font-size:11px }
+}
+
+/* Email and Max share the same draft, with independent scrolling. */
+dialog.writing { width:min(1090px,96vw); max-width:none; max-height:94dvh; border-color:#474454; overflow:auto }
+.writing .head { padding:16px 22px; background:#1b1b21; z-index:3 }
+.writing h2 { margin-top:3px; font-size:21px }
+.write-grid { display:grid; grid-template-columns:minmax(0,1.52fr) minmax(0,1fr); min-height:0 }
+.writing #edit,#partner { min-width:0; display:flex; flex-direction:column; padding:20px; gap:15px; height:clamp(435px,64dvh,666px) }
+.writing #edit { background:#19191f; overflow:auto }
+#letter { display:flex; flex-direction:column; flex:1; min-height:265px }
+.address,.subject { display:flex; align-items:center; flex-wrap:wrap; gap:10px; padding:10px 0; border-bottom:1px solid #34333e; color:#b5b3c2; font-weight:400; overflow-wrap:anywhere }
+.address { padding-top:0 }
+.address strong { color:#e4defb; font-weight:560 }
+.writing #letter input,.writing #letter textarea { border:none; background:transparent; border-radius:6px; color:#faf9ff; min-width:0 }
+.writing #letter input { flex:1; font-weight:590; font-size:16px; padding:4px; min-height:32px }
+.writing #letter textarea { flex:1; min-height:135px; padding:16px 4px; font-size:16px; line-height:1.65; resize:none }
+#email-policy { padding-top:9px; border-top:1px solid #34333e; max-height:100px; overflow:auto }
+.writing #mail-tools .bare { margin-right:auto }
+#partner { background:linear-gradient(155deg,#262337,#1e1d28 55%); border-left:1px solid #393649 }
+#partner .orb { min-width:27px; width:27px; height:27px; min-height:27px }
+#partner .between small { color:#c9bcfa }
+#mail-thread { position:relative; flex:1; overflow:auto; min-height:100px; padding:4px 5px 10px 1px; scrollbar-width:thin; overflow-wrap:anywhere }
+#mail-thread p { color:#e0deeb; line-height:1.55 }
+#mail-thread .question { background:#403859; color:#f4f0ff }
+.suggestion .actions { justify-content:flex-start; gap:6px }
+.suggestion .copy { margin:0; white-space:pre-wrap }
+.suggestion { gap:9px; background:#191822; border:1px solid #524869; border-radius:15px; padding:14px; margin-top:10px }
+.suggestion p { font-size:13px }
+.suggestion .entry { padding-top:8px }
+.suggestion h3 { font-size:13px; color:var(--muted) }
+.writing-hints { display:flex; gap:7px; flex-wrap:wrap }
+.writing-hints button { min-height:33px; padding:6px 11px; border:1px solid #504961; color:#d9cfff; font-size:13px; background:#2a2837; border-radius:20px }
+.writing-hints button:hover { background:#433b59 }
+#partner #mail-ask { display:flex; align-items:end; gap:8px; padding:8px; background:#16161e; border:1px solid #645780; border-radius:15px }
+#mail-ask textarea { padding:6px; min-height:52px; max-height:110px; border:none; background:none; font-size:14px }
+#mail-ask button { flex:none }
+#mail-thread button { font-size:13px }
+#final-copy { overflow-wrap:anywhere }
+@media(max-width:760px) {
+  .write-grid { grid-template-columns:minmax(0,1fr) }
+  .writing #edit,#partner { padding:14px; gap:12px; height:auto }
+  .writing #edit { overflow:visible }
+  .writing .head { padding:10px 14px }
+  .writing h2 { font-size:18px }
+  #letter { min-height:320px }
+  #partner .suggestion .actions button { flex:1 0 auto; padding-inline:9px }
+  #partner { border-left:0; border-top:1px solid #47415b; min-height:310px }
+  #mail-thread { min-height:70px; max-height:48dvh }
+  #mail-ask textarea { font-size:16px }
+  #mail-tools button { font-size:13px; padding:7px 9px }
+  .writing .kicker { font-size:10px }
+}
+
+.setup-mail { gap:14px; padding:16px 20px; border-color:#454052; overflow-wrap:anywhere }
+.setup-mail .grow { min-width:0; flex:1 1 320px }
+.setup-mail p { margin:4px 0; color:var(--vio) }
+.setup-mail .actions { min-width:0; gap:8px }
+@media(max-width:760px) {
+  .setup-mail { padding:14px }
+  .setup-mail .actions { width:100% }
+  .setup-mail button { flex:1 1 auto }
+}

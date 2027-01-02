@@ -69,6 +69,23 @@ jobs:
         run: npm run test:global-smoke
       - name: Scout maturity and advisory routing (network denied)
         run: node --require ./test/helpers/denyExternalProviders.cjs --test test/scoutCandidateMaturity.test.js test/scoutCandidateRouting.test.js test/scoutCandidateEnrichmentHandoff.test.js test/scoutCommercialQualificationPreview.test.js
+      - name: AO draft workspace in Chrome (synthetic CRM, Max and mailbox)
+        if: github.event.pull_request.number == 1394 && github.event.pull_request.draft
+        env:
+          PUPPETEER_EXECUTABLE_PATH: /usr/bin/google-chrome
+          AO_WORKSPACE_BROWSER_TEST: '1'
+          AO_WORKSPACE_QA_DIR: ${{ runner.temp }}/ao-workspace
+        run: >-
+          node --test test/aoWorkspaceBrowser.test.js test/aoWorkspace.test.js test/aoWorkspaceEmail.test.js
+          test/aoPersonalMailbox.test.js test/aoWorkingEligibility.test.js
+      - name: Retain synthetic AO walkthrough
+        if: always() && github.event.pull_request.number == 1394 && github.event.pull_request.draft
+        uses: actions/upload-artifact@v4
+        with:
+          name: ao-workspace-${{ github.run_id }}
+          path: ${{ runner.temp }}/ao-workspace/Tony-*.png
+          retention-days: 3
+          if-no-files-found: error
 
   signal-v1:
     name: Signal V1 core

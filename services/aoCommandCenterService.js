@@ -51,10 +51,11 @@ function formatProspectItem(row) {
   };
 }
 
-async function fetchAssignedProspects({ clientId, aoUserId, db = pool }) {
+async function fetchAssignedProspects({ clientId, aoUserId, db = pool, forWorkspace = false }) {
   const { rows } = await db.query(`
     SELECT
       p.id AS prospect_id,
+      ${forWorkspace ? 'p.client_id, p.ao_call_suppressed, p.is_synthetic, p.ao_outreach_review_required, LENGTH(TRIM(p.phone)) > 0 AS has_phone,' : ''}
       p.prospect_motion,
       p.ao_fit_score,
       p.ao_fit_reason,
@@ -96,7 +97,7 @@ async function fetchAssignedProspects({ clientId, aoUserId, db = pool }) {
         SELECT 1 FROM ao_routing_issue_flags f
         WHERE f.prospect_id = p.id::text
           AND f.tenant_id = p.client_id::text
-          AND f.ao_user_id = $2::text
+          AND f.ao_user_id = $2::integer::text
           AND f.created_at >= NOW() - INTERVAL '14 days'
       ) AS has_open_flag
     FROM prospects p
@@ -230,13 +231,14 @@ async function getCommandCenter({
   aoUserName = null,
   date = null,
   source = 'command_center',
+  forWorkspace = false,
   db = pool,
 }) {
   await ensureAoFieldSchema();
   await ensureAoProspectRoutingSchema(db);
 
   const dateStr = date || formatDateInTz();
-  const prospects = await fetchAssignedProspects({ clientId, aoUserId, db });
+  const prospects = await fetchAssignedProspects({ clientId, aoUserId, db, forWorkspace });
   const ranked = rankProspectRows(prospects, { dateStr });
 
   const followupsDue = ranked.filter(row => {
@@ -296,7 +298,17 @@ async function getCommandCenter({
   const commIdentity = await loadAoCommunicationIdentity(db, { aoId: aoUserId, tenantId: clientId });
   const communication = toPublicIdentity(commIdentity);
 
+  // Internal to the AO workspace. Keep the public Command Center response unchanged.
+  let workspaceAccounts;
+  if (forWorkspace) {
+    const { callProhibited } = require('../utils/callEligibility');
+    const permitted = require('../utils/tenantPilotPolicy').decide(clientId, 'outbound').allowed;
+    workspaceAccounts = new Map(prospects.map(p => [p.prospect_id, {
+      owner:p.next_action_owner, hasPhone:p.has_phone === true, callHeld:!permitted || callProhibited(p),
+    }]));
+  }
   return {
+    ...(forWorkspace ? { workspaceAccounts } : {}),
     date: dateStr,
     tenant_id: String(clientId),
     ao_user: {

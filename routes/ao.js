@@ -44,6 +44,8 @@ const {
 } = require('../utils/aoCommunicationIdentity');
 const { ensureAoCommunicationIdentitySchema } = require('../utils/aoCommunicationIdentitySchema');
 
+const workspace = require('./aoWorkspace');
+
 const router = express.Router();
 
 function aoClientId(req) {
@@ -77,11 +79,13 @@ function effectiveAoOwnerId(req) {
   return req.user?.id;
 }
 
-async function refreshAoSession(req, _res, next) {
+async function refreshAoSession(req, res, next) {
   const aoActor = getEffectiveActor(req);
-  if (aoActor?.role !== 'ao' || !aoActor?.id) return next();
+  const scoped = req.headers?.['x-ao-workspace'] !== undefined || req.path?.startsWith('/api/workspace');
+  if (aoActor?.role !== 'ao' || !aoActor?.id) return scoped ? res.sendStatus(403) : next();
+  let profile;
   try {
-    const profile = await aoField.getAoProfile(aoActor.id);
+    profile = await aoField.getAoProfile(aoActor.id);
     if (profile?.client_id && profile.client_id !== aoActor.client_id) {
       aoActor.client_id = profile.client_id;
       if (isImpersonating(req) && req.session?.impersonation?.effectiveUser) {
@@ -95,6 +99,7 @@ async function refreshAoSession(req, _res, next) {
   } catch (err) {
     console.error('[ao] session refresh failed:', err.message);
   }
+  if (scoped) return workspace.checkSession(req, res, () => workspace.checkAccount(req, res, next, pool), profile);
   return next();
 }
 
@@ -135,7 +140,13 @@ function requireAoClient(req, res) {
   return clientId;
 }
 
-router.get('/', requireAoRead, (_req, res) => {
+const personalGoogle = require('../services/aoPersonalGoogle');
+const personalMailbox = require('./aoPersonalMailbox');
+personalMailbox.mount(router,{requireAoWrite,refreshAoSession,scope:workspace.scope,pool});
+workspace.mount(router, { requireAoRead, requireAoWrite, refreshAoSession, pool, aoCrm, aoCommandCenter, buildTelUrl });
+
+router.get('/', requireAoRead, (req, res) => {
+  if (workspace.enabled(req)) return res.redirect('/ao/workspace');
   res.redirect('/ao/crm');
 });
 
@@ -187,8 +198,38 @@ router.get('/api/crm/accounts/:prospectId', requireAoRead, refreshAoSession, wra
     aoUserId: aoOwnerId,
   });
   if (!detail) return res.status(404).json({ error: 'Account not found' });
+  if (req.aoWorkspace) {
+    const actor=workspace.scope(req);
+    if (personalMailbox.authorized(req,actor)) detail.mailbox=await personalGoogle.status(pool,actor);
+    detail.emailReviewEnabled = require('../services/aoWorkspaceEmail').canReview(actor)
+      && (!personalGoogle.personal(actor) || detail.mailbox?.connected === true);
+  }
+  if (req.aoWorkspace?.callHeld) {
+    detail.contact.phone = null;
+    detail.call_prohibited = true;
+  }
   res.json(detail);
 }));
+
+router.post('/api/workspace/accounts/:prospectId/email/:action', requireAoWrite, refreshAoSession,
+  wrapAoHandler(async (req,res) => {
+    const actor = workspace.scope(req);
+    if (!actor || !req.aoWorkspace || !req.is('application/json')) return res.sendStatus(403);
+    if (personalGoogle.personal(actor) && ['review','send'].includes(req.params.action) &&
+        (!personalMailbox.authorized(req,actor) || req.headers.origin!==personalGoogle.config(actor).origin)) {
+      return res.sendStatus(403);
+    }
+    const scope = {...actor, prospectId:req.params.prospectId};
+    try {
+      const result = await require('../services/aoWorkspaceEmail').emailAction({
+        db:pool, scope, body:req.body, action:req.params.action, session:req.session,
+      });
+      if (result.status === 409) return res.status(409).json({code:'AO_WORK_CHANGED'});
+      return sendAoServiceResult(res,result);
+    } catch {
+      return res.status(503).json({error:'Email action unavailable'});
+    }
+  }));
 
 router.post('/api/crm/accounts/:prospectId/followup/draft', requireAoWrite, refreshAoSession, wrapAoHandler(async (req, res) => {
   await ensureAoCrmSchema();
@@ -295,6 +336,7 @@ router.post('/api/crm/accounts/:prospectId/flag-for-jake', requireAoWrite, refre
     creatorRole: effective?.role === 'ao' ? 'ao' : req.user.role,
     sourceContext: provenance ? { impersonation: provenance } : {},
     skipNotification,
+    workspaceFlag: Boolean(req.aoWorkspace),
   });
   if (provenance) {
     await logImpersonationAction(req, { action: 'flag_for_jake', route: req.originalUrl });
@@ -844,7 +886,7 @@ router.post('/api/max/prospect-brief', requireAoWrite, refreshAoSession, wrapAoH
     clientId,
     prospectId: prospectId || null,
     leadId: leadId || null,
-    source,
+    source: req.aoWorkspace?.callHeld ? 'ao_workspace_non_call' : source,
   });
   return sendAoServiceResult(res, result, {
     errorBody: r => ({ error: r.error }),

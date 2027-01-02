@@ -334,3 +334,32 @@ test('AO routing respects disposition_status independently of generic status', {
     await postgres.stop();
   }
 });
+
+test('AO workspace: authenticated account handoff and persistence on disposable PostgreSQL', {
+  timeout: 180000,
+}, async () => {
+  const { Worker } = require('node:worker_threads');
+  const { once } = require('node:events');
+  const postgres = await startDisposablePostgres('ao-workspace-pg-');
+  const db = new Pool({ connectionString: postgres.connectionString });
+  let worker;
+  try {
+    await baseSchema(db);
+    await seed(db);
+    for (const sql of [migration, aoCommandCenterMigration, aoCrmMigration, dispositionMigration, rosterMigration]) {
+      await db.query(sql);
+    }
+    // The real router imports a singleton pool. Isolate its module cache and
+    // environment from the existing routing suites and from any live database.
+    worker = new Worker(path.join(__dirname, 'helpers', 'aoWorkspaceAcceptance.cjs'), {
+      workerData: { ids, connectionString: postgres.connectionString },
+      env: { NODE_ENV:'test', DATABASE_URL:postgres.connectionString, DATABASE_SSL:'false' },
+    });
+    const [status] = await once(worker, 'exit');
+    assert.equal(status, 0);
+  } finally {
+    if (worker) await worker.terminate();
+    await db.end();
+    await postgres.stop();
+  }
+});
