@@ -11,15 +11,22 @@ function details(stage,error,status=null) {
     httpStatus:Number.isInteger(status)&&status>=100&&status<=599?status:null,
     ...(reason ? {transportReason:reason} : {}),...(proxy ? {transportReason:'proxy_connect_http',proxyHttpStatus:Number(proxy[1])} : {})};
 }
-async function read(web,url,{timeoutMs,responseBytes},stage='source_http') {
+async function read(web,url,{timeoutMs,responseBytes},stage='source_http',permanentTarget=null) {
   let ip;
   try {ip=await web.resolvePublicHost(url.hostname)}
   catch(error) {error.sourceFailure=details('source_dns',error);throw error}
   let response;
   try {response=await web.httpsTransport(url,ip,{timeoutMs,responseBytes})}
   catch(error) {error.sourceFailure=details(stage,error);throw error}
-  if(response.status!==200 || typeof response.body!=='string' ||
-    Buffer.byteLength(response.body)>responseBytes || response.body.includes('\uFFFD')) {
+  const valid=typeof response.body==='string' && Buffer.byteLength(response.body)<=responseBytes &&
+    !response.body.includes('\uFFFD');
+  // Never follow a redirect in the transport. Discovery may inspect a
+  // permanent move, then fence a separate read. All other callers require 200.
+  if(valid && permanentTarget && !response.ambiguousLocation && [301,308].includes(response.status)) {
+    const target=permanentTarget(response.headers?.location);
+    if(target) return {status:response.status,target};
+  }
+  if(response.status!==200 || !valid) {
     const error=require('./scoutBoundedAcquisitionBudget').error('scout_queue_source_unavailable');
     error.sourceFailure=details(stage,null,response.status);
     throw error;

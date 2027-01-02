@@ -146,6 +146,8 @@ async function httpsTransport(url, ip, { timeoutMs, responseBytes }) {
         chunks.push(chunk);
       });
       res.on('end', () => resolve({ status: res.statusCode, headers: res.headers,
+        // Node normally discards duplicate Location fields in res.headers.
+        ...(res.headersDistinct?.location?.length > 1 ? { ambiguousLocation: true } : {}),
         body: Buffer.concat(chunks).toString('utf8') }));
       res.on('error', reject);
     });
