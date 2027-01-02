@@ -3,6 +3,7 @@
 const path = require('node:path');
 const { getEffectiveActor, getAuthenticatedActor, isImpersonating } = require('../utils/requestIdentity');
 const google = require('../services/aoPersonalGoogle');
+const oneTimePhone = require('../services/aoOneTimePhone');
 const { aoWorkingEligibilitySql } = require('../utils/aoWorkingEligibility');
 const { accountIsActive } = require('../utils/aoCrmTypes');
 const { isAoEligibleForAssignment, isTransferredReviewAccount } = require('../utils/aoRosterOperational');
@@ -166,7 +167,7 @@ async function checkAccount(req, res, next, db) {
   return next();
 }
 
-function mount(router, { requireAoRead, refreshAoSession, pool, aoCrm, aoCommandCenter, buildTelUrl }) {
+function mount(router, { requireAoRead, requireAoWrite, refreshAoSession, pool, aoCrm, aoCommandCenter, buildTelUrl }) {
   router.get('/workspace', requireAoRead, (req, res) => {
     if (!enabled(req)) return res.sendStatus(404);
     res.set('Cache-Control', 'private, no-store');
@@ -191,6 +192,10 @@ function mount(router, { requireAoRead, refreshAoSession, pool, aoCrm, aoCommand
     const crm = await aoCrm.getAoCrmDashboard(identity);
     const center = await aoCommandCenter.getCommandCenter({ ...identity, date: crm.date, forWorkspace:true });
     const view = project(identity, crm, center);
+    if (view.active) {
+      const handoff = await oneTimePhone.preview(pool, identity, req.sessionID);
+      if (handoff) view.phoneHandoff = handoff;
+    }
     // Personal setup belongs to the AO. It never requires or admits a prospect.
     if (view.active && require('./aoPersonalMailbox').authorized(req,identity)) {
       view.mailbox = await google.status(pool,identity);
@@ -201,6 +206,21 @@ function mount(router, { requireAoRead, refreshAoSession, pool, aoCrm, aoCommand
     read(async (req, identity) => ({
       tel: await dialTarget(pool, identity, req.params.id, require('../utils/callEligibility').assertCallAllowed, buildTelUrl),
     })));
+  // Separate from GET /phone. Reading an account must never consume an approval.
+  router.post('/api/workspace/phone-handoff', requireAoWrite, refreshAoSession, async (req, res) => {
+    res.set('Cache-Control', 'private, no-store');
+    const actor = scope(req);
+    const site = req.headers['sec-fetch-site'];
+    if (!actor || req.headers['x-ao-workspace'] !== scopeKey(actor) ||
+        !req.is('application/json') || site !== 'same-origin') return res.sendStatus(403);
+    try {
+      const tel = await oneTimePhone.redeem(pool, actor, req.sessionID, req.body);
+      if (!tel) return res.status(409).json({ code: 'HANDOFF_UNAVAILABLE' });
+      return res.json({ tel });
+    } catch {
+      return res.status(503).json({ code: 'HANDOFF_UNCONFIRMED' });
+    }
+  });
 }
 
 module.exports = { enabled, scope, mount, project, dialTarget, checkSession, checkAccount };

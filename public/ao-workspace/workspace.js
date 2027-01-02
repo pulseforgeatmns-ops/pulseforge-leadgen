@@ -208,6 +208,13 @@
       queue.length ? 'Check your flagged accounts for updates.' : 'Review your accounts or pick up an earlier conversation.';
     return `<div class="between"><h1>${esc(data.greeting || 'Your day')}</h1><p class="date">${esc(fmt(data.date,true))}</p></div>
       ${homeMailbox()}
+      ${data.active && !data.acting && data.phoneHandoff ? `
+        <section class="card between wrap setup-mail" id="phone-handoff" aria-label="One-time phone follow-up">
+          <div class="grow"><h2>${esc(data.phoneHandoff.name)}</h2>
+            <p>One approved follow-up with maintenance</p>
+            <small>Opening the dialer uses this approval, even if you cancel the call.</small></div>
+          <div class="actions">${button('dial-once','Open dialer once','phone','primary')}</div>
+        </section>` : ''}
       <section class="hero stack">${wave()}<div class="kicker">Up next</div><h2>${esc(title)}</h2>
         <p>${esc(context)}</p><div class="actions">${next ?
           button('brief','Brief me','spark','primary',next.id) + contactButtons(next,next.canDial) +
@@ -721,6 +728,21 @@
       return;
     }
     if (action === 'filter') { filter = id; return list(); }
+    if (action === 'dial-once') {
+      const grant = data?.phoneHandoff;
+      if (page !== 'home' || !data?.active || data.acting || !grant ||
+          !window.confirm('Open the dialer for ' + grant.name + '? This uses the one-time approval.')) return;
+      delete data.phoneHandoff;
+      $('phone-handoff')?.remove();
+      try {
+        const result = await api('/workspace/phone-handoff', { token:grant.token, confirm:true });
+        if (!/^tel:\+1\d{10}$/.test(result.tel)) throw new Error('Invalid number');
+        location.assign(result.tel);
+      } catch {
+        if (data) notice('The dialer couldn’t open. Refresh to check whether approval is still available.');
+      }
+      return;
+    }
     if (action === 'dial') {
       const account = accounts.get(id || selected?.id);
       if (!data.active || !account?.available) return;

@@ -5,6 +5,65 @@ const assert = require('node:assert/strict');
 const { enabled, project, dialTarget, mount, checkSession } = require('../routes/aoWorkspace');
 const { aoWorkingEligibilitySql } = require('../utils/aoWorkingEligibility');
 const identity = { clientId: 10, aoUserId: 24, acting: false };
+const handoff = require('../services/aoOneTimePhone');
+
+test('one-time phone approval is independent, session-bound and consumed before returning a number', async t => {
+  const before = { ...process.env };
+  const flags = ['PF_AO_WORKSPACE','PF_AO_ONE_TIME_PHONE','TENANT_PILOT_PROSPECTING_ONLY_ADD'];
+  t.after(() => {
+    for (const k of flags) if (before[k] === undefined) delete process.env[k]; else process.env[k] = before[k];
+  });
+  process.env.PF_AO_WORKSPACE = '1';
+  delete process.env.PF_AO_ONE_TIME_PHONE;
+  const {createHash,randomUUID} = require('node:crypto');
+  const row = {approval_id:randomUUID(),name:'Test Offices',phone:'(603) 555-0184',company_id:randomUUID(),
+    version:'1', prospect_version:'2', company_version:'3',
+    phone_digest:createHash('sha256').update('6035550184').digest('hex')};
+  let queries=0, consumed=false, conflict=false, unknown=false, discarded=false;
+  const db = { async connect(){return this;}, release(drop){discarded=drop;}, async query(q) {
+    queries++;
+    if (q.includes('SELECT g.approval_id')) return {rows:consumed?[]:[row]};
+    if (q.startsWith('SELECT 1 WHERE')) return {rows:conflict?[{}]:[]};
+    if (q.startsWith('UPDATE public.ao_one_time_phone')) {
+      assert.equal(consumed,false);
+      consumed=true;
+      return {rowCount:1};
+    }
+    if (q==='COMMIT' && unknown) throw new Error('commit acknowledgement lost');
+    assert.match(q,/^(BEGIN|SET LOCAL|ROLLBACK|COMMIT)/);
+  }};
+  const preview = (actor=identity) => handoff.preview(db,actor,'session');
+  const claim = (body, sid='session') => handoff.redeem(db,identity,sid,body);
+  assert.equal(await preview(),null);
+  process.env.PF_AO_ONE_TIME_PHONE='10/24';
+  for (const patch of [{clientId:11},{aoUserId:25},{acting:true}])
+    assert.equal(await preview({...identity,...patch}),null);
+  process.env.TENANT_PILOT_PROSPECTING_ONLY_ADD='10';
+  assert.equal(await preview(),null);
+  delete process.env.TENANT_PILOT_PROSPECTING_ONLY_ADD;
+  assert.equal(queries,0);
+  const card=await preview();
+  assert.deepEqual(Object.keys(card).sort(),['name','token']);
+  const body={token:card.token,confirm:true};
+  for (const b of [{...body,confirm:false},{...body,phone:'6035550123'},{...body,prospectId:'other'}])
+    assert.equal(await claim(b),null);
+  assert.equal(await claim(body,'other-session'),null);
+  row.phone='6035550100';
+  assert.equal(await claim(body),null);
+  row.phone='6035550184';
+  conflict=true;
+  assert.equal(await claim(body),null);
+  conflict=false;
+  assert.equal(consumed,false);
+  assert.equal(await claim(body),'tel:+16035550184');
+  assert.equal(await claim(body),null);
+  assert.equal(await preview(),null);
+  consumed=false;
+  unknown=true;
+  await assert.rejects(claim(body),/acknowledgement lost/);
+  assert.equal(discarded,true);
+  assert.equal(await claim(body),null);
+});
 
 function sources() {
   const base = { date: '2027-01-05', tenant_id: '10', ao_user: { id: '24', name: 'Sam' } };
@@ -34,7 +93,7 @@ test('only an enabled effective AO can open the workspace or reuse its scope', a
   const routes = {};
   const capture = (name,...handlers)=>{ routes[name] = handlers; };
   const pass = (_req,_res,next)=>next();
-  mount({ get:capture, use:capture },{ requireAoRead:pass, refreshAoSession:pass });
+  mount({ get:capture, post:capture, use:capture },{ requireAoRead:pass, requireAoWrite:pass, refreshAoSession:pass });
   const res = { set(){}, sendStatus:code=>code, sendFile:()=>200 };
   const guard = profile => checkSession(req,res,()=>200,profile || { ...ao, active:true });
   const page = () => routes['/workspace'].at(-1)(req,res);

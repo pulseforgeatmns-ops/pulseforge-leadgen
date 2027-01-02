@@ -56,6 +56,10 @@ function fixture({ walkthrough = false, empty = false } = {}) {
     for await (const part of req) buf += part;
     const body = buf ? JSON.parse(buf) : {};
     if (req.method === 'POST') posts.push({ url,body });
+    if (url === '/ao/api/workspace/phone-handoff') {
+      delete data.phoneHandoff;
+      return res.writeHead(409).end('{"code":"HANDOFF_UNAVAILABLE"}');
+    }
     const id = url.split('/')[5];
     if (empty && url.endsWith('/mailbox/connect')) return json({url:'https://example.invalid'});
     if (empty && url.endsWith('/mailbox/verify')) return json({verified:connected});
@@ -116,8 +120,38 @@ function fixture({ walkthrough = false, empty = false } = {}) {
     }
     res.writeHead(404).end();
   });
-  return { server, posts, connect:()=>{connected=true;}, deny:()=>{denied=true;} };
+  return { server, posts, connect:()=>{connected=true;}, deny:()=>{denied=true;},
+    offerPhone:()=>{data.phoneHandoff={name:'Test Offices',token:'sample-only'};} };
 }
+
+test('one-time dialer card requires confirmation and retires a stale approval without dialing', {
+  timeout:60000, skip:process.env.AO_WORKSPACE_BROWSER_TEST !== '1',
+}, async t=>{
+  const {server,posts,offerPhone}=fixture({empty:true});
+  offerPhone();
+  await new Promise(resolve=>server.listen(0,'127.0.0.1',resolve));
+  t.after(()=>server.close());
+  const browser=await require('./helpers/puppeteerTestBrowser').launchTestBrowser(require('puppeteer'));
+  t.after(()=>browser.close());
+  const page=await browser.newPage();
+  await page.setViewport({width:390,height:844});
+  await page.goto('http://127.0.0.1:'+server.address().port+'/ao/workspace');
+  const once='[data-act="dial-once"]';
+  await page.waitForSelector(once);
+  assert.equal(await page.$('#phone-handoff [data-act=email], a[href^="tel:"]'),null);
+  page.once('dialog',d=>d.dismiss());
+  await page.click(once);
+  await page.waitForSelector('#app:not([aria-busy])');
+  assert.equal(posts.length,0);
+  page.once('dialog',d=>d.accept());
+  await page.click(once);
+  await page.waitForFunction(()=>document.querySelector('#notice').textContent.includes('Refresh'));
+  assert.equal(await page.$(once),null);
+  assert.deepEqual(posts,[{url:'/ao/api/workspace/phone-handoff',body:{token:'sample-only',confirm:true}}]);
+  await page.reload();
+  await page.waitForSelector('.hero');
+  assert.equal(await page.$(once),null);
+});
 
 test('AO workspace on desktop, tablet and phone with isolated CRM and Max responses', {timeout:150000, skip: process.env.AO_WORKSPACE_BROWSER_TEST !== '1' && process.env.AO_TEST_PLAYWRIGHT !== '1'}, async t => {
   const {server, posts, deny} = fixture();

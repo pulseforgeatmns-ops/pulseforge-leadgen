@@ -143,7 +143,7 @@ function requireAoClient(req, res) {
 const personalGoogle = require('../services/aoPersonalGoogle');
 const personalMailbox = require('./aoPersonalMailbox');
 personalMailbox.mount(router,{requireAoWrite,refreshAoSession,scope:workspace.scope,pool});
-workspace.mount(router, { requireAoRead, refreshAoSession, pool, aoCrm, aoCommandCenter, buildTelUrl });
+workspace.mount(router, { requireAoRead, requireAoWrite, refreshAoSession, pool, aoCrm, aoCommandCenter, buildTelUrl });
 
 router.get('/', requireAoRead, (req, res) => {
   if (workspace.enabled(req)) return res.redirect('/ao/workspace');

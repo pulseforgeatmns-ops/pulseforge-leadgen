@@ -97,7 +97,8 @@ async function run() {
   async function call(path,body,status=200) {
     const response = await fetch(base+'/api/'+path,{
       method:body ? 'POST':'GET', redirect:'manual',
-      headers:{Accept:'application/json','Content-Type':'application/json',...(key ? {'X-AO-Workspace':key} : {})},
+      headers:{Accept:'application/json','Content-Type':'application/json',...(key ? {'X-AO-Workspace':key} : {}),
+        ...(path==='workspace/phone-handoff' ? {'Sec-Fetch-Site':'same-origin'} : {})},
       ...(body ? {body:JSON.stringify(body)} : {}),
     });
     const raw = await response.text();
@@ -216,6 +217,7 @@ async function run() {
       assert.deepEqual(empty.queue,[]);
       assert.deepEqual(empty.mailbox,{address:'tony@goanchorcleaning.com',connected:false});
     });
+    await require('./aoOneTimePhoneAcceptance.cjs')(db,call);
     console.log('AO workspace PostgreSQL acceptance passed with two disposable tenants');
   } finally {
     server.closeAllConnections();
