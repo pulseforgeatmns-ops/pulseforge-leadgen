@@ -85,6 +85,16 @@ module.exports = async function checkPhone(admin, call) {
     await admin.query('UPDATE prospects SET ao_call_suppressed=false WHERE id=$1',[id]);
     assert.equal(await view(),null,'restoring the number or its eligibility cannot revive old approval');
     await admin.query('DELETE FROM ao_one_time_phone');
+    // Bind a new fixture approval to each prohibited version. This checks the
+    // underlying restriction independently of the version mismatch guard.
+    for (const restriction of ['ao_outreach_review_required','ao_call_suppressed','do_not_contact','ao_paused']) {
+      await admin.query(`UPDATE prospects SET ${restriction}=true WHERE id=$1`,[id]);
+      await issue();
+      assert.equal(await view(),null,restriction);
+      await admin.query('DELETE FROM ao_one_time_phone');
+      await admin.query(`UPDATE prospects SET ${restriction}=$2 WHERE id=$1`,
+        [id,restriction==='ao_outreach_review_required' ? null : false]);
+    }
     await issue();
     const fresh={confirm:true,token:(await view()).token};
     assert.equal(await submit(body),null);

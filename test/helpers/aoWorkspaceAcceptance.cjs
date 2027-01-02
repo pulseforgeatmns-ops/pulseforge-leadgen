@@ -217,6 +217,11 @@ async function run() {
       assert.deepEqual(empty.queue,[]);
       assert.deepEqual(empty.mailbox,{address:'tony@goanchorcleaning.com',connected:false});
     });
+    // The other-AO checks cleared the tab scope. A missing header must fail,
+    // then restore Tony's actual workspace key before testing confirmation.
+    await call('workspace/phone-handoff',{confirm:true},403);
+    key = (await call('workspace')).scope;
+    assert.equal(key,'10/24/0');
     await require('./aoOneTimePhoneAcceptance.cjs')(db,call);
     console.log('AO workspace PostgreSQL acceptance passed with two disposable tenants');
   } finally {
